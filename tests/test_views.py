@@ -832,34 +832,6 @@ def test_inits_lines_with_flags_at_a_terminal_wrap_at_their_spaces_under_their_w
     assert "FIREWORKS_API_KEY" in words and "store" in words  # every word whole
 
 
-# ---- an answered list -------------------------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(("answer", "left"), [([True, False], False), (None, True)])
-def test_an_approved_list_goes_from_the_screen_and_a_cancelled_one_stays(
-        monkeypatch: pytest.MonkeyPatch, answer: object, left: bool) -> None:
-    """The approval drops its list, so what it approved comes next; Escape leaves the list where it stood, with its
-    line under it."""
-    from cerebro import checklist
-    from cerebro.checklist import Checklist, Group, Row
-
-    runs: list[dict[str, object]] = []
-
-    def run(self: object, **kwargs: object) -> object:
-        runs.append(kwargs)
-        return answer
-
-    monkeypatch.setattr(checklist, "_raw_keys", lambda printer: None)
-    monkeypatch.setattr(checklist._InlineApp, "run", run)
-    p = styled()
-    lst = Checklist([Row("Brightwater Logistics kickoff"), Row("Kestrel Foods kickoff")], [Group("in your sources", [0, 1])],
-                    ["Working set proposal"], verb="Approve all")
-    assert checklist.ask(lst, p, gone_once_taken=True) == answer
-    assert runs == [{"inline": True}]  # drawn so it clears itself as it ends, never left as its last frame
-    drawn = strip_escapes(p.err.getvalue())  # type: ignore[attr-defined]
-    assert ("Working set proposal" in drawn and "Brightwater Logistics kickoff" in drawn) is left
-
-
 # ---- the connect pickers --------------------------------------------------------------------------------------------
 
 

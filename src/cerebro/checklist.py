@@ -434,8 +434,8 @@ class Model:
                 down = next((i for i in range(self.top + 1, at + 1) if lines[i].kind == _HEADING), len(lines))
                 if end <= max(up - 1, 0) + view - 2:
                     self.top = max(up - 1, 0)
-                elif down <= len(lines) - view + 1:
-                    self.top = down - 1
+                elif down <= len(lines) - view + 2:
+                    self.top = min(down - 1, len(lines) - view)
         last = min(self.top + view, len(lines))
         while last < len(lines) and lines[last - 1].kind == _DETAIL and last - 2 > max(end, at):
             last -= 1
@@ -1241,25 +1241,12 @@ def _raw_keys(printer: Printer) -> None:
         raise NoRawKeys("the terminal cannot take raw keys: print the list with write_plain and ask on a plain line")
 
 
-def ask(checklist: Checklist, printer: Printer, gone_once_taken: bool = False) -> list[bool] | None:
+def ask(checklist: Checklist, printer: Printer) -> list[bool] | None:
     """Show the list inline under the prompt and return every row's check once Enter is pressed, by its place in the
     rows, or None for Escape. It raises NoRawKeys off a terminal and when plain text was asked for. The list's last
-    frame stays on the screen, but with `gone_once_taken` an answer Enter took takes the list away,
-    so what it approved comes next; Escape still leaves it."""
+    frame stays on the screen."""
     _raw_keys(printer)
-    styles = printer.st if printer.styled_out else None
-    if not gone_once_taken:
-        return ChecklistApp(checklist, styles).run(inline=True, inline_no_clear=True)
-    view = ChecklistView(checklist, styles)
-    got = _InlineApp(view).run(inline=True)
-    if got is None:  # Escape: the list as it was left, drawn once more where it stood
-        import shutil
-
-        size = shutil.get_terminal_size()
-        for line in view.model.render(size.columns, size.lines, False, styles):
-            printer.err.write(line + "\n")
-        printer.err.flush()
-    return got
+    return ChecklistApp(checklist, printer.st if printer.styled_out else None).run(inline=True, inline_no_clear=True)
 
 
 def choose(menu: MenuList, printer: Printer, cursor: int = 0) -> int:
