@@ -80,6 +80,7 @@ from .records import (
     Proposal,
     _proposal,
     _refuse_secret,
+    _refuse_secret_key,
     _slug,
     named_alike,
     proposals,
@@ -1322,6 +1323,7 @@ class _Curation:
         if not name.strip():
             raise CurateError("admit names no article: give the name of the thing, as its records write it")
         keys = own_values(address_form(keys), name)
+        _refuse_secret_key(self.store, self.collection, keys, CurateError)
         # a name with no record may give a path or a collection, unless it is a value of a key the admit binds, such
         # as a name holding a slash: that one is only looked for at its exact path
         read = record is None and not any(v.strip().casefold() == name.strip().casefold()
@@ -1522,6 +1524,7 @@ class _Curation:
             raise CurateError(f"admit: a proposal for {collection} gives no reason: say in one line why it belongs "
                               "there")
         keys = own_values(address_form(keys), name)
+        _refuse_secret_key(self.store, collection, keys, CurateError)
         target = _new_path(collection, name)
         by_key = (holder(self.store, collection, key, value) for key, values in keys.items() for value in values)
         there = [id for id in dict.fromkeys([*self.store.named(name.strip()), *filter(None, by_key)])
