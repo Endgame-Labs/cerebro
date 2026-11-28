@@ -691,10 +691,13 @@ class _Grounding:
 
 
 def retracted_of(lookup: Lookup, ids: list[str]) -> set[str]:
-    """Of `ids`, each that names a retracted fact: a citation of it backs nothing, and the judge, the run's line and
-    the article's copy say it was retracted, where an id that names nothing is not found."""
+    """Of `ids`, each that names a retracted fact, or a record a retract took back, as `was_retracted` says: a
+    citation of it backs nothing, and the judge, the run's line and the article's copy say it was retracted, where an
+    id that names nothing is not found."""
     found = lookup.extraction.facts(ids=ids) if ids and lookup.extraction is not None else []
-    return {f.id for f in found if f.status == "retracted"}
+    taken = retracted_records(lookup.store) if ids else {}
+    records = {id for id in ids if id in taken and was_retracted(lookup.store.record(id), taken)}
+    return {f.id for f in found if f.status == "retracted"} | records
 
 
 def _workspace(root: Path) -> str:

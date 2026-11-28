@@ -1533,7 +1533,7 @@ def test_a_retracted_fact_whose_id_is_not_label_safe_is_withdrawn_from_the_text_
     store.write_compilation(Compilation("things/halden", "Part", f"The lab moved [^{label(gone)}].[^unsupported]\nIt has a dock [^{kept}].\n"
                                                      f"It grew [^{label(beside)}] [^{kept}].\n", by="things/parts",
                                 citations=[Citation("fact", gone), Citation("fact", kept), Citation("fact", beside)]))
-    lookup = SimpleNamespace(extraction=Facts())
+    lookup = SimpleNamespace(extraction=Facts(), store=store)
     grounding = _Grounding("things/halden", lookup=lookup,  # type: ignore[arg-type]
                            root=Path("."), ledger=None, clock=lambda: datetime.now(UTC), decider=None, decision=None,
                            zone=UTC, floor=0.6)
