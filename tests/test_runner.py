@@ -188,8 +188,17 @@ def test_under_serve_an_agent_file_that_stops_loading_is_said_once_a_pass_keeps_
     assert passes[3].compiled == ["reports/weekly"] and passes[3].due == {"reports/weekly": "its agent file changed"}
 
 
-def test_an_agent_on_manual_alone_waits_for_a_person(tmp_path: Path) -> None:
-    result = workspace(tmp_path, "[manual]", FakeExtraction()).run_once()
+def test_an_agent_on_manual_alone_waits_for_a_person_even_once_a_caller_takes_back_what_it_cites(
+        tmp_path: Path) -> None:
+    from cerebro.caller import Caller
+
+    cerebro = workspace(tmp_path, "[manual]", FakeExtraction())
+    result = cerebro.run_once()
+    assert result.compiled == [] and result.skipped["reports/weekly"] == "heartbeat is manual: run it by hand"
+    cerebro.compile(cerebro.agent("reports/weekly"), "reports/weekly", scheduled=True, by_hand=True)
+    cited_fact = re.search(r"\[\^([^\]\s]+)\]", cerebro.store.article("reports/weekly").compilations[0].text).group(1)
+    cerebro.retract(Caller("you", "person"), cited_fact, "wrong")
+    result = cerebro.run_once()
     assert result.compiled == [] and result.skipped["reports/weekly"] == "heartbeat is manual: run it by hand"
 
 
