@@ -138,6 +138,7 @@ from .identity import (
     ties,
     working,
 )
+from .lookup import OperationError
 from .models import DecisionError, ModelSpec, cost
 from .private import make_file, make_folder
 from .project import read_ours, read_schedule, zone_of
@@ -538,11 +539,17 @@ def _older(workspace: Cerebro, agent: Agent) -> list[str]:
     marked = [id for id, mark in (_beat(workspace, agent).articles or {}).items() if mark.get("file") != file]
     if not marked or agent.role == "curator":
         return marked
+    return _targeted(workspace, agent, marked)
+
+
+def _targeted(workspace: Cerebro, agent: Agent, articles: list[str]) -> list[str]:
+    """Those of `articles` that `agent` writes now, as `targets` lists them, so an article its target no longer
+    matches wakes it no more: every one when its target does not read, which fails the agent where the pass plans."""
     try:
         writes = set(targets(agent, workspace.lookup))
-    except Exception:  # noqa: BLE001 - a target that does not read fails the agent where the pass plans its articles
-        return marked
-    return [id for id in marked if id in writes]
+    except OperationError:
+        return articles
+    return [id for id in articles if id in writes]
 
 
 def due_articles(workspace: Cerebro, agent: Agent, word: str | None, articles: list[str],
@@ -2293,10 +2300,10 @@ def writers_due(workspace: Cerebro, result: PassResult) -> list[tuple[Agent, str
 
 
 def _citing_taken_back(workspace: Cerebro, agent: Agent, taken: dict[str, datetime]) -> list[str]:
-    """Each article `agent` wrote that cites a fact, or a record, that a caller took back since the agent last ran
-    there, in the same second too, `taken` giving when: it runs on the next pass, whatever its heartbeat or cooldown,
-    though nothing it reads moved, so the cut takes the line out. Only a caller's retract wakes it, as only a caller's
-    cuts a line."""
+    """Each article `agent` wrote and writes now that cites a fact, or a record, that a caller took back since the
+    agent last ran there, in the same second too, `taken` giving when: it runs on the next pass, whatever its heartbeat
+    or cooldown, though nothing it reads moved, so the cut takes the line out. Only a caller's retract wakes it, as
+    only a caller's cuts a line."""
     writers, newest, out = (agent.id, *agent.subagent_ids), max(taken.values()), []
     for article, mark in (_beat(workspace, agent).articles or {}).items():
         since = _when(mark.get("ran"))
@@ -2305,7 +2312,7 @@ def _citing_taken_back(workspace: Cerebro, agent: Agent, taken: dict[str, dateti
                  for c in part.citations for id in (c.id, c.source) if id in taken]
         if cited and (since is None or max(cited) >= since):
             out.append(article)
-    return out
+    return _targeted(workspace, agent, out) if out else out
 
 
 def _compile(workspace: Cerebro, result: PassResult, served: bool = False,

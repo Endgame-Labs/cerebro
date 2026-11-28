@@ -127,8 +127,10 @@ def test_a_scheduled_writer_whose_files_moved_but_whose_article_is_fresh_gathers
     assert cerebro.run_once().skipped["reports/weekly"].startswith("heartbeat is weekly: it ran this period")
 
 
-def test_a_scheduled_writer_is_not_woken_for_its_changed_file_by_an_article_its_target_no_longer_matches(
-        tmp_path: Path) -> None:
+@pytest.mark.parametrize("how", ["its changed file", "a take-back"])
+def test_a_scheduled_writer_is_not_woken_by_an_article_its_target_no_longer_matches(tmp_path: Path, how: str) -> None:
+    from cerebro.caller import Caller
+
     hands, store = Hands(datetime(2026, 11, 16, 9, tzinfo=UTC)), MemoryStore()  # a Monday
     (tmp_path / "agents" / "meetings").mkdir(parents=True)
     (tmp_path / "settings.yaml").write_text("{}\n")
@@ -140,11 +142,32 @@ def test_a_scheduled_writer_is_not_woken_for_its_changed_file_by_an_article_its_
     cerebro = Cerebro(tmp_path, store=store, extraction=FakeExtraction(), clock=hands,
                       connectors=[FakeConnector("notes", NOTES)], agent_run=ScriptedRun(cited, clock=hands))
     assert sorted(cerebro.run_once().compiled) == ["meetings/later", "meetings/soon"]
-    prep.write_text(prep.read_text().replace("Prep.", "Prep briefly."))
     store.set_identity(Identity("meetings/later", "meetings", "meetings/later", status="past"))
-    cerebro.agents_read()  # as serve does before its next pass
+    if how == "a take-back":  # of the fact both articles cite
+        cited_fact = re.search(r"\[\^([^\]\s]+)\]", store.article("meetings/later").compilations[0].text).group(1)
+        cerebro.retract(Caller("you", "person"), cited_fact, "wrong")
+    else:
+        prep.write_text(prep.read_text().replace("Prep.", "Prep briefly."))
+        cerebro.agents_read()  # as serve does before its next pass
     assert cerebro.run_once().compiled == ["meetings/soon"]
     assert cerebro.run_once().skipped["meetings/prep"].startswith("heartbeat is weekly: it ran this period")
+
+
+def test_a_writer_whose_edited_target_does_not_read_fails_alone_and_the_pass_goes_on(tmp_path: Path) -> None:
+    hands = Hands(datetime(2026, 11, 16, 9, tzinfo=UTC))  # a Monday
+    cerebro = workspace(tmp_path, "[weekly]", FakeExtraction(), clock=hands)
+    prep = tmp_path / "agents" / "meetings" / "prep.md"
+    prep.parent.mkdir()
+    prep.write_text("---\ntarget: { from: meetings }\nevidence:\n  - query: { from: facts, source: notes }\n"
+                    "heartbeat: [weekly]\n---\n\nPrep.\n\n# Output\n\n## Summary\n")
+    cerebro.store.create(Identity("meetings/soon", "meetings", "meetings/soon"))
+    cerebro.agents_read()
+    assert sorted(cerebro.run_once().compiled) == ["meetings/soon", "reports/weekly"]
+    prep.write_text(prep.read_text().replace("{ from: meetings }", "{ from: meetings, start: this_fiscal_year }"))
+    cerebro.agents_read()
+    result = cerebro.run_once()
+    assert "this_fiscal_year needs the fiscal year's start" in result.failed["meetings/prep"], result.failed
+    assert result.skipped["reports/weekly"].startswith("heartbeat is weekly: it ran this period")
 
 
 def test_under_serve_an_agent_file_that_stops_loading_is_said_once_a_pass_keeps_its_state_and_runs_once_mended(
