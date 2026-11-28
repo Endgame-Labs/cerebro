@@ -265,6 +265,7 @@ def test_an_article_of_a_collection_no_curator_keeps_is_refused_and_nothing_is_r
 
 def test_the_article_a_one_article_agent_left_behind_is_archived_at_once_though_no_curator_keeps_its_collection(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """And admitted back at once, and archived at once again."""
     w = Workspace(tmp_path / "w", monkeypatch)
     file = w.root / "agents" / "reports" / "week.md"
     file.parent.mkdir()
@@ -278,17 +279,10 @@ def test_the_article_a_one_article_agent_left_behind_is_archived_at_once_though_
     assert done.exit_code == 0, done.output
     assert "reports/week is archived" in done.output and w.status("reports/week") == "archived", done.output
     assert w.rows() == [("reports/week", "accepted", "person", "person")]
-
-
-def test_a_callers_admit_brings_back_at_once_the_article_a_one_article_agent_made_where_no_curator_keeps_it(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    w = Workspace(tmp_path / "w", monkeypatch)
-    with w.open() as workspace:
-        workspace.store.create(Identity("reports/week", "reports", "Week", status="archived",
-                                        admitted_by=Caller("reports/week", "agent")))
     back = CliRunner().invoke(main, ["admit", "reports/week", "--workspace", str(w.root)])
     assert back.exit_code == 0 and "reports/week joins the working set again" in back.output, back.output
-    assert w.status("reports/week") == "active"
+    again = w.run("reports/week")  # still no agent writes it
+    assert again.exit_code == 0 and w.status("reports/week") == "archived", again.output
 
 
 def test_a_told_archive_of_the_article_a_one_article_agent_left_behind_is_carried_out_at_once(
