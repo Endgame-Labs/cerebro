@@ -1319,13 +1319,15 @@ def _guarded(room: _Room, takes: _Candidates, asked: _Asked, masks: Masks | None
 class PydanticRun(AgentRun):
     """A run through Pydantic AI on `model`, a Pydantic AI model or its id, with Pydantic AI model `settings`.
 
-    A model error, such as a request the provider refuses, ends the run as `failed`, with the error in `note`. With
-    `masks`, every request is masked of every value the secrets store holds before it is sent.
+    A model error, such as a request the provider refuses, ends the run as `failed`, with the error in `note`, masked
+    by `quoted` when given, else by `masks`. With `masks`, every request is masked of every value the secrets store
+    holds before it is sent.
     """
 
     def __init__(self, model: Any, settings: dict[str, Any] | None = None, *, clock: Clock = system_clock,
                  zone: tzinfo = UTC, root: Path | None = None, key: Callable[[str], str] | None = None,
-                 masks: Masks | None = None, gateway: Gateway | None = None):
+                 masks: Masks | None = None, gateway: Gateway | None = None,
+                 quoted: Callable[[str], str] | None = None):
         self.model = model
         self.gateway = gateway  # where each provider's calls go, and their headers
         self.settings = dict(settings or {})
@@ -1333,7 +1335,7 @@ class PydanticRun(AgentRun):
         self.zone = zone
         self.root = root
         self.key = key  # a provider's key by its name, read when a run starts; empty leaves Pydantic AI's own lookup
-        self.masks = masks
+        self.masks, self.quoted = masks, quoted
 
     def _mask(self) -> Callable[[str], str] | None:
         return self.masks() if self.masks is not None else None
@@ -1346,12 +1348,13 @@ class PydanticRun(AgentRun):
     @classmethod
     def from_spec(cls, spec: ModelSpec, *, clock: Clock = system_clock, zone: tzinfo = UTC,
                   root: Path | None = None, key: Callable[[str], str] | None = None,
-                  masks: Masks | None = None, gateway: Gateway | None = None) -> PydanticRun:
+                  masks: Masks | None = None, gateway: Gateway | None = None,
+                  quoted: Callable[[str], str] | None = None) -> PydanticRun:
         """A run on a model as `models.read_models` gives it, such as the compilation entry. Its opening says the
         day by `clock`, in `zone`, and the prompts a workspace at `root` ejected take the place of the bundled ones."""
         block = spec.block()
         return cls(model_name(block), model_settings(block), clock=clock, zone=zone, root=root, key=key, masks=masks,
-                   gateway=gateway)
+                   gateway=gateway, quoted=quoted)
 
     @classmethod
     def scripted(cls, write: Callable[[str], dict[str, str] | str],
@@ -1397,7 +1400,7 @@ class PydanticRun(AgentRun):
 
     def _failed(self, run: Run, error: BaseException) -> None:
         """Fail `run` with `error`, its type and its text in the note, masked, then cut."""
-        run.status, run.note = "failed", f"{type(error).__name__}: {_cut(str(error), 500, self._mask())}"
+        run.status, run.note = "failed", f"{type(error).__name__}: {_cut(str(error), 500, self.quoted or self._mask())}"
 
     def run(self, agent: Agent, evidence: list[Evidence], tools: list[Callable[..., Any]], budget: Budget) -> Run:
         result = Run(id=RUN_ID.get() or new_run_id(), agent=agent.id, target=agent.target, status="done",
@@ -1556,18 +1559,21 @@ ASK_MAX_TOKENS = 4096  # a reply is short, but a model that reasons thinks from 
 class PydanticRewriter(Rewriter):
     """A writing model asked one request through Pydantic AI on the model `block` names: `system` as the system
     prompt, `request` as the one message, and the reply's text with what the call spent. `what` names the kind of call
-    to a gateway. Its effort is `low` unless the block names one: the reply is short."""
+    to a gateway. Its effort is `low` unless the block names one: the reply is short. A failed call's error is masked
+    by `quoted` when given, else by `masks`."""
 
     def __init__(self, block: dict[str, Any], *, what: str, key: Callable[[str], str] | None = None,
-                 masks: Masks | None = None, gateway: Gateway | None = None, max_tokens: int | None = None):
+                 masks: Masks | None = None, gateway: Gateway | None = None, max_tokens: int | None = None,
+                 quoted: Callable[[str], str] | None = None):
         self.block, self.key, self.masks, self.what, self.gateway = dict(block), key, masks, what, gateway
+        self.quoted = quoted
         self.max_tokens = max_tokens or ASK_MAX_TOKENS
 
     @classmethod
     def from_spec(cls, spec: ModelSpec, *, what: str, key: Callable[[str], str] | None = None,
-                  masks: Masks | None = None, gateway: Gateway | None = None,
-                  max_tokens: int | None = None) -> PydanticRewriter:
-        return cls(spec.block(), what=what, key=key, masks=masks, gateway=gateway, max_tokens=max_tokens)
+                  masks: Masks | None = None, gateway: Gateway | None = None, max_tokens: int | None = None,
+                  quoted: Callable[[str], str] | None = None) -> PydanticRewriter:
+        return cls(spec.block(), what=what, key=key, masks=masks, gateway=gateway, max_tokens=max_tokens, quoted=quoted)
 
     def rewrite(self, system: str, request: str) -> tuple[str, Any]:
         from pydantic_ai.direct import model_request_sync
@@ -1595,7 +1601,8 @@ class PydanticRewriter(Rewriter):
         except Exception as error:  # the provider was asked: each try that failed was told to `tried` as it failed
             if route is not None and isinstance(status := getattr(error, "status_code", None), int):
                 route.refused(status, self.what)
-            said = self.masks()(str(error)) if self.masks is not None else str(error)  # masked whole, then cut
+            mask = self.quoted or (self.masks() if self.masks is not None else None)
+            said = mask(str(error)) if mask is not None else str(error)  # masked whole, then cut
             raise RewriteFailed(f"the {self.what} call failed: {type(error).__name__}: {said[:300]}") from error
         u = reply.usage
         return ("".join(p.content for p in reply.parts if isinstance(p, TextPart)),

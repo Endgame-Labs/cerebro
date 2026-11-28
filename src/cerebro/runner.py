@@ -32,7 +32,7 @@ What is due, in order:
 6. Any other agent waits for its next period.
 
 But a writer of an article that cites what a caller took back since it last ran there is due as for a change,
-whatever its heartbeat.
+whatever its heartbeat, unless that is `manual`.
 
 A subagent is never due on its own: it runs inside its composer's. What ran when is kept under
 `heartbeat:<agent id>`, and each run is a row of the `agent-runs` log.
@@ -138,6 +138,7 @@ from .identity import (
     ties,
     working,
 )
+from .lookup import OperationError
 from .models import DecisionError, ModelSpec, cost
 from .private import make_file, make_folder
 from .project import read_ours, read_schedule, zone_of
@@ -447,14 +448,14 @@ def _due(workspace: Cerebro, agents: list[Agent], result: PassResult,
     """The agents of `agents` due now, each with the schedule word it runs for, or None for a change. A subagent is
     never due on its own: it drafts inside its composer's run, whose stamp covers what it reads. A curator of `woken`
     has accepted proposals to carry out, and a writer of it wrote an article that cites what a caller took back: each
-    is due as for a change, whatever its heartbeat."""
+    is due as for a change, whatever its heartbeat, but a writer that only a person runs waits for one."""
     now, zone, due = workspace.clock(), zone_of(workspace.settings), []
     for agent in agents:
         if agent.role == "subagent":
             continue
-        word, why, waits = _wake(agent, _words(workspace, agent), _beat(workspace, agent), bool(_older(workspace, agent)),
-                                 now, zone)
-        if agent.id in woken and word is None:
+        words = _words(workspace, agent)
+        word, why, waits = _wake(agent, words, _beat(workspace, agent), bool(_older(workspace, agent)), now, zone)
+        if agent.id in woken and word is None and (agent.role == "curator" or any(w != "manual" for w in words)):
             why = "a caller accepted a proposal for its collection" if agent.role == "curator" else \
                 "a caller took back what an article it wrote cites"
             waits = ""
@@ -538,11 +539,17 @@ def _older(workspace: Cerebro, agent: Agent) -> list[str]:
     marked = [id for id, mark in (_beat(workspace, agent).articles or {}).items() if mark.get("file") != file]
     if not marked or agent.role == "curator":
         return marked
+    return _targeted(workspace, agent, marked)
+
+
+def _targeted(workspace: Cerebro, agent: Agent, articles: list[str]) -> list[str]:
+    """Those of `articles` that `agent` writes now, as `targets` lists them, so an article its target no longer
+    matches wakes it no more: every one when its target does not read, which fails the agent where the pass plans."""
     try:
         writes = set(targets(agent, workspace.lookup))
-    except Exception:  # noqa: BLE001 - a target that does not read fails the agent where the pass plans its articles
-        return marked
-    return [id for id in marked if id in writes]
+    except OperationError:
+        return articles
+    return [id for id in articles if id in writes]
 
 
 def due_articles(workspace: Cerebro, agent: Agent, word: str | None, articles: list[str],
@@ -2293,10 +2300,10 @@ def writers_due(workspace: Cerebro, result: PassResult) -> list[tuple[Agent, str
 
 
 def _citing_taken_back(workspace: Cerebro, agent: Agent, taken: dict[str, datetime]) -> list[str]:
-    """Each article `agent` wrote that cites a fact, or a record, that a caller took back since the agent last ran
-    there, in the same second too, `taken` giving when: it runs on the next pass, whatever its heartbeat or cooldown,
-    though nothing it reads moved, so the cut takes the line out. Only a caller's retract wakes it, as only a caller's
-    cuts a line."""
+    """Each article `agent` wrote and writes now that cites a fact, or a record, that a caller took back since the
+    agent last ran there, in the same second too, `taken` giving when: it runs on the next pass, whatever its cooldown,
+    unless its heartbeat is `manual`, though nothing it reads moved, so the cut takes the line out. Only a caller's
+    retract wakes it, as only a caller's cuts a line."""
     writers, newest, out = (agent.id, *agent.subagent_ids), max(taken.values()), []
     for article, mark in (_beat(workspace, agent).articles or {}).items():
         since = _when(mark.get("ran"))
@@ -2305,7 +2312,7 @@ def _citing_taken_back(workspace: Cerebro, agent: Agent, taken: dict[str, dateti
                  for c in part.citations for id in (c.id, c.source) if id in taken]
         if cited and (since is None or max(cited) >= since):
             out.append(article)
-    return out
+    return _targeted(workspace, agent, out) if out else out
 
 
 def _compile(workspace: Cerebro, result: PassResult, served: bool = False,

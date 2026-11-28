@@ -29,9 +29,10 @@ from cerebro.secrets import open_secrets
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "checks"))
 from gateway_standin import _chat, _decide, _sent, _vector
+from test_prove_key import runs_of
 
 HOST = "http://gateway.example.internal:8769"
-VALUE = "sk-gateway-test-5d1e9a77"
+VALUE = "sk-standin-7c41-5d1e9a77"
 BLOCK = f"""
 providers:
   base_url: {HOST}
@@ -55,9 +56,9 @@ NOW = datetime(2026, 11, 18, 9, tzinfo=UTC)
 
 class Gateway:
     """What every model call sent, as the stand-in gateway records it, answered as `status` says: 0 for the
-    scripted replies, else that status, with a body that echoes the secret header it was sent across character 300,
-    where a decision's error cuts the reply, and across character 500, where the facts layer cuts the body it puts in
-    its error."""
+    scripted replies, else that status, with a body that echoes the secret header it was sent in part at its start, as
+    a provider names a key it refused, and whole across character 300, where a decision's error cuts the reply, and
+    across character 500, where the facts layer cuts the body it puts in its error."""
 
     def __init__(self) -> None:
         self.sent: list[tuple[str, dict[str, str]]] = []
@@ -68,9 +69,10 @@ class Gateway:
         self.sent.append((url, headers))
         data = json.loads(body or b"{}")
         if self.status:
-            said, key = '{"error": {"message": "refused, as sent: ', headers.get("x-example-key")
-            pad = "x" * (300 - len(said) - len(VALUE) // 2)
-            return self.status, {"error": {"message": f"refused, as sent: {pad}{key}{'x' * (200 - len(VALUE))}{key}"}}
+            key = headers.get("x-example-key", "")
+            said = f"refused {key[:16]}...{key[-4:]}, as sent: "
+            pad = "x" * (300 - len('{"error": {"message": "' + said) - len(VALUE) // 2)
+            return self.status, {"error": {"message": f"{said}{pad}{key}{'x' * (200 - len(VALUE))}{key}"}}
         if url.endswith("/embeddings"):
             return 200, {"data": [{"index": i, "embedding": _vector(t)} for i, t in enumerate(data["input"])],
                          "usage": {"prompt_tokens": 10}}
@@ -134,6 +136,8 @@ ROADS: dict[str, tuple[Callable[[Cerebro], Any], str, str]] = {
     "facts layer": (lambda w: w.extraction.extract(NOTE), "embedding", "/inference/v1/embeddings"),
     "key proof": (lambda w: w.prove_key("compilation", COMPILE, "sk-typed-by-a-person"), "key_proof",
                   "/inference/v1/chat/completions"),
+    "ask": (lambda w: w.ask_model("slack-channel-grouping", "Group these."), "slack-channel-grouping",
+            "/inference/v1/chat/completions"),
 }
 
 
@@ -162,11 +166,13 @@ def test_every_road_goes_to_base_url_on_its_own_path_with_the_merged_headers_and
                 assert all(isinstance(v, str) and v for v in context.values()), (name, context)
                 assert headers["x-example-key"] == VALUE, name
                 assert headers["authorization"] == "Bearer unused", (name, headers["authorization"])
-    assert calls == {"decision", "agent_run", "extraction", "embedding", "extraction_decision", "key_proof"}
+    assert calls == {"decision", "agent_run", "extraction", "embedding", "extraction_decision", "key_proof",
+                     "slack-channel-grouping"}
 
 
 @pytest.mark.parametrize(("road", "status"), [("decision", 401), ("decision", 403), ("agent run", 402),
-                                              ("facts layer", 402), ("facts layer", 403), ("key proof", 403)])
+                                              ("facts layer", 402), ("facts layer", 403), ("key proof", 403),
+                                              ("ask", 401)])
 def test_a_refused_key_through_base_url_is_one_request_says_no_secret_it_echoes_and_stops_every_call_after_it(
         tmp_path: Path, gateway: Gateway, road: str, status: int) -> None:
     """Breaks caught: a road that tries a refused call again, or goes on making calls after the refusal, a status of
@@ -181,7 +187,7 @@ def test_a_refused_key_through_base_url_is_one_request_says_no_secret_it_echoes_
         except Exception as error:  # noqa: BLE001 - a road may raise its refusal
             said = workspace.mask_every()(str(error)) if road == "facts layer" else str(error)  # as a pass prints it
         assert len(gateway.sent) == 1 and gateway.sent[0][0] == HOST + path and gateway.sent[0][1]["x-example-key"]
-        assert str(status) in said and VALUE[:8] not in said and VALUE[-8:] not in said, said
+        assert str(status) in said and runs_of(VALUE, said) == [], said
         todo = "payment is due at the provider" if status == 402 else "check providers in settings.yaml"
         tail = {"decision": f": {todo}", "facts layer": f": {todo}; the record is tried again next pass"}
         assert road not in tail or said.partition(". The reply said: ")[0].endswith(tail[road]), said
@@ -193,7 +199,8 @@ def test_a_refused_key_through_base_url_is_one_request_says_no_secret_it_echoes_
 
 @pytest.mark.parametrize(("road", "status", "said"), [
     ("decision", 400, (f"jev-1.13.0 at {HOST}/v1/systemone answered HTTP 400: check the model id and the request. The "
-                       f'reply said: {{"error": {{"message": "refused, as sent: {"x" * 247}[secret]xxxx… (483 characters)')),
+                       f'reply said: {{"error": {{"message": "refused [secret]...9a77, as sent: {"x" * 223}[secret]'
+                       f'{"x" * 12}… (475 characters)')),
     ("facts layer", 400, ": check the model id and the request; the record is tried again next pass"),
     ("facts layer", 301, ": check providers in settings.yaml, then the next pass tries again"),
     ("facts layer", 307, ": check providers in settings.yaml, then the next pass tries again"),

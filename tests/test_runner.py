@@ -127,8 +127,10 @@ def test_a_scheduled_writer_whose_files_moved_but_whose_article_is_fresh_gathers
     assert cerebro.run_once().skipped["reports/weekly"].startswith("heartbeat is weekly: it ran this period")
 
 
-def test_a_scheduled_writer_is_not_woken_for_its_changed_file_by_an_article_its_target_no_longer_matches(
-        tmp_path: Path) -> None:
+@pytest.mark.parametrize("how", ["its changed file", "a take-back"])
+def test_a_scheduled_writer_is_not_woken_by_an_article_its_target_no_longer_matches(tmp_path: Path, how: str) -> None:
+    from cerebro.caller import Caller
+
     hands, store = Hands(datetime(2026, 11, 16, 9, tzinfo=UTC)), MemoryStore()  # a Monday
     (tmp_path / "agents" / "meetings").mkdir(parents=True)
     (tmp_path / "settings.yaml").write_text("{}\n")
@@ -140,11 +142,32 @@ def test_a_scheduled_writer_is_not_woken_for_its_changed_file_by_an_article_its_
     cerebro = Cerebro(tmp_path, store=store, extraction=FakeExtraction(), clock=hands,
                       connectors=[FakeConnector("notes", NOTES)], agent_run=ScriptedRun(cited, clock=hands))
     assert sorted(cerebro.run_once().compiled) == ["meetings/later", "meetings/soon"]
-    prep.write_text(prep.read_text().replace("Prep.", "Prep briefly."))
     store.set_identity(Identity("meetings/later", "meetings", "meetings/later", status="past"))
-    cerebro.agents_read()  # as serve does before its next pass
+    if how == "a take-back":  # of the fact both articles cite
+        cited_fact = re.search(r"\[\^([^\]\s]+)\]", store.article("meetings/later").compilations[0].text).group(1)
+        cerebro.retract(Caller("you", "person"), cited_fact, "wrong")
+    else:
+        prep.write_text(prep.read_text().replace("Prep.", "Prep briefly."))
+        cerebro.agents_read()  # as serve does before its next pass
     assert cerebro.run_once().compiled == ["meetings/soon"]
     assert cerebro.run_once().skipped["meetings/prep"].startswith("heartbeat is weekly: it ran this period")
+
+
+def test_a_writer_whose_edited_target_does_not_read_fails_alone_and_the_pass_goes_on(tmp_path: Path) -> None:
+    hands = Hands(datetime(2026, 11, 16, 9, tzinfo=UTC))  # a Monday
+    cerebro = workspace(tmp_path, "[weekly]", FakeExtraction(), clock=hands)
+    prep = tmp_path / "agents" / "meetings" / "prep.md"
+    prep.parent.mkdir()
+    prep.write_text("---\ntarget: { from: meetings }\nevidence:\n  - query: { from: facts, source: notes }\n"
+                    "heartbeat: [weekly]\n---\n\nPrep.\n\n# Output\n\n## Summary\n")
+    cerebro.store.create(Identity("meetings/soon", "meetings", "meetings/soon"))
+    cerebro.agents_read()
+    assert sorted(cerebro.run_once().compiled) == ["meetings/soon", "reports/weekly"]
+    prep.write_text(prep.read_text().replace("{ from: meetings }", "{ from: meetings, start: this_fiscal_year }"))
+    cerebro.agents_read()
+    result = cerebro.run_once()
+    assert "this_fiscal_year needs the fiscal year's start" in result.failed["meetings/prep"], result.failed
+    assert result.skipped["reports/weekly"].startswith("heartbeat is weekly: it ran this period")
 
 
 def test_under_serve_an_agent_file_that_stops_loading_is_said_once_a_pass_keeps_its_state_and_runs_once_mended(
@@ -165,8 +188,17 @@ def test_under_serve_an_agent_file_that_stops_loading_is_said_once_a_pass_keeps_
     assert passes[3].compiled == ["reports/weekly"] and passes[3].due == {"reports/weekly": "its agent file changed"}
 
 
-def test_an_agent_on_manual_alone_waits_for_a_person(tmp_path: Path) -> None:
-    result = workspace(tmp_path, "[manual]", FakeExtraction()).run_once()
+def test_an_agent_on_manual_alone_waits_for_a_person_even_once_a_caller_takes_back_what_it_cites(
+        tmp_path: Path) -> None:
+    from cerebro.caller import Caller
+
+    cerebro = workspace(tmp_path, "[manual]", FakeExtraction())
+    result = cerebro.run_once()
+    assert result.compiled == [] and result.skipped["reports/weekly"] == "heartbeat is manual: run it by hand"
+    cerebro.compile(cerebro.agent("reports/weekly"), "reports/weekly", scheduled=True, by_hand=True)
+    cited_fact = re.search(r"\[\^([^\]\s]+)\]", cerebro.store.article("reports/weekly").compilations[0].text).group(1)
+    cerebro.retract(Caller("you", "person"), cited_fact, "wrong")
+    result = cerebro.run_once()
     assert result.compiled == [] and result.skipped["reports/weekly"] == "heartbeat is manual: run it by hand"
 
 
@@ -553,7 +585,7 @@ def test_a_near_match_is_judged_through_the_pass_held_to_the_extraction_cap_and_
         root.mkdir()
         decider = FakeDecider()
         records = [Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z", body="It renewed.",
-                          fields={"subject": "the Alder deal"})]
+                          fields={"subject": "the Alder plan"})]
         cerebro = workspace(root, extraction=FakeExtraction(), notes=FakeConnector("notes", records),
                         settings=f"budget: {{ extraction_daily_usd: {cap} }}\n")
         cerebro.decider = decider
@@ -586,7 +618,7 @@ def test_near_matches_that_fail_are_one_line_in_the_pass_and_each_fact_keeps_its
     cerebro.run_once()  # each article is seen, so no later pass links its facts again by their names alone
     for id, body in (("n1", "It renewed."), ("n2", "It grew.")):
         notes.add(Record(id=id, source="notes", revision="1", at="2026-11-10T09:00:00Z", body=body,
-                         keys={"project": ["Birch"]}, fields={"subject": "the Alder deal"}))
+                         keys={"project": ["Birch"]}, fields={"subject": "the Alder plan"}))
     result = cerebro.run_once()
     facts = sorted(cerebro.extraction.facts(record=id)[0].id for id in ("n1", "n2"))
     assert result.failed == {"facts": "linking 2 facts by a near match failed: rune answered HTTP 400: check the "

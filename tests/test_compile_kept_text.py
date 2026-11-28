@@ -299,20 +299,25 @@ def test_a_draft_that_stood_while_another_lands_loses_a_line_whose_fact_its_sour
     assert PUMP[:-1] in parts["People"]  # what a writer just handed in is never cut: its editor scores it
 
 
-def test_a_line_citing_a_live_fact_beside_one_a_caller_took_back_stays_whole_and_its_copy_says_retracted(
-        tmp_path: Path) -> None:
+@pytest.mark.parametrize("what", ["fact", "record"])
+def test_a_line_citing_a_live_fact_beside_what_a_caller_took_back_stays_whole_and_its_copy_says_retracted(
+        tmp_path: Path, what: str) -> None:
     space = Facts(tmp_path, {"reports/weekly.md": WRITER.replace("[change]", "[weekly]")}, "reports/weekly", run=Drafts)
-    pump = next(f.id for fs in space.extraction.by_record.values() for f in fs if f.text == PUMP)
+    taken = next(f.id for fs in space.extraction.by_record.values() for f in fs if f.text == PUMP)
     space.notes.add(Record(id="n1", source="notes", revision="1", at="2026-11-15T09:00:00Z", body=VALVE))
     space.workspace.run_once()
+    if what == "record":  # an instruction the line cites beside the facts
+        taken = space.workspace.tell(Caller("you", "person"), "Lead with the risk.", "reports/weekly", "proposal").record
+        space.run.again = f" Lead with the risk [^{taken}]."
     space.workspace.compile(space.workspace.agent("reports/weekly"), "reports/weekly", scheduled=True)
     line = space.text()
-    assert f"[^{pump}]" in line and VALVE[:-1] in line and "\n" not in line.strip()  # one line cites both
+    assert f"[^{taken}]" in line and VALVE[:-1] in line and "\n" not in line.strip()  # one line cites both
     space.workspace.agent_run = ScriptedRun(lambda p: "")  # it hands in nothing
-    space.workspace.retract(Caller("you", "person"), pump, "the wrong pump")
+    space.workspace.retract(Caller("you", "person"), taken, "wrong")
     result = space.workspace.run_once()
     assert space.text() == line, result.warnings  # never rewritten inside a line
-    assert f"[^{pump}]: retracted" in (tmp_path / "articles" / "reports" / "weekly.md").read_text()
+    copy = (tmp_path / "articles" / "reports" / "weekly.md").read_text()
+    assert f"[^{taken}]: retracted" in copy and '"Lead with the risk' not in copy, copy
 
 
 def test_an_article_citing_a_record_a_caller_took_back_runs_inside_its_cooldown(tmp_path: Path) -> None:

@@ -939,7 +939,7 @@ def test_the_lines_a_failed_model_call_says_for_a_refused_key_and_any_other_stat
             seen.append(str(failed.value))
         handler.close()
     notes = FakeConnector("notes", [Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z",
-                                           body="It renewed.", fields={"subject": "the Alder deal"})])
+                                           body="It renewed.", fields={"subject": "the Alder plan"})])
     linking = workspace(tmp_path / "linking", extraction=FakeExtraction(), notes=notes)
     linking.decider = HttpDecider(ModelSpec("typesafe", "jev-1.13.0", job="decision", retries=0), key=lambda: "k",
                                   send=lambda url, headers, data: (404, {}, b""))

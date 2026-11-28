@@ -407,7 +407,7 @@ class Cerebro:
         self._own_extraction = extraction is None
         self.extraction = extraction or FactoidExtraction(self.root, self.models["extraction"],
                                                           key=self._compile_key, kinds=project.kinds,
-                                                          gateway=self.gateway, mask=lambda text: self.mask_every()(text),
+                                                          gateway=self.gateway, mask=self.mask_quoted,
                                                           speakers=lambda source: getattr(
                                                               self.connectors.get(source), "speaker_pattern", ""))
         own_id = self.settings.get("id")
@@ -477,7 +477,8 @@ class Cerebro:
         """What agents run on: the run handed in, as a test's is, else the compilation model of settings."""
         if handed is None:
             return PydanticRun.from_spec(self.models["compilation"], clock=self.clock, zone=self.zone, root=self.root,
-                                         key=self._compile_key, masks=self.mask_every, gateway=self.gateway)
+                                         key=self._compile_key, masks=self.mask_every, gateway=self.gateway,
+                                         quoted=self.mask_quoted)
         if isinstance(handed, PydanticRun) and handed.masks is None:
             handed.masks = self.mask_every
         return handed
@@ -595,6 +596,11 @@ class Cerebro:
             return self.mask
         every = self.every()
         return lambda text: self.mask(every(text))
+
+    def mask_quoted(self, text: str) -> str:
+        """A provider's reply that a failed model call quotes, masked of the values `mask_every` masks, whole and in
+        each run of six characters or more, as `Scrubber.quoted` masks it."""
+        return self.mask.quoted(self.every().quoted(text) if self.every is not None else text)
 
     def refresh_mask(self) -> None:
         """Read the secrets store again before the next masked write, to take a secret another process added. When
@@ -861,7 +867,7 @@ class Cerebro:
             key = self.model_key(spec)
             if key():
                 return HttpDecider(spec, key=key, route=self.gateway.route(spec.provider),
-                                   mask=lambda text: self.mask_every()(text))
+                                   mask=self.mask_quoted)
             why = (f"models.decision has no key: {spec.key_name} is not in the secrets store and {spec.variable} is "
                    "not set")
         else:
@@ -915,7 +921,7 @@ class Cerebro:
                                   f"secrets set {spec.key_name}, or export {spec.variable}")
         # a list's arrangement names every item once, and a model that reasons thinks from the same room
         asker = self.asker or PydanticRewriter.from_spec(spec, key=self._compile_key, masks=self.mask_every,
-                                                         what=prompt, gateway=self.gateway,
+                                                         what=prompt, gateway=self.gateway, quoted=self.mask_quoted,
                                                          max_tokens=32_000 if job == "compilation" else None)
         return Held(asker, self.ledger, job, spec, self.clock, prompt).rewrite(system, request)[0]
 
