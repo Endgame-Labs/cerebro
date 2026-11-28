@@ -567,9 +567,11 @@ class StoreLookup(Lookup):
                  root: Path | None = None, agent_text: list[str] | None = None,
                  masks: Callable[[], Callable[[str], str]] | None = None,
                  fiscal: Callable[[], tuple[int | None, str | None]] | None = None,
-                 collections: Callable[[], set[str]] | None = None):
+                 collections: Callable[[], set[str]] | None = None,
+                 leftover: Callable[[Identity], bool] | None = None):
         self.store = store
         self.collections = collections  # the collections the workspace's agents keep, beside those holding articles
+        self.leftover = leftover  # whether an article is one a one-article agent left behind, as status names it
         self.masks = masks  # gives a mask of every value the secrets store holds, for what a caller sends
         self.extraction = extraction
         self.kinds = list(kinds or [])
@@ -1278,7 +1280,8 @@ class StoreLookup(Lookup):
         notes: list[str] = []
         kept = self._masked(text, notes)
         told = tell_workspace(self.store, self.extraction, caller, kept, target, as_, kind, clock=self.clock,
-                          decider=self.decider, ledger=self.ledger, decision_model=self.decision_model, root=self.root)
+                          decider=self.decider, ledger=self.ledger, decision_model=self.decision_model, root=self.root,
+                          leftover=self.leftover)
         told.notes += notes
         return told
 
