@@ -80,6 +80,7 @@ from .records import (
     Proposal,
     _proposal,
     _refuse_secret,
+    _refuse_secret_key,
     _slug,
     named_alike,
     proposals,
@@ -279,15 +280,15 @@ def left_first_run(store: Store) -> bool:
                     or p.kind in ("article.archive", "article.merge")) for p in proposals(store))
 
 
-def renewed(store: Store, sources: Collection[str], payload: Mapping[str, Any], since: str) -> bool:
-    """Whether something new names what a deferred admit named: a record one of `sources` holds, dated after `since`,
-    that the admit's keys or name would bind. A deferral holds until then."""
+def renewed(store: Store, sources: Collection[str], article: str, payload: Mapping[str, Any], since: str) -> bool:
+    """Whether something new names what a deferred admit of `article` named: a record one of `sources` holds, dated
+    after `since`, that the admit's keys or name would bind. A deferral holds until then."""
     keys = {str(k): list(v) for k, v in dict(payload.get("keys") or {}).items() if isinstance(v, list)}
     name = str(payload.get("name") or payload.get("title") or "")
     for source in sources:
         for row in store.state(f"held:{source}") or []:
             record = record_from(row)
-            if record.at and since and record.at > since and would_bind(store, keys, name, record):
+            if record.at and since and record.at > since and would_bind(store, article, keys, name, record):
                 return True
     return False
 
@@ -341,7 +342,7 @@ def _news(store: Store, extraction: Extraction | None, sources: Collection[str],
     for a in articles:
         found = store.article(a)
         named = {"keys": found.identity.keys, "name": found.identity.title} if found is not None else payload
-        if renewed(store, sources, named, since):
+        if renewed(store, sources, a, named, since):
             return True
     return False
 
@@ -680,6 +681,14 @@ def holder(store: Store, collection: str, key: str, value: str, but: str = "") -
     if weights_of(store).get(key) == 0:
         return None
     return next((id for id in store.bound(key, value) if id != but and id.startswith(collection + "/")), None)
+
+
+def held_key(store: Store, article: Identity, keys: dict[str, list[str]]) -> str:
+    """The first of `keys` that binds `article`, as `holder` reads them, written as the article holds it, such as
+    `code T-1`: empty when none does."""
+    return next((f"{key} {held}" for key, values in keys.items() for value in values
+                 if holder(store, article.collection, key, value) == article.id
+                 for held in article.keys.get(key, []) if str(held).lower() == str(value).lower()), "")
 
 
 def address_form(keys: dict[str, list[Any]]) -> dict[str, list[str]]:
@@ -1268,19 +1277,17 @@ class _Curation:
 
     def _existing(self, name: str, keys: dict[str, list[str]], at_path: Identity | None = None,
                   record: tuple[str, str] | None = None) -> Identity | None:
-        """The article an admit names, archived or not: one a key that names the thing binds, under any name, but not
-        one it binds only by keys that name no one thing, as a name, that `same_thing` tells apart from it, as binding
-        does; else `at_path`, the one at the path it gave; else the one its name or an alias it gives finds, as
-        `_named` reads them, unless an admit by name alone is another thing by `one_thing`. So an admit finds an
-        archived article by every name it answers to."""
+        """The article an admit names, archived or not: one a key binds, under any name, but not one `same_thing`
+        tells apart from it, as binding does; else `at_path`, the one at the path it gave; else the one its name or an
+        alias it gives finds, as `_named` reads them, unless an admit by name alone is another thing by `one_thing`. So
+        an admit finds an archived article by every name it answers to."""
         moved, weights = redirects(self.store), weights_of(self.store)
         held = [(key, id) for key, values in keys.items() for value in values
                 if (id := holder(self.store, self.collection, key, value))]
-        strong = {id for key, id in held if weights.get(key, 0) > 0}
-        by_key = list(dict.fromkeys(id for _, id in held if id in strong
-                                    or same_thing(keys, self.find(id).keys, weights) is not False))
+        by_key = list(dict.fromkeys(id for _, id in held if same_thing(keys, self.find(id).keys, weights) is not False))
         if len(by_key) > 1:
-            raise CurateError(f"the keys of {name} bind {', '.join(by_key)}: admit one article, or merge them first")
+            bound = ", ".join(f"{id} ({held_key(self.store, self.find(id), keys)})" for id in by_key)
+            raise CurateError(f"the keys of {name} bind {bound}: admit one article, or merge them first")
         if by_key:
             return self.find(by_key[0])
         if at_path is not None:
@@ -1318,6 +1325,7 @@ class _Curation:
         if not name.strip():
             raise CurateError("admit names no article: give the name of the thing, as its records write it")
         keys = own_values(address_form(keys), name)
+        _refuse_secret_key(self.store, self.collection, keys, CurateError)
         # a name with no record may give a path or a collection, unless it is a value of a key the admit binds, such
         # as a name holding a slash: that one is only looked for at its exact path
         read = record is None and not any(v.strip().casefold() == name.strip().casefold()
@@ -1328,8 +1336,10 @@ class _Curation:
         existing = self._existing(name, keys, at_path, record)
         yes = self.yes()
         if existing is not None and existing.status == "active" and not yes:
-            raise CurateError(f"admit: {existing.id} is in the working set already: to change its keys or links, use "
-                              "link, and to change your note to its writers, use instruct")
+            held = held_key(self.store, existing, keys)
+            raise CurateError(f"admit: {existing.id} is in the working set already{held and f', and holds the key {held}'}"
+                              ": to change its keys or links, use link, and to change your note to its writers, use "
+                              "instruct")
         if existing is None and read and _lower_path(_link_path(name)):
             raise CurateError(f"admit: {name.strip()} reads as an article's path, and {self.collection} holds no such "
                               "article: give a name, with a space on each side of a slash in it, or name its record")
@@ -1516,13 +1526,15 @@ class _Curation:
             raise CurateError(f"admit: a proposal for {collection} gives no reason: say in one line why it belongs "
                               "there")
         keys = own_values(address_form(keys), name)
+        _refuse_secret_key(self.store, collection, keys, CurateError)
         target = _new_path(collection, name)
-        there = [id for id in dict.fromkeys([*self.store.named(name.strip()), *(
-            id for key, values in keys.items() for value in values for id in self.store.bound(key, value))])
-            if id.startswith(collection + "/") and working(self.store, id)]
+        by_key = (holder(self.store, collection, key, value) for key, values in keys.items() for value in values)
+        there = [id for id in dict.fromkeys([*self.store.named(name.strip()), *filter(None, by_key)])
+                 if id.startswith(collection + "/") and working(self.store, id)]
         if there:
-            raise CurateError(f"admit: {there[0]} is in the working set already: to change its keys or links, use link "
-                              f"with collection {collection}")
+            held = held_key(self.store, self.find(there[0], collection=collection), keys)
+            raise CurateError(f"admit: {there[0]} is in the working set already{held and f', and holds the key {held}'}"
+                              f": to change its keys or links, use link with collection {collection}")
         fields = {str(k).strip(): v for k, v in (fields or {}).items()}
         if refused := [why for k, v in fields.items() if (why := field_refused(name, k, v))]:
             raise CurateError(f"admit: {'; '.join(refused)}")

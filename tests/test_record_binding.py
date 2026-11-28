@@ -5,8 +5,8 @@ such as its parties' addresses and their domains, or the header lines of a note 
 key never binds the record, an admit of the record does not take it, and the record's facts still link by it. A
 record is matched within its own collection, so it stays held for that
 collection's curator while another collection's article holds a key it carries. The article an admit makes of a
-record binds that record, whatever keys it holds. A name binds a record of that name only while no key that names one
-thing holds other values on the two.
+record binds that record, whatever keys it holds. A name binds a record of that name, and a key a record that holds
+it, only while no key that names one thing tells the two apart: the strongest such key on both holds other values.
 """
 
 from __future__ import annotations
@@ -83,7 +83,7 @@ def test_a_record_that_shares_only_its_name_with_an_article_binds_it_only_when_n
     carrier = replace(bare, id="4", keys={"name": ["Unit 7"], "serial": ["S4"], "code": ["A9"]}, carried=["code"])
     _hold(store, "src", one, other, bare, carrier)  # a key the record only carries tells nothing apart
     keys = one.keys if by_record else {"code": ["A1"], "tag": ["red"]}
-    assert [r.id for r in (one, other, bare, carrier) if would_bind(store, keys, "Unit 7", r)] == ["1", "3", "4"]
+    assert [r.id for r in (one, other, bare, carrier) if would_bind(store, "parts/unit-7", keys, "Unit 7", r)] == ["1", "3", "4"]
     admitted = _admit(store, tmp_path, one) if by_record else _admit(store, tmp_path, None, name="Unit 7", keys=keys)
     assert "'admitted': 'parts/unit-7'" in admitted
     assert [h.id for h in held_for(store, "parts", ["src"]).items] == ["2"]
@@ -94,6 +94,33 @@ def test_a_record_that_shares_only_its_name_with_an_article_binds_it_only_when_n
     store.set_identity(gone)
     _hold(store, "src", replace(other, revision="2"))
     assert "'admitted': 'parts/unit-7-2'" in _admit(store, tmp_path, other)  # back by its own record: no merge asked
+
+
+def test_a_record_that_shares_a_key_with_an_article_is_another_thing_while_a_stronger_key_differs(
+        tmp_path: Path) -> None:
+    store = MemoryStore()
+    store.weights = {"code": 100, "domain": 10}  # two things may share a domain, never a code
+    held = {"code": ["A1"], "domain": ["alder.example"]}
+    store.create(Identity("parts/one", "parts", "One", held, "active"))
+    two = Record(id="2", source="src", revision="1", keys={"code": ["A2"], "domain": ["alder.example"]},
+                 fields={"title": "Two"}, into="parts")
+    _hold(store, "src", two)
+    assert bound_to(store, two) == [] and not would_bind(store, "parts/one", held, "One", two)
+    assert [h.id for h in held_for(store, "parts", ["src"]).items] == ["2"]
+    assert "'admitted': 'parts/two'" in _admit(store, tmp_path, two, keys=two.keys)  # its own article, as it is held
+    assert bound_to(store, two) == ["parts/two"]
+
+
+def test_an_admit_counts_no_record_by_a_key_it_leaves_on_the_article_that_holds_it(tmp_path: Path) -> None:
+    store = MemoryStore()
+    store.weights = {"code": 100, "domain": 10}
+    store.create(Identity("parts/one", "parts", "One", {"code": ["A1"], "domain": ["alder.example"]}, "archived"))
+    three = Record(id="3", source="src", revision="1", keys={"domain": ["alder.example"]}, into="parts")
+    _hold(store, "src", three)
+    keys = {"code": ["A2"], "domain": ["alder.example"]}
+    assert not would_bind(store, "parts/two", keys, "Two", three)
+    assert "'admitted': 'parts/two'" in _admit(store, tmp_path, None, name="Two", keys=keys)
+    assert bound_to(store, three) == ["parts/one"]  # the domain stays on parts/one
 
 
 @pytest.mark.parametrize("names, title", [(["Ann Lee"], "Ann Lee"), (None, "Ann Lee"), (["Ann Lee"], "Ann Lee Park")],
@@ -203,6 +230,16 @@ def test_a_record_is_held_for_its_own_collection_while_another_collections_artic
     assert [h.id for h in held_for(store, "parts", ["src"]).items] == ["4"]
     fact = Fact("f4", "Ann said the order ships Friday.", "Ann", "fact", "", "src", record.id)
     assert link(store, fact, record) == ["things/alder"]  # by the key it carries: evidence by link
+
+
+@pytest.mark.parametrize("carried", [["email"], []], ids=["a key it carries", "a key that names it"])
+def test_a_records_fact_links_to_the_article_holding_its_address_in_each_collection(carried: list[str]) -> None:
+    store = MemoryStore()
+    for id in ("members/ada", "guests/ada"):
+        store.create(Identity(id, id.partition("/")[0], "Ada", {"email": ["ada@alder.example"]}, "active"))
+    record = Record(id="5", source="src", revision="1", keys={"email": ["ada@alder.example"]}, carried=carried)
+    fact = Fact("f5", "The order ships Friday.", "", "fact", "", "src", record.id)
+    assert sorted(link(store, fact, record)) == ["guests/ada", "members/ada"]
 
 
 def test_a_note_filed_under_a_collection_binds_its_own_article_and_its_header_lines_bind_nothing(

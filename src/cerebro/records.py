@@ -309,9 +309,9 @@ def _admitted(target: str, payload: dict[str, Any]) -> tuple[str, str, str]:
 def _refuse_secret(store: Store, id: str, name: str = "", keys: dict[str, list[str]] | None = None,
                    error: type[CerebroError] = InputError) -> None:
     """Refuse, as `error`, an admit of a new article whose id would hold a value the secrets store keeps, or whose
-    `name` holds one or the mark a mask left of one, and an admit or a link one of whose `keys` does, as a curator's
-    call or a held record gives it: the store keeps such a name or key masked, and two names or keys that mask alike
-    would be one article's."""
+    `name` holds one or the mark a mask left of one, and an admit or a link with such `keys`, as
+    `_refuse_secret_key` reads them: the store keeps such a name masked, and two names that mask alike would be one
+    article's."""
     from .secrets import MARK  # here: the secrets module reads source files, which load this one
 
     mask = store.masks() if store.masks is not None else None
@@ -319,10 +319,21 @@ def _refuse_secret(store: Store, id: str, name: str = "", keys: dict[str, list[s
         raise error(f"admit into {id.rpartition('/')[0]}: its name holds a value the secrets store keeps, which "
                     "its article's id would hold, so nothing is admitted: give a name without the value, or "
                     "change the stored value")
+    _refuse_secret_key(store, id.rpartition("/")[0], keys, error)
+
+
+def _refuse_secret_key(store: Store, collection: str, keys: dict[str, list[str]] | None,
+                       error: type[CerebroError]) -> None:
+    """Refuse, as `error`, `keys` of `collection` one of which holds a value the secrets store keeps or the mark a
+    mask left of one, as a curator's call or a held record gives it: the store keeps such a key masked, and two keys
+    that mask alike would bind one article, so this comes before anything a key binds is looked for."""
+    from .secrets import MARK  # here: the secrets module reads source files, which load this one
+
+    mask = store.masks() if store.masks is not None else None
     if mask is not None and (key := next((k for k, vs in (keys or {}).items()
                                           if any(MARK in mask(v) for v in vs or [])), "")):
-        raise error(f"{id.rpartition('/')[0]}: its {key} key holds a value the secrets store keeps, which its "
-                    "article's keys would hold, so nothing of it lands: change the stored value")
+        raise error(f"{collection}: its {key} key holds a value the secrets store keeps, which its article's keys "
+                    "would hold, so nothing of it lands: change the stored value")
 
 
 # -- who may do what ------------------------------------------------------------------------------------------------

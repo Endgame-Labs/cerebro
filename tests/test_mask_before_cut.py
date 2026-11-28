@@ -1031,7 +1031,8 @@ def test_an_admit_whose_id_would_hold_a_stored_value_however_slugged_is_refused_
 
 @pytest.mark.parametrize(("tool", "asked", "refused"), [
     ("admit", {"name": HELD_IN_ID[1]}, "its name holds"),
-    ("admit", {"name": "Juniper", "keys": {"code": [SECRETS["plain"]]}}, "its code key holds"),
+    ("admit", {"name": "Birch", "keys": {"code": [SECRETS["plain"]]}}, "its code key holds"),
+    ("admit", {"name": "Birch", "collection": "parts", "keys": {"code": [SECRETS["plain"]]}}, "its code key holds"),
     ("link", {"article": "things/juniper", "keys": {"code": [SECRETS["plain"]]}}, "its code key holds")])
 def test_an_agents_admit_whose_id_would_hold_a_stored_value_the_mask_misses_or_whose_key_holds_one_is_refused(
         tmp_path: Path, tool: str, asked: dict[str, Any], refused: str) -> None:
@@ -1039,6 +1040,8 @@ def test_an_agents_admit_whose_id_would_hold_a_stored_value_the_mask_misses_or_w
 
     said: list[str] = []
     root = first_workspace(tmp_path / "ws")
+    (root / "agents" / "parts").mkdir()
+    (root / "agents" / "parts" / "curator.md").write_text(CURATES)
 
     def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         if not any(isinstance(m, ModelResponse) for m in messages):
@@ -1048,7 +1051,8 @@ def test_an_agents_admit_whose_id_would_hold_a_stored_value_the_mask_misses_or_w
 
     with Cerebro(root, trusted=True, extraction=FakeExtraction(), secrets=FakeSecrets(SECRETS),
                  decider=FakeDecider(), agent_run=PydanticRun(FunctionModel(model)), clock=lambda: DAY) as workspace:
-        workspace.store.create(Identity("things/juniper", "things", "Juniper", {"code": ["j-1"]}, "archived"))
+        workspace.store.create(Identity("things/juniper", "things", "Juniper", {"code": [SECRETS["angle"]]}))
+        workspace.store.create(Identity("parts/juniper", "parts", "Juniper", {"code": [SECRETS["angle"]]}))
         workspace.curate(workspace.agent("things/curator"))
         rows = workspace.call(YOU, "query", {"from": "proposals"}).get("items", [])
     assert rows == [] and f"{refused} a value the secrets store keeps" in said[0], said
