@@ -585,7 +585,7 @@ def test_a_near_match_is_judged_through_the_pass_held_to_the_extraction_cap_and_
         root.mkdir()
         decider = FakeDecider()
         records = [Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z", body="It renewed.",
-                          fields={"subject": "the Alder deal"})]
+                          fields={"subject": "the Alder plan"})]
         cerebro = workspace(root, extraction=FakeExtraction(), notes=FakeConnector("notes", records),
                         settings=f"budget: {{ extraction_daily_usd: {cap} }}\n")
         cerebro.decider = decider
@@ -618,7 +618,7 @@ def test_near_matches_that_fail_are_one_line_in_the_pass_and_each_fact_keeps_its
     cerebro.run_once()  # each article is seen, so no later pass links its facts again by their names alone
     for id, body in (("n1", "It renewed."), ("n2", "It grew.")):
         notes.add(Record(id=id, source="notes", revision="1", at="2026-11-10T09:00:00Z", body=body,
-                         keys={"project": ["Birch"]}, fields={"subject": "the Alder deal"}))
+                         keys={"project": ["Birch"]}, fields={"subject": "the Alder plan"}))
     result = cerebro.run_once()
     facts = sorted(cerebro.extraction.facts(record=id)[0].id for id in ("n1", "n2"))
     assert result.failed == {"facts": "linking 2 facts by a near match failed: rune answered HTTP 400: check the "

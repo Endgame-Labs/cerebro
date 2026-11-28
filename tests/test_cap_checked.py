@@ -230,7 +230,7 @@ def _near_road(tmp_path: Path, decider: Any, store: Any) -> None:
     from cerebro.fakes import FakeConnector, FakeExtraction
 
     record = Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z", body="It renewed.",
-                    fields={"subject": "the Alder deal"})
+                    fields={"subject": "the Alder plan"})
     (tmp_path / "settings.yaml").write_text("budget: { extraction_daily_usd: 1 }\n")
     store.create(Identity("things/alder", "things", "Alder"))
     Cerebro(tmp_path, store=store, extraction=FakeExtraction(), clock=lambda: NOW, decider=decider,
