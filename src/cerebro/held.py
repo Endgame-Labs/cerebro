@@ -451,7 +451,7 @@ def is_it(store: Store, standing: StandIn, record: Record) -> bool:
     record the article's keys or name would bind."""
     if standing.record is not None:
         return standing.record == (record.source, record.id)
-    return would_bind(store, standing.keys, standing.name, record)
+    return would_bind(store, standing.article, standing.keys, standing.name, record)
 
 
 def links_to(standing: StandIn, pairs: set[tuple[str, str]]) -> bool:

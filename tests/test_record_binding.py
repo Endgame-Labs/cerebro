@@ -83,7 +83,7 @@ def test_a_record_that_shares_only_its_name_with_an_article_binds_it_only_when_n
     carrier = replace(bare, id="4", keys={"name": ["Unit 7"], "serial": ["S4"], "code": ["A9"]}, carried=["code"])
     _hold(store, "src", one, other, bare, carrier)  # a key the record only carries tells nothing apart
     keys = one.keys if by_record else {"code": ["A1"], "tag": ["red"]}
-    assert [r.id for r in (one, other, bare, carrier) if would_bind(store, keys, "Unit 7", r)] == ["1", "3", "4"]
+    assert [r.id for r in (one, other, bare, carrier) if would_bind(store, "parts/unit-7", keys, "Unit 7", r)] == ["1", "3", "4"]
     admitted = _admit(store, tmp_path, one) if by_record else _admit(store, tmp_path, None, name="Unit 7", keys=keys)
     assert "'admitted': 'parts/unit-7'" in admitted
     assert [h.id for h in held_for(store, "parts", ["src"]).items] == ["2"]
@@ -105,10 +105,22 @@ def test_a_record_that_shares_a_key_with_an_article_is_another_thing_while_a_str
     two = Record(id="2", source="src", revision="1", keys={"code": ["A2"], "domain": ["alder.example"]},
                  fields={"title": "Two"}, into="parts")
     _hold(store, "src", two)
-    assert bound_to(store, two) == [] and not would_bind(store, held, "One", two)
+    assert bound_to(store, two) == [] and not would_bind(store, "parts/one", held, "One", two)
     assert [h.id for h in held_for(store, "parts", ["src"]).items] == ["2"]
     assert "'admitted': 'parts/two'" in _admit(store, tmp_path, two, keys=two.keys)  # its own article, as it is held
     assert bound_to(store, two) == ["parts/two"]
+
+
+def test_an_admit_counts_no_record_by_a_key_it_leaves_on_the_article_that_holds_it(tmp_path: Path) -> None:
+    store = MemoryStore()
+    store.weights = {"code": 100, "domain": 10}
+    store.create(Identity("parts/one", "parts", "One", {"code": ["A1"], "domain": ["alder.example"]}, "archived"))
+    three = Record(id="3", source="src", revision="1", keys={"domain": ["alder.example"]}, into="parts")
+    _hold(store, "src", three)
+    keys = {"code": ["A2"], "domain": ["alder.example"]}
+    assert not would_bind(store, "parts/two", keys, "Two", three)
+    assert "'admitted': 'parts/two'" in _admit(store, tmp_path, None, name="Two", keys=keys)
+    assert bound_to(store, three) == ["parts/one"]  # the domain stays on parts/one
 
 
 @pytest.mark.parametrize("names, title", [(["Ann Lee"], "Ann Lee"), (None, "Ann Lee"), (["Ann Lee"], "Ann Lee Park")],

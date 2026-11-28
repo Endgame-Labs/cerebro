@@ -280,15 +280,15 @@ def left_first_run(store: Store) -> bool:
                     or p.kind in ("article.archive", "article.merge")) for p in proposals(store))
 
 
-def renewed(store: Store, sources: Collection[str], payload: Mapping[str, Any], since: str) -> bool:
-    """Whether something new names what a deferred admit named: a record one of `sources` holds, dated after `since`,
-    that the admit's keys or name would bind. A deferral holds until then."""
+def renewed(store: Store, sources: Collection[str], article: str, payload: Mapping[str, Any], since: str) -> bool:
+    """Whether something new names what a deferred admit of `article` named: a record one of `sources` holds, dated
+    after `since`, that the admit's keys or name would bind. A deferral holds until then."""
     keys = {str(k): list(v) for k, v in dict(payload.get("keys") or {}).items() if isinstance(v, list)}
     name = str(payload.get("name") or payload.get("title") or "")
     for source in sources:
         for row in store.state(f"held:{source}") or []:
             record = record_from(row)
-            if record.at and since and record.at > since and would_bind(store, keys, name, record):
+            if record.at and since and record.at > since and would_bind(store, article, keys, name, record):
                 return True
     return False
 
@@ -342,7 +342,7 @@ def _news(store: Store, extraction: Extraction | None, sources: Collection[str],
     for a in articles:
         found = store.article(a)
         named = {"keys": found.identity.keys, "name": found.identity.title} if found is not None else payload
-        if renewed(store, sources, named, since):
+        if renewed(store, sources, a, named, since):
             return True
     return False
 

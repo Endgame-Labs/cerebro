@@ -658,7 +658,7 @@ def _bound_alone(store: Store, rows: list[Row], held: list[Record]) -> set[tuple
         found = set().union(near.get(row.name.strip().lower(), set()),
                             *(near.get(str(v).strip().lower(), set()) for vs in row.keys.values() for v in vs))
         row.binds = [(held[n].source, held[n].id) for n in sorted(found)
-                     if would_bind(store, row.keys, row.name, held[n])]
+                     if would_bind(store, row.path, row.keys, row.name, held[n])]
     return {bound for row in rows for bound in row.binds}
 
 

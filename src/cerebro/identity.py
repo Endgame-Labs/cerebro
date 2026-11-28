@@ -222,15 +222,19 @@ def _keyed(store: Store, record: Record, keys: dict[str, list[str]]) -> list[str
     return [id for id in found if id in strong or not _apart(store, record, id)]
 
 
-def would_bind(store: Store, keys: dict[str, list[object]], title: str, record: Record) -> bool:
-    """Whether an article with these keys and this title, once admitted, binds `record`, by the rules `bound_to` reads
+def would_bind(store: Store, article: str, keys: dict[str, list[object]], title: str, record: Record) -> bool:
+    """Whether `article`, once admitted with these keys and this title, binds `record`, by the rules `bound_to` reads
     the store by: a key value the record carries, matched without regard to case, or a name it carries that is the
-    title, unless `_apart` tells the two apart."""
-    want = {(k, str(v).lower()) for k, values in keys.items() for v in values}
+    title, unless `_apart` tells the two apart. A key another article of its collection holds stays there, as an
+    admit leaves it, so it binds nothing here."""
+    from .curate import _held_elsewhere, address_form  # curate reads this module
+
+    kept = _held_elsewhere(store, article, address_form(keys))[0]
+    want = {(k, str(v).lower()) for k, values in kept.items() for v in values}
     naming = naming_keys(record)
     shared = want & {(k, str(v).lower()) for k, values in naming.items() for v in values}
-    return not _apart(store, record, keys) and (bool(shared) or bool(title) and any(
-        name.lower() == title.strip().lower() and not _namesake(store, record, name, keys)
+    return not _apart(store, record, kept) and (bool(shared) or bool(title) and any(
+        name.lower() == title.strip().lower() and not _namesake(store, record, name, kept)
         for name in _header_names(record, naming)))
 
 
