@@ -984,8 +984,7 @@ def test_an_emails_fields_land_on_what_it_is_logged_on_and_a_fact_of_its_text_li
 
     store, email = MemoryStore(), connector.get(sf_id("02s", 1))  # logged on Acme, between Wile and the login
     store.create(Identity("accounts/acme-corp", "accounts", "Acme Corp", {"salesforce_id": [ACME]}))
-    store.create(Identity("people/wile-coyote", "people", "Wile Coyote", {"salesforce_id": [sf_id("003", 1)],
-                                                                         "email": ["wile@acme.example"]}))
+    store.create(Identity("people/wile-coyote", "people", "Wile Coyote", {"email": ["wile@acme.example"]}))
     assert own_articles(store, email) == ["accounts/acme-corp"]  # an address points at its person, and names no email
     fact = Fact("fact_1", "Three years works if the price holds.", "", "fact", "", "crm", email.id)
     assert sorted(link(store, fact, email)) == ["accounts/acme-corp", "people/wile-coyote"]
