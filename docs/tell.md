@@ -166,7 +166,7 @@ Every change needs a target. A sentence that asks for a change to another articl
 Handed back the change in "Archive Birch too.": it asks for a change to another article, so tell it again with that article as the target.
 ```
 
-An act into a collection with no curator is refused, since nothing would carry it out.
+An act into a collection with no curator is refused, since nothing would carry it out. The one exception is an article whose agent file you renamed or removed: an archive takes it out at once, and an admit brings it back at once.
 
 ## Good to know
 

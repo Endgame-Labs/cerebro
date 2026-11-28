@@ -1092,6 +1092,9 @@ def status(root: Path | None, as_json: bool) -> None:
     _echo(f"working   {_count(data['working_set'], 'article')} in the working set")
     if data["archived"]:
         _echo(f"archived  {_count(data['archived'], 'article')} out of the working set")
+    for id in data["leftover"]:
+        _echo(f"leftover  {id}: agents/{id}.md is gone, so no agent writes it. It stays in the working set until you "
+              f"run cerebro archive {id}")
     if data["compile_order"]:
         _echo(f"order     {data['compile_order']}")
     for agent, run in data["last_runs"].items():
@@ -1695,8 +1698,14 @@ def _holding(store: Any, collection: str, name: str) -> list[str]:
 ONE_PASS = "cerebro serve --once runs one pass now."
 
 
-def _accepted(told: Any, shown: str, does: str = "carries it out") -> list[str]:
-    """The line a command a caller sent reads: accepted, and when its curator acts on it."""
+def _accepted(store: Any, told: Any, shown: str, does: str = "carries it out") -> list[str]:
+    """The lines a command a caller sent reads: what it did, when no curator was needed to carry it out, else that it
+    is accepted, and when its curator acts on it."""
+    from .curate import carried_out
+    from .records import _proposal
+
+    if carried_out(_proposal(store, told.proposals[0])):
+        return told.notes
     return [f"accepted  {shown} as {told.proposals[0]}: its curator {does} on its next run. {ONE_PASS}"]
 
 
@@ -1711,7 +1720,7 @@ def _admit_article(workspace: Any, article: Any) -> list[str]:
         told = workspace.tell(YOU, article.title or article.id, target=article.id, kind="article.admit")
     except CerebroError as error:
         raise CerebroError(f"admit {article.id}: {str(error).removeprefix('tell: ')}") from error
-    return _accepted(told, article.id)
+    return _accepted(workspace.store, told, article.id)
 
 
 def _admit_one(workspace: Any, text: str) -> list[str]:
@@ -1757,7 +1766,7 @@ def _admit_one(workspace: Any, text: str) -> list[str]:
     if articles:
         return _admit_article(workspace, store.article(articles[0]).identity)
     told = workspace.masked(admit_by_hand(store, workspace.extraction, YOU, collection, name, clock=workspace.clock))
-    return _accepted(told, f"{collection}/{name.strip()}")
+    return _accepted(store, told, f"{collection}/{name.strip()}")
 
 
 @main.command()
@@ -1820,7 +1829,8 @@ def _archived_one(store: Any, text: str) -> Any:
 def archive(names: tuple[str, ...], root: Path | None) -> None:
     """Take an article out of the working set, by its path, as <collection>/<name>, or by its title. It is your
     decision, so it is accepted as you send it, and the collection's curator archives it on its next run: then a
-    query leaves it out and no agent writes it. Its file and what it has stay. cerebro admit brings it back."""
+    query leaves it out and no agent writes it. Its file and what it has stay. cerebro admit brings it back. An
+    article whose one-article agent file is gone, in a collection with no curator, is archived at once."""
     from .identity import in_working_set
     from .records import archive_by_hand
 
@@ -1833,9 +1843,9 @@ def archive(names: tuple[str, ...], root: Path | None) -> None:
             _echo(f"{article.id} is already out of the working set.")
             return
         told = workspace.masked(archive_by_hand(workspace.store, workspace.extraction, YOU, article.id,
-                                                clock=workspace.clock, root=workspace.root))
-    for line in _accepted(told, article.id, "archives it"):
-        _echo(line)
+                                                clock=workspace.clock, root=workspace.root, leftover=workspace.leftover))
+        for line in _accepted(workspace.store, told, article.id, "archives it"):
+            _echo(line)
 
 
 @main.command()

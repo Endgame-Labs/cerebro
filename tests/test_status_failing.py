@@ -15,9 +15,10 @@ from test_thin_path import WEEKLY
 
 from cerebro import Cerebro, cli
 from cerebro.article import Identity
+from cerebro.caller import Caller
 from cerebro.cli import main
 from cerebro.fakes import FakeConnector, FakeExtraction, FakeSecrets, MemoryStore
-from cerebro.records import RETRY
+from cerebro.records import RETRY, Proposal, propose
 from cerebro.store import Store
 
 NOW = datetime(2026, 11, 19, 10, 0, tzinfo=UTC)
@@ -210,6 +211,26 @@ def test_requests_and_archived_articles_are_counted(tmp_path: Path, monkeypatch:
     assert data["requests"] == {"total": 4, "hits": 3, "misses": 1} and data["archived"] == 1
 
 
+def test_an_article_whose_one_article_agent_file_is_gone_is_named_with_how_to_archive_it(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Not one whose file is there but refused, one another agent writes, or one whose archive waits for a curator."""
+    root = lay_out_workspace(tmp_path)
+    (root / "agents" / "reports" / "broken.md").write_text("---\nheartbeat: [weekly\n---\n")
+    (root / "agents" / "things").mkdir()
+    (root / "agents" / "things" / "article.md").write_text(WEEKLY)  # writes each article of things
+    (root / "agents" / "projects").mkdir()
+    (root / "agents" / "projects" / "curator.md").write_text("---\nheartbeat: [manual]\n---\n\nKeep projects.\n")
+    store = MemoryStore()
+    for id in ("reports/week", "reports/broken", "things/old", "projects/gone"):  # each as a pass births it
+        store.create(Identity(id, id.partition("/")[0], id, admitted_by=Caller(id, "agent")))
+    you = Caller("you", "person")
+    propose(store, Proposal("p_gone", "article.archive", "projects/gone", you, "2026-11-19T09:00:00Z",
+                            status="accepted", decided_by=you, decided_at="2026-11-19T09:00:00Z"))
+    lines = [line for line in status(monkeypatch, root, store).output.splitlines() if line.startswith("leftover")]
+    assert len(lines) == 1 and lines[0].startswith("leftover  reports/week: ") and \
+        lines[0].endswith("cerebro archive reports/week"), lines
+
+
 def test_the_plain_closing_line_is_the_printers_own(capsys: pytest.CaptureFixture[str]) -> None:
     from cerebro.output import Printer
 
@@ -232,6 +253,7 @@ def test_every_new_line_in_every_state_says_no_page_section_or_brain(
     spend(store, "2026-11-19T00:05:00Z", "compilation", 60.0)
     store.append("mcp-requests", {"at": "2026-11-19T09:00:00Z", "tool": "find", "result": "miss"})
     store.create(Identity("things/gone", "things", "Gone", status="archived"))
+    store.create(Identity("reports/week", "reports", "Week", admitted_by=Caller("reports/week", "agent")))
     said = status(monkeypatch, root, store).output + status(monkeypatch, root, store, "--json").output
     assert not re.search(r"\b(pages?|sections?|brains?)\b", said, re.IGNORECASE), said
 

@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import prompts
-from .article import Article, fields
+from .article import Article, Identity, fields, made_by_its_agent
 from .caller import KIND_WORDS, Caller, check_caller, describe
 from .clock import Clock, stamp, system_clock
 from .connector import Record
@@ -1117,12 +1117,24 @@ CURATED = {"article.admit": "admitted", "article.link": "linked", "article.archi
 def _curated(root: Path | None, collection: str, kind: str) -> None:
     """Refuse an act into a collection of the workspace at `root` that no curator keeps, since none would carry it
     out. With no `root`, the store alone, nothing is refused."""
-    if root is not None and not (root / "agents" / collection / "curator.md").is_file():
+    if not _kept(root, collection):
         raise InputError(f"tell: articles/{collection} has no curator, so nothing is {CURATED[kind]} there")
 
 
-def _planned(store: Store, kind: str, target: str | None, text: str, extraction: Extraction | None = None,
-             root: Path | None = None) -> tuple[str, dict[str, Any]]:
+def _kept(root: Path | None, collection: str) -> bool:
+    """Whether a curator keeps `collection` of the workspace at `root`, or with no `root` may."""
+    return root is None or (root / "agents" / collection / "curator.md").is_file()
+
+
+def _at_once(caller: Caller, kind: str, article: Identity, leftover: Callable[[Identity], bool] | None) -> bool:
+    """Whether a caller's `kind` on `article` is carried out at once where no curator keeps its collection: the
+    article a one-article agent made is archived once `leftover` says no agent writes it, and admitted back."""
+    return caller.kind == "person" and (kind == "article.admit" and made_by_its_agent(article) or
+                                        kind == "article.archive" and leftover is not None and leftover(article))
+
+
+def _planned(store: Store, caller: Caller, kind: str, target: str | None, text: str, extraction: Extraction | None,
+             root: Path | None, leftover: Callable[[Identity], bool] | None) -> tuple[str, dict[str, Any]]:
     """The target and payload of a proposal a tell files, checked before anything is written."""
     target = (target or "").strip()
     if kind == "article.instruct":
@@ -1137,7 +1149,8 @@ def _planned(store: Store, kind: str, target: str | None, text: str, extraction:
     if kind == "article.admit":
         article = _article(store, target)
         if article is not None:
-            _curated(root, article.identity.collection, kind)
+            if not _at_once(caller, kind, article.identity, leftover):
+                _curated(root, article.identity.collection, kind)
             return article.identity.id, {}
         id, collection, title = _admitted(target, {})
         _curated(root, collection, kind)
@@ -1147,7 +1160,8 @@ def _planned(store: Store, kind: str, target: str | None, text: str, extraction:
         article = _article(store, target)
         if article is None:
             raise InputError(f"tell: target {target} is no article: find it first")
-        _curated(root, article.identity.collection, kind)
+        if not _at_once(caller, kind, article.identity, leftover):
+            _curated(root, article.identity.collection, kind)
         if kind == "article.link":
             return article.identity.id, {"text": text}
         if kind == "article.split" and article.identity.id not in redirects(store):
@@ -1186,14 +1200,15 @@ def _other(store: Store, article: Article, text: str) -> str:
 
 
 def _file(store: Store, extraction: Extraction | None, caller: Caller, kind: str, planned: tuple[str, dict[str, Any]],
-          record: Record, at: str, result: TellResult) -> None:
+          record: Record, at: str, result: TellResult, root: Path | None = None) -> None:
     """File one proposal a tell gives, citing its record. A caller's is accepted as it is sent: its admit, link,
-    archive, merge or split is carried out by the collection's curator on its next run, and anything else is applied
-    at once. An agent's or an app's waits for a caller."""
+    archive, merge or split is carried out by the collection's curator on its next run, and anything else, or one in a
+    collection of the workspace at `root` no curator keeps, which only `_at_once` lets through, is applied at once. An
+    agent's or an app's waits for a caller."""
     proposal = Proposal(_new_id("p"), kind, planned[0], caller, at, planned[1], [record.id])
     if caller.kind != "person":
         result.notes.append(f"Filed {proposal.id}, {kind} of {proposal.target}: awaiting review by a caller.")
-    elif kind in APPLIES:
+    elif kind in APPLIES and _kept(root, planned[0].rpartition("/")[0]):
         proposal = replace(proposal, status=ACCEPTED, decided_by=caller, decided_at=at)
         result.notes.append(f"Accepted {proposal.id}, {kind.partition('.')[2]} of {proposal.target}: its curator "
                             "carries it out on its next run.")
@@ -1230,10 +1245,12 @@ def admit_by_hand(store: Store, extraction: Extraction | None, caller: Caller, c
 
 
 def archive_by_hand(store: Store, extraction: Extraction | None, caller: Caller, article: str, *,
-                    clock: Clock = system_clock, root: Path | None = None) -> TellResult:
+                    clock: Clock = system_clock, root: Path | None = None,
+                    leftover: Callable[[Identity], bool] | None = None) -> TellResult:
     """A caller's archive of `article`, by its id, as `cerebro archive` files it. It is filed as a tell's archive is,
     on a record of what the caller said, accepted, and its curator carries it out on its next run: the article
-    leaves the working set, and its file, facts and parts stay."""
+    leaves the working set, and its file, facts and parts stay. One `leftover` names, in a collection no curator
+    keeps, is archived at once."""
     check_caller(caller)
     if caller.kind != "person":
         raise NotAllowed(f"archive by hand is a caller's: {caller.name} files an archive with tell")
@@ -1241,7 +1258,8 @@ def archive_by_hand(store: Store, extraction: Extraction | None, caller: Caller,
     if found is None:
         raise InputError(f"archive {article}: there is no article {article}")
     try:
-        _curated(root, found.identity.collection, "article.archive")
+        if not _at_once(caller, "article.archive", found.identity, leftover):
+            _curated(root, found.identity.collection, "article.archive")
     except InputError as error:
         raise InputError(f"archive {article}: {str(error).removeprefix('tell: ')}") from error
     at = stamp(clock())
@@ -1250,14 +1268,15 @@ def archive_by_hand(store: Store, extraction: Extraction | None, caller: Caller,
                     fields={"target": id, "as": "proposal", "kind": "article.archive"})
     store.keep(record)
     result = TellResult(record.id)
-    _file(store, extraction, caller, "article.archive", (id, {}), record, at, result)
+    _file(store, extraction, caller, "article.archive", (id, {}), record, at, result, root)
     return result
 
 
 def tell(store: Store, extraction: Extraction | None, caller: Caller, text: str, target: str | None = None,
          as_: str | None = None, kind: str | None = None, *, clock: Clock = system_clock,
          decider: Decider | None = None, ledger: Ledger | None = None,
-         decision_model: ModelSpec | None = None, root: Path | None = None) -> TellResult:
+         decision_model: ModelSpec | None = None, root: Path | None = None,
+         leftover: Callable[[Identity], bool] | None = None) -> TellResult:
     """Tell the workspace something. It becomes a first-party record, then facts, proposals, or both, and edits no
     article.
 
@@ -1271,7 +1290,8 @@ def tell(store: Store, extraction: Extraction | None, caller: Caller, text: str,
     the workspace's folder, where an ejected `tell-sort` prompt takes the bundled one's place.
 
     A fact's record goes to the facts layer, and its facts link to `target`. A proposal files one row of `kind`, `article.instruct` when none is
-    given, and a caller's is accepted as it is sent. Everything is checked before the record is written, so a
+    given, and a caller's is accepted as it is sent, or carried out at once as `_at_once` says, `leftover` naming the
+    articles a one-article agent left behind. Everything is checked before the record is written, so a
     refused tell leaves nothing behind.
     """
     check_caller(caller)
@@ -1287,7 +1307,7 @@ def tell(store: Store, extraction: Extraction | None, caller: Caller, text: str,
         raise NotAllowed(f"tell: {caller.name} is a source, and a source speaks through its connector: list the "
                          "record there")
     if as_ or kind:
-        return _tell_as(store, extraction, caller, text, target, as_ or "proposal", kind, clock, root)
+        return _tell_as(store, extraction, caller, text, target, as_ or "proposal", kind, clock, root, leftover)
     why = "this workspace has no decision model to sort a tell into facts and proposals"
     if decider is not None:
         article = _article(store, target)
@@ -1300,12 +1320,13 @@ def tell(store: Store, extraction: Extraction | None, caller: Caller, text: str,
         except _Unsorted as error:
             why = f"the sort did not run: {error}"
         else:
-            return _tell_sorted(store, extraction, caller, text, target, parts, record, clock, root)
+            return _tell_sorted(store, extraction, caller, text, target, parts, record, clock, root, leftover)
     return TellResult(None, returned=[text], notes=[f"Kept nothing, since {why}: {ASK_BACK}."])
 
 
 def _tell_as(store: Store, extraction: Extraction | None, caller: Caller, text: str, target: str | None, lane: str,
-             kind: str | None, clock: Clock, root: Path | None) -> TellResult:
+             kind: str | None, clock: Clock, root: Path | None,
+             leftover: Callable[[Identity], bool] | None) -> TellResult:
     """A tell whose lane is given: a fact, or one proposal of `kind`."""
     _may_tell(caller, lane, None)
     if lane == FACT and kind:
@@ -1317,7 +1338,7 @@ def _tell_as(store: Store, extraction: Extraction | None, caller: Caller, text: 
         if kind not in KINDS:
             raise InputError(f"tell: kind {kind} is not one of {', '.join(KINDS)}: pass one of those")
         _may_tell(caller, lane, kind)
-        planned = _planned(store, kind, target, text, extraction, root)
+        planned = _planned(store, caller, kind, target, text, extraction, root, leftover)
         if kind in RETRACTS:
             _may_take_back(store, extraction, caller, planned[0], "tell")
         _may_file(store, caller, kind, planned)
@@ -1339,7 +1360,7 @@ def _tell_as(store: Store, extraction: Extraction | None, caller: Caller, text: 
         _keep_facts(store, extraction, record, at, result, token, clock)
     else:
         held = _HeldFacts(extraction) if extraction is not None else None
-        _keep(store, record, at, lambda: _file(store, held, caller, str(kind), planned, record, at, result))
+        _keep(store, record, at, lambda: _file(store, held, caller, str(kind), planned, record, at, result, root))
         _released(store, held)
     return result
 
@@ -1349,7 +1370,8 @@ def _count(n: int) -> str:
 
 
 def _tell_sorted(store: Store, extraction: Extraction | None, caller: Caller, text: str, target: str | None,
-                 parts: list[_Part], id: str, clock: Clock, root: Path | None) -> TellResult:
+                 parts: list[_Part], id: str, clock: Clock, root: Path | None,
+                 leftover: Callable[[Identity], bool] | None) -> TellResult:
     """File what a sort made of a tell, each part checked as a tell of its own lane would be, before anything is
     written. A part refused is handed back with its line, and the record is kept whole when any part stands. When
     none does, nothing is written."""
@@ -1366,7 +1388,7 @@ def _tell_sorted(store: Store, extraction: Extraction | None, caller: Caller, te
                     raise InputError(f"tell: target {target} is no article: find it first, or leave target out")
                 stated.append(part)
             else:
-                planned = _planned(store, part.kind, target, part.text, extraction, root)
+                planned = _planned(store, caller, part.kind, target, part.text, extraction, root, leftover)
                 if part.kind in RETRACTS:
                     _may_take_back(store, extraction, caller, planned[0], "tell")
                 _may_file(store, caller, part.kind, planned)
@@ -1394,7 +1416,7 @@ def _tell_sorted(store: Store, extraction: Extraction | None, caller: Caller, te
 
     def filed() -> None:
         for part, planned in asked:
-            _file(store, held, caller, part.kind, planned, record, at, result)
+            _file(store, held, caller, part.kind, planned, record, at, result, root)
 
     token = _keep(store, record, at, filed)
     if stated:

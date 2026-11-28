@@ -47,7 +47,7 @@ from typing import TYPE_CHECKING, Any
 
 from .agent import Agent, AgentFileError, Authority, load_agent
 from .apps import bind
-from .article import Identity, Property
+from .article import Identity, Property, made_by_its_agent
 from .budget import Ledger
 from .caller import Caller
 from .clock import Clock, stamp, system_clock
@@ -809,7 +809,9 @@ def _landed(store: Store, target: str, payload: dict[str, Any], by: Caller, at: 
         article.keys[key] = article.keys.get(key, []) + values
     back = article.status != "active"
     if back:
-        article.status, article.admitted_by, article.admitted_at, article.admitted_reason = "active", by, at, reason.strip()
+        article.status = "active"
+        if not made_by_its_agent(article):  # one a one-article agent made stays its own, so a leftover is still named
+            article.admitted_by, article.admitted_at, article.admitted_reason = by, at, reason.strip()
     article.title = article.title or str(payload.get("name") or payload.get("title") or "")
     store.set_identity(article)
     if back:
