@@ -614,8 +614,8 @@ def test_a_held_line_loads_on_a_curator_alone_and_takes_a_limit_and_fields_alone
                           ("{ limit: '20' }", "limit '20' is not"),
                           ("{ fields: status }", "fields 'status' is not a list of field names"),
                           ("{ fields: [1] }", "fields \\[1\\] is not a list of field names"),
-                          ("{ from: crm }", "line 3: evidence 1, held: it takes limit and fields, or nothing"),
-                          ("[crm]", "it takes limit and fields, or nothing")):
+                          ("{ from: notes }", "line 3: evidence 1, held: it takes limit and fields, or nothing"),
+                          ("[notes]", "it takes limit and fields, or nothing")):
         (agents / "people" / "curator.md").write_text(f"---\nevidence:\n  - held: {line}\n---\nx\n")
         said = problem if problem.startswith("line") else f"line 3: evidence 1, held: {problem}"
         with pytest.raises(AgentFileError, match=f"agents/people/curator.md: {said}"):
