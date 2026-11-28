@@ -232,6 +232,16 @@ def test_a_record_is_held_for_its_own_collection_while_another_collections_artic
     assert link(store, fact, record) == ["things/alder"]  # by the key it carries: evidence by link
 
 
+@pytest.mark.parametrize("carried", [["email"], []], ids=["a key it carries", "a key that names it"])
+def test_a_records_fact_links_to_the_article_holding_its_address_in_each_collection(carried: list[str]) -> None:
+    store = MemoryStore()
+    for id in ("members/ada", "guests/ada"):
+        store.create(Identity(id, id.partition("/")[0], "Ada", {"email": ["ada@alder.example"]}, "active"))
+    record = Record(id="5", source="src", revision="1", keys={"email": ["ada@alder.example"]}, carried=carried)
+    fact = Fact("f5", "The order ships Friday.", "", "fact", "", "src", record.id)
+    assert sorted(link(store, fact, record)) == ["guests/ada", "members/ada"]
+
+
 def test_a_note_filed_under_a_collection_binds_its_own_article_and_its_header_lines_bind_nothing(
         tmp_path: Path) -> None:
     root = tmp_path / "w"
