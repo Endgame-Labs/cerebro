@@ -35,7 +35,7 @@ import httpx
 from . import prompts, runner
 from .agent import Agent, load_agents, refuse_unknown_kinds, refuse_unknown_tools
 from .apps import App, Exposed, bind, check_apps, collect
-from .article import made_by_its_agent, pending
+from .article import Identity, made_by_its_agent, pending
 from .budget import Held, Ledger, Metered
 from .caller import Caller
 from .clock import Clock, pinned, system_clock
@@ -47,6 +47,7 @@ from .connectors.mcp_source import McpSource
 from .connectors.mcp_source_client import Credentials, McpClient, reach
 from .curate import (
     Curated,
+    carried_out,
     cited,
     decided,
     for_a_person,
@@ -530,7 +531,8 @@ class Cerebro:
                            decision_model=self.models["decision"], root=self.root, rerank=self._reranker(metered),
                            agent_text=[kind for app in self.apps for kind in app.text_for_agents],
                            masks=self.mask_every,
-                           collections=lambda: {a.target.partition("/")[0] for a in self.agents if a.target})
+                           collections=lambda: {a.target.partition("/")[0] for a in self.agents if a.target},
+                           leftover=self.leftover)
 
     def _open_store(self, handed: Store | None) -> Store:
         """The store handed in, else the workspace's own, opened once the private files are the owner's alone. Either
@@ -1169,6 +1171,12 @@ class Cerebro:
         each = [a for a in self.agents if a.role in ("article", "composer", "query") and a.target == collection]
         return next(iter(alone + each), None)
 
+    def leftover(self, article: Identity) -> bool:
+        """Whether `article` is the one a one-article agent made, whose file `agents/<its id>.md` is gone, and no
+        agent writes it: a caller archives it at once where no curator keeps its collection."""
+        return made_by_its_agent(article) and self.writer_of(article.id) is None and \
+            not (self.root / "agents" / f"{article.id}.md").is_file()
+
     def agent_list(self) -> dict[str, Any]:
         """Each agent that loaded, with its role, target, heartbeat and the status of its last run, and a line for
         each file that did not load."""
@@ -1188,6 +1196,7 @@ class Cerebro:
         caps = self.ledger.caps
         waits = [a.identity for c in self.store.collections() for a in self.store.query(c) if pending(a)]
         working = working_set(self.store)
+        filed = {p.target for p in proposals(self.store, "accepted") if not carried_out(p)}  # for a curator to carry out
         counted = {c: self.lookup.query(you, c, limit=0).count for c in self.store.collections()}
         waiting = {c: sum(1 for who in waits if who.collection == c) for c in counted}
         articles = {c: n - waiting[c] for c, n in counted.items() if n - waiting[c]}  # the written: pending is apart
@@ -1218,8 +1227,7 @@ class Cerebro:
             "kinds": self.class_notices(),
             "checks": self.checks(),
             "working_set": len(working),
-            "leftover": [who.id for who in working if made_by_its_agent(who) and self.writer_of(who.id) is None
-                         and not (self.root / "agents" / f"{who.id}.md").is_file()],  # its agent file is gone
+            "leftover": [who.id for who in working if self.leftover(who) and who.id not in filed],
             "waiting": self.awaiting(),
             "tells_waiting": len(waiting := told_waiting(self.store)),
             "tells_waiting_ids": waiting,
