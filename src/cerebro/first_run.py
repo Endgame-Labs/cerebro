@@ -70,7 +70,7 @@ from .held import (
     same_name,
 )
 from .identity import redirects
-from .records import ACCEPTED, MAX_DECIDE, WAITING, NotAllowed, proposals, propose
+from .records import ACCEPTED, MAX_DECIDE, WAITING, NotAllowed, proposals
 from .records import _slug as record_slug
 from .review import held_lines
 from .run import Run
@@ -326,9 +326,9 @@ class LocalApproval(Approval):
 
     def apply(self, choices: Choices) -> Applied:
         """Decide the list as `choices` say, in one `decide` call as the person, in one write that lands whole or
-        not at all. The path of each other row of an article leads to the lead's, which states their keys too, so one yes makes one
-        article of them. What is
-        left alone is marked as offered, never rejected. Refused for an agent, an app or a source, none of which is a caller."""
+        not at all. A yes makes each article its lead row states, and the path of each other row of it leads there:
+        those rows wait, and their curator edits in what they add. What is left alone is marked as offered,
+        never rejected. Refused for an agent, an app or a source, none of which is a caller."""
         if self.caller.kind != "person":
             raise NotAllowed(f"the first run's list: {self.caller.name} is not a caller, and only a caller decides it")
         rows = {row.id: row for row in self.pile().rows()}
@@ -346,7 +346,6 @@ class LocalApproval(Approval):
                 for ids in articles:
                     if ids:
                         _lead_to(self.workspace, rows[ids[0]].path, [rows[id].path for id in ids[1:]])
-                        _fold(self.workspace, ids)
                 calls: list[list[str]] = []
                 for ids in articles:  # the lead of each article, which carries the rest
                     if not calls or len(calls[-1]) >= MAX_DECIDE:
@@ -365,7 +364,7 @@ class LocalApproval(Approval):
             applied.refused = {id: applied.notes.get(id, answer) for id, answer in answers.items()
                                if answer not in ("decided", "not decided")}
             return applied
-        applied.accepted = [id for ids in articles for id in ids]
+        applied.accepted = [ids[0] for ids in articles if ids]
         return applied
 
     def _list_declined(self) -> bool:
@@ -421,27 +420,6 @@ def _lead_to(workspace: Cerebro, lead: str, paths: list[str]) -> None:
     for gone in dict.fromkeys(paths):
         if gone not in ("", lead) and workspace.store.article(gone) is None:
             workspace.store.append("merges", {"at": stamp(workspace.clock()), "redirect": gone, "to": lead, "path": gone})
-
-
-def _fold(workspace: Cerebro, ids: list[str]) -> None:
-    """Make the lead of the rows of one article, `ids`, state the keys, aliases and links of all of them, and cite
-    them, so a yes on it makes one article of them all."""
-    rows = {p.id: p for p in proposals(workspace.store) if p.id in ids}
-    lead, rest = rows[ids[0]], [rows[id] for id in ids[1:] if id in rows]
-    if not rest:
-        return
-    keys: dict[str, list[Any]] = {}
-    lists: dict[str, list[Any]] = {}
-    for p in [lead, *rest]:
-        front = p.payload.get("frontmatter") or {}
-        for key, values in dict(front.get("identity") or {}).items():
-            keys[key] = list(dict.fromkeys([*keys.get(key, []), *values]))
-        for name in ("aliases", "linked"):
-            lists[name] = list(dict.fromkeys([*lists.get(name, []), *(front.get(name) or [])]))
-    front = dict(lead.payload.get("frontmatter") or {}) | ({"identity": keys} if keys else {}) | {
-        name: values for name, values in lists.items() if values}
-    propose(workspace.store, replace(lead, payload={**lead.payload, "frontmatter": front},
-                                     cites=[*lead.cites, *(p.id for p in rest)]))
 
 
 def _slug(name: str) -> str:

@@ -754,15 +754,15 @@ def test_the_path_of_a_proposal_folded_into_an_accepted_row_under_another_name_l
         assert [a.identity.id for a in workspace.query(YOU, "visits", {"linked": "things/cedar-mill"}).items] == []
 
 
-def test_rows_ticked_as_one_article_give_it_each_rows_aliases_and_links_and_the_lead_rows_record(tmp_path: Path) -> None:
-    from cerebro.identity import admitted_from
+def test_rows_ticked_as_one_article_make_it_as_the_lead_row_states_and_the_others_wait(
+        tmp_path: Path) -> None:
+    from cerebro.identity import admitted_from, redirects
 
     cedar = [("admit", {"article": "things/cedar-mill", "record": {"source": "crm", "id": "001D"},
                         "frontmatter": {"linked": ["things/alder-works"]}, "reason": "One call. (you own (crm))"}),
              ("admit", {"article": "things/cedar", "record": {"source": "crm", "id": "001E"},
                         "frontmatter": {"aliases": ["Cedar Co"], "linked": ["things/birch-yard"]},
                         "reason": "On one call. (calls in your notes)"})]
-    second = account("001E", "Cedar", "cedarco.example")
 
     def choose(pile: Pile) -> Choices:  # one article, as a model groups two names of one thing
         rows = {row.name: row.id for row in pile.rows()}
@@ -770,13 +770,15 @@ def test_rows_ticked_as_one_article_give_it_each_rows_aliases_and_links_and_the_
                        leave=[id for name, id in rows.items() if name not in ("Cedar Mill", "Cedar")])
 
     with open_it(lay_out_workspace(tmp_path), Script({"things/curator": [*ADMITS, *cedar]}),
-                 [*RECORDS, account("001D", "Cedar Mill", "cedar.example"), second]) as workspace:
+                 [*RECORDS, account("001D", "Cedar Mill", "cedar.example"), account("001E", "Cedar", "cedarco.example")]
+                 ) as workspace:
         run(workspace, choose=choose)
         made = workspace.store.article("things/cedar-mill")
-        assert made is not None and made.identity.aliases == ["Cedar Co"]
-        assert made.properties["linked"].value == ["things/alder-works", "things/birch-yard"]
+        assert made is not None and made.identity.aliases == []  # as the lead row states it, and no more
+        assert made.properties["linked"].value == ["things/alder-works"]
         assert admitted_from(workspace.store, account("001D", "Cedar Mill", "cedar.example")) == ["things/cedar-mill"]
-        assert admitted_from(workspace.store, second) == []  # an admit takes one record: the other's is its keys' to read
+        assert redirects(workspace.store)["things/cedar"] == "things/cedar-mill"
+        assert [p.status for p in proposals(workspace.store) if p.target == "things/cedar"] == ["waiting"]
 
 
 def test_the_writers_estimate_uses_a_writers_own_budget(tmp_path: Path) -> None:
