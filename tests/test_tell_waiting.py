@@ -316,3 +316,31 @@ def test_a_record_taken_back_while_its_holder_was_held_up_past_its_claim_keeps_n
     assert result.notes == [(f"Kept {result.record}; its extraction was held up past its claim, and it was taken "
                              "back meanwhile, so none of its facts stand.")]
     assert workspace.store.state(RETRY) == [] and not workspace.store.state(CLAIMED)
+
+
+def test_a_holder_whose_claim_was_taken_takes_back_no_fact_another_record_states(tmp_path: Path) -> None:
+    from cerebro.facts import Extracted, Quote
+
+    class Restates(FakeExtraction):  # the tell says again what a note said, and the layer gives back the note's fact
+        before: Any = None
+
+        def extract(self, record: Record) -> Any:
+            if record.source != TOLD:
+                return super().extract(record)
+            self.before()
+            [said] = self.by_record["n1"]
+            said.quotes.append(Quote(record.body or "", at=record.at, record=record.id))
+            return Extracted([said])
+
+    layer = Restates()
+    layer.extract(Record(id="n1", source="notes", revision="1", at="2026-11-01T09:00:00Z", body=SAID))
+    workspace = in_memory(tmp_path, layer)
+
+    def taken() -> None:  # another pass holds the claim now, and has not extracted the record yet
+        id = workspace.store.state(RETRY)[-1]
+        workspace.store.set_state(CLAIMED, {id: {"by": "a pass", "host": "elsewhere.example", "pid": 1,
+                                                 "until": stamp(workspace.clock() + timedelta(minutes=20))}})
+
+    layer.before = taken
+    workspace.tell(YOU, SAID, "projects/harbor", "fact")
+    assert [f.status for f in layer.by_record["n1"]] == ["current"]

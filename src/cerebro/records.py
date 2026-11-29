@@ -989,12 +989,13 @@ def _revoke(extraction: Extraction, id: str) -> list[str]:
 def _drop_own(extraction: Extraction, id: str, facts: list[Fact], theirs: bool) -> None:
     """Retract the facts a holder's own extraction gave once its claim was taken over, as one stopped or asleep past
     its lapse. Once the new holder settled the record, `theirs`, facts that are all the record holds are the ones it
-    gave too, as a layer that gives an unchanged record's facts back gives them, and stand."""
+    gave too, as a layer that gives an unchanged record's facts back gives them, and stand. A fact another record
+    states stands too, since a retract takes it back for every record."""
     mine = {f.id for f in facts}
     if theirs and {f.id for f in extraction.facts(source=TOLD, record=id)} <= mine:
         return
     for fact in extraction.facts(ids=sorted(mine)) if mine else []:
-        if fact.status != "retracted":
+        if fact.status != "retracted" and {fact.record, *(q.record for q in fact.quotes if q.record)} == {id}:
             extraction.retract(fact.id)
 
 
