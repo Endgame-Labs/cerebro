@@ -372,6 +372,9 @@ class MemoryStore(Store):
     def state(self, key: str) -> Any:
         return deepcopy(self.values.get(key))
 
+    def states_ending(self, suffix: str) -> list[str]:
+        return [key for key in self.values if key.endswith(suffix)]
+
     def set_state(self, key: str, value: Any) -> None:
         check_value(f"state {key}", "value", value)
         self.values[key] = deepcopy(value)

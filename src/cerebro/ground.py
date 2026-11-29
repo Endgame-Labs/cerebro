@@ -39,7 +39,7 @@ from .clean import PARSER, inert
 from .connector import masked_first
 from .errors import CerebroError
 from .evidence import CITE
-from .facts import REPLACED, Fact, earlier_save, stated_on
+from .facts import REPLACED, Fact, earlier_save, shown_status, stated_on
 from .models import Answer, Decider, DecisionError, DecisionTooLarge, Score
 
 __all__ = ["CONTRACT", "FLOOR", "MARK", "SCALE", "UNSUPPORTED", "Editor", "Judge", "Verdict", "bounded_quote",
@@ -148,8 +148,9 @@ or source names the kind of source it was, such as a call or an email. A relativ
 date in a fact, such as next month, is read from its `stated_on`, and `today` is the day of the run. A fact with \
 `earlier_save` is from an earlier save of its record, and one with `out_of_date` from a document a person marked out \
 of date: each backs what was, or what that save or document said, and never a statement of what holds now. A fact \
-with `status` was judged against other facts: `contradicted` means another fact disagrees with it, so it backs a \
-sentence that says the facts disagree and never a plain statement of what it says, while any other status, such as \
+with `status` was judged against other facts: `contradicted` means another fact disagrees with it, each in \
+`disputed_by` by id and text, so it backs a sentence that says the facts disagree and never a plain statement of what \
+it says, while any other status, such as \
 `superseded`, `ended` or `corrected`, means it no longer holds, so it backs what was and never a statement of what \
 holds now. A fact's \
 `own_side` names the people its record marks as of the workspace's own side. An id that is an article's path cites \
@@ -293,8 +294,10 @@ def fields_of(id: str, citation: Citation | None, fact: Fact | None, text: str =
         fields: dict[str, Any] = {"text": fact.text}
         if fact.status == REPLACED:
             fields["earlier_save"] = earlier_save(fact)
-        elif fact.status != "current":
-            fields["status"] = fact.status
+        elif (status := shown_status(fact)) != "current":
+            fields["status"] = status
+        if fact.disputed_by:
+            fields["disputed_by"] = {other.id: other.text for other in fact.disputed_by}
         if stale:
             fields["out_of_date"] = stale.split(": ", 1)[-1] if stale.startswith("stale ") else stale
         if fact.subject:

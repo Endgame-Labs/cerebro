@@ -473,6 +473,10 @@ class Store:
         """The value kept under `key`, or None."""
         raise NotImplementedError
 
+    def states_ending(self, suffix: str) -> list[str]:
+        """The keys of the state kept whose name ends with `suffix`, in no set order."""
+        raise NotImplementedError
+
     def set_state(self, key: str, value: Any) -> None:
         raise NotImplementedError
 
@@ -1333,6 +1337,9 @@ class SQLiteStore(Store):
     def state(self, key: str) -> Any:
         row = self._all("select value from state where key = ?", (key,))
         return json.loads(row[0][0]) if row else None
+
+    def states_ending(self, suffix: str) -> list[str]:
+        return [row[0] for row in self._all("select key from state where substr(key, -?) = ?", (len(suffix), suffix))]
 
     def set_state(self, key: str, value: Any) -> None:
         check_value(f"state {key}", "value", value)

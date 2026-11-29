@@ -6,7 +6,8 @@ rows loaded in bulk rather than extracted. Not part of the test suite, and it ca
 It loads 1,000, 10,000 and 100,000 records, each with three facts that mention a thing under a key and a fields
 document of one fact. It times a read of one record's facts by its source and id, as a pass reads a record it acts on,
 and exits 1 unless each takes at most twice the 1,000-record one. It also prints, unchecked, a read by the record's id
-alone, which finds the record's documents by their uri.
+alone, which finds the record's source in the workspace's store, where a pass keeps `saved:<source>/<id>` for each
+record it took in.
 """
 
 from __future__ import annotations
@@ -19,8 +20,9 @@ from pathlib import Path
 
 from factoid import Document
 
-from cerebro.facts import FIELDS, FactoidExtraction
+from cerebro.facts import FIELDS, SAVED, FactoidExtraction
 from cerebro.fakes import MemoryStore
+from cerebro.store import SQLiteStore
 
 SIZES = (1_000, 10_000, 100_000)
 FACTS = 3  # a record's facts
@@ -31,8 +33,13 @@ AT = "2026-11-01T09:00:00.000000Z"
 def load(root: Path, n: int) -> None:
     """`n` records of the `notes` source, written straight to Factoid's store: each a text document with `FACTS`
     current facts, a quote of each and a mention of the record's thing, the thing under a key, and a fields document
-    with one current fact."""
+    with one current fact. The workspace's store keeps what a pass that took each in keeps of it, its `saved:` row."""
     FactoidExtraction(root, store=MemoryStore(), client=object()).close()  # makes the store's tables
+    SQLiteStore(root / "cerebro.sqlite").close()
+    with sqlite3.connect(root / "cerebro.sqlite") as db:
+        db.executemany("insert into state (key, value) values (?, ?)",
+                       [(f"{SAVED}notes/r{k:06d}", '{"revision": "1", "dated": "2026-11-01T09:00:00Z"}')
+                        for k in range(n)])
     documents, facts, quotes, mentions, entities, keys = [], [], [], [], [], []
     for k in range(n):
         uri = f"cerebro:notes/r{k:06d}"  # as the facts layer names a record's text document, and its fields'
@@ -62,7 +69,7 @@ def load(root: Path, n: int) -> None:
 def read_time(root: Path, n: int) -> tuple[float, float]:
     """Seconds one read of a record's facts takes by its source and id, the best of `READS`, once each fact it gives is
     checked, and one read by its id alone."""
-    handler = FactoidExtraction(root, store=MemoryStore(), client=object())
+    handler = FactoidExtraction(root, store=SQLiteStore(root / "cerebro.sqlite"), client=object())
     record = f"r{n // 2:06d}"
     try:
         found = handler.facts(source="notes", record=record)
@@ -75,10 +82,14 @@ def read_time(root: Path, n: int) -> tuple[float, float]:
             handler.facts(source="notes", record=record)
             best = min(best, time.perf_counter() - start)
         start = time.perf_counter()
-        handler.facts(record=record)
-        return best, time.perf_counter() - start
+        alone = handler.facts(record=record)
+        took = time.perf_counter() - start
+        if sorted(f.id for f in alone) != sorted(f.id for f in found):
+            raise SystemExit(f"FAIL: the read of {record} by its id alone gave {[(f.record, f.text) for f in alone]}")
+        return best, took
     finally:
         handler.close()
+        handler.store.close()
 
 
 def main() -> int:

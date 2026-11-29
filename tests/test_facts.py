@@ -155,9 +155,10 @@ def test_one_records_facts_read_by_its_source_and_id_are_its_text_and_field_fact
     handler.close()
 
 
-def test_a_fact_shows_factoids_status_and_a_contradicted_one_still_stands_and_names_the_fact_it_disagrees_with(
+def test_a_fact_shows_factoids_status_and_a_contradicted_one_names_the_fact_it_disagrees_with_while_that_one_stands(
         tmp_path: Path) -> None:
     from cerebro.evidence import _item
+    from cerebro.ground import fields_of
 
     handler, models = on_factoid(tmp_path)
 
@@ -170,13 +171,19 @@ def test_a_fact_shows_factoids_status_and_a_contradicted_one_still_stands_and_na
     second = said("b", "02", "Vega skips the review.")
     assert {(f.id, f.status) for f in handler.facts()} == {(first, "contradicted"), (second, "contradicted")}
     assert {f.id: [o.id for o in f.disputed_by] for f in handler.facts()} == {first: [second], second: [first]}
-    item = _item(handler.facts(ids=[first])[0])  # as the writer reads it, the other side citable from it
-    assert f"[contradicted by [^{second}] Vega skips the review." in item.text
+    [disputed] = handler.facts(ids=[first])
+    item = _item(disputed)  # as the writer reads it, the other side citable from it
+    assert f'[contradicted by [^{second}] Vega skips the review. (quote: "Vega skips the review.", b)]' in item.text
     assert [c.id for c in item.citations] == [first, second]
+    judged = fields_of(first, None, disputed)
+    assert judged["status"] == "contradicted" and judged["disputed_by"] == {second: "Vega skips the review."}
+    handler.retract(second)  # the other side taken back: Factoid leaves the fact contradicted, and it stands
+    [left] = handler.facts(ids=[first])
+    assert left.status == "contradicted" and left.disputed_by == [] and "[contradicted" not in _item(left).text
+    assert not {"status", "disputed_by"} & set(fields_of(first, None, left))
     models.pairs = "supersedes"
     third = said("c", "03", "Vega now chairs the review.")
-    assert {f.id: f.status for f in handler.facts(ids=[first, second, third])} == {
-        first: "superseded", second: "superseded", third: "current"}
+    assert {f.id: f.status for f in handler.facts(ids=[first, third])} == {first: "superseded", third: "current"}
     handler.close()
 
 

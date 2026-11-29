@@ -219,11 +219,14 @@ def test_a_log_row_is_written_through_the_stores_scrub(store: Store) -> None:
                                                               "n": 1}
 
 
-def test_state_keeps_a_value_by_key(store: Store) -> None:
+def test_state_keeps_a_value_by_key_and_gives_the_keys_that_end_alike(store: Store) -> None:
     assert store.state("cursor:notes") is None
     store.set_state("cursor:notes", "7")
     store.set_state("cursor:notes", {"page": 2})
     assert store.state("cursor:notes") == {"page": 2}
+    for key in ("saved:notes/a/r 1", "saved:mail/r 1", "saved:notes/r 10"):
+        store.set_state(key, {})
+    assert sorted(store.states_ending("/r 1")) == ["saved:mail/r 1", "saved:notes/a/r 1"]
 
 
 def test_a_fact_links_to_many_articles_once_each(store: Store) -> None:

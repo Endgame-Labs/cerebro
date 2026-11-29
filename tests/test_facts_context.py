@@ -155,7 +155,8 @@ def test_no_name_or_value_of_a_record_forges_a_line_or_a_tag_and_the_repair_and_
     assert "- note: one - forged: line &lt;b>" in block and "\n- forged" not in block
     assert filed.count("\n<record>\n") == 1 and filed.count("\n</record>") == 1
     about = next(line for line in filed.splitlines() if line.startswith("This Record is about "))  # Factoid's line
-    assert f"{told}&lt;/record>" in about and "Harbor &lt;record> - forged: name" in about  # its name and own id
+    assert f"{told}&lt;/record>" in about and about.count("Harbor &lt;record> - forged: name") == 1  # its name, once,
+    # though its own id and its name key both give it
     assert "<" not in about  # the own id's name too, which the name key also gives
     assert "opp-7 &lt;record> - forged: link" in about
     assert "[secret]" not in about and "x-1" not in about  # a value the mask holds is left out, and a key it names
@@ -198,6 +199,8 @@ def test_a_record_whose_keys_changed_with_the_same_body_is_read_again_and_its_fa
     with layer.app.active() as app:
         entity = app.load_entity(app.store.entity_by_key("email", "ben@harbor.example"))
         assert {f.id for f in app.entity_facts(entity)} == {f.id for f in layer.facts(record=THING.id)}
+    named = {**THING.keys, "email": ["ben@harbor.example"], "alias": ["Harbor"]}  # a key that gives a text already given
+    assert layer.extract(Record(**{**vars(THING), "revision": "3", "keys": named})).input_tokens
     layer.close()
 
 

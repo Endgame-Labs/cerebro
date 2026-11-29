@@ -274,6 +274,12 @@ def earlier_save(fact: Fact) -> str:
     return f"an earlier save{stated}, replaced on {stated_on(fact.replaced_at)} by a later save of {fact.record}"
 
 
+def shown_status(fact: Fact) -> str:
+    """A fact's status as a writer and the judge read it: Factoid's, but `current` for a contradicted fact no standing
+    fact disagrees with any longer, as once the other side is taken back, which Factoid leaves contradicted."""
+    return "current" if fact.status == "contradicted" and not fact.disputed_by else fact.status
+
+
 def stated_on(at: str) -> str:
     """The day `at` names, as Oct 8, 2026, or "" when it names none."""
     try:
@@ -460,7 +466,8 @@ def _carried(record: Record) -> list[Any]:
     value of each other key it holds, as its text, and each id it links, once, under the key names that hold its own
     id, so a record with no own id carries no link. Each text is one line that spells no tag. A value the secrets
     mask holds is left out, since Factoid's extractor reads each name, and so is a key whose name the mask holds,
-    since every such name masks alike."""
+    since every such name masks alike. A text two of them give alike, as a name key and the own id may, is given once,
+    with the keys of both."""
     from factoid import Mention as FactoidMention
 
     from .secrets import MARK  # the secrets module reads agent files, which read this one
@@ -471,7 +478,11 @@ def _carried(record: Record) -> list[Any]:
         out += [FactoidMention(_line(str(v)), keys={key: str(v)}) for v in values if str(v) != record.id]
     if own is not None:
         out += [FactoidMention(_line(link), keys=dict.fromkeys(own.keys, link)) for link in record.links]
-    return [m for m in out if not any(MARK in v for v in m.keys.values())]
+    keys_of: dict[str, dict[str, str]] = {}
+    for mention in out:
+        if not any(MARK in value for value in mention.keys.values()):
+            keys_of[mention.text] = {**keys_of.get(mention.text, {}), **mention.keys}
+    return [FactoidMention(text, keys=keys) for text, keys in keys_of.items()]
 
 
 def title(record: Record) -> str:
@@ -1164,26 +1175,28 @@ class FactoidExtraction(Extraction):
         else:
             statuses = LIVE if latest else (*LIVE, REPLACED)
             with _active(self.app) as app:
-                if record is not None:  # one record's own facts, by its documents: by document alone, since with a
-                    # status SQLite reads each fact that has it
-                    held = [f for doc in self._documents(app, source, record) for f in app.list_facts(document_id=doc)
-                            if f.status in statuses]
-                else:
+                if record is not None and (docs := self._documents(source, record)) is not None:  # one record's
+                    # own facts, by its documents: by document alone, since with a status SQLite reads each that has it
+                    held = [f for doc in docs for f in app.list_facts(document_id=doc) if f.status in statuses]
+                else:  # every fact that stands, as for a record the workspace's store knows no source of
                     held = [f for status in statuses for f in app.list_facts(status=status)]
                 found = [self._read(app, f) for f in held]
         found = [f for f in found if _meets(f, source, record, since, kinds)]
         found.sort(key=lambda f: f.at, reverse=True)
         return found if limit is None else found[:limit]
 
-    def _documents(self, app: Any, source: str | None, record: str) -> list[str]:
-        """The ids of a record's text and fields documents: from their uri, given its source, or else each document
-        Factoid keeps whose uri names the record, of any source. A uri quotes its source and record, so neither holds a
-        `/` or a character a glob reads."""
-        if source is not None:
-            return [_document_id(_uri(source, record)), _document_id(_uri(source, record) + FIELDS)]
-        named = f"{SCHEME}*/{quote(record, safe='')}"
-        return [row["id"] for row in app.store.query("select id from documents where uri glob ? or uri glob ?",
-                                                     (named, named + FIELDS))]
+    def _documents(self, source: str | None, record: str) -> list[str] | None:
+        """The ids of a record's text and fields documents, by Factoid's rule from their uri: for its source, or with
+        none given, for each source the workspace's store knows it from, the one that keeps it, as for a told record,
+        and each a pass took it in from, as `saved:` holds it. None when the store knows none: a pass keeps no
+        `saved:` for a record its source gives fields alone, nor does a facts layer used outside a pass."""
+        sources = [source] if source is not None else []
+        if source is None:
+            kept = self.store.record(record)
+            taken = [key.removeprefix(SAVED)[:-len(record) - 1] for key in self.store.states_ending(f"/{record}")
+                     if key.startswith(SAVED)]  # a longer id that ends alike names a source no document is of
+            sources = list(dict.fromkeys([*([kept.source] if kept is not None else []), *taken]))
+        return [_document_id(_uri(s, record) + end) for s in sources for end in ("", FIELDS)] or None
 
     def retract(self, fact_id: str) -> None:
         with _active(self.app) as app:
