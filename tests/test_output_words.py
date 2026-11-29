@@ -284,6 +284,22 @@ def test_the_admit_lines_the_review_and_connect_waits_the_cooldown_and_the_compi
     extraction.by_record["n0"][0].status = "contradicted"  # as a fact of another record contradicts it
     seen += [walked := run("review", input=""), run("review", "--accept", "p_one"), run("review", "--accept", "p_one"),
              run("connect", "code", input=""), run("status")]
+    acts = [("edit", {"article": "projects/apollo-launch", "frontmatter": {"identity": {"code": ["al"]},
+                                                                             "aliases": ["Apollo"]}}),
+            ("admit", {"article": "projects/apollo-two", "frontmatter": {"identity": {"code": ["a2"]}}}),
+            ("merge", {"article": "projects/apollo-launch", "other": "projects/apollo-two",
+                       "frontmatter": {"identity": {"code": ["al"]}}}),
+            ("split", {"article": "projects/apollo-launch", "into": [{"article": "projects/apollo-three"}]}),
+            ("edit", {"article": "projects/apollo-launch", "frontmatter": {"aliases": []}}),
+            ("archive", {"article": "projects/apollo-three"})]
+    seen += [run("tools", name, "--json", json.dumps({**args, "reason": "x"})) for name, args in acts]
+    with Cerebro(root, extraction=extraction) as workspace:
+        from cerebro.records import set_by
+        seen += set_by(workspace.store, "projects/apollo-launch")
+        propose(workspace.store, Proposal(id="p_gone", kind="article.archive", target="projects/apollo-two",
+                                          by=Caller("projects/curator", "agent"), at="2026-11-18T09:00:00Z"))
+    seen.append(closed := run("review", "--accept", "p_gone"))
+    assert closed.startswith("Closed p_gone: ") and any(" set by " in line for line in seen), closed
     hands = [datetime(2026, 11, 17, 9, tzinfo=UTC)]
     with Cerebro(root, extraction=extraction, clock=lambda: hands[0], connectors=[FakeConnector("notes", [])],
                  agent_run=ScriptedRun(lambda p: {"Summary": "x"})) as workspace:

@@ -181,22 +181,26 @@ with a one-line reason, and archive or merge where one is called for. Admit at m
 gives a clear winner, say so in your last line instead of guessing.
 ```
 
-- **Every curator** can add an article with `admit`, change its keys or links with `link`, give its writers a note with `instruct`, take one out with `archive`, join two with `merge`, and undo a merge with `split`. It asks a source a question with `fetch` where one answers. Each act can name another collection: it waits there as a proposal, for that collection's curator or for you. `cerebro review` counts these in one line instead of listing them, and you can still decide one by its id.
-- **A key names one article in its collection,** unless a source shares it, such as a Slack channel. A link relates articles without a shared key: it binds no records, and queries and agent files can follow it, as [Links between articles](#links-between-articles) shows.
-- **`authority`** says what it may do on its own: `admit`, `archive`, `merge`, and `split`, which turns one article into two. Anything set to `false` waits for you in `cerebro review`.
+- **Every curator** can add an article with `admit`, change it with `edit`, take one out with `archive`, say two are one thing with `merge`, and say one is several with `split`. It asks a source a question with `fetch` where one answers. Each act can name another collection: it waits there as a proposal, for that collection's curator or for you. `cerebro review` counts these in one line instead of listing them, and you can still decide one by its id.
+- **An admit gives a path in slug form and a title,** as `admit { "article": "projects/atlas", "reason": "the notes name it", "frontmatter": { "title": "Atlas", "identity": { "project": ["Atlas"] } } }`. It can name one record a fetch returned, and the article then takes that record's name and keys. An admit with no keys makes an article with none, and its curator gives it keys with `edit` once it can tell what the name refers to.
+- **`edit` changes a title, each key, the aliases and the links.** A key it leaves out stays, and the path never changes.
+- **A merge or a split states its result.** Nothing of the other article carries over unless the act lists it, and the reply names each key, alias or link that is gone.
+- **Any number of articles may have a key.** A link relates articles, and queries and agent files can follow it, as [Links between articles](#links-between-articles) shows.
+- **`authority`** says what it may do on its own: `admit`, `archive`, `merge`, and `split`. An act within it lands at once. Anything set to `false` waits for you in `cerebro review`.
+- **When a curator carries out what you asked,** such as a tell, it acts on your authority, whatever its `authority:` line says.
 - A file with no `authority:` line does none of the four on its own, and a kind the line leaves out is `false`.
 - A curator's first list waits for you, even with `authority: { admit: true }`. Once you decide one of its admits, `authority` applies.
 - A curator never undoes your decision, yes or no, until a new fact or record about it arrives, whatever `authority` says.
 - A curator on `change` is not woken by its own acts, or by a decision you make on what it alone proposed: only by what else changes in what it reads. A record from a source, a tell, another agent's write, or a decision that covers other curators' proposals too, such as approving a first run's list, still wakes it, even while it runs.
 
-On a new workspace, the first run shows you everything the curators propose before anything is written, as [Runs](runs.md#the-first-run) shows. You can also add or remove an article yourself. The curator carries out what you ask on its next run:
+On a new workspace, the first run shows you everything the curators propose before anything is written, as [Runs](runs.md#the-first-run) shows. You can also add or remove an article yourself, and it lands at once:
 
 ```text
-$ cerebro admit projects/Atlas
-accepted  projects/Atlas as p_3da9e1c04b7f: its curator carries it out on its next run. cerebro serve --once runs one pass now.
+$ cerebro admit projects/atlas --title Atlas --identity project=Atlas
+projects/atlas is a new article in the working set.
 ```
 
-`cerebro archive projects/atlas` works the same way.
+`cerebro archive projects/atlas` takes it out, and `cerebro admit projects/atlas` brings it back.
 
 ## Build an article from parts
 
@@ -219,7 +223,7 @@ To have a model write the article from the parts, add a heading and a prompt aft
 
 ## Article fields
 
-An article can carry fields at its top, such as a launch date or an owner, which you can filter on with `query`. Two things set them: the article's agents, and its curator when it admits the article. A tell never does.
+An article can carry fields at its top, such as a launch date or an owner, which you can filter on with `query`. The article's agents set them. A curator and a tell never do.
 
 **An agent sets a field when its prompt asks it to.** Every agent that writes an article has an `override` tool for this, so one line in its instructions is enough:
 
@@ -230,34 +234,32 @@ Write where the Atlas launch stands. Set launch_date to the launch date the
 facts give, as YYYY-MM-DD.
 ```
 
-**A curator sets fields as it admits,** with `fields` on its `admit`, such as `admit { "name": "Atlas", "reason": "the notes name it", "fields": { "owner": "Sam Reyes", "phase": "beta" } }`. After both, the article's copy reads:
+After its run, the article's copy reads:
 
 ```markdown
 ---
 id: projects/atlas
 title: Atlas
 launch_date: '2026-12-09'
-owner: Sam Reyes
-phase: beta
 compiled_at: '2026-11-20T16:56:28Z'
 ---
 ```
 
-So `query { "from": "projects", "phase": "beta" }` finds it.
+So `query { "from": "projects", "launch_date": "2026-12-09" }` finds it.
 
 **A field follows the facts.** An agent sets a field from the facts it's given, so when a new fact moves the date, its next run sets the new one. A source's own fields reach agents the same way, as facts such as "The phase of Atlas is beta."
 
-**Some fields are Cerebro's own:** `id`, `title`, `status`, `compiled_at`, `identity`, `keys` and `in_source`. Cerebro always writes these itself. An agent that tries to set one is told no, and the article keeps Cerebro's value:
+**Some fields are Cerebro's own:** `id`, `title`, `status`, `compiled_at`, `identity`, `keys`, `aliases` and `in_source`. Cerebro always writes these itself. An agent that tries to set one is told no, and the article keeps Cerebro's value:
 
 ```text
-override: title is the system's, not yours to set: it is the article's name, which its curator gives and facts link by, so a value you set there never stands: write what you would change in the article
+override: title is the system's, not yours to set: it is the article's name, which an act gives, so a value you set there never stands: write what you would change in the article
 ```
 
 Every other field is the agent's to set and rewrite.
 
 ## Links between articles
 
-To tie an article to others, list their ids in its `linked` field. A curator can give it as it admits, as in `"fields": { "linked": ["people/sam-reyes"] }`, or change it later with `link`, as in `link { "article": "projects/atlas", "linked": ["people/ana-ortiz"], "reason": "Ana joined the project" }`, and an agent can set it with `override`. Only `linked` links: a field such as `owner` that holds an id is just a field.
+To relate an article to others, list their ids in its `linked` field. Only an act sets it: a curator gives it as it admits, as in `"frontmatter": { "linked": ["people/sam-reyes"] }`, or gives the whole new list with `edit`, as in `edit { "article": "projects/atlas", "frontmatter": { "linked": ["people/sam-reyes", "people/ana-ortiz"] }, "reason": "Ana joined the project" }`. Only `linked` links: a field such as `owner` that holds an id is just a field.
 
 The link is kept once, on the article that links. To find what links to an article, query a collection with `linked`:
 

@@ -44,11 +44,11 @@ class Workspace:
 
 def test_an_admit_with_a_title_and_keys_makes_the_article_in_the_call(tmp_path: Path,
                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
-    w = Workspace(tmp_path / "w", monkeypatch, "accounts")
-    done = w.run("accounts/apple-inc", "--title", "Apple Inc.", "--identity", "domain=apple.com")
-    assert done.exit_code == 0 and done.output == "accounts/apple-inc is a new article in the working set.\n"
-    made = w.article("accounts/apple-inc")
-    assert made is not None and (made.title, made.keys, made.status) == ("Apple Inc.", {"domain": ["apple.com"]},
+    w = Workspace(tmp_path / "w", monkeypatch, "things")
+    done = w.run("things/alder-works", "--title", "Alder Works", "--identity", "domain=alder.example")
+    assert done.exit_code == 0 and done.output == "things/alder-works is a new article in the working set.\n"
+    made = w.article("things/alder-works")
+    assert made is not None and (made.title, made.keys, made.status) == ("Alder Works", {"domain": ["alder.example"]},
                                                                          "active")
     assert made.admitted_by == Caller("you", "person")
 
@@ -63,12 +63,12 @@ def test_an_admit_with_no_identity_makes_a_keyless_article_where_no_curator_keep
 
 def test_a_path_not_in_slug_form_is_refused_with_the_form_and_nothing_is_made(tmp_path: Path,
                                                                               monkeypatch: pytest.MonkeyPatch) -> None:
-    w = Workspace(tmp_path / "w", monkeypatch, "accounts")
-    refused = w.run("accounts/Apple Inc.")
+    w = Workspace(tmp_path / "w", monkeypatch, "things")
+    refused = w.run("things/Alder Works")
     assert refused.exit_code == 1, refused.output
-    assert refused.output == ('Error: admit accounts/Apple Inc.: it is not a path in slug form: cerebro admit '
-                              'accounts/apple-inc --title "Apple Inc."\n')
-    assert w.article("accounts/apple-inc") is None
+    assert refused.output == ('Error: admit things/Alder Works: it is not a path in slug form: cerebro admit '
+                              'things/alder-works --title "Alder Works"\n')
+    assert w.article("things/alder-works") is None
 
 
 def test_an_admit_of_a_path_in_the_working_set_is_refused_naming_it_and_a_title_another_has_is_no_bar(
@@ -103,7 +103,7 @@ def test_title_and_identity_go_with_one_article_and_an_identity_is_name_equals_v
     several = w.run("things/alder", "things/birch", "--title", "Alder")
     assert several.exit_code == 2 and "--title and --identity go with one article" in several.output
     bare = w.run("things/alder", "--identity", "domain")
-    assert bare.exit_code == 2 and "--identity domain is not name=value: give it as --identity domain=apple.com" in \
+    assert bare.exit_code == 2 and "--identity domain is not name=value: give it as --identity project=Atlas" in \
         bare.output
     assert w.article("things/alder") is None
 

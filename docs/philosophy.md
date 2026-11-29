@@ -55,7 +55,7 @@ An article can be built by several agents, each writing a part. Only the part wh
 
 ## You decide, and curators carry it out
 
-A caller is you, at the command line, or any client you connect over MCP or the JSON API. What a caller asks for is decided as it is sent. An admit, archive, merge, split, or link goes to the collection's curator, which carries it out on its next run. An instruction to writers lands at once.
+A caller is you, at the command line, or any client you connect over MCP or the JSON API. What a caller asks for is decided as it is sent. A change you state in full lands at once, and so does a yes to one a curator stated in full. A request for the curator, such as a tell's, waits for it, and the curator carries it out on its next run with the authority of whoever asked. An instruction to writers lands at once.
 
 A token proves who may call. It does not limit what that caller may decide.
 

@@ -59,8 +59,8 @@ cerebro status --workspace ~/wikis/team-wiki
 |---|---|
 | `cerebro review` | Opens what agents propose at a terminal, to approve what you select or reject one. With `--plain`, asks about each |
 | `cerebro review --accept-from <curator file>` | Accepts everything one curator proposed, and asks nothing |
-| `cerebro admit <collection>/<name>` | Asks for an article in a collection that has a curator. Its curator makes it on its next run. |
-| `cerebro archive <collection>/<name>` | Asks to take an article out. Its curator archives it on its next run, and `cerebro admit` brings it back. |
+| `cerebro admit <collection>/<slug> --title "<name>"` | Adds an article at once, at a path in slug form such as `projects/atlas`. `--identity project=Atlas` gives it a key, and can repeat. |
+| `cerebro archive <collection>/<slug>` | Takes an article out at once. `cerebro admit` brings it back. |
 
 ## Connect agents
 

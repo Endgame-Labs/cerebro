@@ -302,7 +302,7 @@ def _tools(agent: Agent, lookup: Lookup, agent_tools: dict[str, Callable[..., An
 
 
 def field_refused(article: str, name: str, value: Any) -> str:
-    """Why a writer may not set the front matter field `name` to `value` on `article`, or "" when it may. A
+    """Why a writer may not set the frontmatter field `name` to `value` on `article`, or "" when it may. A
     protected field is the system's, and `linked` is what an act states."""
     if not name:
         return "a field with no name is not yours to set: name the field, such as level"

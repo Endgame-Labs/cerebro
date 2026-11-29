@@ -756,13 +756,13 @@ def _edit(store: Store, p: Proposal, at: str) -> tuple[dict[str, Any], str]:
 def _changed(store: Store, id: str, at: str, set_: list[str], before: list[str], kept: list[str],
              more: Mapping[str, Any] | None = None) -> tuple[dict[str, Any], str]:
     """An act's `applied` and its line: the parts it set, and what the articles held before that none of `kept`
-    holds now, each value, alias or link that went forward nowhere."""
+    holds now, each value, alias or link now on none."""
     now = {part for article in kept for part in _parts(store, article)}
     gone = [part for part in dict.fromkeys(before) if part not in now]
     applied = {"at": at, "article": id, **(more or {})} | ({"set": set_} if set_ else {}) | ({"gone": gone} if gone
                                                                                           else {})
     said = f"{id}: {', '.join(p.replace('identity:', 'key ') for p in set_) or 'nothing'} set."
-    return applied, said + (f" Went forward nowhere: {', '.join(gone)}." if gone else "")
+    return applied, said + (f" Gone: {', '.join(gone)}." if gone else "")
 
 
 def _proposal_id() -> str:
@@ -1268,7 +1268,7 @@ class _Curation:
             """Say two articles are one thing, with one line that says why: the first article keeps its path, and
             the other's path leads to it. frontmatter states what the first holds after: identity, the whole key
             set, and each other part you give, replace its own, and a part you leave out stays its own. Nothing of
-            the other carries over unless you list it, and the reply names what went forward nowhere. With distinct
+            the other carries over unless you list it, and the reply names what is gone. With distinct
             true, record that the two are different things instead."""
             return _refusing(lambda: self.answering(proposals, "article.merge", lambda: self.merge(
                 article, other, frontmatter, reason, distinct), distinct))
@@ -1277,7 +1277,7 @@ class _Curation:
                   proposals: list[str] | None = None) -> dict[str, Any]:
             """Say an article is several things, with one line that says why. frontmatter states what stays on it,
             as merge's does, and into lists each new article, [{"article": <path in slug form>, "frontmatter":
-            {...}}]. Nothing carries over unless you list it, and the reply names what went forward nowhere."""
+            {...}}]. Nothing carries over unless you list it, and the reply names what is gone."""
             return _refusing(lambda: self.answering(proposals, "article.split", lambda: self.split(
                 article, frontmatter, into, reason)))
 

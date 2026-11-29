@@ -126,7 +126,7 @@ opportunities:
 objects:                  # what lands where; a file that names objects reads only those, so all three are here
   Account:
     into: accounts
-    identity: { salesforce_id: Id, name: Name, aliases: Website }
+    identity: { salesforce_id: Id, name: Name, domain: Website }
     fields: { owner: OwnerId, industry: Industry, website: Website }
   Contact:
     into: people

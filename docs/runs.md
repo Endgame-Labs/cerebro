@@ -119,11 +119,11 @@ Your agent can list and decide what waits, as you can. Off a terminal, the whole
 
 ```text
 $ cerebro review --accept-from agents/projects/curator.md
-Accepted p_a9364f215ae8: its curator carries it out on its next run.
-Accepted p_49e21e748ccb: its curator carries it out on its next run.
+Accepted p_a9364f215ae8. projects/atlas is a new article in the working set.
+Accepted p_49e21e748ccb. projects/vega is a new article in the working set.
 ```
 
-On its next pass the curator makes those articles, and the pass reads the sources for them and writes them. An article you reject in `cerebro review` stays out until something new names it.
+A yes makes the articles at once, and the next pass reads the sources for them and writes them. An article you reject in `cerebro review` stays out until something new names it.
 
 At a terminal, `cerebro review` opens the same tree for what waits. What links to an article you have sits under it. Archives, merges and splits are lines of their own, each saying what it would change, and never come ticked. Press `r` on a line to reject it with a reason. What you leave unticked waits.
 

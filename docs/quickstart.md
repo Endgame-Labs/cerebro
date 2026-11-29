@@ -106,11 +106,20 @@ you cannot cite.
 
 ## 6. Run it
 
+Give Atlas its key first, so it reads the facts of every note that says `Project: Atlas`:
+
+```text
+$ cerebro admit projects/atlas --title Atlas --identity project=Atlas
+projects/atlas is a new article in the working set.
+```
+
+Then run one pass:
+
 ```sh
 cerebro serve --once
 ```
 
-Cerebro reads the note, turns it into facts, links them to Atlas, and runs the agent. The model decides how many facts it finds and how it words them, so your counts and lines will differ a little from run to run:
+Cerebro reads the note, turns it into facts, and runs the agent. The model decides how many facts it finds and how it words them, so your counts and lines will differ a little from run to run:
 
 ```text
 ...

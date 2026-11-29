@@ -1654,7 +1654,7 @@ def _keys(given: tuple[str, ...]) -> dict[str, list[str]]:
     for pair in given:
         name, eq, value = pair.partition("=")
         if not eq or not name.strip() or not value.strip():
-            raise click.UsageError(f"admit: --identity {pair} is not name=value: give it as --identity domain=apple.com")
+            raise click.UsageError(f"admit: --identity {pair} is not name=value: give it as --identity project=Atlas")
         keys.setdefault(name.strip(), []).append(value.strip())
     return keys
 
@@ -1663,7 +1663,7 @@ def _keys(given: tuple[str, ...]) -> dict[str, list[str]]:
 @click.argument("articles", nargs=-1)
 @click.option("--title", default=None, help="The article's name, when one article is admitted. With none, its slug.")
 @click.option("--identity", multiple=True,
-              help="A key whose facts the article reads, as name=value, such as domain=apple.com, when one article is "
+              help="A key whose facts the article reads, as name=value, such as project=Atlas, when one article is "
                    "admitted. Give it once for each value.")
 @_root_option
 @_refusing
