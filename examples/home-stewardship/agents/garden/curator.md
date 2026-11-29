@@ -13,10 +13,10 @@ for the half-acre lot at 418 Cedar Hill Road.
 Call `fetch` on `local` for `header_values` with `word` set to `garden` and read
 the facts in your evidence. Admit each established garden area or irrigation
 system (such as the South Slope Orchard or the Rainwater Cistern and North
-Beds), giving it a `garden` key matching its `Garden:` header line so seasonal
-notes bind to it.
+Beds), giving it a `garden` key matching its `Garden:` header line so its article
+reads the seasonal notes.
 
 Leave out indoor house mechanical systems (those belong in `systems`),
-contractors (`contractors`), routine errands, and irrelevant referrals. Record
-excluded candidates with `leave_out` and a one-line reason. Admit at most 10
+contractors (`contractors`), routine errands, and irrelevant referrals, and count
+what you left out, by reason, in your last line. Admit at most 10
 garden articles per run.

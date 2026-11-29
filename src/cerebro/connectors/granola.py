@@ -7,9 +7,9 @@ Any other tool name is refused before it is sent.
 
 One meeting is two records: `notes:<id>` with its summary and your notes, and
 `transcript:<id>` once Granola holds a transcript the login may read. Both open with the meeting's title, start and
-attendees, and both land in `calls`. The notes' revision is the time Granola says the meeting changed, or a hash of
+attendees. The notes' revision is the time Granola says the meeting changed, or a hash of
 the notes when it says none; the transcript's is a hash of its text. A record's time is the meeting's start, its
-url the meeting in Granola, and its keys are what can bind it to an article: the attendees' addresses and their
+url the meeting in Granola, and its keys are what an article reads its facts by: the attendees' addresses and their
 domains, the meeting id and the calendar event id. Its fields carry what a later merge with another source's call
 needs: the start, the attendees and those from outside your company, and the calendar event id.
 
@@ -56,9 +56,8 @@ __all__ = ["READ_TOOLS", "CursorError", "FolderNotFound", "GranolaConnector", "G
 
 READ_TOOLS = ("list_meeting_folders", "list_meetings", "get_meetings", "get_meeting_transcript")
 NOTES, TRANSCRIPT = "notes:", "transcript:"
-INTO = "calls"
 CARRIED = ("email", "domain")  # a meeting's parties' keys point at them: its ids name it
-SOURCE_KEYS = ("auth", "url", "extract", "window", "into", "owner", "select", "freshness")
+SOURCE_KEYS = ("auth", "url", "extract", "window", "owner", "select", "freshness")
 SELECT_KEYS = ("folders",)
 REFUSED_KEYS = {"command": "a granola source reads granola's own server: delete command"}
 PAGE_SIZE = 100
@@ -195,7 +194,6 @@ class GranolaConnector(Connector):
     the clock the window is read by. `ours` holds your company's email domains, which tell the attendees from
     outside apart; with none, every attendee counts as outside."""
 
-    IDENTITY_KEYS: ClassVar[Mapping[str, int]] = {"calendar_event_id": 500}  # one meeting, by its event: what its calendar entry, recording and notes share
 
     connecting = CONNECTING
     mcp_server: ClassVar[str] = "https://mcp.granola.ai/mcp"
@@ -226,7 +224,7 @@ class GranolaConnector(Connector):
         self.behind = source.behind()
         self.folders = [name for entry in source.select for name in entry.folders]
         self.notices: list[str] = []
-        config = json.dumps([source.window.behind, source.extract, source.into, self.folders], sort_keys=True)
+        config = json.dumps([source.window.behind, source.extract, self.folders], sort_keys=True)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
 
     # -- talking to Granola
@@ -338,7 +336,7 @@ class GranolaConnector(Connector):
             revision, links = _sha(text), [NOTES + meeting.id]
         return Record(id=part + meeting.id, source=self.name, revision=revision, at=_stamp(meeting.start),
                       url=meeting.url or GRANOLA_URL + meeting.id, keys=keys, links=links, fields=fields,
-                      body=text, extract=self.source.extract or "facts", into=self.source.into or INTO,
+                      body=text, extract=self.source.extract or "facts",
                       carried=[k for k in CARRIED if k in keys])
 
     def _records(self, meeting: Meeting) -> tuple[Record, Record | None]:

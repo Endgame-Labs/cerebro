@@ -1,6 +1,5 @@
 """The first run's live check, on the stand-ins its `--fake` runs: it shows the late round's list as `--plain` does
-and says what it decided there, on both of its runs, and on the second checks the row its curator left out, which is
-ticked and admitted."""
+and says what it decided there, on both of its runs."""
 
 from __future__ import annotations
 
@@ -23,18 +22,5 @@ def test_the_fake_run_passes_and_shows_the_late_list_and_what_it_decided_on_both
     out = capsys.readouterr().out
     assert out.count("[x] Brightwater Logistics  accounts") == 2  # the call sits under its account
     assert out.count(": late list: ") == 2
-    assert "chosen    two declined: 3 ticked, 3 unticked under 2 lines" in out
-    assert "admitted  two declined: Quillon Supply, left out by agents/accounts/curator.md and ticked" in out
+    assert "chosen    two declined: 2 ticked, 3 unticked under 2 lines" in out
     assert out.rstrip().endswith("PASS")
-
-
-def test_a_part_with_nothing_in_it_says_nothing_to_check_not_pass_and_exits_0(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.syspath_prepend(str(CHECKS))
-    import live_first_run
-
-    assert live_first_run.verdict([], []) == (["PASS"], 0)
-    lines, code = live_first_run.verdict([], ["two declined: the list left no row out, so no left-out row was checked"])
-    assert code == 0 and lines[-1] == "NOTHING TO CHECK" and "PASS" not in lines
-    assert "- two declined: the list left no row out, so no left-out row was checked" in lines
-    assert live_first_run.verdict(["approved whole: nothing was written"], ["x"])[1] == 1  # a failure is a failure

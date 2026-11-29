@@ -65,12 +65,11 @@ def handler(root: Path, models: ScriptedModels, store: Store | None = None) -> F
 THING = Record(id="parts/2026-11-17-harbor.md", source="local", revision="1", at="2026-11-17",
                keys={"parent": ["Harbor"], "attendees": ["Ada Park, Ben Ode"], "email": ["ada@harbor.example"]},
                fields={"ours": ["Ben Ode"], "title": "Harbor review", "turns": [{"ours": 1}], "count": 3},
-               body="Ada Park said the first part is done.\n\nAda Park said the second part slips to January.",
-               into="parts")
+               body="Ada Park said the first part is done.\n\nAda Park said the second part slips to January.")
 
 
 def test_a_records_context_is_what_it_carries_as_it_gives_it() -> None:
-    assert context_of(THING) == {"filed under": "parts", "source": "local", "parent": "Harbor",
+    assert context_of(THING) == {"source": "local", "parent": "Harbor",
                                  "attendees": "Ada Park, Ben Ode", "email": "ada@harbor.example", "count": "3",
                                  OWN_SIDE: "Ben Ode"}
     kept = Record(id="r1", source="told", revision="1", body="x", by=Caller("Ada", "person"))
@@ -87,7 +86,7 @@ def test_the_extractor_reads_the_engines_rules_and_each_kinds_then_the_records_d
     layer.close()
     filed = next(p for p in models.seen if p.startswith("Extract facts"))
     assert filed.startswith("Extract facts from this Record, dated")
-    for line in ("- filed under: parts", "- parent: Harbor", "- attendees: Ada Park, Ben Ode",
+    for line in ("- parent: Harbor", "- attendees: Ada Park, Ben Ode",
                  f"- {OWN_SIDE}: Ben Ode", "Title: Harbor review"):
         assert line in filed, line
     opens = filed.index("\n<record>\n")

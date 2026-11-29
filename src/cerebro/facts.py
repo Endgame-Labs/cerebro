@@ -1,8 +1,8 @@
 """Cerebro's seam to its facts layer: what a layer gives back, and the layer on Factoid.
 
 A facts layer, an `Extraction`, turns each whole record into facts. Factoid's is the one that ships, as
-`FactoidExtraction`, and this is the only module that imports Factoid. A layer knows nothing of articles: a fact
-carries its subject, and the `identity` module links facts to articles.
+`FactoidExtraction`, and this is the only module that imports Factoid. A layer knows nothing of articles: an article
+reads the facts that carry its keys, as Factoid links what each fact names to its entities.
 
 A record becomes two Factoid documents. Its text is one, at the uri `cerebro:<source>/<record>`, which fixes the
 document's id so that a record sent again is a new save of the same document. Its fields are the other, at
@@ -12,8 +12,8 @@ each new one still costs one decision call, for its time properties, and an embe
 plain name a person knows the record by, since Factoid's models read it: which source and record a document holds
 is read back from its uri, which no model reads.
 
-A record's text document carries every key the record carries as Factoid's context entities: the keys that name it,
-those it only carries, and the ids it links, so each fact of it reaches what those keys name. A fact keeps Factoid's
+A record's text and fields documents carry every key the record carries as Factoid's context entities: the keys that
+name it, those it only carries, and the ids it links, so each fact of it reaches what those keys name. A fact keeps Factoid's
 status, as Factoid names it, and Factoid keeps a record's earlier saves: a fact an earlier save gave that a later one
 no longer states is `replaced`.
 
@@ -42,7 +42,7 @@ import re
 import sys
 import threading
 import types
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, datetime
@@ -92,6 +92,7 @@ __all__ = [
     "revision_of",
     "said_last",
     "saved_revision",
+    "statuses",
 ]
 
 
@@ -208,11 +209,12 @@ class Extraction:
 
     def facts(self, *, ids: list[str] | None = None, source: str | None = None, record: str | None = None,
               since: str | None = None, kinds: list[str] | None = None, limit: int | None = None,
-              latest: bool = True) -> list[Fact]:
-        """The facts that stand, as `LIVE` names them, newest first by `at`, that meet every filter given. `since`
-        keeps facts last said at or after it, as `said_last` gives it. Facts asked for by `ids` come whatever their
-        status. With `latest` false, the `replaced` facts of each record's earlier saves come too, where the layer keeps
-        them."""
+              latest: bool | None = True, keys: Mapping[str, Iterable[str]] | None = None) -> list[Fact]:
+        """The facts that stand, as `LIVE` names them, newest first by when they were last said, as `said_last`
+        gives it, that meet every filter given. `since` keeps facts last said at or after it. `keys` keeps the facts
+        that carry any of these keys, by name and value: those that name what a key names, and those whose record
+        carries it. Facts asked for by `ids` come whatever their status. With `latest` false, the `replaced` facts of
+        each record's earlier saves come too, where the layer keeps them, and with None every status does."""
         raise NotImplementedError
 
     def retract(self, fact_id: str) -> None:
@@ -293,6 +295,11 @@ def stated_on(at: str) -> str:
     except ValueError:
         return ""
     return f"{day:%b} {day.day}, {day.year}"
+
+
+def statuses(latest: bool | None) -> tuple[str, ...] | None:
+    """The statuses a read with this `latest` keeps, as `Extraction.facts` takes it: None for every status."""
+    return None if latest is None else LIVE if latest else (*LIVE, REPLACED)
 
 
 def said_last(fact: Fact) -> str:
@@ -505,14 +512,10 @@ def title(record: Record) -> str:
 
 def context_of(record: Record) -> dict[str, str]:
     """What the extractor is shown of a record beside its text, its date and its title, from what the record
-    carries, each as the record gives it: the collection it is filed under, its source, each header line or key
-    under its own word, each other field that holds plain values, who on it is on the workspace's own side, from
+    carries, each as the record gives it: its source, each header line or key under its own word, each other field that holds plain values, who on it is on the workspace's own side, from
     its `ours` field, and who made a record kept whole. A field of nested values is left out, and so is the title,
     which is shown as the title. Nothing here knows what any header names: the extractor reads them."""
-    shown: dict[str, str] = {}
-    if record.into:
-        shown["filed under"] = _line(record.into)
-    shown["source"] = _line(record.source)
+    shown: dict[str, str] = {"source": _line(record.source)}
     for name, value in [*record.keys.items(), *record.fields.items()]:
         word = _line(str(name))
         if not word or word in ("title", "ours") or word in shown or (plain := _plain(value)) is None:
@@ -1055,8 +1058,6 @@ class FactoidExtraction(Extraction):
         return document
 
     def extract(self, record: Record) -> Extracted:
-        from factoid import Entity
-
         document = self._document(record)
 
         def failed(error: Exception) -> str:
@@ -1072,8 +1073,7 @@ class FactoidExtraction(Extraction):
             return said
 
         with _active(self.app) as app:
-            if (own := _own(record)) is not None:  # before Factoid reads it, so its facts find it by key, not by name
-                app.upsert_entity(Entity, own.text, keys=own.keys)
+            _keep_own(app, record)
             ingested, spent = _spending(app, lambda: app.ingest(document), failed)
             facts = self._load([fact.id for fact in ingested.facts])
             if not ingested.unchanged:  # a document Factoid skipped as unchanged keeps the count it had
@@ -1081,7 +1081,6 @@ class FactoidExtraction(Extraction):
         return replace(spent, facts=facts)
 
     def extract_fields(self, record: Record) -> Extracted:
-        from factoid import Entity
 
         rows, carried = field_rows(record), _carried(record)
         # a row ahead, such as a meeting to come, is dated now: Factoid ranks a fact low until its time comes
@@ -1101,8 +1100,7 @@ class FactoidExtraction(Extraction):
             if not rows:  # every field gone from the record: none of its field facts holds now
                 self._retire_fields(app, document.id, set(), metadata.get("source_datetime", now))
                 return Extracted([])
-            if (own := _own(record)) is not None:  # before Factoid reads it, as for its text
-                app.upsert_entity(Entity, own.text, keys=own.keys)
+            _keep_own(app, record)
             ingested, spent = _spending(app, lambda: app.ingest(document), failed)
             # the same fields again are the document Factoid holds: it gives back what it holds, which is not new
             facts = [] if ingested.unchanged else self._load([fact.id for fact in ingested.facts])
@@ -1187,20 +1185,26 @@ class FactoidExtraction(Extraction):
 
     def facts(self, *, ids: list[str] | None = None, source: str | None = None, record: str | None = None,
               since: str | None = None, kinds: list[str] | None = None, limit: int | None = None,
-              latest: bool = True) -> list[Fact]:
+              latest: bool | None = True, keys: Mapping[str, Iterable[str]] | None = None) -> list[Fact]:
         if ids is not None:
             found = self._load(list(dict.fromkeys(ids)))
         else:
-            statuses = LIVE if latest else (*LIVE, REPLACED)
+            kept = statuses(latest)
             with _active(self.app) as app:
-                if record is not None and (docs := self._documents(source, record)) is not None:  # one record's
+                if keys is not None:  # what Factoid links to the entity each key names, in its text or as context
+                    entities = {found for key, values in keys.items() for value in values
+                                if (found := app.store.entity_by_key(key, str(value)))}
+                    ids = list(dict.fromkeys(id for entity in sorted(entities)
+                                             for id in app.store.fact_ids_about(entity, include_retired=True)))
+                    held = [f for f in (app.load_fact(id) for id in ids) if f is not None]
+                elif record is not None and (docs := self._documents(source, record)) is not None:  # one record's
                     # own facts, by its documents: by document alone, since with a status SQLite reads each that has it
-                    held = [f for doc in docs for f in app.list_facts(document_id=doc) if f.status in statuses]
-                else:  # every fact that stands, as for a record the workspace's store knows no source of
-                    held = [f for status in statuses for f in app.list_facts(status=status)]
-                found = [self._read(app, f) for f in held]
+                    held = [f for doc in docs for f in app.list_facts(document_id=doc)]
+                else:  # every fact, as for a record the workspace's store knows no source of
+                    held = [f for status in kept or (None,) for f in app.list_facts(status=status)]
+                found = [self._read(app, f) for f in held if kept is None or f.status in kept]
         found = [f for f in found if _meets(f, source, record, since, kinds)]
-        found.sort(key=lambda f: f.at, reverse=True)
+        found.sort(key=said_last, reverse=True)
         return found if limit is None else found[:limit]
 
     def _documents(self, source: str | None, record: str) -> list[str] | None:
@@ -1317,6 +1321,15 @@ class FactoidExtraction(Extraction):
         self.store.keep_drops(document_id, {"record": f"{record.source}/{record.id}", "candidates": len(rejected),
                                               "why": dict(sorted(why.items()))} if rejected and record is not None
                                 else None)
+
+
+def _keep_own(app: Any, record: Record) -> None:
+    """Keep the record's own entity under its own id, as `_own` gives it, before Factoid reads a document of it, so
+    its facts find it by that key, not by its name."""
+    from factoid import Entity
+
+    if (own := _own(record)) is not None:
+        app.upsert_entity(Entity, own.text, keys=own.keys)
 
 
 def _document_id(uri: str) -> str:

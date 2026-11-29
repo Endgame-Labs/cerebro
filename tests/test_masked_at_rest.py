@@ -14,6 +14,7 @@ from typing import Any, ClassVar
 import anyio
 import pytest
 from click.testing import CliRunner
+from conftest import DESK, desk
 from keyring.backend import KeyringBackend
 from mcp import Client
 from mcp.types import Implementation
@@ -156,11 +157,12 @@ def test_a_sources_record_holding_a_key_never_read_is_masked_before_it_is_kept_a
         tmp_path: Path) -> None:
     facts = Seen()
     pasted = Record(id="i1", source="issues", revision="1", body=f"Use {KEY} for staging.", fields={"note": KEY},
-                    extract="facts")
+                    extract="facts", keys=DESK)
     root = lay_out_workspace(tmp_path / "ws")
     with Cerebro(root, trusted=True, extraction=facts, secrets=FakeSecrets({"fireworks": KEY}),
                  connectors=[FakeConnector("issues", [pasted])], agent_run=ScriptedRun(lambda p: {}),
                  clock=lambda: DAY) as workspace:
+        desk(workspace.store)
         workspace.run_once(agents=False)
         kept = workspace.store.record("i1")
     assert facts.handed and all(KEY not in str((r.body, r.fields)) for r in facts.handed)

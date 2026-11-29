@@ -123,17 +123,14 @@ org: work
 window: { behind: 90d }
 opportunities:
   default_currency: USD   # a deal whose record names no currency; change it if the org's one currency is not USD
-objects:                  # what lands where; a file that names objects reads only those, so all three are here
+objects:                  # what each record's keys and fields are; a file that names objects reads only those, so all three are here
   Account:
-    into: accounts
-    identity: { salesforce_id: Id, name: Name, aliases: Website }
+    identity: { salesforce_id: Id, name: Name, domain: Website }
     fields: { owner: OwnerId, industry: Industry, website: Website }
   Contact:
-    into: people
     identity: { salesforce_id: Id, name: Name, email: Email }
     fields: { account: AccountId, title: Title }
   User:
-    into: people
     identity: { salesforce_id: Id, name: Name, email: Email }
     fields: { title: Title }
 ```

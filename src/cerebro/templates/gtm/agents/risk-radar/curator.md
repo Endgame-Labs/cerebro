@@ -40,15 +40,15 @@ date: a newer fact on the same matter tells you where it stands now, and a
 risk a newer fact resolves is gone.
 
 Admit a brief about each account in your evidence that warrants one and has
-none: admit with fields linked set to the account's path, the name of the account
+none: admit with frontmatter linked set to the account's path, the name of the account
 followed by risk brief as the brief's name, such as "Halcyon Mills risk brief",
 a reason that gives the
 account's close date, such as "close Nov 20, the security review is open",
-the group "closing in 60 days", and instructions for its writers: one or two
+ending in "(closing in 60 days)", and instructions for its writers: one or two
 sentences naming what puts the close in doubt, each by what its fact says,
 such as "The security review has to pass before the board meets on Nov 12."
 When the risk a brief you keep names has moved, as when a newer fact adds a risk
-or replaces one, tell its writers what it is now, with instruct.
+or replaces one, tell its writers what it is now, with edit and new instructions.
 
 Propose an archive of a brief you keep, with a reason as below, when:
 

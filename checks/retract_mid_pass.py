@@ -90,14 +90,10 @@ def run_pass(root: Path) -> None:
 
 
 def decide(root: Path) -> None:
-    with workspace(root) as c:
-        def holding(write: Any) -> None:
-            with c.store.exclusive():
-                write()
-                (root / "holding").touch()
-                time.sleep(HOLD)
-
-        c.lookup.decide(YOU, accept=json.loads((root / "asked.json").read_text()), measure=holding)
+    with workspace(root) as c, c.store.exclusive():  # the decide's write, held open
+        c.lookup.decide(YOU, accept=json.loads((root / "asked.json").read_text()))
+        (root / "holding").touch()
+        time.sleep(HOLD)
 
 
 def main() -> int:

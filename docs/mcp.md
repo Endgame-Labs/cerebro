@@ -54,8 +54,13 @@ The examples below show the reply as your agent reads it.
 | `query` | List, filter or search articles, facts and logs | `query { "matching": "security review" }` |
 | `read` | Get an article's full text, or the quote behind a fact | `read { "ids": ["projects/atlas"] }` |
 | `tell` | Tell the wiki a fact, or ask for a change, in plain words | `tell { "text": "The Atlas launch moved to 16 December.", "target": "projects/atlas", "as": "fact" }` |
-| `decide` | Accept or reject what agents propose, in one call that lands whole or not at all. | `decide { "accept": ["p_0a1f"] }` |
+| `decide` | Accept or reject what agents propose. Each entry lands or fails on its own. | `decide { "accept": ["p_0a1f"] }` |
 | `retract` | Take back a record or fact by its id | `retract { "id": "<id>", "reason": "a typo" }` |
+| `admit` | Add an article at a path in slug form, with its title and keys | `admit { "article": "projects/vega", "reason": "the notes name it", "frontmatter": { "title": "Vega", "identity": { "project": ["Vega"] } } }` |
+| `edit` | Change an article's title, keys, aliases or links | `edit { "article": "projects/atlas", "reason": "its code name", "frontmatter": { "identity": { "project": ["Atlas", "ATL"] } } }` |
+| `archive` | Take an article out of the working set | `archive { "article": "projects/vega", "reason": "done" }` |
+| `merge` | Say two articles are one thing | `merge { "article": "projects/atlas", "other": "projects/vega", "reason": "one project" }` |
+| `split` | Say one article is several things | `split { "article": "projects/atlas", "into": [{ "article": "projects/vega", "frontmatter": { "title": "Vega" } }], "reason": "two projects" }` |
 
 Apps can add tools of their own. The Notes app adds `note`, as [Notes](apps/notes.md) shows.
 
@@ -101,7 +106,7 @@ each line says what it is, an article or a fact, then its id: read takes either 
 | `from` | A collection, `facts`, or a log such as `proposals`, `spend` or `mcp-requests` | `"from": "projects"` |
 | `matching` | Ranks results by the words you give | `"matching": "security review"` |
 | `window` | On facts or a log, keeps a time range | `"window": "last_30_days"` |
-| `articles` | On facts, keeps the facts linked to one article | `"articles": "projects/atlas"` |
+| `articles` | On facts, keeps the facts one article reads: those on its keys, of the record it was admitted from, and told to it | `"articles": "projects/atlas"` |
 | `linked` | On a collection, keeps the articles that [link to](agents.md#links-between-articles) one article, or to any of a list | `"linked": "projects/atlas"` |
 | Any other key | Filters by a field your articles have, such as one an agent sets | `"status": "archived"` |
 | `limit`, `offset` | Pages through long results | `"limit": 10, "offset": 10` |
@@ -133,8 +138,10 @@ Read a fact's id to see where it came from and the exact words behind it:
       "text": "Sam Reyes owns the Atlas security review and expects to finish it by 4 December.",
       "kind": "note",
       "at": "2026-11-16",
+      "source": "local",
       "record": "local/2026-11-16-atlas-sync.md",
-      "quote": "Sam Reyes owns the Atlas security review and expects to finish it by 4 December."
+      "quote": "Sam Reyes owns the Atlas security review and expects to finish it by 4 December.",
+      "status": "current"
     }
   ]
 }
@@ -152,17 +159,32 @@ linked from 2 articles of people: query from: people, linked: projects/atlas
 
 `tell` keeps your agent's words as a record, then turns what they state into facts and what they ask for into proposals. What your agent asks for is accepted as it is sent. [Tell](tell.md) shows every reply.
 
+### admit, edit, archive, merge and split
+
+These five change the wiki at once, as your agent states the change. The reply says what changed:
+
+```text
+edit { "article": "projects/atlas", "reason": "its code name", "frontmatter": { "identity": { "project": ["Atlas", "ATL"] } } }
+
+{
+  "article": "projects/atlas",
+  "note": "projects/atlas: key project set."
+}
+```
+
+A merge or a split states its result. Nothing of the other article carries over unless the call lists it, and the reply names each key, alias or link that is gone.
+
 ### decide and retract
 
 Every client you connect is a caller, and any caller can `decide` a waiting proposal and `retract` anything. Tell your agent "approve these, reject those", and it decides them in one call.
 
-A yes to an admit, archive, merge, split or link is carried out by the collection's curator on its next run. The reply says so:
+A yes to a change a curator stated in full lands at once. A yes to a request for the curator, such as a tell's or another curator's, is carried out by the collection's curator on its next run, on your authority. The reply says so:
 
 ```text
 Accepted p_4823559b1ff9: its curator carries it out on its next run.
 ```
 
-Your agent can take back a yes the curator has not carried out yet, by its `p_` id. One already carried out stands, and the reply says how to undo it.
+Your agent can take back a yes to a request the curator has not carried out yet, by its `p_` id. One already carried out stands, and the reply says how to undo it.
 
 ## Connect over HTTP
 

@@ -32,15 +32,14 @@ def workspace_at(root: Path) -> Cerebro:
     root.mkdir()
     (root / "settings.yaml").write_text("budget:\n  daily_usd: 20\n")
     extraction = FakeExtraction()
-    facts = extraction.extract(Record(id="memo-1", source="notes", revision="1", at="2026-11-01T09:00:00Z",
-                                      body="The review moved.\n\nVega leads it.\n\nThe budget is set.")).facts
+    extraction.extract(Record(id="memo-1", source="notes", revision="1", at="2026-11-01T09:00:00Z",
+                              body="The review moved.\n\nVega leads it.\n\nThe budget is set."))
     workspace = Cerebro(root, store=MemoryStore(), extraction=extraction)
     for id, title, stage in (("projects/apollo", "Apollo", "open"), ("projects/vega", "Vega", "closed")):
         workspace.store.create(Identity(id, "projects", title))
         workspace.store.set_field(id, "stage", Property(stage, YOU, "2026-11-01T09:00:00Z"))
     workspace.store.write_compilation(Compilation("projects/apollo", "Overview", "It moved.", by="projects/article",
                                       at="2026-11-02T09:00:00Z"))
-    workspace.store.link(facts[0].id, ["projects/apollo"])
     return workspace
 
 
@@ -52,6 +51,25 @@ def over_mcp(workspace: Cerebro, calls: Callable[[Client], Awaitable[Any]], **op
 
     return anyio.run(run)
 
+
+
+def test_a_fact_an_article_reads_by_key_shows_its_source_record_time_status_and_own_side_over_mcp(tmp_path: Path) -> None:
+    from conftest import DESK, desk
+
+    from cerebro.fakes import FakeConnector
+
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    note = Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z", keys=DESK,
+                  fields={"subject": "Kim Vale", "ours": ["Kim Vale"]}, body="Kim Vale sends the plan.")
+    workspace = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), connectors=[FakeConnector("notes", [note])])
+    workspace.run_once(agents=False)
+
+    async def calls(client: Client) -> Any:
+        return await client.call_tool("query", {"from": "facts", "articles": "desks/all"})
+
+    [item] = over_mcp(workspace, calls).structured_content["items"]
+    assert item["of_this_workspaces_own_side"] == "Kim Vale"
+    assert (item["source"], item["record"], item["at"], item["status"]) == ("notes", "n1", note.at, "current")
 
 def test_an_outside_agent_sees_each_tool_with_the_arguments_and_wording_the_docs_give(tmp_path: Path) -> None:
     async def listed(client: Client) -> dict[str, Any]:
@@ -131,14 +149,14 @@ def test_a_facts_query_that_matches_nothing_names_the_filters_that_left_none(tmp
         return [await client.call_tool("query", {"from": "facts", **filters}) for filters in (
             {"kind": "decision"}, {"articles": "projects/vega"}, {"articles": "projects/apollo", "window": "next_7_days"},
             {"dew": "next_30_days"}, {"since": "last_7_days"},
-            {"latest": False, "mentions": True, "articles": "projects/orion"})]
+            {"latest": False, "articles": "projects/orion"})]
 
     workspace = workspace_at(tmp_path / "workspace")
     replies = over_mcp(workspace, calls)
     assert [reply.structured_content["warnings"] for reply in replies] == [
         ["no fact matches kind: decision"], ["no fact matches articles: projects/vega"],
         ["no fact matches articles: projects/apollo, window: next_7_days"], ["no fact has a field dew: check its name"],
-        ["no fact matches since: last_7_days"], ["no fact matches latest: false, mentions: true, articles: projects/orion"]]
+        ["no fact matches since: last_7_days"], ["no fact matches latest: false, articles: projects/orion"]]
     assert workspace.query(YOU, "facts", {"articles": ["projects/vega", "projects/orion"]}).warnings == [
         "no fact matches articles: projects/vega, projects/orion"]
     assert workspace.query(YOU, "facts", {"articles": []}).warnings == ["no fact matches articles: []"]

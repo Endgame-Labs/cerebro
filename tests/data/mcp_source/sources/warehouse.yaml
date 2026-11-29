@@ -2,7 +2,6 @@
 kind: mcp
 url: https://warehouse.example/mcp
 extract: records
-into: accounts
 read_only: [execute_sql]   # the server does not mark its SQL tool, and this one only reads
 binding:
   list:

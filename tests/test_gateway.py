@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 import pytest
 from click.testing import CliRunner
+from conftest import keyed
 
 from cerebro import cli, scaffold
 from cerebro import trust as trusting
@@ -231,6 +232,7 @@ def test_a_refused_pass_stops_after_one_request_with_its_stop_line_and_never_pri
     root = _workspace(tmp_path)
     for n in (1, 2):
         (root / "local" / f"note-{n}.md").write_text(f"Project: Otter\n\nVega owns part {n} of the Otter launch.\n")
+    keyed(root, "projects/otter", {"project": ["Otter"]})  # an article that reads the notes
     monkeypatch.setattr(cli, "open_workspace", lambda root: Cerebro(root, clock=lambda: NOW))
     gateway.status = 403
     done = CliRunner().invoke(cli.main, ["serve", "--once", "--workspace", str(root)])

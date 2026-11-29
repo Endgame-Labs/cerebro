@@ -37,7 +37,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any
 from urllib.parse import quote
 
 import httpx
@@ -70,7 +70,6 @@ __all__ = ["API", "QUESTIONS", "AnswerError", "CursorError", "GithubConnector", 
 
 API = "https://api.github.com"
 SOURCE_KEYS = ("auth", "extract", "window", "repos", "bots", "owner", "freshness", "full_every")
-REFUSED_KEYS = {"into": "a github record names no collection, it distills into facts that cite it: delete into"}
 KEY = "github_repos"
 PULLS_PAGE = 40
 ISSUES_PAGE = 50
@@ -427,7 +426,6 @@ class GithubConnector(Connector):
     rate limit. `page_size` sets how many records a GitHub page holds, for tests."""
 
     connecting = CONNECTING
-    IDENTITY_KEYS: ClassVar[Mapping[str, int]] = {KEY: 0}
 
     @staticmethod
     def find_you(source: SourceFile, value: str, *, who: str = "", **_: Any) -> tuple[str, str] | None:
@@ -485,7 +483,7 @@ class GithubConnector(Connector):
         asked = {r.strip().lower() for r in repos}
         listed = {r.lower() for r in self.repos}
         for value in sorted(asked - listed):
-            notices.append(f"{value} binds nothing: sources/{self.name}.yaml does not list it under repos:")
+            notices.append(f"{value} reads nothing: sources/{self.name}.yaml does not list it under repos:")
         return [r for r in self.repos if r.lower() in asked]
 
     def _floor(self) -> datetime | None:
@@ -505,8 +503,7 @@ class GithubConnector(Connector):
                 fields: dict[str, Any], links: list[str]) -> Record:
         id = f"{repo}#{number}" if tag is None else f"{repo}@{tag}"
         return Record(id=id, source=self.name, revision=revision, at=revision, url=url, keys={KEY: [repo]},
-                      links=links, fields={**fields, "repo": repo}, extract=self.source.extract or "facts",
-                      into="")
+                      links=links, fields={**fields, "repo": repo}, extract=self.source.extract or "facts")
 
     def _item(self, repo: str, current: str, node: dict[str, Any], pull: bool) -> Record:
         state = str(node.get("state") or "").lower()

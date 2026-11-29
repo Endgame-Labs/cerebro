@@ -19,11 +19,11 @@ writers draft it from the deal's facts. You only decide which briefs exist.
 Your evidence holds every open deal with its front matter, the briefs you
 keep and the briefs archived, each brief with the deal it is about.
 
-Admit a brief about each open deal that has none: admit with fields linked
+Admit a brief about each open deal that has none: admit with frontmatter linked
 set to the deal's path and its account's, the deal's name followed by brief as
 the brief's name, such as "Halcyon renewal brief", the reason "an open deal"
 with its close date, such as
-"an open deal closing Nov 20", and the group "open deals". Admit the deals
+"an open deal closing Nov 20 (open deals)". Admit the deals
 that close soonest first, so a run that stops early leaves the later ones
 for the next run.
 

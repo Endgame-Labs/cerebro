@@ -35,13 +35,13 @@ def fetches(run: Run) -> int:
 
 
 def acts_line(runs: list[Run]) -> str:
-    """Three counts over the runs: a curator's link calls, those whose reply added or took off something, and admits
-    refused because the article is in the working set."""
+    """Three counts over the runs: a curator's edit calls, those whose reply set something, and admits refused
+    because the article is in the working set."""
     replies = [e for run in runs for e in run.transcript if e.role == "tool"]
-    links = [e.text for e in replies if e.tool == "link"]
-    changed = sum(1 for text in links if re.search(r"""["'](added|removed)["']""", text))  # a dict, as JSON or not
+    edits = [e.text for e in replies if e.tool == "edit"]
+    changed = sum(1 for text in edits if " set." in text and "nothing set." not in text)
     in_set = sum(e.text.count("is in the working set already") for e in replies if e.tool == "admit")
-    return (f"link calls {len(links)}, link calls that changed something {changed}, admits refused as in the "
+    return (f"edit calls {len(edits)}, edit calls that set something {changed}, admits refused as in the "
             f"working set {in_set}")
 
 
@@ -53,7 +53,7 @@ def refusals(runs: list[Run]) -> Counter[str]:
         said[f"{e.tool}: called with articles"] += 1  # an argument admit does not take, which the model loop drops
     for e in (e for run in runs for e in run.transcript if e.role == "tool"):
         for line in re.findall(r"""['"]refused['"]: ['"]([^'"]+)""", e.text) + re.findall(
-                r"""['"][^'"]+:[^'"]+['"]: ['"]((?:admit|link|leave_out|instruct): [^'"]+)""", e.text):
+                r"""['"][^'"]+:[^'"]+['"]: ['"]((?:admit|edit|archive|merge|split): [^'"]+)""", e.text):
             words = re.sub(r"\b[\w.-]+/[\w./-]+", "<path>", line).split()
             said[" ".join(words[:8])] += 1
         for name in re.findall(r"(?:unexpected_keyword_argument|extra_forbidden)['\"][^)]*?['\"]loc['\"]: \(['\"](\w+)",

@@ -17,6 +17,7 @@ from typing import Any
 
 import anyio
 import pytest
+from conftest import keyed
 from mcp import Client
 from mcp.types import Implementation
 
@@ -101,7 +102,7 @@ NOW = datetime(2026, 11, 17, 9, tzinfo=UTC)  # the one time the real pieces read
 def note(root: Path, path: str, days_ago: int, text: str) -> None:
     day = (NOW - timedelta(days=days_ago)).date().isoformat()
     (root / path).parent.mkdir(parents=True, exist_ok=True)
-    (root / path).write_text(f"Date: {day}\n\n{text}\n")
+    (root / path).write_text(f"Date: {day}\nProject: Launch\n\n{text}\n")
 
 
 def real_workspace(root: Path) -> Path:
@@ -114,6 +115,7 @@ def real_workspace(root: Path) -> Path:
     note(root, "local/kickoff.md", 2, "The launch review moved to March 3.\n\nVega leads the review.")
     note(root, "local/budget.md", 1, "The launch budget is set at 40 hours a week.")
     note(root, "mail/newsletter.md", 1, "A newsletter nobody asked for.")
+    keyed(root, "projects/launch", {"project": ["Launch"]})  # an article with the notes' key, so a pass reads them
     return root
 
 
@@ -166,7 +168,8 @@ def test_one_pass_on_the_real_pieces_compiles_an_article_an_outside_agent_reads_
         assert workspace.query(Caller("you", "person"), "spend", {"layer": "compilation"}).count == 1
 
         names, find, window, read, about, query = anyio.run(over_mcp, workspace)
-        assert sorted(names) == ["decide", "find", "query", "read", "retract", "tell"]
+        assert sorted(names) == ["admit", "archive", "decide", "edit", "find", "merge", "query", "read", "retract", "split",
+                                "tell"]
         assert find.structured_content["matches"][0] == "reports/weekly"
         assert window.structured_content["count"] == 4
         served = read.structured_content
@@ -278,7 +281,7 @@ def test_an_mcp_tool_in_extensions_is_served_beside_the_six(tmp_path: Path) -> N
 
     with Cerebro(root, trusted=True, agent_run=PydanticRun.scripted(summarize)) as workspace:
         names, reply = anyio.run(call, workspace)
-    assert "note" in names and len(names) == 7
+    assert "note" in names and len(names) == 12
     assert reply.structured_content == {"kept": "the review moved"}
 
 

@@ -132,25 +132,6 @@ def test_what_a_person_reads_of_a_joined_article_a_wait_and_the_new_refusals_say
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 
 
-def test_a_facts_tie_label_and_its_relation_and_via_fields_name_no_section(tmp_path: Path) -> None:
-    from test_ties import YOU, Workspace, everything
-
-    from cerebro.mcp import render_query
-
-    w = Workspace(tmp_path, fields=True)
-    try:
-        everything(w)
-        lines = [item.text for sub in ("stakeholders", "overview") for entry in w.handed(sub)
-                 for item in entry.items]
-        query = w.lookup.query(YOU, "facts", {"articles": "accounts/initech"})
-        shown = json.dumps(outside(query)) + render_query(query) + json.dumps(outside(
-            w.lookup.read(YOU, ["accounts/initech"])))
-        assert any("; subject: " in line for line in lines) and '"relation"' in shown and '"via"' in shown
-        assert not WORDS.search("\n".join(lines) + shown)
-    finally:
-        w.store.close()
-
-
 def test_a_passs_live_progress_says_no_section_brain_or_page_in_its_frames_or_its_plain_lines() -> None:
     import sys
 
@@ -194,7 +175,7 @@ def test_a_first_runs_live_steps_and_its_region_say_no_section_brain_or_page() -
                         "finish: TimeoutError: no answer"),
                Progress("arrange", "start", total=2), Progress("arrange", "end", total=2),
                Progress("approve", "start", total=2),
-               Progress("approve", "end", mark="done", text="Admitted 2 articles to 2 collections", why="parts: 1 "
+               Progress("approve", "end", mark="done", text="Made 2 articles for 2 collections", why="parts: 1 "
                         "article\nthings: 1 article"),
                Progress("build", "start"), Progress("distill", "open", total=1), Progress("distill", "start", "notes"),
                Progress("distill", "count", "notes", total=3, done=1, text="2 facts")]
@@ -208,7 +189,7 @@ def test_a_first_runs_live_steps_and_its_region_say_no_section_brain_or_page() -
                  "Running discovery for kinds, parts, places and things collections.", "Queued for parts collection", "Reviewing sources for parts collection",
                  "Proposed 2 articles", "Nothing new for things collection",
                  "Budget reached for places collection", "Reviewed 2 proposals", "Recording 2 approvals",
-                 "Admitted 2 articles", "Distilling", "1 of 3 records • 2 facts"):
+                 "Made 2 articles for 2 collections", "Distilling", "1 of 3 records • 2 facts"):
         assert line in drawn, line
     assert not words.search(drawn) and not WORDS.search(drawn)
 
@@ -269,10 +250,10 @@ def test_the_admit_lines_the_review_and_connect_waits_the_cooldown_and_the_compi
     def run(*args: str, input: str | None = None) -> str:
         return CliRunner().invoke(main, [*args, "--workspace", str(root)], input=input).output
 
-    seen = [run("admit", "projects/Apollo Launch", "places/North depot")]
-    with Cerebro(root, extraction=extraction) as workspace:
-        carry(workspace)  # the curators make what was asked for
-    seen += [run("admit", "projects/Apollo Launch"),
+    seen = [run("admit", "projects/apollo-launch", "--title", "Apollo Launch"),
+            run("admit", "places/north-depot", "--title", "North depot", "--identity", "code=nd"),
+            run("admit", "projects/a", "projects/b", "--title", "A"), run("admit", "projects/a", "--identity", "code")]
+    seen += [run("admit", "projects/apollo-launch"),
             run("admit", "Ada Park"), run("admit", "reports/Weekly"), run("admit", "plaecs/north-depot"),
             run("admit", "projects/Apollo Rollout"), run("admit", "projects/Apollo"), run("admit")]
     with Cerebro(root, extraction=extraction) as workspace:
@@ -284,6 +265,22 @@ def test_the_admit_lines_the_review_and_connect_waits_the_cooldown_and_the_compi
     extraction.by_record["n0"][0].status = "contradicted"  # as a fact of another record contradicts it
     seen += [walked := run("review", input=""), run("review", "--accept", "p_one"), run("review", "--accept", "p_one"),
              run("connect", "code", input=""), run("status")]
+    acts = [("edit", {"article": "projects/apollo-launch", "frontmatter": {"identity": {"code": ["al"]},
+                                                                             "aliases": ["Apollo"]}}),
+            ("admit", {"article": "projects/apollo-two", "frontmatter": {"identity": {"code": ["a2"]}}}),
+            ("merge", {"article": "projects/apollo-launch", "other": "projects/apollo-two",
+                       "frontmatter": {"identity": {"code": ["al"]}}}),
+            ("split", {"article": "projects/apollo-launch", "into": [{"article": "projects/apollo-three"}]}),
+            ("edit", {"article": "projects/apollo-launch", "frontmatter": {"aliases": []}}),
+            ("archive", {"article": "projects/apollo-three"})]
+    seen += [run("tools", name, "--json", json.dumps({**args, "reason": "x"})) for name, args in acts]
+    with Cerebro(root, extraction=extraction) as workspace:
+        from cerebro.records import set_by
+        seen += set_by(workspace.store, "projects/apollo-launch")
+        propose(workspace.store, Proposal(id="p_gone", kind="article.archive", target="projects/apollo-two",
+                                          by=Caller("projects/curator", "agent"), at="2026-11-18T09:00:00Z"))
+    seen.append(refused := run("review", "--accept", "p_gone"))
+    assert "p_gone was not decided: " in refused and any(" set by " in line for line in seen), refused
     hands = [datetime(2026, 11, 17, 9, tzinfo=UTC)]
     with Cerebro(root, extraction=extraction, clock=lambda: hands[0], connectors=[FakeConnector("notes", [])],
                  agent_run=ScriptedRun(lambda p: {"Summary": "x"})) as workspace:
@@ -303,7 +300,7 @@ def test_the_admit_lines_the_review_and_connect_waits_the_cooldown_and_the_compi
     assert any("no longer stands" in line for line in seen), seen
     assert any("facts     0 current, 1 contradicted, from 1 record" in line for line in seen), seen
     assert any("compile order: places <-> projects" in line for line in seen), seen
-    assert any("is already in the working set" in line for line in seen), seen
+    assert any("is in the working set already: edit changes it" in line for line in seen), seen
     assert any("is already accepted, nothing to do" in line for line in seen), seen
     assert any("input is not a terminal" in line for line in seen), seen
     assert "1 proposal waits with its collection's curator" in walked, walked
@@ -336,7 +333,7 @@ def test_a_runs_own_lines_on_its_hand_in_and_its_room_say_no_section_brain_or_pa
     from cerebro.runner import _compiled_line, _compiled_step
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
-    floor = _Room(100_000, "", 40, deciding=True, decisions=["admit", "leave_out"]).floor_line()
+    floor = _Room(100_000, "", 40, deciding=True, decisions=["admit", "reject"]).floor_line()
     ran = SimpleNamespace(skipped=False, article=None, runs=[], checks=0.01,
                           run=SimpleNamespace(status=WROTE_NOTHING, note=HANDED_NOTHING))
     step = _compiled_step(SimpleNamespace(id="things/article"), ran)["text"]
@@ -344,7 +341,7 @@ def test_a_runs_own_lines_on_its_hand_in_and_its_room_say_no_section_brain_or_pa
     lines = [WRITES, TOOK_REPLY, HANDED_NOTHING, SPENT_NOTHING, CUT_NOTHING, STANDS, step, told, DECIDE_NOTE, floor,
              NO_ROOM, NO_CALLS, NO_ROOM_DECIDING, NO_CALLS_DECIDING]
     assert not [line for line in lines if words.search(line) or WORDS.search(line)]
-    assert "admit or leave_out" in floor and "(writing $" in told
+    assert "admit or reject" in floor and "(writing $" in told
     assert not [line for line in (DECIDE_NOTE, floor, NO_ROOM_DECIDING, NO_CALLS_DECIDING) if "hand in" in line.lower()]
 
 
@@ -917,11 +914,8 @@ def test_the_lines_a_failed_model_call_says_for_a_refused_key_and_any_other_stat
     from factoid.models import ModelError
     from suites.extraction import MEMO
     from test_facts import on_factoid
-    from test_runner import workspace
 
-    from cerebro.connector import Record
     from cerebro.facts import ExtractionFailed
-    from cerebro.fakes import FakeConnector, FakeExtraction
     from cerebro.gateway import Gateway, Route
     from cerebro.models import DecisionError, HttpDecider, ModelSpec, YesNo
 
@@ -948,15 +942,7 @@ def test_the_lines_a_failed_model_call_says_for_a_refused_key_and_any_other_stat
                 handler.extract(MEMO)
             seen.append(str(failed.value))
         handler.close()
-    notes = FakeConnector("notes", [Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z",
-                                           body="It renewed.", fields={"subject": "the Alder plan"})])
-    linking = workspace(tmp_path / "linking", extraction=FakeExtraction(), notes=notes)
-    linking.decider = HttpDecider(ModelSpec("typesafe", "jev-1.13.0", job="decision", retries=0), key=lambda: "k",
-                                  send=lambda url, headers, data: (404, {}, b""))
-    linking.store.create(Identity("things/alder", "things", "Alder"))
-    near = [f"failed    {key}: {why}" for key, why in linking.run_once().failed.items()]
-    assert len(near) == 1, near  # the pass's one line for a near match that failed
-    assert not [line for line in seen + near if words.search(line) or WORDS.search(line)], seen + near
+    assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 
 
 def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_no_section_brain_or_page(
@@ -1073,7 +1059,7 @@ def test_the_authority_lines_a_person_and_a_curator_read_say_no_section_brain_or
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     (tmp_path / "agents" / "things").mkdir(parents=True)
     (tmp_path / "agents" / "things" / "curator.md").write_text(
-        "---\nauthority: { admit: true, merge: true }\nevidence:\n  - held: {}\nheartbeat: [manual]\n---\n\nKeep.\n")
+        "---\nauthority: { admit: true, merge: true }\nevidence:\n  - query: { from: facts }\nheartbeat: [manual]\n---\n\nKeep.\n")
     by, store = Caller("parts/curator", "agent"), MemoryStore()
     admit = Proposal(id="p_1", kind="article.admit", target="things/alder", by=by, at="2026-11-20T09:00:00Z",
                      payload={"name": "Alder", "keys": {"domain": ["alder.example"]}}, reason="named twice")
@@ -1116,3 +1102,25 @@ def test_a_facts_status_an_earlier_save_a_later_saying_and_an_older_store_say_no
         SQLiteStore(tmp_path / "old.sqlite")
     lines.append(str(refused.value))
     assert not [line for line in lines if words.search(line) or WORDS.search(line)], lines
+
+
+def test_the_lines_reading_by_key_brings_say_no_section_brain_page_pin_or_bind(tmp_path: Path) -> None:
+    from test_connector_github import SAMPLE_REPOS, StandIn, github_source, make, world
+
+    from cerebro.agent import AgentFileError, load_agent
+    from cerebro.article import PROTECTED, READ_ONLY
+    from cerebro.lookup import own_label
+    from cerebro.source import GONE
+
+    github = make(StandIn(world("sample")), github_source(SAMPLE_REPOS))
+    github.list(repos=["octo/elsewhere"])  # a value no repository of the file gives: it reads nothing
+
+    (tmp_path / "reports").mkdir()
+    (tmp_path / "reports" / "a.md").write_text("---\nevidence:\n  - query: { from: facts, mentions: true }\n---\nWrite.\n")
+    with pytest.raises(AgentFileError) as refused:
+        load_agent(tmp_path / "reports" / "a.md", tmp_path)
+    lines = [READ_ONLY, *PROTECTED.values(), *GONE.values(), str(refused.value), own_label('"Kim Vale"'),
+             *github.notices]
+    assert github.notices and "of this workspace's own side" in lines[-2]
+    barred = re.compile(r"\b(sections?|brains?|pages?|pin(s|ned)?|bind(s|ing)?|bound)\b", re.IGNORECASE)
+    assert not [line for line in lines if barred.search(line)]

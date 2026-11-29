@@ -1,4 +1,4 @@
-"""The workspace's MCP server: the six operations, and each app's tools, for outside agents.
+"""The workspace's MCP server: its operations and the five acts, and each app's tools, for outside agents.
 
 The file follows a call through five ideas, in this order:
 
@@ -28,8 +28,8 @@ The file follows a call through five ideas, in this order:
 
 It runs two ways: `serve` over HTTP, on the loopback address unless told another, where on loopback the SDK refuses
 a request whose `Origin` or `Host` is another site, and where the JSON API of `api` sits beside MCP behind the same
-gate and calls the six tools through `ToolCalls`; and `serve_stdio` over standard input and output. A function an
-app marked `@mcp_tool` is served beside the six, with its `Caller` and `Workspace` filled in. Nothing else is.
+gate and calls its tools through `ToolCalls`; and `serve_stdio` over standard input and output. A function an
+app marked `@mcp_tool` is served beside them, with its `Caller` and `Workspace` filled in. Nothing else is.
 """
 
 from __future__ import annotations
@@ -94,24 +94,23 @@ from .errors import CerebroError
 from .facts import REPLACED, Fact, earlier_save
 from .ground import citation_of, quote_named
 from .held import FIRST_RUN_KEY, stand_ins
-from .lookup import OPERATIONS, REQUESTS, FindResult, QueryResult, ReadResult
+from .lookup import OPERATIONS, REQUESTS, FindResult, QueryResult, ReadResult, own_label
 from .records import Decision
 from .reply import SINCE_WRITTEN, article_text, outside
 from .run import ids_kept, masked_error
 from .run import masked as masked_with
 from .search import ARTICLE, EVERYTHING, Found
 from .secrets import MARK
-from .store import LOGS, MENTIONS, RECORD, StoreBusy, StoreUnwritable, append_later, brief_wait, own_key
+from .store import LOGS, StoreBusy, StoreUnwritable, append_later, brief_wait, own_key
 from .tokens import CALLER_KEY, Gate, Tokens, allowed_hosts, allowed_origins, hide_tokens, is_api, masked
 from .workspace import RECORD_MAX_BYTES
 
 if TYPE_CHECKING:
     from .app import Cerebro
 
-__all__ = ["BUDGET", "LIMITS", "LOOPBACK", "PORT", "SIX", "STOP_WAIT", "Counts", "ToolCalls", "checked", "http_app", "http_server",
+__all__ = ["BUDGET", "LIMITS", "LOOPBACK", "OPERATIONS", "PORT", "STOP_WAIT", "Counts", "ToolCalls", "checked", "http_app", "http_server",
            "instructions", "limits", "proposals_note", "render_find", "render_query", "render_read", "serve", "serve_stdio", "server"]
 
-SIX = OPERATIONS
 PORT = 4747
 LOOPBACK = "127.0.0.1"
 STOP_WAIT = 5  # seconds a stopping server waits for open requests and streams before it cuts them
@@ -132,9 +131,9 @@ NO_LOG = "CEREBRO_NO_REQUEST_LOG"
 logger = logging.getLogger(__name__)
 ID_PREFIX = re.compile(r"(f|p|r)_[0-9a-z]+$")  # a fact, a proposal or a record, by its id
 
-FIND = ("Which article is this? Resolves a name, alias, email, domain, article id or path to the articles it names, "
-        "exactly, and says what each matched on. An email that names no article falls back to its domain. find does "
-        "not search: to search or filter, use query.")
+FIND = ("Which article is this? Resolves a name, alias, article id or path, or a value of an article's keys such as "
+        "an email or a domain, to the articles it names, exactly, and says what each matched on. find does not "
+        "search: to search or filter, use query.")
 QUERY = ("Search or filter: which articles or lines, and how many? matching takes words, and ranks what the filters "
          "keep by what it discusses, best match first. Leave from out to search everything at once, the articles "
          "of every collection and the facts: that needs matching, and takes no other filter. It gives one list, "
@@ -165,7 +164,7 @@ READ = (f"What's in these articles? For up to 20 ids: article ids or paths, fact
         f"lists them. It "
         f"also gives the facts the wiki learned since the article was last written, newest first, at most "
         f"{SINCE_WRITTEN}, as facts_since_written, and never the rest of its facts. A fact comes as its id, text, "
-        f"date, record and the words of the source that hold it. about gives instead an article's facts whose "
+        f"date, source, record, status and the words of the source that hold it. about gives instead an article's facts whose "
         f"text, subject, quotes or quotes' speakers hold one of its words, in any "
         f"case: a word of three letters whole, so sso does not match ssot, a longer one the words it starts, so "
         f"renew matches renewal, and one of five letters or more first drops an ending of s, es, ed or ing, so "
@@ -613,7 +612,7 @@ def render_query(result: QueryResult, offset: int = 0, budget: int = BUDGET) -> 
     merged = result.source == EVERYTHING
     if merged and result.items:
         notes.append("each line says what it is, an article or a fact, then its id: read takes either id, an "
-                     "article's for its text, a fact's for its quote. A fact under an article is linked to it.")
+                     "article's for its text, a fact's for its quote. A fact under an article is one it reads.")
     if merged:
         narrower = "more words in matching"
     elif result.ordered_by:
@@ -631,17 +630,17 @@ def render_query(result: QueryResult, offset: int = 0, budget: int = BUDGET) -> 
             said += f". {first.what} is larger than a page holds: query from: {result.source}, id: {first.what} gives it alone"
         return said
 
-    return _cut(notes, [], [_Part(_marked(_item_line(item), item, result.stale, result.ties),
+    return _cut(notes, [], [_Part(_marked(_item_line(item), item, result.stale, result.own_side),
                                   item.id if isinstance(item, Record) else "") for item in result.items], budget, left)
 
 
-def _marked(line: str, item: Any, stale: dict[str, str], ties: dict[str, str] | None = None) -> str:
-    """A fact's line with how it is tied to the articles it was read by, when it is not about them, and the line an
-    expire of its document puts under it, when one does."""
+def _marked(line: str, item: Any, stale: dict[str, str], own: dict[str, str] | None = None) -> str:
+    """A fact's line with the label of a subject its record marks as the workspace's own side, when it is, and the
+    line an expire of its document puts under it, when one does."""
     fact = item.item if isinstance(item, Found) else item
     mark = stale.get(fact.id) if isinstance(fact, Fact) else None
-    tie = (ties or {}).get(fact.id) if isinstance(fact, Fact) else None
-    line += f" [relation: {MENTIONS}]" if tie == MENTIONS else f" [via: {RECORD}]" if tie == RECORD else ""
+    if isinstance(fact, Fact) and (subject := (own or {}).get(fact.id)):
+        line += " " + own_label(json.dumps(subject, ensure_ascii=False))
     return f"{line}\n  {mark}" if mark else line
 
 
@@ -664,7 +663,7 @@ def _article_text(article: Article, result: ReadResult) -> str:
         lines += ["", text]
     if since := result.since_written.get(who.id):
         lines += ["", "facts since written:"] + [_marked(f"- {f.id} [{f.at}, {f.record}] {f.text}", f, result.stale,
-                                                        result.ties) for f in since[:SINCE_WRITTEN]]
+                                                        result.own_side) for f in since[:SINCE_WRITTEN]]
         if (more := len(since) - SINCE_WRITTEN) > 0:
             lines.append(f"- {more} more facts since written: query from: facts, articles: {who.id}")
     return "\n".join(lines)
@@ -684,7 +683,7 @@ def render_read(result: ReadResult, budget: int = BUDGET) -> str:
         if under != heading or not parts:
             heading = under
             parts.append(_Part(f"\nfacts of {under}:" if under else "\nfacts:", under))
-        parts.append(_Part(_marked(_fact_line(fact), fact, result.stale, result.ties), under or fact.record))
+        parts.append(_Part(_marked(_fact_line(fact), fact, result.stale, result.own_side), under or fact.record))
 
     def left(dropped: list[_Part]) -> str:
         counts: dict[str, int] = {}
@@ -911,10 +910,10 @@ class _Surface:
         given = {k: v for k, v in args.items() if v is not None}
         if (scrub := self.workspace.store.scrubbing()) is not None:  # before `_capped` cuts a value: after, none is found
             given = masked_with(given, scrub)
-        if name not in SIX:  # an app's arguments may be the text of its records: the log keeps each one's size alone
+        if name not in OPERATIONS:  # an app's arguments may be the text of its records: the log keeps each one's size alone
             given = {k: f"{len(v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str))} "
                         "characters" for k, v in given.items()}
-        row = {"at": at, "tool": name, "args": _capped(masked(given) if name in SIX else given),
+        row = {"at": at, "tool": name, "args": _capped(masked(given) if name in OPERATIONS else given),
                "caller": _capped(caller.name), "result": "hit" if hit else "miss", "surface": via}
         row |= {"resolved": _capped(ids)} if ids else {}
         row |= {"client": _capped(client)} if client else {}
@@ -1032,6 +1031,20 @@ def _served(name: str, fn: Callable[..., Any], surface: _Surface) -> Callable[..
     return served
 
 
+def _acting(name: str, fn: Callable[..., Any], surface: _Surface) -> Callable[..., Any]:
+    """An act as the server calls it, as the caller its request names, through a signature that shows the client
+    the act's own arguments."""
+    def acting(ctx: Context, **kwargs: Any) -> Any:
+        return surface.call(ctx, name, kwargs, lambda caller: surface.workspace.act(caller, name, kwargs))
+
+    signature = inspect.signature(fn)
+    context = inspect.Parameter("ctx", inspect.Parameter.KEYWORD_ONLY, annotation=Context)
+    acting.__name__, acting.__doc__ = name, fn.__doc__
+    acting.__signature__ = signature.replace(parameters=[*signature.parameters.values(), context])  # type: ignore[attr-defined]
+    acting.__annotations__ = {**fn.__annotations__, "ctx": Context}
+    return acting
+
+
 def server(workspace: Cerebro, *, budget: int = BUDGET, log: bool | None = None,
            clock: Callable[[], datetime] | None = None, calls: Calls | None = None) -> MCPServer:
     """An MCP server over `workspace`, named after its folder. `budget` caps each reply's text in tokens,
@@ -1062,8 +1075,8 @@ def server(workspace: Cerebro, *, budget: int = BUDGET, log: bool | None = None,
 
     def decide(ctx: Context, accept: list[str | Entry] | None = None,
                reject: list[str | Entry] | None = None) -> dict[str, Any]:
-        """Accept or reject what agents propose: each entry a proposal id, or { id, reason }. The call lands whole
-        or not at all."""
+        """Accept or reject what agents propose: each entry a proposal id, or { id, reason }. Each entry lands or
+        fails on its own."""
         given = {side: None if entries is None else
                  [e if isinstance(e, str) else e.model_dump(exclude_unset=True) for e in entries]
                  for side, entries in (("accept", accept), ("reject", reject))}
@@ -1078,9 +1091,13 @@ def server(workspace: Cerebro, *, budget: int = BUDGET, log: bool | None = None,
     tools = [_tool(find, FIND), _tool(query, QUERY, QueryArguments), _tool(read, READ, texts=frozenset({"ids"})),
              _tool(tell, None, TellArguments), _tool(decide, texts=frozenset({"accept", "reject"})),
              _tool(retract)]
+    from .curate import Curated, _Curation  # the acts' own signatures, as a curator's run reads them
+
+    tools += [_tool(_acting(name, fn, surface)) for name, fn in _Curation(None, workspace.store, workspace.clock,
+                                                                             Curated()).acts().items()]
     for name, fn in workspace.exposed.mcp_tools.items():
-        if name in SIX:
-            raise AppError(f"the mcp tool {name} has the name of one of the six tools: rename it")
+        if name in OPERATIONS:
+            raise AppError(f"the mcp tool {name} has the name of one of Cerebro's tools: rename it")
         tools.append(_tool(_served(name, fn, surface)))
     # The SDK sets up the process's logging when a server is made, at INFO unless told: that would print every model
     # request a pass makes beside the server. Warnings and errors still show.
@@ -1132,7 +1149,8 @@ def _opening(root: Path, mask: Callable[[str], str]) -> str:
             "this_fiscal_year or before_last_365_days. read returns articles with their text, properties and facts, "
             "and the facts of one record. tell takes what you say in your own words: what is so goes on the record, "
             "and what you ask for files a proposal. "
-            + f"decide accepts or rejects proposals by id, and {retract}."
+            + f"decide accepts or rejects proposals by id, and {retract}. admit, edit, archive, merge and split "
+            "change an article as you state it, at once."
             + " Cite the fact ids an answer rests on.")
 
 
@@ -1415,18 +1433,18 @@ def _instructed(made: MCPServer, workspace: Cerebro) -> None:
 # -- over HTTP ---------------------------------------------------------------------------------------------------------
 
 class ToolCalls:
-    """The six tools as the JSON API calls them: their definitions as `tools/list` gives them, and a call through the
+    """Cerebro's tools as the JSON API calls them: their definitions as `tools/list` gives them, and a call through the
     server's own `call_tool`, as `tools/call` makes it, with the request's scope where `_caller` reads the caller the
     token names. A reply is the structured content as the wire carries it."""
 
-    names = SIX
+    names = OPERATIONS
 
     def __init__(self, mcp: MCPServer):
         self.mcp = mcp
 
     async def definitions(self) -> list[dict[str, Any]]:
         return [tool.model_dump(by_alias=True, mode="json", exclude_none=True) for tool in await self.mcp.list_tools()
-                if tool.name in SIX]
+                if tool.name in OPERATIONS]
 
     async def call(self, name: str, arguments: dict[str, Any], scope: Any) -> Any:
         request = ServerRequestContext(session=None, lifespan_context=None, protocol_version="",  # type: ignore[arg-type]

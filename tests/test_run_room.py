@@ -206,7 +206,7 @@ def test_only_a_curators_decisions_run_past_its_budget() -> None:
 
     tools = _Curation(CURATOR, MemoryStore(), system_clock, Curated(), None).tools()
     decides = sorted(n for n, t in tools.items() if getattr(t, "decides", False))
-    assert decides == ["admit", "archive", "instruct", "leave_out", "link", "merge", "reject", "split"]
+    assert decides == ["admit", "archive", "edit", "merge", "reject", "split"]
 
 
 def test_a_curator_out_of_room_or_calls_is_never_told_to_hand_in_text() -> None:

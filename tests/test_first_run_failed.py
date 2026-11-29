@@ -97,7 +97,7 @@ def test_a_failure_or_an_articles_title_kept_before_its_value_was_saved_as_a_sec
     from cerebro.article import Identity
 
     secrets = FakeSecrets()
-    linked = ("admit", by_record("T1")[1] | {"fields": {"linked": ["things/thing-x"]}})  # a row under that article
+    linked = ("admit", by_record("T1")[1] | {"frontmatter": {"linked": ["things/thing-x"]}})  # a row under that article
     script = Failing({"parts/curator"}, RuntimeError(f"the provider said {VALUE}"), {"things/curator": [linked]})
     with open_it(lay_out_workspace(tmp_path), script, secrets=secrets) as workspace:
         run(workspace, choose=None, say=lambda line: None)  # the list waits, and the failure is kept with it

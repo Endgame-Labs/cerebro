@@ -78,10 +78,6 @@ class _Whole(click.ClickException):
     """A refusal that names a folder, printed whole, any part from a workspace's files capped where it is put in."""
 
 
-class _Usage(CerebroError):
-    """A refusal a person answers by naming the thing again, more exactly: exit 2."""
-
-
 class _Waits(click.ClickException):
     """What waits on a person off a terminal, printed as a refusal is, and exit 2, as `serve --once` exits for its
     first run's list."""
@@ -1279,7 +1275,7 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
             with first_run.by_hand(workspace, agent, _echo) as count, workspace.hold(agent):  # its admits join the list
                 curated = workspace.curate(agent)
                 count(curated.run)
-            for kind in ("admitted", "archived", "merged", "split", "proposed"):
+            for kind in ("admitted", "edited", "archived", "merged", "split", "proposed"):
                 for article_id in getattr(curated, kind):
                     _echo(f"{kind:<8} {article_id}")
             for line in curated.notes:
@@ -1318,8 +1314,7 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
             raise click.ClickException(f"{agent.target} holds no article yet for {id} to write: its curator admits "
                                        "them, or run cerebro agents run on that curator")
         with workspace.hold(lists):
-            for line in workspace.ready_by_hand(lists, articles):
-                _echo(f"warning  {line}")
+            workspace.ready_by_hand(lists, articles)
             from .app import MissingModelKey
             from .budget import BudgetSpent, HeldForRoom, UnpricedModel
 
@@ -1471,14 +1466,6 @@ def review_command(root: Path | None, accept: tuple[str, ...], reject: tuple[str
                                                    {id: f"there is no proposal {id!r}" for id in spaced})) if spaced \
                 else workspace.decide(YOU, list(accept) or None, list(reject) or None)
             stood = reviewing.standing(workspace, result, list(accept), list(reject))
-            if refused := reviewing.refused(result, stood):  # nothing of the line was kept
-                faults = type(result)({id: result.answers[id] for id in refused}, {id: result.notes[id] for id in refused})
-                if as_json:
-                    _print_json(faults)
-                else:
-                    for line in reviewing.result_lines(faults):
-                        _echo(line)
-                raise SystemExit(1)
             if as_json:
                 _print_json(result)
                 for line in skipped:  # the reply has no key for them, so they go beside it
@@ -1490,7 +1477,7 @@ def review_command(root: Path | None, accept: tuple[str, ...], reject: tuple[str
                                            for id in _newer_than(workspace, file, flag, until)))
                 if newer:
                     _echo(f"waiting   {_newer(newer)}")
-            if _kept(workspace, result):
+            if reviewing.refused(result, stood) or _kept(workspace, result):  # each row lands or fails on its own
                 raise SystemExit(1)
             return
         if as_json:
@@ -1641,212 +1628,87 @@ def _newer(ids: list[str]) -> str:
             "to see the list as it stands, or cerebro review")
 
 
-def _cut_collection(text: str, collections: list[str]) -> tuple[str, str] | None:
-    """The collection `text` starts with and the name after it: the
-    collection matched without regard to case, the longest first, with no space after its slash; or None."""
-    found = ""
-    for collection in collections:
-        rest = text[len(collection) + 1:]
-        if len(text) > len(collection) and text[:len(collection) + 1].casefold() == f"{collection}/".casefold() \
-                and len(collection) > len(found) and rest == rest.lstrip():
-            found = collection
-    return (found, text[len(found) + 1:].strip()) if found else None
+def _keys(given: tuple[str, ...]) -> dict[str, list[str]]:
+    """The keys `--identity` gives, each `name=value`, a name given twice holding both values."""
+    keys: dict[str, list[str]] = {}
+    for pair in given:
+        name, eq, value = pair.partition("=")
+        if not eq or not name.strip() or not value.strip():
+            raise click.UsageError(f"admit: --identity {pair} is not name=value: give it as --identity project=Atlas")
+        keys.setdefault(name.strip(), []).append(value.strip())
+    return keys
 
 
-def _lower_path(text: str) -> bool:
-    """Whether every part of a path is lower case letters, digits, `.`, `_` and `-`, starting with a letter or a
-    digit, and it has two parts at least, which reads as a likely typo of a collection's name."""
-    def part(p: str) -> bool:
-        return bool(p) and (p[0].islower() or p[0].isdecimal()) and all(
-            c.islower() or c.isdecimal() or c in "._-" for c in p)
-    parts = text.split("/")
-    return len(parts) >= 2 and all(part(p) for p in parts)
-
-
-def _and(items: list[str]) -> str:
-    return ", ".join(items[:-1]) + " and " + items[-1] if len(items) > 1 else "".join(items)
-
-
-def _link_path(text: str) -> str:
-    """The path a link names: a leading `./`, `../` or `articles/` and a trailing `.md`
-    left out."""
-    text = text.strip().removeprefix("./").removeprefix("../")
-    return text.removeprefix("articles/").removesuffix(".md")
-
-
-def _words(text: str) -> list[str]:
-    return [w for w in re.split(r"\W+", text.casefold()) if w]
-
-
-def _holding(store: Any, collection: str, name: str) -> list[str]:
-    """The articles of `collection` a name finds: the one whose title it is, ignoring case
-    and spacing, or whose file name it makes; else each whose title holds every word of it as a whole word."""
+@main.command()
+@click.argument("articles", nargs=-1)
+@click.option("--title", default=None, help="The article's name, when one article is admitted. With none, its slug.")
+@click.option("--identity", multiple=True,
+              help="A key whose facts the article reads, as name=value, such as project=Atlas, when one article is "
+                   "admitted. Give it once for each value.")
+@_root_option
+@_refusing
+def admit(articles: tuple[str, ...], title: str | None, identity: tuple[str, ...], root: Path | None) -> None:
+    """Add an article to the working set by its path in slug form, as <collection>/<slug>, or bring an archived one
+    back. It is your decision, so it lands as you send it. Each path is admitted on its own."""
+    from .curate import CurateError, slug_path
     from .records import _slug
 
-    articles = store.query(collection)
-    wanted = " ".join(name.casefold().split())
-    named = [a.identity.id for a in articles if " ".join(a.identity.title.casefold().split()) == wanted]
-    if named:  # a title first, and a file name only when no title is the name
-        return named
-    named = [a.identity.id for a in articles if a.identity.id == f"{collection}/{_slug(name)}"]
-    if named:
-        return named
-    words = _words(name)
-    return [a.identity.id for a in articles if words and all(
-        w in _words(a.identity.title) for w in words)]
-
-
-ONE_PASS = "cerebro serve --once runs one pass now."
-
-
-def _accepted(store: Any, told: Any, shown: str, does: str = "carries it out") -> list[str]:
-    """The lines a command a caller sent reads: what it did, when no curator was needed to carry it out, else that it
-    is accepted, and when its curator acts on it."""
-    from .curate import carried_out
-    from .records import _proposal
-
-    if carried_out(_proposal(store, told.proposals[0])):
-        return told.notes
-    return [f"accepted  {shown} as {told.proposals[0]}: its curator {does} on its next run. {ONE_PASS}"]
-
-
-def _admit_article(workspace: Any, article: Any) -> list[str]:
-    """An admit of an article that exists: nothing to record when it is in the working set, else the caller's ask
-    to bring it back."""
-    from .identity import in_working_set
-
-    if in_working_set(article):
-        return [f"{article.id} is already in the working set."]
-    try:
-        told = workspace.tell(YOU, article.title or article.id, target=article.id, kind="article.admit")
-    except CerebroError as error:
-        raise CerebroError(f"admit {article.id}: {str(error).removeprefix('tell: ')}") from error
-    return _accepted(workspace.store, told, article.id)
-
-
-def _admit_one(workspace: Any, text: str) -> list[str]:
-    """Admit what one name names, in this order: an article by its id or path, in any collection; else in
-    the collection the text names, an article the name finds; else the caller's ask by name, which the collection's
-    curator works out. Gives the lines to print; refused with a line that says what to write instead."""
-    from .records import _slug, admit_by_hand
-
-    text, store = text.strip(), workspace.store
-    if (path := _link_path(text)) and (found := store.article(path)) is not None:
-        return _admit_article(workspace, found.identity)
-    curated = sorted({agent.target for agent in workspace.agents if agent.role == "curator"})
-    if not curated:
-        raise CerebroError("no collection has a curator: add one with cerebro agents new <collection>/curator")
-    path = text.removeprefix("articles/")
-    if path and not _slug(path):
-        raise CerebroError(f"admit {text}: it names nothing an article could be called: give the name, as "
-                           f"{curated[0]}/Apollo Launch")
-    cut = _cut_collection(path, curated)
-    if cut is None:
-        first, slash, rest = path.partition("/")
-        if slash and first and rest and first == first.strip() and rest == rest.lstrip():
-            folders = set(store.collections()) | {agent.target for agent in workspace.agents if agent.target}
-            if _lower_path(_link_path(path)) or any(f.casefold() == first.casefold() for f in folders):
-                raise CerebroError(f"admit {text}: articles/{first} has no curator, so nothing is admitted there: the "
-                                   f"curated collections are {_and(curated)}, and a name with a slash in it takes its "
-                                   f"collection first, as {curated[0]}/{path}: cerebro agents new {first}/curator "
-                                   "adds a curator")
-        if len(curated) > 1:
-            example = next((c for c in curated if _holding(store, c, path)), curated[0])
-            raise CerebroError(f"admit {text}: name its collection, as {example}/{path}: this workspace curates "
-                               f"{_and(curated)}")
-        cut = (curated[0], path)
-    collection, name = cut
-    if not _slug(name):
-        raise CerebroError(f"admit {text}: it names nothing an article could be called: give the name, as "
-                           f"{collection}/Apollo Launch")
-    articles = _holding(store, collection, name)
-    if len(articles) > 1:
-        each = "; ".join(f"{id} {store.article(id).identity.title}" for id in articles)
-        raise CerebroError(f"admit {text}: {len(articles)} articles answer to {name}, so none is admitted: admit one "
-                           f"by its id: {each}")
-    if articles:
-        return _admit_article(workspace, store.article(articles[0]).identity)
-    told = workspace.masked(admit_by_hand(store, workspace.extraction, YOU, collection, name, clock=workspace.clock))
-    return _accepted(store, told, f"{collection}/{name.strip()}")
-
-
-@main.command()
-@click.argument("names", nargs=-1)
-@click.option("--from", "from_", type=click.Path(exists=True, dir_okay=False, path_type=Path),
-              help="A file of names to admit, one a line.")
-@_root_option
-@_refusing
-def admit(names: tuple[str, ...], from_: Path | None, root: Path | None) -> None:
-    """Add an article to the working set, as <collection>/<name>, quoting a name with spaces, or by an article's id
-    or path. A bare name goes to the one curated collection. It is your decision, so it is accepted as you send it,
-    and the collection's curator finds what the name means and makes the article on its next run. Each name is
-    admitted on its own."""
-    given = [*names, *([line.strip() for line in from_.read_text().splitlines() if line.strip()] if from_ else [])]
-    if not given:
-        raise click.UsageError("admit needs a name, or --from <file> with one a line: cerebro admit "
-                               "<collection>/<name>")
+    if not articles:
+        raise click.UsageError('admit needs an article\'s path: cerebro admit <collection>/<slug> --title "Its name"')
+    if (title or identity) and len(articles) > 1:
+        raise click.UsageError("admit: --title and --identity go with one article: admit the articles one at a time")
+    keys = _keys(identity)
+    front = ({"title": title} if title else {}) | ({"identity": keys} if keys else {})
     failed: list[str] = []
-    usage = False
     with open_workspace(root) as workspace:
-        for text in given:
+        for text in articles:
             try:
-                for line in _admit_one(workspace, text):
-                    _echo(line)
+                try:
+                    slug_path(text, "admit")
+                except CurateError:
+                    collection, _, name = text.strip().rpartition("/")
+                    raise CerebroError(f"admit {text}: it is not a path in slug form: cerebro admit "
+                                       f'{_slug(collection) or "<collection>"}/{_slug(name) or "<slug>"} --title '
+                                       f'"{name.strip()}"') from None
+                _echo(workspace.call(YOU, "admit", {"article": text, "reason": "admitted with cerebro admit",
+                                                     "frontmatter": front})["note"])
             except CerebroError as error:
                 failed.append(shown(" ".join(str(error).split())))
-                usage = usage or isinstance(error, _Usage)
     if failed:
-        refused = click.ClickException("\n".join(failed))
-        refused.exit_code = 2 if usage else 1  # a name to give more exactly exits 2
-        raise refused
-
-
-def _archived_one(store: Any, text: str) -> Any:
-    """The article `text` names: by its id or path, a merged one by the article
-    it was merged into, else by its title or an alias, ignoring case and spacing. Refused when none answers, or more
-    than one."""
-    from .identity import follow, redirects
-
-    if (found := store.article(_link_path(text))) is not None:
-        if found.identity.status == "merged":
-            found = store.article(follow(found.identity.id, redirects(store))) or found
-        return found.identity
-    wanted = " ".join(text.casefold().split())
-    named = [a.identity for c in store.collections() for a in store.query(c) if a.identity.status != "merged" and any(
-        " ".join(n.casefold().split()) == wanted for n in [a.identity.title, *a.identity.keys.get("alias", [])])]
-    if not named:
-        raise CerebroError(f'archive {text}: there is no article "{text}": give its path, as <collection>/<name>, '
-                           "or its title")
-    if len(named) > 1:
-        raise CerebroError(f'archive {text}: "{text}" names {" and ".join(sorted(p.id for p in named))}: give one by '
-                           "its path")
-    return named[0]
+        raise click.ClickException("\n".join(failed))
 
 
 @main.command()
-@click.argument("names", nargs=-1)
+@click.argument("articles", nargs=-1)
 @_root_option
 @_refusing
-def archive(names: tuple[str, ...], root: Path | None) -> None:
-    """Take an article out of the working set, by its path, as <collection>/<name>, or by its title. It is your
-    decision, so it is accepted as you send it, and the collection's curator archives it on its next run: then a
-    query leaves it out and no agent writes it. Its file and what it has stay. cerebro admit brings it back. An
-    article whose one-article agent file is gone, in a collection with no curator, is archived at once."""
-    from .identity import in_working_set
-    from .records import archive_by_hand
+def archive(articles: tuple[str, ...], root: Path | None) -> None:
+    """Take an article out of the working set by its path, as <collection>/<name>. It is your decision, so it lands
+    as you send it: a query leaves it out and no agent writes it. Its file and what it has stay. cerebro admit brings
+    it back. Each path is archived on its own."""
+    from .identity import follow, in_working_set, redirects
 
-    text = " ".join(names).strip()
-    if not text:
+    if not articles:
         raise click.UsageError("archive needs an article: cerebro archive <collection>/<name>")
+    failed: list[str] = []
     with open_workspace(root) as workspace:
-        article = _archived_one(workspace.store, text)
-        if not in_working_set(article):
-            _echo(f"{article.id} is already out of the working set.")
-            return
-        told = workspace.masked(archive_by_hand(workspace.store, workspace.extraction, YOU, article.id,
-                                                clock=workspace.clock, root=workspace.root, leftover=workspace.leftover))
-        for line in _accepted(workspace.store, told, article.id, "archives it"):
-            _echo(line)
+        for text in articles:
+            try:
+                found = workspace.store.article(text.strip())
+                if found is not None and found.identity.status == "merged":  # its path leads to what it was merged into
+                    found = workspace.store.article(follow(found.identity.id, redirects(workspace.store))) or found
+                if found is None:
+                    raise CerebroError(f'archive {text}: there is no article "{text}": give its path, as '
+                                       "<collection>/<name>")
+                if not in_working_set(found.identity):
+                    _echo(f"{found.identity.id} is already out of the working set.")
+                    continue
+                _echo(workspace.call(YOU, "archive", {"article": found.identity.id,
+                                                      "reason": "archived with cerebro archive"})["note"])
+            except CerebroError as error:
+                failed.append(shown(" ".join(str(error).split())))
+    if failed:
+        raise click.ClickException("\n".join(failed))
 
 
 @main.command()
@@ -1888,8 +1750,7 @@ def compile(article: str | None, root: Path | None, dry_run: bool) -> None:
             with contextlib.ExitStack() as held:
                 try:
                     held.enter_context(workspace.hold(agent))
-                    for line in workspace.ready_by_hand(agent, articles):
-                        _echo(f"warning  {line}")
+                    workspace.ready_by_hand(agent, articles)
                 except Exception as error:  # noqa: BLE001 - each of its articles is a failed line, and the rest go on
                     for article_id in articles:
                         counts[_by_hand_failed(workspace, agent, article_id, error)] += 1
@@ -3589,11 +3450,10 @@ def _screen(yes: bool, plain: bool) -> Callable[[Any], Any] | None:
             choices = Choices.starter(pile)
             for line in lines(pile):
                 _echo(line)
-            if choices.accept and len(choices.leave) > sum(1 for row in pile.rows() if row.left_out):
-                _echo(f"approved  {len(choices.accept)} ticked, and none left out, with --yes: the rest wait for "
-                      "cerebro review")
+            if choices.accept and choices.leave:
+                _echo(f"approved  {len(choices.accept)} ticked, with --yes: the rest wait for cerebro review")
             elif choices.accept:
-                _echo("approved  every proposed article, and none left out, with --yes")
+                _echo("approved  every proposed article, with --yes")
             else:
                 _echo("approved  nothing with --yes: nothing was ticked: the rest wait for cerebro review")
             return choices
@@ -3635,7 +3495,7 @@ def _accept_line(pile: Any) -> Any:
     # curator when none did
     of = {listed.agent: listed.collection for listed in pile.lists}
     first = next((of[id] for id in proposers(pile) or sorted(of) if of.get(id)), "")
-    form = f"cerebro admit {shown(first, 80) if first else '<collection>'}/<name>"
+    form = f'cerebro admit {shown(first, 80) if first else "<collection>"}/<slug> --title "<name>"'
     click.echo("", err=True)
     click.echo(f"Accept admits the ticked ones, and the rest wait. Add with {form}.", err=True)
     while True:
@@ -3774,7 +3634,7 @@ def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[
 @main.command()
 @_root_option
 @click.option("--once", is_flag=True, help="Run one pass, then exit.")
-@click.option("--yes", is_flag=True, help="On a first run, approve what its list ticks, and none left out, and ask "
+@click.option("--yes", is_flag=True, help="On a first run, approve what its list ticks, and ask "
               "nothing: the rest wait for cerebro review.")
 @click.option("--plain", is_flag=True, help="Print plain lines with no redraw: a pass's progress as a line per step, "
               "and a first run's list as plain lines that ask to accept or quit.")
@@ -3796,7 +3656,7 @@ def serve(root: Path | None, once: bool, port: int | None, host: str | None, all
 
     A new workspace's first pass proposes what the wiki should hold and writes nothing until you decide: with --once
     at a terminal or with --plain it shows the list and asks, with --yes it approves what the list ticks,
-    and none left out, and off a terminal the list waits for cerebro review. With --once, the exit status is 1 when a source could not be read,
+    and off a terminal the list waits for cerebro review. With --once, the exit status is 1 when a source could not be read,
     or when something else failed and nothing landed: no article written, no run that ran, no fact stored or
     retracted, and no article the first run's approval admitted; it is 2 when the first run's list waits.
     """

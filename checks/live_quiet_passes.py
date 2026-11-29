@@ -63,7 +63,6 @@ select:
     rows: csv
     id: "{row.contact_id}"
     at: "{row.last_activity}"
-    into: people
     identity: { email: "{row.email}" }
     fields: { name: "{row.name}", title: "{row.title}", account: "{row.account}", phone: "{row.phone}" }
 """
@@ -132,9 +131,10 @@ def own_acts(workspace: Cerebro, curator: str) -> tuple[dict[str, tuple[str, str
         for r in [p.payload.get("record"), *(p.payload.get("records") or [])]:
             if isinstance(r, dict):
                 records[f"{r.get('source')}:{r.get('id')}"] = how
-    for key, id in (workspace.store.state(ADMITTED_FROM) or {}).items():
-        if id in articles:
-            records.setdefault(key, articles[id][1])
+    for key, ids in (workspace.store.state(ADMITTED_FROM) or {}).items():
+        for id in ids:
+            if id in articles:
+                records.setdefault(key, articles[id][1])
     return articles, records
 
 
@@ -266,7 +266,7 @@ def main() -> int:
             (root / rel).write_text(text, encoding="utf-8")
         with Cerebro(root, trusted=True) as workspace:
             workspace.sf_run = refuse_sf
-            curate.fingerprint = spy(curate.fingerprint, workspace)  # what a curator's wake compares
+            curate.digest = spy(curate.digest, workspace)  # what a curator's wake compares
             out = first_run(workspace, choose=taken_whole, say=lambda line: None)
             if out is None or out.result is None or out.waits or out.quit:
                 reasons.append("the first run did not build what its approved list holds")

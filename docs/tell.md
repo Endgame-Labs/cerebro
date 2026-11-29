@@ -44,6 +44,7 @@ tell { "text": "The Atlas launch moved again, to 16 December.", "target": "proje
 |---|---|
 | `instruct` | An instruction for the article's agents, such as "Lead with the launch date." |
 | `admit`, `archive`, `merge`, `split` | A change to which articles exist |
+| `edit` | A change to an article's title, keys, aliases or links |
 | `fact.retract`, `record.retract` | Taking back a fact or a record |
 | `expire` | Marking a document out of date. People only. |
 
@@ -135,7 +136,7 @@ An app that tries something it may not do gets one line that says why, and nothi
 
 ## What happens to what you ask
 
-What you ask is accepted as you send it. An instruction lands at once. An admit, archive, merge, split or link goes to the collection's curator, which carries it out on its next run. Here you ask to archive Atlas:
+What you ask is accepted as you send it. An instruction lands at once. An admit, archive, merge, split or edit is a request for the collection's curator. It carries it out on its next run, on your authority, whatever its `authority:` line says, and `cerebro agents run <curator>` carries it out now. Here you ask to archive Atlas:
 
 ```text
 tell { "text": "Atlas is cancelled, archive it.", "target": "projects/atlas" }
@@ -154,11 +155,13 @@ tell { "text": "Atlas is cancelled, archive it.", "target": "projects/atlas" }
 
 `cerebro serve --once` runs one pass now. `cerebro review` and `cerebro status` list what is accepted and not carried out yet. To take one back before its curator acts, `retract` its `p_` id.
 
-To fix a key or a link, say it in plain words with kind `article.link`, and the curator works out the change:
+To fix a key or a link, say it in plain words with kind `article.edit`, and the curator works out the change:
 
 ```text
-tell { "text": "Alder's domain is alder.example, not alder.com.", "target": "things/alder", "kind": "article.link" }
+tell { "text": "Alder's domain is alder.example, not alder.com.", "target": "things/alder", "kind": "article.edit" }
 ```
+
+A change you state in full goes through the [act tools](mcp.md#admit-edit-archive-merge-and-split) instead, and lands at once.
 
 Every change needs a target. A sentence that asks for a change to another article is handed back, and its facts are kept:
 
@@ -166,7 +169,7 @@ Every change needs a target. A sentence that asks for a change to another articl
 Handed back the change in "Archive Birch too.": it asks for a change to another article, so tell it again with that article as the target.
 ```
 
-An act into a collection with no curator is refused, since nothing would carry it out. The one exception is an article whose agent file you renamed or removed: an archive takes it out at once, and an admit brings it back at once.
+A request into a collection with no curator is refused, since nothing would carry it out. State the change in full with the act tools, or `cerebro admit` and `cerebro archive`, and it lands at once.
 
 ## Good to know
 

@@ -10,8 +10,10 @@ import pytest
 from click.testing import CliRunner
 from test_archive_command import CURATOR, carry
 from test_runner import NOTES, cited
+from test_runner import WEEKLY as WEEKLY_KEY
 
 from cerebro import Cerebro, Record, cli
+from cerebro.article import Identity
 from cerebro.cli import main
 from cerebro.fakes import FakeConnector, FakeExtraction, ScriptedRun
 
@@ -30,6 +32,8 @@ class Weekly:
         self.root, self.notes, self.extraction = root, FakeConnector("notes", list(NOTES)), FakeExtraction()
         self.run = ScriptedRun(lambda prompt: cited(prompt))
         monkeypatch.setattr(cli, "open_workspace", lambda folder: self.open())
+        with self.open() as workspace:  # an article apart from the report that has the notes' key, so a pass reads them
+            workspace.store.create(Identity("desks/weekly", "desks", "Weekly", keys=WEEKLY_KEY))
 
     def open(self) -> Cerebro:
         return Cerebro(self.root, extraction=self.extraction, connectors=[self.notes], agent_run=self.run)
@@ -50,7 +54,7 @@ class Weekly:
 
     def note(self, n: int) -> None:
         self.notes.add(Record(id=f"n{n}", source="notes", revision="1", at=f"2026-11-1{n % 10}T09:00:00Z",
-                              body=f"A new note {n}."))
+                              body=f"A new note {n}.", keys=WEEKLY_KEY))
 
 
 def test_no_pass_runs_the_fixed_agent_of_an_archived_article_until_a_person_admits_it_again(
@@ -119,7 +123,7 @@ def _curator_admits(w, name: str) -> list[str]:  # type: ignore[no-untyped-def]
     curator = load_agent(w.root / "agents" / "things" / "curator.md", w.root / "agents")
     with w.open() as workspace:
         done = run_curator(curator, lookup=workspace.lookup, store=workspace.store,
-                           agent_run=ScriptedRun(lambda p: {}, [("admit", {"name": name, "reason": "seen again"})]),
+                           agent_run=ScriptedRun(lambda p: {}, [("admit", {"article": name, "reason": "seen again"})]),
                            root=w.root, functions={}, agent_tools={}, clock=workspace.clock)
         assert done.admitted == []
         return [e.text for e in done.run.transcript if e.role == "tool"]  # type: ignore[union-attr]

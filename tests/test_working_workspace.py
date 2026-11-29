@@ -26,6 +26,7 @@ from test_tokens import no_network, serving  # noqa: F401  autouse: sockets reac
 from cerebro import Caller, Cerebro, Record
 from cerebro.agent import Budget
 from cerebro.fakes import FakeConnector, FakeDecider, FakeExtraction, ScriptedRun
+from cerebro.lookup import reads
 from cerebro.run import AgentRun, Run
 
 NOW = datetime(2026, 11, 17, 9, tzinfo=UTC)
@@ -35,7 +36,6 @@ window: { behind: all }
 select:
   - glob: "local/**/*.md"
     extract: facts
-    into: accounts
 """
 ACME = "Domain: acme.example\nDate: 2026-11-10\n\nAcme Corp renewed for two years.\n"
 GLOBEX = "Domain: globex.example\nDate: 2026-11-11\n\nGlobex asked for a price list.\n"
@@ -89,10 +89,11 @@ def test_a_pass_on_a_gtm_template_workspace_compiles_a_real_article_from_a_folde
     root = gtm_workspace(tmp_path / "workspace")
     crm = FakeConnector("crm", [Record(id="crm:acme", source="crm", revision="1", at="2026-11-12T00:00:00Z",
                                        keys={"domain": ["acme.example"]}, fields={"stage": "Negotiation"},
-                                       extract="records", into="accounts")])
+                                       extract="records")])
     facts, decider = FakeExtraction(), ReadsFacts()
     admit = ScriptedRun(lambda prompt: {}, clock=lambda: NOW, calls=[(
-        "admit", {"name": "Acme Corp", "keys": {"domain": ["acme.example"]}, "reason": "a renewal in local notes"})])
+        "admit", {"article": "accounts/acme-corp", "frontmatter": {"title": "Acme Corp", "identity": {
+            "domain": ["acme.example"]}}, "reason": "a renewal in local notes"})])
     runs = ByAgent({"accounts/curator": admit,
                     "accounts/subagents/overview": ScriptedRun(overview, clock=lambda: NOW)})
     with Cerebro(root, connectors=[crm], extraction=facts, agent_run=runs, decider=decider,
@@ -113,8 +114,8 @@ def test_a_pass_on_a_gtm_template_workspace_compiles_a_real_article_from_a_folde
         assert facts.facts(record="local/globex.md") == []
         renewal = facts.facts(record="local/acme.md")[0]
         [stage] = facts.facts(record="crm:acme")  # the crm record's field, as a fact of its own
-        assert stage.text == "The stage of Acme Corp is Negotiation."  # no name of its own: named as its article is
-        assert sorted(workspace.store.facts_of("accounts/acme-corp")) == sorted([renewal.id, stage.id])
+        assert stage.text == "The stage of crm:acme is Negotiation."  # no name of its own: named by its id
+        assert sorted(f.id for f in reads(workspace.store, facts, "accounts/acme-corp")) == sorted([renewal.id, stage.id])
 
         # a composer and its subagents write the article; grounding marks the claim its fact does not back
         assert first.compiled == ["accounts/acme-corp"]
@@ -136,7 +137,7 @@ def test_a_pass_on_a_gtm_template_workspace_compiles_a_real_article_from_a_folde
         # pass after it, with nothing changed, runs nothing
         settles = workspace.run_once()
         assert settles.compiled == [] and sorted(run.agent for run in settles.runs) == [
-            "accounts/curator", "people/curator"]  # the curators that read facts; the weekly report ran this period
+            "accounts/curator", "calls/curator", "people/curator"]  # the curators that read facts; the weekly report ran this period
         # on nothing to cite, so it is not run again; the risk curator reads only risk facts, and saw the accounts
         # curator's admit in the first pass, so nothing it reads moved; the index compiled after the collections it
         # reads, so it read what they wrote in the first pass and nothing it reads moved since
@@ -167,8 +168,7 @@ def test_a_pass_on_a_gtm_template_workspace_compiles_a_real_article_from_a_folde
         told = workspace.tell(YOU, "stage: Closed Won\n\nThe deal closed on the call.", "accounts/acme-corp", as_="fact")
         assert told.facts and told.record is not None and not hasattr(told, "claims")
         crm.add(Record(id="crm:acme", source="crm", revision="2", at="2026-11-17T08:00:00Z",
-                       keys={"domain": ["acme.example"]}, fields={"stage": "Negotiation"}, extract="records",
-                       into="accounts"))
+                       keys={"domain": ["acme.example"]}, fields={"stage": "Negotiation"}, extract="records"))
         third = workspace.run_once()
         assert third.listed["crm"] == 1
         assert "stage" not in workspace.store.article("accounts/acme-corp").properties
@@ -185,7 +185,8 @@ def test_a_data_blocks_citation_reads_back_over_mcp_and_http_and_keeps_its_footn
         return {"Stakeholders": f"```yaml\n- person: Dana Reyes\n  role: decides\n  fact: \"[^{found[1]}]\"\n```\n"}
 
     admit = ScriptedRun(lambda prompt: {}, clock=lambda: NOW, calls=[(
-        "admit", {"name": "Acme Corp", "keys": {"domain": ["acme.example"]}, "reason": "a renewal in local notes"})])
+        "admit", {"article": "accounts/acme-corp", "frontmatter": {"title": "Acme Corp", "identity": {
+            "domain": ["acme.example"]}}, "reason": "a renewal in local notes"})])
     runs = ByAgent({"accounts/curator": admit,
                     "accounts/subagents/stakeholders": ScriptedRun(stakeholders, clock=lambda: NOW)})
     with Cerebro(root, extraction=FakeExtraction(["identity", "relationship", "decision_commitment"]), agent_run=runs,
@@ -228,7 +229,8 @@ def test_the_index_is_told_to_leave_out_the_contents_the_wiki_writes_so_groundin
         return "\n\n".join(f"## {h}\n\n- [Acme Corp](../accounts/acme-corp.md) - an account." for h in asked)
 
     admit = ScriptedRun(lambda prompt: {}, clock=lambda: NOW, calls=[(
-        "admit", {"name": "Acme Corp", "keys": {"domain": ["acme.example"]}, "reason": "a renewal in local notes"})])
+        "admit", {"article": "accounts/acme-corp", "frontmatter": {"title": "Acme Corp", "identity": {
+            "domain": ["acme.example"]}}, "reason": "a renewal in local notes"})])
     runs = ByAgent({"accounts/curator": admit, "accounts/subagents/overview": ScriptedRun(overview, clock=lambda: NOW),
                     "digests/index": ScriptedRun(index, clock=lambda: NOW)})
     with Cerebro(root, extraction=FakeExtraction(), agent_run=runs, decider=ReadsFacts(), clock=lambda: NOW) as workspace:

@@ -51,13 +51,11 @@ select:
   - glob: "exports/accounts.csv"
     rows: csv
     id: "{row.account_id}"
-    into: accounts
     identity: { crm_id: "{row.account_id}" }
     fields: { name: "{row.name}", industry: "{row.industry}" }
   - glob: "exports/deals.csv"
     rows: csv
     id: "{row.deal_id}"
-    into: opportunities
     identity: { crm_id: "{row.deal_id}" }
     fields: { name: "{row.name}", stage: "{row.stage}", amount: "{row.amount}", close_date: "{row.close_date}",
               owner: "{row.owner}", is_closed: "{row.is_closed}", account: "{row.account_id}" }

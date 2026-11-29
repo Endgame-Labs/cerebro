@@ -9,8 +9,8 @@ facts, which the agents weigh. The fields the system relies on are protected: no
 
 Markdown is how a person reads an article: after each compile it is also written to `articles/` as a copy, which
 nothing reads back. The copy opens with front matter: the id, the title, the status when it is not active, the keys
-that bind records to it under `identity`, each property, and when it was compiled. Each part follows, one under its
-heading, citing inline as `[^fact_01m7p4qga4pxpjkgvf]`, and a footnote per citation closes the article with its source
+whose facts it reads under `identity`, its `aliases`, each property, and when it was compiled. Each part follows,
+one under its heading, citing inline as `[^fact_01m7p4qga4pxpjkgvf]`, and a footnote per citation closes the article with its source
 and quote, since a person reading the copy has no other way to look a fact up. An article whose body holds nothing a
 reader sees carries the empty-article note in its place: what it is, where its identity came from, and how many facts
 it holds.
@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import unicodedata
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
@@ -31,7 +32,7 @@ import yaml
 
 from .caller import Caller
 from .clean import _bare_bad, inert, label
-from .private import make_folder, write_file
+from .private import POSIX, make_folder, write_file
 
 if TYPE_CHECKING:
     from .facts import Fact
@@ -72,12 +73,12 @@ __all__ = [
 # raises `store.SCHEMA_VERSION` with it.
 PROTECTED = {
     "id": "it is the article's address, which links and redirects depend on",
-    "title": "it is the article's name, which its curator gives and facts link by",
+    "title": "it is the article's name, which an act gives",
     "status": "it says whether the article is in the working set, which its curator decides",
     "compiled_at": "it says when the article's agents last wrote it, which compile records",
-    "identity": "it holds the keys that bind records to the article, which its curator admits",
-    "keys": "they are the identity's keys, which bind records to the article and which its curator admits",
-    "in_source": "it says whether the article's source still holds its record, which the source says",
+    "identity": "it holds the keys whose facts the article reads, which an act gives",
+    "keys": "they are the identity's keys, which an act gives",
+    "aliases": "they are the article's other names, which an act gives",
 }
 
 # Letters of other scripts that read as Latin ones, and two minus
@@ -100,6 +101,9 @@ MARK = "[^unsupported]"  # what grounding writes after a sentence its facts do n
 UNSUPPORTED = f"{MARK}: Not fully backed by the facts it cites."  # its one definition, at the end of an article
 NOT_FOUND = "not found"  # the footnote of a citation that names nothing the article's runs read
 RETRACTED = "retracted"  # ... and of one that names a fact that was retracted
+# the first line of every copy's body, under its front matter
+READ_ONLY = ("<!-- This is a read-only copy, rewritten after each run. Edits are handled via tell commands. Learn more "
+             "at docs/tell.md. -->")
 ATX = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
 CLOSING = re.compile(r"(?:^|[ \t]+)#+$")
 FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})")
@@ -296,7 +300,7 @@ def passages(article: Article) -> list[Compilation]:
 @dataclass
 class Identity:
     """What an article is about: its id (its path under `articles/`), its collection (the id's folder), its title,
-    the keys that bind records to it, its status, and who admitted it, when and why."""
+    the keys whose facts it reads, its other names, its status, and who admitted it, when and why."""
 
     id: str
     collection: str
@@ -306,7 +310,7 @@ class Identity:
     admitted_by: Caller | None = None
     admitted_at: str = ""
     admitted_reason: str = ""  # the one line its admit gave
-    in_source: bool = True  # false once its source removed its record and a person's word kept it in the working set
+    aliases: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -453,7 +457,7 @@ def front_matter(front: dict[str, Any]) -> str:
 
 def markdown(article: Article, facts: list[Fact] | None = None, zone: tzinfo = UTC,
              retracted: Callable[[list[str]], Collection[str]] | None = None) -> str:
-    """The article as a person reads it: front matter, the empty-article note while there is nothing else to read,
+    """The article as a person reads it: front matter, `READ_ONLY`, the empty-article note while there is nothing else to read,
     each compilation under its heading, then a footnote per citation with its source and quote, one for each id cited
     with no source that says `NOT_FOUND`, and `UNSUPPORTED` once when a part holds `MARK`. A footnote of an id
     `retracted` gives, asked of every cited id, says `RETRACTED` in place of the rest. `facts` are the facts linked to
@@ -464,12 +468,12 @@ def markdown(article: Article, facts: list[Fact] | None = None, zone: tzinfo = U
         front["status"] = who.status
     if who.keys:
         front["identity"] = who.keys
-    if not who.in_source:
-        front["in_source"] = False
+    if who.aliases:
+        front["aliases"] = who.aliases
     front |= {name: prop.value for name, prop in fields(article).items() if name not in front}  # the system's first
     if at := compiled_at(article):
         front["compiled_at"] = at
-    lines = ["---", front_matter(front), "---", ""]
+    lines = ["---", front_matter(front), "---", "", READ_ONLY, ""]
     for line in empty_note(article, facts, zone):
         lines += [line, ""]
     notes: dict[str, Citation] = {}
@@ -498,21 +502,35 @@ def markdown(article: Article, facts: list[Fact] | None = None, zone: tzinfo = U
 
 def mirror(article: Article, root: Path, facts: list[Fact] | None = None, zone: tzinfo = UTC,
            retracted: Callable[[list[str]], Collection[str]] | None = None) -> Path:
-    """Write the article's copy under `root/articles/`, as `markdown` lays it out, and return its path.
+    """Write the article's copy under `root/articles/`, as `markdown` lays it out, read-only, and return its path. An
+    article archived or merged away has no copy: one it had is made writable and removed.
 
-    The copy goes to a temporary name and is renamed into place, so a reader never sees half a file. An OSError
-    means the copy was not written, as for an id whose path resolves outside `articles/`.
+    The copy goes to a temporary name, is made read-only and is renamed into place, so a reader never sees half a
+    file. Windows cannot rename over a read-only file, so there the copy it replaces is made writable first. An
+    OSError means the copy was not written, as for an id whose path resolves outside `articles/`.
     """
+    from .identity import in_working_set  # identity reads this module
+
     folder = (root / "articles").resolve()
     path = (folder / f"{article.identity.id}.md").resolve()
     if not path.is_relative_to(folder):
         raise OSError(f"articles/{article.identity.id}.md resolves outside articles/, so no copy is written: the id "
                       "names a path out of the mirror folder")
+    if not in_working_set(article.identity):
+        if path.exists():
+            os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
+            path.unlink()
+        return path
     make_folder(path.parent)
     partial = path.with_name(f".{path.name}.partial")
     try:
         write_file(partial, markdown(article, facts, zone, retracted))
+        os.chmod(partial, stat.S_IREAD)
+        if not POSIX and path.exists():
+            os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
         os.replace(partial, path)
     finally:
+        if not POSIX and partial.exists():
+            os.chmod(partial, stat.S_IREAD | stat.S_IWRITE)
         partial.unlink(missing_ok=True)
     return path

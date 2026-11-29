@@ -12,12 +12,15 @@ import pytest
 
 from cerebro import Cerebro, Record
 from cerebro.article import Identity
+from cerebro.caller import Caller
 from cerebro.clock import Clock, stamp
 from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore, ScriptedRun
-from cerebro.records import proposals
+from cerebro.lookup import reads
+from cerebro.records import _slug, proposals
 from cerebro.run import AgentRun
 
-NOTES = [Record(id=f"n{n}", source="notes", revision="1", at="2026-11-10T09:00:00Z", body=f"Note {n}.")
+WEEKLY = {"desk": ["weekly"]}  # the key the weekly report has, so a pass reads every note that carries it
+NOTES = [Record(id=f"n{n}", source="notes", revision="1", at="2026-11-10T09:00:00Z", body=f"Note {n}.", keys=WEEKLY)
          for n in range(3)]
 
 
@@ -28,9 +31,16 @@ def workspace(tmp_path: Path, heartbeat: str = "[change]", extraction: FakeExtra
     (tmp_path / "settings.yaml").write_text(settings)
     (tmp_path / "agents" / "reports" / "weekly.md").write_text(
         f"---\nevidence:\n  - query: {{ from: facts, source: notes }}\nheartbeat: {heartbeat}\n---\n\n# Output\n\n## Summary\n")
-    return Cerebro(tmp_path, store=MemoryStore(), extraction=extraction, clock=clock,
+    return Cerebro(tmp_path, store=desk(), extraction=extraction, clock=clock,
                    connectors=[notes or FakeConnector("notes", NOTES)],
                    agent_run=run or ScriptedRun(lambda prompt: cited(prompt), clock=clock))
+
+
+def desk() -> MemoryStore:
+    """A store whose weekly report has the key every note carries, so a pass reads them."""
+    store = MemoryStore()
+    store.create(Identity("reports/weekly", "reports", "Weekly", keys=WEEKLY))
+    return store
 
 
 def cited(prompt: str) -> dict[str, str]:
@@ -58,7 +68,7 @@ def test_a_weekly_agent_runs_once_a_week_in_the_workspaces_zone_and_not_on_chang
     cerebro = workspace(tmp_path, "[weekly]", FakeExtraction(), notes, hands, "timezone: Asia/Tokyo\n")
     first = cerebro.run_once()
     assert first.compiled == ["reports/weekly"] and first.due["reports/weekly"] == "weekly, and it never ran"
-    notes.add(Record(id="n7", source="notes", revision="1", at="2026-11-16T09:00:00Z", body="A new note."))
+    notes.add(Record(id="n7", source="notes", revision="1", at="2026-11-16T09:00:00Z", body="A new note.", keys=WEEKLY))
     hands.move(days=6)  # Sunday 05:00 in Tokyo: the same week
     waits = cerebro.run_once()
     assert waits.compiled == [] and waits.extracted == 1
@@ -74,7 +84,7 @@ def test_under_serve_an_edited_agent_file_runs_on_the_next_pass_on_each_article_
     other waits for the week."""
     from cerebro.runner import run_forever
 
-    hands, store = Hands(datetime(2026, 11, 16, 9, tzinfo=UTC)), MemoryStore()  # a Monday
+    hands, store = Hands(datetime(2026, 11, 16, 9, tzinfo=UTC)), desk()  # a Monday
     (tmp_path / "agents" / "things").mkdir(parents=True)
     (tmp_path / "settings.yaml").write_text("{}\n")
     writer, curator = tmp_path / "agents" / "things" / "article.md", tmp_path / "agents" / "things" / "curator.md"
@@ -103,7 +113,7 @@ def test_under_serve_an_edited_agent_file_runs_on_the_next_pass_on_each_article_
 
     def sleep(seconds: float) -> None:  # past the wait after a failure and the cooldown, the same day
         failing.clear()
-        notes.add(Record(id="n7", source="notes", revision="1", at="2026-11-16T10:00:00Z", body="A later note."))
+        notes.add(Record(id="n7", source="notes", revision="1", at="2026-11-16T10:00:00Z", body="A later note.", keys=WEEKLY))
         hands.move(hours=5)
 
     run_forever(cerebro, interval=60, stop=lambda: len(passes) == 2, sleep=sleep, on_pass=passes.append)
@@ -131,7 +141,7 @@ def test_a_scheduled_writer_whose_files_moved_but_whose_article_is_fresh_gathers
 def test_a_scheduled_writer_is_not_woken_by_an_article_its_target_no_longer_matches(tmp_path: Path, how: str) -> None:
     from cerebro.caller import Caller
 
-    hands, store = Hands(datetime(2026, 11, 16, 9, tzinfo=UTC)), MemoryStore()  # a Monday
+    hands, store = Hands(datetime(2026, 11, 16, 9, tzinfo=UTC)), desk()  # a Monday
     (tmp_path / "agents" / "meetings").mkdir(parents=True)
     (tmp_path / "settings.yaml").write_text("{}\n")
     prep = tmp_path / "agents" / "meetings" / "prep.md"
@@ -207,7 +217,7 @@ def test_new_evidence_waits_out_a_cooldown_and_the_pass_says_until_when(tmp_path
     notes = FakeConnector("notes", NOTES)
     cerebro = workspace(tmp_path, "{ on: [change], cooldown: 3h }", FakeExtraction(), notes, hands)
     assert cerebro.run_once(scheduled=True).compiled == ["reports/weekly"]
-    notes.add(Record(id="n7", source="notes", revision="1", at="2026-11-17T10:00:00Z", body="A new note."))
+    notes.add(Record(id="n7", source="notes", revision="1", at="2026-11-17T10:00:00Z", body="A new note.", keys=WEEKLY))
     hands.move(hours=1)
     held = cerebro.run_once(scheduled=True)
     assert held.compiled == [] and held.extracted == 1
@@ -292,8 +302,8 @@ def test_one_clock_reaches_the_window_the_run_and_the_ledger(tmp_path: Path) -> 
         "---\nevidence:\n  - query: { from: facts, window: last_7_days }\n---\n\n# Output\n\n## Summary\n")
     seen: list[str] = []
     at = datetime(2026, 11, 17, 20, 0, tzinfo=UTC)  # Wednesday in Tokyo, Tuesday in UTC
-    note = Record(id="n", source="notes", revision="1", at="2026-11-11", body="A date-only note.")
-    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=lambda: at,
+    note = Record(id="n", source="notes", revision="1", at="2026-11-11", body="A date-only note.", keys=WEEKLY)
+    cerebro = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), clock=lambda: at,
                       connectors=[FakeConnector("notes", [note])],
                       agent_run=PydanticRun.scripted(lambda p: seen.append(p) or cited(p)))
     cerebro.agent_run.clock, cerebro.agent_run.zone = cerebro.clock, ZoneInfo("Asia/Tokyo")
@@ -315,9 +325,9 @@ def test_cerebro_today_moves_the_day_windows_the_writer_and_the_judge_read_and_n
     monkeypatch.setenv("CEREBRO_TODAY", "2026-11-20")
     seen: list[str] = []
     at = datetime(2027, 11, 20, 9, 0, tzinfo=UTC)  # a year on, the note is out of every window
-    note = Record(id="n", source="notes", revision="1", at="2026-11-18", body="A note from that week.")
+    note = Record(id="n", source="notes", revision="1", at="2026-11-18", body="A note from that week.", keys=WEEKLY)
     decider = FakeDecider()
-    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=lambda: at, decider=decider,
+    cerebro = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), clock=lambda: at, decider=decider,
                       connectors=[FakeConnector("notes", [note])],
                       agent_run=PydanticRun.scripted(lambda p: seen.append(p) or cited(p)))
     cerebro.agent_run.clock = cerebro.clock
@@ -332,7 +342,7 @@ def test_cerebro_today_moves_the_day_windows_the_writer_and_the_judge_read_and_n
 def test_extraction_is_held_to_its_own_cap_and_its_cost_is_kept(tmp_path: Path) -> None:
     (tmp_path / "agents").mkdir()
     (tmp_path / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 0.000000001\n")
-    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(),
+    cerebro = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(),
                       connectors=[FakeConnector("notes", NOTES)])
     result = cerebro.run_once()
     rows = [row.data for row in cerebro.store.rows("spend")]
@@ -377,13 +387,29 @@ def test_a_run_held_for_room_under_the_cap_is_held_not_failed_and_runs_on_the_ne
     assert capped.run_once().compiled == ["reports/weekly"] and len(called) == 1
 
 
-def test_a_note_whose_header_names_an_article_links_its_facts(tmp_path: Path) -> None:
-    from cerebro.article import Identity
+def test_an_article_with_a_key_reads_the_facts_of_a_note_whose_header_carries_it(tmp_path: Path) -> None:
+    from cerebro.caller import Caller
 
-    record = Record(id="n9", source="notes", revision="1", keys={"topic": ["Apollo"]}, body="Topic: Apollo\n\nIt moved.")
-    cerebro = workspace(tmp_path, extraction=FakeExtraction(), notes=FakeConnector("notes", [record]))
-    cerebro.store.create(Identity("projects/apollo", "projects", "Apollo Launch", {"topic": ["apollo"]}))
-    assert cerebro.run_once().linked == 1 and cerebro.store.facts_of("projects/apollo")
+    headed = Record(id="n9", source="notes", revision="1", keys={"project": ["Atlas"]}, carried=["project"],
+                    body="Project: Atlas\n\nIt moved.")
+    cerebro = workspace(tmp_path, extraction=FakeExtraction(), notes=FakeConnector("notes", [headed]))
+    cerebro.store.create(Identity("projects/atlas", "projects", "Atlas", {"project": ["atlas"]}))
+    cerebro.run_once()
+    read = cerebro.lookup.query(Caller("you", "person"), "facts", {"articles": "projects/atlas"}).items
+    assert [f.text for f in read] == ["It moved."]
+
+
+def test_nothing_reaches_an_article_by_its_name_and_no_model_is_asked_about_one(tmp_path: Path) -> None:
+    from cerebro.caller import Caller
+    from cerebro.fakes import FakeDecider
+
+    named = Record(id="n10", source="notes", revision="1", keys=WEEKLY, fields={"subject": "Atlas"}, body="Atlas grew.")
+    cerebro = workspace(tmp_path, extraction=FakeExtraction(), notes=FakeConnector("notes", [named]))
+    cerebro.decider = decider = FakeDecider()
+    cerebro.store.create(Identity("projects/atlas", "projects", "Atlas", {"project": ["atlas"]}))
+    assert cerebro.run_once().extracted == 1
+    assert cerebro.lookup.query(Caller("you", "person"), "facts", {"articles": "projects/atlas"}).items == []
+    assert [state for state, _ in decider.asked if "candidates" in state] == []  # no judge asks of a name
 
 
 def test_a_pass_reads_every_page_of_a_source(tmp_path: Path) -> None:
@@ -397,7 +423,7 @@ def test_an_agents_own_model_and_the_settings_zone_reach_the_workspace(tmp_path:
     (tmp_path / "settings.yaml").write_text("timezone: Asia/Tokyo\n")
     (tmp_path / "agents" / "reports" / "weekly.md").write_text(
         "---\nmodel: { provider: fireworks, model: glm-5p3-flash }\n---\n\n# Output\n\n## Summary\n")
-    cerebro = Cerebro(tmp_path, store=MemoryStore())
+    cerebro = Cerebro(tmp_path, store=desk())
     assert cerebro.model_of(cerebro.agents[0]).model == "glm-5p3-flash"
     assert str(cerebro.lookup.zone) == "Asia/Tokyo"
 
@@ -406,10 +432,12 @@ def test_a_curator_runs_before_extraction_and_only_what_it_admits_is_extracted(t
     (tmp_path / "agents" / "notes").mkdir(parents=True)
     (tmp_path / "agents" / "notes" / "curator.md").write_text("---\nauthority: { admit: true, archive: true, merge: true, split: true }\n---\nKeep notes.\n")
     notes = FakeConnector("notes", [Record(id=f"n{n}", source="notes", revision="1", at="2026-11-10T09:00:00Z",
-                                           body=f"Note {n}.", keys={"topic": [topic]}, into="notes")
+                                           body=f"Note {n}.", keys={"topic": [topic]})
                                     for n, topic in enumerate(["alpha", "beta"])])
     admits = ScriptedRun(lambda prompt: cited(prompt),
-                         calls=[("admit", {"name": "Alpha", "keys": {"topic": ["alpha"]}, "reason": "asked for"})])
+                         calls=[("admit", {"article": "notes/alpha",
+                                           "frontmatter": {"title": "Alpha", "identity": {"topic": ["alpha"]}},
+                                           "reason": "asked for"})])
     cerebro = workspace(tmp_path, extraction=FakeExtraction(), notes=notes, run=admits)
     result = cerebro.run_once()
     assert result.due["notes/curator"] == "change" and "notes/curator" not in result.failed
@@ -454,7 +482,7 @@ def test_a_held_record_is_extracted_once_its_article_is_admitted(tmp_path: Path)
     (tmp_path / "agents" / "notes").mkdir(parents=True)
     (tmp_path / "agents" / "notes" / "curator.md").write_text("---\nauthority: { admit: true, archive: true, merge: true, split: true }\n---\nKeep notes.\n")
     notes = FakeConnector("notes", [Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z",
-                                           body="Beta shipped.", keys={"topic": ["beta"]}, into="notes")])
+                                           body="Beta shipped.", keys={"topic": ["beta"]})])
     cerebro = workspace(tmp_path, extraction=FakeExtraction(), notes=notes)
     assert cerebro.run_once().extracted == 0 and [r["id"] for r in cerebro.store.state("held:notes")] == ["n1"]
     cerebro.store.create(Identity("notes/beta", "notes", "Beta", {"topic": ["beta"]}))
@@ -481,7 +509,7 @@ def test_a_tell_whose_extraction_failed_is_kept_and_extracted_by_a_later_pass(tm
     told = cerebro.tell(Caller("you", "person"), "The renewal moved to March.", "reports/alder", as_="fact")
     assert told.facts == [] and "a later pass extracts them" in told.notes[0]
     assert cerebro.store.record(told.record) is not None
-    assert cerebro.run_once().extracted == 1 and len(cerebro.store.facts_of("reports/alder")) == 1
+    assert cerebro.run_once().extracted == 1 and len(reads(cerebro.store, cerebro.extraction, "reports/alder")) == 1
     assert cerebro.store.state("cerebro:failed:tell") == []
 
 
@@ -505,7 +533,7 @@ def curated_notes(tmp_path: Path, records: list[Record], **options: Any) -> Cere
 
 def note(id: str, topic: str, body: str = "A note.", **fields: Any) -> Record:
     return Record(id=id, source="notes", revision="1", at="2026-11-10T09:00:00Z", body=body,
-                  keys={"topic": [topic]}, into="notes", fields=dict(fields))
+                  keys={"topic": [topic]}, fields=dict(fields))
 
 
 def test_a_record_held_ahead_of_a_bound_one_holds_back_nothing_of_its_source(tmp_path: Path) -> None:
@@ -576,80 +604,34 @@ def test_a_pass_with_concurrency_left_null_runs_at_the_default_width(tmp_path: P
     assert result.extracted == len(NOTES) and not result.failed
 
 
-def test_a_near_match_is_judged_through_the_pass_held_to_the_extraction_cap_and_booked_there(tmp_path: Path) -> None:
-    from cerebro.article import Identity
-    from cerebro.fakes import FakeDecider
+def test_a_note_no_article_has_a_key_of_stays_unread_with_no_curator_and_is_read_once_an_article_gets_its_key(
+        tmp_path: Path) -> None:
+    from cerebro.caller import Caller
 
-    def judged(cap: str) -> tuple[Cerebro, FakeDecider, Any]:
-        root = tmp_path / cap
-        root.mkdir()
-        decider = FakeDecider()
-        records = [Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z", body="It renewed.",
-                          fields={"subject": "the Alder plan"})]
-        cerebro = workspace(root, extraction=FakeExtraction(), notes=FakeConnector("notes", records),
-                        settings=f"budget: {{ extraction_daily_usd: {cap} }}\n")
-        cerebro.decider = decider
-        cerebro.store.create(Identity("things/alder", "things", "Alder"))
-        return cerebro, decider, cerebro.run_once()
-
-    def judge_asked(decider: FakeDecider) -> list[Any]:
-        return [state for state, _ in decider.asked if "candidates" in state]
-
-    cerebro, decider, result = judged("100")
-    assert judge_asked(decider) and result.linked == 1 and cerebro.store.facts_of("things/alder")
-    assert {row.data["layer"] for row in cerebro.store.rows("spend") if row.data["run"].startswith("fact_")} == {
-        "extraction"}
-    cerebro, decider, result = judged("0.0000001")  # the extraction spends it, so the judge is not asked
-    assert result.extracted == 1 and judge_asked(decider) == [] and cerebro.store.facts_of("things/alder") == []
-
-
-def test_near_matches_that_fail_are_one_line_in_the_pass_and_each_fact_keeps_its_other_links(tmp_path: Path) -> None:
-    from cerebro.models import Decider, DecisionError
-
-    class Down(Decider):
-        def decide(self, state: Any, questions: Any) -> Any:
-            raise DecisionError("rune answered HTTP 400: check the model id and the request")
-
-    notes = FakeConnector("notes", [])
-    cerebro = workspace(tmp_path, extraction=FakeExtraction(), notes=notes)
-    cerebro.decider = Down()
-    cerebro.store.create(Identity("things/alder", "things", "Alder"))
-    cerebro.store.create(Identity("things/birch", "things", "Birch"))
-    cerebro.run_once()  # each article is seen, so no later pass links its facts again by their names alone
-    for id, body in (("n1", "It renewed."), ("n2", "It grew.")):
-        notes.add(Record(id=id, source="notes", revision="1", at="2026-11-10T09:00:00Z", body=body,
-                         keys={"project": ["Birch"]}, fields={"subject": "the Alder plan"}))
-    result = cerebro.run_once()
-    facts = sorted(cerebro.extraction.facts(record=id)[0].id for id in ("n1", "n2"))
-    assert result.failed == {"facts": "linking 2 facts by a near match failed: rune answered HTTP 400: check the "
-                                      "model id and the request"}
-    assert sorted(cerebro.store.facts_of("things/birch")) == facts and cerebro.store.facts_of("things/alder") == []
-
-
-def test_facts_kept_before_their_article_is_born_link_to_it_and_its_first_run_reads_them(tmp_path: Path) -> None:
     (tmp_path / "agents" / "projects").mkdir(parents=True)
     (tmp_path / "settings.yaml").write_text("{}\n")
     (tmp_path / "agents" / "projects" / "launch.md").write_text(
         "---\nevidence:\n  - facts: { window: last_90_days }\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n")
     note = Record(id="local/sync.md", source="local", revision="1", at="2026-11-12", keys={"project": ["Launch"]},
-                  body="Priya Raman moved the launch.")
+                  carried=["project"], body="Priya Raman moved the launch.")
     other = Record(id="local/other.md", source="local", revision="1", at="2026-11-12", keys={"project": ["Orion"]},
-                   body="Orion hired a designer.")
+                   carried=["project"], body="Orion hired a designer.")
     seen: list[str] = []
     hands = Hands(datetime(2026, 11, 18, 9, tzinfo=UTC))
-    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=hands,
+    store = MemoryStore()
+    store.create(Identity("projects/launch", "projects", "Launch", keys={"project": ["Launch"]}))
+    cerebro = Cerebro(tmp_path, store=store, extraction=FakeExtraction(), clock=hands,
                       connectors=[FakeConnector("local", [note, other])],
                       agent_run=ScriptedRun(lambda prompt: seen.append(prompt) or cited(prompt), clock=hands))
     first = cerebro.run_once()
     assert first.compiled == ["projects/launch"] and "Priya Raman moved the launch." in seen[0]
-    launch = [f.id for f in cerebro.extraction.facts(record=note.id)]
-    assert cerebro.store.facts_of("projects/launch") == launch
+    assert first.extracted == 1 and cerebro.extraction.facts(record=other.id) == []  # no article has its key
     hands.move(hours=1)
     assert cerebro.run_once().compiled == [] and len(seen) == 1  # nothing moved, so nothing runs
-    # An article born later, here by hand, gets the facts that name it on the next pass, its record unchanged.
-    cerebro.store.create(Identity(id="projects/orion", collection="projects", title="Orion"))
-    cerebro.run_once()
-    assert cerebro.store.facts_of("projects/orion") == [f.id for f in cerebro.extraction.facts(record=other.id)]
+    cerebro.store.create(Identity("projects/orion", "projects", "Orion", keys={"project": ["Orion"]}))
+    assert cerebro.run_once().extracted == 1  # its listing was kept, so it is read once an article has its key
+    read = cerebro.lookup.query(Caller("you", "person"), "facts", {"articles": "projects/orion"}).items
+    assert [f.text for f in read] == ["Orion hired a designer."]
 
 
 def test_a_fact_a_run_read_through_its_query_tool_may_be_cited_and_moves_its_digest(tmp_path: Path) -> None:
@@ -662,7 +644,7 @@ def test_a_fact_a_run_read_through_its_query_tool_may_be_cited_and_moves_its_dig
         held = facts.facts(source="notes")
         return {"Summary": f"{held[0].text} [^{held[0].id}]"} if held else {}
 
-    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=facts, connectors=[FakeConnector("notes", NOTES[:1])],
+    cerebro = Cerebro(tmp_path, store=desk(), extraction=facts, connectors=[FakeConnector("notes", NOTES[:1])],
                       agent_run=ScriptedRun(write, calls=[("query", {"source": "facts"})]))
     first = cerebro.run_once()
     assert first.compiled == ["reports/weekly"] and first.warnings == []
@@ -674,21 +656,22 @@ def test_a_fact_a_run_read_through_its_query_tool_may_be_cited_and_moves_its_dig
     assert len(again.runs) == 1 and again.skipped == {}  # a fact it read by tool moved, so it runs again
 
 
-def test_an_article_read_right_after_its_compile_counts_no_fact_as_new_and_a_later_one_counts(tmp_path: Path) -> None:
+def test_read_counts_the_facts_last_said_after_the_articles_last_run_and_none_said_before(tmp_path: Path) -> None:
     from cerebro.caller import Caller
 
-    hands = Hands(datetime(2026, 11, 18, 9, tzinfo=UTC))  # one instant for the whole pass, as a fast pass has
-    named = [replace(note, fields={"subject": "Weekly"}) for note in NOTES[:2]]  # facts about the article link to it
-    cerebro = workspace(tmp_path, extraction=FakeExtraction(), notes=FakeConnector("notes", named), clock=hands,
-                    run=ScriptedRun(cited, clock=hands))
-    cerebro.run_once()  # the article is born, its facts link to it, then it is written from them, all in one pass
+    hands = Hands(datetime(2026, 11, 18, 9, tzinfo=UTC))
+    notes = FakeConnector("notes", NOTES[:2])
+    cerebro = workspace(tmp_path, extraction=FakeExtraction(), notes=notes, clock=hands, run=ScriptedRun(cited, clock=hands))
+    cerebro.run_once()
     you = Caller("you", "person")
-    assert len(cerebro.store.facts_of("reports/weekly")) == 2
     assert cerebro.lookup.read(you, ["reports/weekly"]).facts_since_compiled == {"reports/weekly": 0}
-    first = cerebro.extraction.facts()[0].id
-    cerebro.store.unlink(first, ["reports/weekly"])
-    cerebro.store.link(first, ["reports/weekly"], "2026-11-18T10:00:00Z")  # learned an hour after the article landed
-    assert cerebro.lookup.read(you, ["reports/weekly"]).facts_since_compiled == {"reports/weekly": 1}
+    notes.add(Record(id="later", source="notes", revision="1", at="2026-11-18T10:00:00Z", body="Said later.", keys=WEEKLY))
+    notes.add(Record(id="older", source="notes", revision="1", at="2026-11-01T09:00:00Z", body="Said before.",
+                     keys=WEEKLY))  # extracted after the run, and said before it
+    cerebro.run_once(agents=False)
+    read = cerebro.lookup.read(you, ["reports/weekly"])
+    assert read.facts_since_compiled == {"reports/weekly": 1}
+    assert [f.text for f in read.since_written["reports/weekly"]] == ["Said later."]
 
 
 def test_a_source_that_fails_before_it_lists_anything_is_a_failure_and_not_a_listing(tmp_path: Path) -> None:
@@ -732,7 +715,7 @@ def test_a_left_line_says_on_the_next_run_what_left_since_the_last_write_and_a_s
         "## Summary\n")
     seen: list[str] = []
     hands = Hands(datetime(2026, 11, 18, 9, tzinfo=UTC))
-    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), connectors=[], clock=hands,
+    cerebro = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), connectors=[], clock=hands,
                       agent_run=ScriptedRun(lambda prompt: seen.append(prompt) or {"Summary": "Open [^projects/apollo]."}, clock=hands))
     cerebro.mask.add("sekret-value-0001")
     you = Caller("you", "person")
@@ -758,10 +741,12 @@ class Curators(AgentRun):
 
         if agent.id == "zones/curator":
             time.sleep(0.02)  # long enough that a run side by side starts before this one admits
-            calls = [("admit", {"name": "Zone A", "reason": "a zone"})]
+            calls = [("admit", {"article": "zones/zone-a", "frontmatter": {"title": "Zone A"}, "reason": "a zone"})]
         else:
             seen = ScriptedRun(lambda prompt: {}).run(agent, evidence, [], budget).transcript[0].text
-            calls = [("admit", {"name": f"Alert {zone}", "reason": "a zone to watch"})
+            calls = [("admit", {"article": f"alerts/{_slug(f"Alert {zone}")}",
+                                "frontmatter": {"title": f"Alert {zone}"},
+                                "reason": "a zone to watch"})
                      for zone in sorted(set(re.findall(r"zones/(zone-\w+)", seen)))]
         return ScriptedRun(lambda prompt: {}, calls=calls).run(agent, evidence, tools, budget)
 
@@ -850,15 +835,15 @@ def test_a_source_named_kept_keeps_its_own_state_and_one_named_tell_is_refused(t
 
     (tmp_path / "settings.yaml").write_text("{}\n")
     kept = [Record(id=f"k{n}", source="kept", revision="1", body=f"Note {n}.") for n in range(2)]
-    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), apps=[notes_app()],
+    cerebro = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), apps=[notes_app()],
                       connectors=[FakeConnector("kept", kept)], agent_run=ScriptedRun(lambda prompt: {}))
     assert cerebro.run_once().failed == {} and cerebro.store.state("cursor:kept") is not None
     assert cerebro.run_once().failed == {}
     with pytest.raises(WorkspaceError, match="a connector is named tell, the source Cerebro keeps what people tell"):
-        Cerebro(tmp_path, store=MemoryStore(), connectors=[FakeConnector("tell", [])])
+        Cerebro(tmp_path, store=desk(), connectors=[FakeConnector("tell", [])])
     (tmp_path / "sources").mkdir()
     (tmp_path / "sources" / "tell.yaml").write_text("kind: files\nselect:\n  - glob: \"t/*.md\"\n")
-    with Cerebro(tmp_path, store=MemoryStore()) as loaded:
+    with Cerebro(tmp_path, store=desk()) as loaded:
         assert "tell" not in loaded.connectors
         assert "sources/tell.yaml: the name tell is the source Cerebro keeps what people tell it under" in \
             loaded.refused[0]
@@ -875,7 +860,7 @@ def test_an_agent_whose_script_prints_something_new_each_time_waits_out_the_work
         "---\nevidence:\n  - script: { run: scripts/now.sh }\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n")
     hands = Hands(datetime(2026, 11, 18, 9, tzinfo=UTC))
     runs: list[str] = []
-    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=hands,
+    cerebro = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), clock=hands,
                       agent_run=ScriptedRun(lambda prompt: runs.append(prompt) or {"Summary": "x [^script:scripts/now.sh:1]"}, clock=hands))
     assert cerebro.agent("reports/clock").cooldown is None  # the workspace's schedule.articles, 4h, covers it
     assert not any("cooldown" in line for line in cerebro.notices)
@@ -888,31 +873,23 @@ def test_an_agent_whose_script_prints_something_new_each_time_waits_out_the_work
     assert len(runs) == 2
 
 
-@pytest.mark.parametrize("said", ["admitted by hand", "instructed"])
-def test_a_thing_a_person_admitted_or_instructed_stays_when_its_source_removes_its_record(tmp_path: Path,
-                                                                                         said: str) -> None:
-    from cerebro.caller import Caller
-
+def test_a_record_deleted_at_its_source_leaves_its_article_in_the_working_set_and_its_writer_runs_again(
+        tmp_path: Path) -> None:
+    (tmp_path / "agents" / "things").mkdir(parents=True)
     (tmp_path / "settings.yaml").write_text("{}\n")
-    part = Record(id="P1", source="parts", revision="1", at="2026-11-10T09:00:00Z", body="Alder part.",
-                  keys={"part_id": ["P1"]}, into="things")
-    source = FakeConnector("parts", [part])
+    (tmp_path / "agents" / "things" / "article.md").write_text(
+        "---\nevidence:\n  - facts: {}\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n")
+    part = Record(id="P1", source="parts", revision="1", at="2026-11-10T09:00:00Z", body="Alder ships in May.",
+                  keys={"part_id": ["P1"]})
+    source, runs = FakeConnector("parts", [part]), []
     cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), connectors=[source],
-                      agent_run=ScriptedRun(lambda prompt: {}))
-    person = Caller("you", "person")
-    if said == "admitted by hand":
-        cerebro.store.create(Identity("things/alder", "things", "Alder", {"part_id": ["P1"]}, "active", person,
-                                      "2026-11-10T09:00:00Z"))
-    else:
-        cerebro.store.create(Identity("things/alder", "things", "Alder", {"part_id": ["P1"]}))
+                      agent_run=ScriptedRun(lambda prompt: runs.append(prompt) or cited(prompt)))
+    cerebro.store.create(Identity("things/alder", "things", "Alder", {"part_id": ["P1"]}))
     cerebro.run_once()
-    if said == "instructed":
-        cerebro.tell(person, "Keep this one short.", target="things/alder", kind="instruct")
     source.remove("P1")
-    result = cerebro.run_once()
+    cerebro.run_once()
     assert cerebro.store.article("things/alder").identity.status == "active"
-    assert cerebro.store.article("things/alder").identity.in_source is False
-    assert any("sources/parts removed P1" in line and "it stays" in line for line in result.notices), result.notices
+    assert len(runs) == 2  # its fact retired, so its writer wrote again from what is left
 
 
 def test_the_state_of_a_source_or_an_agent_that_went_is_let_go(tmp_path: Path) -> None:
@@ -975,7 +952,7 @@ def test_under_serve_a_file_seen_first_is_read_at_once_and_a_change_waits_until_
     note = tmp_path / "local" / "n.md"
     note.write_text("Harbor moved.\n")
     os.utime(note, (0, 0))  # what the disk says of when it was saved is never read as a time
-    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=hands,
+    cerebro = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), clock=hands,
                       agent_run=ScriptedRun(lambda prompt: {}))
     assert cerebro.run_once(scheduled=True).listed == {"local": 1}  # first seen: read at once
     note.write_text("Harbor moved again.\n")  # a change Cerebro sees happen
@@ -1006,7 +983,7 @@ def test_a_kept_record_whose_extraction_failed_is_extracted_on_the_next_pass(tmp
                 raise RuntimeError("the model was down")
             return super().extract(record)
 
-    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FailsOnce(), apps=[notes_app()],
+    cerebro = Cerebro(tmp_path, store=desk(), extraction=FailsOnce(), apps=[notes_app()],
                       agent_run=ScriptedRun(lambda prompt: {}))
     kept = cerebro.handle.keep(Caller("you", "person"), "note", "Harbor moved.", {"collection": "notes"})
     assert cerebro.run_once().failed
@@ -1018,7 +995,7 @@ def kept_notes(tmp_path: Path, extraction: FakeExtraction, clock: Clock | None =
     from cerebro.fakes import notes_app
 
     (tmp_path / "settings.yaml").write_text("{}\n")
-    return Cerebro(tmp_path, store=MemoryStore(), extraction=extraction, apps=[notes_app()], clock=clock,
+    return Cerebro(tmp_path, store=desk(), extraction=extraction, apps=[notes_app()], clock=clock,
                    agent_run=ScriptedRun(lambda prompt: {}))
 
 
@@ -1085,7 +1062,7 @@ def test_a_retract_that_lands_while_a_pass_reads_its_kept_record_leaves_nothing_
     cerebro.store.create(Identity("things/alder", "things", "Alder"))
     kept = cerebro.handle.keep(you, "note", "Alder opens at eight.", {"collection": "notes"})
     passed = cerebro.run_once()
-    assert (passed.read, passed.extracted, passed.retracted, passed.linked) == (0, 0, 1, 0)
+    assert (passed.read, passed.extracted, passed.retracted) == (0, 0, 1)
     assert f"note/{kept.id}: record {kept.id} was retracted, so the facts read from it are withdrawn" in passed.notices
     assert extraction.facts(record=kept.id) == []
 
@@ -1219,7 +1196,7 @@ def test_a_revision_a_caller_keeps_while_a_retract_takes_back_the_last_one_keeps
 
 @pytest.mark.parametrize("taker", ["person", "app"])
 def test_a_retract_takes_back_what_an_apps_later_save_gave_though_a_pass_read_it_before_the_retract_landed(
-        tmp_path: Path, taker: str) -> None:
+        tmp_path: Path, taker: str, monkeypatch: pytest.MonkeyPatch) -> None:
     from cerebro.caller import Caller
 
     you, app, held = Caller("you", "person"), Caller("notes", "app"), {}
@@ -1241,7 +1218,16 @@ def test_a_retract_takes_back_what_an_apps_later_save_gave_though_a_pass_read_it
     asked = cerebro.tell(app, "take it back", target=kept.id, as_="proposal", kind="record.retract").proposals
     cerebro.run_once()
     if taker == "person":
-        cerebro.lookup.decide(you, accept=asked, measure=lambda write: (saved_again(), write()))
+        held_open, first = type(cerebro.store).exclusive, [True]
+
+        def saves_first(store: Any) -> Any:  # the decide's write waits for the app's save and the pass, once dated
+            if first.pop() if first else False:
+                saved_again()
+            return held_open(store)
+
+        monkeypatch.setattr(type(cerebro.store), "exclusive", saves_first)
+        cerebro.lookup.decide(you, accept=asked)
+        monkeypatch.undo()
     else:  # an app's own retract takes back only what was kept up to it
         held.update(id=kept.id, sweeping=True)
         cerebro.retract(app, kept.id, "its own")
@@ -1271,7 +1257,7 @@ def test_an_agent_that_reads_a_file_is_due_once_the_file_changes(tmp_path: Path)
     (tmp_path / "agents" / "reports" / "plan.md").write_text(
         "---\nevidence:\n  - files: [plan.md]\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n")
     runs: list[str] = []
-    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(),
+    cerebro = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(),
                       agent_run=ScriptedRun(lambda prompt: runs.append(prompt) or {"Summary": "x [^file:plan.md]"}))
     cerebro.run_once()
     cerebro.run_once()
@@ -1291,7 +1277,7 @@ def own_runs_workspace(tmp_path: Path, seen: list[str], calls: list[tuple[str, d
         "  - query: { from: spend }\n  - query: { from: proposals }\n  - articles: [reports/weekly]\n"
         "  - query: { from: reports }\nrendered: { Contents: collections }\nheartbeat: [change]\n---\n\n"
         "# Output\n\n## Summary\n\n## Contents\n")
-    return Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=hands, trusted=True,
+    return Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), clock=hands, trusted=True,
                    connectors=[FakeConnector("notes", NOTES)],
                    agent_run=ScriptedRun(lambda prompt: seen.append(prompt) or cited(prompt),
                                          calls=calls or [("override", {"field": "level", "value": "high"})],
@@ -1328,9 +1314,10 @@ def test_an_agent_that_reads_its_own_runs_still_reads_them_and_wakes_on_another_
 
 
 def test_extraction_keeps_the_names_of_a_records_own_parties_and_its_removal_drops_them(tmp_path: Path) -> None:
-    mine = Record(id="n7", source="notes", revision="1", keys={"topic": ["Apollo"]}, fields={"ours": ["Kim Vale"]},
+    mine = Record(id="n7", source="notes", revision="1", keys={"topic": ["Apollo"], **WEEKLY}, fields={"ours": ["Kim Vale"]},
                   body="Topic: Apollo\n\nKim Vale ran the review.")
-    plain = Record(id="n8", source="notes", revision="1", keys={"topic": ["Apollo"]}, body="Topic: Apollo\n\nNo one.")
+    plain = Record(id="n8", source="notes", revision="1", keys={"topic": ["Apollo"], **WEEKLY},
+                   body="Topic: Apollo\n\nNo one.")
     notes = FakeConnector("notes", [mine, plain])
     cerebro = workspace(tmp_path, extraction=FakeExtraction(), notes=notes)
     cerebro.run_once()
@@ -1343,18 +1330,19 @@ def test_extraction_keeps_the_names_of_a_records_own_parties_and_its_removal_dro
 def test_a_pass_hands_a_records_fields_to_the_facts_layer_as_its_source_gave_them(tmp_path: Path) -> None:
     (tmp_path / "settings.yaml").write_text("{}\n")
     part = Record(id="P1", source="parts", revision="1", at="2026-11-10T09:00:00Z", body=None,
-                  keys={"part_id": ["P1"]}, fields={"phase": "draft", "parent": "G9"}, extract="records", into="things")
+                  keys={"part_id": ["P1"]}, fields={"phase": "draft", "parent": "G9"}, extract="records")
     source = FakeConnector("parts", [part])
     facts = FakeExtraction()
-    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=facts, connectors=[source],
+    cerebro = Cerebro(tmp_path, store=desk(), extraction=facts, connectors=[source],
                       agent_run=ScriptedRun(lambda prompt: {}))
     cerebro.store.create(Identity("things/alder", "things", "Alder", {"part_id": ["P1"]}))
     cerebro.store.create(Identity("groups/nine", "groups", "Group Nine", {"part_id": ["G9"]}))
     result = cerebro.run_once()
     assert result.failed == {} and result.extracted == 2
     said = sorted(f.text for f in facts.facts(record="P1"))
-    assert said == ["The parent of Alder is G9.", "The phase of Alder is draft."]  # whatever groups/nine holds
-    assert sorted(cerebro.store.facts_of("things/alder")) == sorted(f.id for f in facts.facts(record="P1"))
+    assert said == ["The parent of P1 is G9.", "The phase of P1 is draft."]  # named by the record itself
+    read = cerebro.lookup.query(Caller("you", "person"), "facts", {"articles": "things/alder"}).items
+    assert sorted(f.id for f in read) == sorted(f.id for f in facts.facts(record="P1"))
     assert cerebro.store.article("things/alder").properties == {}  # a pass writes no field
     again = cerebro.run_once()
     assert again.extracted == 0  # the same fields again give nothing new
@@ -1374,15 +1362,15 @@ def test_a_records_fields_that_fail_once_wait_with_its_text_and_come_in_on_a_lat
 
     (tmp_path / "settings.yaml").write_text("{}\n")
     part = Record(id="P1", source="parts", revision="1", at="2026-11-10T09:00:00Z", body="Alder moved along.",
-                  keys={"part_id": ["P1"]}, fields={"phase": "draft"}, into="things")
+                  keys={"part_id": ["P1"]}, fields={"phase": "draft"})
     facts = FailsOnce()
-    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=facts, connectors=[FakeConnector("parts", [part])],
+    cerebro = Cerebro(tmp_path, store=desk(), extraction=facts, connectors=[FakeConnector("parts", [part])],
                       agent_run=ScriptedRun(lambda prompt: {}))
     cerebro.store.create(Identity("things/alder", "things", "Alder", {"part_id": ["P1"]}))
     first = cerebro.run_once()
     assert "sources/parts/P1#fields" in first.failed and cerebro.store.state("failed:parts") == ["P1"]
     cerebro.run_once()
-    assert "The phase of Alder is draft." in [f.text for f in facts.facts(record="P1")]
+    assert "The phase of P1 is draft." in [f.text for f in facts.facts(record="P1")]
     assert cerebro.store.state("failed:parts") == []
 
 
@@ -1390,13 +1378,12 @@ def test_a_removed_record_whose_id_is_a_number_is_forgotten_by_its_text() -> Non
     from types import SimpleNamespace
 
     from cerebro.fakes import MemoryStore
-    from cerebro.runner import _keep_keys
+    from cerebro.runner import _keep_ours
 
     store = MemoryStore()
-    store.set_state("keys:files", {"7": {"email": ["a@b.example"]}, "8": {"email": ["c@d.example"]}})
-    store.set_state("ours:files", {"7": ["Halden"]})
-    _keep_keys(SimpleNamespace(store=store), "files", 7)  # type: ignore[arg-type]
-    assert store.state("keys:files") == {"8": {"email": ["c@d.example"]}} and store.state("ours:files") == {}
+    store.set_state("ours:files", {"7": ["Halden"], "8": ["Ada"]})
+    _keep_ours(SimpleNamespace(store=store), "files", 7)  # type: ignore[arg-type]
+    assert store.state("ours:files") == {"8": ["Ada"]}
 
 
 def test_a_field_its_record_no_longer_gives_is_shown_retired_to_the_articles_writer_and_a_contradicted_one_stands(
@@ -1410,10 +1397,9 @@ def test_a_field_its_record_no_longer_gives_is_shown_retired_to_the_articles_wri
     (tmp_path / "agents" / "things").mkdir(parents=True)
     (tmp_path / "agents" / "things" / "article.md").write_text("---\nevidence:\n  - facts: {}\n---\n\nWrite it.\n")
     part = Record(id="P1", source="parts", revision="1", at="2026-11-10T09:00:00Z", body=None,
-                  keys={"part_id": ["P1"]}, fields={"phase": "draft", "owner": "Ada"}, extract="records",
-                  into="things")
+                  keys={"part_id": ["P1"]}, fields={"phase": "draft", "owner": "Ada"}, extract="records")
     source = FakeConnector("parts", [part])
-    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), connectors=[source],
+    cerebro = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), connectors=[source],
                       agent_run=ScriptedRun(lambda prompt: {}))
     cerebro.store.create(Identity("things/alder", "things", "Alder", {"part_id": ["P1"]}))
     cerebro.run_once(agents=False)
@@ -1421,16 +1407,16 @@ def test_a_field_its_record_no_longer_gives_is_shown_retired_to_the_articles_wri
         cerebro.store.set_field("things/alder", name, Property(value, Caller("things/article", "agent"),
                                                                "2026-11-10T10:00:00Z"))
     source.add(Record(id="P1", source="parts", revision="2", at="2026-11-11T09:00:00Z", body=None,
-                      keys={"part_id": ["P1"]}, fields={"phase": "done"}, extract="records", into="things"))
+                      keys={"part_id": ["P1"]}, fields={"phase": "done"}, extract="records"))
     cerebro.run_once(agents=False)
     for fact in cerebro.extraction.by_record["P1#fields"]:
-        if fact.text == "The phase of Alder is done.":
+        if fact.text == "The phase of P1 is done.":
             fact.status = "contradicted"  # as a fact of another record contradicts it: the field still stands
     agent = load_agent(tmp_path / "agents" / "things" / "article.md", tmp_path / "agents")
     read = render(gather(agent, cerebro.lookup, {}, this="things/alder"))
-    assert ("retired: The owner of Alder is Ada. Its record no longer gives the field owner, so this fact no longer "
+    assert ("retired: The owner of P1 is Ada. Its record no longer gives the field owner, so this fact no longer "
             "stands.") in read
-    assert "The phase of Alder is done." in read and "field phase" not in read  # its field's fact stands
+    assert "The phase of P1 is done." in read and "field phase" not in read  # its field's fact stands
 
 
 def test_an_admitted_article_no_writer_has_written_has_its_copy_at_once_front_matter_and_the_empty_note(
@@ -1440,19 +1426,17 @@ def test_an_admitted_article_no_writer_has_written_has_its_copy_at_once_front_ma
     (tmp_path / "settings.yaml").write_text("{}\n")
     (tmp_path / "agents" / "things").mkdir(parents=True)
     (tmp_path / "agents" / "things" / "curator.md").write_text("---\nauthority: { admit: true, archive: true, merge: true, split: true }\n---\n\nKeep the things.\n")
-    admits = ScriptedRun(lambda prompt: {}, calls=[("admit", {"name": "Alder", "reason": "a thing we keep",
-                                                              "keys": {"part_id": ["P1"]},
-                                                              "fields": {"phase": "draft"}})])
+    admits = ScriptedRun(lambda prompt: {}, calls=[("admit", {"article": "things/alder", "reason": "a thing we keep",
+                                                              "frontmatter": {"title": "Alder",
+                                                                              "identity": {"part_id": ["P1"]}}})])
     cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), agent_run=admits)
     cerebro.run_once()
-    assert cerebro.store.article("things/alder").properties["phase"].value == "draft"  # its curator set it
     copy = tmp_path / "articles" / "things" / "alder.md"
     assert cerebro.store.article("things/alder") is not None and copy.is_file()  # a link to it opens
     text = copy.read_text()
     assert text.startswith("---\nid: things/alder\ntitle: Alder\n") and (NOTE_LEAD in text or NOTE_RAN_LEAD in text)
     assert cerebro.store.article("things/alder").compilations == []  # only a run writes its text
-    # an outside caller over MCP finds, queries and reads it, each reply marking it pending, as status lists it:
-    # the field its curator set at admit is no run's writing
+    # an outside caller over MCP finds, queries and reads it, each reply marking it pending, as status lists it
     import anyio
     from mcp import Client
 
@@ -1463,7 +1447,7 @@ def test_an_admitted_article_no_writer_has_written_has_its_copy_at_once_front_ma
 
     found, queried, read = anyio.run(ask)
     assert "things/alder (matched on name) [pending: article admitted but not yet written]" in found
-    assert "things/alder: Alder (phase: draft) [pending]" in queried
+    assert "things/alder: Alder [pending]" in queried
     assert "pending: article admitted but not yet written" in read and "compiled_at" not in read
     assert cerebro.status()["pending"] == ["things/alder"] and "things" not in cerebro.status()["articles"]
     assert "unwritten" not in cerebro.status()
@@ -1494,12 +1478,15 @@ def test_a_copy_whose_lists_sit_level_with_their_keys_is_left_as_it_is_until_its
     front = {**yaml.safe_load(head.removeprefix("---\n")), "tags": ["alpha", "beta"], "parts": {"ids": ["p1"]}}
     level = "---\n" + yaml.safe_dump(front, sort_keys=False, allow_unicode=True, width=1 << 20) + "---\n" + body
     assert "\ntags:\n- alpha\n" in level and "\n  ids:\n  - p1\n" in level
+    mode = copy.stat().st_mode
+    copy.chmod(mode | 0o200)  # the copy is read-only: a person makes it writable to edit it
     copy.write_text(level)
+    copy.chmod(mode)
     hands.move(hours=5)
     quiet = cerebro.run_once()
     assert (quiet.compiled, quiet.failed, quiet.warnings, quiet.refused) == ([], {}, [], [])
     assert copy.read_text() == level and "unwritten" not in cerebro.status()  # left as it is, and nothing complains
-    notes.add(Record(id="n9", source="notes", revision="1", at="2026-11-16T12:00:00Z", body="Note 9."))
+    notes.add(Record(id="n9", source="notes", revision="1", at="2026-11-16T12:00:00Z", body="Note 9.", keys=WEEKLY))
     hands.move(hours=5)
     again = cerebro.run_once()
     assert again.compiled == ["reports/weekly"] and (again.failed, again.warnings, again.refused) == ({}, [], [])
@@ -1528,14 +1515,15 @@ def test_a_new_accepted_proposal_wakes_its_curator_whatever_its_heartbeat_and_ag
     (tmp_path / "settings.yaml").write_text("{}\n")
     (tmp_path / "agents" / "things" / "curator.md").write_text("---\nheartbeat: [manual]\n---\n\nKeep the things.\n")
     acts = Acts()
-    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), agent_run=acts,
+    cerebro = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), agent_run=acts,
                       clock=lambda: datetime(2026, 11, 17, 9, tzinfo=UTC))
     you = Caller("you", "person")
     alder, birch = (cerebro.tell(you, f"{name} is ours.", target=f"things/{name.lower()}", as_="proposal",
                                  kind="admit").proposals[0] for name in ("Alder", "Birch"))
 
     def carry(id: str, name: str) -> list[tuple[str, dict[str, Any]]]:
-        return [("admit", {"name": name, "reason": "Asked for.", "proposals": [id]})]
+        return [("admit", {"article": f"things/{_slug(name)}", "frontmatter": {"title": name}, "reason": "Asked for.",
+                           "proposals": [id]})]
 
     acts.calls, acts.ends = [carry(alder, "Alder"), carry(birch, "Birch")], ["budget spent", "done"]
     woken = cerebro.run_once()  # a hand-run curator, woken by a new yes; its run stops at its budget after one
@@ -1556,14 +1544,82 @@ def test_a_decision_or_a_rejected_admit_does_not_wake_its_curator(tmp_path: Path
     (tmp_path / "settings.yaml").write_text("{}\n")
     (tmp_path / "agents" / "things" / "curator.md").write_text("---\nheartbeat: [change]\n---\n\nKeep the things.\n")
     run = PerAgent()
-    with Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), agent_run=run,
+    with Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), agent_run=run,
                  clock=lambda: datetime(2026, 11, 17, 9, tzinfo=UTC)) as cerebro:
-        run.calls["things/curator"] = [("admit", {"name": "Alder", "reason": "a maker"})]
+        run.calls["things/curator"] = [("admit", {"article": "things/alder", "frontmatter": {"title": "Alder"},
+                                                  "reason": "a maker"})]
         cerebro.curate(cerebro.agent("things/curator"))
         [asked] = proposals(cerebro.store, "waiting")
         # a caller's decision on proposals of several curators is not measured as one curator's act
         cerebro.lookup.decide(Caller("you", "person"), reject=[Decision(asked.id, "not one of ours")])
         assert "things/curator" not in cerebro.run_once().due
-        run.calls["things/curator"] = []
-        cerebro.curate(cerebro.agent("things/curator"))
-        assert "Your deferred list" in run.prompts["things/curator"][-1]
+
+
+def test_a_pass_reads_the_record_an_article_was_admitted_from_whatever_keys_it_carries(tmp_path: Path) -> None:
+    from cerebro.identity import ADMITTED_FROM
+
+    plain = Record(id="n11", source="notes", revision="1", at="2026-11-10T09:00:00Z", body="It shipped.")
+    cerebro = workspace(tmp_path, extraction=FakeExtraction(), notes=FakeConnector("notes", [plain]))
+    cerebro.store.create(Identity("projects/atlas", "projects", "Atlas"))
+    cerebro.store.set_state(ADMITTED_FROM, {"notes:n11": ["projects/atlas"]})
+    assert cerebro.run_once().extracted == 1
+
+
+@pytest.mark.parametrize("status", ["archived", "merged"])
+def test_an_article_out_of_the_working_set_keeps_no_copy_in_articles(tmp_path: Path, status: str) -> None:
+    from cerebro.compile import unmirrored
+
+    cerebro = workspace(tmp_path, extraction=FakeExtraction())
+    for id in ("projects/atlas", "projects/vega"):
+        cerebro.store.create(Identity(id, "projects", id.split("/")[1].title()))
+        unmirrored(cerebro.store, id, True)  # as an admit leaves it, for the pass to write
+    cerebro.run_once(agents=False)
+    copy = tmp_path / "articles" / "projects" / "atlas.md"
+    assert copy.is_file() and (tmp_path / "articles" / "projects" / "vega.md").is_file()
+    for id in ("projects/atlas", "projects/vega"):  # one gone after its copy was written, one before it is
+        found = cerebro.store.article(id)
+        found.identity.status = status
+        cerebro.store.set_identity(found.identity)
+    unmirrored(cerebro.store, "projects/vega", True)
+    cerebro.run_once(agents=False)
+    assert not copy.exists() and not (tmp_path / "articles" / "projects" / "vega.md").exists()
+
+
+@pytest.mark.parametrize("when", ["listed before", "listed now"])
+def test_a_record_an_article_a_curator_admits_mid_pass_has_a_key_of_is_read_before_its_writer_runs(
+        tmp_path: Path, when: str) -> None:
+    from test_held import ALL, CURATOR, NOW, PerAgent
+
+    from cerebro.first_run import KEY
+    from cerebro.records import Proposal, propose
+
+    written: list[str] = []
+
+    class Both(PerAgent):  # the curator's scripted calls, and a writer that cites what it reads
+        def run(self, agent: Any, evidence: Any, tools: Any, budget: Any) -> Any:
+            if agent.role == "curator":
+                return super().run(agent, evidence, tools, budget)
+            return ScriptedRun(lambda prompt: written.append(prompt) or cited(prompt)).run(agent, evidence, tools, budget)
+
+    (tmp_path / "agents" / "people").mkdir(parents=True)
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    (tmp_path / "agents" / "people" / "curator.md").write_text(
+        CURATOR.format(authority=ALL, extra="", prompt="Keep the people.").replace("[change]", "[daily]"))
+    (tmp_path / "agents" / "people" / "article.md").write_text(
+        "---\nevidence:\n  - facts: {}\nheartbeat: [change]\n---\n\nWrite it.\n\n# Output\n\n## Summary\n")
+    note = Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z", keys={"email": ["kim@vale.example"]},
+                  carried=["email"], body="Kim Vale sends the plan.")
+    notes, run = FakeConnector("notes", [note] if when == "listed before" else []), Both()
+    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), connectors=[notes],
+                      agent_run=run, clock=lambda: NOW)
+    cerebro.store.set_state(KEY, {"status": "done", "at": "2026-11-01T09:00:00Z"})  # past its first run, and the
+    propose(cerebro.store, Proposal("p_1", "article.admit", "people/ann-ross", Caller("people/curator", "agent"),
+                                    "2026-11-01T09:00:00Z", status="rejected", decided_by=Caller("you", "person"),
+                                    decided_at="2026-11-02T09:00:00Z"))  # curator's own, which a person decided
+    cerebro.run_once(agents=False)  # what the source lists stays unread: no article has its key
+    if when == "listed now":
+        notes.add(note)
+    run.calls["people/curator"] = [("admit", {"article": "people/kim-vale", "reason": "She sends the plan.", "frontmatter": {
+        "title": "Kim Vale", "identity": {"email": ["kim@vale.example"]}}})]
+    result = cerebro.run_once()
+    assert "people/kim-vale" in result.compiled and "Kim Vale sends the plan." in written[-1], (result.skipped, result.warnings, result.notices, result.failed)

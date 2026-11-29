@@ -167,11 +167,10 @@ def test_a_question_or_the_list_takes_the_screen_once_what_is_live_has_gone_afte
 
 
 @pytest.mark.parametrize(("n", "end", "want"), [
-    (6, {"mark": "done", "text": "Accepted 6 articles for things collection: its curator makes them as the build runs"},
-     "✓ Accepted 6 articles for things collection: its curator makes them as the build runs  0.0s"),
-    (46, {"mark": "done", "text": "Accepted 46 articles for 2 collections: their curators make them as the build runs",
-          "why": "parts: 25 articles\nthings: 21 articles"},
-     ("✓ Accepted 46 articles for 2 collections: their curators make them as the build runs  0.0s\n"
+    (6, {"mark": "done", "text": "Made 6 articles for things collection"},
+     "✓ Made 6 articles for things collection  0.0s"),
+    (46, {"mark": "done", "text": "Made 46 articles for 2 collections", "why": "parts: 25 articles\nthings: 21 articles"},
+     ("✓ Made 46 articles for 2 collections  0.0s\n"
       "    parts: 25 articles\n    things: 21 articles")),
 ])
 def test_an_approval_is_recorded_on_a_step_that_resolves_to_what_it_admitted(n: int, end: dict[str, str],
@@ -194,7 +193,7 @@ def test_the_list_is_arranged_on_a_step_that_resolves_to_what_it_reviewed(n: int
     assert screen_of(out.getvalue()) == f"✓ Reviewed {n} {noun}  1m 4s"
 
 
-def test_the_approvals_end_counts_the_articles_it_accepted_by_collection_in_name_order() -> None:
+def test_the_approvals_end_counts_the_articles_its_yes_made_by_collection_in_name_order() -> None:
     from cerebro.first_run import Applied, Choices, Listed, Pile, Row, _admitted
 
     pile = Pile([Listed("t/curator", "things", [Row(f"o{n}", "t/curator", "things", f"O{n}")
@@ -203,10 +202,9 @@ def test_the_approvals_end_counts_the_articles_it_accepted_by_collection_in_name
     every = [row.id for row in pile.rows()]
     one_each = Choices([[id] for id in every])
     assert _admitted(pile, one_each, Applied(accepted=every)) == {
-        "mark": "done", "text": "Accepted 46 articles for 2 collections: their curators make them as the build runs",
-        "why": "parts: 25 articles\nthings: 21 articles"}
+        "mark": "done", "text": "Made 46 articles for 2 collections", "why": "parts: 25 articles\nthings: 21 articles"}
     assert _admitted(pile, Choices([["c1", "c2"], ["c3"]]), Applied(accepted=["c1", "c2", "c3"])) == {
-        "mark": "done", "text": "Accepted 2 articles for parts collection: its curator makes them as the build runs"}
+        "mark": "done", "text": "Made 2 articles for parts collection"}
     assert _admitted(pile, one_each, Applied()) == {}
 
 
@@ -325,9 +323,9 @@ def test_a_first_run_hands_its_screen_each_step_in_order_and_changes_nothing_it_
     ended = [e.key for e in events if e.stage == "discover" and e.kind == "end" and e.mark]
     assert queued and ended[:len(queued)] == queued  # round 1's each resolves, in the round's order
     read = next(e for e in events if e.stage == "read" and e.kind == "end")
-    assert read.total == 6 and any(e.stage == "check" and e.kind == "end" and e.total == 6 for e in events)
+    assert read.total == 5 and any(e.stage == "check" and e.kind == "end" and e.total == 5 for e in events)
     approved = next(e for e in events if e.stage == "approve" and e.kind == "end")
-    assert approved.mark == "done" and approved.text.startswith("Accepted ")
+    assert approved.mark == "done" and approved.text.startswith("Made ")
 
 
 # ---- the end of a run on a terminal ----------------------------------------------------------------------------------
@@ -408,7 +406,8 @@ def test_what_waits_for_the_person_is_what_the_last_line_names_and_nothing_follo
         return settled(pile, {r.id for r in pile.rows() if r.name in ("Alder Works", "Initech")})
 
     screen, out, _ = still()
-    admits = [*ADMITS[:2], ("admit", {"record": {"source": "crm", "id": "001C"}, "reason": "One call.", "group": "you own (crm)"})]
+    admits = [*ADMITS[:2], ("admit", {"article": "things/initech", "record": {"source": "crm", "id": "001C"},
+                                      "reason": "One call. (you own (crm))"})]
     with open_it(lay_out_workspace(tmp_path), Script({"things/curator": admits})) as workspace:
         cli._print_first_run(run(workspace, on=screen, choose=choose), workspace, screen=screen)
     shown = screen_of(out.getvalue()).split("\n")

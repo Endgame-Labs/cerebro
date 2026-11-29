@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 from click.testing import CliRunner
+from conftest import Mute
 
 from cerebro import Cerebro, Record, cli
 from cerebro.article import Identity
@@ -24,7 +25,8 @@ from cerebro.store import Store
 
 DAY = datetime(2026, 11, 19, 10, 0, tzinfo=UTC)
 KEYS = {"fireworks": "fake-key-1"}  # no decision key: a pass here asks no decision model, so nothing leaves the test
-THINGS = [Record(id=f"t{n}", source="things", revision="1", at="2026-11-10T09:00:00Z", body=f"Thing {n}.")
+DESK = {"desk": ["weekly"]}  # the key the weekly report has, so a pass reads every thing that carries it
+THINGS = [Record(id=f"t{n}", source="things", revision="1", at="2026-11-10T09:00:00Z", body=f"Thing {n}.", keys=DESK)
           for n in range(3)]
 WEEKLY = ("---\nevidence:\n  - query: { from: facts, source: things }\nheartbeat: [daily]\n---\n\n# Output\n\n"
           "## Summary\n")
@@ -59,6 +61,7 @@ class Workspace:
         (self.root / "agents" / "reports" / "weekly.md").write_text(WEEKLY)
         self.settings(settings)
         self.store: Store = MemoryStore()
+        self.store.create(Identity("reports/weekly", "reports", "Weekly", keys=DESK))
         self.clock = Hands(DAY)
         self.things = FakeConnector("things", list(THINGS))
         self.called: list[str] = []
@@ -80,7 +83,7 @@ class Workspace:
         self.clock.at = DAY
         for n in (3, 4):
             self.things.add(Record(id=f"t{n}", source="things", revision="1", at="2026-11-19T09:00:00Z",
-                                   body=f"Thing {n}."))
+                                   body=f"Thing {n}.", keys=DESK))
         self.called.clear()
 
     def spent(self, at: str, layer: str, usd: float) -> None:
@@ -276,7 +279,7 @@ def test_a_record_that_truly_failed_stays_on_the_failed_line_though_it_waits_at_
     space.open().run_once()
     space.clock.at = DAY + timedelta(minutes=5)
     space.spent("2026-11-19T10:01:00Z", "extraction", 60.0)
-    space.things.add(Record(id="t3", source="things", revision="1", at="2026-11-19T09:00:00Z", body="Thing 3."))
+    space.things.add(Record(id="t3", source="things", revision="1", at="2026-11-19T09:00:00Z", body="Thing 3.", keys=DESK))
     space.open().run_once()
     data = json.loads(space.cli(monkeypatch, "status", "--json").output)
     assert data["failed_records"] == [{"source": "things", "id": "t1"}]
@@ -343,8 +346,8 @@ def test_at_the_cap_a_record_that_needs_no_model_lands_and_one_that_does_waits(t
     space = Workspace(tmp_path, "budget: { daily_usd: 50 }\n")
     space.extraction = Counted()
     space.things = FakeConnector("things", [
-        Record(id="r1", source="things", revision="1", at="2026-11-10T09:00:00Z", body="Row.", extract="records"),
-        Record(id="t9", source="things", revision="1", at="2026-11-10T09:00:00Z", body="Thing 9.")])
+        Record(id="r1", source="things", revision="1", at="2026-11-10T09:00:00Z", body="Row.", extract="records", keys=DESK),
+        Record(id="t9", source="things", revision="1", at="2026-11-10T09:00:00Z", body="Thing 9.", keys=DESK)])
     space.clock.at = DAY - timedelta(days=1)
     space.open().run_once(agents=False)
     space.clock.at = DAY
@@ -523,7 +526,7 @@ def test_at_the_cap_a_source_is_read_up_to_its_first_record_that_needs_the_model
     space.primed()
     for n in range(5, 15):
         space.things.add(Record(id=f"t{n}", source="things", revision="1", at="2026-11-19T09:00:00Z",
-                                body=f"Thing {n}."))
+                                body=f"Thing {n}.", keys=DESK))
     space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
     space.open().run_once()
     fetched: list[str] = []
@@ -567,7 +570,7 @@ def test_the_cap_inside_a_writer_with_subagents_is_said_and_counted(tmp_path: Pa
     space.clock.at = DAY - timedelta(days=1)
     space.open().run_once()
     space.clock.at = DAY
-    space.things.add(Record(id="t7", source="things", revision="1", at="2026-11-19T09:00:00Z", body="Thing 7."))
+    space.things.add(Record(id="t7", source="things", revision="1", at="2026-11-19T09:00:00Z", body="Thing 7.", keys=DESK))
     crossed = []
 
     def write(prompt: str) -> Any:
@@ -609,7 +612,7 @@ def test_serve_says_a_stop_once_beside_an_article_grounding_changed(
     workspace.decider = FakeDecider({"s1": 0})  # a judge that marks its sentence
     workspace.run_once()  # the writer's run of this hour
     space.spent("2026-11-19T10:01:00Z", "extraction", 6.0)
-    space.things.add(Record(id="t5", source="things", revision="1", at="2026-11-19T10:00:00Z", body="Thing 5."))
+    space.things.add(Record(id="t5", source="things", revision="1", at="2026-11-19T10:00:00Z", body="Thing 5.", keys=DESK))
     printed, results = cli._passes(workspace), []
     for at in (DAY + timedelta(minutes=30), DAY + timedelta(minutes=65)):  # the hourly writer is due on the second
         space.clock.at = at
@@ -639,7 +642,8 @@ def first_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, paid: bool) ->
         "---\nevidence:\n  - query: { from: facts, source: things }\n---\n\nAdmit what the facts name.\n")
     (space.root / "agents" / "things" / "article.md").write_text(
         "---\nevidence:\n  - query: { from: facts, source: things }\n---\n\n# Output\n\n## Summary\n")
-    admit = [("admit", {"name": "Thing Nine", "reason": "a fact names it"})]
+    admit = [("admit", {"article": "things/thing-nine", "frontmatter": {"title": "Thing Nine"},
+                        "reason": "a fact names it"})]
 
     def write(prompt: str) -> Any:
         if paid and "Admit what the facts name" in prompt:
@@ -654,8 +658,8 @@ def first_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, paid: bool) ->
     if not paid:
         space.spent("2026-11-19T00:05:00Z", "compilation", 60.0)
     monkeypatch.setattr(space, "open", lambda folder=None: Cerebro(
-        space.root, store=space.store, extraction=space.extraction, connectors=[space.things], clock=space.clock,
-        secrets=FakeSecrets(KEYS), agent_run=Run(write)))
+        space.root, store=space.store, extraction=space.extraction, clock=space.clock, secrets=FakeSecrets(KEYS),
+        connectors=[Mute("things", list(space.things.records.values()))], agent_run=Run(write)))
     return space.cli(monkeypatch, "serve", "--once", "--plain", "--yes")
 
 
@@ -666,10 +670,8 @@ def test_a_first_run_the_cap_left_with_nothing_done_exits_1(tmp_path: Path, monk
 
 
 def test_a_first_run_whose_curator_paid_before_the_cap_exits_0(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A model call recorded before the stop is something done, so the stop is no failure: the build's curator
-    run, which makes the approved article, waits for the cap."""
+    """A model call recorded before the stop is something done, so the stop is no failure."""
     ran = first_run(tmp_path, monkeypatch, paid=True)
-    assert "held      things/curator: model calls spent $60.00 of the $50 daily cap on 2026-11-19 (UTC)" in ran.output
     assert ran.exit_code == 0, ran.output
 
 
@@ -866,7 +868,7 @@ def test_a_held_article_does_not_starve_a_change_on_another(tmp_path: Path) -> N
     run = Logged(space)
     opened = opener(space, run, hold={"things/c"})
     opened().run_once()
-    space.things.add(Record(id="t9", source="things", revision="1", at="2026-11-19T10:30:00Z", body="A grew."))
+    space.things.add(Record(id="t9", source="things", revision="1", at="2026-11-19T10:30:00Z", body="A grew.", keys=DESK))
     before = run.day().get("things/a", 0)
     for n in range(1, 4):
         space.clock.at = DAY + timedelta(hours=n)
@@ -891,7 +893,7 @@ def test_serve_says_the_next_days_stop_and_a_stop_that_changes_back(
     assert len([line for line in said if line.startswith("Daily budget:")]) == 2
     said.clear()
     printed(workspace.run_once(scheduled=False))  # 2 records and 1 agent run
-    space.things.add(Record(id="t9", source="things", revision="1", at="2026-11-20T09:00:00Z", body="Nine."))
+    space.things.add(Record(id="t9", source="things", revision="1", at="2026-11-20T09:00:00Z", body="Nine.", keys=DESK))
     printed(workspace.run_once(scheduled=False))  # 3 records
     space.store.set_state("failed:things", ["t3", "t4"])  # one left the retry list, as another process read it
     back = workspace.run_once(scheduled=False)  # 2 records again

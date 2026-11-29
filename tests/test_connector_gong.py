@@ -44,7 +44,6 @@ from cerebro.connectors.gong import (
 from cerebro.curate import in_scope
 from cerebro.fakes import MemoryStore
 from cerebro.fetch import fetch_tool
-from cerebro.identity import bound_to, reached
 from cerebro.source import SourceError, SourceFile, Window
 
 DATA = Path(__file__).parent / "data" / "gong"
@@ -205,7 +204,7 @@ def held() -> list[Record]:
     calls = {c["metaData"]["id"]: c for c in load("calls.json")}
     return [Record(id=id, source="gong", revision=revision(calls[id]), at=want["at"], url=want["url"],
                    keys=want["keys"], links=want["links"], fields=want["fields"], body="\n".join(want["body"]),
-                   extract="facts", into="calls", carried=want.get("carried", []))
+                   extract="facts", carried=want.get("carried", []))
             for id, want in load("expected.json").items()]
 
 
@@ -306,8 +305,8 @@ def test_a_call_that_ages_out_of_the_window_is_dropped_and_never_removed(server:
 
 def test_a_changed_source_file_lists_every_call_again(server: StandIn, time_: Time) -> None:
     cursor = every_page(make(server, time_)).cursor
-    again = every_page(make(server, time_, gong_source(into="meetings")), cursor)
-    assert len(again.records) == 3 and {r.into for r in again.records} == {"meetings"} and again.removed == []
+    again = every_page(make(server, time_, gong_source(extract="none")), cursor)
+    assert len(again.records) == 3 and {r.extract for r in again.records} == {"none"} and again.removed == []
 
 
 def test_gongs_404_for_no_calls_is_an_empty_listing(time_: Time) -> None:
@@ -580,25 +579,23 @@ def test_a_curator_asks_for_the_calls_with_a_domain_admits_it_and_that_domains_c
         connector: GongConnector, server: StandIn, tmp_path: Path) -> None:
     store = MemoryStore()
     acme, globex = connector.get(ACME_CALL), connector.get(GLOBEX_CALL)
-    assert bound_to(store, acme) == [] and not in_scope(store, acme, curated={"calls"})
+    assert not in_scope(store, acme)
     server.requests.clear()
     asked: list[dict[str, Any]] = []
 
     def script(tools: dict[str, Callable[..., Any]]) -> None:
         asked.append(tools["fetch"](source="gong", question="calls_with", params={"domain": "acme.example"}))
-        tools["admit"](name="Acme Corp", keys=asked[0]["rows"][0]["keys"], reason="a call you spoke on")
+        tools["admit"](article="accounts/acme-corp", frontmatter={"title": "Acme Corp", "identity": asked[0]["rows"][0]["keys"]}, reason="a call you spoke on")
 
     done = curate(store, Asking(script), {"gong": connector}, tmp_path)
     assert asked[0]["rows"][0] == {
-        "id": "acme.example", "keys": {"domain": ["acme.example"]}, "into": "",
+        "id": "acme.example", "keys": {"domain": ["acme.example"]},
         "fields": {"records": 1, "noun": "calls", "took_part": 1, "how": ["attended", "spoke"],
                    "directions": "both", "first": "2026-10-08", "last": "2026-10-08"}}
     assert [r["id"] for r in asked[0]["rows"]] == ["acme.example", "vandelay.example"]
     assert done.admitted == ["accounts/acme-corp"]
-    # the call's parties' domain puts it in scope with the account, and binds it to nothing: it only carries it
-    assert reached(store, acme) == ["accounts/acme-corp"] and in_scope(store, acme, curated={"calls"})
-    assert bound_to(store, acme) == []
-    assert reached(store, globex) == [] and not in_scope(store, globex, curated={"calls"})
+    # the call's parties' domain, a key it only carries, puts it in scope with the account
+    assert in_scope(store, acme) and not in_scope(store, globex)
     assert {path for _, path, _ in server.requests} == {"/v2/calls/extensive"}  # no transcript was asked for
 
 
@@ -685,7 +682,7 @@ def test_a_question_reads_only_the_calls_listing_and_a_row_carries_no_title_tran
     server.calls[INITECH_CALL["metaData"]["id"]] = INITECH_CALL
     for question in connector.questions:
         answer = connector.ask(question, {"domain": "acme.example"} if question == "calls_with" else None)
-        text = json.dumps([[r.id, r.keys, r.fields, r.url, r.links, r.into, r.body] for r in answer.records])
+        text = json.dumps([[r.id, r.keys, r.fields, r.url, r.links, r.body] for r in answer.records])
         assert answer.records and all(r.body is None and r.source == "gong" for r in answer.records)
         for said in ("Acme QBR", "Initech pricing", "routing pilot", "Jane Doe", "Ana Lima", "@", "gong.io"):
             assert said not in text

@@ -2,11 +2,11 @@
 
 A record is one call. Its id is Gong's call id. Its revision is a hash of the call as Gong lists it, so it moves
 when Gong changes the call and not when nothing did. Its time is the call's start as Gong writes it, with Gong's
-offset kept, since that offset gives the record's day. Its url is the call's page in Gong. Its keys are what can
-bind it to an article: the call's own id, the addresses of its parties and the domains they are at, the
+offset kept, since that offset gives the record's day. Its url is the call's page in Gong. Its keys are what an
+article reads its facts by: the call's own id, the addresses of its parties and the domains they are at, the
 Salesforce accounts Gong links it to, and the calendar event it was booked from. An address of yours, or one at
 your company's domains, is never a key, and a public mail service names no company, so it gives no domain. Its
-links are the CRM records Gong ties the call to. It lands in `calls` unless the source file says `into:`.
+links are the CRM records Gong ties the call to.
 
 A listing asks Gong for the calls that started in the source file's window, 90 days when it names none, page by
 page, and gives only the calls whose revision moved since the cursor. The cursor carries what it needs, each
@@ -86,7 +86,6 @@ PROOF = "/v2/calls"  # the GET connect then proves the key reads calls with
 PROOF_DAYS = 30
 # The reads Gong takes as a POST, with a filter in the body. Every other POST, and any PUT, PATCH or DELETE, writes.
 READS = frozenset({("POST", CALLS), ("POST", TRANSCRIPTS)})
-COLLECTION = "calls"
 # The keys a call only carries, which point at its parties and the CRM account it is linked to: its `gong_call_id`
 # and its event's `calendar_event_id` name it.
 CARRIED = ("email", "domain", "salesforce_id")
@@ -117,7 +116,7 @@ TAKES = {"calls": {"days": _DAYS, "took_part": _TOOK_PART},
          "calls_with": {"domain": Text("acme.example"), "account": Text("Acme Corp"), "days": _DAYS},
          "calls_by_domain": {"days": _DAYS, "took_part": _TOOK_PART}}
 _AUTHS = ("", "api_key")
-SOURCE_KEYS = ("auth", "url", "extract", "window", "into", "freshness")
+SOURCE_KEYS = ("auth", "url", "extract", "window", "freshness")
 
 
 class GongKeyMissing(CerebroError, LookupError):
@@ -365,7 +364,6 @@ class GongConnector(Connector):
     when a request needs it, and `ours` says who is on our side. `now` is the clock the window and a wait are read
     by, and `throttle` holds requests to Gong's rate."""
 
-    IDENTITY_KEYS: ClassVar[Mapping[str, int]] = {"calendar_event_id": 500}  # one meeting, by its event: what its calendar entry, recording and notes share
     # A turn as `render_call` writes it, the name alone in `speaker`: `[1:02:05] Name <address> (their side): `.
     speaker_pattern: ClassVar[str] = r"\[\d+(?::\d\d){1,2}\] (?P<speaker>[^<>\n]+?)(?: <[^<>\n]*>)?(?: \((?:our|their) side\))?: "
 
@@ -424,7 +422,7 @@ class GongConnector(Connector):
         self.throttle = throttle or Throttle()
         self.notices: list[str] = []
         self.behind = source.behind()
-        config = json.dumps([asdict(source.window), source.extract, source.into, self.base], sort_keys=True)
+        config = json.dumps([asdict(source.window), source.extract, self.base], sort_keys=True)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
         self._refused: GongRateLimited | None = None
         self._until: datetime | None = None
@@ -689,7 +687,7 @@ class GongConnector(Connector):
             fields["ours"] = mine  # who on it is the workspace's own, by `_ours`: never a key
         return Record(id=id, source=self.name, revision=_revision(call, transcript), at=_stamp(when) if when else "",
                       url=_text(meta.get("url")), keys=keys, links=links, fields=fields,
-                      extract=self.source.extract or "facts", into=self.source.into or COLLECTION,
+                      extract=self.source.extract or "facts",
                       carried=[k for k in CARRIED if k in keys])
 
     # -- the cursor

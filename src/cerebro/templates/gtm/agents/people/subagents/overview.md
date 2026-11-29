@@ -10,6 +10,12 @@ Write the overview of one person for someone about to meet them: who they are
 on their account, what they drive, what they care about, how they work, and
 the live topic between us, taken from the most recent facts.
 
+A fact that carries this person's key comes from a record they took part in:
+an email they sent or got, a meeting they were invited to or joined. Write
+what they took part in from those facts, even when a fact's text does not
+name them. Leave out what a record says of itself, such as its status, its
+owner, or dial-in details.
+
 Name their role on their account when the facts show one, by what they do,
 never by their title. They decide when they hold the final call on their side.
 They champion when they argue inside their own company for more work with us.

@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 from click.testing import CliRunner
+from conftest import DESK, desk
 
 from cerebro import Caller, Cerebro, Record, cli
 from cerebro.agent import Agent, Budget
@@ -61,7 +62,8 @@ class Router(AgentRun):
 
 class Workspace:
     """A workspace on fakes, a notes source with a note on each name in `notes`, whose agents' files are `files`,
-    with each article of `admitted` admitted by hand and the notes taken in as facts before any agent runs."""
+    with each article of `admitted` admitted by hand, an article that has `DESK` so a pass reads every note, and the
+    notes taken in as facts before any agent runs."""
 
     def __init__(self, root: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str],
                  admitted: tuple[str, ...] = (), notes: tuple[str, ...] = ("yard",), broken: bool = False) -> None:
@@ -82,6 +84,7 @@ class Workspace:
         self.extraction = FakeExtraction()
         monkeypatch.setattr(cli, "open_workspace", lambda folder: self.open())
         with self.open() as opened:
+            desk(opened.store)
             for article in admitted:
                 opened.store.create(Identity(article, article.split("/")[0], article.split("/")[1].title(),
                                              {"topic": [article.split("/")[1]]}))
@@ -89,7 +92,7 @@ class Workspace:
     @staticmethod
     def note(name: str, n: int = 0) -> Record:
         return Record(id=f"n-{name}-{n}", source="notes", revision="1", at="2026-11-10T09:00:00Z",
-                      body=f"A note on {name}, number {n}.", keys={"topic": [name]})
+                      body=f"A note on {name}, number {n}.", keys={"topic": [name], **DESK})
 
     def open(self) -> Cerebro:
         return Cerebro(self.root, extraction=self.extraction, connectors=self.sources, clock=lambda: self.at[0],

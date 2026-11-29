@@ -61,7 +61,7 @@ def call(workspace: Cerebro, name: str, args: dict[str, Any]) -> dict[str, Any]:
 
 def show(n: int, result: PassResult) -> None:
     print(f"pass {n}: {result.read} records read, {result.extracted} facts extracted, {result.retracted} retracted, "
-          f"{result.linked} linked, compiled {result.compiled}, {len(result.runs)} runs")
+          f"compiled {result.compiled}, {len(result.runs)} runs")
     for run in result.runs:
         print(f"  run {run.agent}: {run.status}{': ' + run.note if run.note else ''}, wrote {([h for h, _ in cut(run.result.text)] if run.result else [])}, "
               f"{run.usage.requests} requests, {run.usage.tool_calls} tool calls")

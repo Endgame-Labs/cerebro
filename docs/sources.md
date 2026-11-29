@@ -98,17 +98,14 @@ A source is one file, `sources/<name>.yaml`. The file's name is the source's nam
 | `window:` | How far back to read, as `window: { behind: 30d }`. Most kinds read 90 days by default. | Every kind but `database` |
 | `freshness:` | How often `cerebro serve` checks the source, as `freshness: 1h`. 15 minutes by default. | Every kind but `database` |
 | `extract:` | `facts` turns each record into facts. `records` reads none of its text, only the fields a source maps. Either way each field becomes one fact, such as "The status of Atlas is In review.", dated by its record's time, or by when it is read if the record has none or its time is still ahead. The same value again adds no fact and keeps the date it had, for one small model call at most. A changed value replaces the old fact. No pass writes a field onto an article: its curator and its agents do, from those facts. | Every kind but `database` |
-| `into:` | The collection each record's article belongs to, as `into: things` | Each `select:` entry of `files` and `mcp`, and the top of `calendar`, `gong`, `granola` and `mcp` |
 | `owner:` | Whose source it is: `me`, the default, or a colleague's email | `calendar`, `github`, `gmail`, `granola`, `linear` and `slack` |
 
-GitHub, Gmail, Linear and Slack records take no `into:`. Their facts reach every article they mention.
-
-A file under `into:` belongs to the article its curator admits from it, or to the one its `identity:` names. Its header lines, such as `Account: Acme`, link its facts to Acme and put no other file on its article.
+A record is read into facts once an article has one of its keys, or was admitted from it. A file's header lines, such as `Account: Acme`, are keys it carries, so an article with the key `account: Acme` reads it.
 
 A key a kind doesn't take stops the file from loading, with a line that names it and says where it goes:
 
 ```text
-refused   sources/code.yaml line 3: into: a github record names no collection, it distills into facts that cite it: delete into
+refused   sources/code.yaml line 3: into: a record lands in no collection, and an article reads the records that carry its keys: delete into
 ```
 
 ## Read rows from a spreadsheet
@@ -123,7 +120,6 @@ select:
     rows: csv             # one record per row, and jsonl or json work the same way
     id: "{row.thing_id}"
     at: "{row.day}"
-    into: things
     identity: { thing_id: "{row.thing_id}" }
     fields: { seats_active: "{row.seats_active}" }
   - glob: "notes/**/*.md"  # one record per file
@@ -131,9 +127,9 @@ select:
 
 A row gives facts from its `fields:` alone, since rows take `extract: records` by default. Whole files take `extract: facts`. Set `extract: facts` on the entry to read each row's text too, as one `column: value` line per column, with a column that has no value left out.
 
-A field's name becomes the words of its fact, so `seats_active` 42 reads as "The seats active of A1 is 42." The fact names the row by its `name:`, `title:` or `subject:` field, else by the title of the one article it binds, else by its id, as A1 here. So name each field in words, and put a unit in the value, as `disk: "{row.disk_gb} GB"`.
+A field's name becomes the words of its fact, so `seats_active` 42 reads as "The seats active of A1 is 42." The fact names the row by its `name:`, `title:` or `subject:` field, else by the title of the one article that has one of its keys, else by its id, as A1 here. So name each field in words, and put a unit in the value, as `disk: "{row.disk_gb} GB"`.
 
-Cerebro keeps [some article fields](agents.md#article-fields) itself, so an agent can't set `id`, `title`, `status`, `compiled_at`, `identity`, `keys` or `in_source` from your facts. For a value you want an agent to set on the article, pick another name, as `state: "{row.status}"` instead of `status: "{row.status}"`.
+Cerebro keeps [some article fields](agents.md#article-fields) itself, so an agent can't set `id`, `title`, `status`, `compiled_at`, `identity`, `keys` or `aliases` from your facts. For a value you want an agent to set on the article, pick another name, as `state: "{row.status}"` instead of `status: "{row.status}"`.
 
 Give each row an `id:` of its own. Without one, a row is known by its line, and a new row above it makes every row below look new.
 
@@ -145,7 +141,6 @@ An `mcp` source reaches a server by `url:` or `command:`, and names two of its t
 kind: mcp
 url: https://warehouse.example/mcp
 extract: records
-into: things
 read_only: [execute_sql]   # the server does not mark its SQL tool, and this one only reads
 binding:
   list:

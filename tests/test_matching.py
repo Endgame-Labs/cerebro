@@ -32,7 +32,7 @@ PROJECTS = (("projects/apollo", "Apollo", "open", 3, "The launch moved to March.
 
 def fill(store: Store) -> Store:
     for id, title, stage, size, text in PROJECTS:
-        store.create(Identity(id, "projects", title))
+        store.create(Identity(id, "projects", title, keys={"project": [title.lower()]}))
         store.set_field(id, "stage", Property(stage, YOU, "2026-11-01T09:00:00Z"))
         store.set_field(id, "size", Property(size, YOU, "2026-11-01T09:00:00Z"))
         store.write_compilation(Compilation(id, "Overview", text, by="projects/article", at="2026-11-02T09:00:00Z"))
@@ -165,20 +165,19 @@ def test_query_with_matching_passes_through_mcp_and_renders(tmp_path: Path) -> N
 
 # -- a search across everything: no from ----------------------------------------------------------------------------
 
-MEMO = Record(id="memo-1", source="notes", revision="1", at="2026-11-03T09:00:00Z",
-              body="The Apollo budget is short by a third.\n\nThe Vega budget review waits on finance.\n\n"
-                   "The lunch moved to noon.")
+MEMOS = [Record(id=id, source="notes", revision="1", at="2026-11-03T09:00:00Z", body=body, keys=keys)
+         for id, body, keys in (("memo-0", "The Apollo budget is short by a third.", {"project": ["apollo"]}),
+                                ("memo-5", "The Vega budget review waits on finance.", {"project": ["vega"]}),
+                                ("memo-9", "The lunch moved to noon.", {}))]  # ids whose facts' ids tie as the search's
 
 
 def everything(store: Store, extraction: FakeExtraction | None = None) -> tuple[StoreLookup, dict[str, str]]:
-    """A lookup over two collections and the memo's facts, the Apollo fact linked to Apollo and the Vega fact linked
-    to Vega, and the facts' ids by their first word after "The"."""
+    """A lookup over two collections and the memos' facts, the Apollo fact one Apollo reads by its key and the Vega
+    fact one Vega reads, and the facts' ids by their first word after "The"."""
     extraction = extraction if extraction is not None else FakeExtraction()
-    extraction.extract(MEMO)
-    by_word = {f.text.split()[1]: f.id for f in extraction.facts()}
-    store.link(by_word["Apollo"], ["projects/apollo"])
-    store.link(by_word["Vega"], ["projects/vega"])
-    return StoreLookup(store, extraction, clock=lambda: NOW), by_word
+    for memo in MEMOS:
+        extraction.extract(memo)
+    return StoreLookup(store, extraction, clock=lambda: NOW), {f.text.split()[1]: f.id for f in extraction.facts()}
 
 
 def shown(result: Any) -> list[tuple[str, str, list[str]]]:
@@ -193,8 +192,8 @@ def test_matching_with_no_from_searches_every_collection_and_the_facts_as_one_li
     best_fact = lookup.query(YOU, "facts", matching="budget").items[0].id
     assert best_article == "projects/orion" and best_fact == fact["Vega"]
     # The articles rank orion, west, apollo, and the facts Vega, Apollo. Apollo earns from both engines, its own
-    # place and its linked fact's, which is folded under it, and so comes first. The Vega fact is linked to Vega,
-    # which does not hold the word, so it stands on its own.
+    # place and the fact it reads, which is folded under it, and so comes first. The Vega fact is one Vega reads,
+    # and Vega does not hold the word, so it stands on its own.
     assert shown(result) == [("article", "projects/apollo", [fact["Apollo"]]),
                              ("article", "projects/orion", []),
                              ("fact", fact["Vega"], []),
@@ -205,7 +204,7 @@ def test_matching_with_no_from_searches_every_collection_and_the_facts_as_one_li
     assert apollo.item.identity.id == "projects/apollo" and apollo.folded[0].text.startswith("The Apollo budget")
     vega = result.items[2]
     assert (vega.source, vega.title, vega.item.record) == ("notes", "The Vega budget review waits on finance.",
-                                                           "memo-1")
+                                                           "memo-5")
     read = lookup.read(YOU, [apollo.folded[0].id, vega.id])  # each item and each folded fact reads by its id
     assert [f.id for f in read.facts] == [fact["Apollo"], fact["Vega"]] and read.missing == []
 
@@ -226,7 +225,7 @@ def test_a_search_across_everything_merges_by_rank_however_the_two_engines_score
         extraction = Written()
         extraction.scores = scores
         lookup, fact = everything(store, extraction)
-        lunch = next(f for f in extraction.by_record["memo-1"] if f.id == fact["lunch"])
+        lunch = next(f for f in extraction.by_record["memo-9"] if f.id == fact["lunch"])
         lunch.quotes = [Quote("The lunch moved to noon, and the budget with it.")]  # a quote's words do not count
         result = lookup.query(YOU, "", matching="budget")
         assert shown(result) == [("article", "projects/apollo", [fact["Apollo"]]), ("article", "projects/orion", []),
@@ -335,11 +334,11 @@ def test_query_with_matching_and_no_from_passes_through_mcp_and_reads_well(tmp_p
     assert reply.content[0].text.splitlines() == [
         "4 matches in articles and facts, best match first; 1 to 3 shown",
         ("each line says what it is, an article or a fact, then its id: read takes either id, an article's for its "
-         "text, a fact's for its quote. A fact under an article is linked to it."),
+         "text, a fact's for its quote. A fact under an article is one it reads."),
         "- article projects/apollo: Apollo (size: 3; stage: open) [matched in Overview]",
-        f"  - fact {fact['Apollo']} [2026-11-03T09:00:00Z, notes: memo-1] The Apollo budget is short by a third.",
+        f"  - fact {fact['Apollo']} [2026-11-03T09:00:00Z, notes: memo-0] The Apollo budget is short by a third.",
         "- article projects/orion: Orion (size: 5; stage: closed) [matched in Overview]",
-        f"- fact {fact['Vega']} [2026-11-03T09:00:00Z, notes: memo-1] The Vega budget review waits on finance."]
+        f"- fact {fact['Vega']} [2026-11-03T09:00:00Z, notes: memo-5] The Vega budget review waits on finance."]
     logged = store.rows("mcp-requests")[-1].data
     assert logged["args"] == {"matching": "budget", "limit": 3} and logged["result"] == "hit"
     assert logged["resolved"] == ["projects/apollo", "projects/orion", fact["Vega"]]

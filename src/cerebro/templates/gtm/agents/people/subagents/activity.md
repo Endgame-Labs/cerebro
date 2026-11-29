@@ -11,6 +11,12 @@ Say what this person did lately and what is still open between us: the calls
 they joined, what they asked of us, what they promised, and what we owe them,
 newest first.
 
+A fact that carries this person's key comes from a record they took part in:
+an email they sent or got, a meeting they were invited to or joined. Write
+what they took part in from those facts, even when a fact's text does not
+name them. Leave out what a record says of itself, such as its status, its
+owner, or dial-in details.
+
 A promise is one thing someone said they would do. Say who owes it: this
 person, or our side owing it to them. A promise whose real party is someone
 else, a colleague of theirs or a person the work was handed to, is not theirs

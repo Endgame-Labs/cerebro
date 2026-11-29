@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -54,8 +55,8 @@ def root(tmp_path: Path) -> Path:
 @pytest.fixture
 def held() -> list[Record]:
     return [expected("notes/deep/retro.md", NOTES["notes/deep/retro.md"], "2026-11-10T15:30:00+01:00"),
-            expected("notes/kickoff.md", NOTES["notes/kickoff.md"], "2026-11-01",
-                     {"topic": ["Apollo"], "owner": ["Ada Park"]}),
+            replace(expected("notes/kickoff.md", NOTES["notes/kickoff.md"], "2026-11-01",
+                             {"topic": ["Apollo"], "owner": ["Ada Park"]}), carried=["topic", "owner"]),
             expected("notes/review.txt", NOTES["notes/review.txt"])]
 
 
@@ -265,12 +266,11 @@ def asks() -> list[tuple[str, dict[str, object]]]:
 
 def test_a_line_of_one_outside_and_one_own_party_gives_one_key_one_outside_domain_and_one_own_name(root: Path) -> None:
     from cerebro.connector import Ours
-    from cerebro.held import parties_outside
 
     (root / "notes/sync.md").write_text("With: Lee Park <lee@cedar.example>, Kim Vale <kim@ours.example>\n\nSynced.\n")
     record = make(root, ours=Ours(domains=("ours.example",))).get("notes/sync.md")
     assert record.keys == {"with": ["Lee Park, Kim Vale"], "email": ["lee@cedar.example"], "domain": ["cedar.example"]}
-    assert parties_outside(record) == ["cedar.example"] and record.fields["ours"] == ["Kim Vale"]
+    assert record.fields["ours"] == ["Kim Vale"]
 
 
 def test_an_own_address_binds_nothing_and_a_bare_one_leaves_the_line(root: Path) -> None:
@@ -333,13 +333,19 @@ def test_a_source_file_that_names_its_notes_words_loads_and_the_notes_question_n
     assert [(r.id, r.fields["crew"]) for r in rows] == [("Apollo", ["Ada Park", "Bo Lin"]), ("Vega", ["Ada Park"])]
 
 
-def test_the_notes_question_with_no_words_named_and_a_source_file_notes_of_another_shape_are_refused(
-        root: Path) -> None:
-    from cerebro.connector import QuestionError
+def test_the_notes_question_lists_the_newest_files_with_no_words_and_groups_with_each_alone(root: Path) -> None:
+    connector = make(notes_root(root))
+    ids = [r.id for r in connector.ask("notes").records]  # every file the source reads, the newest first
+    assert ids.index("notes/two.md") < ids.index("notes/three.md") < ids.index("notes/one.md")
+    two = connector.ask("notes", limit=2)
+    assert len(two.records) == 2 and two.more and set(two.records[0].fields) == {"date"}
+    assert [(r.id, r.fields["files"]) for r in connector.ask("notes", {"each": "project"}).records] == [
+        ("Apollo", 2), ("Vega", 1)]
+
+
+def test_a_source_file_notes_of_another_shape_is_refused(root: Path) -> None:
     from cerebro.source import SourceError
 
-    with pytest.raises(QuestionError, match="notes needs each and with, two header words"):
-        make(notes_root(root)).ask("notes")
     for given in ({"each": "project"}, {"each": "project", "with": "crew", "by": "x"}, {"each": "", "with": "crew"},
                   "project"):
         with pytest.raises(SourceError, match="notes:"):
@@ -360,13 +366,13 @@ def rows_of(root: Path, path: str, text: str, entry: Select, **options) -> tuple
 
 def test_a_csv_row_is_a_record_with_its_templates_filled_and_its_text_leaves_out_an_empty_column(root: Path) -> None:
     _, records = rows_of(root, "data/usage.csv", "thing_id,seats,login\nA1,42,2026-10-09\n\"A2\",,2026-10-11\n",
-                         Select(rows="csv", id="thing-{row.thing_id}", url="{path}#L{line}", into="things",
+                         Select(rows="csv", id="thing-{row.thing_id}", url="{path}#L{line}",
                                 identity={"thing_id": "{row.thing_id}"},
                                 fields={"seats_active": "{row.seats}", "last_login": "{row.login}"}))
-    assert [(r.id, r.url, r.into, r.keys, r.fields, r.body, r.extract) for r in records] == [
-        ("thing-A1", "data/usage.csv#L2", "things", {"thing_id": ["A1"]},
+    assert [(r.id, r.url, r.keys, r.fields, r.body, r.extract) for r in records] == [
+        ("thing-A1", "data/usage.csv#L2", {"thing_id": ["A1"]},
          {"seats_active": "42", "last_login": "2026-10-09"}, "thing_id: A1\nseats: 42\nlogin: 2026-10-09\n", "records"),
-        ("thing-A2", "data/usage.csv#L3", "things", {"thing_id": ["A2"]},
+        ("thing-A2", "data/usage.csv#L3", {"thing_id": ["A2"]},
          {"seats_active": "", "last_login": "2026-10-11"}, "thing_id: A2\nlogin: 2026-10-11\n", "records")]
     assert all(r.revision.startswith("sha256:") for r in records)
 
@@ -403,11 +409,11 @@ def test_a_json_rows_line_is_where_its_object_starts(root: Path) -> None:
         ("vikram.sondhi@birch.example", "data/people.json:4", "email: vikram.sondhi@birch.example\n")]
 
 
-def test_a_rows_collection_and_link_fill_from_the_row(root: Path) -> None:
+def test_a_rows_link_fills_from_the_row(root: Path) -> None:
     _, records = rows_of(root, "data/mixed.jsonl", "{\"id\": \"a b\", \"kind\": \"things\"}\n",
-                         Select(rows="jsonl", id="{row.id}", into="{row.kind}",
+                         Select(rows="jsonl", id="{row.id}",
                                 url="https://x.example/{row.id}?q={row.id}#L{line}"))
-    assert [(r.id, r.into, r.url) for r in records] == [("a b", "things", "https://x.example/a%20b?q=a+b#L1")]
+    assert [(r.id, r.url) for r in records] == [("a b", "https://x.example/a%20b?q=a+b#L1")]
 
 
 def test_a_later_row_with_the_same_id_wins(root: Path) -> None:
@@ -612,14 +618,14 @@ WHOLE_RECORDS = [
     ["id:n/a b+c@d.md:1", "n/a%20b%2Bc%40d.md",
      "sha256:3592c1c834e26d11c62673972a8ca8f0e9e2ff47137c6aa7ed8bd79529066881", "2026-11-01",
      {"topic": ["Apollo"], "origin": ["b+c@d.md"], "email": ["b+c@d.md"], "domain": ["d.md"]},
-     {"where": "n/a b+c@d.md#1"}, "things"],
+     {"where": "n/a b+c@d.md#1"}],
     ["id:n/x?y#z.md:1", "n/x%3Fy%23z.md", "sha256:a2c064616af4c66c576821616646bdfad5556a263b4b007847605118971f4389",
-     "", {"origin": ["n/x?y#z.md"]}, {"where": "n/x?y#z.md#1"}, "things"],
+     "", {"origin": ["n/x?y#z.md"]}, {"where": "n/x?y#z.md#1"}],
     ["n/a b+c@d.md", "https://x.example/n/a%20b%2Bc%40d.md?p=n/a%20b%2Bc%40d.md#L1",
      "sha256:3592c1c834e26d11c62673972a8ca8f0e9e2ff47137c6aa7ed8bd79529066881", "2026-11-01", {"topic": ["Apollo"]},
-     {}, ""]]
-WHOLE_CURSOR = ("files1.eJxtzDEOgzAMAMCvIDNSUewEB7LAV1InQQykAwst4u9ESEgdup9uB3mnOE9gwcQuNAYNOSW9MgQPWENIYHeYvU1PV7wqGX29eIu"
-              "Zq7YnQemUDsQeMfOLbcOn_N7IkTSsGdlFLcyS0W_0rzmOE941KCQ=")
+     {}]]
+WHOLE_CURSOR = ("files1.eJxtzDEOwjAMBdCrIDOCoHZSK81SrpJ-J6gDYWApVL07ERISA_vTWwn3WuYrRQo6FMeYECyJlJ6O9Mi5UlxptljPaTcdcLHTzSI"
+              "37vpBwAjOZ1FjbvzDlvG5f31REnTqlTUVD1U09Bv9a7btDSPdKLI=")
 
 
 def test_a_whole_file_entry_gives_its_ids_urls_revisions_and_cursor(tmp_path: Path) -> None:
@@ -631,12 +637,12 @@ def test_a_whole_file_entry_gives_its_ids_urls_revisions_and_cursor(tmp_path: Pa
         (root / path).parent.mkdir(parents=True, exist_ok=True)
         (root / path).write_text(text)
     text = ('kind: files\nselect:\n  - glob: "n/*.md"\n    id: "id:{path}:{line}"\n    url: "{path}"\n'
-            '    into: things\n    identity: { origin: "{path}" }\n    fields: { where: "{path}#{line}" }\n'
+            '    identity: { origin: "{path}" }\n    fields: { where: "{path}#{line}" }\n'
             '  - glob: "n/a*.md"\n    url: "https://x.example/{path}?p={path}#L{line}"\n')
     connector = FilesConnector(source_of("local", text), root, now=lambda: datetime(2026, 11, 19, tzinfo=UTC),
                                home=tmp_path / "h", ours=Ours())
     listing = connector.list()
-    assert [[r.id, r.url, r.revision, r.at, r.keys, r.fields, r.into] for r in listing.records] == WHOLE_RECORDS
+    assert [[r.id, r.url, r.revision, r.at, r.keys, r.fields] for r in listing.records] == WHOLE_RECORDS
     assert listing.cursor == WHOLE_CURSOR
 
 
@@ -799,13 +805,6 @@ def test_a_file_put_back_with_the_same_size_and_time_is_read_again_by_get(root: 
     assert connector.get("e/t.csv#L3").body == "a: 2333\nb: 4\n"
 
 
-def test_a_rows_collection_is_masked_too(root: Path) -> None:
-    connector = table(root, {"d/t.csv": "id,kind\nr1,zqFAKE\n"},
-                      Select(glob="d/t.csv", rows="csv", id="{row.id}", into="{row.kind}"),
-                      masks=lambda: lambda text: text.replace("zqFAKE", "[secret]"))
-    assert [r.into for r in connector.list().records] == connector.get("r1").into.split() == ["[secret]"]
-
-
 def test_a_stored_value_wrapped_in_a_header_or_written_as_its_word_is_masked_before_the_file_is_cut(
         tmp_path: Path) -> None:
     from cerebro.secrets import Scrubber
@@ -872,3 +871,23 @@ def test_a_person_named_in_a_header_line_keeps_the_address_written_beside_the_na
     assert rows["Lee Park, Kim Vale"].fields["written"] == [
         "Lee Park <lee@cedar.example>, Ada Vo, Kim Vale <kim@ours.example>"]  # the line as the file writes it
     assert "written" not in rows["Ada Vo"].fields  # a line of names alone is its key as written
+
+
+def test_a_note_headed_by_a_line_carries_its_key_and_is_not_named_by_it(root: Path) -> None:
+    from cerebro.facts import record_name
+
+    (root / "notes/atlas.md").write_text("Project: Atlas\n\nThe launch moved.\n")
+    record = make(root).get("notes/atlas.md")
+    assert record.keys["project"] == ["Atlas"] and "project" in record.carried and record_name(record) != "Atlas"
+
+
+def test_each_lit_review_meeting_about_a_paper_carries_the_paper_key_its_reading_list_gives() -> None:
+    from cerebro.source import read_source
+
+    example = Path(__file__).resolve().parents[1] / "examples" / "lit-review"
+    listed = {line.split(",")[0] for line in (example / "lists" / "reading-list.csv").read_text().splitlines()[1:]}
+    meetings = FilesConnector(read_source(example / "sources" / "meetings.yaml"), example, home=example / "home")
+    keyed = {r.id: r.keys.get("paper", []) for r in every_page(meetings).records}
+    assert {id for id, papers in keyed.items() if not papers} == {"meetings/2026-09-15-lab-logistics.md",
+                                                                  "meetings/2026-11-03-travel.md"}
+    assert {p for papers in keyed.values() for p in papers} <= listed

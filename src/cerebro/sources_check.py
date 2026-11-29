@@ -8,8 +8,7 @@ moves a source's cursor only once its records are handed to the facts layer, so 
 records from the next pass. Each record, and each id the last pass left to try again, is put to `runner.decide`, the
 function the pass decides it by, called through the module as the pass calls it, in the order the pass puts them;
 the check gets only the records the pass gets, and puts each it got to `decide` again, as the pass does before it
-reads one. It tests no record itself. Which curators `serve --once` runs before it takes records in is the pass's own
-`runner._curate` choice, run the same way with a curator that runs no model. A source the pass refuses is refused
+reads one. It tests no record itself, and says nothing of a record no article reads. A source the pass refuses is refused
 here in the line the workspace gave when it loaded, and a listing or a get that fails is named as a pass names it.
 Every line, a refusal's included, comes through the workspace's mask of every value its secrets store holds, and a
 record is shown by its id and what it extracts into, never its text.
@@ -25,10 +24,8 @@ from typing import TYPE_CHECKING, Any
 
 from . import runner
 from .connector import Record
-from .curate import proposing
 from .errors import CerebroError
 from .first_run import in_first_run
-from .held import waits_for_own
 from .runner import DROP, FIRST_HOLD, HOLD, NOTHING, REFUSE, Decision, PassResult, _Listed
 from .source import ALL, SourceError, read_source, span
 from .store import LogRow, record_from
@@ -51,9 +48,7 @@ UNHELD = "for the next pass, which held it until now"
 UNREAD = "for the next pass, which reads its fields alone, none of its text: "
 GOT_NOTHING = "for the next pass, which gets it and takes in its fields alone: "
 REFUSED = "for the next pass, which gets it and stops at the spending cap: it and every record after it wait unread"
-LET_GO = "let go: past the bound of held records, it comes back when its source lists it again"
-RUNS = "cerebro serve --once runs it before it takes records in"
-WAITS = "it is read, and waits for its own collection's curator, since no article there binds it"
+LET_GO = "let go: past the bound of unread records, it comes back when its source lists it again"
 
 
 @dataclass
@@ -62,10 +57,8 @@ class Checked:
     the words a pass gives it; `failed` each get's, by the key a pass names it under. `rows` holds, by id, what the
     next pass does with each record the check names; `take` the ids it gets and reads into facts, `got` those of them
     the check got, `nothing` and `refused` those it gets and reads nothing of; `unread` the ids listed whose source
-    reads them for nothing; `held` the ids it holds, in the order it keeps them, each with its decision, `into` the collection
-    each held record lands in, and `let_go` those past the bound. `curators` says, by curator, what `serve --once`
-    does with it before it takes records in, for each curator that keeps a collection a held record waits on.
-    `first_run` says whether `serve --once` runs the workspace's first run instead of a pass. `opened` is the one line
+    reads them for nothing; `held` the ids it holds, in the order it keeps them, each with its decision, and `let_go`
+    those past the bound. `first_run` says whether `serve --once` runs the workspace's first run instead of a pass. `opened` is the one line
     a check of a source that lists nothing by design gives, once the check opened it."""
 
     name: str
@@ -81,10 +74,7 @@ class Checked:
     refused: dict[str, str] = field(default_factory=dict)
     unread: list[Any] = field(default_factory=list)
     held: dict[str, Decision] = field(default_factory=dict)
-    into: dict[str, str] = field(default_factory=dict)
     let_go: list[str] = field(default_factory=list)
-    curators: dict[str, str] = field(default_factory=dict)
-    admitting: bool = False
     first_run: bool = False
     failed: dict[str, str] = field(default_factory=dict)
     left: int = 0
@@ -139,20 +129,13 @@ class Checked:
                        f"first record that needs the model, so {_count(len(self.refused), 'record')} "
                        f"{'waits' if one else 'wait'} unread: {next(iter(self.refused.values()))}")
         kept = {id: decision for id, decision in self.held.items() if id not in self.let_go}
-        scoped = [id for id, decision in kept.items() if decision.why != FIRST_HOLD]
-        if scoped:
-            one = len(scoped) == 1
-            out.append(f"held      {_count(len(scoped), 'record')} {'stays' if one else 'stay'} held: the next pass "
-                       f"tests {'it' if one else 'them'} again, and holds {'it' if one else 'each'} until an article "
-                       "in the working set binds it")
-        if first := len(kept) - len(scoped):
+        if first := sum(decision.why == FIRST_HOLD for decision in kept.values()):
             out.append(f"held      {_count(first, 'record')} {'stays' if first == 1 else 'stay'} held until the first "
                        "run's list is decided")
         if self.let_go:
-            out.append(f"held      {_count(len(self.let_go), 'held record')} past the bound of {runner.HELD_MAX} "
+            out.append(f"unread    {_count(len(self.let_go), 'unread record')} past the bound of {runner.HELD_MAX} "
                        f"{'is' if len(self.let_go) == 1 else 'are'} let go, the oldest first: each comes back when its "
                        "source lists it again")
-        out += [f"curator   {id}: {what}" for id, what in self.curators.items()]
         waiting = len(self._waiting())
         if self.whole and self.cursor:
             out.append(f"found     {_count(len(self.listed), 'record')} in the whole window, of which the next pass "
@@ -164,9 +147,8 @@ class Checked:
                      f"cerebro serve --once or cerebro distill --source {self.name} takes {them} in")
             out.append(f"waiting   {_count(waiting, 'record')} {'waits' if one else 'wait'} for the next pass: {names}")
         elif not self.failure and not self.unread:
-            but = " but what a curator admits" if self.admitting else ""
-            out.append(f"waiting   none{but}: the next pass has nothing of {self.name} to take in")
-        if self.first_run and (waiting or self.unread) and not (self.whole and self.cursor):
+            out.append(f"waiting   none: the next pass has nothing of {self.name} to take in")
+        if self.first_run and (waiting or self.unread or kept) and not (self.whole and self.cursor):
             out.append("first run cerebro serve --once runs the workspace's first run instead, so each record is "
                        "held: it is taken in only once the first run's list is decided")
         return out
@@ -251,7 +233,6 @@ def check(workspace: Cerebro, name: str, *, whole: bool = False, limit: int = 0)
     result.listed, result.removed = listed.records, listed.removed
     result.since = _since(workspace, name, kept)
     _plan(workspace, name, result, list(store.state(f"failed:{name}") or []))
-    _curators(workspace, result)
     todo = list(dict.fromkeys(result.take))
     if limit > 0 and len(todo) > limit:
         result.left, todo = len(todo) - limit, todo[:limit]
@@ -361,32 +342,6 @@ def _list(workspace: Cerebro, name: str, whole: bool, result: Checked) -> tuple[
     return listed, kept
 
 
-def _curators(workspace: Cerebro, result: Checked) -> None:
-    """Say what `serve --once` does, before it takes records in, with each curator that keeps a collection a held
-    record waits on, as the pass's own `runner._curate` chooses: it runs it, refuses it, or leaves it, and why."""
-    waits = {result.into[id] for id, decision in result.held.items()
-             if id not in result.let_go and decision.why != FIRST_HOLD}
-    curators = [agent for agent in workspace.agents if agent.role == "curator" and agent.target in waits]
-    if result.first_run or not curators:
-        return
-    unseen, seen = _Unseen(workspace), PassResult()
-    runner._curate(unseen, seen)  # type: ignore[arg-type]
-    for agent in curators:
-        held = f"each held record of {agent.target} stays held"
-        if agent.id not in unseen.refused:
-            what = f"cerebro serve --once does not run it: {seen.skipped.get(agent.id, 'it is not due')}; {held}"
-        elif why := unseen.refused[agent.id]:
-            what = f"cerebro serve --once refuses it before it runs: {why}; {held}"
-        elif proposing(workspace.store, agent.id):
-            what = (f"{RUNS}, in its first run, so what it admits waits for a person: {held} until a person accepts "
-                    f"an article that binds it, with cerebro review --accept-from agents/{agent.id}.md")
-        else:
-            result.admitting = True
-            what = (f"{RUNS}, so a held record of {agent.target} is taken in that same pass when the curator admits "
-                    f"an article that binds it: cerebro distill --source {result.name} runs no curator")
-        result.curators[agent.id] = what
-
-
 def _plan(workspace: Cerebro, name: str, result: Checked, tried: list[str]) -> None:
     """Put each id the last pass left to try again, then each record held before and each listed, to `decide`, in the
     order `runner._extract_all` puts them, and keep what it decides. A record the pass gets and reads is said so even
@@ -401,24 +356,15 @@ def _plan(workspace: Cerebro, name: str, result: Checked, tried: list[str]) -> N
     ahead = replace(ahead, first={row["id"] for row in was_held})
     fresh = {record.id for record in result.listed}
     before = [record_from(row) for row in was_held if row["id"] not in ahead.gone and row["id"] not in fresh]
-    taken = {row["id"] for row in was_held if row.get("read") and row["id"] not in fresh}
-    curated = ahead.curated
     for record in [*before, *result.listed]:
         listed = record.id in fresh
-        if record.id in taken:  # read already, as the pass skips it: held while it waits for its own article
-            if waits_for_own(store, record, curated):
-                result.held[record.id], result.into[record.id] = Decision(HOLD, WAITS), record.into
-            continue
         decision = runner.decide(workspace, record, ahead)
         if decision.act == HOLD:
             result.held[record.id] = decision
-            result.into[record.id] = record.into
-            if listed and record.id not in result.take:
+            if listed and record.id not in result.take and decision.why:
                 result.rows[record.id] = (record.extract, f"held: {decision.why}")
             continue
         result.held.pop(record.id, None)
-        if waits_for_own(store, record, curated):  # read, and held for its own collection's curator all the same
-            result.held[record.id], result.into[record.id] = Decision(HOLD, WAITS), record.into
         if decision.act == NOTHING:
             result.unread.append(record.id)
             result.rows.setdefault(record.id, (record.extract, UNREAD + decision.why))

@@ -5,7 +5,6 @@ store holds everything Cerebro produces for a workspace, in one file:
 - articles in pieces: an identity, a part of text for each heading or agent, and properties, each a row of its own;
 - first-party records, whole;
 - named append-only logs, such as `proposals` and `agent-runs`, and a small space of state by key;
-- links from facts to articles, each saying how the fact is tied to the article;
 - what the facts layer's checks dropped from each document it read, one row a document.
 
 Nothing is overwritten wholesale. A part is replaced only by another write of that heading, and a property only
@@ -67,8 +66,8 @@ from .private import make_file, make_folder
 from .search import DurableIndex, Hit
 
 __all__ = [
-    "DEFAULT_PATH", "LOGS", "MENTIONS", "OPS", "RECORD", "RELATIONS", "SCHEMA_VERSION", "SETTINGS_KEYS", "SUBJECT", "TIES", "LogRow", "PropertyError", "SQLiteIndex", "SQLiteStore", "SchemaError", "Store",
-    "StoreError", "StoreSettingsError", "Where", "check_id", "check_tie", "check_value", "check_where", "compares", "made_unique", "open_store", "order_key", "own_key",
+    "DEFAULT_PATH", "LOGS", "OPS", "SCHEMA_VERSION", "SETTINGS_KEYS", "LogRow", "PropertyError", "SQLiteIndex", "SQLiteStore", "SchemaError", "Store",
+    "StoreError", "StoreSettingsError", "Where", "check_id", "check_value", "check_where", "compares", "made_unique", "open_store", "order_key", "own_key",
     "scrubbed", "update_state",
 ]
 
@@ -76,15 +75,9 @@ __all__ = [
 # -- What every store keeps, and how a value compares
 OPS = ("=", "<", "<=", ">", ">=", "in")
 
-# How a fact is tied to an article: it is about the article, it names it, or it came from a record bound to it.
-SUBJECT, MENTIONS, RECORD = "subject", "mentions", "record"
-
-TIES = (SUBJECT, MENTIONS, RECORD)
-RELATIONS = (SUBJECT, MENTIONS)  # what a fact says of an article, as a person or a caller is shown it
-
 # The named logs Cerebro writes, each a query can read: proposals and merges, every agent run, every MCP call, the
-# spend ledger, and the candidates curators left out. An app's own logs are named by the app.
-LOGS = ("proposals", "merges", "agent-runs", "mcp-requests", "spend", "left-out")
+# spend ledger. An app's own logs are named by the app.
+LOGS = ("proposals", "merges", "agent-runs", "mcp-requests", "spend")
 
 
 class StoreError(CerebroError, ValueError):
@@ -152,11 +145,6 @@ def check_id(id: str) -> str:
         raise StoreError(f"article id {id!r} is no collection and name such as things/a-thing: each part a "
                          "name, never empty, . or ..")
     return id
-
-
-def check_tie(how: str) -> None:
-    if how not in TIES:
-        raise StoreError(f"a link ties a fact as one of {', '.join(TIES)}, and got {how!r}: pass one of them")
 
 
 def check_value(where: str, name: str, value: Any) -> None:
@@ -287,13 +275,11 @@ class Store:
     A store is a context manager, and `close()` releases what it holds. `scrub`, which the app sets, masks secrets:
     every string in a log row, and a kept record's text and fields, goes through it before it is written. `masks`,
     which the app sets too, gives a mask of every value the secrets store holds, built anew for each write, in its
-    place: `scrubbing` gives the one a write uses. `weights`, which the app sets too, is how strong each key its
-    sources issue is, its own connectors' included.
+    place: `scrubbing` gives the one a write uses.
     """
 
     scrub: Callable[[str], str] | None = None
     masks: Callable[[], Callable[[str], str]] | None = None
-    weights: Mapping[str, int] | None = None
 
     def scrubbing(self) -> Callable[[str], str] | None:
         """The mask one write uses: of every value the secrets store holds when `masks` is set, else `scrub`."""
@@ -339,7 +325,8 @@ class Store:
             return identity
         from .clean import masked
 
-        return replace(identity, title=masked(identity.title, mask), keys=_all_masked(identity.keys, mask))
+        return replace(identity, title=masked(identity.title, mask), keys=_all_masked(identity.keys, mask),
+                       aliases=[masked(alias, mask) for alias in identity.aliases])
 
     def valued(self, name: str, prop: Property) -> tuple[str, Property]:
         """A field as it is written: its name and each text in its value, a map's keys too, masked as `clean.masked`
@@ -417,7 +404,7 @@ class Store:
         raise NotImplementedError
 
     def named(self, name: str) -> list[str]:
-        """The ids of articles whose title is `name`, ignoring case."""
+        """The ids of articles whose title or an alias is `name`, ignoring case in any script."""
         raise NotImplementedError
 
     def keyed(self, value: str) -> list[str]:
@@ -484,32 +471,6 @@ class Store:
         """A block in which every call on this store runs as one write: no other writer, in this process or
         another, lands between its reads and its writes, and a block that raises leaves nothing written. Blocks
         nest. `decide` reads a proposal's state and applies it inside one, so a proposal is applied once."""
-        raise NotImplementedError
-
-    # -- links
-    def link(self, fact_id: str, article_ids: list[str], at: str = "", how: str = SUBJECT) -> None:
-        """Link a fact to articles, tied as `how`, one of `TIES`. When the fact was learned is `at`, ISO 8601 with an
-        offset, or empty for unknown, and a fact linked to an article already keeps the time it was first linked
-        there. Linking again changes nothing."""
-        raise NotImplementedError
-
-    def unlink(self, fact_id: str, article_ids: list[str], how: str | None = None) -> None:
-        """Take links back: each tie, or only the one `how` names. Taking back a link that is not there changes
-        nothing."""
-        raise NotImplementedError
-
-    def articles_of(self, fact_id: str) -> list[str]:
-        """The ids of the articles a fact is linked to, each once, in the order first linked."""
-        raise NotImplementedError
-
-    def ties_of(self, fact_id: str) -> dict[str, list[str]]:
-        """How a fact is tied to each article it is linked to, by article id in the order first linked, each tie in
-        the order of `TIES`."""
-        raise NotImplementedError
-
-    def facts_of(self, article_id: str, since: str | None = None) -> list[str]:
-        """The ids of the facts linked to an article, each once, in the order first linked. With `since`, only the facts
-        learned at or after it, as UTC: a link with no time is never after it."""
         raise NotImplementedError
 
     # -- what the facts layer dropped
@@ -621,7 +582,7 @@ def open_store(root: Path, settings: dict[str, Any] | None = None) -> Store:
 
 
 # -- The SQLite file: its schema, and the files it refuses
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 APPLICATION_ID = 0x43455242  # "CERB" in the file's header, so a SQLite file of another program is told apart
 
 # Every table, and an index for each way the store reads it. A property's values sit in `property_values`, one row
@@ -650,10 +611,6 @@ create index records_source on records (source, seq);
 create table logs (seq integer primary key autoincrement, log text not null, body text not null);
 create index logs_log on logs (log, seq);
 create table state (key text primary key, value text not null);
-create table links (fact_id text not null, article_id text not null, how text not null, at text not null,
-    primary key (fact_id, article_id, how));
-create index links_fact on links (fact_id);
-create index links_article on links (article_id);
 create table changes (seq integer primary key autoincrement, kind text not null, id text not null);
 create table drops (document text primary key, body text not null)
 """
@@ -865,6 +822,12 @@ def _finish_later() -> None:
 atexit.register(_finish_later)
 
 
+def _folding(db: sqlite3.Connection) -> sqlite3.Connection:
+    """`db` with `casefold`, Python's case fold: SQLite's own `lower` folds ASCII letters alone."""
+    db.create_function("casefold", 1, lambda value: str(value).casefold(), deterministic=True)
+    return db
+
+
 class SQLiteStore(Store):
     """The basic store for one person: a SQLite file, or memory when `path` is None.
 
@@ -881,12 +844,13 @@ class SQLiteStore(Store):
         self._waits = threading.local()  # a `brief_wait`'s seconds, for the thread inside it
         self._unwritable: str | None = None  # the line a write is refused with, for a store opened to read alone
         if path is None:
-            self.db = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+            self.db = _folding(sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None))
         else:
             _look(path)
             make_folder(path.parent)
             make_file(path)  # SQLite gives the files it makes beside it this file's mode
-            self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None, timeout=timeout)
+            self.db = _folding(sqlite3.connect(path, check_same_thread=False, isolation_level=None,
+                                               timeout=timeout))
         try:
             if path is not None:
                 self.db.execute("pragma journal_mode=wal")
@@ -964,8 +928,8 @@ class SQLiteStore(Store):
             if "immutable" in query and wal.exists():
                 break
             try:
-                self.db = sqlite3.connect(uri + query, uri=True, check_same_thread=False, isolation_level=None,
-                                          timeout=self.timeout)
+                self.db = _folding(sqlite3.connect(uri + query, uri=True, check_same_thread=False,
+                                                   isolation_level=None, timeout=self.timeout))
             except sqlite3.Error:
                 continue
             try:
@@ -1110,7 +1074,8 @@ class SQLiteStore(Store):
             if db.execute("select 1 from articles where id = ?", (identity.id,)).fetchone():
                 raise StoreError(f"article {identity.id} exists already: write its parts or set its fields")
             db.execute("insert into articles values (?,?,?,?)", (identity.id, identity.collection,
-                                                                 identity.title.lower(), json.dumps(asdict(identity))))
+                                                                 identity.title.casefold(),
+                                                                 json.dumps(asdict(identity))))
             self._index_keys(db, identity)
             self._changed(db, "article", identity.id)
 
@@ -1122,7 +1087,7 @@ class SQLiteStore(Store):
                 raise StoreError(f"article {identity.id} is in {collection}, and its collection cannot change: "
                                  "create an article in the other collection")
             db.execute("update articles set title = ?, body = ? where id = ?",
-                       (identity.title.lower(), json.dumps(asdict(identity)), identity.id))
+                       (identity.title.casefold(), json.dumps(asdict(identity)), identity.id))
             self._index_keys(db, identity)
             self._changed(db, "article", identity.id)
 
@@ -1247,7 +1212,9 @@ class SQLiteStore(Store):
                                           "order by article_id", (key, str(value).lower()))]
 
     def named(self, name: str) -> list[str]:
-        return [id for (id,) in self._all("select id from articles where title = ? order by id", (name.lower(),))]
+        return [id for (id,) in self._all(
+            "select id from articles where title = ? or exists (select 1 from json_each(body, '$.aliases') "
+            "where casefold(value) = ?) order by id", (name.casefold(), name.casefold()))]
 
     def keyed(self, value: str) -> list[str]:
         return [id for (id,) in self._all("select distinct article_id from keys where value = ? order by article_id",
@@ -1346,45 +1313,6 @@ class SQLiteStore(Store):
         with self._tx() as db:
             db.execute("insert or replace into state values (?,?)", (key, json.dumps(value)))
             self._changed(db, "state", key)
-
-    # -- links
-    def link(self, fact_id: str, article_ids: list[str], at: str = "", how: str = SUBJECT) -> None:
-        check_tie(how)
-        learned = utc(at, fact_id, "learned") if at else ""
-        with self._tx() as db:
-            for article_id in article_ids:
-                first = db.execute("select at from links where fact_id = ? and article_id = ? order by rowid limit 1",
-                                   (fact_id, article_id)).fetchone()
-                db.execute("insert or ignore into links values (?,?,?,?)",
-                           (fact_id, article_id, how, learned if first is None else first[0]))
-                if first is None:
-                    self._changed(db, "article", article_id)
-
-    def unlink(self, fact_id: str, article_ids: list[str], how: str | None = None) -> None:
-        with self._tx() as db:
-            for article_id in article_ids:
-                if db.execute("delete from links where fact_id = ? and article_id = ? and (? is null or how = ?)",
-                              (fact_id, article_id, how, how)).rowcount:
-                    self._changed(db, "article", article_id)
-
-    def articles_of(self, fact_id: str) -> list[str]:
-        return [id for (id,) in self._all("select article_id from links where fact_id = ? group by article_id "
-                                          "order by min(rowid)", (fact_id,))]
-
-    def ties_of(self, fact_id: str) -> dict[str, list[str]]:
-        found: dict[str, list[str]] = {}
-        for article_id, how in self._all("select article_id, how from links where fact_id = ? order by rowid",
-                                         (fact_id,)):
-            found.setdefault(article_id, []).append(how)
-        return {id: sorted(hows, key=TIES.index) for id, hows in found.items()}
-
-    def facts_of(self, article_id: str, since: str | None = None) -> list[str]:
-        if since is not None:
-            return [id for (id,) in self._all("select fact_id from links where article_id = ? and at != '' and at >= ? "
-                                              "group by fact_id order by min(rowid)",
-                                              (article_id, utc(since, article_id, "since")))]
-        return [id for (id,) in self._all("select fact_id from links where article_id = ? group by fact_id "
-                                          "order by min(rowid)", (article_id,))]
 
     # -- what the facts layer dropped
     def keep_drops(self, document: str, drops: dict[str, Any] | None) -> None:

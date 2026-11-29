@@ -47,7 +47,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -85,7 +85,7 @@ READS = ("auth.test", "users.list", "users.info", "conversations.list", "convers
          "conversations.replies", "conversations.members")
 # The questions a curator may ask the source with `ask`, each with the params it takes. Neither reads a message.
 QUESTIONS = {
-    "channels": "the channels the source file lists that you belong to, the ones an article binds first, then by name, "
+    "channels": "the channels the source file lists that you belong to, the ones an article has a key of first, then by name, "
                 "each with its id and name as the slack_channels keys, its topic and purpose, whether it is shared "
                 "with another company, "
                 "the outside domains of its members when it is; params: none",
@@ -106,8 +106,7 @@ KEPT = ("", "bot_message", "thread_broadcast", "file_share", "me_message")
 DEAD_TOKEN = ("invalid_auth", "token_revoked", "token_expired", "account_inactive", "not_authed")
 SOURCE_KEYS = ("auth", "extract", "window", "channels", "bots", "owner", "freshness")
 _ELSEWHERE = "a slack source reads Slack's Web API and takes no url or command, so the token is not sent anywhere else"
-REFUSED_KEYS = {"url": f"{_ELSEWHERE}: delete url", "command": f"{_ELSEWHERE}: delete command",
-                "into": "a slack message is a record and never an article: delete into"}
+REFUSED_KEYS = {"url": f"{_ELSEWHERE}: delete url", "command": f"{_ELSEWHERE}: delete command"}
 _CURSOR = "slack1."
 _WORD = re.compile(r"^[a-z][a-z0-9_.:,]{0,80}$")
 _ID = re.compile(r"^([A-Z0-9]{2,32}):([0-9]{1,12}\.[0-9]{6})$")
@@ -558,7 +557,6 @@ class SlackConnector(Connector):
     channel is."""
 
     connecting = CONNECTING
-    IDENTITY_KEYS: ClassVar[Mapping[str, int]] = {"slack_channels": 0}
 
     @classmethod
     def login_name(cls, source: SourceFile) -> str | None:

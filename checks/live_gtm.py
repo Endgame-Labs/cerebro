@@ -13,9 +13,9 @@ reason, and who decided each admit that landed and how many wait. It never print
 first run built what its approved list holds, no part of a pass failed, a source that needs the Salesforce CLI among
 them, at least one account article and one person article exist, every
 id a sentence cites is a fact or an article the workspace holds, and a settled pass runs nothing. It counts the
-sentences grounding marked in each article. Its notes source routes `local/calls/` and `local/meetings/` into calls, and
-one more call note lands after the second pass, once the accounts are settled, so it is held: the calls curator reads
-it on its held list and proposes its account to the accounts curator. With `--keep <folder>` the workspace is made there
+sentences grounding marked in each article. One more call note lands after the second pass, once the accounts are
+settled, of an account no article has a key of yet, so it stays unread until a curator admits it. With `--keep <folder>`
+the workspace is made there
 and left, to read it after. At its end it asks the wiki the questions in `gtm_questions.yaml` and prints their
 score, and fails under `--min-score`, 0.85 by default. It fails too unless Brightwater's or Kestrel's article,
 whose notes name their people, has a Stakeholders part, and when any account's Stakeholders part holds a fence: a
@@ -52,6 +52,7 @@ from cerebro.budget import LOG
 from cerebro.evidence import CITE
 from cerebro.first_run import run as first_run
 from cerebro.ground import split_sentences, unmarked
+from cerebro.lookup import reads
 from cerebro.models import HttpDecider, ModelSpec
 from cerebro.records import proposals
 from cerebro.runner import PassResult
@@ -81,10 +82,8 @@ window: { behind: all }
 select:
   - glob: "local/calls/**/*.md"
     extract: facts
-    into: calls
   - glob: "local/meetings/**/*.md"
     extract: facts
-    into: calls
     fields: { status: past }
   - glob: "local/email/**/*.md"
     extract: facts
@@ -160,7 +159,7 @@ Grace Liu raised that the second clinic's network upgrade slips to January, whic
 
 def show(n: int | str, result: PassResult, seconds: float, reasons: list[str]) -> None:
     print(f"pass {n} ({seconds:.0f}s): listed {result.listed}, {result.read} records read, {result.extracted} facts, "
-          f"{result.linked} linked, compiled {result.compiled}, {len(result.runs)} runs")
+          f"compiled {result.compiled}, {len(result.runs)} runs")
     for run in result.runs:
         print(f"  run {run.agent} on {run.target}: {run.status}{': ' + run.note if run.note else ''}, wrote "
               f"{([h for h, _ in cut(run.result.text)] if run.result else [])}, {spent_line(run)}")
@@ -224,7 +223,7 @@ def read_articles(workspace: Cerebro, reasons: list[str]) -> dict[str, list[str]
         for article in workspace.store.query(collection):
             full = workspace.store.article(article.identity.id)
             print(f"\n=== {full.identity.id} ({full.identity.title}, {full.identity.status}): "
-                  f"{len(full.compilations)} parts, {len(workspace.store.facts_of(full.identity.id))} facts linked, "
+                  f"{len(full.compilations)} parts, {len(read_by(workspace, full.identity.id))} facts read, "
                   f"{sum(s.text.count(MARK) for s in full.compilations)} sentences marked")
             for part in passages(full):
                 print(f"## {part.heading}\n{part.text}")
@@ -285,7 +284,7 @@ def links(workspace: Cerebro, notes: dict[str, str]) -> dict[str, str]:
     people = [(p, at[_folded(p.identity.title)]) for p in working("people") if _folded(p.identity.title) in at]
     records = {f.id: f.record for f in workspace.extraction.facts()}
     calls = [(c, found[0]) for c in working("calls") if (found := sorted({of_note[records[f]] for f in
-             workspace.store.facts_of(c.identity.id) if records.get(f) in of_note}))]
+             read_by(workspace, c.identity.id) if records.get(f) in of_note}))]
     out = {name: f"{sum(id.lower() in linked(a) for a, id in pairs)} of {len(pairs)}"
            for name, pairs in (("people", people), ("calls", calls))}
     print("links: " + ", ".join(f"{k} {v}" for k, v in out.items()))
@@ -297,6 +296,11 @@ def links(workspace: Cerebro, notes: dict[str, str]) -> dict[str, str]:
             if count > 1:
                 print(f"  {c}: {count} briefs link {id}")
     return out
+
+
+def read_by(workspace: Cerebro, id: str) -> list[str]:
+    """The ids of the facts an article reads, as its writers read them."""
+    return [f.id for f in reads(workspace.store, workspace.extraction, id)]
 
 
 def _folded(name: str) -> str:
@@ -330,18 +334,18 @@ def own_side_articles(workspace: Cerebro, own: set[str], prefix: list[str], reas
 
 
 def borrowed_facts(workspace: Cerebro, accounts: dict[str, str], reasons: list[str]) -> None:
-    """Fail an account's article that links a fact of a note keyed to another account, or more than half of the
-    workspace's facts: an account holds its own facts, never the workspace's."""
+    """Fail an account's article that reads a fact of a note keyed to another account, or more than half of the
+    workspace's facts: an account reads its own facts, never the workspace's."""
     facts = {f.id: f for f in workspace.extraction.facts()}
     for article in workspace.store.query("accounts"):
         id, title = article.identity.id, article.identity.title
-        linked = workspace.store.facts_of(id)
+        linked = read_by(workspace, id)
         if len(facts) >= 4 and len(linked) * 2 > len(facts):
-            reasons.append(f"{id}: links {len(linked)} of the workspace's {len(facts)} facts, more than half")
+            reasons.append(f"{id}: reads {len(linked)} of the workspace's {len(facts)} facts, more than half")
         others = sorted({account for fact in linked if (f := facts.get(fact)) is not None
                          and (account := accounts.get(f.record, "")) and _folded(account) != _folded(title)})
         if others:
-            reasons.append(f"{id}: links facts of a note keyed to {' and '.join(others)}")
+            reasons.append(f"{id}: reads facts of a note keyed to {' and '.join(others)}")
 
 
 def summary(workspace: Cerebro, report: evals.Report) -> dict:
@@ -359,7 +363,7 @@ def summary(workspace: Cerebro, report: evals.Report) -> dict:
                 "cites": sorted({texts.get(id, id) for s in passages(article)
                                  for id in CITE.findall(unmarked(s.text))}),
                 "marked": sum(s.text.count(MARK) for s in article.compilations),
-                "linked": len(workspace.store.facts_of(article.identity.id))}
+                "read": len(read_by(workspace, article.identity.id))}
     now = workspace.clock()
     return {"articles": articles, "facts": sorted(texts.values()),
             "score": report.score, "questions": {s.id: s.score for s in report.scored},

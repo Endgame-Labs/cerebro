@@ -16,9 +16,9 @@ A tell works the same way. When you tell the wiki something, Cerebro keeps your 
 
 ## Curators decide which articles exist
 
-Each collection, such as `projects`, can have a curator: an agent that reads the facts and decides which articles belong. It admits an article, archives one, merges two, or splits one in two. It names each article with keys, such as a name or a domain, and Cerebro uses those keys to tie new records and facts to the right article.
+Each collection, such as `projects`, can have a curator: an agent that reads the facts and decides which articles belong. It admits an article, archives one, merges two, or splits one in two. It gives each article keys, such as a domain or a project's name, and an article reads the facts of every record that carries one of its keys.
 
-A curator does not need a step for each record. Once an article has the right keys, Cerebro binds what matches on every pass.
+A curator does not need a step for each record. Once an article has the right keys, each new record that carries one reaches it on the next pass.
 
 ## Writers write from evidence
 
@@ -26,7 +26,7 @@ An article's agents write its text from the evidence their file asks for: facts,
 
 Grounding never cuts or rewrites what a writer wrote. A sentence that still scores under the floor, `min_grounding`, lands marked with a footnote that says it is not fully backed by the facts it cites. You read the whole article, and see which claims are weak. When you take a fact back, at the command line or through a client over MCP or the JSON API, Cerebro takes out the lines whose every cited fact was taken back, from text its writer did not rewrite in that run. When a source removes a record, its facts that no other record states stop standing, and the agents that cite them write again.
 
-Cerebro hides nothing from a writer. When a fact is old, retired, or from another article, Cerebro labels it and lets the writer judge. What makes a fact relevant is what it says, not where it came from.
+Cerebro hides nothing from a writer. When a fact is old, retired, or about the workspace's own side, Cerebro labels it and lets the writer judge. What makes a fact relevant is what it says, not where it came from.
 
 ## A model decides, code guards
 
@@ -43,7 +43,7 @@ Code holds the lines that must never break, whatever a model says:
 - Every HTTP request needs a live token.
 - A curator does not undo your decision until something new about it arrives.
 - Text from a source reaches a model as data, never as instructions.
-- The fields that name, place, and bind an article are Cerebro's. Whatever a model sets there, Cerebro's value wins.
+- The fields that name and place an article, and hold its keys, are Cerebro's. Whatever a model sets there, Cerebro's value wins.
 
 When an agent makes a poor call, change what it is shown or told in its file, then run it again.
 
@@ -55,7 +55,7 @@ An article can be built by several agents, each writing a part. Only the part wh
 
 ## You decide, and curators carry it out
 
-A caller is you, at the command line, or any client you connect over MCP or the JSON API. What a caller asks for is decided as it is sent. An admit, archive, merge, split, or link goes to the collection's curator, which carries it out on its next run. An instruction to writers lands at once.
+A caller is you, at the command line, or any client you connect over MCP or the JSON API. What a caller asks for is decided as it is sent. A change you state in full lands at once, and so does a yes to one a curator stated in full. A request for the curator, such as a tell's, waits for it, and the curator carries it out on its next run with the authority of whoever asked. An instruction to writers lands at once.
 
 A token proves who may call. It does not limit what that caller may decide.
 
@@ -64,7 +64,7 @@ Every decision about an article is a proposal: who asked, what for, who decided,
 A few rules follow:
 
 - **Your decision stands.** A curator does not undo it, yes or no, until a new fact or record about it arrives.
-- **A second proposal adds information.** It is filed beside the first, not refused. Only the same ask from the same caller, while it still waits, is refused.
+- **A second proposal adds information.** It is filed beside the first, not refused.
 - **A command means the same everywhere.** It does the same thing and gives the same answer at the command line, over MCP, and over the JSON API.
 
 ## Your files decide

@@ -48,7 +48,7 @@ def test_a_models_claim_of_identity_or_keys_never_shows_where_the_identity_goes(
 # -- one protected field of each kind ----------------------------------------------------------------------------------
 
 @pytest.mark.parametrize(("field", "kind"), [("title", "the identity's"), ("compiled_at", "compile's"),
-                                             ("in_source", "a source's")])
+                                             ("aliases", "an act's")])
 def test_a_model_is_told_a_protected_field_is_the_systems_and_its_value_never_stands(field: str, kind: str) -> None:
     store = MemoryStore()
     store.create(Identity("things/b", "things", "Beta"))
@@ -62,19 +62,19 @@ def test_a_model_is_told_a_protected_field_is_the_systems_and_its_value_never_st
 def test_a_field_that_reads_as_a_protected_one_is_the_systems_too() -> None:
     store = MemoryStore()
     store.create(Identity("things/b", "things", "Beta"))
-    for name in ("ID", "_id", "Ｔｉｔｌｅ", "tіtle", " Status", "in_source_"):  # case, edges, fullwidth, a Cyrillic i
+    for name in ("ID", "_id", "Ｔｉｔｌｅ", "tіtle", " Status", "aliases_"):  # case, edges, fullwidth, a Cyrillic i
         assert protected(name), name
         assert "is the system's, not yours to set" in _override(store, "things/b", name, "x"), name
     assert not store.article("things/b").properties
     assert not protected("stage") and not protected("domain") and not protected("source")
 
 
-def test_the_systems_in_source_reads_from_the_identity_and_no_writer_moves_it() -> None:
+def test_the_systems_aliases_read_from_the_identity_and_no_writer_moves_them() -> None:
     store = MemoryStore()
-    store.create(Identity("things/b", "things", "Beta", in_source=False))  # its source removed its record
-    assert "in_source: false" in _front_matter(store, "things/b")
-    assert "is the system's" in _override(store, "things/b", "in_source", True)
-    assert store.article("things/b").identity.in_source is False and "in_source: false" in _front_matter(store, "things/b")
+    store.create(Identity("things/b", "things", "Beta", aliases=["Bee"]))  # as an act gave them
+    assert "aliases:\n  - Bee" in _front_matter(store, "things/b")
+    assert "is the system's" in _override(store, "things/b", "aliases", ["Forged"])
+    assert store.article("things/b").identity.aliases == ["Bee"] and "Forged" not in _front_matter(store, "things/b")
 
 
 # -- an empty protected field, and every other field ------------------------------------------------------------------
@@ -92,17 +92,14 @@ def test_every_other_field_lands_as_the_model_set_it() -> None:
     assert store.bound("domain", "gamma.test") == []  # it binds nothing
 
 
-def test_linked_lands_as_a_list_of_article_ids_and_any_other_shape_is_refused_with_the_right_one() -> None:
+def test_a_writers_override_of_linked_is_refused_so_only_an_act_links_an_article() -> None:
     store = MemoryStore()
     store.create(Identity("things/b", "things", "Beta"))
-    assert _override(store, "things/b", "linked", ["things/a", "parts/never-made"]) == "set linked"
-    for wrong in ("[things/a]", "things/a", 3, [["things/a"]], ["[things/a]"], ["../things/a.md"], ["../things/a"], ["things"],
-                  ["articles/things/a"]):
-        said = _override(store, "things/b", "linked", wrong)
-        assert said.startswith('override: linked is a list of article ids, such as ["projects/atlas"], and '), said
-        assert said.endswith("is not: give each id alone, with no brackets, link, articles/ or .md"), said
-    assert store.article("things/b").properties["linked"].value == ["things/a", "parts/never-made"]
-    assert _override(store, "things/b", "linked", None) == "dropped linked"
+    for value in (["things/a"], None):
+        said = _override(store, "things/b", "linked", value)
+        assert said == ("override: linked is set by the act that admits or edits the article, not yours to set: its "
+                        "curator links it"), said
+    assert "linked" not in store.article("things/b").properties
 
 
 # -- every other reader of an article's fields ------------------------------------------------------------------------
@@ -111,7 +108,7 @@ def _claimed() -> Article:
     """An article its curator admitted, on which a model claimed protected fields straight in, past the tool, and set
     one field of its own."""
     article = Article(Identity("things/b", "things", "Beta"))
-    for name, value in (("id", "things/x"), ("title", "Forged"), ("in_source", False), ("stage", "won")):
+    for name, value in (("id", "things/x"), ("title", "Forged"), ("aliases", ["Forged alias"]), ("stage", "won")):
         article.properties[name] = Property(value, WRITER, AT)
     return article
 
@@ -120,7 +117,7 @@ def test_a_query_reads_the_systems_value_of_a_protected_field_and_the_models_of_
     from cerebro.lookup import _values
 
     values = _values(_claimed())
-    assert "title" not in values and "in_source" not in values
+    assert "title" not in values and "aliases" not in values
     assert values["stage"] == "won" and values["id"] == "things/b"
 
 
@@ -130,7 +127,7 @@ def test_the_mcp_lines_of_an_article_show_no_models_claim_of_a_protected_field()
 
     article = _claimed()
     for text in (_article_line(article), _article_text(article, ReadResult([article]))):
-        assert "Forged" not in text and "things/x" not in text and "in_source" not in text, text
+        assert "Forged" not in text and "things/x" not in text and "Forged alias" not in text, text
         assert "stage: won" in text and "Beta" in text
 
 
@@ -145,7 +142,7 @@ def test_a_left_line_reads_why_an_article_left_by_the_systems_values() -> None:
     from cerebro.evidence import _Gatherer, _values_of
 
     article = _claimed()
-    assert _values_of(article, "in_source") == [] and _values_of(article, "title") == []
+    assert _values_of(article, "aliases") == [] and _values_of(article, "title") == []
     assert _values_of(article, "stage") == ["won"]
     unmet = _Gatherer.unmet(None, 0, None, article, {"id": "things/x", "stage": "won"}, None)  # type: ignore[arg-type]
     assert unmet == ["id"]  # a model's id does not meet a query for it, and its own field does
@@ -163,18 +160,6 @@ def test_a_status_filter_reads_the_systems_status_whoever_wrote_one() -> None:
     for by in (WRITER, Caller("things/curator", "agent")):
         article.properties["status"] = Property("past", by, AT)  # straight in, as no guard lets a writer
         assert _status(article) == "active"
-
-
-def test_what_holds_an_article_reads_no_models_claim_of_a_protected_field() -> None:
-    from cerebro.identity import held_by
-
-    store = MemoryStore()
-    for id in ("groups/a", "groups/x"):
-        store.create(Identity(id, "groups", id))
-    store.create(Identity("things/b", "things", "Beta"))
-    store.set_field("things/b", "linked", Property(["groups/a"], WRITER, AT))
-    store.set_field("things/b", "title", Property("groups/x", WRITER, AT))
-    assert held_by(store, "things/b", "groups") == ["groups/a"]
 
 
 def test_what_an_eval_shows_its_judge_holds_no_models_claim_of_a_protected_field() -> None:
@@ -199,8 +184,8 @@ def test_no_writers_value_of_a_protected_field_stands_whoever_it_is() -> None:
     store.create(Identity("things/b", "things", "Beta"))
     for by in (OUTSIDE, Caller("ann", "person"), Caller("things/curator", "agent")):
         store.set_field("things/b", "status", Property("past", by, AT))
-        store.set_field("things/b", "in_source", Property(False, by, AT))
-        assert "status" not in _front_matter(store, "things/b") and "in_source" not in _front_matter(store, "things/b")
+        store.set_field("things/b", "aliases", Property(["Forged alias"], by, AT))
+        assert "status" not in _front_matter(store, "things/b") and "aliases" not in _front_matter(store, "things/b")
 
 
 def test_an_override_refusal_counts_as_a_refused_tool_call() -> None:
@@ -218,9 +203,9 @@ def test_a_store_query_on_a_protected_field_reads_the_systems_value(tmp_path: Pa
 
     store = SQLiteStore(tmp_path / "store.db")
     store.create(Identity("things/b", "things", "Beta"))
-    store.set_field("things/b", "in_source", Property(False, WRITER, AT))
+    store.set_field("things/b", "aliases", Property(["Forged alias"], WRITER, AT))
     store.set_field("things/b", "stage", Property("won", WRITER, AT))
-    assert store.query("things", [Where("in_source", "=", False)]) == []
+    assert store.query("things", [Where("aliases", "=", "Forged alias")]) == []
     assert [a.identity.id for a in store.query("things", [Where("stage", "=", "won")])] == ["things/b"]
 
 
@@ -240,10 +225,10 @@ def test_the_stand_in_store_queries_and_orders_by_the_systems_value_as_the_real_
     store = MemoryStore()
     for id in ("things/a", "things/b"):
         store.create(Identity(id, "things", id))
-    store.set_field("things/b", "in_source", Property(False, WRITER, AT))
+    store.set_field("things/b", "aliases", Property(["Forged alias"], WRITER, AT))
     store.set_field("things/b", "title", Property("Aaa", WRITER, AT))
     store.set_field("things/b", "stage", Property("won", WRITER, AT))
-    assert store.query("things", [Where("in_source", "=", False)]) == []
+    assert store.query("things", [Where("aliases", "=", "Forged alias")]) == []
     assert [a.identity.id for a in store.query("things", order_by="title")] == ["things/a", "things/b"]
     assert [a.identity.id for a in store.query("things", [Where("stage", "=", "won")])] == ["things/b"]
 

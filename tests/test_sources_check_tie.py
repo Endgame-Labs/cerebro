@@ -83,7 +83,7 @@ class Facts(FakeExtraction):
 
 def _record(id: str, extract: str, topic: str | None = None, fields: dict[str, Any] | None = None) -> Record:
     return Record(id=id, source=NAME, revision="1", at="2026-11-01T09:00:00+00:00",
-                  body=f"Date: 2026-11-01\n\nRecord {id} says something.\n", extract=extract, into=NAME,
+                  body=f"Date: 2026-11-01\n\nRecord {id} says something.\n", extract=extract,
                   keys={"topic": [topic]} if topic else {}, fields=dict(fields or {}))
 
 
@@ -115,6 +115,7 @@ class Setup:
     ids: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
     held: list[str] = field(default_factory=list)
+    first_run: bool = False
 
 
 def _pass(setup: Setup, at: datetime) -> runner.PassResult:
@@ -143,7 +144,8 @@ def _setup(root: Path, *, kind: str = "facts", was: str = "facts", lister: str =
     for id, topic in (("things/alpha", "alpha"), ("things/gamma", "gamma"), ("things/delta", "delta")):
         _article(root, source, id, topic)
     _article(root, source, "things/old", "old", status="archived")
-    setup = Setup(root, source, facts, T0 + (timedelta(hours=25) if lister == "full" else timedelta(hours=1)), kind)
+    setup = Setup(root, source, facts, T0 + (timedelta(hours=25) if lister == "full" else timedelta(hours=1)), kind,
+                  first_run=first_run)
     source.down = {"failed-still", "failed-gone", "failed-out", "failed-held"}
     _pass(setup, T0)
     _article(root, source, "things/gamma", "gamma", status="archived")
@@ -205,7 +207,7 @@ def _did(setup: Setup, monkeypatch: pytest.MonkeyPatch) -> Did:
     with Cerebro(setup.root, connectors=[setup.source]) as workspace:
         held = [row["id"] for row in workspace.store.state(f"held:{NAME}") or []]
         failed = list(workspace.store.state(f"failed:{NAME}") or [])
-    let_go = sum(int(m.group(1)) for line in result.notices if (m := re.search(r"(\d+) held records past", line)))
+    let_go = sum(int(m.group(1)) for line in result.notices if (m := re.search(r"(\d+) unread records past", line)))
     return Did(set(setup.source.gets[gets:]), set(setup.facts.read[reads:]), held, failed,
                {key.rsplit("/", 1)[-1] for key, why in result.failed.items() if "BudgetSpent" in why}, let_go)
 
@@ -250,9 +252,10 @@ def _tie(setup: Setup, output: str, did: Did) -> list[str]:
     if re.search(r"takes (it|them) in", output) and not did.read:
         off.append("the check names a command that takes records in; the pass read none")
     held = _count(output, r"^held      (\d+) records? stays? held")
-    if held != len(did.held):
-        off.append(f"the check says {held} stay held; the pass holds {len(did.held)}")
-    if _count(output, r"^held      (\d+) held records? past the bound") != did.let_go:
+    first = [id for id in did.held if id in setup.held] if setup.first_run else []  # the rest no article reads
+    if held != len(first):
+        off.append(f"the check says {held} stay held for the first run; the pass holds {len(first)}")
+    if _count(output, r"^unread    (\d+) unread records? past the bound") != did.let_go:
         off.append(f"the check's let go line is not the pass's {did.let_go}")
     if _count(output, r"^refused   (\d+) records?") != len(did.refused):
         off.append(f"the check refuses another number than the pass's {sorted(did.refused)}")
@@ -340,8 +343,9 @@ def test_an_id_left_to_try_again_that_is_not_text_is_tried_by_the_check_as_by_th
     root = tmp_path / "w"
     (root / "sources").mkdir(parents=True)
     (root / "settings.yaml").write_text("timezone: UTC\n")
-    source = Plain([Record(id=5, source=NAME, revision="1", body="text")])  # type: ignore[arg-type]
+    source = Plain([Record(id=5, source=NAME, revision="1", body="text", keys={"topic": ["alpha"]})])  # type: ignore[arg-type]
     source.down = {5}  # type: ignore[arg-type]
+    _article(root, source, "things/alpha", "alpha")
     setup = Setup(root, source, Facts(), T0 + timedelta(hours=1), "facts")
     _pass(setup, T0)
     source.down = set()
@@ -356,7 +360,8 @@ def test_with_all_the_ids_left_to_try_again_are_said_as_the_pass_tries_them(
     monkeypatch.setattr(cli, "open_workspace", lambda folder: Cerebro(setup.root, connectors=[setup.source],
                                                                   clock=lambda: setup.at))
     done = CliRunner().invoke(main, ["sources", "check", NAME, "--all", "--workspace", str(setup.root)])
-    assert "record    failed-out      facts  for the next pass, which tries it again" in done.output, done.output
+    assert re.search(r"^record    failed-out\s+facts  for the next pass, which tries it again$", done.output,
+                     re.MULTILINE), done.output
 
 
 class Breaking(FakeConnector):

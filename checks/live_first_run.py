@@ -1,27 +1,22 @@
 """One live check of a workspace's first run on real models: the gtm template in a temporary folder with a daily cap
 of $3 and a few made-up notes, run twice, once approving what the list ticks, as `--yes` does, and once with two of
-its top-level lines unticked and one candidate the curators left out ticked. Not part of the test suite: it calls
-real models and costs some cents.
+its top-level lines unticked. Not part of the test suite: it calls real models and costs some cents.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_first_run.py
     uv run python checks/live_first_run.py --fake
 
 `--fake` runs the same steps and the same checks on the
-stand-ins, a small workspace with one scripted curator that also leaves one row out, one writer, a calls curator whose
+stand-ins, a small workspace with one scripted curator, one writer, a calls curator whose
 one call sits under an account, and one curator that proposes only once facts exist, as a smoke test of the check
 itself. It prints each run's discovery lines, the list as `--plain` shows it, how many people and calls sit under the
 right account, what was decided and written, then the late round's list, if one came, and what it spent, then PASS,
-or FAIL with every reason, or NOTHING TO CHECK with each part that had nothing in it, which exits 0. It never prints a
-key. It passes only when, on each run:
+or FAIL with every reason. It never prints a key. It passes only when, on each run:
 - before the decision, no article exists, no writer ran, every admit the curators filed waits, and every dollar
   spent was a curator's or the call that arranged the list;
 - the list ticks something: a list that ticks nothing fails in one line, which says where people and calls sit;
-- after the decision, each ticked row reads accepted, or withdrawn when its article was there already, and the
-  curators carry it out as the build runs: its article exists once they have run, and at least one was written;
-- on the second run, what the two unticked lines held waits, undecided, and the first left-out candidate the list
-  offers as a tick is ticked, as a person admits one a curator left out: it is admitted, filed with its curator's
-  reason. It ticks the first candidate not of the workspace's own side, so an article for the own side is a
-  curator's;
+- after the decision, each ticked row reads accepted, or withdrawn when its article was there already, its article
+  exists, and at least one was written;
+- on the second run, what the two unticked lines held waits, undecided;
 - no article exists for someone on the workspace's own side, each such article a line of its own;
 - no source failed, and no pass asked to start the Salesforce CLI, which no workspace here reads through.
 It also reports, as counts that pass or fail nothing: the list's rows per collection, own-side rows apart; each
@@ -73,7 +68,7 @@ def gtm(root: Path) -> Cerebro:
 
 
 def stand_in(root: Path) -> Cerebro:
-    """A small workspace on the stand-ins: one curator that admits four made-up accounts and leaves one out, one
+    """A small workspace on the stand-ins: one curator that admits four made-up accounts, one
     writer that cites every fact it reads, and a topics curator that reads facts, so it has nothing to read at
     discovery and proposes one topic in the late round."""
     import re
@@ -85,21 +80,20 @@ def stand_in(root: Path) -> Cerebro:
     from cerebro.run import AgentRun
 
     names = [("Brightwater Logistics", "brightwater.example"), ("Kestrel Foods", "kestrel.example"),
-             ("Tidewater Freight", "tidewater.example"), ("Larkspur Media", "larkspur.example"),
-             ("Quillon Supply", "quillon.example")]
+             ("Tidewater Freight", "tidewater.example"), ("Larkspur Media", "larkspur.example")]
     now = datetime.now(UTC)  # the records of the last days, which a first run reads
     records = [Record(id=f"r{n}", source="crm", revision="1", at=stamp(now - timedelta(days=7)),
                       keys={"domain": [domain], "name": [name]}, fields={"name": name, "subject": name},
-                      body=f"{name} asked for a pilot plan.", into="accounts") for n, (name, domain) in enumerate(names)]
-    calls = [("admit", {"record": {"source": "crm", "id": f"r{n}"}, "reason": f"Two calls with {name}.",
-                        "group": "you own (crm)"}) for n, (name, _) in enumerate(names[:4])]
-    calls.append(("leave_out", {"reason": "vendor", "record": {"source": "crm", "id": "r4"}}))
+                      body=f"{name} asked for a pilot plan.") for n, (name, domain) in enumerate(names)]
+    calls = [("admit", {"article": f"accounts/{name.lower().replace(' ', '-')}", "record": {"source": "crm", "id": f"r{n}"},
+                        "reason": f"Two calls with {name}. (you own (crm))"}) for n, (name, _) in enumerate(names)]
     records.append(Record(id="c1", source="crm", revision="1", at=stamp(now - timedelta(days=3)),
                           keys={"account": ["Brightwater Logistics"]}, fields={"subject": "Brightwater security call"},
-                          body="Brightwater Logistics asked for SSO.", into="calls"))
-    call = [("admit", {"record": {"source": "crm", "id": "c1"}, "name": "Brightwater security call",
-                       "reason": "a call in your notes", "group": "calls in your notes",
-                       "fields": {"linked": ["accounts/brightwater-logistics"]}})]
+                          body="Brightwater Logistics asked for SSO."))
+    call = [("admit", {"article": "calls/brightwater-security-call", "record": {"source": "crm", "id": "c1"},
+                       "frontmatter": {"title": "Brightwater security call",
+                                       "linked": ["accounts/brightwater-logistics"]},
+                       "reason": "a call in your notes (calls in your notes)"})]
 
     class Scripted(AgentRun):
         def run(self, agent: Any, evidence: Any, tools: Any, budget: Any) -> Any:
@@ -112,17 +106,16 @@ def stand_in(root: Path) -> Cerebro:
                       if i.key.startswith("proposal:")]
             yes = [p for p in listed if p is not None and p.status == "accepted"]
             if yes:  # the build: each accepted row carried out at its name, as the curator's list shows it
-                script = [("admit", {"name": p.payload.get("name") or p.target.rpartition("/")[2],
-                                     "reason": "Approved.", "proposals": [p.id]}) for p in yes]
+                script = [("admit", {"article": p.target, "reason": "Approved.", "proposals": [p.id]}) for p in yes]
             elif agent.id == "calls/curator":  # a call whose header line names its account: it sits under that row
                 script = list(call)
             elif agent.id == "topics/curator":  # nothing to read before the first facts exist
                 found = any("fact_" in line for entry in evidence for line in entry.lines)
-                script = [("admit", {"name": "Pilot plans", "reason": "Pilots asked for by four accounts.",
-                                     "group": "named in your facts"}),
+                script = [("admit", {"article": "topics/pilot-plans", "frontmatter": {"title": "Pilot plans"},
+                                     "reason": "Pilots asked for by four accounts. (named in your facts)"}),
                           # a proposal of an account: in the working set on the first run, declined on the second
-                          ("admit", {"name": "Kestrel Foods", "collection": "accounts",
-                                     "keys": {"domain": ["kestrel.example"]},
+                          ("admit", {"article": "accounts/kestrel-foods",
+                                     "frontmatter": {"identity": {"domain": ["kestrel.example"]}},
                                      "reason": "Kestrel Foods asked for a pilot plan."})] if found else []
             else:
                 script = list(calls) if agent.role == "curator" else []
@@ -132,12 +125,12 @@ def stand_in(root: Path) -> Cerebro:
 
     (root / "agents" / "accounts").mkdir(parents=True)
     (root / "agents" / "accounts" / "curator.md").write_text(
-        "---\nauthority: { admit: true, archive: true, merge: true, split: true }\nevidence:\n  - held: {}\nheartbeat: [daily]\n---\n\nKeep the accounts.\n")
+        "---\nauthority: { admit: true, archive: true, merge: true, split: true }\nevidence:\n  - query: { from: facts }\nheartbeat: [daily]\n---\n\nKeep the accounts.\n")
     (root / "agents" / "accounts" / "article.md").write_text(
         "---\nevidence:\n  - query: { from: facts, source: crm }\n---\n\nWrite the account.\n\n# Output\n\n## Summary\n")
     (root / "agents" / "calls").mkdir(parents=True)
     (root / "agents" / "calls" / "curator.md").write_text(
-        "---\nauthority: { admit: true, archive: true, merge: true, split: true }\nevidence:\n  - held: {}\nheartbeat: [daily]\n---\n\nKeep the calls.\n")
+        "---\nauthority: { admit: true, archive: true, merge: true, split: true }\nevidence:\n  - query: { from: facts }\nheartbeat: [daily]\n---\n\nKeep the calls.\n")
     (root / "agents" / "topics").mkdir(parents=True)
     (root / "agents" / "topics" / "curator.md").write_text(
         "---\nauthority: { admit: true, archive: true, merge: true, split: true }\nevidence:\n  - query: { from: facts, source: crm }\nheartbeat: [daily]\n---\n\n"
@@ -196,10 +189,10 @@ def writers(workspace: Cerebro) -> list[str]:
     return [row.data["agent"] for row in workspace.store.rows("agent-runs") if row.data["agent"] not in curators]
 
 
-def one(workspace: Cerebro, decline: int, reasons: list[str], label: str, empty: list[str],
+def one(workspace: Cerebro, decline: int, reasons: list[str], label: str,
         own: set[str], notes: dict[str, str] | None) -> Any:
     """One first run: discover, check that nothing was written, decide, then check what landed and what did not. It
-    adds to `empty` each part it had nothing to check in, and gives the list it decided, or None."""
+    gives the list it decided, or None."""
     seen: dict[str, Any] = {}
 
     def choose(pile: Any) -> Any:
@@ -222,11 +215,7 @@ def one(workspace: Cerebro, decline: int, reasons: list[str], label: str, empty:
             reasons.append(f"{label}: the first run's list ticked nothing" + (f": {where}" if where else ""))
         tops = [g for g in pile.groups if g.tick]
         seen["unticked"] = [g for top in tops[:decline] for g in (top, *top.under)]
-        left = [g for g in pile.left() if not any(row.own for row in g.rows)]  # a caller may tick the own side too
-        seen["left"] = left[0] if decline and left else None
-        if decline and not left:
-            empty.append(f"{label}: the list left no row out, so no left-out row was ticked")
-        taken = [g for g in ticked if g not in seen["unticked"]] + ([seen["left"]] if seen["left"] else [])
+        taken = [g for g in ticked if g not in seen["unticked"]]
         print(f"chosen    {label}: {len(taken)} ticked, {len(seen['unticked'])} unticked under {decline} lines")
         return Choices.of(pile, taken)
 
@@ -258,15 +247,8 @@ def one(workspace: Cerebro, decline: int, reasons: list[str], label: str, empty:
             elif g.tick and row.id not in unticked and (p is None or p.status not in ("accepted", "withdrawn")):
                 reasons.append(f"{label}: {row.name}, ticked, is {p.status if p else 'gone'}")
             elif g.tick and row.id not in unticked and p.status == "accepted" and p.applied.get("article") not in now:
-                reasons.append(f"{label}: {row.name}, ticked and accepted, has no article once the curators ran: "
+                reasons.append(f"{label}: {row.name}, ticked and accepted, has no article: "
                                f"applied {p.applied}")
-    if (left := seen["left"]) is not None:
-        filed = [p for p in after.values() if p.reason == f"left out: {left.lead.reason}" and p.status == "accepted"]
-        if not filed or filed[0].target not in now:
-            reasons.append(f"{label}: {left.name}, left out and ticked, was not admitted")
-        else:
-            print(f"admitted  {label}: {left.name}, left out by agents/{left.lead.agent}.md and ticked, as "
-                  f"{filed[0].target}")
     if own:  # one line for each article someone on the workspace's own side holds, however it was admitted
         from live_gtm import own_side_articles
 
@@ -281,13 +263,10 @@ def one(workspace: Cerebro, decline: int, reasons: list[str], label: str, empty:
     return seen["pile"]
 
 
-def verdict(reasons: list[str], empty: list[str]) -> tuple[list[str], int]:
-    """The lines the check ends with and its exit code: FAIL with every reason, exit 1; else NOTHING TO CHECK with
-    each part that had nothing in it, exit 0, since nothing failed but those parts were not shown to hold; else PASS."""
+def verdict(reasons: list[str]) -> tuple[list[str], int]:
+    """The lines the check ends with and its exit code: FAIL with every reason, exit 1, else PASS."""
     if reasons:
         return ["FAIL", *(f"- {reason}" for reason in reasons)], 1
-    if empty:
-        return [*(f"- {part}" for part in empty), "NOTHING TO CHECK"], 0
     return ["PASS"], 0
 
 
@@ -314,7 +293,6 @@ def main() -> int:
         return 0
     logging.getLogger("httpx").setLevel(logging.WARNING)
     reasons: list[str] = []
-    empty: list[str] = []
     with tempfile.TemporaryDirectory() as folder:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")  # its own, never the person's config folder
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
@@ -322,13 +300,13 @@ def main() -> int:
         for label, decline in (("approved whole", 0), ("two declined", DECLINED)):
             with make(Path(folder) / label.replace(" ", "-")) as workspace:
                 workspace.agent_run = watching = Watching(openings := Openings(workspace.agent_run))
-                pile = one(workspace, decline, reasons, label, empty, set() if fake else own_people(),
+                pile = one(workspace, decline, reasons, label, set() if fake else own_people(),
                            None if fake else notes())
                 if pile is not None:
                     counts(workspace, pile, openings, label)
                 for line in filter(None, map(paths, watching.runs)):  # a reply taken, nothing handed in, a floor met
                     print(f"{line.split(' ', 1)[0]:<9} {label}: {line.split(' ', 1)[1].strip()}")  # or a room refusal
-    lines, code = verdict(reasons, empty)
+    lines, code = verdict(reasons)
     print("\n".join(lines))
     return code
 

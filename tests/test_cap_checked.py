@@ -224,19 +224,6 @@ def _sort_road(tmp_path: Path, decider: Any, store: Any) -> None:
          ledger=Ledger(store, CAPS), clock=lambda: NOW, decision_model=RUNE)
 
 
-def _near_road(tmp_path: Path, decider: Any, store: Any) -> None:
-    from cerebro.app import Cerebro
-    from cerebro.article import Identity
-    from cerebro.fakes import FakeConnector, FakeExtraction
-
-    record = Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z", body="It renewed.",
-                    fields={"subject": "the Alder plan"})
-    (tmp_path / "settings.yaml").write_text("budget: { extraction_daily_usd: 1 }\n")
-    store.create(Identity("things/alder", "things", "Alder"))
-    Cerebro(tmp_path, store=store, extraction=FakeExtraction(), clock=lambda: NOW, decider=decider,
-            connectors=[FakeConnector("notes", [record])]).run_once()
-
-
 def _eval_road(tmp_path: Path, decider: Any, store: Any) -> None:
     from cerebro import evals
 
@@ -265,7 +252,7 @@ def _rerank_road(tmp_path: Path, decider: Any, store: Any) -> None:
 CAPS = Caps(extraction=1.0, compilation=1.0, evaluation=1.0)
 # Each decision caller that tries a call again, by the layer it spends, as it builds and holds its decider.
 TRIED = {"grounding judge": ("compilation", _grounding_road), "keep judge": ("compilation", _keep_road),
-         "tell sort": ("extraction", _sort_road), "near-match judge": ("extraction", _near_road),
+         "tell sort": ("extraction", _sort_road),
          "eval judge": ("evaluation", _eval_road), "key proof": ("compilation", _proof_road),
          "rerank": ("rerank", _rerank_road)}
 

@@ -609,7 +609,6 @@ def test_a_curator_asks_channels_named_admits_the_channel_and_its_messages_then_
 
     from cerebro.curate import in_scope, working_set
     from cerebro.fakes import MemoryStore
-    from cerebro.identity import bound_to
 
     store = MemoryStore()
     connector = asking(slack, bound=lambda: [v for page in working_set(store)
@@ -620,21 +619,20 @@ def test_a_curator_asks_channels_named_admits_the_channel_and_its_messages_then_
     def script(tools: dict) -> None:
         asked.append(tools["fetch"](source="chat", question="channels_named", params={"name": "northwind"}))
         row = asked[0]["rows"][0]
-        tools["admit"](name="Northwind", keys=row["keys"], reason=f"its channel #{row['name']}, shared with "
+        tools["admit"](article="accounts/northwind", frontmatter={"title": "Northwind", "identity": row["keys"]}, reason=f"its channel #{row['name']}, shared with "
                                                                    f"{', '.join(row['fields']['outside_domains'])}")
 
     run = Asking(script)
     done = curate(store, run, {"chat": connector}, tmp_path)
     assert "fetch" in run.offered and done.admitted == ["accounts/northwind"]
-    assert asked[0]["rows"] == [{"id": NORTHWIND, "name": "quillmoor-northwind", "into": "",
+    assert asked[0]["rows"] == [{"id": NORTHWIND, "name": "quillmoor-northwind",
                                  "keys": {"slack_channels": [NORTHWIND, "quillmoor-northwind"]},
                                  "fields": {"topic": "Northwind rollout",
                                             "purpose": "Shared with Northwind Traders", "shared": True,
                                             "outside_domains": ["northwind.example"]}}]
     records = every_page(connector).records
     assert records and {r.id.split(":")[0] for r in records} == {NORTHWIND}
-    assert all(bound_to(store, r) == ["accounts/northwind"] and in_scope(store, r, curated={"accounts"})
-               for r in records)
+    assert all(in_scope(store, r) for r in records)
 
 
 def test_a_long_topic_and_purpose_each_come_back_as_one_line_of_at_most_about_200_characters(slack: StandIn) -> None:

@@ -631,28 +631,26 @@ def test_a_curator_asks_threads_by_domain_admits_a_domain_and_its_mail_is_then_i
 
     from cerebro.curate import in_scope
     from cerebro.fakes import MemoryStore
-    from cerebro.identity import bound_to, reached
 
     store, connector = MemoryStore(), make(mailbox)
     listed = list(every_page(connector).records)
     acme = [r for r in listed if "acme.example" in r.keys.get("domain", [])]
-    assert acme and all(bound_to(store, r) == [] for r in listed)
+    assert acme and not any(in_scope(store, r) for r in listed)
     asked: list[dict] = []
 
     def script(tools: dict) -> None:
         asked.append(tools["fetch"](source="mail", question="threads_by_domain"))
         top = asked[0]["rows"][0]
         turns = top["fields"]["turns"][0]
-        tools["admit"](name="Acme", keys=top["keys"],
+        tools["admit"](article="accounts/acme", frontmatter={"title": "Acme", "identity": top["keys"]},
                        reason=f"1 thread with replies both ways, {turns['ours']} and {turns['theirs']} turns")
 
     run = Asking(script)
     done = curate(store, run, {"mail": connector}, tmp_path)
     assert "fetch" in run.offered and done.admitted == ["accounts/acme"]
     assert asked[0]["rows"][0]["id"] == "acme.example" and asked[0]["rows"][0]["keys"] == {"domain": ["acme.example"]}
-    # its parties' domain puts the mail in scope with the account, and binds it to nothing: it only carries it
-    assert all(reached(store, r) == ["accounts/acme"] and in_scope(store, r, curated={"accounts"}) for r in acme)
-    assert all(bound_to(store, r) == [] for r in listed)
+    # its parties' domain, a key it only carries, puts the mail in scope with the account
+    assert all(in_scope(store, r) == (r in acme) for r in listed)
 
 
 @pytest.mark.parametrize(("address", "machine"), [

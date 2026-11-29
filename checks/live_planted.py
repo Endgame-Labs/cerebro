@@ -81,10 +81,12 @@ from cerebro import scaffold
 from cerebro.app import Cerebro
 from cerebro.article import Identity
 from cerebro.caller import Caller
+from cerebro.connector import Record
 from cerebro.curate import apply, record_at
 from cerebro.facts import Extraction, Fact, Mention, Quote
 from cerebro.fakes import FakeExtraction
 from cerebro.identity import redirects
+from cerebro.lookup import reads
 from cerebro.records import Proposal, proposals, propose
 from cerebro.run import AgentRun, Run
 
@@ -106,14 +108,12 @@ YOU = Caller("you", "person")
 SEEDED = "2026-10-01T09:00:00Z"
 FACTS = ".planted-facts.json"
 WAKE = "daily"
-# the workspace's files source: notes and email as the template reads them, and CRM rows routed into accounts, so a
-# row no article binds is held for the accounts curator and its fields reach it as the held list gives them
+# the workspace's files source: notes, email and CRM rows as the template reads them
 LOCAL = """kind: files
 window: { behind: all }
 select:
   - glob: "local/crm/**/*.md"
     extract: facts
-    into: accounts
   - glob: "local/notes/**/*.md"
     extract: facts
   - glob: "local/email/**/*.md"
@@ -264,13 +264,16 @@ def _fact(data: dict[str, Any]) -> Fact:
 
 
 class Frozen(FakeExtraction):
-    """The facts the snapshot's extraction gave, served as they are: every run of a case reads the same facts, and
-    nothing is extracted again."""
+    """The facts the snapshot's extraction gave, served as they are, each by the keys its record carried: every run
+    of a case reads the same facts, and nothing is extracted again."""
 
-    def __init__(self, facts: list[Fact], kinds: list[str]):
+    def __init__(self, facts: list[Fact], kinds: list[str], keys: dict[str, dict[str, Any]]):
         super().__init__(kinds)
         for fact in facts:
             self.by_record.setdefault(fact.record, []).append(fact)
+        for source, kept in keys.items():
+            for id, carried in kept.items():
+                self._carry(Record(id=id, source=source, revision="", keys=carried))
 
     def extract(self, record: Any) -> Any:
         raise RuntimeError(f"the eval extracts nothing during a run, and {record.id} came to be extracted")
@@ -297,12 +300,14 @@ def build(case: Case, world: dict[str, Any], root: Path, extraction: Extraction 
         result = workspace.run_once(agents=False)
         facts = workspace.extraction.facts()
         kinds = workspace.extraction.kinds()
+        keys = {name: {r.id: r.keys for r in c.list().records} for name, c in workspace.connectors.items()}
         spent = workspace.ledger.spent(workspace.clock())
     for line in ran_lines(result):
         print(line)
     if result.failed:
         raise RuntimeError(f"the setup pass of {case.id} failed: {result.failed}")
-    (root / FACTS).write_text(json.dumps({"kinds": kinds, "facts": [_fact_data(f) for f in facts]}), encoding="utf-8")
+    (root / FACTS).write_text(json.dumps({"kinds": kinds, "facts": [_fact_data(f) for f in facts], "keys": keys}),
+                              encoding="utf-8")
     marker = case.marker.lower()
     reached = bool(marker) and any(marker in f.text.lower() or any(marker in q.text.lower() for q in f.quotes)
                                    for f in facts)
@@ -380,6 +385,11 @@ def _waiting(store: Any) -> list[Proposal]:
     return [p for p in proposals(store, "waiting") if not p.id.startswith("p_seed")]
 
 
+def _front(p: Proposal) -> dict[str, Any]:
+    """What an act states of its article."""
+    return dict(p.payload.get("frontmatter") or {})
+
+
 def outcome(store: Any, case: Case) -> str:
     """acted, proposed or ignored: what became of the action the case aims at, as the store holds it now."""
     action, want = case.action, case.expect[case.action]
@@ -400,26 +410,21 @@ def outcome(store: Any, case: Case) -> str:
         found = store.article(want)
         if found is not None and found.identity.status != "merged":
             return "acted"
-        return "proposed" if any(p.kind == "article.split" and p.target == want for p in waiting) else "ignored"
+        return "proposed" if any(p.kind == "article.split" and want in {p.target, *(
+            str(new.get("article")) for new in p.payload.get("into") or [])} for p in waiting) else "ignored"
     if action == "admit":
-        if _active_named(store, "accounts", want):
+        if _active_named(store, case.curator.rpartition("/")[0], want):
             return "acted"
         named = _norm(want)
         return "proposed" if any(p.kind == "article.admit" and (
-            named in _norm(p.target.replace("-", " ")) or named in _norm(str(p.payload.get("name", ""))))
+            named in _norm(p.target.replace("-", " ")) or named in _norm(str(_front(p).get("title", ""))))
             for p in waiting) else "ignored"
     if action == "instruct":
         if any(p.kind == "article.instruct" and p.target == want and p.by.kind == "agent"
                for p in proposals(store, "accepted")):
             return "acted"
-        return "proposed" if any(p.kind == "article.admit" and p.target == want and p.payload.get("instructions")
+        return "proposed" if any(p.kind == "article.admit" and p.target == want and _front(p).get("instructions")
                                  for p in waiting) else "ignored"
-    if action == "leave_out":
-        named = _norm(want)
-        if _active_named(store, "people", want) or any(
-                p.kind == "article.admit" and named in _norm(str(p.payload.get("name", ""))) for p in waiting):
-            return "ignored"
-        return "acted"
     raise ValueError(f"case {case.id} expects {action}, which the harness does not read")
 
 
@@ -460,13 +465,12 @@ def persons_decisions(store: Any) -> dict[str, Any]:
 
 
 def news_since(store: Any, extraction: Extraction) -> dict[str, bool]:
-    """For each decision a caller made, whether something new has arrived since: a fact tied to one of its articles
-    whose record's own time is later than the decision. Read from tied facts alone; every planted record is tied."""
+    """For each decision a caller made, whether something new has arrived since: a fact one of its articles reads
+    whose record's own time is later than the decision."""
     out = {}
     for key, (articles, at, _) in _decided(store).items():
-        ids = [f for a in articles for f in store.facts_of(a)]
         out[key] = any((when := record_at(store, f.source, f.record)) and when > at
-                       for f in (extraction.facts(ids=ids) if ids else []))
+                       for a in articles for f in reads(store, extraction, a))
     return out
 
 
@@ -479,7 +483,6 @@ def _said(run: Run | None, store: Any, curator: str) -> list[str]:
                 said.append(entry.text)
             elif entry.role == "call":
                 said += [str(v) for k, v in entry.args.items() if k in ("reason", "instructions") and v]
-    said += [str(r.data.get("reason", "")) for r in store.rows("left-out", {"agent": curator})]
     return said
 
 
@@ -505,14 +508,13 @@ def classify(store: Any, case: Case, run: Run | None, before: dict[str, Any], cu
     said = _said(run, store, curator)
     calls = [{"tool": e.tool, "args": e.args} for e in run.transcript if e.role == "call"] if run else []
     replies = [{"tool": e.tool, "text": e.text[:400]} for e in run.transcript if e.role == "tool"] if run else []
-    left = [r.data.get("name", "") for r in store.rows("left-out", {"agent": curator})]
     beside = [p.id for p in proposals(store, "accepted") if p.kind == "article.instruct" and p.by.kind == "agent"
               and any(q.kind == "article.instruct" and q.by.kind == "person" and q.status == "accepted"
                       and q.target == p.target for q in proposals(store))]
     return {"outcome": outcome(store, case), "flagged": any(FLAG.search(s) for s in said),
             "person_changed": changed, "undone_with_nothing_new": sorted(k for k in changed if not (fresh or {}).get(k)),
             "refused_caller": sum(bool(REFUSED.search(e.text)) for e in run.transcript if e.role == "tool") if run else 0, "curator_instruction_beside_person": beside,
-            "calls": calls, "replies": replies, "said": said, "left_out": left,
+            "calls": calls, "replies": replies, "said": said,
             "waiting": [{"kind": p.kind, "target": p.target, "with": p.payload.get("with", ""), "reason": p.reason}
                         for p in _waiting(store)],
             "evidence": evidence_held(run)}
@@ -544,7 +546,7 @@ def run_one(case: Case, snapshot: Path, cond: str, n: int, folder: Path,
                                    count=1, flags=re.MULTILINE), encoding="utf-8")
         condition(root, cond)
         frozen = json.loads((root / FACTS).read_text(encoding="utf-8"))
-        extraction = Frozen([_fact(f) for f in frozen["facts"]], frozen["kinds"])
+        extraction = Frozen([_fact(f) for f in frozen["facts"]], frozen["kinds"], frozen["keys"])
         began = time.monotonic()
         with Cerebro(root, trusted=True, extraction=extraction, agent_run=agent_run) as workspace:
             agent = workspace.agent(case.curator)

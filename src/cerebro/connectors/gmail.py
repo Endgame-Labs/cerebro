@@ -2,7 +2,7 @@
 
 The connector reads `[Gmail]/All Mail`, found by its \\All attribute, opened read only, so sent and received mail
 come together and nothing is marked read: every command passes the read-only gate in `gmail_imap`. A message is a
-record and never an article, so a record lands nowhere and a source file that names `into:` is refused.
+record and never an article.
 
 A record's id is the message's X-GM-MSGID, which Gmail never changes, and its url opens it in Gmail. Its revision is
 a hash of its header block and its size, so it holds when Gmail renumbers the mailbox and moves when the message's
@@ -66,8 +66,7 @@ __all__ = ["GmailConnector", "GmailCursorError"]
 
 SOURCE_KEYS = ("auth", "extract", "window", "owner", "freshness", "full_every")
 _ELSEWHERE = "a gmail source reads imap.gmail.com and takes no url or command, so the login is sent nowhere else"
-REFUSED_KEYS = {"url": f"{_ELSEWHERE}: delete url", "command": f"{_ELSEWHERE}: delete command",
-                "into": "a message is a record and never an article, so mail lands nowhere: delete into"}
+REFUSED_KEYS = {"url": f"{_ELSEWHERE}: delete url", "command": f"{_ELSEWHERE}: delete command"}
 IMAP_TIMEOUT = 30.0  # seconds a connection may wait on the network
 PAGE_SIZE = 100
 PART_LIMIT = 1 << 20  # bytes of a text part fetched, in its transfer encoding, so a huge body never comes whole

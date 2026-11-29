@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 from click.testing import Result
+from conftest import keyed
 from test_cli import run, stand_ins  # noqa: F401 - the fixture is used by name
 
 OTTER_NOTE = "Project: Otter\nDate: 2026-11-10\n\nThe Otter launch moved to March 3.\n\nVega owns the Otter launch.\n"
@@ -24,6 +25,7 @@ def _new_workspace_with_facts_first(tmp_path: Path) -> Path:
     workspace = tmp_path / "otter-workspace"
     assert run("init", str(workspace), "--daily-usd", "5").exit_code == 0
     (workspace / "local" / "otter.md").write_text(OTTER_NOTE)
+    keyed(workspace, "projects/otter", {"project": ["Otter"]})  # admitted with the note's key, so a pass reads it
     taken = run("serve", "--once", "--workspace", str(workspace))  # the facts come in before the agent exists
     assert "2 facts extracted" in taken.output, taken.output
     made = run("agents", "new", "projects/otter", "--workspace", str(workspace))

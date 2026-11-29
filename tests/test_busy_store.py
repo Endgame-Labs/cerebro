@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
+from conftest import DESK, desk
 from test_runner import cited
 
 from cerebro import Cerebro, Record, cli
@@ -64,12 +65,13 @@ class Workspace:
         (root / "agents" / "reports" / "weekly.md").write_text(WEEKLY)
         self.root, self.file = root, root / DEFAULT_PATH
         self.notes = FakeConnector("notes", [Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z",
-                                                    body="The weekly sync moved to Thursday.")])
+                                                    body="The weekly sync moved to Thursday.", keys=DESK)])
         self.extraction = FakeExtraction()
         monkeypatch.setattr(cli, "open_workspace", lambda folder: self.open())
         # a writer waits this long, then says the store is busy
         monkeypatch.setitem(SQLiteStore.__init__.__kwdefaults__, "timeout", 3.0)
         with self.open() as workspace:
+            desk(workspace.store)
             workspace.run_once()
 
     def open(self) -> Cerebro:

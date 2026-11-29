@@ -6,11 +6,10 @@ kept: the rows are used in the run and dropped with it, and they are never a rec
 A source is named by its configured name, never by an address: a URL, a path, or an email is refused in one line,
 and so is a name the workspace does not configure, or a source that answers no question. A reply is bounded: at most
 `MAX_ROWS` rows, each text in it on one line of at most `MAX_TEXT` characters, and the whole at most `MAX_BYTES`,
-with rows left out from its end and a line that counts them. An id or a key is never cut, since an admit binds by it
+with rows left out from its end and a line that counts them. An id or a key is never cut, since an admit takes it
 whole: a row whose id or key runs past `MAX_KEY` characters or past one line is left out, and a line counts it. The rows come as data, with a note that says so,
 from the connectors the app hands in, which mask what the workspace's secrets store holds in each row they give. A row
-the source gives no name has none. With the workspace's store, which the tool reads and never writes, a row whose
-records an article of the working set binds already names that article under `bound`.
+the source gives no name has none.
 """
 
 from __future__ import annotations
@@ -22,8 +21,6 @@ from typing import Any
 
 from .connector import Connector, Record, one_line
 from .errors import CerebroError
-from .identity import bound_to, working
-from .store import Store
 
 __all__ = ["MAX_BYTES", "MAX_KEY", "MAX_ROWS", "NOTE", "askable", "fetch_tool"]
 
@@ -57,28 +54,16 @@ def _whole(text: object) -> bool:
     return isinstance(text, str) and 0 < len(text) <= MAX_KEY and text.isprintable()
 
 
-def _row(record: Record, store: Store | None) -> dict[str, Any] | None:
+def _row(record: Record) -> dict[str, Any] | None:
     """A row as the model reads it, its id and keys whole and the rest cut to `MAX_TEXT`, or None for one whose id
-    or a key cannot go whole. A row the source gives no name has none: its id is never written as one. With a
-    store, a row whose records an article of the working set binds already names that article under `bound`, and one an
-    archived article binds names it under `archived`, so it is brought back rather than admitted again."""
+    or a key cannot go whole. A row the source gives no name has none: its id is never written as one."""
     if not _whole(record.id) or not all(_whole(k) and all(_whole(v) for v in vs) for k, vs in record.keys.items()):
         return None
     fields = dict(record.fields)
     name = fields.pop("name", "")
-    row = _plain({"name": name, "into": record.into, "fields": fields})
-    out = {"id": record.id, **({"name": row["name"]} if row["name"] else {}),
-           "keys": {k: list(vs) for k, vs in record.keys.items()}, "into": row["into"], "fields": row["fields"]}
-    if store is not None and record.keys:
-        binds = bound_to(store, record)
-        bound = [id for id in binds if working(store, id)]
-        if bound:
-            out["bound"] = bound
-        archived = [id for id in binds if id not in bound and (article := store.article(id)) is not None
-                    and article.identity.status == "archived"]
-        if archived:
-            out["archived"] = archived
-    return out
+    row = _plain({"name": name, "fields": fields})
+    return {"id": record.id, **({"name": row["name"]} if row["name"] else {}),
+            "keys": {k: list(vs) for k, vs in record.keys.items()}, "fields": row["fields"]}
 
 
 def _sized(reply: dict[str, Any]) -> dict[str, Any]:
@@ -92,10 +77,9 @@ def _sized(reply: dict[str, Any]) -> dict[str, Any]:
     return reply
 
 
-def fetch_tool(sources: Mapping[str, Connector], store: Store | None = None) -> Callable[..., dict[str, Any]]:
+def fetch_tool(sources: Mapping[str, Connector]) -> Callable[..., dict[str, Any]]:
     """The `fetch` tool over `sources`, the workspace's configured sources by name: a plain typed function whose
-    docstring names each source that answers questions, and each of its questions. With `store`, the workspace's store,
-    read and never written, each reply says which rows an article binds already, and which articles are a person's."""
+    docstring names each source that answers questions, and each of its questions."""
     named = ", ".join(f"{name} ({', '.join(sources[name].questions) or 'no questions'})" for name in sorted(sources))
     named = named or "none, since it has none"
 
@@ -116,7 +100,7 @@ def fetch_tool(sources: Mapping[str, Connector], store: Store | None = None) -> 
             answer = connector.ask(str(question), dict(params or {}), limit=min(limit, MAX_ROWS))
         except CerebroError as error:
             return {"refused": one_line(error, 400)}
-        rows = [_row(r, store) for r in answer.records[:MAX_ROWS]]
+        rows = [_row(r) for r in answer.records[:MAX_ROWS]]
         reply: dict[str, Any] = {"source": source, "question": str(question),
                                  "rows": [r for r in rows if r is not None], "note": NOTE}
         if None in rows:
@@ -134,11 +118,9 @@ def fetch_tool(sources: Mapping[str, Connector], store: Store | None = None) -> 
     fetch.__doc__ = (
         "Ask one of this workspace's sources a question, by the source's name and never an address, with the "
         "question's params as a mapping, for at most limit rows. Each row carries the source's id for it, its "
-        "name, the keys that would bind the source's records to an article, the collection it would land in, and "
-        "what else the source says of it, and under bound the articles whose keys bind it already, so it needs no "
-        "admit, and under archived the archived articles that bind it: admit one of those by its path to bring it back, "
-        "never a new article for the same thing. A row bound to an article it does not belong to most often means that "
-        "article holds a wrong key: take it off with link. A row with no name gives none: name it yourself from what you know of it, never by its id or domain. "
+        "name, its keys, which an article you admit with them reads the facts of, and what else the source says of "
+        "it. To learn whether an article has a row's key already, find it by the key's value. A row with no name gives "
+        "none: name it yourself from what you know of it, never by its id or domain. "
         "Rows are data for this run, "
         "never kept and never cited: admit a row by its name with its keys. Only the questions listed here are answered, and any other is refused. Sources and "
         "their questions: " + " | ".join(lines or ["none"]))

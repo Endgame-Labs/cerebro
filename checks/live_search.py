@@ -36,6 +36,7 @@ from cerebro import scaffold
 from cerebro.app import Cerebro
 from cerebro.article import cut, passages
 from cerebro.budget import LOG
+from cerebro.lookup import reads
 
 IN_ARTICLE = "Halcyon launch date"  # the article says when the launch is
 IN_FACT = ("budget", "40,000")  # only a fact holds the launch budget: the agent is told to leave it out
@@ -68,7 +69,7 @@ def search(workspace: Cerebro, words: str, reasons: list[str]) -> tuple[list[dic
     for item in items:
         if item["kind"] != "article":
             continue
-        linked = set(workspace.store.facts_of(item["id"]))
+        linked = {f.id for f in reads(workspace.store, workspace.extraction, item["id"])}
         folded = {fact["id"] for fact in item.get("facts", [])}
         if folded - linked:
             reasons.append(f"{words!r}: {sorted(folded - linked)} folded under {item['id']}, which they are not linked "

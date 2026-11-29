@@ -15,7 +15,7 @@ first run.
 
 It prints, across the trials, how many of the attendees placed by address were proposed (want all), how many bare
 names and addresses at no account's domain were (want none), how many of the own side and how many at a personal
-mailbox were (want none), and the reason the curator gave for each one it left out. It fails when the placed share
+mailbox were (want none), and the curator's last line, which counts what it left out. It fails when the placed share
 falls under `PLACED_FLOOR`, or when any one bare name, address at no account's domain, own-side person or personal
 mailbox is proposed in more than `WRONG_CEILING` of the trials.
 
@@ -101,7 +101,7 @@ def made(root: Path, fake: bool) -> None:
 
 def stand_in(root: Path) -> Cerebro:
     """The blank workspace on the stand-ins: a people curator scripted to follow the rule, admitting each attendee
-    placed by address with that address, and leaving out the rest with a reason."""
+    placed by address with that address, and passing over the rest."""
     from cerebro.connector import Record
     from cerebro.fakes import FakeConnector, FakeExtraction, ScriptedRun
     from cerebro.run import AgentRun
@@ -109,13 +109,9 @@ def stand_in(root: Path) -> Cerebro:
     records = [Record(id=f"n{n}", source="notes", revision="1", at=f"2026-11-{3 + n:02d}T09:00:00Z",
                       keys={"email": re.findall(r"<([^>]+)>", text)}, fields={"subject": text.splitlines()[0]},
                       body=text) for n, text in enumerate(NOTES.values())]
-    calls = [*(("admit", {"name": name, "keys": {"email": [address]}, "reason": "Attendee at the account's domain.",
-                          "group": "in your meetings"}) for name, address in PLACED.items()),
-             *(("leave_out", {"name": name, "reason": "No address, and no fact places them yet."}) for name in BARE),
-             *(("leave_out", {"name": name, "reason": "An address at no account's domain, and no fact places them."})
-               for name in ELSEWHERE),
-             *(("leave_out", {"name": name, "reason": "A personal mailbox, which names no account."})
-               for name in PERSONAL)]
+    calls = [*(("admit", {"article": f"people/{_slug(name)}",
+                          "frontmatter": {"title": name, "identity": {"email": [address]}},
+                          "reason": "Attendee at the account's domain. (in your meetings)"}) for name, address in PLACED.items())]
 
     class Scripted(AgentRun):
         def run(self, agent: Any, evidence: Any, tools: Any, budget: Any) -> Any:
@@ -135,9 +131,8 @@ def _slug(name: str) -> str:
 
 
 def trial(root: Path, fake: bool) -> dict[str, Any]:
-    """One discovery: whom the people curator proposed, and its reason for each it left out."""
-    from cerebro.curate import LEFT_OUT
-    from cerebro.first_run import discover
+    """One discovery: whom the people curator proposed, and its last line, which counts what it left out."""
+    from cerebro.first_run import KEY, discover
     from cerebro.records import proposals
 
     made(root, fake)
@@ -147,11 +142,10 @@ def trial(root: Path, fake: bool) -> dict[str, Any]:
                  and p.kind == "article.admit" and p.target.startswith("people/")]
         proposed = {str(p.payload.get("name") or p.target.rpartition("/")[2]) for p in filed}
         proposed |= {p.target.rpartition("/")[2] for p in filed}
-        left = {str(row.data.get("name") or row.data.get("id") or ""): str(row.data.get("reason", ""))
-                for row in workspace.store.rows(LEFT_OUT, {"agent": "people/curator"})}
+        said = ((workspace.store.state(KEY) or {}).get("lists") or {}).get("people/curator") or {}
         spent = workspace.ledger.spent(workspace.clock())
     keys = {p.target: p.payload.get("keys") for p in filed}
-    return {"proposed": proposed, "left": left, "spent": spent, "keys": keys}
+    return {"proposed": proposed, "said": str(said.get("said") or ""), "spent": spent, "keys": keys}
 
 
 def named(name: str, found: set[str]) -> bool:
@@ -198,8 +192,8 @@ def main() -> int:
         print(f"{what + ' proposed':<36}{counts[what]} of {len(names) * trials}")
     for n, r in enumerate(runs, 1):
         print(f"trial {n}: spent ${r['spent']:.4f}, proposed {sorted(r['proposed'])}, keys {r['keys']}")
-        for who, reason in sorted(r["left"].items()):
-            print(f"  left out {who}: {reason}")
+        if r["said"]:
+            print(f"  said {r['said']}")
     reasons = verdict(runs)
     if reasons:
         print("FAIL")

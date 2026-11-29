@@ -19,10 +19,8 @@ whole body. Before the conversation it holds the prep. Once it has happened
 it holds the write-up, and the prep goes. Never both.
 
 Keep the front matter current from the newest facts: with override, set
-start to its start, set attendees to a list of the address of each attendee its facts
-give who has no article, and set linked to a list of the article ids, such as
-people/ada-lee and accounts/halcyon-mills, of each attendee who has one and of the account article its outside attendees
-belong to, when your evidence names one. When your evidence says a field's
+start to its start, and set attendees to a list of the address of each attendee its facts
+give who has no article. When your evidence says a field's
 fact is retired, drop that field with override and a null value.
 
 Whether it has happened is in its facts. The calendar says its status is

@@ -37,7 +37,7 @@ from cerebro.caller import Caller
 from cerebro.connector import Ours, Record, address_keys, event_key
 from cerebro.connectors.calendar import CalendarConnector
 from cerebro.fakes import FakeConnector
-from cerebro.identity import bound_to
+from cerebro.lookup import reads
 from cerebro.records import proposals
 from cerebro.source import SourceFile, Window
 
@@ -89,8 +89,7 @@ def recording(id: str, meeting: datetime, minutes: int, event: str, said: str) -
     if event:
         fields["calendar_event_id"] = event
         keys["calendar_event_id"] = [event_key(event, started)]
-    record = Record(id=id, source="gong", revision="1", at=stamp(started), keys=keys, fields=fields, body=said,
-                    into="calls", extract="facts")
+    record = Record(id=id, source="gong", revision="1", at=stamp(started), keys=keys, fields=fields, body=said, extract="facts")
     record.carried = ["email", "domain"]
     return meeting, record
 
@@ -136,7 +135,9 @@ def trial(root: Path, n: int, no_rule: bool) -> dict[str, float]:
         passes(workspace, f"trial {n} recorded", least=2)
         spent = workspace.ledger.spent(workspace.clock())
         records = {r.id: r for c in workspace.connectors.values() for r in c.list().records}
-        on = {id: [a for a in bound_to(workspace.store, r) if a.startswith("calls/")] for id, r in records.items()}
+        read = {a.identity.id: {f.record for f in reads(workspace.store, workspace.extraction, a.identity.id)}
+                for a in workspace.store.query("calls")}
+        on = {id: sorted(a for a, ids in read.items() if id in ids) for id in records}
     for id, articles in sorted(on.items()):
         print(f"  trial {n} {id:48} on {articles}")
     meetings = {id: articles for id, articles in on.items() if id.endswith("@check.example") or "#" in id}

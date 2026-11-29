@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 import pytest
 from click.testing import CliRunner
+from conftest import DESK, desk
 from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -171,7 +172,7 @@ def test_a_writer_whose_run_stops_at_its_budget_with_nothing_handed_in_fails_and
     from datetime import UTC, datetime, timedelta
 
     from cerebro import Record
-    from cerebro.fakes import FakeConnector, MemoryStore
+    from cerebro.fakes import FakeConnector
 
     at = [datetime(2026, 11, 17, 9, tzinfo=UTC)]
     (tmp_path / "agents" / "reports").mkdir(parents=True)
@@ -179,9 +180,9 @@ def test_a_writer_whose_run_stops_at_its_budget_with_nothing_handed_in_fails_and
     (tmp_path / "agents" / "reports" / "weekly.md").write_text(
         "---\nevidence:\n  - query: { from: facts, source: notes }\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n")
     notes = FakeConnector("notes", [Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z",
-                                           body="Note one.")])
+                                           body="Note one.", keys=DESK)])
     stand = Stand({"reports/weekly": "budget spent"})
-    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=lambda: at[0],
+    cerebro = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), clock=lambda: at[0],
                       connectors=[notes], agent_run=stand)
     first = cerebro.run_once()
     assert first.failed["reports/weekly"].startswith("run run_1: budget spent"), first
@@ -248,7 +249,7 @@ def test_a_writers_wait_on_one_article_is_not_ended_by_its_run_on_another(tmp_pa
 
     from cerebro import Record
     from cerebro.article import Identity
-    from cerebro.fakes import FakeConnector, MemoryStore, ScriptedRun
+    from cerebro.fakes import FakeConnector, ScriptedRun
 
     def cited(prompt: str) -> dict[str, str]:
         first = re.search(r"\[\^([^\]\s]+)\]", prompt.split("<evidence>")[-1])
@@ -266,7 +267,7 @@ def test_a_writers_wait_on_one_article_is_not_ended_by_its_run_on_another(tmp_pa
             return self.fine.run(agent, evidence, tools, budget)
 
     def note(id: str) -> Record:
-        return Record(id=id, source="notes", revision="1", at="2026-11-17T08:00:00Z", body=f"Note {id}.")
+        return Record(id=id, source="notes", revision="1", at="2026-11-17T08:00:00Z", body=f"Note {id}.", keys=DESK)
 
     at = [datetime(2026, 11, 17, 9, tzinfo=UTC)]
     notes, split = FakeConnector("notes", [note("n0")]), Split()
@@ -274,7 +275,7 @@ def test_a_writers_wait_on_one_article_is_not_ended_by_its_run_on_another(tmp_pa
     (tmp_path / "settings.yaml").write_text("compile: { concurrency: 1 }\n")
     (tmp_path / "agents" / "things" / "article.md").write_text(
         "---\nevidence:\n  - query: { from: facts, source: notes }\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n")
-    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=lambda: at[0],
+    cerebro = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), clock=lambda: at[0],
                       connectors=[notes], agent_run=split)
     for id in ("things/a", "things/b"):
         cerebro.store.create(Identity(id, "things", id, {}))
@@ -284,31 +285,6 @@ def test_a_writers_wait_on_one_article_is_not_ended_by_its_run_on_another(tmp_pa
         at[0] += timedelta(seconds=1)
         cerebro.run_once()
     assert split.asked.count("things/b") == 1 and split.asked.count("things/a") == 3, split.asked
-
-
-def test_a_first_run_curator_that_failed_then_ran_is_a_warning_and_not_a_failure(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # parts fails at discovery, beside a list that goes on, then runs in the build to make what things proposed for it
-    from test_first_run import Script
-    from test_first_run_structure import by_record, lay_out_workspace, open_it
-
-    class FailsOnce(Script):
-        def run(self, agent: Any, evidence: Any, tools: Any, budget: Any) -> Run:
-            if agent.id == "parts/curator" and "parts/curator" not in self.ran:
-                self.ran.append(agent.id)
-                return Run("run_f", agent.id, agent.target, "failed", note="the stand-in failed")
-            return super().run(agent, evidence, tools, budget)
-
-    beside = ("admit", {"record": {"source": "src", "id": "P1"}, "collection": "parts", "reason": "Part of it.",
-                        "group": "parts of your things"})
-    script = FailsOnce({"things/curator": [by_record("T1"), beside]})
-    root = lay_out_workspace(tmp_path)
-    monkeypatch.setattr(cli, "open_workspace", lambda where: open_it(root, script))
-    done = CliRunner().invoke(main, ["serve", "--once", "--yes", "--workspace", str(root)])
-    assert script.ran.count("parts/curator") == 2, done.output
-    assert "failed    parts/curator" not in done.output and done.exit_code == 0, done.output
-    assert ("warning   parts/curator: failed in this first run, and did not fail when it ran after: discovery for "
-            "parts collection did not finish: the stand-in failed") in done.output, done.output
 
 
 def test_a_first_run_that_stops_on_an_error_still_says_what_failed_before(

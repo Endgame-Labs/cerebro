@@ -42,7 +42,6 @@ from cerebro.connectors.linear import (
 from cerebro.curate import in_scope
 from cerebro.fakes import MemoryStore
 from cerebro.fetch import fetch_tool
-from cerebro.identity import bound_to
 from cerebro.source import SourceFile, Window
 
 DATA = Path(__file__).parent / "data" / "linear"
@@ -497,10 +496,10 @@ def test_an_issue_links_to_its_project_by_its_uuid_and_by_its_name_only_when_non
     assert make(server, linear_source(teams=["ENG", "ENG2"])).get("ENG-107").links == []
 
 
-def test_a_record_distills_as_its_source_file_says_and_names_no_collection(server: RecordedLinear) -> None:
+def test_a_record_distills_as_its_source_file_says(server: RecordedLinear) -> None:
     source = replace(linear_source(), extract="directives")
     for record in every_page(make(server, source)).records:
-        assert (record.into, record.extract) == ("", "directives")
+        assert record.extract == "directives"
 
 
 # -- the whole text
@@ -617,32 +616,32 @@ def recent(server: RecordedLinear) -> None:
                     "project": {"id": "00000000-0000-4000-8000-000000000091"}}, customer=1)
 
 
-def test_a_curator_asks_for_projects_admits_one_and_its_issues_and_update_are_then_bound(
+def test_a_curator_asks_for_projects_admits_one_and_its_issues_and_update_are_then_read(
         server: RecordedLinear, tmp_path: Path) -> None:
     linear, store = make(server), MemoryStore()
     issue = linear.get("ENG-107")
-    assert bound_to(store, issue) == []
+    assert not in_scope(store, issue)
     asked: list[dict[str, Any]] = []
 
     def script(tools: dict[str, Callable[..., Any]]) -> None:
         asked.append(tools["fetch"](source="linear", question="projects"))
         row = next(r for r in asked[0]["rows"] if r["name"] == "project 64")
-        tools["admit"](name="Acme Corp", keys=row["keys"], reason="its project, project 64, is Acme's rollout")
+        tools["admit"](article="accounts/acme-corp", frontmatter={"title": "Acme Corp", "identity": row["keys"]}, reason="its project, project 64, is Acme's rollout")
 
     run = Asking(script)
     done = curate(store, run, {"linear": linear}, tmp_path)
     assert "fetch" in run.offered and done.run is not None and done.run.status == "done"
-    assert asked[0]["rows"][0] == {"id": "project:P-ENG-15", "name": "project 64", "into": "",
+    assert asked[0]["rows"][0] == {"id": "project:P-ENG-15", "name": "project 64",
                                    "keys": {"linear_projects": ["project 64"]},
                                    "fields": {"teams": ["ENG"], "state": "Canceled", "updated": "2026-11-02"}}
     assert done.admitted == ["accounts/acme-corp"]
     for id in ("ENG-107", "ENG-108", "project:P-ENG-15", f"update:{UPDATE}"):
         record = linear.get(id)
-        assert bound_to(store, record) == ["accounts/acme-corp"] and in_scope(store, record, curated={"accounts"})
-    assert bound_to(store, linear.get("project:P-ENG-12")) == []
+        assert in_scope(store, record)
+    assert not in_scope(store, linear.get("project:P-ENG-12"))
 
 
-def test_a_customer_request_on_an_issue_binds_that_issue_to_the_account_admitted_from_it(
+def test_a_customer_request_on_an_issue_puts_that_issue_in_scope_with_the_account_admitted_from_it(
         server: RecordedLinear, tmp_path: Path) -> None:
     recent(server)
     linear, store = make(server), MemoryStore()
@@ -650,11 +649,10 @@ def test_a_customer_request_on_an_issue_binds_that_issue_to_the_account_admitted
     def script(tools: dict[str, Callable[..., Any]]) -> None:
         rows = tools["fetch"](source="linear", question="customer_needs")["rows"]
         row = next(r for r in rows if r["name"] == "name 4" and "linear_issues" in r["keys"])
-        tools["admit"](name="name 4", keys=row["keys"], reason="asked for ENG-107")
+        tools["admit"](article="accounts/name-4", frontmatter={"title": "name 4", "identity": row["keys"]}, reason="asked for ENG-107")
 
     assert curate(store, Asking(script), {"linear": linear}, tmp_path).admitted == ["accounts/name-4"]
-    assert bound_to(store, linear.get("ENG-107")) == ["accounts/name-4"]
-    assert bound_to(store, linear.get("ENG-108")) == []
+    assert in_scope(store, linear.get("ENG-107")) and not in_scope(store, linear.get("ENG-108"))
 
 
 def test_projects_gives_the_listed_teams_projects_the_latest_changed_first_and_nothing_of_their_text(
@@ -664,7 +662,7 @@ def test_projects_gives_the_listed_teams_projects_the_latest_changed_first_and_n
         ("project:P-ENG-15", "project 64", "2026-11-02"), ("project:P-ENG-12", "name 31", "2026-10-30"),
         ("project:P-ENG-13", "name 16", "2026-05-22")]  # P-ENG-11 is of team T3, which the file does not list
     assert answer.cursor is None and not answer.more and answer.notices == []
-    assert all(r.body is None and r.source == "linear" and r.into == "" and r.revision == "" for r in answer.records)
+    assert all(r.body is None and r.source == "linear" and r.revision == "" for r in answer.records)
     assert {tool for tool, _ in server.calls} == {"list_teams", "list_projects"}
 
 

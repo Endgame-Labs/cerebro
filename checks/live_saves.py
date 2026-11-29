@@ -73,7 +73,7 @@ OLD, NEW = re.compile(r"\b10\s?%|\b10 percent"), re.compile(r"\b15\s?%|\b15 perc
 
 
 def show(n: int, result: PassResult) -> None:
-    print(f"pass {n}: {result.read} records read, {result.extracted} facts extracted, {result.linked} linked, "
+    print(f"pass {n}: {result.read} records read, {result.extracted} facts extracted, "
           f"compiled {result.compiled}")
     for run in result.runs:
         print(f"  run {run.agent}: {run.status}{': ' + run.note if run.note else ''}, {spent_line(run)}")

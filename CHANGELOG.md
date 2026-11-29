@@ -12,6 +12,26 @@ What changed in each release, newest first.
 - **`cerebro status` counts a contradicted fact as current.** Its facts line now counts them apart, as `facts     40 current, 2 contradicted, from 12 records`.
 - **A query's `since` misses a fact a later record said again.** `since` now counts from when a fact was last said, as `window` does.
 - **`facts: revisions_kept:` caps how many earlier saves keep their facts.** Every earlier save now keeps its facts, so the key is gone. A `settings.yaml` that sets it is refused with a line that says to delete it.
+- **An article reaches facts by its name, and a model judges near matches.** An article now reads the facts of each record that carries one of its keys, even a key the record only carries, such as a header line or a party's domain. It also reads the record it was admitted from and what is told to it. Nothing reaches an article by its name, and no model is asked about a near match.
+- **Cerebro reads every record a source lists into facts.** A record is now read into facts only once an article in the working set has one of its keys or was admitted from it. Until then it is listed and kept unread, and `cerebro sources check` names none of them.
+- **A curator works from a held list of the records no article reads.** A curator now finds them with `fetch`, as its prompt asks. `- held: {}` is gone, and a curator file that keeps it is refused as an unknown evidence kind.
+- **A source file sends its records to a collection with `into:`.** Records have no collection now. A source file that sets `into:`, Salesforce `objects:` entries included, is refused with its line.
+- **A fact about someone on your own side reads like any other.** A fact whose subject its record marks as the workspace's own side now carries `[subject: "<name>", of this workspace's own side]`, and `of_this_workspaces_own_side` in a reply.
+- **You can edit a copy in `articles/`, and the next run writes over it.** The copies are read-only now. Each opens with a note that says to tell Cerebro what to change, and Cerebro makes a copy writable only to rewrite it.
+- **A facts line in an agent file takes `mentions:` and `relation:`.** Both are gone, and a line that sets either is refused naming it.
+- **Your admit, archive or merge waits for a curator to run.** An act you state in full now lands in the call: `cerebro admit`, `cerebro archive`, and the `admit`, `edit`, `archive`, `merge` and `split` tools over MCP and the JSON API. A curator's act that its `authority:` holds back waits for you, and your yes makes it with no agent run. A tell is still a request for the curator, which carries it out on your authority.
+- **`cerebro admit` takes a name and guesses the rest.** It now takes a path in slug form, a `--title` and any number of `--identity name=value`, as `cerebro admit projects/atlas --title "Atlas" --identity project=Atlas`. A path not in slug form is refused with a line that shows the form. With no `--identity` the article has no keys. `--from` is gone.
+- **A curator changes an article with `link` and `instruct`, one piece at a time.** `edit` now does both. Its `frontmatter` gives a `title`, `identity`, `aliases`, `linked` and `instructions`. Each key it names is replaced whole, `[]` drops one, and a key it leaves out stays. An article's path never changes, and a tell of kind `article.link` is now `article.edit`.
+- **A merge or a split keeps what you did not say.** Each now leaves an article with exactly what it states, and the reply lists what went, as `Gone: code w-1`.
+- **An act is refused when another article has its key.** Any number of articles may have a key now. No act takes `fields`, which only an article's agents set.
+- **A find misses an article by its other names.** `aliases` is a field of its own now. A find reads an article's title, its aliases and any value of its keys, and no longer falls back from an email to its domain.
+- **A writer can set `linked`.** Only an act sets it now, and a writer's override is refused.
+- **An admit from a record takes a key the record only carries.** It now takes the keys that name the record, and the record's name as its title when it gives none.
+- **A record deleted at its source archives its article.** The article now stays in the working set, and its writer runs on the next pass. Whether it should still exist is its curator's call.
+- **A record read late undoes a decision you made.** A curator now acts against what you decided only once a fact the article reads, or a fact on the keys you turned down, is dated after your decision. When Cerebro read a fact is never news.
+- **A curator keeps track of what it looked at and left out.** A curator now wakes as any agent does, when its evidence moves, and reads the decisions made since its last run began. `leave_out` and "Names with no article" are gone, and the first run's list holds only the proposals that wait.
+- **A curator cannot tell who set a key.** Its view of an article now labels its title, keys, aliases, links and instructions with who set each and when.
+- **A Salesforce account has no domain key.** Its website's domain is now its `domain` key.
 
 ### Upgrading
 
@@ -19,7 +39,12 @@ What changed in each release, newest first.
 - Starting anew loses what people told Cerebro, their decisions on proposals, and app records such as notes. Every record is extracted again. On the default models that cost about 3 cents for each 1,000 words of a record's text, so a 300-word email cost under a cent. The figure comes from one run of three made-up records, of 47, 284 and 1,138 words, on an empty workspace, which cost $0.0395 in all.
 - Delete `facts: revisions_kept:` from `settings.yaml` if you set it.
 - An app or an agent of your own that read a fact's `superseded_at` or `revision` reads `replaced_at` now. No reply numbers the saves.
-- A `Store` of your own needs `states_ending(suffix)`, which gives the keys of the state kept whose name ends with `suffix`.
+- A `Store` of your own needs `states_ending(suffix)`, which gives the keys of the state kept whose name ends with `suffix`. It no longer needs `link`, `unlink`, `articles_of`, `ties_of` or `facts_of`.
+- Delete `into:` from each source file, and `- held: {}` from each curator file. Cerebro refuses both and names the line.
+- Give each article the keys of what it is about. A note headed `Project: Atlas` reaches an article that has the key `project: Atlas`. An article with no key reads only the record it was admitted from and what is told to it.
+- A files source lists everything again once, since its settings no longer hold a collection.
+- A script that writes to `articles/` stops, since the copies are read-only. Tell Cerebro what to change instead.
+- A script that called `cerebro admit --from`, `link` or `instruct` uses `cerebro admit --title --identity` and `edit` now.
 
 ## 0.1.4
 

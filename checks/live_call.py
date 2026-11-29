@@ -73,16 +73,16 @@ def stamp(when: datetime) -> str:
 
 def source(past: set[str], recorded: set[str]) -> str:
     """A files source in the calendar's shape: one entry a meeting, fields only, as the calendar connector lists
-    one; and one entry a recording, read for facts, bound to its meeting by the event's key."""
+    one; and one entry a recording, read for facts, keyed to its meeting by the event's key."""
     lines = ["kind: files", "window: { behind: all }", "select:"]
     for case, (id, title, start, who, agenda) in CALLS.items():
         status = "past" if case in past else "upcoming"
-        lines += [f'  - glob: "calendar/{id}.md"', "    extract: records", "    into: calls",
+        lines += [f'  - glob: "calendar/{id}.md"', "    extract: records",
                   f'    identity: {{ calendar_event_id: "{key(case)}" }}',
                   (f'    fields: {{ title: "{title}", start: "{stamp(start)}", status: {status}, '
                    f'attendees: "{who}, {YOU}", description: "{agenda}" }}')]
         if case in recorded:
-            lines += [f'  - glob: "recordings/{id}.md"', "    extract: facts", "    into: calls",
+            lines += [f'  - glob: "recordings/{id}.md"', "    extract: facts",
                       f'    identity: {{ calendar_event_id: "{key(case)}" }}']
     return "\n".join(lines) + "\n"
 

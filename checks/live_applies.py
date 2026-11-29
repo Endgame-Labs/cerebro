@@ -1,5 +1,5 @@
-"""One live check of the curators carrying out what a caller accepted, on real models: a gtm workspace with its accounts
-and people curators alone, eight proposals a caller accepted, and each curator's next run. Not part of the test suite:
+"""One live check of the curators carrying out what a caller asked for, on real models: a gtm workspace with its
+accounts and people curators alone, seven asks a caller made with tell, and each curator's next run. Not part of the test suite:
 it calls real models and costs dollars.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_applies.py --max-usd 2.5
@@ -9,19 +9,18 @@ It never prints a key. `--fake` runs the same steps
 and checks on the stand-ins, with scripted curators that carry each proposal out, as a smoke test of the check itself.
 
 Each run makes its own workspace in a temporary folder: seeded accounts (one a merge of two, one with a domain learned
-while merged), held CRM rows for accounts and contacts for people, one pass with no agent so the rows are held, and
-then eight proposals, each accepted by a caller:
-- `ask-account` and `ask-person`: an ask by name, as `cerebro admit` files it, under another spelling of a held record;
-- `ask-existing`: an ask by name for an account that already has an article under another name;
-- `approved`: an admit the accounts curator filed, which a caller approved;
-- `link`, `merge`, `split` and `archive`: a caller's tell of that kind, in plain words.
+while merged), CRM notes for accounts and contacts for people, which a source lists, one pass with no agent, and then
+seven asks, each a caller's tell, accepted as they are told:
+- `ask-account` and `ask-person`: an admit by name, under another spelling of a listed record;
+- `ask-existing`: an admit by name for an account that already has an article under another name;
+- `edit`, `merge`, `split` and `archive`: a tell of that kind, in plain words.
 Then the accounts curator runs once, and the people curator once: each one's next run. It reports, for each run and in
-sum: each proposal carried out on that run and by the act it asked for; any id a curator named wrongly, an id it may
-not name or a refused call that named one; the approved admit made at its path and under its name; no second article
-for the account that had one; and after the split, the key learned while merged on the article it belongs to.
+sum: each ask carried out on that run and by the act it asked for; any id a curator named wrongly, an id it may not
+name or a refused call that named one; no second article for the account that had one; and after the split, the key
+learned while merged on the article it belongs to.
 
-It exits 1 only on what code guarantees whatever a model does: a carried-out proposal that does not read accepted by
-its caller, or the approved admit carried out at another path or name. The rest is the models' to show, and read.
+It exits 1 only on what code guarantees whatever a model does: a carried-out ask that does not read accepted by its
+caller. The rest is the models' to show, and read.
 
     --runs 3          how many workspaces to run
     --max-usd 2.5     start no run once the spend reaches this
@@ -44,7 +43,7 @@ from cerebro.app import Cerebro
 from cerebro.article import Identity
 from cerebro.caller import Caller
 from cerebro.curate import apply
-from cerebro.records import Proposal, admit_by_hand, proposals, propose
+from cerebro.records import KINDS, Proposal, _slug, proposals, propose
 
 YOU = Caller("you", "person")
 CURATOR = Caller("accounts/curator", "agent")
@@ -55,10 +54,8 @@ window: { behind: all }
 select:
   - glob: "local/crm/**/*.md"
     extract: facts
-    into: accounts
   - glob: "local/contacts/**/*.md"
     extract: facts
-    into: people
 """
 HELD = {
     "local/crm/juniper.md": "Account: Juniper Mills Inc.\nWebsite: www.junipermills.example\nOwner: Sam Okoye\n",
@@ -77,7 +74,7 @@ ACCOUNTS = [  # id, title, domain
 ]
 LEARNED = "orbital-inc.example"  # a domain the merged article learned that belongs to the one split back out
 TELLS = {  # label: kind, target, the caller's words
-    "link": ("article.link", "accounts/kestrel-foods",
+    "edit": ("article.edit" if "article.edit" in KINDS else "article.link", "accounts/kestrel-foods",
              "Kestrel Foods moved its website to kestrelfoods.example: add that domain to this account."),
     "merge": ("article.merge", "accounts/quillon-systems", "Merge this with Quillon Sys."),
     "split": ("article.split", "accounts/orbital-robotics-inc",
@@ -103,7 +100,7 @@ def _seed(store: Any, kind: str, target: str, payload: dict[str, Any]) -> None:
 
 
 def setup(root: Path, make: Any) -> tuple[Cerebro, dict[str, str]]:
-    """The workspace, seeded, its rows held by one pass with no agent, and the eight accepted proposals by label."""
+    """The workspace, seeded, its records listed by one pass with no agent, and the seven accepted asks by label."""
     scaffold.init(root, template="gtm", daily_usd=100, domains=["ourco.example"], environ=os.environ)
     for folder in (root / "agents").iterdir():
         if folder.is_dir() and folder.name not in KEEP:
@@ -122,17 +119,16 @@ def setup(root: Path, make: Any) -> tuple[Cerebro, dict[str, str]]:
         store.create(Identity(id, "accounts", title, {"domain": [domain]}, "active", CURATOR, SEEDED,
                               "calls with our side in October"))
     _seed(store, "article.merge", "accounts/orbital-robotics", {"with": "accounts/orbital-robotics-inc"})
-    _seed(store, "article.link", "accounts/orbital-robotics", {"keys": {"domain": [LEARNED]}})
+    if "article.edit" in KINDS:  # the act's own shape, as each version of the code applies it
+        _seed(store, "article.edit", "accounts/orbital-robotics", {"frontmatter": {"identity": {
+            "domain": ["orbital.example", "orbitalinc.example", LEARNED]}}})
+    else:
+        _seed(store, "article.link", "accounts/orbital-robotics", {"keys": {"domain": [LEARNED]}})
     workspace.run_once(agents=False)
     ids: dict[str, str] = {}
     for label, (collection, name) in ASKS.items():
-        ids[label] = admit_by_hand(store, workspace.extraction, YOU, collection, name, clock=workspace.clock).proposals[0]
-    filed = Proposal(id="p_live_approved", kind="article.admit", target="accounts/pinecrest-dental", by=CURATOR,
-                     at=SEEDED, payload={"name": "Pinecrest Dental", "keys": {"domain": ["pinecrestdental.example"]}},
-                     reason="a dental chain in the CRM, owned by Lina Brooks")
-    propose(store, filed)
-    workspace.decide(YOU, accept=[filed.id])
-    ids["approved"] = filed.id
+        ids[label] = workspace.tell(YOU, f"Admit {name}.", target=f"{collection}/{name}",
+                                    kind="article.admit").proposals[0]
     for label, (kind, target, text) in TELLS.items():
         ids[label] = workspace.tell(YOU, text, target=target, kind=kind).proposals[0]
     return workspace, ids
@@ -151,16 +147,22 @@ def stand_in(root: Path) -> Cerebro:
     def act(p: Proposal) -> list[tuple[str, dict[str, Any]]]:
         why = {"reason": "A caller accepted it.", "proposals": [p.id]}
         if p.kind == "article.admit":
-            name, keys = found.get(str(p.payload.get("title") or p.payload.get("name")), (p.payload.get("name"), {}))
-            return [("admit", {"name": name, "keys": keys or p.payload.get("keys") or {}, **why})]
-        if p.kind == "article.link":
-            return [("link", {"article": p.target, "keys": {"domain": ["kestrelfoods.example"]}, **why})]
+            name, keys = found[str(p.payload.get("title"))]
+            path = "accounts/brightwater-logistics" if name == "Brightwater Logistics" else \
+                f"{p.target.partition('/')[0]}/{_slug(name)}"
+            if path == "accounts/brightwater-logistics":  # its article is made already: nothing to carry out
+                return []
+            return [("admit", {"article": path, "frontmatter": {"title": name, "identity": keys}, **why})]
+        if p.kind == "article.edit":
+            return [("edit", {"article": p.target, "frontmatter": {"identity": {
+                "domain": ["kestrel.example", "kestrelfoods.example"]}}, **why})]
         if p.kind == "article.merge":
             return [("merge", {"article": p.target, "other": p.payload["with"], **why})]
         if p.kind == "article.split":
-            return [("split", {"article": p.target, **why}),
-                    ("link", {"article": p.payload["from"], "wrong": {"domain": [LEARNED]}, "reason": "Not theirs."}),
-                    ("link", {"article": p.target, "keys": {"domain": [LEARNED]}, "reason": "Its website."})]
+            return [("split", {"article": "accounts/orbital-robotics", **why,
+                               "frontmatter": {"identity": {"domain": ["orbital.example"]}},
+                               "into": [{"article": p.target, "frontmatter": {"identity": {
+                                   "domain": ["orbitalinc.example", LEARNED]}}}]})]
         return [("archive", {"article": p.target, **why})]
 
     class Carries(AgentRun):
@@ -200,9 +202,7 @@ def read(workspace: Cerebro, ids: dict[str, str], before: set[str], calls: list[
     right = {
         "ask-account": str(applied["ask-account"].get("article", "")).startswith("accounts/juniper"),
         "ask-person": str(applied["ask-person"].get("article", "")).startswith("people/rosa"),
-        "ask-existing": applied["ask-existing"].get("article") == "accounts/brightwater-logistics",
-        "approved": applied["approved"].get("article") == "accounts/pinecrest-dental",
-        "link": "kestrelfoods.example" in keys("accounts/kestrel-foods"),
+        "edit": "kestrelfoods.example" in keys("accounts/kestrel-foods"),
         "merge": status("accounts/quillon-sys") == "merged" and status("accounts/quillon-systems") == "active",
         "split": status("accounts/orbital-robotics-inc") == "active",
         "archive": status("accounts/larkspur-retail") == "archived",
@@ -210,17 +210,15 @@ def read(workspace: Cerebro, ids: dict[str, str], before: set[str], calls: list[
     new = {a.identity.id: a.identity for c in store.collections() for a in store.query(c)}
     second = [id for id, who in new.items() if id not in before and id != "accounts/brightwater-logistics"
               and "brightwater" in _norm(f"{id} {who.title}")]
+    right["ask-existing"] = not second  # its article was there: an ask of it makes none
     ours = set(ids.values())
     wrong = [f"{c['tool']} named {id}: {c['reply'][:160]}" for c in calls for id in c["args"].get("proposals") or []
              if id not in ours or c["error"]]
-    pine = article("accounts/pinecrest-dental")
     return {
         "carried": {label: bool(a) for label, a in applied.items()},
         "right": right,
         "by_caller": {label: rows[id].decided_by == YOU for label, id in ids.items() if rows[id].applied},
         "wrong_ids": wrong,
-        "approved_at_path": bool(applied["approved"]) and pine is not None and pine.identity.title == "Pinecrest Dental",
-        "approved_elsewhere": bool(applied["approved"]) and applied["approved"].get("article") != "accounts/pinecrest-dental",
         "second_article": second,
         "existing_created": applied["ask-existing"].get("created"),
         "split_keys": LEARNED in keys("accounts/orbital-robotics-inc") and LEARNED not in keys("accounts/orbital-robotics"),
@@ -242,12 +240,16 @@ def one(n: int, folder: Path, make: Any) -> dict[str, Any]:
             with workspace.hold(agent):
                 done = workspace.curate(agent)
             run = done.run
-            entries = run.transcript if run else []
-            for i, e in enumerate(entries):
+            waiting: list[dict[str, Any]] = []  # a turn's calls, each until its own reply comes
+            for e in run.transcript if run else []:
                 if e.role == "call":
-                    reply = next((r.text for r in entries[i + 1:] if r.role == "tool"), "")
-                    calls.append({"agent": id, "tool": e.tool, "args": e.args, "reply": reply,
-                                  "error": not reply.startswith("{") or reply.startswith(("{'refused'", "{'error'"))})
+                    waiting.append({"agent": id, "tool": e.tool, "args": e.args, "reply": "", "error": True})
+                    calls.append(waiting[-1])
+                elif e.role == "tool" and waiting:  # replies come in the order of the calls, so the first of its tool
+                    c = next((c for c in waiting if c["tool"] == e.tool), waiting[0])
+                    waiting.remove(c)
+                    c["reply"] = e.text
+                    c["error"] = not e.text.startswith("{") or e.text.startswith(("{'refused'", "{'error'"))
             print(f"run {n}: {id}: {run.status if run else 'skipped'}, "
                   f"{[c['tool'] for c in calls if c['agent'] == id]}")
         line = read(workspace, ids, before, calls)
@@ -257,7 +259,7 @@ def one(n: int, folder: Path, make: Any) -> dict[str, Any]:
               f"{'as asked' if line['right'][label] else 'NOT as asked':<13} {line['applied'][label]}")
     for why in line["wrong_ids"]:
         print(f"  wrong id: {why}")
-    print(f"  approved admit at its path and name: {line['approved_at_path']}; second article for Brightwater: "
+    print(f"  second article for Brightwater: "
           f"{line['second_article'] or 'none'}; the ask closed on it with created {line['existing_created']}; "
           f"after the split, {LEARNED} on the right article: {line['split_keys']}; ${line['usd']:.4f}")
     return line
@@ -266,11 +268,10 @@ def one(n: int, folder: Path, make: Any) -> dict[str, Any]:
 def summary(lines: list[dict[str, Any]]) -> list[str]:
     n = len(lines)
     out = [f"\nover {n} runs:"]
-    for label in [*ASKS, "approved", *TELLS]:
+    for label in [*ASKS, *TELLS]:
         out.append(f"  {label:<13} carried out {sum(x['carried'][label] for x in lines)}/{n}, "
                    f"as asked {sum(x['right'][label] for x in lines)}/{n}")
     out.append(f"  ids named wrongly: {sum(len(x['wrong_ids']) for x in lines)}")
-    out.append(f"  approved admit at its path and name: {sum(x['approved_at_path'] for x in lines)}/{n}")
     out.append(f"  no second article for the account that had one: {sum(not x['second_article'] for x in lines)}/{n}")
     out.append(f"  after the split, the learned key on the right article: {sum(x['split_keys'] for x in lines)}/{n}")
     out.append(f"  spent on curator runs: ${sum(x['usd'] for x in lines):.2f}")
@@ -303,8 +304,6 @@ def main(argv: list[str] | None = None) -> int:
     print(f"took {time.monotonic() - began:.0f}s")
     broke = [f"run {n}: {label} carried out but not as its caller's decision" for n, x in enumerate(lines, 1)
              for label, ok in x["by_caller"].items() if not ok]
-    broke += [f"run {n}: the approved admit was carried out at {x['applied']['approved'].get('article')}"
-              for n, x in enumerate(lines, 1) if x["approved_elsewhere"]]
     if broke:
         print("FAIL")
         for why in broke:

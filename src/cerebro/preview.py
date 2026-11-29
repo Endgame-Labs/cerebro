@@ -59,15 +59,12 @@ from .curate import (
     _Curation,
     _curator_tools,
     _woke,
-    has_news,
     proposing,
 )
 from .errors import CerebroError
 from .evidence import DecisionKeepJudge, Evidence, Finished, Item, KeepScores, Launch, digest, gather
 from .facts import Extracted
-from .held import own_names
 from .models import PROVIDERS, TokenCount, cost, price_of
-from .project import read_ours
 from .run import DECIDE_NOTE, NOTHING, _Room, hand_in, instructions, opening
 from .runner import (
     COOLING,
@@ -140,9 +137,9 @@ NOT_KNOWN = {UNSEARCHED: "its evidence searches facts by meaning, which asks a m
              UNTOLD: "its evidence tells or takes back a fact, which a dry run does not do, so it cannot tell",
              UNRUN: "its evidence runs a script, which a dry run does not run, so it cannot tell"}
 WRITES = ("create", "set_identity", "write_compilation", "delete_compilation", "set_field", "drop_field", "keep", "append",
-          "set_state", "link", "unlink", "keep_drops")
+          "set_state", "keep_drops")
 READS = ("article", "query", "bound", "named", "keyed", "collections", "record", "records", "rows", "latest",
-         "total", "articles_of", "ties_of", "facts_of", "drops", "cursor", "changed_since",
+         "total", "drops", "cursor", "changed_since",
          "linking_to")
 _GONE = object()
 
@@ -280,7 +277,6 @@ class _Reading:
         kinds = [kind for app in workspace.apps for kind in app.kinds]
         self.handle = Workspace(self.lookup, self.store, kinds, workspace.clock, mask=workspace.mask_every)
         self.overlay = _Workspace(workspace, self.store, self.facts if self.facts is not None else None)
-        self.linked: list[str] = []
         self.unrun = False
         self.capped = ""  # the cap's own line, once a daily cap stops a run
         self.unread = ""  # why a run's evidence may change before it runs, which a dry run cannot read, or empty
@@ -295,8 +291,8 @@ class _Reading:
         return hits
 
     def ready(self, agent: Agent, articles: list[str]) -> None:
-        """Do first what a run by hand does first: birth a fixed agent's article and link the facts the wiki holds."""
-        self.linked += ready_by_hand(self.overlay, agent, articles)  # type: ignore[arg-type]
+        """Do first what a run by hand does first: birth a fixed agent's article."""
+        ready_by_hand(self.overlay, agent, articles)  # type: ignore[arg-type]
 
     def gather(self, agent: Agent, article: str | None, writers: list[str]) -> list[Evidence]:
         workspace = self.workspace
@@ -423,8 +419,6 @@ def _show(workspace: Cerebro, agent: Agent, named: str) -> Shown:
         out = _composer(workspace, reading, agent, article)
     else:
         out = _single(workspace, reading, agent, article)
-    mask = workspace.mask_every()
-    out.notes += [f"a fact did not link: {mask(line)}" for line in reading.linked]
     if isinstance(reading.store, _Overlay) and reading.store.dropped:
         out.notes.append(DROPPED)
     return out
@@ -500,9 +494,7 @@ def _curator(workspace: Cerebro, reading: _Reading, agent: Agent) -> Shown:
 def _curator_view(workspace: Cerebro, reading: _Reading, agent: Agent) -> tuple[_Curation, list[Evidence]]:
     """A curator's view as its run would read it, and the curation it was read through."""
     curation = _Curation(agent, reading.store, workspace.clock, Curated(), reading.facts)  # type: ignore[arg-type]
-    curation.ours = read_ours(workspace.root)
-    curation.sources = list(workspace.connectors)
-    curation.own = own_names(reading.store, workspace.connectors, curation.ours)
+    curation.sources = dict(workspace.connectors)
     return curation, reading.gather(agent, None, [agent.id]) + _beside(curation)
 
 
@@ -820,17 +812,16 @@ def _first_run(reading: _Reading) -> str:
 
 
 def _held_for_first_run(reading: _Reading, first: str) -> str:
-    """Why a writer's run in the first run's build cannot be told now, or empty: the build reads the records held for
-    the first run into facts before its writers run, which asks a model, and discovery holds what it reads first."""
+    """Why a writer's run in the first run's build cannot be told now, or empty: the build reads what the sources
+    listed into facts before its writers run, which asks a model, and discovery lists the sources first."""
     overlay = reading.overlay
     session = first_run._state(overlay) or {}  # type: ignore[arg-type]
-    held = sum(len(reading.store.state(f"held:{name}") or []) for name in sorted(overlay.connectors))
     if first == FIRST_RUN and overlay.connectors and not session.get("read"):
         return ("the first run reads the sources and holds what they list, and its build reads those records into "
                 "facts before this runs, which asks a model, so a dry run cannot tell")
-    if held:
-        return (f"the first run's build reads the {held} record{'' if held == 1 else 's'} held for it into facts "
-                "before this runs, which asks a model, so a dry run cannot tell")
+    if any(reading.store.state(f"held:{name}") for name in overlay.connectors):
+        return ("the first run's build reads what the sources listed into facts before this runs, which asks a "
+                "model, so a dry run cannot tell")
     return ""
 
 
@@ -881,7 +872,7 @@ def _curator_stale(reading: _Reading, agent: Agent, woke: str) -> Row:
     _, view = _curator_view(reading.workspace, reading, agent)
     if (unknown := _unknown(reading, agent.target, [agent.id])) is not None:
         return unknown[0]
-    if not has_news(reading.store, agent, view):
+    if reading.store.state(f"curated:{agent.id}") == digest(agent, view):
         return Row(agent.target, "fresh", agent.id)
     never = reading.store.state(f"curated:{agent.id}") is None
     return Row(agent.target, "stale", agent.id, "it never finished a run" if never else "its evidence moved")
