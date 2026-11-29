@@ -150,7 +150,7 @@ def test_an_admit_of_a_path_a_merge_led_away_is_refused_naming_the_article_it_le
         assert w.store.article("things/birch").identity.status == "merged"
 
 
-def test_an_admit_that_carries_out_a_callers_ask_of_an_article_there_closes_the_ask_and_names_it(
+def test_an_admit_that_carries_out_a_callers_request_of_an_article_there_closes_it_and_names_it(
         tmp_path: Path) -> None:
     with workspace(tmp_path) as w:
         act(w, "admit", article="things/patricia-quill", frontmatter={"title": "Pat Quill"})
@@ -159,7 +159,7 @@ def test_an_admit_that_carries_out_a_callers_ask_of_an_article_there_closes_the_
         w.agent_run.calls[:] = [("admit", answer)]  # type: ignore[attr-defined]
         done = w.curate(w.agent("things/curator"))  # type: ignore[arg-type]
         [reply] = [e.text for e in done.run.transcript if e.role == "tool"]  # type: ignore[union-attr]
-        assert "things/patricia-quill is in the working set already: the ask is answered" in reply, reply
+        assert "things/patricia-quill is in the working set already: nothing is admitted, and the request is carried out" in reply, reply
         assert f"'carried_out': ['{asked}']" in reply, reply
         assert done.admitted == [] and done.carried == [asked]  # the run admitted nothing
 

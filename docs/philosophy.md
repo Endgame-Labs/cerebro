@@ -64,7 +64,7 @@ Every decision about an article is a proposal: who asked, what for, who decided,
 A few rules follow:
 
 - **Your decision stands.** A curator does not undo it, yes or no, until a new fact or record about it arrives.
-- **A second proposal adds information.** It is filed beside the first, not refused. Only the same ask from the same caller, while it still waits, is refused.
+- **A second proposal adds information.** It is filed beside the first, not refused. Only the same request from the same caller, while it still waits, is refused.
 - **A command means the same everywhere.** It does the same thing and gives the same answer at the command line, over MCP, and over the JSON API.
 
 ## Your files decide

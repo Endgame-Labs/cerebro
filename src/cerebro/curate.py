@@ -327,8 +327,8 @@ def turned_down(store: Store, extraction: Extraction | None, kind: str, target: 
     if latest is None or not _undoes(act, latest) or _news(store, extraction, sorted(thing), latest.payload,
                                                            _when(latest)):
         return ""
-    asks = "" if not named else (f". The ask this act carries out, {', '.join(q.id for q in named)}, stays accepted "
-                                 f"until then, or until a caller asks for {' and '.join(sorted(thing))} itself")
+    asks = "" if not named else (f". The request this act carries out, {', '.join(q.id for q in named)}, stays "
+                                 f"accepted until then, or until a caller asks for {' and '.join(sorted(thing))} itself")
     return _refusal(store, latest, act) + asks
 
 
@@ -601,8 +601,8 @@ def _admit(store: Store, p: Proposal, at: str) -> tuple[dict[str, Any], str]:
     held = store.article(follow(p.target, redirects(store)))
     if held is not None and held.identity.status == "active" and any(
             not carried_out(q) for q in proposals(store, "accepted") if q.id in p.cites):
-        return {"at": at, "article": held.identity.id}, (f"{held.identity.id} is in the working set already: the "
-                                                         "ask is answered, and nothing is admitted.")
+        return {"at": at, "article": held.identity.id}, (f"{held.identity.id} is in the working set already: nothing "
+                                                         "is admitted, and the request is carried out.")
     front, found = dict(p.payload.get("frontmatter") or {}), _free(store, p.target)
     if found is None:
         collection, _, slug = p.target.rpartition("/")
@@ -1211,7 +1211,7 @@ def _waiting(mine: list[Proposal], others: list[Proposal]) -> list[Evidence]:
     out = []
     if mine:
         lines = [("Admits you filed as proposals that no caller has decided yet, each on the day it was filed. "
-                  "Admit one again only to add to it: a caller decides the asks of one article as one."), ""]
+                  "Admit one again only to add to it: a caller decides the requests for one article as one."), ""]
         for p in mine[:MAX_WAITING]:
             into = p.target.rpartition("/")[0]
             elsewhere = f", into {into}" if into != p.by.name.rpartition("/")[0] else ""

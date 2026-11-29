@@ -495,7 +495,7 @@ def test_a_curator_does_not_undo_what_a_caller_decided_until_something_new_arriv
     assert run(store, ("admit", {"article": "things/alder", "frontmatter": {"title": "Alder"},
                                  "reason": "the one meant", "proposals": [bolt]}), at=hour(2)) == [(
         refusal(f"a caller archived things/alder in {gone}: we stopped buying: an admit of it is not done {lift}. "
-                f"The ask this act carries out, {bolt}, stays accepted until then, or until a caller asks for "
+                f"The request this act carries out, {bolt}, stays accepted until then, or until a caller asks for "
                 "things/alder itself"))]
     assert row(store, bolt).status == "accepted"
     back = told(store, "article.admit", "things/alder", "bring Alder back", hour(3))
