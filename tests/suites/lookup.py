@@ -128,7 +128,7 @@ def test_every_operation_takes_a_caller_it_can_name(lookup: Lookup) -> None:
         lookup.query(Caller("you", "robot"), "projects")
 
 
-def test_find_resolves_a_name_an_id_a_path_a_key_and_an_email_by_its_domain(parts: tuple[Lookup, Store]) -> None:
+def test_find_resolves_a_name_an_id_a_path_and_any_value_of_a_key(parts: tuple[Lookup, Store]) -> None:
     lookup, store = parts
     store.create(Identity("teams/west", "teams", "West", keys={"email": ["west@example.com"], "domain": ["west.example"]}))
     store.write_compilation(Compilation("teams/west", "Overview", "West sells.", by="teams/article"))
@@ -138,7 +138,8 @@ def test_find_resolves_a_name_an_id_a_path_a_key_and_an_email_by_its_domain(part
     assert lookup.find(YOU, "projects/vega").matched_on == {"projects/vega": "id"}
     assert lookup.find(YOU, "articles/projects/vega.md").matched_on == {"projects/vega": "path"}
     assert lookup.find(YOU, "WEST@example.com").matched_on == {"teams/west": "email"}
-    assert lookup.find(YOU, "ada@west.example").matched_on == {"teams/west": "domain"}
+    assert lookup.find(YOU, "west.example").matched_on == {"teams/west": "domain"}
+    assert lookup.find(YOU, "ada@west.example").matches == []  # an email is not its domain
     assert lookup.find(YOU, "Orion").matches == []
     with pytest.raises(OperationError, match="find needs a name"):
         lookup.find(YOU, " ")

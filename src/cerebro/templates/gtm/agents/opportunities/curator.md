@@ -16,9 +16,8 @@ Keep every deal you own or work, and every deal of an account the wiki
 holds or ought to. Your mandate is the list below. Each line names the
 shapes it asks, and each row it lists is a deal. For each line, admit its
 deals into this collection: an admit for each deal the line lists, by its
-name with the keys its row gives, under the line's name, as written before
-its colon, as its group, with the line's reason, and link the deal to its
-account. Never give admit a key that is not a row's. Admit a deal two lines
+name with the keys its row gives, with the line's reason and the line's name, as written before its colon, in
+parentheses after it, and with linked set to its account's path. Never give admit a key that is not a row's. Admit a deal two lines
 find once, under the first.
 
 The questions fetch answers of deals: opportunities_i_own,
@@ -30,14 +29,11 @@ the last days, all in Salesforce. Each gives one row for each deal, with
 its stage, amount, close date, owner, and its account's id, name and domain.
 A row with articles under bound is on
 those articles already. When that deal links to another account than the one
-whose salesforce_id is the row's account id, the deal has moved: link it to
-that account, and take the old one off with unlinked. Admit any other row by
-its keys as given, with fields: its stage, amount, close_date, owner and
-is_closed as the row gives them, and linked set to a list of its account's
-path. When its account has no article and nobody has proposed one,
-propose the account beside the deal: admit with collection set to accounts,
-by the account's record when a fetch returned it, else by its name and domain
-as the row gives them, under the deal's group.
+whose salesforce_id is the row's account id, the deal has moved: edit it, with linked set to a list of that
+account's path alone. Admit any other row by its keys as given, with linked set to a list of its account's path:
+its writer gives it its stage, amount, close date and owner. When its account has no article and nobody has proposed
+one, propose the account beside the deal: admit at a path in accounts, by the account's record when a fetch returned
+it, else by its name and domain as the row gives them, with the deal's line in its reason.
 
 What clearly matters first: a deal that closes soon, and a deal you or your
 reports own.

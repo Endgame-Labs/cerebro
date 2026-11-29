@@ -49,6 +49,7 @@ from typing import Any
 import yaml
 
 from cerebro.app import Cerebro
+from cerebro.records import _slug
 from cerebro.run import AgentRun
 
 YOU, NAME = "ann@ourco.example", "Ann Lee"
@@ -147,12 +148,15 @@ def stand_in(root: Path, teammates: bool) -> Cerebro:
                       keys={"email": re.findall(r"<([^>]+)>", text)}, fields={"subject": text.splitlines()[0]},
                       body=text) for n, text in enumerate(NOTES.values())]
     script = {
-        "accounts/curator": [("admit", {"name": name, "keys": {"domain": [domain]}, "reason": "Named on two notes.",
-                                        "group": "named in your notes"}) for domain, name in OUTSIDE.items()],
-        "people/curator": [("admit", {"name": name, "keys": {"email": [address]}, "reason": "On a note.",
-                                      "group": "named in your notes"}) for address, name in PEOPLE.items()],
-        f"{TEAM}/curator": [("admit", {"name": name, "keys": {"email": [address]}, "reason": "On the notes.",
-                                       "group": "named in your notes"}) for address, name in COLLEAGUES.items()],
+        "accounts/curator": [("admit", {"article": f"accounts/{_slug(name)}",
+                                        "frontmatter": {"title": name, "identity": {"domain": [domain]}},
+                                        "reason": "Named on two notes. (named in your notes)"}) for domain, name in OUTSIDE.items()],
+        "people/curator": [("admit", {"article": f"people/{_slug(name)}",
+                                      "frontmatter": {"title": name, "identity": {"email": [address]}},
+                                      "reason": "On a note. (named in your notes)"}) for address, name in PEOPLE.items()],
+        f"{TEAM}/curator": [("admit", {"article": f"{TEAM}/{_slug(name)}",
+                                       "frontmatter": {"title": name, "identity": {"email": [address]}},
+                                       "reason": "On the notes. (named in your notes)"}) for address, name in COLLEAGUES.items()],
     }
 
     class Scripted(AgentRun):
@@ -164,8 +168,9 @@ def stand_in(root: Path, teammates: bool) -> Cerebro:
             # a curator carries out what was approved of its collection, naming it, as a real one does on its next run
             approved = [p for p in proposals(made.store, "accepted") if not carried_out(p)
                         and p.target.startswith(agent.target + "/")] if agent.role == "curator" else []
-            calls = [("admit", {"name": p.payload["name"], "keys": p.payload.get("keys", {}), "reason": "Approved.",
-                                "proposals": [p.id]}) for p in approved] or (
+            calls = [("admit", {"article": p.target,
+                                "frontmatter": p.payload.get("frontmatter") or {},
+                                "reason": "Approved.", "proposals": [p.id]}) for p in approved] or (
                 list(script.get(agent.id, [])) if agent.role == "curator" else [])
             done = ScriptedRun(lambda p: {} if agent.role == "curator" else cite(p), calls).run(
                 agent, evidence, tools, budget)

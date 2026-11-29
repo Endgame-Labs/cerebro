@@ -33,8 +33,8 @@ email, never by their account's domain: a domain names everyone at the
 company, so a second person keyed by it would land on the first one's
 article. An address at the account's domain places them there, and on the
 first run hangs them off that account's proposal. Admit each person who
-meets the bar above by their record, under the line's name, as written
-before its colon, as its group, and a person two lines find once, under
+meets the bar above by their record, with the line's name, as written
+before its colon, in parentheses after the reason, and a person two lines find once, under
 the first. Admit at most 50 a run.
 
 - on your accounts: ask your CRM for `contacts_on_my_accounts`, the
@@ -63,14 +63,13 @@ the first. Admit at most 50 a run.
   words of a note or a fact that places someone on our side. A person nothing
   marks so is not on your side: never leave them out as perhaps on it.
 
-Admit each person with fields linked set to a list of the path of the account
+Admit each person with frontmatter linked set to a list of the path of the account
 they are placed at. When that account has no article and nobody has proposed
-one, propose it beside the person: admit with collection set to accounts, by
+one, propose it beside the person: admit at a path in accounts, by
 the account's record when a fetch returned it, else by the company's name and
-domain, under the person's group. When a row with articles under bound gives
-an account other than the one that person links to, they have moved: link the
-article to the account article that holds the row's account, and take the old
-one off with unlinked.
+domain, with the person's line in its reason. When a row with articles under bound gives
+an account other than the one that person links to, they have moved: edit the
+article, with linked set to a list of the path of the account article that holds the row's account alone.
 
 What clearly matters first: a person with a role on an open deal, and a
 person on a call coming up.

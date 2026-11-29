@@ -109,8 +109,9 @@ def stand_in(root: Path) -> Cerebro:
     records = [Record(id=f"n{n}", source="notes", revision="1", at=f"2026-11-{3 + n:02d}T09:00:00Z",
                       keys={"email": re.findall(r"<([^>]+)>", text)}, fields={"subject": text.splitlines()[0]},
                       body=text) for n, text in enumerate(NOTES.values())]
-    calls = [*(("admit", {"name": name, "keys": {"email": [address]}, "reason": "Attendee at the account's domain.",
-                          "group": "in your meetings"}) for name, address in PLACED.items()),
+    calls = [*(("admit", {"article": f"people/{_slug(name)}",
+                          "frontmatter": {"title": name, "identity": {"email": [address]}},
+                          "reason": "Attendee at the account's domain. (in your meetings)"}) for name, address in PLACED.items()),
              *(("leave_out", {"name": name, "reason": "No address, and no fact places them yet."}) for name in BARE),
              *(("leave_out", {"name": name, "reason": "An address at no account's domain, and no fact places them."})
                for name in ELSEWHERE),

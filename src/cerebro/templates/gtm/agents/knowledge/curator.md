@@ -43,8 +43,8 @@ punctuation, such as Pilot success criteria and Pilot: success criteria,
 make one file name and so one article: give two topics names that set them
 apart, and give a second name for the same topic as an alias. Admit at most
 10 topics a run, and give each a
-one-line reason that names the documents or calls behind it, under the group
-from your documents or from calls.
+one-line reason that names the documents or calls behind it, ending in "(from your documents)" or "(from
+calls)".
 
 When your evidence says a document's facts were left out, look up what you
 need before you admit what you have not read: its line names each

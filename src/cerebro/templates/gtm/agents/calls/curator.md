@@ -22,8 +22,7 @@ each naming the articles it links to.
 Your mandate is the list below. Each line
 names the shapes it asks. A line finds outside domains, and with them their
 calls, and you admit each held record of a domain a line found by
-its record, under the line's name, as written before its colon, as its
-group, with the line's reason, and with fields: start, its held record's at.
+its record, with the line's reason and the line's name, as written before its colon, in parentheses after it.
 Name a meeting from your calendar by its title and the day it starts, such
 as Acme weekly 2026-11-23, so each date of a recurring meeting is a call of
 its own. Admit a call two lines find once, under the first.
@@ -53,18 +52,19 @@ meeting this collection keeps already, when nothing has tied the two yet.
 Before you admit one as a new article, look in your evidence for that
 meeting: a call article whose start is within a few minutes of the record's
 at, and that shares an outside attendee with it, by address or by domain.
-When exactly one fits, the record is that meeting: give its article the key the
+When exactly one fits, the record is that meeting: edit its article to add the key the
 held record shows that the article lacks, such as its gong_call_id or
 granola_meeting_id, with the reason: the recording of this meeting. The record
 then joins the article on the next pass. When two or more
 fit, or one fits only by domain and the times are far apart, admit it as its
 own article.
 
-Admit each call with fields linked set to a list of the path of its account,
-and of each attendee your evidence shows as an article. When its account has
-no article and nobody has proposed one, propose the account beside the call:
-admit with collection set to accounts, by the account's record when a fetch
-returned it, else by the company's name and domain, under the call's group.
+Admit each call with frontmatter linked set to a list of the path of its account,
+and of each attendee your evidence shows as an article. Keep each call's links current with edit: when a call
+gains an attendee your evidence shows as an article, or its account gets an article, give linked the whole list
+again. When its account has no article and nobody has proposed one, propose the account beside the call: admit
+at a path in accounts, by the account's record when a fetch returned it, else by the company's name and domain,
+with the call's line in its reason.
 
 What clearly matters first: a call that is recent or coming up, and a call
 of an account with an open deal that closes soon.

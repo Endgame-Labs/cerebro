@@ -25,7 +25,7 @@ it, by setting linked to a list of their ids, such as
 papers/halvorsen-et-al-2023, as you admit it. A paper the notes say bears on
 the idea belongs in the list whichever way it cuts. When a paper article
 appears, or a new note ties a paper to an idea you keep, give the idea its
-new list with link and a one-line reason. Link only papers your evidence
+new list with edit and a one-line reason. Link only papers your evidence
 lists as articles.
 
 Admit each with a one-line reason that names the notes behind it.
