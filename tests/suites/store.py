@@ -10,7 +10,7 @@ import pytest
 from cerebro.article import Citation, Compilation, Identity, Property
 from cerebro.caller import Caller
 from cerebro.connector import Record
-from cerebro.store import MENTIONS, RECORD, SUBJECT, PropertyError, Store, StoreError, Where
+from cerebro.store import PropertyError, Store, StoreError, Where
 
 YOU = Caller("you", "person")
 SYNC = Caller("crm", "source")
@@ -231,16 +231,6 @@ def test_state_keeps_a_value_by_key_and_gives_the_keys_that_end_alike(store: Sto
     assert sorted(store.states_ending("/r 1")) == ["saved:mail/r 1", "saved:notes/a/r 1"]
 
 
-def test_a_fact_links_to_many_articles_once_each(store: Store) -> None:
-    make(store, "projects/apollo")
-    make(store, "teams/apollo")
-    store.link("f_1", ["projects/apollo", "teams/apollo"])
-    store.link("f_1", ["projects/apollo"])
-    store.link("f_2", ["projects/apollo"])
-    assert store.facts_of("projects/apollo") == ["f_1", "f_2"]
-    assert store.facts_of("teams/apollo") == ["f_1"]
-
-
 def test_what_changed_after_a_cursor_names_each_kind_and_id_once(store: Store) -> None:
     make(store, "projects/old")
     mark = store.cursor()
@@ -256,8 +246,6 @@ def test_what_changed_after_a_cursor_names_each_kind_and_id_once(store: Store) -
                        ("state", "cursor:notes")]
     assert later == store.cursor() > mark
     assert store.changed_since(later) == ([], later)
-    store.link("f_1", ["projects/old"])
-    assert store.changed_since(later)[0] == [("article", "projects/old")]
 
 
 def test_a_fields_time_is_kept_in_utc_and_a_time_with_no_offset_is_refused(store: Store) -> None:
@@ -269,7 +257,7 @@ def test_a_fields_time_is_kept_in_utc_and_a_time_with_no_offset_is_refused(store
             store.set_field("projects/apollo", "stage", Property("x", YOU, bad))
 
 
-def test_an_identity_can_change_after_birth_and_a_link_can_be_taken_back(store: Store) -> None:
+def test_an_identity_can_change_after_birth(store: Store) -> None:
     store.create(Identity("projects/apollo", "projects", "Apollo", {"email": ["old@apollo.example"]}))
     store.set_identity(Identity("projects/apollo", "projects", "Apollo Launch", {"domain": ["apollo.example"]},
                                 "archived", YOU, T2))
@@ -278,9 +266,6 @@ def test_an_identity_can_change_after_birth_and_a_link_can_be_taken_back(store: 
     assert store.bound("domain", "apollo.example") == store.named("apollo launch") == ["projects/apollo"]
     with pytest.raises(StoreError):
         store.set_identity(Identity("projects/apollo", "teams"))
-    store.link("f_1", ["projects/apollo"])
-    store.unlink("f_1", ["projects/apollo", "projects/none"])
-    assert store.facts_of("projects/apollo") == []
 
 
 def test_one_property_name_holds_a_date_in_one_collection_and_text_or_a_number_in_another(store: Store) -> None:
@@ -345,20 +330,6 @@ def test_state_keeps_any_json_value_and_refuses_one_that_is_not(store: Store) ->
     assert store.state("k") == {"page": [1]}
 
 
-def test_a_link_taken_back_and_made_again_goes_last_and_only_a_real_change_is_recorded(store: Store) -> None:
-    make(store, "projects/apollo")
-    store.link("f_1", ["projects/apollo"])
-    store.link("f_2", ["projects/apollo"])
-    mark = store.cursor()
-    store.unlink("f_9", ["projects/apollo"])
-    store.link("f_2", ["projects/apollo"])
-    assert store.changed_since(mark) == ([], mark)
-    store.unlink("f_1", ["projects/apollo"])
-    store.link("f_1", ["projects/apollo"])
-    assert store.facts_of("projects/apollo") == ["f_2", "f_1"] and store.facts_of("projects/none") == []
-    assert store.changed_since(mark)[0] == [("article", "projects/apollo")]
-
-
 def test_an_identity_change_is_a_change_and_one_to_an_article_that_is_not_there_is_refused(store: Store) -> None:
     make(store, "projects/apollo")
     mark = store.cursor()
@@ -388,40 +359,15 @@ def test_changes_page_by_cursor_each_page_holding_only_what_came_after_the_last(
     assert store.changed_since(later) == ([], later)
 
 
-def test_links_keep_when_a_fact_was_learned_and_keys_and_collections_read_across(store: Store) -> None:
+def test_keys_and_collections_read_across_and_a_compilation_keeps_when_it_started(store: Store) -> None:
     store.create(Identity("projects/apollo", "projects", "Apollo", {"email": ["team@apollo.example"],
                                                                      "domain": ["apollo.example"]}))
     store.create(Identity("teams/apollo", "teams", "Apollo", {"slack": ["APOLLO.example"]}))
     store.create(Identity("notes/deep/one", "notes/deep", "One"))
     assert store.keyed("apollo.example") == ["projects/apollo", "teams/apollo"]
     assert store.collections() == ["notes/deep", "projects", "teams"]
-    store.link("f_1", ["projects/apollo", "teams/apollo"], at="2026-11-01T10:00:00+01:00")
-    store.link("f_2", ["projects/apollo"], at="2026-11-01T09:30:00Z")
-    store.link("f_3", ["projects/apollo"])
-    assert store.articles_of("f_1") == ["projects/apollo", "teams/apollo"] and store.articles_of("f_9") == []
-    assert store.facts_of("projects/apollo") == ["f_1", "f_2", "f_3"]
-    assert store.facts_of("projects/apollo", since="2026-11-01T09:00:00Z") == ["f_1", "f_2"]
-    assert store.facts_of("projects/apollo", since="2026-11-01T09:15:00Z") == ["f_2"]
     store.write_compilation(Compilation("notes/deep/one", "Body", "x", by="a", at=T2, started=T1))
     assert store.article("notes/deep/one").compilations[0].started == T1
-
-
-def test_a_link_says_how_its_fact_is_tied_and_reads_each_fact_and_article_once(store: Store) -> None:
-    store.link("f_1", ["people/ada", "projects/apollo"], at="2026-11-01T09:00:00Z", how=MENTIONS)
-    store.link("f_1", ["projects/apollo"], at="2026-11-05T09:00:00Z", how=RECORD)
-    store.link("f_1", ["projects/apollo"], how=SUBJECT)
-    store.link("f_2", ["projects/apollo"], at="2026-11-03T09:00:00Z")
-    assert store.ties_of("f_1") == {"people/ada": [MENTIONS], "projects/apollo": [SUBJECT, MENTIONS, RECORD]}
-    assert store.ties_of("f_2") == {"projects/apollo": [SUBJECT]} and store.ties_of("f_9") == {}
-    assert store.articles_of("f_1") == ["people/ada", "projects/apollo"]
-    assert store.facts_of("projects/apollo") == ["f_1", "f_2"]
-    assert store.facts_of("projects/apollo", since="2026-11-02T00:00:00Z") == ["f_2"]  # f_1 keeps its first time
-    store.unlink("f_1", ["projects/apollo"], MENTIONS)
-    assert store.ties_of("f_1")["projects/apollo"] == [SUBJECT, RECORD]
-    store.unlink("f_1", ["projects/apollo"])
-    assert store.ties_of("f_1") == {"people/ada": [MENTIONS]} and store.facts_of("projects/apollo") == ["f_2"]
-    with pytest.raises(StoreError, match="one of subject, mentions, record, and got 'filed'"):
-        store.link("f_1", ["projects/apollo"], how="filed")
 
 
 def test_the_latest_row_per_id_reads_a_log_of_states(store: Store) -> None:

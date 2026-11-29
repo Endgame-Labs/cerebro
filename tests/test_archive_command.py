@@ -20,6 +20,7 @@ from cerebro.caller import Caller
 from cerebro.cli import main
 from cerebro.curate import run_curator, yes_left
 from cerebro.fakes import FakeConnector, FakeExtraction, ScriptedRun
+from cerebro.lookup import reads
 from cerebro.records import Proposal, proposals, propose
 
 
@@ -209,7 +210,7 @@ def test_its_file_parts_facts_claims_keys_and_runs_stay(
     with w.open() as workspace:
         article = workspace.store.article("things/blue-widget")
         assert article.identity.status == "archived" and [s.by for s in article.compilations] == ["things/article"]
-        assert workspace.store.facts_of("things/blue-widget") == told.facts
+        assert set(told.facts) <= {f.id for f in reads(workspace.store, workspace.extraction, "things/blue-widget")}
         assert article.properties["colour"].value == "blue"
         assert workspace.store.bound("code", "bw-1") == ["things/blue-widget"]
         assert workspace.store.rows("agent-runs")[0].data["agent"] == "things/article"

@@ -742,19 +742,12 @@ def _merge(store: Store, p: Proposal, at: str) -> tuple[dict[str, Any], str]:
                                 "reason": p.reason})
         return {"at": at, "article": a.id, "distinct": [a.id, b.id]}, f"{a.id} and {b.id} are kept apart."
     back, before = brought_back(store, a.id, b.id), [*_parts(store, a.id), *_parts(store, b.id)]
-    moved = [f for f in store.facts_of(b.id) if f not in store.facts_of(a.id)]
-    shared = {f: [how for how in store.ties_of(f).get(b.id, []) if how not in store.ties_of(f).get(a.id, [])]
-              for f in store.facts_of(b.id) if f not in moved}
-    shared = {f: hows for f, hows in shared.items() if hows}
     store.append("merges", {"at": at, "merge": [a.id, b.id], "into": a.id, "by": p.by.name, "proposal": p.id,
                             "reason": p.reason})
     a.status = "active" if "active" in (a.status, b.status) else a.status
     set_ = _restate(store, a, _whole(a, p.payload.get("frontmatter") or {}), p.by, at)
     store.set_identity(Identity(b.id, b.collection, b.title, {}, "merged", b.admitted_by, b.admitted_at,
                                 b.admitted_reason))
-    for fact in [*moved, *shared]:
-        for how in shared.get(fact) or store.ties_of(fact).get(b.id, []):
-            store.link(fact, [a.id], at, how)
     store.append("merges", {"at": at, "redirect": b.id, "to": a.id, "path": b.id})
     drop_material(store, b.id, a.id)
     applied, line = _changed(store, a.id, at, set_, before, [a.id], {"merged": b.id})

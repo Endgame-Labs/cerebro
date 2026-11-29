@@ -532,9 +532,7 @@ def test_each_gtm_template_file_that_writes_an_article_compiles(tmp_path: Path) 
 
     note = Record(id="local/acme.md", source="local", revision="1", at="2026-11-10T09:00:00Z",
                   body="Ann said Acme renewed its pilot.")
-    for fact in extraction.extract(note).facts:  # one fact on each article, so each agent has something to cite
-        store.link(fact.id, [identity.id for c in store.collections() for identity in
-                             (a.identity for a in store.query(c))])
+    extraction.extract(note)
     run = ScriptedRun(lambda p: {"Summary": "Nothing yet."})
     wrote, not_built, waited = [], [], []
     for agent in agents:
@@ -785,7 +783,6 @@ def test_an_evidence_function_gets_the_workspace_handle_and_grounding_reads_the_
                 [Quote("We moved it to May.", "Ann")])
     facts.by_record["n1"] = [fact]
     store.create(Identity("reports/weekly", "reports", "Weekly"))
-    store.link("f_1", ["reports/weekly"])
     store.set_field("reports/weekly", "owner", Property("Ann", Caller("you", "person"), "2026-11-01T00:00:00Z"))
     seen: list[Any] = []
 

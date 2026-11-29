@@ -45,14 +45,11 @@ from .run import RUN_ID, AgentRun, Entry, Rewriter, Run, Usage
 from .search import Hit, Index
 from .secrets import Secrets, _check_value, _not_found, changed, check_name
 from .store import (
-    SUBJECT,
-    TIES,
     LogRow,
     Store,
     StoreError,
     Where,
     check_id,
-    check_tie,
     check_value,
     check_where,
     compares,
@@ -249,8 +246,6 @@ class MemoryStore(Store):
         self.kept: dict[str, Record] = {}
         self.logs: list[LogRow] = []
         self.values: dict[str, Any] = {}
-        self.links: list[tuple[str, str, str]] = []
-        self.learned: dict[tuple[str, str], str] = {}
         self.history: list[tuple[str, str]] = []
         self.kept_drops: dict[str, dict[str, Any]] = {}
         self._exclusive = threading.RLock()
@@ -415,42 +410,6 @@ class MemoryStore(Store):
         self.values[key] = deepcopy(value)
         self.history.append(("state", key))
 
-    def link(self, fact_id: str, article_ids: list[str], at: str = "", how: str = SUBJECT) -> None:
-        check_tie(how)
-        learned = utc(at, fact_id, "learned") if at else ""
-        for article_id in article_ids:
-            first = (fact_id, article_id) not in self.learned
-            if (fact_id, article_id, how) not in self.links:
-                self.links.append((fact_id, article_id, how))
-            if first:
-                self.learned[(fact_id, article_id)] = learned
-                self.history.append(("article", article_id))
-
-    def unlink(self, fact_id: str, article_ids: list[str], how: str | None = None) -> None:
-        for article_id in article_ids:
-            gone = [link for link in self.links if link[:2] == (fact_id, article_id) and how in (None, link[2])]
-            for link in gone:
-                self.links.remove(link)
-            if not any(link[:2] == (fact_id, article_id) for link in self.links):
-                self.learned.pop((fact_id, article_id), None)
-            if gone:
-                self.history.append(("article", article_id))
-
-    def articles_of(self, fact_id: str) -> list[str]:
-        return list(dict.fromkeys(article for fact, article, _ in self.links if fact == fact_id))
-
-    def ties_of(self, fact_id: str) -> dict[str, list[str]]:
-        found: dict[str, list[str]] = {}
-        for fact, article, how in self.links:
-            if fact == fact_id:
-                found.setdefault(article, []).append(how)
-        return {id: sorted(hows, key=TIES.index) for id, hows in found.items()}
-
-    def facts_of(self, article_id: str, since: str | None = None) -> list[str]:
-        floor = utc(since, article_id, "since") if since is not None else None
-        return list(dict.fromkeys(fact for fact, article, _ in self.links if article == article_id
-                                  and (floor is None or "" < self.learned[(fact, article)] >= floor)))
-
     def keep_drops(self, document: str, drops: dict[str, Any] | None) -> None:
         self.kept_drops.pop(document, None)
         if drops is not None:
@@ -478,7 +437,7 @@ def _locked(write: Callable[..., Any]) -> Callable[..., Any]:
 # thread then never lands while `exclusive` copies the dicts it would roll back to
 for _write in (MemoryStore.create, MemoryStore.set_identity, MemoryStore.write_compilation, MemoryStore.delete_compilation,
                MemoryStore.set_field, MemoryStore.drop_field, MemoryStore.keep, MemoryStore.append, MemoryStore.set_state,
-               MemoryStore.link, MemoryStore.unlink, MemoryStore.keep_drops):
+               MemoryStore.keep_drops):
     setattr(MemoryStore, _write.__name__, _locked(_write))
 
 

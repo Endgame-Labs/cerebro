@@ -147,7 +147,7 @@ def test_find_resolves_a_name_an_id_a_path_and_any_value_of_a_key(parts: tuple[L
         lookup.find(YOU, " ")
 
 
-def test_tell_keeps_its_record_whole_and_links_its_facts_to_the_target(parts: tuple[Lookup, Store]) -> None:
+def test_tell_keeps_its_record_whole_and_its_target_reads_its_facts(parts: tuple[Lookup, Store]) -> None:
     lookup, store = parts
     result = lookup.tell(YOU, "The review moved to April.", "projects/apollo", as_="fact")
     assert isinstance(result, TellResult) and result.record and result.proposals == []

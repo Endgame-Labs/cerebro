@@ -15,6 +15,7 @@ from cerebro.article import Identity, Property
 from cerebro.budget import Caps, Ledger
 from cerebro.caller import Caller
 from cerebro.fakes import FakeDecider, FakeExtraction, MemoryStore, ScriptedRun
+from cerebro.lookup import reads
 from cerebro.models import DEFAULTS, TokenCount
 from cerebro.records import (
     RETRY,
@@ -116,13 +117,12 @@ def test_a_refused_decide_leaves_no_mark_on_an_articles_copy(tmp_path: Any) -> N
 def test_a_told_merge_names_the_other_article_and_a_told_split_of_a_merged_path_is_answered_on_its_survivor(store: Store,
                                                                                          tmp_path: Path) -> None:
     clock = Ticking()
-    store.link("f_1", ["projects/vega"])
     merged = tell(store, None, YOU, "Merge this with Vega.", "projects/apollo", kind="merge", clock=clock)
     [row] = proposals(store)
     assert (row.status, row.payload, row.applied) == ("accepted", {"with": "projects/vega"}, {})
     carry_out(store, tmp_path, "merge", article="projects/apollo", other="projects/vega", proposals=merged.proposals,
               frontmatter={"identity": {"code": ["apollo", "vega"]}})
-    assert store.bound("code", "vega") == ["projects/apollo"] and "f_1" in store.facts_of("projects/apollo")
+    assert store.bound("code", "vega") == ["projects/apollo"]
     assert store.article("projects/vega").identity.status == "merged"
     split = tell(store, None, YOU, "Split it back out.", "projects/vega", kind="split", clock=clock)
     assert proposals(store)[-1].payload == {"text": "Split it back out."}
@@ -150,13 +150,12 @@ def test_who_is_asking_decides_what_they_may_do_and_a_refused_tell_leaves_nothin
     assert retract(store, facts, YOU, told.facts[0]).withdrew == told.facts
 
 
-def test_a_tell_to_a_merged_id_links_its_fact_to_the_survivor(store: Store,
-                                                                                       tmp_path: Path) -> None:
+def test_a_tell_to_a_merged_id_is_read_by_the_survivor(store: Store, tmp_path: Path) -> None:
     clock, facts = Ticking(), FakeExtraction()
     merged = tell(store, None, YOU, "Merge this with Vega.", "projects/apollo", kind="merge", clock=clock)
     carry_out(store, tmp_path, "merge", article="projects/apollo", other="projects/vega", proposals=merged.proposals)
     told = tell(store, facts, YOU, "Vega ships in May.", "projects/vega", as_="fact", clock=clock)
-    assert store.facts_of("projects/apollo") == told.facts and store.facts_of("projects/vega") == []
+    assert [f.id for f in reads(store, facts, "projects/apollo")] == told.facts
 
 
 
@@ -225,7 +224,7 @@ def _stage(store: Store) -> Any:
     return held.value if held is not None else None
 
 
-def test_a_told_fact_links_to_its_target_whatever_its_subject(store: Store) -> None:
+def test_a_told_fact_reaches_its_target_whatever_its_subject(store: Store) -> None:
     class Elsewhere(FakeExtraction):
         def extract(self, record: Any) -> Any:
             extracted = super().extract(record)
@@ -233,8 +232,9 @@ def test_a_told_fact_links_to_its_target_whatever_its_subject(store: Store) -> N
                 fact.subject, fact.mentions = "the spring review", []
             return extracted
 
-    told = tell(store, Elsewhere(), YOU, "The review moved to April.", "projects/apollo")
-    assert store.facts_of("projects/apollo") == told.facts
+    layer = Elsewhere()
+    told = tell(store, layer, YOU, "The review moved to April.", "projects/apollo")
+    assert [f.id for f in reads(store, layer, "projects/apollo")] == told.facts
 
 
 def test_an_accepted_fact_retract_takes_the_fact_back_and_a_source_takes_back_only_its_own(store: Store) -> None:
@@ -283,7 +283,8 @@ def test_a_tell_that_states_and_asks_gives_facts_on_its_target_and_a_proposal_fr
     facts, decider, text = FakeExtraction(), FakeDecider(STATES_THEN_ASKS), "The review moved to April. Lead with the risk."
     told = tell(store, facts, YOU, text, "projects/apollo", decider=decider, clock=Ticking())
     assert len(decider.asked) == 1 and store.record(told.record).body == text
-    assert store.facts_of("projects/apollo") == told.facts and [f.text for f in facts.facts(ids=told.facts)] == [
+    assert [f.id for f in reads(store, facts, "projects/apollo")] == told.facts and [
+        f.text for f in facts.facts(ids=told.facts)] == [
         "The review moved to April."]  # the facts layer reads only what the tell stated
     [row] = proposals(store)
     assert told.proposals == [row.id] and row.kind == "article.instruct" and row.status == "accepted"

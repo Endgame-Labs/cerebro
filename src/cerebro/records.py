@@ -7,8 +7,7 @@ citing it. It writes no article and no front matter: inputs are append-only, and
   words handed over as data: what states something becomes facts, and what asks for a change becomes a proposal. A
   sentence the sort cannot place, or a tell with no decision model to sort it, writes nothing, and the reply asks for
   it again with `as`, `kind` and `target`.
-- **Facts.** The facts layer draws a told record's facts, and each is linked to the tell's target, so its next run is
-  due. The record waits on `RETRY` until its facts land, under a claim that keeps two processes from extracting it.
+- **Facts.** The facts layer draws a told record's facts, which the tell's target reads, so its next run is due. The record waits on `RETRY` until its facts land, under a claim that keeps two processes from extracting it.
 - **The proposals log.** A proposal is a row of the store's `proposals` log, and its state is its latest row by id: a
   decision is a new row, never an edit. A caller's is accepted as it is filed, and any other waits for a caller.
 - **Applying.** An accepted admit, edit, archive, merge or split is applied at once, through `curate.apply`, the
@@ -47,9 +46,9 @@ from .caller import KIND_WORDS, Caller, check_caller, describe
 from .clock import Clock, stamp, system_clock
 from .connector import Record
 from .errors import CerebroError
-from .identity import follow, link_to, redirects
+from .identity import follow, redirects
 from .models import DECISION_MAX_BYTES, DEFAULTS, Answer, Choice, Decider, DecisionError, ModelSpec, Question, YesNo
-from .store import RECORD, Store, StoreBusy, StoreError, brief_wait, own_key
+from .store import Store, StoreBusy, StoreError, brief_wait, own_key
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -987,48 +986,50 @@ def _revoke(extraction: Extraction, id: str) -> list[str]:
     return taken
 
 
-def _drop_own(store: Store, extraction: Extraction, facts: list[Fact]) -> None:
+def _drop_own(extraction: Extraction, id: str, facts: list[Fact], theirs: bool) -> None:
     """Retract the facts a holder's own extraction gave once its claim was taken over, as one stopped or asleep past
-    its lapse: the record's facts are the new holder's, or none when it was taken back meanwhile. A fact another
-    holder linked, as a layer that gives the same fact the same id may give, is that holder's and stands."""
-    mine = [f.id for f in facts if not store.articles_of(f.id)]
-    for fact in extraction.facts(ids=mine) if mine else []:
+    its lapse. Once the new holder settled the record, `theirs`, facts that are all the record holds are the ones it
+    gave too, as a layer that gives an unchanged record's facts back gives them, and stand."""
+    mine = {f.id for f in facts}
+    if theirs and {f.id for f in extraction.facts(source=TOLD, record=id)} <= mine:
+        return
+    for fact in extraction.facts(ids=sorted(mine)) if mine else []:
         if fact.status != "retracted":
             extraction.retract(fact.id)
 
 
 def extract_told(store: Store, extraction: Extraction, record: Record, at: str, held: str = "",
                  clock: Clock = system_clock) -> list[str]:
-    """Turn a told record into facts, link each to the record's target, and give their ids. A
-    sorted record gives facts of its fact parts alone, so what it asked for is never read as something it stated.
+    """Turn a told record into facts, which its target reads, and give their ids. A sorted record gives facts of its
+    fact parts alone, so what it asked for is never read as something it stated.
 
-    The record waits on `RETRY` from the write that kept it, and leaves it in the write that links its facts, so a
+    The record waits on `RETRY` from the write that kept it, and leaves it in the write that settles it, so a
     process that ends at any step between leaves it for a later pass. Its extraction is claimed for the process first,
     or `held` is the claim the caller took, so no two extract it at once: `Claimed` when another holds it or it waits
     no more. The claim is renewed by `clock` while the extraction runs. A holder whose claim lapsed, as one stopped or
     asleep, pays for no extraction once it knows, and one that learns it after its extraction retracts the facts that
     extraction gave and raises `Claimed`: the record is the new holder's, or taken back. Whether the claim is still
-    its own and whether the record still waits are read in the one write that links, so no takeover lands between.
+    its own and whether the record still waits are read in the one write that settles it, so no takeover lands
+    between.
     Only a retract takes a claimed record off `RETRY`: its facts are retracted before its claim is given back, so a
     process cut between leaves the claim for `settle_told`."""
     token, settled, taken_back = held or _take(store, record.id, datetime.fromisoformat(at)), False, False
     try:
-        article = _article(store, str(record.fields.get("target") or ""))
         words = _fact_words(record)
         with _renewing(store, record.id, token, clock):
             _holds(store, record.id, token)
             facts = extraction.extract(record if words == record.body else replace(record, body=words)).facts
         with store.exclusive():
             lost = ((store.state(CLAIMED) or {}).get(record.id) or {}).get("by") != token
-            taken_back = not lost and record.id not in (store.state(RETRY) or [])  # a retract that came since
+            waits = record.id in (store.state(RETRY) or [])
+            taken_back = not lost and not waits  # a retract that came since
+            theirs = lost and not waits and not was_retracted(record, retracted_records(store))
             if not lost and not taken_back:
-                for fact in facts if article is not None else []:
-                    link_to(store, fact.id, [article.identity.id], at, how=RECORD)
                 store.set_state(RETRY, [w for w in store.state(RETRY) or [] if w != record.id])
                 _let_go(store, record.id, token)
                 settled = True
         if lost:
-            _drop_own(store, extraction, facts)
+            _drop_own(extraction, record.id, facts, theirs)
             raise Claimed(f"{record.id} was taken over by another process, as this one's claim lapsed while it "
                           "extracted")
         if taken_back:

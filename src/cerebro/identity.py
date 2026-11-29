@@ -1,9 +1,8 @@
 """Which article: the working set, merges, and the records admits made articles of.
 
 A fact reaches an article by the keys it carries, as Factoid links them, the record an admit made the article of, and
-the tells to it, as `lookup.reads` reads them: Cerebro keeps no link of its own from a fact to an article but a tell's
-to its target. An article merged into another is followed to its survivor, as the latest `redirect` row of the
-`merges` log says.
+the tells to it, as `lookup.reads` reads them: Cerebro keeps no link of its own from a fact to an article. An
+article merged into another is followed to its survivor, as the latest `redirect` row of the `merges` log says.
 """
 
 from __future__ import annotations
@@ -12,7 +11,7 @@ from .article import Identity
 from .connector import Record
 from .store import Store, own_key
 
-__all__ = ["ADMITTED_FROM", "OWN_WEIGHED", "admitted_from", "follow", "in_working_set", "link_to", "linked_keys",
+__all__ = ["ADMITTED_FROM", "OWN_WEIGHED", "admitted_from", "follow", "in_working_set", "linked_keys",
            "naming_keys", "redirects", "working"]
 
 
@@ -69,20 +68,3 @@ def admitted_from(store: Store, record: Record) -> list[str]:
     """Each article an admit made of this record, as `curate` keeps them when the admit lands: each reads the
     record's facts whatever keys either holds."""
     return list((store.state(ADMITTED_FROM) or {}).get(f"{record.source}:{record.id}") or [])
-
-
-def link_to(store: Store, fact_id: str, ids: list[str], at: str = "", *, how: str) -> list[str]:
-    """Link a tell's fact to its target, tied as `how`, each merged one followed to its survivor, and give the ids it
-    linked to. A link that followed a merge is a `followed` row of the `merges` log, with its tie, so a split gives the fact
-    back to the article it named."""
-    moved = redirects(store) if ids else {}
-    found = []
-    for id in dict.fromkeys(ids):
-        into = follow(id, moved)
-        if into != id:
-            store.append("merges", {"at": at, "followed": id, "to": into, "fact": fact_id, "how": how})
-        if into not in found:
-            found.append(into)
-    if found:
-        store.link(fact_id, found, at, how)
-    return found

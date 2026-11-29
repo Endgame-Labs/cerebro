@@ -20,6 +20,7 @@ from cerebro.article import Identity
 from cerebro.connector import Record
 from cerebro.facts import FactoidExtraction
 from cerebro.fakes import FakeConnector, MemoryStore
+from cerebro.lookup import reads
 from cerebro.models import ModelSpec, TokenCount, cost, price_of
 from cerebro.runner import run_pass
 
@@ -65,12 +66,12 @@ def _workspace(root: Path, n: int, width: int, extra: str = "") -> tuple[Cerebro
 
 def _landed(workspace: Cerebro) -> dict[str, Any]:
     """What landed, with no fact id and no time: each fact by its record, status and words, the facts each article
-    links by the same, and the ledger's rows in order."""
+    reads by the same, and the ledger's rows in order."""
     facts = workspace.extraction.facts(latest=False)
     name = {f.id: f"{f.record}: {f.text}" for f in facts}
-    links = {a.identity.id: sorted(name.get(id, "?") for id in workspace.store.facts_of(a.identity.id))
-             for c in workspace.store.collections() for a in workspace.store.query(c)}
-    return {"facts": sorted(f"{f.record} | {f.status} | {f.kind} | {f.text}" for f in facts), "links": links,
+    read = {a.identity.id: sorted(name[f.id] for f in reads(workspace.store, workspace.extraction, a.identity.id))
+            for c in workspace.store.collections() for a in workspace.store.query(c)}
+    return {"facts": sorted(f"{f.record} | {f.status} | {f.kind} | {f.text}" for f in facts), "read": read,
             "ledger": _by_record(workspace)}
 
 

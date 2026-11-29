@@ -32,15 +32,14 @@ def workspace_at(root: Path) -> Cerebro:
     root.mkdir()
     (root / "settings.yaml").write_text("budget:\n  daily_usd: 20\n")
     extraction = FakeExtraction()
-    facts = extraction.extract(Record(id="memo-1", source="notes", revision="1", at="2026-11-01T09:00:00Z",
-                                      body="The review moved.\n\nVega leads it.\n\nThe budget is set.")).facts
+    extraction.extract(Record(id="memo-1", source="notes", revision="1", at="2026-11-01T09:00:00Z",
+                              body="The review moved.\n\nVega leads it.\n\nThe budget is set."))
     workspace = Cerebro(root, store=MemoryStore(), extraction=extraction)
     for id, title, stage in (("projects/apollo", "Apollo", "open"), ("projects/vega", "Vega", "closed")):
         workspace.store.create(Identity(id, "projects", title))
         workspace.store.set_field(id, "stage", Property(stage, YOU, "2026-11-01T09:00:00Z"))
     workspace.store.write_compilation(Compilation("projects/apollo", "Overview", "It moved.", by="projects/article",
                                       at="2026-11-02T09:00:00Z"))
-    workspace.store.link(facts[0].id, ["projects/apollo"])
     return workspace
 
 

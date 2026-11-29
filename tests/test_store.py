@@ -60,7 +60,6 @@ def test_a_sqlite_file_keeps_everything_written_when_opened_again(tmp_path: Path
         store.keep(Record(id="r_1", source="note", revision="1", body="kept"))
         row = store.append("agent-runs", {"agent": "projects/article"})
         store.set_state("cursor:notes", {"page": 2})
-        store.link("f_1", ["projects/apollo"])
         mark = store.cursor()
         before = store.article("projects/apollo")
     with SQLiteStore(path) as store:
@@ -68,7 +67,7 @@ def test_a_sqlite_file_keeps_everything_written_when_opened_again(tmp_path: Path
         assert [a.identity.id for a in store.query("projects", [Where("due", ">", "2026-11")])] == ["projects/apollo"]
         assert store.bound("email", "a@apollo.example") == store.named("apollo") == ["projects/apollo"]
         assert store.record("r_1").body == "kept" and store.rows("agent-runs") == [row]
-        assert store.state("cursor:notes") == {"page": 2} and store.facts_of("projects/apollo") == ["f_1"]
+        assert store.state("cursor:notes") == {"page": 2}
         assert store.cursor() == mark and store.changed_since(mark) == ([], mark)
         store.set_field("projects/apollo", "due", Property("2026-12-15", YOU, "2026-11-02T09:00:00Z"))
         assert store.article("projects/apollo").properties["due"].value == "2026-12-15"

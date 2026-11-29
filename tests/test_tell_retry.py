@@ -19,6 +19,7 @@ from cerebro import Caller, Cerebro, Record
 from cerebro.article import Identity
 from cerebro.facts import Extracted, ExtractionFailed
 from cerebro.fakes import FakeExtraction, MemoryStore, ScriptedRun
+from cerebro.lookup import reads
 from cerebro.records import CLAIMED, RETRY, TOLD
 
 YOU = Caller("you", "person")
@@ -95,7 +96,7 @@ import test_tell_retry as t
 
 root, step = Path(sys.argv[1]), sys.argv[2]
 if step == "landing":
-    cerebro.records.link_to = lambda *a, **k: os.kill(os.getpid(), signal.SIGKILL)
+    cerebro.records._let_go = lambda *a, **k: os.kill(os.getpid(), signal.SIGKILL)
 workspace = t.make_workspace(root, t.FileExtraction(root / "layer", kill="" if step == "landing" else step))
 workspace.tell(Caller("you", "person"), t.SAID, "projects/harbor", "fact")
 """
@@ -141,7 +142,7 @@ def test_a_tell_whose_process_was_killed_before_its_facts_landed_is_extracted_by
         workspace.run_once(agents=False)
         facts = layer.facts(record=id)
         assert [f.text for f in facts] == [SAID]
-        assert workspace.store.facts_of("projects/harbor") == [facts[0].id]
+        assert [f.id for f in reads(workspace.store, layer, "projects/harbor")] == [facts[0].id]
         assert workspace.store.state(RETRY) == [] and not workspace.store.state(CLAIMED)
         assert workspace.status()["tells_waiting"] == 0
         workspace.run_once(agents=False)
@@ -239,7 +240,7 @@ def test_a_record_taken_back_while_its_facts_were_extracted_keeps_no_fact_whatev
     workspace.retract(YOU, id, "said in error")
     layer.go.set()
     thread.join(10)
-    assert out[0].facts == [] and workspace.store.facts_of("projects/harbor") == []
+    assert out[0].facts == [] and reads(workspace.store, layer, "projects/harbor") == []
     assert [f.status for f in layer.by_record[id]] == ["retracted"]
     assert workspace.store.state(RETRY) == [] and not workspace.store.state(CLAIMED)
 
