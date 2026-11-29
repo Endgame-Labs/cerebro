@@ -61,7 +61,10 @@ def _row(record: Record) -> dict[str, Any] | None:
         return None
     fields = dict(record.fields)
     name = fields.pop("name", "")
+    ids = fields.pop("records") if isinstance(fields.get("records"), list) else None
     row = _plain({"name": name, "fields": fields})
+    if ids is not None:  # the ids an admit by record takes go whole, as an id does
+        row["fields"]["records"] = [id for id in ids if _whole(id)]
     return {"id": record.id, **({"name": row["name"]} if row["name"] else {}),
             "keys": {k: list(vs) for k, vs in record.keys.items()}, "fields": row["fields"]}
 

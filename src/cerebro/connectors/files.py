@@ -97,8 +97,8 @@ _PATH_SAFE = "$&+:=@"  # what a path segment of a url keeps unescaped, past lett
 QUESTIONS = {
     "header_values": "one row for each value of the header line `word`, such as topic, in the files the source "
                      "reads, the same in any case, with how many files carry it, the ids of the newest of them under "
-                     "records, which an admit by record takes, and their first and last date, the most files first; "
-                     "params: word (required)",
+                     "records, which an admit by record takes, and their first and last date, the value of the "
+                     "newest file first; params: word (required)",
     "notes": "one row for each value of the header line `each` in the files the source reads, the same in any case, "
              "with the values of the header line `with` in the files that carry it, the line as written when it "
              "gives an address beside a name, how many files carry it and their first and last date, the most files "
@@ -1243,7 +1243,8 @@ class FilesConnector(Connector):
                 row = found.setdefault(" ".join(value.split()).lower(), {"name": value, "files": {}, "dates": []})
                 row["files"][record.id] = record.at or ""
                 row["dates"] += [record.at[:10]] if record.at else []
-        rows = sorted(found.values(), key=lambda r: (-len(r["files"]), r["name"].lower()))
+        rows = sorted(sorted(found.values(), key=lambda r: r["name"].lower()),  # the newest first, so a one-off is reached
+                      key=lambda r: max(r["files"].values()), reverse=True)
         answer = [Record(id=row["name"], source=self.name, revision="", keys={word: [row["name"]]},
                          fields={"name": row["name"], "files": len(row["files"]),
                                  "records": sorted(row["files"], key=row["files"].get, reverse=True)[:RECORD_IDS],

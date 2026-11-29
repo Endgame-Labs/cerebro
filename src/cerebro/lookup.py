@@ -427,24 +427,23 @@ def _side(quote: Quote) -> str:
     return side if side in SIDES else "unknown"
 
 
-def reads(store: Store, extraction: Extraction, id: str, **filters: Any) -> list[Fact]:
-    """The facts an article reads, the one `id` names or a merge led it to, that meet `filters` as `Extraction.facts`
-    takes them, each once, newest first by when it was last said: those that carry one of its keys, those of each
-    record an admit made it of, and those of each tell to it, its target the caller's own word. Nothing reaches an
-    article by its name."""
+def reads(store: Store, extraction: Extraction, ids: str | list[str], **filters: Any) -> list[Fact]:
+    """The facts the articles `ids` read, each the one an id names or a merge led it to, that meet `filters` as
+    `Extraction.facts` takes them, each once, newest first by when it was last said: those that carry one of an
+    article's keys, those of each record an admit made it of, and those of each tell to it, its target the caller's
+    own word. Nothing reaches an article by its name."""
     moved = redirects(store)
-    id = follow(id, moved)
-    article = store.article(id)
-    if article is None:
-        return []
+    articles = [found for id in sorted({follow(id, moved) for id in ([ids] if isinstance(ids, str) else ids)})
+                if (found := store.article(id)) is not None]
+    wanted = {a.identity.id for a in articles}
     source, record, limit = filters.pop("source", None), filters.pop("record", None), filters.pop("limit", None)
-    found = extraction.facts(keys=article.identity.keys, **filters) if article.identity.keys else []
+    found = [f for a in articles if a.identity.keys for f in extraction.facts(keys=a.identity.keys, **filters)]
     for made, into in (store.state(ADMITTED_FROM) or {}).items():
-        if any(follow(str(one), moved) == id for one in into):
+        if any(follow(str(one), moved) in wanted for one in into):
             src, _, rec = made.partition(":")
             found += extraction.facts(source=src, record=rec, **filters)
     for told in store.records(TOLD):
-        if follow(str(told.fields.get("target") or ""), moved) == id:
+        if follow(str(told.fields.get("target") or ""), moved) in wanted:
             found += extraction.facts(source=TOLD, record=told.id, **filters)
     kept = {f.id: f for f in found if (source is None or f.source == source) and (record is None or f.record == record)}
     return sorted(kept.values(), key=said_last, reverse=True)[:limit]
@@ -1120,8 +1119,7 @@ class StoreLookup(Lookup):
                 "since": given.get("since"), "kinds": kinds, "latest": not _false(latest)}
         if linked_to is not None:
             paths = linked_to if isinstance(linked_to, list) else [linked_to]
-            found = sorted({f.id: f for path in paths for f in reads(self.store, self.extraction, _path(str(path)), **read)
-                            }.values(), key=said_last, reverse=True)
+            found = reads(self.store, self.extraction, [_path(str(path)) for path in paths], **read)
         else:
             found = self.extraction.facts(**read)
         if documents:

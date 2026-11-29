@@ -133,7 +133,8 @@ class FakeConnector(Connector):
         rows = [Record(id=name, source=self.name, revision="", keys={word: [name]}, fields={
             "name": name, "files": len(ids), "records": sorted(ids, key=ids.get, reverse=True)[:RECORD_IDS],
             "first": min((at[:10] for at in ids.values() if at), default=""),
-            "last": max((at[:10] for at in ids.values() if at), default="")}) for name, ids in found.values()]
+            "last": max((at[:10] for at in ids.values() if at), default="")})
+                for name, ids in sorted(found.values(), key=lambda row: max(row[1].values()), reverse=True)]
         return Listing(rows[:limit], None, [], len(rows) > limit)
 
 

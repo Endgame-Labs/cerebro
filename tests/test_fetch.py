@@ -22,7 +22,7 @@ from cerebro.connectors.salesforce import QUESTIONS
 from cerebro.curate import Curated, in_scope, run_curator, working_set
 from cerebro.evidence import Evidence
 from cerebro.fakes import FakeExtraction, MemoryStore
-from cerebro.fetch import MAX_BYTES, MAX_KEY, MAX_ROWS, NOTE, fetch_tool
+from cerebro.fetch import MAX_BYTES, MAX_KEY, MAX_ROWS, MAX_TEXT, NOTE, fetch_tool
 from cerebro.lookup import StoreLookup
 from cerebro.run import AgentRun, Entry, Run, Usage
 from cerebro.secrets import Mask
@@ -127,6 +127,21 @@ def test_a_curator_finds_one_note_with_fetch_and_its_admit_by_that_record_reads_
     assert curate(store, run, {"notes": files}, tmp_path).admitted == ["accounts/apollo-kickoff"]
     assert admitted_from(store, files.get("notes/kickoff.md")) == ["accounts/apollo-kickoff"]
     assert in_scope(store, files.get("notes/kickoff.md")) and not in_scope(store, files.get("notes/review.md"))
+
+
+def test_header_values_gives_the_value_of_the_newest_file_first_whatever_how_many_files_carry_another(
+        tmp_path: Path) -> None:
+    files = notes(tmp_path, {**{f"notes/weekly-{n}.md": f"Date: 2026-10-0{n}\nTopic: Weekly\n\nSynced.\n"
+                                for n in range(1, 4)}, "notes/intro.md": "Date: 2026-11-20\nTopic: Intro\n\nWe met.\n"})
+    answer = fetch_tool({"notes": files})(source="notes", question="header_values", params={"word": "topic"}, limit=1)
+    assert [(r["name"], r["fields"]["records"]) for r in answer["rows"]] == [("Intro", ["notes/intro.md"])]
+
+
+def test_a_rows_record_ids_go_whole_however_long_since_an_admit_takes_them(tmp_path: Path) -> None:
+    deep = "notes/" + "/".join(["a-folder-of-calls-kept-for-a-long-while"] * 5) + "/2026-11-20-one-off-intro.md"
+    files = notes(tmp_path, {deep: "Date: 2026-11-20\nTopic: Intro\n\nWe met.\n"})
+    answer = fetch_tool({"notes": files})(source="notes", question="header_values", params={"word": "topic"})
+    assert len(deep) > MAX_TEXT and answer["rows"][0]["fields"]["records"] == [deep]
 
 def test_a_curator_finds_notes_no_article_reads_with_fetch_and_an_admit_by_a_header_line_reads_every_note_with_it(
         tmp_path: Path) -> None:
