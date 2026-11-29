@@ -299,8 +299,7 @@ def test_an_admit_into_a_collection_the_workspace_does_not_have_is_refused_in_on
         ("admit", {"article": "../people/pat-quill", "reason": "the lead on a project"})])
     assert replies(done) == [
         refusal("articles/contacts is no collection of this workspace: name one it has, or act in things"),
-        refusal("admit: ../people/pat-quill is not a path in slug form: give people/pat-quill, a name in frontmatter's "
-                "title")]
+        refusal("admit: ../people/pat-quill is not a path in slug form: give people/pat-quill")]
     assert proposals(store) == []
 
 
@@ -382,8 +381,8 @@ def test_a_curators_act_takes_the_proposals_it_names_accepted_with_it_or_waiting
         if not lands:
             named = next(p for p in proposals(store) if p.id == id)
             assert act.cites == [id] and not may_answer(curator(agents, "people"), named, cited(proposals(store)))
-            assert [item.proposal.id for item in workspace.review()] == [act.id]  # it waits with the act
-            assert workspace.status()["waiting"] == 1
+            assert [(item.proposal.id, item.answered) for item in workspace.review()] == [(id, [act.id]), (act.id, [])]
+            assert workspace.status()["waiting"] == 2
             workspace.decide(YOU, accept=[act.id])
             curate(store, curator(agents, "people"), [("admit", {**NAMED, "proposals": [act.id]})])
             act = next(p for p in proposals(store) if p.id == act.id)

@@ -91,11 +91,11 @@ def parse(text: str) -> Answer | None:
 
 def row(item: Review) -> dict[str, Any]:
     """One proposal awaiting review as data: its id, kind and target, what accepting it would change, who filed it
-    and when, its reason, what it cites, and what it carries."""
+    and when, its reason, what it cites, what it carries, and the proposals that cite it."""
     p = item.proposal
     return {"id": p.id, "kind": p.kind, "target": p.target, "title": item.title, "change": item.change,
             "by": {"name": p.by.name, "kind": p.by.kind}, "at": p.at, "reason": p.reason, "cites": list(p.cites),
-            "payload": dict(p.payload)}
+            "payload": dict(p.payload)} | ({"answered_by": list(item.answered)} if item.answered else {})
 
 
 MAX_ACCEPTED = 10  # accepted proposals not carried out yet that a list names, one a line
@@ -133,7 +133,7 @@ def waiting(workspace: Cerebro, caller: Caller) -> list[dict[str, Any]]:
 
 def lines(item: Review, n: int, of: int) -> list[str]:
     """How one proposal shows to a person: its id and place, its kind and target, the name and keys an admit gives,
-    what it would change, who filed it and when, why, and what it cites."""
+    what it would change, who filed it and when, why, what it cites, and the proposals that cite it."""
     p = item.proposal
     shown = [f"{p.id}  {n} of {of}, awaiting review",
              f"  {p.kind.removeprefix('article.').removeprefix('record.'):<8} {p.target}"]
@@ -153,6 +153,8 @@ def lines(item: Review, n: int, of: int) -> list[str]:
              f"  why      {p.reason or 'no reason given'}"]
     if p.cites:
         shown.append(f"  cites    {', '.join(p.cites)}")
+    if item.answered:
+        shown.append(f"  answered by {', '.join(item.answered)}")
     return shown
 
 

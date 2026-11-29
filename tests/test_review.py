@@ -74,6 +74,19 @@ def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Workspace:
     return Workspace(tmp_path / "wiki", monkeypatch)
 
 
+def test_an_admit_waiting_on_an_article_in_the_working_set_says_so_and_a_row_its_answer_cites_names_it(
+        workspace: Workspace) -> None:
+    (lumen,) = workspace.curate("Lumen")
+    assert workspace.run("review", "--accept", lumen).exit_code == 0
+    by, at = Caller("scout", "agent"), "2026-11-19T09:00:00Z"
+    filed(workspace, Proposal("p_ask000000001", "article.admit", "projects/orion", by, at, reason="Orion came up"),
+          Proposal("p_again0000001", "article.admit", "projects/lumen", Caller("projects/curator", "agent"), at,
+                   reason="Lumen again", cites=["p_ask000000001"]))
+    rows = {row["id"]: row for row in workspace.waiting()}
+    assert rows["p_again0000001"]["change"] == "projects/lumen is in the working set already"
+    assert rows["p_ask000000001"]["answered_by"] == ["p_again0000001"] and "answered_by" not in rows["p_again0000001"]
+
+
 def test_a_person_accepts_rejects_and_skips_what_a_curator_filed_and_each_answer_holds(workspace: Workspace) -> None:
     lumen, harbor, quarry = workspace.curate("Lumen", "Harbor", "Quarry")
     rows = workspace.waiting()

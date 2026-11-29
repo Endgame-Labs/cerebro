@@ -1089,8 +1089,6 @@ class Cerebro:
         """The proposals waiting for `caller`, a person when none is given, each with what accepting it changes. A
         person is not asked about one a curator holds, as `with_curators` gives them."""
         found = review(self.store, caller, extraction=self.extraction, root=self.root)
-        cited = {id for item in found for id in item.proposal.cites}  # each waits with the act that names it
-        found = [item for item in found if item.proposal.id not in cited]
         if caller is None or caller.kind == "person":
             held = {p.id for p in self.with_curators()}
             found = [item for item in found if item.proposal.id not in held]
@@ -1099,8 +1097,8 @@ class Cerebro:
     def awaiting(self) -> int:
         """How many waiting proposals a person is asked about, as `review` lists them."""
         waiting = proposals(self.store, "waiting")
-        named, held = cited(waiting), {p.id for p in self.with_curators(waiting)}
-        return sum(p.id not in named and p.id not in held for p in waiting)
+        held = {p.id for p in self.with_curators(waiting)}
+        return sum(p.id not in held for p in waiting)
 
     def with_curators(self, waiting: list[Proposal] | None = None) -> list[Proposal]:
         """The waiting proposals, of `waiting` when given, that another curator filed and their collection's curator

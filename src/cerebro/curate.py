@@ -488,9 +488,8 @@ def slug_path(article: str, act: str) -> str:
     collection, _, name = path.rpartition("/")
     slug = f"{_slug(collection) or '<collection>'}/{_slug(name) or '<slug>'}"
     if path != slug or not COLLECTION.fullmatch(collection):
-        title = f", titled {name.strip()}" if name.strip() and name.strip() != _slug(name) else ""
-        raise CurateError(f"{act}: {article.strip() or 'the article'} is not a path in slug form: give {slug}"
-                          f"{title}, a name in frontmatter's title")
+        title = f' with title "{name.strip()}"' if name.strip() and name.strip() != _slug(name) else ""
+        raise CurateError(f"{act}: {article.strip() or 'the article'} is not a path in slug form: give {slug}{title}")
     return path
 
 
@@ -536,7 +535,7 @@ def _restate(store: Store, article: Identity, front: Mapping[str, Any], by: Call
         article.title, set_ = front["title"], ["title"]
     for key, values in (front.get("identity") or {}).items():
         article.keys = {k: vs for k, vs in {**article.keys, key: list(values)}.items() if vs}
-        set_.append(f"identity:{key}")
+        set_ += [f"identity:{key}"] if values else []
     if "aliases" in front:
         article.aliases, set_ = list(front["aliases"]), [*set_, "aliases"]
     _refuse_secret(store, article.id, article.title, article.keys, CurateError)
@@ -612,7 +611,8 @@ def _changed(store: Store, id: str, at: str, set_: list[str], before: list[str],
     gone = [part for part in dict.fromkeys(before) if part not in now]
     applied = {"at": at, "article": id, **(more or {})} | ({"set": set_} if set_ else {}) | ({"gone": gone} if gone
                                                                                           else {})
-    said = f"{id}: {', '.join(p.replace('identity:', 'key ') for p in set_) or 'nothing'} set."
+    said = f"{id}: {', '.join(p.replace('identity:', 'key ') for p in set_)} set." if set_ else f"{id}:" if gone \
+        else f"{id}: nothing set."
     return applied, said + (f" Gone: {', '.join(gone)}." if gone else "")
 
 
@@ -763,7 +763,7 @@ FRONT = ("frontmatter states the article: {title, identity, aliases, instruction
          "its values, such as {\"domain\": [\"alder.example\"]}: the article reads the facts that carry them. Spell "
          "each key as fetch shows it. aliases "
          "are its other names. instructions are your note to its writers: what to look for or weigh. linked lists the "
-         "articles it goes with, by path.")
+         "articles it goes with, by path. aliases and linked each take the whole list: one left out of it goes.")
 
 
 class _Curation:

@@ -201,6 +201,7 @@ class Review:
     change: str
     why: str
     title: str = ""  # the plain name of the record an expire names
+    answered: list[str] = field(default_factory=list)  # the proposals that cite it
 
 
 # -- the proposals log ----------------------------------------------------------------------------------------------
@@ -1650,7 +1651,8 @@ def _change(store: Store, extraction: Extraction | None, p: Proposal) -> str:
                 f"so {into} joins the working set again" if now is not None else
                 f"so {into} becomes a new article in the working set")
         else:
-            said = f"{id} joins the working set again" if found else f"{id} becomes a new article in the working set"
+            said = (f"{id} is in the working set already" if found and found.identity.status == "active" else
+                    f"{id} joins the working set again" if found else f"{id} becomes a new article in the working set")
         return said
     if p.kind == "article.archive":
         from .curate import moot_archive  # imported here, as in `_apply`
@@ -1702,7 +1704,10 @@ def review(store: Store, caller: Caller | None = None, *, extraction: Extraction
     accepting it would change, and why it was asked, with who asked and what it cites. With the workspace's `root`,
     a curator is given the rows `_may_decide` reads its file to give it."""
     deciding = caller or OWNER
-    found = []
+    found, answered = [], {}
+    for q in proposals(store):
+        for id in q.cites:
+            answered.setdefault(id, []).append(q.id)
     for p in proposals(store, WAITING):
         if not _may_decide(store, deciding, p, root):
             continue
@@ -1714,5 +1719,5 @@ def review(store: Store, caller: Caller | None = None, *, extraction: Extraction
             from .expiry import record_title
 
             title = record_title(store, p.target)
-        found.append(Review(p, _change(store, extraction, p), why, title))
+        found.append(Review(p, _change(store, extraction, p), why, title, answered.get(p.id, [])))
     return found

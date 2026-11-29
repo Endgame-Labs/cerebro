@@ -94,8 +94,8 @@ def test_each_act_lands_for_a_caller(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(("name", "args", "line"), [
-    ("admit", {"article": "things/Alder Works"}, ("admit: things/Alder Works is not a path in slug form: give "
-                                                  "things/alder-works, titled Alder Works")),
+    ("admit", {"article": "things/Alder Works"}, ('admit: things/Alder Works is not a path in slug form: give '
+                                                  'things/alder-works with title "Alder Works"')),
     ("edit", {"article": "things/nowhere"}, "edit: things/nowhere is no article"),
     ("archive", {"article": "things/nowhere"}, "archive: things/nowhere is no article"),
     ("merge", {"article": "things/alder", "other": "things/alder"}, "are one article"),
@@ -126,6 +126,7 @@ def test_an_edit_replaces_each_key_it_gives_drops_one_given_empty_and_lists_what
         edited = act(w, "edit", article="things/alder", frontmatter={"identity": {"code": ["a2"], "site": []}})
         assert keys(w, "things/alder") == {"code": ["a2"], "tag": ["red"]}
         assert edited["gone"] == ["code a1", "site s1"]
+        assert edited["note"] == "things/alder: key code set. Gone: code a1, site s1."  # a key dropped is gone, not set
 
 
 def test_an_act_with_an_argument_no_act_takes_is_refused_by_the_argument_check(tmp_path: Path) -> None:
