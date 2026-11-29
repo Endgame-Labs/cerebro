@@ -1190,8 +1190,9 @@ class StoreLookup(Lookup):
                     if since:
                         result.since_written[article.identity.id] = since
                 continue
-            facts = self._facts_named(id.strip())
-            if (record := self.store.record(id.strip())) is not None and self._facts_only(caller, record.source):
+            record = self.store.record(id.strip())
+            facts = self._facts_named(id.strip(), record)
+            if record is not None and self._facts_only(caller, record.source):
                 result.warnings.append(_facts_of(record, self.store.scrubbing()))
             if retracted := record is not None and was_retracted(record, taken):
                 result.warnings.append(f"record {record.id} was retracted")
@@ -1258,11 +1259,14 @@ class StoreLookup(Lookup):
             return []
         return [f for f in self.extraction.facts(ids=ids) if f.status in LIVE]
 
-    def _facts_named(self, id: str) -> list[Fact]:
-        """A fact by its id, whatever its status, or the current facts of a record by its id."""
+    def _facts_named(self, id: str, kept: Record | None) -> list[Fact]:
+        """A fact by its id, whatever its status, or the current facts of a record by its id: by its source too when
+        the store keeps the record, as `kept`. A source's record is read by its id alone, since an id names no
+        source."""
         if self.extraction is None:
             return []
-        return self.extraction.facts(ids=[id]) or self.extraction.facts(record=id)
+        return self.extraction.facts(ids=[id]) or self.extraction.facts(source=kept.source if kept else None,
+                                                                         record=id)
 
     # -- tell, decide, retract ------------------------------------------------------------------------------------
 

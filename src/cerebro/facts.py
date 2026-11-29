@@ -436,29 +436,31 @@ def _uri(source: str, record: str) -> str:
 
 
 def _own(record: Record) -> Any:
-    """The record's own id, the key value equal to its id, under each key that holds it, as one Factoid mention named
-    as the record is, in one line that spells no tag, since Factoid's models read the name. None when no key holds
-    it."""
+    """The record's own id, the key value equal to its id, under each key that holds it but one whose name the secrets
+    mask holds, as one Factoid mention named as the record is, in one line that spells no tag, since Factoid's models
+    read the name. None when no key holds it."""
     from factoid import Mention as FactoidMention
 
-    own = {key: record.id for key, values in record.keys.items() if record.id in values}
+    from .secrets import MARK  # the secrets module reads agent files, which read this one
+
+    own = {key: record.id for key, values in record.keys.items() if record.id in values and MARK not in key}
     return FactoidMention(_line(record_name(record)), keys=own) if own else None
 
 
 def _carried(record: Record) -> list[Any]:
     """What every fact of a record's text carries as Factoid's context entities: its own id, as `_own` gives it, each
     value of each other key it holds, as its text, and each id it links, under every key name it holds. Each text is
-    one line that spells no tag, and a value the secrets mask holds is left out, since Factoid's extractor reads each
-    name."""
+    one line that spells no tag. A value the secrets mask holds is left out, since Factoid's extractor reads each
+    name, and so is a key whose name the mask holds, since every such name masks alike."""
     from factoid import Mention as FactoidMention
 
     from .secrets import MARK  # the secrets module reads agent files, which read this one
 
+    keys = {key: values for key, values in record.keys.items() if MARK not in key}
     out = [own] if (own := _own(record)) is not None else []
-    for key, values in record.keys.items():
+    for key, values in keys.items():
         out += [FactoidMention(_line(str(v)), keys={key: str(v)}) for v in values if str(v) != record.id]
-    out += [FactoidMention(_line(link), keys=dict.fromkeys(record.keys, link)) for link in record.links
-            if record.keys]
+    out += [FactoidMention(_line(link), keys=dict.fromkeys(keys, link)) for link in record.links if keys]
     return [m for m in out if not any(MARK in v for v in m.keys.values())]
 
 
