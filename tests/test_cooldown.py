@@ -276,6 +276,22 @@ def test_a_cited_fact_retracted_runs_at_once(tmp_path: Path) -> None:
     assert result.retracted == 1 and result.compiled == ["things/first"]
 
 
+def test_a_cited_fact_retracted_while_its_run_is_under_way_runs_at_once(tmp_path: Path) -> None:
+    hands, opens = Hands(datetime(2026, 11, 17, 9, tzinfo=UTC)), []
+
+    def taken_back_as_it_runs(prompt: str) -> dict[str, str]:
+        written = cited(prompt)
+        opens[0].extraction.retract(re.search(r"\[\^([^\]\s]+)\]", written["Summary"]).group(1))
+        return written
+
+    cerebro, notes = workspace(tmp_path, hands, run=taken_back_as_it_runs)
+    opens.append(cerebro)
+    assert cerebro.run_once(scheduled=True).compiled == ["things/first"]
+    notes.add(note("n1", "A later note."))
+    hands.move(hours=1)
+    assert cerebro.run_once(scheduled=True).compiled == ["things/first"]  # inside the cooldown
+
+
 def test_a_cited_fact_that_no_longer_stands_runs_at_once_and_a_later_run_that_still_cites_it_waits(
         tmp_path: Path) -> None:
     hands = Hands(datetime(2026, 11, 17, 9, tzinfo=UTC))

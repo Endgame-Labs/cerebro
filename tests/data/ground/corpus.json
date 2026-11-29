@@ -965,7 +965,7 @@
    "source": "local:file:local/knowledge/pricing.md",
    "quote": "The discount limit without approval is 10%.",
    "speaker": "Noor Haddad",
-   "status": "superseded",
+   "status": "replaced",
    "replaced_at": "2026-10-12T09:00:00Z"
   },
   {
@@ -994,7 +994,7 @@
    "source": "local:file:local/knowledge/onboarding.md",
    "quote": "Onboarding takes six weeks.",
    "speaker": "Noor Haddad",
-   "status": "superseded",
+   "status": "replaced",
    "replaced_at": "2026-10-15T09:00:00Z"
   },
   {

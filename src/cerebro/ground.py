@@ -30,7 +30,6 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import datetime
 from itertools import pairwise
 from typing import Any
 
@@ -40,7 +39,7 @@ from .clean import PARSER, inert
 from .connector import masked_first
 from .errors import CerebroError
 from .evidence import CITE
-from .facts import REPLACED, Fact, earlier_save
+from .facts import REPLACED, Fact, earlier_save, stated_on
 from .models import Answer, Decider, DecisionError, DecisionTooLarge, Score
 
 __all__ = ["CONTRACT", "FLOOR", "MARK", "SCALE", "UNSUPPORTED", "Editor", "Judge", "Verdict", "bounded_quote",
@@ -149,9 +148,10 @@ or source names the kind of source it was, such as a call or an email. A relativ
 date in a fact, such as next month, is read from its `stated_on`, and `today` is the day of the run. A fact with \
 `earlier_save` is from an earlier save of its record, and one with `out_of_date` from a document a person marked out \
 of date: each backs what was, or what that save or document said, and never a statement of what holds now. A fact \
-with `status` was judged against later facts: `contradicted` means another fact disagrees with it, and it still backs \
-what it says, while any other status, such as `superseded`, `ended` or `corrected`, means it no longer holds, so it \
-backs what was and never a statement of what holds now. A fact's \
+with `status` was judged against other facts: `contradicted` means another fact disagrees with it, so it backs a \
+sentence that says the facts disagree and never a plain statement of what it says, while any other status, such as \
+`superseded`, `ended` or `corrected`, means it no longer holds, so it backs what was and never a statement of what \
+holds now. A fact's \
 `own_side` names the people its record marks as of the workspace's own side. An id that is an article's path cites \
 that article, and its `text` is the article as the writer read it. `not_found` lists cited ids that name nothing the \
 writer read, and `retracted` cited ids of facts or records that were taken back: they back nothing.
@@ -267,15 +267,6 @@ def quote_line(fact: Fact) -> str:
     if all(record == fact.record for record, _ in _quoted(fact)):
         return f' (quote: "{quote}", {inert(fact.record)})'
     return f' (quote: {inert(citation_of(fact).source)} "{quote}")'
-
-
-def stated_on(at: str) -> str:
-    """The day `at` names, as Oct 8, 2026, or "" when it names none."""
-    try:
-        day = datetime.fromisoformat(at)
-    except ValueError:
-        return ""
-    return f"{day:%b} {day.day}, {day.year}"
 
 
 def own_sides(record: Callable[[str], Any], facts: Iterable[Fact]) -> dict[str, list[str]]:

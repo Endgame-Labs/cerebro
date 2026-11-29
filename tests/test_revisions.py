@@ -167,7 +167,7 @@ def test_a_writer_reads_an_earlier_save_beside_the_later_one_marked_as_replaced(
     notes.add(V2)
     workspace.run_once()
     assert "Facts, mentions True, every revision of each record" in seen[-1]
-    assert "an earlier save, stated on 2026-09-01, replaced on 2026-11-10 by a later save of " + DOC in seen[-1]
+    assert "an earlier save, stated on Sep 1, 2026, replaced on Nov 10, 2026 by a later save of " + DOC in seen[-1]
 
 
 def test_latest_false_reaches_an_outside_agent_over_mcp_and_the_json_api_alike(tmp_path: Path) -> None:
@@ -187,7 +187,7 @@ def test_latest_false_reaches_an_outside_agent_over_mcp_and_the_json_api_alike(t
     assert every.structured_content["count"] == 3 and latest.structured_content["count"] == 2
     old = [f for f in every.structured_content["items"] if f.get("status") == "replaced"]
     assert [f["replaced_at"] for f in old] == ["2026-11-10"] and "revision" not in old[0]
-    assert "[an earlier save, stated on 2026-09-01, replaced on 2026-11-10" in every.content[0].text
+    assert "[an earlier save, stated on Sep 1, 2026, replaced on Nov 10, 2026" in every.content[0].text
     assert "earlier save" not in latest.content[0].text and "warnings" not in every.structured_content
     token = workspace.make_token("desk-agent").token
     with serving(workspace) as client:

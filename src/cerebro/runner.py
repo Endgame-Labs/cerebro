@@ -528,13 +528,16 @@ def _mark(workspace: Cerebro, agent: Agent, began: datetime, article_id: str) ->
     """What a run of `agent` keeps on an article it ran on: when it began, the agent's files as the workspace read
     them, the workspace's settings as they stand, and the facts that stand of those the text of the agent and its
     subagents there cites, which `_at_once` and `_older` read as causes once they change."""
+    return {"ran": stamp(began), "file": _file_stamp(workspace, agent), "setting": _setting_stamp(workspace),
+            "stood": [f.id for f in _cited(workspace, agent, article_id) if f.status in LIVE]}
+
+
+def _cited(workspace: Cerebro, agent: Agent, article_id: str) -> list[Fact]:
+    """The facts the text of `agent` and its subagents on an article cites, whatever their status."""
     article, writers = workspace.store.article(article_id), (agent.id, *agent.subagent_ids)
     cites = list(dict.fromkeys(c.id for part in (article.compilations if article else []) if part.by in writers
                                for c in part.citations if c.kind == "fact"))
-    stood = [f.id for f in workspace.extraction.facts(ids=cites) if f.status in LIVE] \
-        if cites and workspace.extraction is not None else []
-    return {"ran": stamp(began), "file": _file_stamp(workspace, agent), "setting": _setting_stamp(workspace),
-            "stood": stood}
+    return workspace.extraction.facts(ids=cites) if cites and workspace.extraction is not None else []
 
 
 def _older(workspace: Cerebro, agent: Agent) -> list[str]:
@@ -620,8 +623,8 @@ def _at_once(workspace: Cerebro, agent: Agent, article_id: str, mark: dict[str, 
     """Why `agent` runs on `article_id` now though new evidence would wait, or empty, counted since its last run there,
     `mark`: the article's first build, a change to the agent's file or a subagent's, a change to `workspace.md` or an
     ejected prompt, an instruction on the article that another than the agent decided, or a fact its text cites that
-    stood at that run and no longer stands. Each counts once, against the run that took it in, since that run moves
-    the mark."""
+    was retracted, or that stood at that run and no longer stands. Each counts once, against the run that took it in,
+    since that run moves the mark: a fact retracted while the run was under way stood at none, and still counts."""
     if not written(workspace, agent, article_id):
         return "its first build"
     if mark.get("file") != _file_stamp(workspace, agent):
@@ -634,9 +637,9 @@ def _at_once(workspace: Cerebro, agent: Agent, article_id: str, mark: dict[str, 
             and (p.decided_by or p.by).name != agent.id and _when(p.decided_at or p.at) > since  # type: ignore[operator]
             for p in proposals(workspace.store)):
         return "an instruction on it"
-    stood = mark.get("stood") or []
-    if stood and workspace.extraction is not None and any(
-            fact.status not in LIVE for fact in workspace.extraction.facts(ids=stood)):
+    stood = set(mark.get("stood") or [])
+    if any(f.status == "retracted" or f.id in stood and f.status not in LIVE
+           for f in _cited(workspace, agent, article_id)):
         return "a fact its text cites no longer stands"
     return ""
 

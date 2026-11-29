@@ -130,8 +130,9 @@ class Fact:
     `subject` is the words of the mention the fact is about. `status` is the facts layer's own name for it, as
     Factoid names it: `current`, `contradicted`, `superseded`, `ended`, `corrected`, `replaced` for a fact an earlier
     save of its record gave and a later one no longer does, or `retracted`. A replaced fact carries `replaced_at`, the
-    time of the save that replaced it, or when that save was taken in if it gives no time. `field` is the field a
-    `field_value` fact states, by its name in the record, and empty for any other fact.
+    time of the save that replaced it, or when that save was taken in if it gives no time. A contradicted fact carries
+    `disputed_by`, the standing facts the facts layer pairs with it as contradicting it, each without its own.
+    `field` is the field a `field_value` fact states, by its name in the record, and empty for any other fact.
     """
 
     id: str
@@ -143,6 +144,7 @@ class Fact:
     record: str
     quotes: list[Quote] = field(default_factory=list)
     mentions: list[Mention] = field(default_factory=list)
+    disputed_by: list[Fact] = field(default_factory=list)
     status: str = "current"
     replaced_at: str = ""
     field: str = ""
@@ -268,8 +270,17 @@ SAVED = "saved:"
 def earlier_save(fact: Fact) -> str:
     """How a replaced fact is marked where a model or a person reads it: an earlier save, its own day, and the day of
     the later save that replaced it."""
-    stated = f", stated on {fact.at[:10]}" if fact.at else ""
-    return f"an earlier save{stated}, replaced on {fact.replaced_at[:10]} by a later save of {fact.record}"
+    stated = f", stated on {day}" if (day := stated_on(fact.at)) else ""
+    return f"an earlier save{stated}, replaced on {stated_on(fact.replaced_at)} by a later save of {fact.record}"
+
+
+def stated_on(at: str) -> str:
+    """The day `at` names, as Oct 8, 2026, or "" when it names none."""
+    try:
+        day = datetime.fromisoformat(at)
+    except ValueError:
+        return ""
+    return f"{day:%b} {day.day}, {day.year}"
 
 
 def said_last(fact: Fact) -> str:
@@ -1153,9 +1164,9 @@ class FactoidExtraction(Extraction):
         else:
             statuses = LIVE if latest else (*LIVE, REPLACED)
             with _active(self.app) as app:
-                if source is not None and record is not None:  # one record's own facts, by its two documents
-                    uri = _uri(source, record)  # by document alone: with a status, SQLite reads each fact that has it
-                    held = [f for doc in (uri, uri + FIELDS) for f in app.list_facts(document_id=_document_id(doc))
+                if record is not None:  # one record's own facts, by its documents: by document alone, since with a
+                    # status SQLite reads each fact that has it
+                    held = [f for doc in self._documents(app, source, record) for f in app.list_facts(document_id=doc)
                             if f.status in statuses]
                 else:
                     held = [f for status in statuses for f in app.list_facts(status=status)]
@@ -1163,6 +1174,16 @@ class FactoidExtraction(Extraction):
         found = [f for f in found if _meets(f, source, record, since, kinds)]
         found.sort(key=lambda f: f.at, reverse=True)
         return found if limit is None else found[:limit]
+
+    def _documents(self, app: Any, source: str | None, record: str) -> list[str]:
+        """The ids of a record's text and fields documents: from their uri, given its source, or else each document
+        Factoid keeps whose uri names the record, of any source. A uri quotes its source and record, so neither holds a
+        `/` or a character a glob reads."""
+        if source is not None:
+            return [_document_id(_uri(source, record)), _document_id(_uri(source, record) + FIELDS)]
+        named = f"{SCHEME}*/{quote(record, safe='')}"
+        return [row["id"] for row in app.store.query("select id from documents where uri glob ? or uri glob ?",
+                                                     (named, named + FIELDS))]
 
     def retract(self, fact_id: str) -> None:
         with _active(self.app) as app:
@@ -1204,15 +1225,24 @@ class FactoidExtraction(Extraction):
             return [self._read(app, f) for f in loaded]
 
     def _read(self, app: Any, fact: Any) -> Fact:
-        """A Factoid fact as Cerebro's, and a replaced one with when the next save of its record replaced it: that
-        save's own time, which only Factoid's revisions table holds, or when it was taken in."""
+        """A Factoid fact as Cerebro's, and a replaced one with when the save of its record that replaced it was made:
+        that save's own time, or when it was taken in. The save is the version that stood when Factoid replaced the
+        fact: the first one Factoid kept aside after then, as its revisions table keeps each when the next arrives, or
+        else the document as it stands. A try that failed is a version too, so the next save is not always it."""
         read = _fact(fact, self._origin, self._kind(app, fact))
+        if fact.status == "contradicted":  # the other side of each contradiction Factoid paired it in
+            pairs = [r["other_id"] if r["fact_id"] == fact.id else r["fact_id"] for r in app.store.relations(fact.id)
+                     if r["relation"] == "contradicts"]
+            return replace(read, disputed_by=[_fact(f, self._origin, self._kind(app, f)) for f in
+                                              (app.load_fact(id) for id in dict.fromkeys(pairs))
+                                              if f is not None and f.status in LIVE])
         if fact.status != REPLACED:
             return read
         row = app.store.fact_row(fact.id)
-        later = app.store.one("select source_datetime from revisions where document_id = ? and n = ?",
-                              (fact.document_id, int(row["revision"]) + 1)) or app.store.document_row(fact.document_id)
-        return replace(read, replaced_at=_utc(later["source_datetime"]) or _utc(row["updated_at"]))
+        save = app.store.one("select source_datetime from revisions where document_id = ? and saved_at > ? order by n"
+                             " limit 1", (fact.document_id, row["updated_at"])) \
+            or app.store.document_row(fact.document_id)
+        return replace(read, replaced_at=_utc(save["source_datetime"]) or _utc(row["updated_at"]))
 
     def _kind(self, app: Any, fact: Any) -> str:
         """A fact's kind, from its class. A field's fact, or one of a kind the workspace no longer defines, comes back as

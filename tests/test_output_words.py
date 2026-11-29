@@ -240,7 +240,7 @@ def test_the_admit_lines_the_review_and_connect_waits_the_cooldown_and_the_compi
     of status, and the at-once reasons."""
     from datetime import UTC, datetime, timedelta
 
-    from cerebro import cli
+    from cerebro import cli, runner
     from cerebro.connector import Record
     from cerebro.fakes import FakeConnector, FakeExtraction, ScriptedRun
     from cerebro.records import Proposal, propose
@@ -295,10 +295,11 @@ def test_the_admit_lines_the_review_and_connect_waits_the_cooldown_and_the_compi
         agent, mark = workspace.agent("places/article"), {"ran": "2026-11-17T09:00:00Z", "file": "", "setting": ""}
         [cited] = extraction.extract(Record(id="n1", source="notes", revision="1", body="Alder ships.")).facts
         extraction.retract(cited.id)
-        gone = {**mark, "file": _file_stamp(workspace, agent), "setting": _setting_stamp(workspace),
-                "stood": [cited.id]}
+        gone = {**mark, "file": _file_stamp(workspace, agent), "setting": _setting_stamp(workspace)}
         seen += [*first.warnings, *first.skipped.values(), *workspace.run_once(scheduled=True).skipped.values(),
-                 _at_once(workspace, agent, article, mark), _at_once(workspace, agent, article, gone)]
+                 _at_once(workspace, agent, article, mark)]
+        monkeypatch.setattr(runner, "_cited", lambda *_: extraction.facts(ids=[cited.id]))  # as if its text cites it
+        seen.append(_at_once(workspace, agent, article, gone))
     assert any("no longer stands" in line for line in seen), seen
     assert any("facts     0 current, 1 contradicted, from 1 record" in line for line in seen), seen
     assert any("compile order: places <-> projects" in line for line in seen), seen

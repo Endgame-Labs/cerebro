@@ -61,7 +61,7 @@ from .clock import Clock, pinned, seconds, system_clock
 from .connector import NOBODY, Connector, Record, masked_first, masking, one_line
 from .connectors.database import Rows, row_text
 from .errors import CerebroError
-from .facts import FIELD_KIND, LIVE, REPLACED, Fact, earlier_save, said_last
+from .facts import FIELD_KIND, LIVE, REPLACED, Fact, earlier_save, said_last, stated_on
 from .file import File
 from .identity import follow, held_by, redirects, tied
 from .lookup import Lookup, QueryResult
@@ -385,13 +385,17 @@ TITLE_CAP = 120  # the characters of a title a fact's label shows
 
 def _item(thing: Any) -> Item:
     if isinstance(thing, Fact):
-        from .ground import citation_of, quote_line, stated_on  # grounding imports this module: its helpers load here
+        from .ground import citation_of, quote_line  # grounding imports this module: its helpers load here
         text = f"- [^{thing.id}] {thing.text}" + quote_line(thing)
         if (said := stated_on(said_last(thing))) != stated_on(thing.at):  # said again on a later day
             text += f" [last said {said}]"
         if thing.status != "current":  # an earlier save is history only, which the judge holds to what was
-            text += f" [{earlier_save(thing) if thing.status == REPLACED else thing.status}]"
-        return Item(f"fact:{thing.id}", text, [citation_of(thing)], thing.at, thing.record)
+            label = earlier_save(thing) if thing.status == REPLACED else thing.status
+            if thing.disputed_by:  # the other side, citable here though no line of the run reads it
+                label += " by " + "; ".join(f"[^{o.id}] {o.text}" + quote_line(o) for o in thing.disputed_by)
+            text += f" [{label}]"
+        return Item(f"fact:{thing.id}", text, [citation_of(f) for f in (thing, *thing.disputed_by)], thing.at,
+                    thing.record)
     if isinstance(thing, Article):
         id = thing.identity.id
         text = f"- [^{id}] {thing.identity.title}: {json.dumps(_front(thing), sort_keys=True, default=str)}"

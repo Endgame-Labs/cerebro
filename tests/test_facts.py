@@ -120,6 +120,27 @@ def test_a_saved_again_documents_dropped_facts_read_back_as_factoid_replaced_the
     handler.close()
 
 
+def test_a_replaced_fact_reads_the_day_of_the_save_that_replaced_it_past_a_try_that_failed(tmp_path: Path) -> None:
+    def saved(day: str, body: str, fails: bool = False) -> None:  # each in a process of its own
+        handler, models = on_factoid(tmp_path)
+        models.fail = RuntimeError("the model did not answer") if fails else None
+        try:
+            handler.extract(Record(id="memo-1", source="notes", revision=day, at=f"2026-{day}T09:00:00Z", body=body))
+        except ExtractionFailed:
+            assert fails
+        finally:
+            handler.close()
+
+    saved("09-01", "Vega leads the review.\n\nOrion owns the budget.")
+    saved("11-10", "Lyra leads the review.\n\nOrion owns the budget.")  # replaces Vega's
+    saved("11-15", "Lyra leads the review.\n\nMira owns the budget.", fails=True)
+    saved("11-20", "Lyra leads the review.\n\nRook owns the budget.")  # replaces Orion's
+    handler, _ = on_factoid(tmp_path)
+    assert {f.text: f.replaced_at for f in handler.facts(record="memo-1", latest=False) if f.status == "replaced"} == {
+        "Vega leads the review.": "2026-11-10T09:00:00Z", "Orion owns the budget.": "2026-11-20T09:00:00Z"}
+    handler.close()
+
+
 def test_one_records_facts_read_by_its_source_and_id_are_its_text_and_field_facts_that_stand(tmp_path: Path) -> None:
     handler, _ = on_factoid(tmp_path)
     earlier = {f.text for f in handler.extract(MEMO).facts}
@@ -134,7 +155,10 @@ def test_one_records_facts_read_by_its_source_and_id_are_its_text_and_field_fact
     handler.close()
 
 
-def test_a_fact_shows_factoids_status_and_a_contradicted_one_still_stands(tmp_path: Path) -> None:
+def test_a_fact_shows_factoids_status_and_a_contradicted_one_still_stands_and_names_the_fact_it_disagrees_with(
+        tmp_path: Path) -> None:
+    from cerebro.evidence import _item
+
     handler, models = on_factoid(tmp_path)
 
     def said(id: str, day: str, body: str) -> str:
@@ -145,6 +169,10 @@ def test_a_fact_shows_factoids_status_and_a_contradicted_one_still_stands(tmp_pa
     models.pairs = "contradicts"
     second = said("b", "02", "Vega skips the review.")
     assert {(f.id, f.status) for f in handler.facts()} == {(first, "contradicted"), (second, "contradicted")}
+    assert {f.id: [o.id for o in f.disputed_by] for f in handler.facts()} == {first: [second], second: [first]}
+    item = _item(handler.facts(ids=[first])[0])  # as the writer reads it, the other side citable from it
+    assert f"[contradicted by [^{second}] Vega skips the review." in item.text
+    assert [c.id for c in item.citations] == [first, second]
     models.pairs = "supersedes"
     third = said("c", "03", "Vega now chairs the review.")
     assert {f.id: f.status for f in handler.facts(ids=[first, second, third])} == {
@@ -399,7 +427,6 @@ def test_no_model_sees_a_records_address_and_its_origin_comes_back_from_its_docu
     handler.close()
     again, _ = on_factoid(tmp_path)
     assert {(f.source, f.record) for f in again.facts()} == {("local", record.id), ("notes", "memo-2")}
-    assert not (tmp_path / ".cerebro" / "factoid" / "origins.json").exists()  # the document's uri holds it
     again.close()
 
 

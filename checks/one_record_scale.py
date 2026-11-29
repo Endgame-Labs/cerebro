@@ -6,7 +6,7 @@ rows loaded in bulk rather than extracted. Not part of the test suite, and it ca
 It loads 1,000, 10,000 and 100,000 records, each with three facts that mention a thing under a key and a fields
 document of one fact. It times a read of one record's facts by its source and id, as a pass reads a record it acts on,
 and exits 1 unless each takes at most twice the 1,000-record one. It also prints, unchecked, a read by the record's id
-alone, which reads every fact that stands.
+alone, which finds the record's documents by their uri.
 """
 
 from __future__ import annotations

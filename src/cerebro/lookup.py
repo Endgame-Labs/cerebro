@@ -10,8 +10,8 @@ seam, and `StoreLookup` answers it over a store, the facts layer, and the kinds 
   a value, and a value may be a window, read at the lookup's clock in its time zone (see `window`). Matches come
   newest first, `count` counts them all, and `limit` and `offset` page through them. A query of `facts` holds each
   record at its latest revision, unless it says `latest: false`: then the facts earlier saves gave come too, each
-  marked `replaced` with the save it came from and when a later save replaced it. `record: document` names
-  the kind, not a record: it keeps the facts of every document, as `Documents` tells one, whatever their date.
+  marked `replaced`, with when a later save replaced it. `record: document` names the kind, not a record: it keeps
+  the facts of every document, as `Documents` tells one, whatever their date.
 - `read` gives up to 20 articles whole, or facts by id or by record. An outside caller and an agent get an article's
   text and the facts learned since it was written, never all of its facts: `query` with `from: facts` and
   `articles: <id>` gives those. `about` gives the article's facts that hold one of its words.
