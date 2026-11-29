@@ -1085,3 +1085,17 @@ def test_a_facts_status_an_earlier_save_a_later_saying_and_an_older_store_say_no
         SQLiteStore(tmp_path / "old.sqlite")
     lines.append(str(refused.value))
     assert not [line for line in lines if words.search(line) or WORDS.search(line)], lines
+
+
+def test_the_lines_reading_by_key_brings_say_no_section_brain_page_pin_or_bind(tmp_path: Path) -> None:
+    from cerebro.agent import AgentFileError, load_agent
+    from cerebro.article import PROTECTED, READ_ONLY
+    from cerebro.source import GONE
+
+    (tmp_path / "reports").mkdir()
+    (tmp_path / "reports" / "a.md").write_text("---\nevidence:\n  - query: { from: facts, mentions: true }\n---\nWrite.\n")
+    with pytest.raises(AgentFileError) as refused:
+        load_agent(tmp_path / "reports" / "a.md", tmp_path)
+    lines = [READ_ONLY, *PROTECTED.values(), *GONE.values(), str(refused.value)]
+    barred = re.compile(r"\b(sections?|brains?|pages?|pin(s|ned)?|bind(s|ing)?|bound)\b", re.IGNORECASE)
+    assert not [line for line in lines if barred.search(line)]

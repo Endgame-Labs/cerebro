@@ -110,7 +110,7 @@ you cannot cite.
 cerebro serve --once
 ```
 
-Cerebro reads the note, turns it into facts, links them to Atlas, and runs the agent. The model decides how many facts it finds and how it words them, so your counts and lines will differ a little from run to run:
+Cerebro reads the note, turns it into facts, and runs the agent. The model decides how many facts it finds and how it words them, so your counts and lines will differ a little from run to run:
 
 ```text
 ...

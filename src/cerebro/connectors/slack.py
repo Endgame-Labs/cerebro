@@ -85,7 +85,7 @@ READS = ("auth.test", "users.list", "users.info", "conversations.list", "convers
          "conversations.replies", "conversations.members")
 # The questions a curator may ask the source with `ask`, each with the params it takes. Neither reads a message.
 QUESTIONS = {
-    "channels": "the channels the source file lists that you belong to, the ones an article binds first, then by name, "
+    "channels": "the channels the source file lists that you belong to, the ones an article has a key of first, then by name, "
                 "each with its id and name as the slack_channels keys, its topic and purpose, whether it is shared "
                 "with another company, "
                 "the outside domains of its members when it is; params: none",

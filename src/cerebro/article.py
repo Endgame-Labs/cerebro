@@ -73,11 +73,11 @@ __all__ = [
 # raises `store.SCHEMA_VERSION` with it.
 PROTECTED = {
     "id": "it is the article's address, which links and redirects depend on",
-    "title": "it is the article's name, which its curator gives and facts link by",
+    "title": "it is the article's name, which its curator gives",
     "status": "it says whether the article is in the working set, which its curator decides",
     "compiled_at": "it says when the article's agents last wrote it, which compile records",
-    "identity": "it holds the keys that bind records to the article, which its curator admits",
-    "keys": "they are the identity's keys, which bind records to the article and which its curator admits",
+    "identity": "it holds the keys whose facts the article reads, which an act gives",
+    "keys": "they are the identity's keys, which an act gives",
     "in_source": "it says whether the article's source still holds its record, which the source says",
 }
 

@@ -484,7 +484,7 @@ class GithubConnector(Connector):
         asked = {r.strip().lower() for r in repos}
         listed = {r.lower() for r in self.repos}
         for value in sorted(asked - listed):
-            notices.append(f"{value} binds nothing: sources/{self.name}.yaml does not list it under repos:")
+            notices.append(f"{value} reads nothing: sources/{self.name}.yaml does not list it under repos:")
         return [r for r in self.repos if r.lower() in asked]
 
     def _floor(self) -> datetime | None:

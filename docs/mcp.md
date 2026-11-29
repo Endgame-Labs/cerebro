@@ -101,7 +101,7 @@ each line says what it is, an article or a fact, then its id: read takes either 
 | `from` | A collection, `facts`, or a log such as `proposals`, `spend` or `mcp-requests` | `"from": "projects"` |
 | `matching` | Ranks results by the words you give | `"matching": "security review"` |
 | `window` | On facts or a log, keeps a time range | `"window": "last_30_days"` |
-| `articles` | On facts, keeps the facts linked to one article | `"articles": "projects/atlas"` |
+| `articles` | On facts, keeps the facts one article reads: those on its keys, of the record it was admitted from, and told to it | `"articles": "projects/atlas"` |
 | `linked` | On a collection, keeps the articles that [link to](agents.md#links-between-articles) one article, or to any of a list | `"linked": "projects/atlas"` |
 | Any other key | Filters by a field your articles have, such as one an agent sets | `"status": "archived"` |
 | `limit`, `offset` | Pages through long results | `"limit": 10, "offset": 10` |

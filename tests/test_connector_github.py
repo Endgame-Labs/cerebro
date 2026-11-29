@@ -496,7 +496,7 @@ def test_only_the_repositories_handed_in_are_read_and_the_rest_are_asked_nothing
     assert connector.notices == []
     first = make(stand_in, github_source(SAMPLE_REPOS))
     first.list(repos=["quillmoor/monorepo", "octo/elsewhere"])
-    assert first.notices == ["octo/elsewhere binds nothing: sources/github.yaml does not list it under repos:"]
+    assert first.notices == ["octo/elsewhere reads nothing: sources/github.yaml does not list it under repos:"]
     with pytest.raises(RecordNotFound):
         connector.get("quillmoor/route-engine#301", repos=["quillmoor/monorepo"])
     with pytest.raises(RecordNotFound):
