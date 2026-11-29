@@ -207,7 +207,7 @@ def _did(setup: Setup, monkeypatch: pytest.MonkeyPatch) -> Did:
     with Cerebro(setup.root, connectors=[setup.source]) as workspace:
         held = [row["id"] for row in workspace.store.state(f"held:{NAME}") or []]
         failed = list(workspace.store.state(f"failed:{NAME}") or [])
-    let_go = sum(int(m.group(1)) for line in result.notices if (m := re.search(r"(\d+) held records past", line)))
+    let_go = sum(int(m.group(1)) for line in result.notices if (m := re.search(r"(\d+) unread records past", line)))
     return Did(set(setup.source.gets[gets:]), set(setup.facts.read[reads:]), held, failed,
                {key.rsplit("/", 1)[-1] for key, why in result.failed.items() if "BudgetSpent" in why}, let_go)
 
@@ -255,7 +255,7 @@ def _tie(setup: Setup, output: str, did: Did) -> list[str]:
     first = [id for id in did.held if id in setup.held] if setup.first_run else []  # the rest no article reads
     if held != len(first):
         off.append(f"the check says {held} stay held for the first run; the pass holds {len(first)}")
-    if _count(output, r"^held      (\d+) held records? past the bound") != did.let_go:
+    if _count(output, r"^unread    (\d+) unread records? past the bound") != did.let_go:
         off.append(f"the check's let go line is not the pass's {did.let_go}")
     if _count(output, r"^refused   (\d+) records?") != len(did.refused):
         off.append(f"the check refuses another number than the pass's {sorted(did.refused)}")

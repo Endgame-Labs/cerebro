@@ -873,3 +873,15 @@ def test_a_note_headed_by_a_line_carries_its_key_and_is_not_named_by_it(root: Pa
     (root / "notes/atlas.md").write_text("Project: Atlas\n\nThe launch moved.\n")
     record = make(root).get("notes/atlas.md")
     assert record.keys["project"] == ["Atlas"] and "project" in record.carried and record_name(record) != "Atlas"
+
+
+def test_each_lit_review_meeting_about_a_paper_carries_the_paper_key_its_reading_list_gives() -> None:
+    from cerebro.source import read_source
+
+    example = Path(__file__).resolve().parents[1] / "examples" / "lit-review"
+    listed = {line.split(",")[0] for line in (example / "lists" / "reading-list.csv").read_text().splitlines()[1:]}
+    meetings = FilesConnector(read_source(example / "sources" / "meetings.yaml"), example, home=example / "home")
+    keyed = {r.id: r.keys.get("paper", []) for r in every_page(meetings).records}
+    assert {id for id, papers in keyed.items() if not papers} == {"meetings/2026-09-15-lab-logistics.md",
+                                                                  "meetings/2026-11-03-travel.md"}
+    assert {p for papers in keyed.values() for p in papers} <= listed

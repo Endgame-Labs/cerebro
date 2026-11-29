@@ -1660,7 +1660,7 @@ def _keep_extracted(workspace: Cerebro, listed: _Listed, handled: set[str], wait
                   if row["id"] not in handled and row["id"] not in rows), *rows.values()]
         workspace.store.set_state(held_key, kept)
         if past := past_bound(kept):
-            result.notices.append(f"sources/{name}: {len(past)} held records past the bound of "
+            result.notices.append(f"sources/{name}: {len(past)} unread records past the bound of "
                                   f"{HELD_MAX} were let go, the oldest first: each comes back when its source "
                                   "lists it again")
             workspace.store.set_state(held_key, kept[len(past):])

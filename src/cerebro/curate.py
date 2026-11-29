@@ -143,11 +143,16 @@ def working_set(store: Store) -> list[Identity]:
             if working(store, article.identity.id)]
 
 
-def in_scope(store: Store, record: Record) -> bool:
-    """Whether a model reads a listed record: an article in the working set, in any collection, has one of its keys,
-    one it only carries too, or was admitted from it."""
+def readers(store: Store, record: Record) -> list[str]:
+    """The articles in the working set, in any collection, that read a listed record: each has one of its keys, one
+    it only carries too, or was admitted from it."""
     ids = [id for key, values in record.keys.items() for value in values for id in store.bound(key, str(value))]
-    return any(working(store, id) for id in [*ids, *admitted_from(store, record)])
+    return [id for id in dict.fromkeys([*ids, *admitted_from(store, record)]) if working(store, id)]
+
+
+def in_scope(store: Store, record: Record) -> bool:
+    """Whether a model reads a listed record: some article in the working set reads it, as `readers` says."""
+    return bool(readers(store, record))
 
 
 def _reads(agent: Agent) -> set[str]:
@@ -256,14 +261,17 @@ def left_first_run(store: Store) -> bool:
 
 
 def renewed(store: Store, sources: Collection[str], article: str, payload: Mapping[str, Any], since: str) -> bool:
-    """Whether something new names what a deferred admit of `article` named: a record one of `sources` holds, dated
-    after `since`, that carries one of the admit's keys. A deferral holds until then."""
-    keys = {str(k): list(v) for k, v in dict(payload.get("keys") or {}).items() if isinstance(v, list)}
+    """Whether something new names what an admit of `article` named: a record one of `sources` holds, dated after
+    `since`, that the article reads, as `readers` says, or, while the article does not exist, that carries one of the
+    admit's keys. A deferral holds until then."""
+    keys = {(str(k), str(v).lower()) for k, vs in dict(payload.get("keys") or {}).items() if isinstance(vs, list)
+            for v in vs}
     for source in sources:
         for row in store.state(f"held:{source}") or []:
             record = record_from(row)
-            if record.at and since and record.at > since and any(
-                    str(v).lower() in {str(x).lower() for x in record.keys.get(k, [])} for k, vs in keys.items() for v in vs):
+            if record.at and since and record.at > since and (
+                    article in readers(store, record) if store.article(article) is not None else
+                    keys & {(k, str(v).lower()) for k, vs in record.keys.items() for v in vs}):
                 return True
     return False
 
@@ -313,9 +321,7 @@ def _news(store: Store, extraction: Extraction | None, sources: Collection[str],
         if (at := record_at(store, fact.source, fact.record)) and at > since:
             return True
     for a in articles:
-        found = store.article(a)
-        named = {"keys": found.identity.keys, "name": found.identity.title} if found is not None else payload
-        if renewed(store, sources, a, named, since):
+        if renewed(store, sources, a, payload, since):
             return True
     return False
 

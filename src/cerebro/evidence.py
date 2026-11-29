@@ -1181,8 +1181,6 @@ class _Gatherer:
                                    limit=limit)
         entry = Evidence(heading, spelled=spelled)
         items = list(result.items)
-        if all(isinstance(item, Fact) for item in items):
-            items.sort(key=said_last, reverse=True)
         entry.items = [self.fact(thing, result) if isinstance(thing, Fact) else
                        self.admitted(self.counted(_item(thing), thing), thing) for thing in items]
         if source in LOGS:
@@ -1261,8 +1259,7 @@ class _Gatherer:
                 entry.items.append(self.front_and_text(article, own))
                 if not text_only:
                     facts = self.lookup.query(self.caller, "facts", {"articles": id})
-                    entry.items += [self.fact(f, facts)
-                                    for f in sorted(facts.items, key=said_last, reverse=True)]
+                    entry.items += [self.fact(f, facts) for f in facts.items]
         return self.keep(n, line, entry, articles) if "keep" in line.options else entry
 
     def keep(self, n: int, line: EvidenceLine, entry: Evidence, articles: list[Article]) -> Evidence:

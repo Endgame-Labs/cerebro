@@ -437,7 +437,7 @@ def reads(store: Store, extraction: Extraction, id: str, **filters: Any) -> list
     article = store.article(id)
     if article is None:
         return []
-    source, record = filters.pop("source", None), filters.pop("record", None)
+    source, record, limit = filters.pop("source", None), filters.pop("record", None), filters.pop("limit", None)
     found = extraction.facts(keys=article.identity.keys, **filters) if article.identity.keys else []
     for made, into in (store.state(ADMITTED_FROM) or {}).items():
         if any(follow(str(one), moved) == id for one in into):
@@ -447,7 +447,7 @@ def reads(store: Store, extraction: Extraction, id: str, **filters: Any) -> list
         if follow(str(told.fields.get("target") or ""), moved) == id:
             found += extraction.facts(source=TOLD, record=told.id, **filters)
     kept = {f.id: f for f in found if (source is None or f.source == source) and (record is None or f.record == record)}
-    return sorted(kept.values(), key=said_last, reverse=True)
+    return sorted(kept.values(), key=said_last, reverse=True)[:limit]
 
 
 def _folded(name: str) -> str:

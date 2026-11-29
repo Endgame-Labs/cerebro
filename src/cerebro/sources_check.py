@@ -48,7 +48,7 @@ UNHELD = "for the next pass, which held it until now"
 UNREAD = "for the next pass, which reads its fields alone, none of its text: "
 GOT_NOTHING = "for the next pass, which gets it and takes in its fields alone: "
 REFUSED = "for the next pass, which gets it and stops at the spending cap: it and every record after it wait unread"
-LET_GO = "let go: past the bound of held records, it comes back when its source lists it again"
+LET_GO = "let go: past the bound of unread records, it comes back when its source lists it again"
 
 
 @dataclass
@@ -133,7 +133,7 @@ class Checked:
             out.append(f"held      {_count(first, 'record')} {'stays' if first == 1 else 'stay'} held until the first "
                        "run's list is decided")
         if self.let_go:
-            out.append(f"held      {_count(len(self.let_go), 'held record')} past the bound of {runner.HELD_MAX} "
+            out.append(f"unread    {_count(len(self.let_go), 'unread record')} past the bound of {runner.HELD_MAX} "
                        f"{'is' if len(self.let_go) == 1 else 'are'} let go, the oldest first: each comes back when its "
                        "source lists it again")
         waiting = len(self._waiting())
