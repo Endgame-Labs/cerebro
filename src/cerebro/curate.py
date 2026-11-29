@@ -584,25 +584,6 @@ def _restate(store: Store, article: Identity, front: Mapping[str, Any], by: Call
 
 
 
-def _with_asked(stated: dict[str, Any], payload: dict[str, Any],
-                asked: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
-    """What an admit that carries out a caller's own ask states: every part the ask stated, its title, each value of
-    its keys, its aliases, links and record, with the act's own added. A caller's word outranks an agent's."""
-    theirs = dict(asked.get("frontmatter") or ({"title": asked["title"]} if asked.get("title") else {}))
-    out = stated | {k: v for k, v in theirs.items() if k in ("title", "instructions")}
-    keys = dict(stated.get("identity") or {})
-    for key, values in dict(theirs.get("identity") or {}).items():
-        keys[key] = list(dict.fromkeys([*values, *keys.get(key, [])]))
-    out |= {"identity": keys} if keys else {}
-    for name in ("aliases", "linked"):
-        if name in theirs:
-            out[name] = list(dict.fromkeys([*theirs[name], *(stated.get(name) or [])]))
-    refs = [r for r in [payload.get("record"), *(payload.get("records") or []), asked.get("record"),
-                        *(asked.get("records") or [])] if isinstance(r, dict)]
-    refs = [r for n, r in enumerate(refs) if r not in refs[:n]]
-    return out, {k: v for k, v in payload.items() if k not in ("record", "records")} | (
-        {"record": refs[0]} if refs else {}) | ({"records": refs[1:]} if refs[1:] else {})
-
 def _free(store: Store, path: str) -> Article | None:
     """The article an admit's path holds, or the one a merge folded it into, refused when it is in the working set:
     an admit of one makes nothing."""
@@ -1016,8 +997,6 @@ class _Curation:
             stated = {"title": record_name(found), "identity": naming_keys(found)} | stated
         if not self.yes():  # an admit that carries out a caller's ask of an article there closes the ask
             _free(self.store, path)
-        for ask in (p for p in self.yes() if p.kind == "article.admit" and p.by.kind == "person"):
-            stated, payload = _with_asked(stated, payload, ask.payload)
         return self.act("article.admit", path, {"frontmatter": stated} | payload, reason)
 
     def listed(self, ref: Any) -> Record:

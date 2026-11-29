@@ -232,25 +232,13 @@ def test_a_split_of_the_article_a_merged_away_path_leads_to_answers_a_tells_spli
         assert w.store.article("things/birch").identity.status == "active"
 
 
-def test_an_admit_that_carries_out_a_callers_ask_keeps_what_the_caller_stated_and_anothers_ask_is_its_own_word(
-        tmp_path: Path) -> None:
-    from cerebro.records import Proposal, propose
-
+def test_an_admit_that_carries_out_a_callers_request_lands_as_the_curator_states_it(tmp_path: Path) -> None:
     with workspace(tmp_path) as w:
-        [told] = w.tell(YOU, "Admit it.", target="things/Alder Co", kind="article.admit").proposals  # the caller's
+        [told] = w.tell(YOU, "Admit it.", target="things/Alder Co", kind="article.admit").proposals
         curated(w, ("admit", {"article": "things/alder", "reason": "asked", "proposals": [told],
                               "frontmatter": {"title": "Alder", "identity": {"code": ["a1"]}}}))
         made = w.store.article("things/alder").identity  # type: ignore[union-attr]
-        assert (made.title, made.keys) == ("Alder Co", {"code": ["a1"]})  # the caller's title, the curator's key
-        propose(w.store, Proposal("p_theirs", "article.admit", "things/hooli", Caller("parts/curator", "agent"),
-                                  "2026-11-17T09:00:00Z", reason="a part names it", payload={
-                                      "frontmatter": {"title": "Hooly", "identity": {"domain": ["wrong.example"]}}}))
-        w.decide(YOU, accept=["p_theirs"])  # another curator's proposal: an ask, for the curator of things
-        [reply] = curated(w, ("admit", {"article": "things/hooli", "reason": "its site", "proposals": ["p_theirs"],
-                                        "frontmatter": {"title": "Hooli", "identity": {"domain": ["hooli.example"]}}}))
-        assert "'carried_out': ['p_theirs']" in reply, reply
-        hooli = w.store.article("things/hooli").identity  # type: ignore[union-attr]
-        assert (hooli.title, hooli.keys) == ("Hooli", {"domain": ["hooli.example"]})  # the answering curator's
+        assert (made.title, made.keys) == ("Alder", {"code": ["a1"]})  # no code writes the request's words in
 
 
 def test_a_new_article_a_split_makes_shows_who_set_its_title_and_keys(tmp_path: Path) -> None:
