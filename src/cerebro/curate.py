@@ -620,11 +620,10 @@ def _admit(store: Store, p: Proposal, at: str) -> tuple[dict[str, Any], str]:
         line = f"{article.id} joins the working set again."
     set_ = _restate(store, article, front, p.by, at)
     unmirrored(store, article.id, True)  # its copy is written as the pass ends
-    refs = [ref for ref in [p.payload.get("record"), *(p.payload.get("records") or [])] if isinstance(ref, dict)]
-    if refs:  # `records` is the first run's: the records of the rows folded into this one
-        update_state(store, ADMITTED_FROM, lambda kept: {**(kept or {}), **{
-            made: list(dict.fromkeys([*(kept or {}).get(made, []), article.id]))
-            for made in (f"{ref['source']}:{ref['id']}" for ref in refs)}})
+    if isinstance(ref := p.payload.get("record"), dict):
+        made_of = f"{ref['source']}:{ref['id']}"
+        update_state(store, ADMITTED_FROM, lambda kept: {
+            **(kept or {}), made_of: list(dict.fromkeys([*(kept or {}).get(made_of, []), article.id]))})
     made = {"created": True} if found is None else {"back": True}
     return {"at": at, "article": article.id, **made} | ({"set": set_} if set_ else {}), line
 

@@ -754,7 +754,7 @@ def test_the_path_of_a_proposal_folded_into_an_accepted_row_under_another_name_l
         assert [a.identity.id for a in workspace.query(YOU, "visits", {"linked": "things/cedar-mill"}).items] == []
 
 
-def test_rows_ticked_as_one_article_give_it_each_rows_record_aliases_and_links(tmp_path: Path) -> None:
+def test_rows_ticked_as_one_article_give_it_each_rows_aliases_and_links_and_the_lead_rows_record(tmp_path: Path) -> None:
     from cerebro.identity import admitted_from
 
     cedar = [("admit", {"article": "things/cedar-mill", "record": {"source": "crm", "id": "001D"},
@@ -775,7 +775,8 @@ def test_rows_ticked_as_one_article_give_it_each_rows_record_aliases_and_links(t
         made = workspace.store.article("things/cedar-mill")
         assert made is not None and made.identity.aliases == ["Cedar Co"]
         assert made.properties["linked"].value == ["things/alder-works", "things/birch-yard"]
-        assert admitted_from(workspace.store, second) == ["things/cedar-mill"]  # a keyless row still reaches it
+        assert admitted_from(workspace.store, account("001D", "Cedar Mill", "cedar.example")) == ["things/cedar-mill"]
+        assert admitted_from(workspace.store, second) == []  # an admit takes one record: the other's is its keys' to read
 
 
 def test_the_writers_estimate_uses_a_writers_own_budget(tmp_path: Path) -> None:

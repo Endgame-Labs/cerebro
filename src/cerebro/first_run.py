@@ -424,8 +424,8 @@ def _lead_to(workspace: Cerebro, lead: str, paths: list[str]) -> None:
 
 
 def _fold(workspace: Cerebro, ids: list[str]) -> None:
-    """Make the lead of the rows of one article, `ids`, state the keys, aliases and links of all of them, take the
-    records of the rest in `records`, and cite them, so a yes on it makes one article of them all."""
+    """Make the lead of the rows of one article, `ids`, state the keys, aliases and links of all of them, and cite
+    them, so a yes on it makes one article of them all."""
     rows = {p.id: p for p in proposals(workspace.store) if p.id in ids}
     lead, rest = rows[ids[0]], [rows[id] for id in ids[1:] if id in rows]
     if not rest:
@@ -440,9 +440,8 @@ def _fold(workspace: Cerebro, ids: list[str]) -> None:
             lists[name] = list(dict.fromkeys([*lists.get(name, []), *(front.get(name) or [])]))
     front = dict(lead.payload.get("frontmatter") or {}) | ({"identity": keys} if keys else {}) | {
         name: values for name, values in lists.items() if values}
-    records = [p.payload["record"] for p in rest if isinstance(p.payload.get("record"), dict)]
-    propose(workspace.store, replace(lead, payload={**lead.payload, "frontmatter": front} | (
-        {"records": records} if records else {}), cites=[*lead.cites, *(p.id for p in rest)]))
+    propose(workspace.store, replace(lead, payload={**lead.payload, "frontmatter": front},
+                                     cites=[*lead.cites, *(p.id for p in rest)]))
 
 
 def _slug(name: str) -> str:
