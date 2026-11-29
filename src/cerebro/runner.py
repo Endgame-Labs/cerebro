@@ -148,7 +148,6 @@ from .identity import (
     reached,
     redirects,
     ties,
-    working,
 )
 from .lookup import OperationError
 from .models import DecisionError, ModelSpec, cost
@@ -163,7 +162,6 @@ from .records import (
     decided_by_caller,
     extract_told,
     finish_retracts,
-    instructions_on,
     proposals,
     retracted_records,
     settle_told,
@@ -1934,7 +1932,6 @@ def _retract(workspace: Cerebro, name: str, id: str, result: PassResult) -> None
     states stands. A record whose id holds a stored value is named without it."""
     mask = workspace.mask_every()
     hidden = mask(str(id)) != str(id)
-    _gone_at_source(workspace, name, id, result, hidden)
     _keep_keys(workspace, name, id)
     try:
         result.retracted += len(workspace.extraction.withdraw(name, id))  # type: ignore[union-attr]
@@ -1944,33 +1941,6 @@ def _retract(workspace: Cerebro, name: str, id: str, result: PassResult) -> None
                 f"{type(error).__name__}: {mask(str(error))}"
         else:
             result.failed[f"sources/{name}/{id}"] = f"{type(error).__name__}: {error}"
-
-
-def _gone_at_source(workspace: Cerebro, name: str, id: str, result: PassResult, hidden: bool = False) -> None:
-    """A record its source removed leaves the working set with its own article, archived and kept, unless a caller
-    said something of that article, an instruction or its own admit: then it stays, and its identity's `in_source`
-    says it is gone there. One whose id is `hidden`, as it holds a stored value, is named without it."""
-    # one never read, as one admitted and gone before a pass reads it, is found by its id under the keys its source issues
-    keys = (workspace.store.state(f"keys:{name}") or {}).get(id) or workspace.connectors[name].IDENTITY_KEYS
-    owned ={follow(article_id, redirects(workspace.store)) for key in keys for article_id in workspace.store.bound(key, id)}
-    what = "the record it is bound to, whose id holds a value the secrets store keeps," if hidden else f"{id},"
-    for article_id in sorted(p for p in owned if working(workspace.store, p)):
-        article = workspace.store.article(article_id)
-        if article is None:
-            continue
-        by = article.identity.admitted_by
-        if (by is not None and by.kind == "person") or any(p.by.kind == "person"
-                                                           for p in instructions_on(workspace.store, article_id)):
-            article.identity.in_source = False
-            workspace.store.set_identity(article.identity)
-            result.notices.append(f"{article_id}: sources/{name} removed {what} and a caller's word stands on the article, "
-                                  "so it stays, with in_source false")
-        else:
-            article.identity.status = "archived"
-            workspace.store.set_identity(article.identity)
-            drop_material(workspace.store, article_id)
-            result.notices.append(f"{article_id}: sources/{name} removed {what} so the article is archived: admit it to "
-                                  "bring it back")
 
 
 def _keep_keys(workspace: Cerebro, name: str, record: Record | str) -> None:

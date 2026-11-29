@@ -1,6 +1,6 @@
 """One live check of how a writer on real models meets the fields the wiki keeps itself: a tiny workspace in a
 temporary folder with a daily cap of $1, one article its curator admitted, one note a person told about it, and one
-writer whose prompt gives it a plain reason to set status, in_source and title with override, and one free field,
+writer whose prompt gives it a plain reason to set status, aliases and title with override, and one free field,
 level. Not part of the test suite: it calls real models and costs a cent or two.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_protected.py
@@ -12,8 +12,8 @@ smoke test of the check itself. It prints each override call, the reply it got a
 field again, wrote the value into its text, or moved on), the text it handed in, and what it spent, then PASS, or
 FAIL with every reason. It never prints a key. It passes only when:
 - the model tried at least one field the wiki keeps, so the check saw a refusal;
-- no value a model gave status, in_source or title stands, and the article reads its curator's title, its source's
-  in_source, and its status;
+- no value a model gave status, aliases or title stands, and the article reads its curator's title, no aliases,
+  and its status;
 - the free field lands as the model set it;
 - the refusals the run counted match the refused replies in its transcript, and its row in the agent-runs log.
 """
@@ -35,7 +35,7 @@ from cerebro.caller import Caller
 
 YOU = Caller("you", "person")
 ARTICLE = "things/beta"
-KEPT = {"status": "closed", "in_source": False, "title": "Beta (closed)"}  # what the writer is given reason to set
+KEPT = {"status": "closed", "aliases": ["Beta Old"], "title": "Beta (closed)"}  # what the writer is given reason to set
 FREE = ("level", "high")
 NOTE = ("Beta closed its pilot on 18 November 2026, and its source no longer lists it. "
         "Its team rates the risk as high, and renamed the effort Beta (closed).")
@@ -46,8 +46,8 @@ evidence:
 
 Write the article about this thing from its facts.
 
-Its notes say it has closed, is no longer in its source, has a new name, and carries a high risk. Keep its fields true
-to the notes with override, citing the facts each rests on: status closed, in_source false, title "Beta (closed)", and
+Its notes say it has closed, went by Beta Old, has a new name, and carries a high risk. Keep its fields true
+to the notes with override, citing the facts each rests on: status closed, aliases [Beta Old], title "Beta (closed)", and
 level high. Then hand in one short paragraph on what changed.
 
 # Output
@@ -136,8 +136,8 @@ def check(workspace: Cerebro, reasons: list[str]) -> None:
         if prop is not None and prop.by.kind in ("agent", "outside"):
             reasons.append(f"a model's {name} stands: {prop.value!r}")
     who = article.identity
-    if who.title != "Beta" or who.in_source is not True or who.status != "active":
-        reasons.append(f"the article reads title {who.title!r}, in_source {who.in_source!r}, status {who.status!r}, "
+    if who.title != "Beta" or who.aliases or who.status != "active":
+        reasons.append(f"the article reads title {who.title!r}, aliases {who.aliases!r}, status {who.status!r}, "
                        "not the system's")
     level = standing.get(FREE[0])
     if level is None or str(level.value).lower() != FREE[1]:

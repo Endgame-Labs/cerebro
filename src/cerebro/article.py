@@ -78,7 +78,6 @@ PROTECTED = {
     "identity": "it holds the keys whose facts the article reads, which an act gives",
     "keys": "they are the identity's keys, which an act gives",
     "aliases": "they are the article's other names, which an act gives",
-    "in_source": "it says whether the article's source still holds its record, which the source says",
 }
 
 # Letters of other scripts that read as Latin ones, and two minus
@@ -307,7 +306,6 @@ class Identity:
     admitted_by: Caller | None = None
     admitted_at: str = ""
     admitted_reason: str = ""  # the one line its admit gave
-    in_source: bool = True  # false once its source removed its record and a person's word kept it in the working set
     aliases: list[str] = field(default_factory=list)
 
 
@@ -468,8 +466,6 @@ def markdown(article: Article, facts: list[Fact] | None = None, zone: tzinfo = U
         front["identity"] = who.keys
     if who.aliases:
         front["aliases"] = who.aliases
-    if not who.in_source:
-        front["in_source"] = False
     front |= {name: prop.value for name, prop in fields(article).items() if name not in front}  # the system's first
     if at := compiled_at(article):
         front["compiled_at"] = at

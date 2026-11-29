@@ -894,7 +894,7 @@ def test_a_file_left_out_for_its_path_is_never_marked_seen_and_lands_once_the_st
     assert sorted(sent) == ["local/a.md", "local/b.md", f"local/c-{value}.md", "local/d.md"]
 
 
-def test_a_record_deleted_at_its_source_after_its_id_came_to_hold_a_stored_value_takes_its_facts_and_article_with_it(
+def test_a_record_deleted_at_its_source_after_its_id_came_to_hold_a_stored_value_takes_its_facts_and_says_no_id(
         tmp_path: Path) -> None:
     later = "Lv4laterKey88"
     ids = {"things/doc-98": f"doc-98-{later}", "things/doc-99": f"doc-99-{later}"}
@@ -909,20 +909,12 @@ def test_a_record_deleted_at_its_source_after_its_id_came_to_hold_a_stored_value
         for article, id in ids.items():
             workspace.store.create(Identity(article, "things", article, keys={"desk_id": [id]}))
         workspace.run_once()
-        workspace.tell(YOU, "Lead with the signing.", "things/doc-98", as_="proposal")  # a caller's word on it
         secrets.set("later", later)
         for id in ids.values():
             source.remove(id)
         done = workspace.run_once()
-        kept = workspace.store.article("things/doc-98")
-        archived = workspace.store.article("things/doc-99").identity.status
-    assert archived == "archived" and not [f for id in ids.values() for f in extraction.facts(record=id)]
-    assert kept.identity.status == "active" and kept.identity.in_source is False
-    assert sorted(n for n in done.notices if "removed" in n) == [
-        ("things/doc-98: sources/desk removed the record it is bound to, whose id holds a value the secrets store "
-         "keeps, and a caller's word stands on the article, so it stays, with in_source false"),
-        ("things/doc-99: sources/desk removed the record it is bound to, whose id holds a value the secrets store "
-         "keeps, so the article is archived: admit it to bring it back")]
+        kept = [workspace.store.article(article).identity.status for article in ids]  # type: ignore[union-attr]
+    assert kept == ["active", "active"] and not [f for id in ids.values() for f in extraction.facts(record=id)]
     assert not leaks(later, json.dumps([done.notices, done.warnings, done.failed]))
 
 

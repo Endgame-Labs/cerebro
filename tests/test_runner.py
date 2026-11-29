@@ -892,31 +892,23 @@ def test_an_agent_whose_script_prints_something_new_each_time_waits_out_the_work
     assert len(runs) == 2
 
 
-@pytest.mark.parametrize("said", ["admitted by hand", "instructed"])
-def test_a_thing_a_person_admitted_or_instructed_stays_when_its_source_removes_its_record(tmp_path: Path,
-                                                                                         said: str) -> None:
-    from cerebro.caller import Caller
-
+def test_a_record_deleted_at_its_source_leaves_its_article_in_the_working_set_and_its_writer_runs_again(
+        tmp_path: Path) -> None:
+    (tmp_path / "agents" / "things").mkdir(parents=True)
     (tmp_path / "settings.yaml").write_text("{}\n")
-    part = Record(id="P1", source="parts", revision="1", at="2026-11-10T09:00:00Z", body="Alder part.",
+    (tmp_path / "agents" / "things" / "article.md").write_text(
+        "---\nevidence:\n  - facts: {}\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n")
+    part = Record(id="P1", source="parts", revision="1", at="2026-11-10T09:00:00Z", body="Alder ships in May.",
                   keys={"part_id": ["P1"]}, into="things")
-    source = FakeConnector("parts", [part])
+    source, runs = FakeConnector("parts", [part]), []
     cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), connectors=[source],
-                      agent_run=ScriptedRun(lambda prompt: {}))
-    person = Caller("you", "person")
-    if said == "admitted by hand":
-        cerebro.store.create(Identity("things/alder", "things", "Alder", {"part_id": ["P1"]}, "active", person,
-                                      "2026-11-10T09:00:00Z"))
-    else:
-        cerebro.store.create(Identity("things/alder", "things", "Alder", {"part_id": ["P1"]}))
+                      agent_run=ScriptedRun(lambda prompt: runs.append(prompt) or cited(prompt)))
+    cerebro.store.create(Identity("things/alder", "things", "Alder", {"part_id": ["P1"]}))
     cerebro.run_once()
-    if said == "instructed":
-        cerebro.tell(person, "Keep this one short.", target="things/alder", kind="instruct")
     source.remove("P1")
-    result = cerebro.run_once()
+    cerebro.run_once()
     assert cerebro.store.article("things/alder").identity.status == "active"
-    assert cerebro.store.article("things/alder").identity.in_source is False
-    assert any("sources/parts removed P1" in line and "it stays" in line for line in result.notices), result.notices
+    assert len(runs) == 2  # its fact retired, so its writer wrote again from what is left
 
 
 def test_the_state_of_a_source_or_an_agent_that_went_is_let_go(tmp_path: Path) -> None:

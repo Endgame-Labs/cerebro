@@ -18,7 +18,6 @@ import pytest
 from suites.connector import *
 from suites.connector import every_page
 
-from cerebro.article import markdown
 from cerebro.connector import Ours, QuestionError, Record, RecordNotFound
 from cerebro.connectors.salesforce import (
     CursorError,
@@ -988,27 +987,6 @@ def test_an_emails_fields_land_on_what_it_is_logged_on_and_a_fact_of_its_text_li
     assert own_articles(store, email) == ["accounts/acme-corp"]  # an address points at its person, and names no email
     fact = Fact("fact_1", "Three years works if the price holds.", "", "fact", "", "crm", email.id)
     assert sorted(link(store, fact, email)) == ["accounts/acme-corp", "people/wile-coyote"]
-
-
-def test_a_deal_deleted_at_the_source_archives_its_article_unless_a_persons_word_stands_on_it(
-        tmp_path: Path, org: FakeOrg) -> None:
-    from cerebro.caller import Caller
-    from cerebro.records import tell
-
-    clock = [NOW]
-    workspace = _deal_workspace(tmp_path, org, clock)
-    workspace.run_once()
-    tell(workspace.store, None, Caller("you", "person"), "Lead with the signed order form.",
-         "opportunities/acme-corp-renewal", as_="proposal")  # a person's instruction is their word on it
-    clock[0] = org.clock = NOW + timedelta(hours=1)
-    org.delete(RENEWAL)
-    org.delete(EXPANSION)
-    done = workspace.run_once()
-    renewal = workspace.store.article("opportunities/acme-corp-renewal")
-    assert renewal.identity.status == "active" and renewal.identity.in_source is False
-    assert "in_source: false" in markdown(renewal)
-    assert workspace.store.article("opportunities/acme-corp-expansion").identity.status == "archived"
-    assert any("acme-corp-expansion" in line and "archived" in line for line in done.notices)
 
 
 # -- a deal's currency, close date, account domain and the bounds of a deal question

@@ -330,10 +330,10 @@ class _Writes:
     def tools(self) -> list[Callable[..., Any]]:
         def override(field: str, value: str | bool | int | float | list[str] | None,  # noqa: PYI041
                      cites: list[str] | None = None) -> str | dict[str, str]:
-            """Set one front matter field of the article you write, such as level, citing the evidence ids it rests
+            """Set one frontmatter field of the article you write, such as level, citing the evidence ids it rests
             on, or drop it with a null value. It lands with the text you hand in. Every field of what the article
             holds is yours to set or drop, but the ones the wiki keeps itself: id, title, status, compiled_at,
-            identity, keys and in_source. A call it refuses answers with refused and why."""
+            identity, keys, aliases and linked. A call it refuses answers with refused and why."""
             name = field.strip()
             if why := field_refused(self.article, name, value):
                 return {"refused": f"override: {why}"}  # as a refused call answers, so it counts as one

@@ -249,7 +249,7 @@ So `query { "from": "projects", "launch_date": "2026-12-09" }` finds it.
 
 **A field follows the facts.** An agent sets a field from the facts it's given, so when a new fact moves the date, its next run sets the new one. A source's own fields reach agents the same way, as facts such as "The phase of Atlas is beta."
 
-**Some fields are Cerebro's own:** `id`, `title`, `status`, `compiled_at`, `identity`, `keys`, `aliases` and `in_source`. Cerebro always writes these itself. An agent that tries to set one is told no, and the article keeps Cerebro's value:
+**Some fields are Cerebro's own:** `id`, `title`, `status`, `compiled_at`, `identity`, `keys` and `aliases`. Cerebro always writes these itself. An agent that tries to set one is told no, and the article keeps Cerebro's value:
 
 ```text
 override: title is the system's, not yours to set: it is the article's name, which an act gives, so a value you set there never stands: write what you would change in the article
