@@ -116,7 +116,7 @@ PREFIXES = {"001": ACCOUNT, "003": CONTACT, "005": USER, "006": OPPORTUNITY, "00
 
 # The mapping a source file without `objects:` reads: the gtm template's, which a person may change in the file.
 DEFAULT_OBJECTS: dict[str, dict[str, Any]] = {
-    ACCOUNT: {"into": "accounts", "identity": {"salesforce_id": "Id", "name": "Name", "aliases": "Website"},
+    ACCOUNT: {"into": "accounts", "identity": {"salesforce_id": "Id", "name": "Name", "domain": "Website"},
               "fields": {"owner": "OwnerId", "industry": "Industry", "website": "Website"}},
     CONTACT: {"into": "people", "identity": {"salesforce_id": "Id", "name": "Name", "email": "Email"},
               "fields": {"account": "AccountId", "title": "Title"}},
@@ -1149,19 +1149,13 @@ class SalesforceConnector(Connector):
         keys: dict[str, list[str]] = {}
         for key, path in mapping.identity.items():
             text = _text(row, path)
-            if text and key in ("aliases", "domain"):
-                domain = website_domain(text)
-                if domain:
-                    text = domain
-                elif key == "domain" or path.rsplit(".", 1)[-1].lower() == "website":
-                    text = ""
+            if text and key == "domain":
+                text = website_domain(text)
             if text and (_ref_field(path) or key == "salesforce_id"):
                 text = id18(text) or text
             if text:
                 keys[key] = [text]
         fields = {key: self._field(session, path, row) for key, path in mapping.fields.items()}
-        if "domain" not in keys and "domain" not in fields and website_domain(_text(row, "Website")):
-            fields["domain"] = website_domain(_text(row, "Website"))  # carried, never a key: subsidiaries share one
         links = _unique(id18(_text(row, path)) for path in [*NEED[object], *mapping.identity.values(),
                                                               *mapping.fields.values()] if _ref_field(path))
         stamp = _text(row, "SystemModstamp")

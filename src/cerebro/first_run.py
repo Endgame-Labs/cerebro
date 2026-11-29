@@ -60,9 +60,7 @@ from .curate import (
     LEFT_OUT,
     curator_order,
     proposing,
-    weights_of,
     working_set,
-    yes_left,
 )
 from .errors import CerebroError
 from .evidence import IN_FIRST_BUILD, RECENT_DAYS
@@ -355,7 +353,7 @@ class LocalApproval(Approval):
                                      f"{len(unlisted)} more held for {agent.target} are of the workspace's own side "
                                      "and not listed" if unlisted else ""))
         pile = self.workspace.masked(pile)  # before its tree, whose groups hold its rows
-        pile.groups = tree(plain([row for row in pile.rows() if not row.left_out], weights_of(self.workspace.store)),
+        pile.groups = tree(plain([row for row in pile.rows() if not row.left_out]),
                            _articles(self.workspace), redirects(self.workspace.store))
         return pile
 
@@ -472,7 +470,8 @@ class LocalApproval(Approval):
     def apply(self, choices: Choices) -> Applied:
         """Decide the list as `choices` say, in one `decide` call as the person, in one write that lands whole or
         not at all. A candidate left out is filed first as an admit of its curator's collection, then accepted. The
-        path of each other row of an article leads to the lead's, so its curator makes one article of them. What is
+        path of each other row of an article leads to the lead's, which states their keys too, so one yes makes one
+        article of them. What is
         left alone is marked as offered, never rejected. Refused for an agent, an app or a source, none of which is a caller."""
         if self.caller.kind != "person":
             raise NotAllowed(f"the first run's list: {self.caller.name} is not a caller, and only a caller decides it")
@@ -492,11 +491,12 @@ class LocalApproval(Approval):
                 for ids in articles:
                     if ids:
                         _lead_to(self.workspace, rows[ids[0]].path, [rows[id].path for id in ids[1:]])
+                        _fold(self.workspace, [filed.get(id, id) for id in ids])
                 calls: list[list[str]] = []
-                for ids in articles:  # the rows of one article go in one call, as decide takes them
-                    if not calls or len(calls[-1]) + len(ids) > MAX_DECIDE:
+                for ids in articles:  # the lead of each article, which carries the rest
+                    if not calls or len(calls[-1]) >= MAX_DECIDE:
                         calls.append([])
-                    calls[-1] += [filed.get(id, id) for id in ids]
+                    calls[-1] += [filed.get(ids[0], ids[0])] if ids else []
                 for accept in (call for call in calls if call):
                     said = self.workspace.decide(self.caller, list(accept))
                     answers |= said.answers
@@ -541,7 +541,8 @@ class LocalApproval(Approval):
         _refuse_secret(self.workspace.store, f"{row.collection}/{_slug(row.name)}", row.name, row.keys)
         proposal = Proposal(id=f"p_{uuid.uuid4().hex[:12]}", kind="article.admit", target=f"{row.collection}/{_slug(row.name)}",
                             by=Caller(row.agent, "agent"), at=stamp(self.workspace.clock()),
-                            payload={"name": row.name, "keys": row.keys} | ({"record": dict(row.record)} if row.record else {}),
+                            payload={"frontmatter": {"title": row.name, "identity": row.keys}} | (
+                                {"record": dict(row.record)} if row.record else {}),
                             reason=f"left out: {row.reason}")
         propose(self.workspace.store, proposal)
         return proposal.id
@@ -579,6 +580,22 @@ def _lead_to(workspace: Cerebro, lead: str, paths: list[str]) -> None:
             workspace.store.append("merges", {"at": stamp(workspace.clock()), "redirect": gone, "to": lead, "path": gone})
 
 
+def _fold(workspace: Cerebro, ids: list[str]) -> None:
+    """Make the lead of the rows of one article, `ids`, state the keys of all of them and cite the rest, so a yes
+    on it makes one article of them all."""
+    rows = {p.id: p for p in proposals(workspace.store) if p.id in ids}
+    lead, rest = rows[ids[0]], [rows[id] for id in ids[1:] if id in rows]
+    if not rest:
+        return
+    keys: dict[str, list[Any]] = {}
+    for p in [lead, *rest]:
+        for key, values in dict((p.payload.get("frontmatter") or {}).get("identity") or {}).items():
+            keys[key] = list(dict.fromkeys([*keys.get(key, []), *values]))
+    front = dict(lead.payload.get("frontmatter") or {}) | ({"identity": keys} if keys else {})
+    propose(workspace.store, replace(lead, payload={**lead.payload, "frontmatter": front},
+                                     cites=[*lead.cites, *(p.id for p in rest)]))
+
+
 def _slug(name: str) -> str:
     """The file name a proposal's name gives, as a curator's admit makes it."""
     return record_slug(name) or "article"
@@ -593,16 +610,16 @@ def _proposed(agent: Agent, item: dict[str, Any]) -> Row:
     """A row from a waiting admit, as the `query` operation gives it, in the part of `agent`, the curator of the
     collection it is for."""
     payload = item.get("payload") or {}
+    front = payload.get("frontmatter") if isinstance(payload.get("frontmatter"), dict) else {}
     target = str(item.get("target") or "")
-    keys = payload.get("keys") if isinstance(payload.get("keys"), dict) else {}
+    keys = front.get("identity") if isinstance(front.get("identity"), dict) else {}
     ref = payload.get("record") if isinstance(payload.get("record"), dict) else None
     record = {"source": str(ref["source"]), "id": str(ref["id"])} if ref and ref.get("source") and ref.get("id") \
         else None
-    fields = payload.get("fields") if isinstance(payload.get("fields"), dict) else {}
-    linked = fields.get("linked") if isinstance(fields.get("linked"), list) else []
+    linked = front.get("linked") if isinstance(front.get("linked"), list) else []
     by = str((item.get("by") or {}).get("name") or agent.id)
     return Row(str(item["id"]), by, _collection(item) or agent.target,
-               str(payload.get("name") or payload.get("title") or target.rpartition("/")[2]),
+               str(front.get("title") or payload.get("title") or target.rpartition("/")[2]),
                str(item.get("reason") or ""), keys=dict(keys), record=record, path=target,
                linked=[str(p) for p in linked])
 
@@ -614,8 +631,9 @@ def _admit_of(item: dict[str, Any]) -> Admit:
     record = (str(ref["source"]), str(ref["id"])) if isinstance(ref, dict) and ref.get("source") and ref.get("id") \
         else None
     target = str(item.get("target") or "")
-    keys = payload.get("keys") if isinstance(payload.get("keys"), dict) else {}
-    return Admit(str(item["id"]), _collection(item), str(payload.get("name") or payload.get("title") or
+    front = payload.get("frontmatter") if isinstance(payload.get("frontmatter"), dict) else {}
+    keys = front.get("identity") if isinstance(front.get("identity"), dict) else {}
+    return Admit(str(item["id"]), _collection(item), str(front.get("title") or payload.get("title") or
                                                          target.rpartition("/")[2]),
                  {str(k): [str(v) for v in vs] for k, vs in keys.items() if isinstance(vs, list)}, record)
 
@@ -1358,22 +1376,16 @@ def _build(workspace: Cerebro, say: Callable[[str], None] | None, then: Callable
 
 
 def build(workspace: Cerebro, *, say: Callable[[str], None] | None = None, only: list[str] | None = None) -> PassResult:
-    """Build what the person approved, once nothing of the list waits: each curator makes the rows of its collection
-    that were accepted, in as many runs as it takes while each carries out more, then a pass reads the sources for
-    the articles and compiles them, with no curator. The curators and the pass read the records of the last
-    `RECENT_DAYS` days, as discovery did, and a later pass the older ones. With `only`, the ids of the proposals a
+    """Build what the person approved, once nothing of the list waits: the yes made the articles, so a pass reads
+    the sources for them and compiles them, with no curator. The pass reads the records of the last `RECENT_DAYS`
+    days, as discovery did, and a later pass the older ones. With `only`, the ids of the proposals a
     late list accepted, the pass compiles only the articles those made, so no article of the first build is built
     twice."""
     _done(workspace)
     told = None if say is None else (lambda line: say(workspace.mask_every()(line)))
     made = PassResult(say=told, on=_heard(workspace))
-    left = {agent.id: len(yes_left(workspace.store, agent.target)) for agent in _curators(workspace)}
-    building = IN_FIRST_BUILD.set(True)  # its curators read held lists as discovery did, so no record a person never
-    try:  # saw is admitted under a curator's own authority before a later pass
-        while due := [agent for agent in _curators(workspace) if left.get(agent.id)]:
-            run_curators(workspace, due, made)
-            now = {agent.id: len(yes_left(workspace.store, agent.target)) for agent in due}
-            left = {id: n for id, n in now.items() if n < left[id]}  # a curator that carried out nothing more stops
+    building = IN_FIRST_BUILD.set(True)  # the pass reads the records of the last days, as discovery did
+    try:
         made_by = None if only is None else {str(p.applied["article"]) for p in proposals(workspace.store, "accepted")
                                              if p.id in only and p.applied.get("article")}
         result = run_pass(workspace, say=told, curators=False, on=_heard(workspace), articles=made_by)

@@ -1400,7 +1400,7 @@ def _settle_curated(workspace: Cerebro, agent: Agent, curated: Any, why: str, re
         result.skipped[agent.id] = "nothing it reads has moved since its last run"
         result.due.pop(agent.id, None)
         return ""
-    kinds = [kind for kind in ("admitted", "archived", "merged", "split", "linked", "carried", "proposed")
+    kinds = [kind for kind in ("admitted", "archived", "merged", "split", "edited", "carried", "proposed")
              if getattr(curated, kind)]
     did = ", ".join(f"{kind.replace('carried', 'carried out')} {len(getattr(curated, kind))}" for kind in kinds)
     runs, said, stopped = ([curated.run] if curated.run is not None else []), did or "changed nothing", ""

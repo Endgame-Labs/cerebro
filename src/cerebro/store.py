@@ -339,7 +339,8 @@ class Store:
             return identity
         from .clean import masked
 
-        return replace(identity, title=masked(identity.title, mask), keys=_all_masked(identity.keys, mask))
+        return replace(identity, title=masked(identity.title, mask), keys=_all_masked(identity.keys, mask),
+                       aliases=[masked(alias, mask) for alias in identity.aliases])
 
     def valued(self, name: str, prop: Property) -> tuple[str, Property]:
         """A field as it is written: its name and each text in its value, a map's keys too, masked as `clean.masked`
@@ -417,7 +418,7 @@ class Store:
         raise NotImplementedError
 
     def named(self, name: str) -> list[str]:
-        """The ids of articles whose title is `name`, ignoring case."""
+        """The ids of articles whose title or an alias is `name`, ignoring case."""
         raise NotImplementedError
 
     def keyed(self, value: str) -> list[str]:
@@ -628,9 +629,11 @@ APPLICATION_ID = 0x43455242  # "CERB" in the file's header, so a SQLite file of 
 # per comparable item, keyed by collection and field: `values_num` and `values_txt` serve `=`, `in` and ranges, and
 # `values_order` serves ordering without reading any other table.
 SCHEMA = """
-create table articles (id text primary key, collection text not null, title text not null, body text not null);
+create table articles (id text primary key, collection text not null, body text not null);
 create index articles_collection on articles (collection, id);
-create index articles_title on articles (title);
+create table names (article_id text not null, name text not null);
+create index names_lookup on names (name);
+create index names_article on names (article_id);
 create table keys (article_id text not null, key text not null, value text not null);
 create index keys_lookup on keys (key, value);
 create index keys_article on keys (article_id);
@@ -1109,8 +1112,8 @@ class SQLiteStore(Store):
         with self._tx() as db:
             if db.execute("select 1 from articles where id = ?", (identity.id,)).fetchone():
                 raise StoreError(f"article {identity.id} exists already: write its parts or set its fields")
-            db.execute("insert into articles values (?,?,?,?)", (identity.id, identity.collection,
-                                                                 identity.title.lower(), json.dumps(asdict(identity))))
+            db.execute("insert into articles values (?,?,?)", (identity.id, identity.collection,
+                                                               json.dumps(asdict(identity))))
             self._index_keys(db, identity)
             self._changed(db, "article", identity.id)
 
@@ -1121,8 +1124,7 @@ class SQLiteStore(Store):
             if collection != identity.collection:
                 raise StoreError(f"article {identity.id} is in {collection}, and its collection cannot change: "
                                  "create an article in the other collection")
-            db.execute("update articles set title = ?, body = ? where id = ?",
-                       (identity.title.lower(), json.dumps(asdict(identity)), identity.id))
+            db.execute("update articles set body = ? where id = ?", (json.dumps(asdict(identity)), identity.id))
             self._index_keys(db, identity)
             self._changed(db, "article", identity.id)
 
@@ -1131,6 +1133,9 @@ class SQLiteStore(Store):
         db.execute("delete from keys where article_id = ?", (identity.id,))
         for key, values in identity.keys.items():
             db.executemany("insert into keys values (?,?,?)", [(identity.id, key, str(v).lower()) for v in values])
+        db.execute("delete from names where article_id = ?", (identity.id,))
+        db.executemany("insert into names values (?,?)", [(identity.id, name) for name in dict.fromkeys(
+            n.lower() for n in [identity.title, *identity.aliases] if n)])
 
     def write_compilation(self, compilation: Compilation) -> list[str]:
         compilation, changed, noted = self.landed(compilation)
@@ -1247,7 +1252,8 @@ class SQLiteStore(Store):
                                           "order by article_id", (key, str(value).lower()))]
 
     def named(self, name: str) -> list[str]:
-        return [id for (id,) in self._all("select id from articles where title = ? order by id", (name.lower(),))]
+        return [id for (id,) in self._all("select distinct article_id from names where name = ? order by article_id",
+                                          (name.lower(),))]
 
     def keyed(self, value: str) -> list[str]:
         return [id for (id,) in self._all("select distinct article_id from keys where value = ? order by article_id",

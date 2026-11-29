@@ -1,4 +1,4 @@
-"""The workspace's MCP server: the six operations, and each app's tools, for outside agents.
+"""The workspace's MCP server: its operations and the five acts, and each app's tools, for outside agents.
 
 The file follows a call through five ideas, in this order:
 
@@ -28,8 +28,8 @@ The file follows a call through five ideas, in this order:
 
 It runs two ways: `serve` over HTTP, on the loopback address unless told another, where on loopback the SDK refuses
 a request whose `Origin` or `Host` is another site, and where the JSON API of `api` sits beside MCP behind the same
-gate and calls the six tools through `ToolCalls`; and `serve_stdio` over standard input and output. A function an
-app marked `@mcp_tool` is served beside the six, with its `Caller` and `Workspace` filled in. Nothing else is.
+gate and calls its tools through `ToolCalls`; and `serve_stdio` over standard input and output. A function an
+app marked `@mcp_tool` is served beside them, with its `Caller` and `Workspace` filled in. Nothing else is.
 """
 
 from __future__ import annotations
@@ -108,10 +108,9 @@ from .workspace import RECORD_MAX_BYTES
 if TYPE_CHECKING:
     from .app import Cerebro
 
-__all__ = ["BUDGET", "LIMITS", "LOOPBACK", "PORT", "SIX", "STOP_WAIT", "Counts", "ToolCalls", "checked", "http_app", "http_server",
+__all__ = ["BUDGET", "LIMITS", "LOOPBACK", "OPERATIONS", "PORT", "STOP_WAIT", "Counts", "ToolCalls", "checked", "http_app", "http_server",
            "instructions", "limits", "proposals_note", "render_find", "render_query", "render_read", "serve", "serve_stdio", "server"]
 
-SIX = OPERATIONS
 PORT = 4747
 LOOPBACK = "127.0.0.1"
 STOP_WAIT = 5  # seconds a stopping server waits for open requests and streams before it cuts them
@@ -911,10 +910,10 @@ class _Surface:
         given = {k: v for k, v in args.items() if v is not None}
         if (scrub := self.workspace.store.scrubbing()) is not None:  # before `_capped` cuts a value: after, none is found
             given = masked_with(given, scrub)
-        if name not in SIX:  # an app's arguments may be the text of its records: the log keeps each one's size alone
+        if name not in OPERATIONS:  # an app's arguments may be the text of its records: the log keeps each one's size alone
             given = {k: f"{len(v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str))} "
                         "characters" for k, v in given.items()}
-        row = {"at": at, "tool": name, "args": _capped(masked(given) if name in SIX else given),
+        row = {"at": at, "tool": name, "args": _capped(masked(given) if name in OPERATIONS else given),
                "caller": _capped(caller.name), "result": "hit" if hit else "miss", "surface": via}
         row |= {"resolved": _capped(ids)} if ids else {}
         row |= {"client": _capped(client)} if client else {}
@@ -1032,6 +1031,20 @@ def _served(name: str, fn: Callable[..., Any], surface: _Surface) -> Callable[..
     return served
 
 
+def _acting(name: str, fn: Callable[..., Any], surface: _Surface) -> Callable[..., Any]:
+    """An act as the server calls it, as the caller its request names, through a signature that shows the client
+    the act's own arguments."""
+    def acting(ctx: Context, **kwargs: Any) -> Any:
+        return surface.call(ctx, name, kwargs, lambda caller: surface.workspace.act(caller, name, kwargs))
+
+    signature = inspect.signature(fn)
+    context = inspect.Parameter("ctx", inspect.Parameter.KEYWORD_ONLY, annotation=Context)
+    acting.__name__, acting.__doc__ = name, fn.__doc__
+    acting.__signature__ = signature.replace(parameters=[*signature.parameters.values(), context])  # type: ignore[attr-defined]
+    acting.__annotations__ = {**fn.__annotations__, "ctx": Context}
+    return acting
+
+
 def server(workspace: Cerebro, *, budget: int = BUDGET, log: bool | None = None,
            clock: Callable[[], datetime] | None = None, calls: Calls | None = None) -> MCPServer:
     """An MCP server over `workspace`, named after its folder. `budget` caps each reply's text in tokens,
@@ -1078,9 +1091,13 @@ def server(workspace: Cerebro, *, budget: int = BUDGET, log: bool | None = None,
     tools = [_tool(find, FIND), _tool(query, QUERY, QueryArguments), _tool(read, READ, texts=frozenset({"ids"})),
              _tool(tell, None, TellArguments), _tool(decide, texts=frozenset({"accept", "reject"})),
              _tool(retract)]
+    from .curate import Curated, _Curation  # the acts' own signatures, as a curator's run reads them
+
+    tools += [_tool(_acting(name, fn, surface)) for name, fn in _Curation(None, workspace.store, workspace.clock,
+                                                                             Curated()).acts().items()]
     for name, fn in workspace.exposed.mcp_tools.items():
-        if name in SIX:
-            raise AppError(f"the mcp tool {name} has the name of one of the six tools: rename it")
+        if name in OPERATIONS:
+            raise AppError(f"the mcp tool {name} has the name of one of Cerebro's tools: rename it")
         tools.append(_tool(_served(name, fn, surface)))
     # The SDK sets up the process's logging when a server is made, at INFO unless told: that would print every model
     # request a pass makes beside the server. Warnings and errors still show.
@@ -1132,7 +1149,8 @@ def _opening(root: Path, mask: Callable[[str], str]) -> str:
             "this_fiscal_year or before_last_365_days. read returns articles with their text, properties and facts, "
             "and the facts of one record. tell takes what you say in your own words: what is so goes on the record, "
             "and what you ask for files a proposal. "
-            + f"decide accepts or rejects proposals by id, and {retract}."
+            + f"decide accepts or rejects proposals by id, and {retract}. admit, edit, archive, merge and split "
+            "change an article as you state it, at once."
             + " Cite the fact ids an answer rests on.")
 
 
@@ -1415,18 +1433,18 @@ def _instructed(made: MCPServer, workspace: Cerebro) -> None:
 # -- over HTTP ---------------------------------------------------------------------------------------------------------
 
 class ToolCalls:
-    """The six tools as the JSON API calls them: their definitions as `tools/list` gives them, and a call through the
+    """Cerebro's tools as the JSON API calls them: their definitions as `tools/list` gives them, and a call through the
     server's own `call_tool`, as `tools/call` makes it, with the request's scope where `_caller` reads the caller the
     token names. A reply is the structured content as the wire carries it."""
 
-    names = SIX
+    names = OPERATIONS
 
     def __init__(self, mcp: MCPServer):
         self.mcp = mcp
 
     async def definitions(self) -> list[dict[str, Any]]:
         return [tool.model_dump(by_alias=True, mode="json", exclude_none=True) for tool in await self.mcp.list_tools()
-                if tool.name in SIX]
+                if tool.name in OPERATIONS]
 
     async def call(self, name: str, arguments: dict[str, Any], scope: Any) -> Any:
         request = ServerRequestContext(session=None, lifespan_context=None, protocol_version="",  # type: ignore[arg-type]

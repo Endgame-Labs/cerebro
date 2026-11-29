@@ -3,7 +3,7 @@ test calls on it. There is no global active app: whatever needs the workspace is
 
 Opening a workspace reads its settings and secrets store, builds its sources' connectors, loads its apps and agents,
 and opens its store, refusing in one line what does not fit. Its methods return data, and the CLI prints. They fall in
-groups: masking, the pass and agent runs, models and their keys, building connectors, the six operations, and what
+groups: masking, the pass and agent runs, models and their keys, building connectors, the operations and acts, and what
 the workspace holds. Two rules hold in all of them:
 
 - One clock, `clock`, is the time every piece reads.
@@ -47,6 +47,7 @@ from .connectors.mcp_source import McpSource
 from .connectors.mcp_source_client import Credentials, McpClient, reach
 from .curate import (
     Curated,
+    _Curation,
     carried_out,
     cited,
     decided,
@@ -65,6 +66,8 @@ from .facts import Extraction, FactoidExtraction, kind_notices
 from .gateway import NO_KEY, Gateway, read_providers
 from .ground import TALLY
 from .lookup import (
+    ACTS,
+    OPERATIONS,
     DecideResult,
     Decision,
     FindResult,
@@ -1053,7 +1056,7 @@ class Cerebro:
         extracts by."""
         return sorted({value for who in working_set(self.store) for value in who.keys.get(key, [])})
 
-    # -- the six operations --------------------------------------------------------------------------------------------
+    # -- the operations and acts ---------------------------------------------------------------------------------------
     def find(self, caller: Caller, name: str) -> FindResult:
         return self.lookup.find(caller, name)
 
@@ -1083,6 +1086,16 @@ class Cerebro:
     def retract(self, caller: Caller, id: str, reason: str = "") -> RetractResult:
         return self.masked(self.lookup.retract(caller, id, reason))
 
+    def act(self, caller: Caller, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        """A caller's admit, edit, archive, merge or split, the act a curator makes with the same tool, landed at once:
+        what it changed, or refused with its line."""
+        acts = _Curation(None, self.store, self.clock, Curated(), self.extraction, caller=caller)
+        acts.sources = list(self.connectors)
+        reply = self.masked(acts.acts()[name](**args))
+        if "refused" in reply:
+            raise OperationError(f"{name}: {str(reply['refused']).removeprefix(name + ': ')}")
+        return reply
+
     def review(self, caller: Caller | None = None) -> list[Review]:
         """The proposals waiting for `caller`, a person when none is given, each with what accepting it changes. A
         person is not asked about one a curator holds, as `with_curators` gives them."""
@@ -1109,7 +1122,7 @@ class Cerebro:
         return [p for p in waiting if any(may_answer(a, p, named) for a in curators)]
 
     def call(self, caller: Caller, name: str, args: dict[str, Any]) -> Any:
-        """One of the six operations, or an app's MCP tool, by its MCP name, with its arguments as an outside agent
+        """One of the operations or acts, or an app's MCP tool, by its MCP name, with its arguments as an outside agent
         sends them: `query` takes `from` and field keys, and `tell` takes `as`. Gives the operation's data as an
         outside agent gets it, as `reply.outside` shapes it. An operation the workspace does not offer raises
         `NotImplementedError` with one line that says so."""
@@ -1139,6 +1152,8 @@ class Cerebro:
             if name == "retract":
                 _takes(name, args, "id", "reason", need=("id",))
                 return self.retract(caller, args["id"], args.get("reason", ""))
+            if name in ACTS:
+                return self.act(caller, name, args)
             if name in self.exposed.mcp_tools:
                 mask = self.mask_every()
                 try:
@@ -1158,7 +1173,7 @@ class Cerebro:
             raise OperationError(f"{name}: {error}: send the keys the tool takes") from None
         except NotImplementedError as error:
             raise NotImplementedError(str(error) or f"{name} is not offered here: use find, query or read") from None
-        tools = ["find", "query", "read", "tell", "decide", "retract", *self.exposed.mcp_tools]
+        tools = [*OPERATIONS, *self.exposed.mcp_tools]
         raise OperationError(f"there is no tool {name}: use one of {', '.join(tools)}")
 
     # -- what the workspace holds, as data for a surface to print ------------------------------------------------------
@@ -1330,7 +1345,7 @@ class Cerebro:
         return runner.fulls(self)
 
     def mcp_server(self) -> Any:
-        """The workspace's MCP server: the six tools, and each function an app marked with `@mcp_tool`."""
+        """The workspace's MCP server: its operations and acts, and each function an app marked with `@mcp_tool`."""
         from .mcp import server
 
         return server(self)

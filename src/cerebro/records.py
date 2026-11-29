@@ -11,8 +11,10 @@ citing it. It writes no article and no front matter: inputs are append-only, and
   due. The record waits on `RETRY` until its facts land, under a claim that keeps two processes from extracting it.
 - **The proposals log.** A proposal is a row of the store's `proposals` log, and its state is its latest row by id: a
   decision is a new row, never an edit. A caller's is accepted as it is filed, and any other waits for a caller.
-- **Applying.** An accepted admit, link, archive, merge or split is carried out by its collection's curator on its
-  next run, through `curate.apply`, the one place articles change, and reads `applied` empty until then. A retract
+- **Applying.** An accepted admit, edit, archive, merge or split is applied at once, through `curate.apply`, the
+  one place articles change, when its collection's curator filed it, so it states the act in full. Any other asks for
+  judgment, as a tell's does: its collection's curator carries it out on its next run, and it reads `applied` empty
+  until then. A retract
   takes back a fact or a record here. An instruction, and an expire marking a document out of date, are the accepted
   row alone, which the writers and `expiry` read.
 - **Taking back.** `retract` withdraws a told record or a fact, with the record's facts and the rows that cite it and
@@ -85,17 +87,18 @@ __all__ = [
     "retracted_records",
     "review",
     "sentences",
+    "set_by",
     "settle_told",
     "tell",
     "told_waiting",
     "was_retracted",
 ]
 
-KINDS = ("article.instruct", "article.admit", "article.link", "article.archive", "article.merge", "article.split",
+KINDS = ("article.instruct", "article.admit", "article.edit", "article.archive", "article.merge", "article.split",
          "fact.retract", "record.retract", "record.expire")
 RETRACTS = ("fact.retract", "record.retract")
-APPLIES = ("article.admit", "article.link", "article.archive", "article.merge",
-           "article.split")  # rows a collection's curator carries out, through `curate.apply`
+APPLIES = ("article.admit", "article.edit", "article.archive", "article.merge",
+           "article.split")  # rows that change articles, through `curate.apply`
 WAITING, ACCEPTED, REJECTED, WITHDRAWN = "waiting", "accepted", "rejected", "withdrawn"
 TOLD = "tell"  # the source a told record is kept under
 
@@ -309,7 +312,7 @@ def _admitted(target: str, payload: dict[str, Any]) -> tuple[str, str, str]:
 def _refuse_secret(store: Store, id: str, name: str = "", keys: dict[str, list[str]] | None = None,
                    error: type[CerebroError] = InputError) -> None:
     """Refuse, as `error`, an admit of a new article whose id would hold a value the secrets store keeps, or whose
-    `name` holds one or the mark a mask left of one, and an admit or a link with such `keys`, as
+    `name` holds one or the mark a mask left of one, and an admit or an edit with such `keys`, as
     `_refuse_secret_key` reads them: the store keeps such a name masked, and two names that mask alike would be one
     article's."""
     from .secrets import MARK  # here: the secrets module reads source files, which load this one
@@ -406,6 +409,23 @@ def instructions_on(store: Store, article: str) -> list[Proposal]:
     return [p for p in proposals(store, ACCEPTED) if p.kind == "article.instruct" and p.target == article]
 
 
+def set_by(store: Store, article: str) -> list[str]:
+    """Who set each part of an article, and when, as its curator is shown it: its title, each key, its aliases, its
+    links and each instruction that stands, from the newest accepted act that set it, a caller first when the act
+    carried out a caller's ask."""
+    rows = proposals(store, ACCEPTED)
+    by_id, said = {p.id: p for p in rows}, {}
+    for p in rows:
+        if p.kind in APPLIES and p.applied.get("article") == article:
+            who = p.by if p.by.kind == "person" else next(
+                (q.by for id in p.cites if (q := by_id.get(id)) is not None and q.by.kind == "person"), p.by)
+            for part in p.applied.get("set") or []:
+                if part != "instructions":
+                    said[part] = f"{who.name}, {str(p.applied.get('at') or p.decided_at)[:10]}"
+    lines = [f"{part.replace('identity:', 'key ')} set by {who}" for part, who in said.items()]
+    return lines + [f"instructions set by {p.by.name}, {p.decided_at[:10]}" for p in instructions_on(store, article)]
+
+
 def _apply(store: Store, extraction: Extraction | None, proposal: Proposal, at: str) -> tuple[dict[str, Any], str]:
     """Make the change an accepted row asks for, and say what it did. An admit, an archive, a merge or a split goes
     to `curate.apply`, the one place articles change, and a retract takes back what it names."""
@@ -441,7 +461,7 @@ def _apply(store: Store, extraction: Extraction | None, proposal: Proposal, at: 
 # -- taking back ----------------------------------------------------------------------------------------------------
 
 UNDO = {"article.admit": "archive it to take it out of the working set again",
-        "article.link": "tell a link that puts back what it changed",
+        "article.edit": "edit it to put back what it changed",
         "article.archive": "admit it to bring it back",
         "article.merge": "split the article merged away to bring it back",
         "article.split": "merge the two articles again"}
@@ -589,7 +609,7 @@ def finish_retracts(store: Store, extraction: Extraction, at: str) -> tuple[dict
 
 
 def _take_back_accepted(store: Store, caller: Caller, row: Proposal, reason: str, at: str) -> RetractResult:
-    """Take back an accepted admit, link, archive, merge or split its curator has not carried out yet: its row again,
+    """Take back an accepted admit, edit, archive, merge or split its curator has not carried out yet: its row again,
     withdrawn. One carried out stands, and the refusal says what undoes it."""
     if caller.kind != "person":
         raise NotAllowed(f"retract: {caller.name} is {KIND_WORDS.get(caller.kind, caller.kind)}, and {row.id} is "
@@ -642,7 +662,7 @@ ASKS = {  # the changes a sorted sentence may ask for, each with what it means; 
     "article.instruct": "asks how this article reads from now on: what to leave out, what to call someone, what to lead "
                         "with, including when it names a part of the article",
     "article.admit": "asks to bring this article into the wiki's working set, or back into it",
-    "article.link": "asks to add, fix or take off a key of this article, or a link between it and another article",
+    "article.edit": "asks to add, fix or take off a key of this article, or a link between it and another article",
     "article.archive": "asks to close or retire this article now",
     "article.merge": "asks to treat this article and another it names as one thing, now",
     "article.split": "asks to undo a merge of this article, now",
@@ -1123,7 +1143,7 @@ MAX_TELL_CHARS = 50_000
 MERGE_WORDS = re.compile(r"^(?:please\s+)?merge\s+(?:this|it)\s+(?:with|into)\s+", re.IGNORECASE)
 
 
-CURATED = {"article.admit": "admitted", "article.link": "linked", "article.archive": "archived",
+CURATED = {"article.admit": "admitted", "article.edit": "edited", "article.archive": "archived",
            "article.merge": "merged", "article.split": "split"}  # the acts a collection's curator carries out
 
 
@@ -1169,18 +1189,14 @@ def _planned(store: Store, caller: Caller, kind: str, target: str | None, text: 
         _curated(root, collection, kind)
         _refuse_secret(store, id)
         return id, {"title": title} if title else {}
-    if kind in ("article.archive", "article.merge", "article.split", "article.link"):
+    if kind in ("article.archive", "article.merge", "article.split", "article.edit"):
         article = _article(store, target)
         if article is None:
             raise InputError(f"tell: target {target} is no article: find it first")
         if not _at_once(caller, kind, article.identity, leftover):
             _curated(root, article.identity.collection, kind)
-        if kind == "article.link":
+        if kind in ("article.edit", "article.split"):
             return article.identity.id, {"text": text}
-        if kind == "article.split" and article.identity.id not in redirects(store):
-            raise InputError(f"tell: {article.identity.id} is not merged into another article, so there is nothing to split")
-        if kind == "article.split":
-            return article.identity.id, {"from": redirects(store)[article.identity.id]}
         if kind == "article.merge":
             other = _other(store, article, text)
             return article.identity.id, {"with": other}
@@ -1214,7 +1230,7 @@ def _other(store: Store, article: Article, text: str) -> str:
 
 def _file(store: Store, extraction: Extraction | None, caller: Caller, kind: str, planned: tuple[str, dict[str, Any]],
           record: Record, at: str, result: TellResult, root: Path | None = None) -> None:
-    """File one proposal a tell gives, citing its record. A caller's is accepted as it is sent: its admit, link,
+    """File one proposal a tell gives, citing its record. A caller's is accepted as it is sent: its admit, edit,
     archive, merge or split is carried out by the collection's curator on its next run, and anything else, or one in a
     collection of the workspace at `root` no curator keeps, which only `_at_once` lets through, is applied at once. An
     agent's or an app's waits for a caller."""
@@ -1231,58 +1247,6 @@ def _file(store: Store, extraction: Extraction | None, caller: Caller, kind: str
         result.notes.append(f"Filed and accepted {proposal.id}. {note}")
     propose(store, _landing(extraction, proposal))
     result.proposals.append(proposal.id)
-
-
-def admit_by_hand(store: Store, extraction: Extraction | None, caller: Caller, collection: str, name: str, *,
-                  clock: Clock = system_clock) -> TellResult:
-    """A caller's admit of `name` into `collection`, as `cerebro admit` files it: its target is the slug of the name,
-    and its title the name as the caller wrote it, slashes and all. It is filed as a tell's admit is, on a record of
-    what the caller said, accepted, and its curator finds which thing the name means and carries it out. Only this
-    command and a tell's admit of a target written as a name, such as `things/Pat Quill`, set the title so."""
-    check_caller(caller)
-    if caller.kind != "person":
-        raise NotAllowed(f"admit by hand is a caller's: {caller.name} files an admit with tell")
-    name = name.strip()
-    id = f"{collection}/{_slug(name)}"
-    if not _slug(name) or not collection:
-        raise InputError(f"admit {collection}/{name}: it names nothing an article could be called")
-    _refuse_secret(store, id)
-    payload: dict[str, Any] = {"title": name}
-    at = stamp(clock())
-    record = Record(id=_new_id("r"), source=TOLD, revision="1", at=at, body=f"admit {collection}/{name}", by=caller,
-                    fields={"target": id, "as": "proposal", "kind": "article.admit"})
-    store.keep(record)
-    result = TellResult(record.id)
-    _file(store, extraction, caller, "article.admit", (id, payload), record, at, result)
-    return result
-
-
-def archive_by_hand(store: Store, extraction: Extraction | None, caller: Caller, article: str, *,
-                    clock: Clock = system_clock, root: Path | None = None,
-                    leftover: Callable[[Identity], bool] | None = None) -> TellResult:
-    """A caller's archive of `article`, by its id, as `cerebro archive` files it. It is filed as a tell's archive is,
-    on a record of what the caller said, accepted, and its curator carries it out on its next run: the article
-    leaves the working set, and its file, facts and parts stay. One `leftover` names, in a collection no curator
-    keeps, is archived at once."""
-    check_caller(caller)
-    if caller.kind != "person":
-        raise NotAllowed(f"archive by hand is a caller's: {caller.name} files an archive with tell")
-    found = store.article(_path(article))
-    if found is None:
-        raise InputError(f"archive {article}: there is no article {article}")
-    try:
-        if not _at_once(caller, "article.archive", found.identity, leftover):
-            _curated(root, found.identity.collection, "article.archive")
-    except InputError as error:
-        raise InputError(f"archive {article}: {str(error).removeprefix('tell: ')}") from error
-    at = stamp(clock())
-    id = found.identity.id
-    record = Record(id=_new_id("r"), source=TOLD, revision="1", at=at, body=f"archive {id}", by=caller,
-                    fields={"target": id, "as": "proposal", "kind": "article.archive"})
-    store.keep(record)
-    result = TellResult(record.id)
-    _file(store, extraction, caller, "article.archive", (id, {}), record, at, result, root)
-    return result
 
 
 def tell(store: Store, extraction: Extraction | None, caller: Caller, text: str, target: str | None = None,
@@ -1530,13 +1494,20 @@ def _fault(store: Store, caller: Caller, id: str, row: Proposal | None, root: Pa
     return None
 
 
+def stated(row: Proposal) -> bool:
+    """Whether a row states its act in full: its own collection's curator filed it, so a yes applies it as it stands.
+    Any other admit, edit, archive, merge or split asks for judgment, which the collection's curator gives."""
+    return row.by.kind == "agent" and row.by.name == f"{row.target.rpartition('/')[0]}/curator"
+
+
 def _accept(store: Store, extraction: Extraction | None, caller: Caller, decision: Decision, row: Proposal,
             at: str) -> str:
-    """Accept one row, with the waiting rows it cites, and say what it did. An admit, link, archive, merge or split is
-    left for its collection's curator to carry out, its `applied` empty, and anything else is applied now."""
+    """Accept one row, with the waiting rows it cites, and say what it did. An ask, an admit, edit, archive, merge or
+    split that does not state itself, is left for its collection's curator to carry out, its `applied` empty, and
+    anything else is applied now."""
     decided = replace(row, status=ACCEPTED, decided_by=caller, decided_at=at, decision_reason=decision.reason)
     note = "its curator carries it out on its next run."
-    if row.kind not in APPLIES:
+    if row.kind not in APPLIES or stated(row):
         try:
             decided.applied, note = _apply(store, extraction, decided, at)
         except CerebroError as error:
@@ -1545,7 +1516,7 @@ def _accept(store: Store, extraction: Extraction | None, caller: Caller, decisio
     for p in _cited(store, row):
         propose(store, replace(p, status=ACCEPTED, decided_by=caller, decided_at=at,
                                decision_reason=decision.reason or row.reason, applied=decided.applied))
-    return f"Accepted {row.id}: {note}" if row.kind in APPLIES else f"Accepted {row.id}. {note}"
+    return f"Accepted {row.id}. {note}" if decided.applied else f"Accepted {row.id}: {note}"
 
 
 def _reject(store: Store, extraction: Extraction | None, caller: Caller, decision: Decision, row: Proposal,
@@ -1671,8 +1642,8 @@ def decide(store: Store, caller: Caller, accept: list[str | Decision] | None = N
     """Accept or reject proposals, each by its id or by a `Decision` with a reason, in one write that lands whole or
     not at all: when one id cannot be decided as asked, none is, and the answers say which and why. An id that
     stands already as asked changes nothing and sinks nothing. Each decision is a new row of the `proposals` log for
-    that id. An accepted admit, link, archive, merge or split is carried out by its collection's curator on its next
-    run, and any other is applied now. An id in both lists, or more than 500 ids, refuses the whole call before
+    that id. An accepted admit, edit, archive, merge or split that asks for judgment is carried out by its
+    collection's curator on its next run, and any other is applied now. An id in both lists, or more than 500 ids, refuses the whole call before
     anything is written. Which rows a curator decides is read from the curator files under `curators`, the
     workspace's root, or `root` when it is not given, as `_may_decide` reads them. `measure` runs the write."""
     check_caller(caller)
@@ -1694,6 +1665,12 @@ def decide(store: Store, caller: Caller, accept: list[str | Decision] | None = N
 
 # -- review ---------------------------------------------------------------------------------------------------------
 
+def _stated(p: Proposal) -> str:
+    """What a row states of its article, as accepting it writes it."""
+    front = p.payload.get("frontmatter")
+    return f", as {json.dumps(front, ensure_ascii=False, sort_keys=True)}" if front else ""
+
+
 def _change(store: Store, extraction: Extraction | None, p: Proposal) -> str:
     """What accepting a proposal would change, in one line."""
     if p.kind == "article.admit":
@@ -1710,9 +1687,7 @@ def _change(store: Store, extraction: Extraction | None, p: Proposal) -> str:
                 f"so {into} becomes a new article in the working set")
         else:
             said = f"{id} joins the working set again" if found else f"{id} becomes a new article in the working set"
-        if words := str(p.payload.get("instructions") or ""):
-            said += f', and {p.by.name} instructs its writers, until a person gives theirs: "{words}"'
-        return said
+        return said + _stated(p)
     if p.kind == "article.archive":
         from .curate import moot_archive  # imported here, as in `_apply`
 
@@ -1731,20 +1706,14 @@ def _change(store: Store, extraction: Extraction | None, p: Proposal) -> str:
                     "something new about them arrives")
         back = brought_back(store, p.target, str(p.payload.get("with", "")))
         return (f"{p.target} and {p.payload.get('with', '?')} become one article: {p.target}, the first named, stays, "
-                "and the other's keys and facts lead there" + (f"; {back}" if back else ""))
-    if p.kind == "article.link" and p.payload.get("text"):
+                "and the other's path leads there" + (f"; {back}" if back else "") + _stated(p))
+    if p.kind in ("article.edit", "article.split") and p.payload.get("text"):
         return f'{p.target}: its curator works out the change from "{p.payload["text"]}"'
-    if p.kind == "article.link":
-        keys, wrong = dict(p.payload.get("keys") or {}), dict(p.payload.get("wrong") or {})
-        done = [f"{k} {v} added" for k, vs in keys.items() for v in vs or []] + \
-            [f"{k} taken off" for k, vs in keys.items() if vs is None] + \
-            [f"{k} {v} taken off" for k, vs in wrong.items() for v in vs] + \
-            [f"link {x} added" for x in p.payload.get("linked") or []] + \
-            [f"link {x} taken off" for x in p.payload.get("unlinked") or []]
-        return f"{p.target}: {', '.join(done) or 'nothing changes'}"
+    if p.kind == "article.edit":
+        return f"{p.target} changes{_stated(p)}"
     if p.kind == "article.split":
-        into = redirects(store).get(_path(p.target), "the article it was merged into")
-        return f"{p.target} is split back out of {into}"
+        into = [str(new.get("article")) for new in p.payload.get("into") or [] if isinstance(new, dict)]
+        return f"{p.target} is split, into {', '.join(into) or 'nothing new'}{_stated(p)}"
     if p.kind == "article.instruct":
         return f'{p.target} gets an instruction for its writers: "{p.payload.get("text", "")}"'
     if p.kind == "fact.retract":

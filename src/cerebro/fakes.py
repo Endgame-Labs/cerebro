@@ -326,7 +326,8 @@ class MemoryStore(Store):
                         for v in (prop.value if isinstance(prop.value, list) else [prop.value]))]
 
     def named(self, name: str) -> list[str]:
-        return sorted(id for id, who in self.identities.items() if who.title.lower() == name.lower())
+        return sorted(id for id, who in self.identities.items()
+                      if name.lower() in {n.lower() for n in [who.title, *who.aliases]})
 
     def keep(self, record: Record, *, unique: Sequence[str] = ()) -> Record:
         self.masked(record)

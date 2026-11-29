@@ -108,7 +108,6 @@ from .workspace import Workspace
 __all__ = ["CompileError", "CompileRefused", "Compiled", "agent_surface", "birth", "compile_article", "drop_material",
            "fixed", "keep_judge", "material_key", "retracted_of", "run_agent", "targets"]
 
-ARTICLE_ID = re.compile(r"[\w.@-]+(?:/[\w.@-]+)+")  # a collection and a name, as notes/weekly
 MAX_VALUE = 4096  # bytes of one value `override` sets, as JSON: long text belongs in the article
 DRAFTS = "What your subagents returned"
 BY_TOOL = "Facts you read through your tools"
@@ -303,8 +302,8 @@ def _tools(agent: Agent, lookup: Lookup, agent_tools: dict[str, Callable[..., An
 
 
 def field_refused(article: str, name: str, value: Any) -> str:
-    """Why a writer may not set the front matter field `name` to `value` on `article`, or "" when it may:
-    the guard an article's agents and its curator write under alike. A protected field is the system's."""
+    """Why a writer may not set the front matter field `name` to `value` on `article`, or "" when it may. A
+    protected field is the system's, and `linked` is what an act states."""
     if not name:
         return "a field with no name is not yours to set: name the field, such as level"
     if kept := protected(name):
@@ -312,12 +311,8 @@ def field_refused(article: str, name: str, value: Any) -> str:
                 "stands: write what you would change in the article")
     if len(json.dumps(value, default=str).encode()) > MAX_VALUE:
         return f"the value of {name} is over {MAX_VALUE} bytes: put long text in the article"
-    if name == LINKED and value is not None and not (isinstance(value, list) and all(
-            isinstance(v, str) and ARTICLE_ID.fullmatch(v) and not v.lower().endswith(".md")
-            and not v.lower().startswith("articles/")
-            and all(part.strip(".") for part in v.split("/")) for v in value)):
-        return (f'{LINKED} is a list of article ids, such as ["projects/atlas"], and '
-                f"{json.dumps(value, default=str)[:200]} is not: give each id alone, with no brackets, link, articles/ or .md")
+    if name == LINKED:
+        return f"{LINKED} is set by the act that admits or edits the article, not yours to set: its curator links it"
     try:
         check_value(article, name, value)
     except PropertyError as error:

@@ -164,11 +164,12 @@ def lines(item: Review, n: int, of: int, held: list[dict[str, Any]] | None = Non
              f"  {p.kind.removeprefix('article.').removeprefix('record.'):<8} {p.target}"]
     if item.title:
         shown.append(f"  title    {one_line(item.title)}")
-    if name := p.payload.get("name"):
+    front = p.payload.get("frontmatter") if isinstance(p.payload.get("frontmatter"), dict) else {}
+    if name := front.get("title"):
         shown.append(f"  name     {one_line(name)}")
-    if words := p.payload.get("instructions"):
+    if words := front.get("instructions"):
         shown.append(f"  instruct {one_line(words, 600)}")
-    if isinstance(keys := p.payload.get("keys"), dict) and keys:
+    if isinstance(keys := front.get("identity"), dict) and keys:
         shown.append("  keys     " + one_line("; ".join(f"{k} {', '.join(map(str, v or []))}"
                                                      for k, v in keys.items())))
     shown += [f"  change   {item.change}",

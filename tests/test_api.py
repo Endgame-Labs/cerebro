@@ -32,7 +32,7 @@ from test_tokens import (
 from cerebro import Caller, Cerebro, cli
 from cerebro.api import CODES, INTERNAL, Api
 from cerebro.cli import main
-from cerebro.mcp import SIX
+from cerebro.mcp import OPERATIONS as SIX
 from cerebro.records import Proposal, propose
 from cerebro.tokens import BODY_CAP, MASKED, PREFIX, OriginError, Tokens, allowed_origins
 
@@ -97,7 +97,7 @@ class Callers:
 
     def __init__(self, workspace: Cerebro, monkeypatch: pytest.MonkeyPatch):
         self.seen: list[tuple[str, Caller]] = []
-        for name in SIX:
+        for name in [n for n in SIX if hasattr(workspace, n)]:
             monkeypatch.setattr(workspace, name, self._seeing(name, getattr(workspace, name)))
 
     def _seeing(self, name: str, fn: Callable[..., Any]) -> Callable[..., Any]:

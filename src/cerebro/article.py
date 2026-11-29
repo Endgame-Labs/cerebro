@@ -9,8 +9,8 @@ facts, which the agents weigh. The fields the system relies on are protected: no
 
 Markdown is how a person reads an article: after each compile it is also written to `articles/` as a copy, which
 nothing reads back. The copy opens with front matter: the id, the title, the status when it is not active, the keys
-that bind records to it under `identity`, each property, and when it was compiled. Each part follows, one under its
-heading, citing inline as `[^fact_01m7p4qga4pxpjkgvf]`, and a footnote per citation closes the article with its source
+whose facts it reads under `identity`, its `aliases`, each property, and when it was compiled. Each part follows,
+one under its heading, citing inline as `[^fact_01m7p4qga4pxpjkgvf]`, and a footnote per citation closes the article with its source
 and quote, since a person reading the copy has no other way to look a fact up. An article whose body holds nothing a
 reader sees carries the empty-article note in its place: what it is, where its identity came from, and how many facts
 it holds.
@@ -72,11 +72,12 @@ __all__ = [
 # raises `store.SCHEMA_VERSION` with it.
 PROTECTED = {
     "id": "it is the article's address, which links and redirects depend on",
-    "title": "it is the article's name, which its curator gives and facts link by",
+    "title": "it is the article's name, which an act gives",
     "status": "it says whether the article is in the working set, which its curator decides",
     "compiled_at": "it says when the article's agents last wrote it, which compile records",
-    "identity": "it holds the keys that bind records to the article, which its curator admits",
-    "keys": "they are the identity's keys, which bind records to the article and which its curator admits",
+    "identity": "it holds the keys whose facts the article reads, which an act gives",
+    "keys": "they are the identity's keys, which an act gives",
+    "aliases": "they are the article's other names, which an act gives",
     "in_source": "it says whether the article's source still holds its record, which the source says",
 }
 
@@ -296,7 +297,7 @@ def passages(article: Article) -> list[Compilation]:
 @dataclass
 class Identity:
     """What an article is about: its id (its path under `articles/`), its collection (the id's folder), its title,
-    the keys that bind records to it, its status, and who admitted it, when and why."""
+    the keys whose facts it reads, its other names, its status, and who admitted it, when and why."""
 
     id: str
     collection: str
@@ -307,6 +308,7 @@ class Identity:
     admitted_at: str = ""
     admitted_reason: str = ""  # the one line its admit gave
     in_source: bool = True  # false once its source removed its record and a person's word kept it in the working set
+    aliases: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -464,6 +466,8 @@ def markdown(article: Article, facts: list[Fact] | None = None, zone: tzinfo = U
         front["status"] = who.status
     if who.keys:
         front["identity"] = who.keys
+    if who.aliases:
+        front["aliases"] = who.aliases
     if not who.in_source:
         front["in_source"] = False
     front |= {name: prop.value for name, prop in fields(article).items() if name not in front}  # the system's first

@@ -82,12 +82,13 @@ from .tokens import HIDDEN, hide_tokens
 from .window import Span, WindowError, holds, read_time, shaped, span
 
 __all__ = [
-    "CALLER_KINDS", "FIND_KEYS", "LOGS", "MAX_READ", "OPERATIONS", "ORDER_FIELDS", "REQUESTS", "Caller", "CallerError",
+    "ACTS", "CALLER_KINDS", "FIND_KEYS", "LOGS", "MAX_READ", "OPERATIONS", "ORDER_FIELDS", "REQUESTS", "Caller", "CallerError",
     "DecideResult", "Decision", "FindResult", "Lookup", "OperationError", "QueryResult", "ReadResult", "RetractResult",
     "StoreLookup", "TellResult", "about_terms", "narrow",
 ]
 
-OPERATIONS = ("find", "query", "read", "tell", "decide", "retract")
+ACTS = ("admit", "edit", "archive", "merge", "split")  # what a caller changes articles with, as a curator does
+OPERATIONS = ("find", "query", "read", "tell", "decide", "retract", *ACTS)
 REQUESTS = "mcp-requests"
 
 

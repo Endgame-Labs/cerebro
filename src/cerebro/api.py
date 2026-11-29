@@ -1,4 +1,4 @@
-"""The JSON API: the wiki's six operations over HTTP and JSON, for a browser app or a plain script.
+"""The JSON API: the wiki's operations and acts over HTTP and JSON, for a browser app or a plain script.
 
 `POST /api/v1/<operation>` takes a JSON object of the arguments the MCP tool of that name takes, and answers with the
 structured result that tool gives. `GET /api/v1` lists the operations, each with its input schema, read from the MCP

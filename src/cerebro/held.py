@@ -200,8 +200,9 @@ def stand_in(proposal: Proposal) -> StandIn | None:
     ref = payload.get("record")
     record = (str(ref["source"]), str(ref["id"])) if isinstance(ref, dict) and ref.get("source") and ref.get("id") \
         else None
-    keys = {str(k): [str(v) for v in vs] for k, vs in dict(payload.get("keys") or {}).items() if isinstance(vs, list)}
-    return StandIn(proposal.id, collection, f"{collection}/{slug}", str(payload.get("name") or slug), keys, record,
+    front = dict(payload.get("frontmatter") or {})
+    keys = {str(k): [str(v) for v in vs] for k, vs in dict(front.get("identity") or {}).items() if isinstance(vs, list)}
+    return StandIn(proposal.id, collection, f"{collection}/{slug}", str(front.get("title") or slug), keys, record,
                    proposal.by.name)
 
 
