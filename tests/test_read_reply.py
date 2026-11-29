@@ -7,12 +7,13 @@ import json
 from pathlib import Path
 from typing import Any
 
+from conftest import DESK, desk
 from mcp import Client
 from test_mcp import YOU, over_mcp
 
 from cerebro import Cerebro, Record
 from cerebro.article import Article, Citation, Compilation, Identity
-from cerebro.fakes import FakeExtraction, MemoryStore
+from cerebro.fakes import FakeExtraction
 from cerebro.ground import quote_for
 from cerebro.reply import pruned
 
@@ -28,8 +29,8 @@ def quickstart(root: Path) -> Cerebro:
     (root / "settings.yaml").write_text("budget:\n  daily_usd: 20\n")
     extraction = FakeExtraction()
     facts = extraction.extract(Record(id="local/2026-11-16-harbor-sync.md", source="local", revision="1",
-                                      at="2026-11-16T09:00:00Z", body=NOTE)).facts
-    workspace = Cerebro(root, store=MemoryStore(), extraction=extraction)
+                                      at="2026-11-16T09:00:00Z", body=NOTE, keys=DESK)).facts
+    workspace = Cerebro(root, store=desk(), extraction=extraction)
     workspace.store.create(Identity("projects/harbor", "projects", "Harbor"))
     ids = [f.id for f in facts]
     text = ("The Harbor beta has moved from 2 December to 9 December, because the data export is not finished "
@@ -63,7 +64,7 @@ def test_a_read_gives_the_facts_learned_since_the_article_was_written_and_never_
     workspace = quickstart(tmp_path / "workspace")
     assert "facts_since_written" not in workspace.call(YOU, "read", {"ids": ["projects/harbor"]})["articles"][0]
     later = workspace.extraction.extract(Record(id="local/later.md", source="local", revision="1",
-                                            at="2026-11-19T09:00:00Z", body="The beta now starts with 45 teams.")).facts
+                                            at="2026-11-19T09:00:00Z", body="The beta now starts with 45 teams.", keys=DESK)).facts
     for fact in later:
         workspace.store.link(fact.id, ["projects/harbor"], at="2026-11-19T09:00:00Z")
     [article] = workspace.call(YOU, "read", {"ids": ["projects/harbor"]})["articles"]
@@ -141,7 +142,7 @@ def test_a_search_hit_on_the_second_of_two_parts_under_one_heading_shows_the_par
     from cerebro.lookup import StoreLookup
     from cerebro.reply import _passage
 
-    store = MemoryStore()
+    store = desk()
     store.create(Identity("calls/kickoff", "calls", "Kickoff"))
     text = "## Update\n\nThe apple orchard renewed its lease.\n\n## Update\n\nThe zebrafish quokka migration halted."
     store.write_compilation(Compilation("calls/kickoff", "calls/article", text, by="calls/article", whole=True))

@@ -1,6 +1,5 @@
 ---
 evidence:
-  - facts: { window: last_365_days }   # what the notes and meetings say of this idea by name
   - articles: [this.linked]            # the papers this idea links, whole: what each found and how far to trust it
   - query: { from: open-questions, linked: this }   # the open questions about this idea
 heartbeat: [change]
@@ -11,8 +10,12 @@ heartbeat: [change]
 You write the review's article on one idea, for Ines Marlowe while she
 drafts chapter 1 and for her advisor before a meeting. They need the state
 of the evidence: which papers support the idea, which contest it, how
-strong each is, and what is still open. Your evidence holds the facts that
-name the idea and the article of every paper it links.
+strong each is, and what is still open. Your evidence holds the article of
+every paper the idea links. Before you write, read your own article for its
+name and aliases, then call query with source facts and matching set to its
+name, and again for each alias: that finds what the notes and meetings say
+of the idea. A search finds what is close to its words, not everything: use
+each fact it finds that speaks to the idea, and leave out the rest.
 
 Write four parts, each a level-two heading, in this order:
 

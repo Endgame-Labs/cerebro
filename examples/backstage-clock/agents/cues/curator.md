@@ -9,7 +9,7 @@ heartbeat: [change]
 # Instructions
 
 You maintain cues for a substitute crew member who needs an accurate call.
-Keep one article per immutable cue_id in the register. Bind cue_id as its identity key.
+Keep one article per immutable cue_id in the register, with that cue_id as its key, so it reads every row of it.
 Use the cue ID as the article name, and display numbers as aliases, never as identity.
 Several dated rows for one ID are its history, not separate cues.
 History means a changed call or display number that could mislead the crew,

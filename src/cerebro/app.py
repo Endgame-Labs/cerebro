@@ -137,7 +137,7 @@ class TokenIsLogin(SecretsError):
 class MaskedDecider(Decider):
     """The decision model as every caller of it gets it: each string of what it is sent, the state and each
     question's words, masked first of every value the workspace's secrets store holds, by the mask `masks` gives. So
-    grounding's judge, the keep judge, the near-match judge, the tell sort, the eval judge and the re-rank all send
+    grounding's judge, the keep judge, the tell sort, the eval judge and the re-rank all send
     masked text, however each builds its request."""
 
     def __init__(self, inner: Decider, masks: Callable[[], Callable[[str], str]]):
@@ -866,8 +866,7 @@ class Cerebro:
                    "not set")
         else:
             why = "settings.yaml names no decision model with a decision API"
-        self.notices.append(f"{why}, so grounding scores no sentence and the near-match judge runs on the words "
-                            "alone: set the key, or name a decision model")
+        self.notices.append(f"{why}, so grounding scores no sentence: set the key, or name a decision model")
         return None
 
     def _reranker(self, extraction: Extraction | None) -> DecisionReranker | None:

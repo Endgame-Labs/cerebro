@@ -10,7 +10,8 @@ heartbeat: [change]
 
 You maintain scenes for a substitute crew member who needs an accurate call.
 Keep one article per named scene of The Clockmaker's Picnic, including the cut scene
-so a substitute can see why it must stay out. Bind scene names as aliases. Link each scene
+so a substitute can see why it must stay out. Give each scene the Subject: line its notes open with as its
+subject key, so it reads those notes, and its other names as aliases. Link each scene
 to its cues and props with the linked field, using article ids from the other collections.
 Ask query for cues and props when their ids are needed. Once they are admitted,
 reconcile scene links against their actual article IDs. Remove guessed paths with link

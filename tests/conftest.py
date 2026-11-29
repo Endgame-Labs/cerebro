@@ -128,6 +128,31 @@ GTM = Path(__file__).resolve().parents[1] / "src" / "cerebro" / "templates" / "g
 ADMITS_ALONE = "authority: { admit: true, archive: false, merge: false, split: true }"
 
 
+DESK = {"desk": ["all"]}  # a key a test's records carry, so a pass reads them: a model reads what an article has a key of
+
+
+def desk(store: Any = None) -> Any:
+    """`store`, or a new one in memory, holding an article in the working set that has `DESK`, so a pass reads each
+    record that carries it."""
+    from cerebro.article import Identity
+    from cerebro.fakes import MemoryStore
+
+    store = MemoryStore() if store is None else store
+    store.create(Identity("desks/all", "desks", "All", keys=DESK))
+    return store
+
+
+def keyed(root: Path, id: str, keys: dict[str, list[str]]) -> None:
+    """Give the workspace at `root` the article `id` with these keys, as an admit would, so a pass reads the records
+    that carry one of them."""
+    from cerebro.app import Cerebro
+    from cerebro.article import Identity
+
+    with Cerebro(root, trusted=True) as workspace:
+        collection, _, slug = id.partition("/")
+        workspace.store.create(Identity(id, collection, slug.replace("-", " ").title(), keys=keys))
+
+
 def refusal(why: str) -> str:
     """A curator tool's reply that refuses its call, as the run reads it."""
     return str({"refused": why, "note": f"refused: {why}"})

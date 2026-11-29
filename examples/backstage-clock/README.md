@@ -28,7 +28,7 @@ cerebro trust --new-id examples/backstage-clock
 cd examples/backstage-clock
 cerebro secrets set fireworks
 cerebro secrets set typesafe
-cerebro serve --once --yes --see-first "All three scenes, all five cues, and all three props"
+cerebro serve --once --yes
 ```
 
 The first run asks which articles you want. If any admits wait after that run, accept the ones you want, then run another pass.
@@ -45,7 +45,7 @@ The rehearsal is fixed at 28 November 2026. Treat this as a dated production exa
 
 | Feature | File | What you can see |
 | --- | --- | --- |
-| Stable identity across a renumbering | `sources/cues.yaml` | Five revisions bind Q-L02 to one article as LX 12 becomes LX 14. |
+| Stable identity across a renumbering | `sources/cues.yaml` | Q-L02's one article reads all five revisions by its cue_id as LX 12 becomes LX 14. |
 | Aliases and prop identity | `agents/props/curator.md` | Auntie and picnic clock mean P-01. The working desk bell is P-02. |
 | Linked evidence | `agents/scenes/article.md` | `articles: [this.linked]` brings cue and prop briefs into each scene. |
 | Writer-set fields | `agents/cues/article.md` | `override` sets readiness and next_rehearsal from dated evidence. |

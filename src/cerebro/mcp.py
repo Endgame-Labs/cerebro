@@ -613,7 +613,7 @@ def render_query(result: QueryResult, offset: int = 0, budget: int = BUDGET) -> 
     merged = result.source == EVERYTHING
     if merged and result.items:
         notes.append("each line says what it is, an article or a fact, then its id: read takes either id, an "
-                     "article's for its text, a fact's for its quote. A fact under an article is linked to it.")
+                     "article's for its text, a fact's for its quote. A fact under an article is one it reads.")
     if merged:
         narrower = "more words in matching"
     elif result.ordered_by:

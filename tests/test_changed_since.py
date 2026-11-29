@@ -8,16 +8,17 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
+from conftest import DESK, desk
 from test_runner import Hands
 
 from cerebro import Cerebro, Record
 from cerebro import runner as runner_module
-from cerebro.fakes import FakeChanges, FakeConnector, FakeExtraction, MemoryStore, ScriptedRun
+from cerebro.fakes import FakeChanges, FakeConnector, FakeExtraction, ScriptedRun
 from cerebro.runner import FULL, run_pass
 
 
 def note(n: int | str, revision: str = "1") -> Record:
-    return Record(id=f"n{n}", source="notes", revision=revision, at="2026-11-10T09:00:00Z", body=f"Note {n}.")
+    return Record(id=f"n{n}", source="notes", revision=revision, at="2026-11-10T09:00:00Z", body=f"Note {n}.", keys=DESK)
 
 
 def changes(*ids: int) -> FakeChanges:
@@ -27,7 +28,7 @@ def changes(*ids: int) -> FakeChanges:
 def workspace(tmp_path: Path, source: FakeChanges | FakeConnector, hands: Hands | None = None,
           extraction: FakeExtraction | None = None) -> Cerebro:
     (tmp_path / "settings.yaml").write_text("{}\n")
-    return Cerebro(tmp_path, store=MemoryStore(), extraction=extraction or FakeExtraction(),
+    return Cerebro(tmp_path, store=desk(), extraction=extraction or FakeExtraction(),
                    clock=hands or Hands(datetime(2026, 11, 17, 9, tzinfo=UTC)), connectors=[source],
                    agent_run=ScriptedRun(lambda prompt: {}))
 
@@ -385,7 +386,7 @@ def test_salesforce_a_cursor_that_does_not_read_is_dropped_and_the_org_listed_in
 
     org = FakeOrg(seed())
     (tmp_path / "settings.yaml").write_text("{}\n")
-    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=lambda: NOW,
+    cerebro = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), clock=lambda: NOW,
                       connectors=[make(org, clock=[NOW])], agent_run=ScriptedRun(lambda prompt: {}))
     cerebro.store.set_state("cursor:crm", "sf1.not-one-it-gave")
     result = run_pass(cerebro, agents=False)
@@ -399,7 +400,7 @@ def test_salesforce_a_cursor_that_does_not_read_is_dropped_and_the_org_listed_in
 def _refused_in_the_same_pass(tmp_path: Path, connector: object, name: str, cursor: str, now: datetime) -> None:
     """A cursor the connector cannot read, handed to it by a pass: the pass drops it and lists in full at once."""
     (tmp_path / "settings.yaml").write_text("{}\n")
-    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=lambda: now,
+    cerebro = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), clock=lambda: now,
                       connectors=[connector], agent_run=ScriptedRun(lambda prompt: {}))  # type: ignore[list-item]
     cerebro.store.set_state(f"cursor:{name}", cursor)
     result = run_pass(cerebro, agents=False)
