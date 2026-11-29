@@ -4,10 +4,11 @@ rows loaded in bulk rather than extracted. Not part of the test suite, and it ca
     PYTHONPATH=src python checks/one_record_scale.py
 
 It loads 1,000, 10,000 and 100,000 records, each with three facts that mention a thing under a key and a fields
-document of one fact. It times a read of one record's facts by its source and id, as a pass reads a record it acts on,
-and exits 1 unless each takes at most twice the 1,000-record one. It also prints, unchecked, a read by the record's id
-alone, which finds the record's source in the workspace's store, where a pass keeps `saved:<source>/<id>` for each
-record it took in.
+document of one fact, and one record of another source, of fields alone, whose id is the middle one's. It times a read
+of the middle record's facts by its source and id, as a pass reads a record it acts on, and exits 1 unless each takes
+at most twice the 1,000-record one. It also prints, unchecked, a read by the id alone, which finds each source in the
+workspace's store, where a pass keeps `saved:<source>/<id>` for each record whose text it took in, and the same with
+`#fields` for one whose fields it took in, and gives both records' facts.
 """
 
 from __future__ import annotations
@@ -33,14 +34,19 @@ AT = "2026-11-01T09:00:00.000000Z"
 def load(root: Path, n: int) -> None:
     """`n` records of the `notes` source, written straight to Factoid's store: each a text document with `FACTS`
     current facts, a quote of each and a mention of the record's thing, the thing under a key, and a fields document
-    with one current fact. The workspace's store keeps what a pass that took each in keeps of it, its `saved:` row."""
+    with one current fact, and a `crm` record of fields alone with the middle one's id. The workspace's store keeps
+    what a pass that took each in keeps of it, its `saved:` row."""
     FactoidExtraction(root, store=MemoryStore(), client=object()).close()  # makes the store's tables
     SQLiteStore(root / "cerebro.sqlite").close()
+    middle = f"r{n // 2:06d}"
     with sqlite3.connect(root / "cerebro.sqlite") as db:
         db.executemany("insert into state (key, value) values (?, ?)",
-                       [(f"{SAVED}notes/r{k:06d}", '{"revision": "1", "dated": "2026-11-01T09:00:00Z"}')
-                        for k in range(n)])
+                       [*((f"{SAVED}notes/r{k:06d}", '{"revision": "1", "dated": "2026-11-01T09:00:00Z"}')
+                          for k in range(n)), (f"{SAVED}crm/{middle}{FIELDS}", "{}")])
     documents, facts, quotes, mentions, entities, keys = [], [], [], [], [], []
+    crm = Document("", uri=f"cerebro:crm/{middle}{FIELDS}").id
+    documents.append((crm, "RecordFields", f"cerebro:crm/{middle}{FIELDS}", middle, AT, "{}", "x", AT))
+    facts.append(("fact_crm0000000", "FieldValue", f"The owner of Thing {n // 2} is Ada.", crm, AT, AT, AT, AT))
     for k in range(n):
         uri = f"cerebro:notes/r{k:06d}"  # as the facts layer names a record's text document, and its fields'
         document, fields, thing = Document("", uri=uri).id, Document("", uri=uri + FIELDS).id, f"ent_{k:07d}"
@@ -84,8 +90,8 @@ def read_time(root: Path, n: int) -> tuple[float, float]:
         start = time.perf_counter()
         alone = handler.facts(record=record)
         took = time.perf_counter() - start
-        if sorted(f.id for f in alone) != sorted(f.id for f in found):
-            raise SystemExit(f"FAIL: the read of {record} by its id alone gave {[(f.record, f.text) for f in alone]}")
+        if sorted(f.id for f in alone) != sorted([*(f.id for f in found), "fact_crm0000000"]):
+            raise SystemExit(f"FAIL: the read of {record} by its id alone gave {[(f.source, f.text) for f in alone]}")
         return best, took
     finally:
         handler.close()

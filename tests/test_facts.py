@@ -141,6 +141,36 @@ def test_a_replaced_fact_reads_the_day_of_the_save_that_replaced_it_past_a_try_t
     handler.close()
 
 
+def test_a_record_read_by_its_id_alone_is_found_by_each_source_a_pass_took_its_text_or_its_fields_in_from(
+        tmp_path: Path) -> None:
+    from cerebro.app import Cerebro
+    from cerebro.article import Identity
+    from cerebro.fakes import FakeConnector, ScriptedRun
+
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    store = MemoryStore()
+    handler = FactoidExtraction(tmp_path, ModelSpec("fireworks", "glm-5p3-flash", "low"), store=store,
+                                client=ScriptedModels())
+    part = Record(id="P1", source="crm", revision="1", at="2026-11-10T09:00:00Z", body=None, keys={"part_id": ["P1"]},
+                  fields={"name": "Alder valve", "phase": "draft"}, extract="records", into="things")  # fields alone
+    note = Record(id="P1", source="notes", revision="1", at="2026-11-11T09:00:00Z", body="Vega ships the valve.",
+                  keys={"part_id": ["P1"]}, into="things")  # another source's record of the same id
+    with Cerebro(tmp_path, store=store, extraction=handler, agent_run=ScriptedRun(lambda prompt: {}),
+                 connectors=[FakeConnector("crm", [part]), FakeConnector("notes", [note])]) as workspace:
+        workspace.store.create(Identity("things/alder", "things", "Alder", {"part_id": ["P1"]}))
+        workspace.run_once(agents=False)
+    every = handler.app.list_facts
+
+    def by_document(**filters: Any) -> Any:
+        assert "status" not in filters  # never every fact that stands
+        return every(**filters)
+
+    handler.app.list_facts = by_document
+    assert {(f.source, f.text) for f in handler.facts(record="P1")} == {
+        ("crm", "The phase of Alder valve is draft."), ("notes", "Vega ships the valve.")}
+    handler.close()
+
+
 def test_one_records_facts_read_by_its_source_and_id_are_its_text_and_field_facts_that_stand(tmp_path: Path) -> None:
     handler, _ = on_factoid(tmp_path)
     earlier = {f.text for f in handler.extract(MEMO).facts}

@@ -1188,12 +1188,14 @@ class FactoidExtraction(Extraction):
     def _documents(self, source: str | None, record: str) -> list[str] | None:
         """The ids of a record's text and fields documents, by Factoid's rule from their uri: for its source, or with
         none given, for each source the workspace's store knows it from, the one that keeps it, as for a told record,
-        and each a pass took it in from, as `saved:` holds it. None when the store knows none: a pass keeps no
-        `saved:` for a record its source gives fields alone, nor does a facts layer used outside a pass."""
+        and each a pass took its text or its fields in from, as `saved:` holds it. None when the store knows none: a
+        pass keeps no `saved:` for a record until its text or its fields land, nor does a facts layer used outside a
+        pass."""
         sources = [source] if source is not None else []
         if source is None:
             kept = self.store.record(record)
-            taken = [key.removeprefix(SAVED)[:-len(record) - 1] for key in self.store.states_ending(f"/{record}")
+            taken = [key.removeprefix(SAVED).removesuffix(end)[:-len(record) - 1] for end in ("", FIELDS)
+                     for key in self.store.states_ending(f"/{record}{end}")
                      if key.startswith(SAVED)]  # a longer id that ends alike names a source no document is of
             sources = list(dict.fromkeys([*([kept.source] if kept is not None else []), *taken]))
         return [_document_id(_uri(s, record) + end) for s in sources for end in ("", FIELDS)] or None

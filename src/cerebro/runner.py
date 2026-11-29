@@ -112,7 +112,18 @@ from .curate import (
 )
 from .errors import CerebroError
 from .evidence import IN_FIRST_BUILD, RECENT_DAYS
-from .facts import LIVE, SAVED, Extracted, ExtractionFailed, Fact, _Hooks, field_name, revision_of, saved_revision
+from .facts import (
+    FIELDS,
+    LIVE,
+    SAVED,
+    Extracted,
+    ExtractionFailed,
+    Fact,
+    _Hooks,
+    field_name,
+    revision_of,
+    saved_revision,
+)
 from .ground import counted
 from .held import (
     OWN_WEIGHED,
@@ -1784,6 +1795,8 @@ def _extract_fields(workspace: Cerebro, name: str, record: Record, result: PassR
         return False
     finally:
         workspace.ledger.record_extracted(workspace.clock(), model, extracted, record.id)
+    if workspace.store.state(marker := f"{SAVED}{name}/{record.id}{FIELDS}") is None:  # the source a read by id finds
+        workspace.store.set_state(marker, {})
     result.extracted += len(extracted.facts)
     landed += [(fact, record) for fact in extracted.facts]
     return True
