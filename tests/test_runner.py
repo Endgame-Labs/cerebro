@@ -1478,7 +1478,10 @@ def test_a_copy_whose_lists_sit_level_with_their_keys_is_left_as_it_is_until_its
     front = {**yaml.safe_load(head.removeprefix("---\n")), "tags": ["alpha", "beta"], "parts": {"ids": ["p1"]}}
     level = "---\n" + yaml.safe_dump(front, sort_keys=False, allow_unicode=True, width=1 << 20) + "---\n" + body
     assert "\ntags:\n- alpha\n" in level and "\n  ids:\n  - p1\n" in level
+    mode = copy.stat().st_mode
+    copy.chmod(mode | 0o200)  # the copy is read-only: a person makes it writable to edit it
     copy.write_text(level)
+    copy.chmod(mode)
     hands.move(hours=5)
     quiet = cerebro.run_once()
     assert (quiet.compiled, quiet.failed, quiet.warnings, quiet.refused) == ([], {}, [], [])
