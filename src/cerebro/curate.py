@@ -403,10 +403,8 @@ def moot_archive(store: Store, target: str) -> str:
 def moot(store: Store, p: Proposal) -> str:
     """Why an accepted proposal not carried out yet has nothing left to do, or "": its target is gone, or its change
     is made already."""
-    if p.kind == "article.admit":
-        found = store.article(follow(p.target, redirects(store)))
-        return f"{found.identity.id} is in the working set already" if found and found.identity.status == "active" \
-            else ""
+    if p.kind == "article.admit":  # its curator judges what a name refers to, and an admit of it answers
+        return ""
     if p.kind == "article.archive":
         return moot_archive(store, p.target)
     if p.kind == "article.merge":

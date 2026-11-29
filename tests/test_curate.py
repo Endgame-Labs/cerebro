@@ -640,7 +640,8 @@ def test_a_curators_act_that_carries_out_a_yes_lands_as_its_own_whatever_its_aut
     assert store.article("things/fir") is not None and row(store, "p_fir").applied != {}
 
 
-def test_an_accepted_proposal_whose_target_is_gone_or_done_closes_with_no_model(tmp_path: Path) -> None:
+def test_an_accepted_proposal_whose_target_is_gone_or_done_closes_and_a_request_of_a_name_waits_for_its_curator(
+        tmp_path: Path) -> None:
     things(tmp_path)
     (tmp_path / "agents" / "things" / "curator.md").write_text(  # it reads no article: nothing it reads moves
         "---\nevidence:\n  - query: { from: facts }\nheartbeat: [change]\n---\n\nKeep things.\n")
@@ -665,9 +666,9 @@ def test_an_accepted_proposal_whose_target_is_gone_or_done_closes_with_no_model(
             gone.status = "archived"
             store.set_identity(gone)
         result = workspace.run_once()
-        assert "things/curator" not in result.due
+        assert result.due.get("things/curator") == "change"  # the request: what the name refers to is its call
         assert [(row(store, id).status, row(store, id).decision_reason) for id in rows] == [
-            ("withdrawn", "things/alder is in the working set already, so nothing is left to do"),
+            ("accepted", ""),
             ("withdrawn", "things/birch is archived already, so nothing is left to do"),
             ("accepted", ""), ("accepted", "quiet")]  # stated, so the yes archived it
 
