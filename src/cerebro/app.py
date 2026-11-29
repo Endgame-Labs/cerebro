@@ -1078,7 +1078,7 @@ class Cerebro:
         """A caller's admit, edit, archive, merge or split, the act a curator makes with the same tool, landed at once:
         what it changed, or refused with its line."""
         acts = _Curation(None, self.store, self.clock, Curated(), self.extraction, caller=caller)
-        acts.sources = list(self.connectors)
+        acts.sources = dict(self.connectors)
         reply = self.masked(acts.acts()[name](**args))
         if "refused" in reply:
             line = str(reply["refused"])

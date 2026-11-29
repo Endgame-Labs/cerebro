@@ -494,7 +494,7 @@ def _curator(workspace: Cerebro, reading: _Reading, agent: Agent) -> Shown:
 def _curator_view(workspace: Cerebro, reading: _Reading, agent: Agent) -> tuple[_Curation, list[Evidence]]:
     """A curator's view as its run would read it, and the curation it was read through."""
     curation = _Curation(agent, reading.store, workspace.clock, Curated(), reading.facts)  # type: ignore[arg-type]
-    curation.sources = list(workspace.connectors)
+    curation.sources = dict(workspace.connectors)
     return curation, reading.gather(agent, None, [agent.id]) + _beside(curation)
 
 
