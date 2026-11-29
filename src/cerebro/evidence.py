@@ -61,7 +61,7 @@ from .clock import Clock, pinned, seconds, system_clock
 from .connector import NOBODY, Connector, Record, masked_first, masking, one_line
 from .connectors.database import Rows, row_text
 from .errors import CerebroError
-from .facts import FIELD_KIND, LIVE, REPLACED, Fact, earlier_save, said_last, shown_status, stated_on
+from .facts import FIELD_KIND, LIVE, REPLACED, Fact, earlier_save, said_last, stated_on
 from .file import File
 from .identity import follow, held_by, redirects, tied
 from .lookup import Lookup, QueryResult
@@ -389,8 +389,8 @@ def _item(thing: Any) -> Item:
         text = f"- [^{thing.id}] {thing.text}" + quote_line(thing)
         if (said := stated_on(said_last(thing))) != stated_on(thing.at):  # said again on a later day
             text += f" [last said {said}]"
-        if (status := shown_status(thing)) != "current":  # an earlier save is history only, as the judge holds it
-            label = earlier_save(thing) if status == REPLACED else status
+        if thing.status != "current":  # an earlier save is history only, as the judge holds it
+            label = earlier_save(thing) if thing.status == REPLACED else thing.status
             if thing.disputed_by:  # the other side, citable here though no line of the run reads it
                 label += " by " + "; ".join(f"[^{o.id}] {o.text}" + quote_line(o) for o in thing.disputed_by)
             text += f" [{label}]"

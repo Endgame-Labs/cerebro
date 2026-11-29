@@ -594,6 +594,15 @@ class FakeExtraction(Extraction):
             raise FactNotFound(f"there is no fact {fact_id}: query facts for their ids")
         found[0].status = "retracted"
 
+    def withdraw(self, source: str, record: str) -> list[str]:
+        """Each fact of the record's text and fields a person has not retracted is `replaced`, as no other record
+        states a fact here."""
+        taken = [f for key in (record, f"{record}#fields") for f in self.by_record.get(key, [])
+                 if f.source == source and f.status not in ("retracted", REPLACED)]
+        for fact in taken:
+            fact.status, fact.replaced_at, fact.taken_back = REPLACED, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), True
+        return [f.id for f in taken]
+
     def search(self, text: str, top_k: int = 10, *, source: str | None = None) -> list[Hit]:
         index = MemoryIndex()
         held = [f for facts in self.by_record.values() for f in facts if source is None or f.source == source] \

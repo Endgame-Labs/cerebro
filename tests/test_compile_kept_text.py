@@ -227,15 +227,15 @@ def test_a_writers_only_cited_fact_taken_back_leaves_the_article(tmp_path: Path,
     space = Facts(tmp_path, files, article)
     space.take_back(how)
     result = space.workspace.run_once()
-    assert PUMP[:-1] not in space.text(), result.warnings
+    # a fact its source removed is replaced, not taken back, so its line stays until a writer rewrites it
+    assert (PUMP[:-1] in space.text()) == (how == "removed"), result.warnings
 
 
-@pytest.mark.parametrize("how", ["retracted", "removed"])
-def test_a_composers_verdict_that_cites_a_fact_taken_back_goes(tmp_path: Path, how: str) -> None:
+def test_a_composers_verdict_that_cites_a_fact_taken_back_goes(tmp_path: Path) -> None:
     files = {"briefs/article.md": BRIEF.replace("[risks, people]", "[risks]"), "briefs/subagents/risks.md": RISKS}
     space = Facts(tmp_path, files, "briefs/alder")
     assert "Verdict:" in space.text()
-    space.take_back(how)
+    space.take_back("retracted")
     result = space.workspace.run_once()
     assert PUMP[:-1] not in space.text(), result.warnings
 
@@ -284,14 +284,14 @@ def test_a_writers_text_is_never_cut_as_it_lands_even_a_line_that_cites_a_fact_t
     assert VALVE[:-1] in space.text() and PUMP[:-1] in space.text(), result.warnings  # its editor scores it
 
 
-def test_a_draft_that_stood_while_another_lands_loses_a_line_whose_fact_its_source_took_back(tmp_path: Path) -> None:
+def test_a_draft_that_stood_while_another_lands_loses_a_line_whose_fact_a_person_took_back(tmp_path: Path) -> None:
     pump_only = EVIDENCE.replace("window: last_365_days", "record: n0")  # it has nothing new to say once n0 goes
     files = {"briefs/article.md": BRIEF, "briefs/subagents/risks.md": pump_only + "# Instructions\n\nDraft it.\n\n"
              "# Output\n\n## Risks\n", "briefs/subagents/people.md": RISKS.replace("## Risks", "## People")}
     space = Facts(tmp_path, files, "briefs/alder", run=Drafts)
     pump = next(f.id for fs in space.extraction.by_record.values() for f in fs if f.text == PUMP)
     space.run.quiet, space.run.again = True, f"\n{PUMP[:-1]} [^{pump}]."  # the composer hands in nothing
-    space.notes.remove("n0")
+    space.workspace.retract(Caller("you", "person"), pump, "the wrong pump")
     space.notes.add(Record(id="n1", source="notes", revision="1", at="2026-11-15T09:00:00Z", body=VALVE))
     result = space.workspace.run_once()
     parts = dict(_texts(space.store, "briefs/alder"))

@@ -1123,7 +1123,8 @@ def test_a_facts_status_an_earlier_save_a_later_saying_and_an_older_store_say_no
     old = replace(fact, status="replaced", replaced_at="2026-11-02T09:00:00Z")
     lines = [_item(replace(fact, status=status)).text
              for status in ("current", "contradicted", "superseded", "ended", "corrected", "retracted")]
-    lines += [_item(old).text, _fact_line(old), earlier_save(old), json.dumps(replied(old, {}))]
+    gone = replace(old, taken_back=True)  # its record taken back at its source
+    lines += [_item(old).text, _fact_line(old), earlier_save(old), json.dumps(replied(old, {})), earlier_save(gone)]
     SQLiteStore(tmp_path / "old.sqlite").close()
     with sqlite3.connect(tmp_path / "old.sqlite") as db:
         db.execute("pragma user_version = 1")

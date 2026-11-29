@@ -385,7 +385,8 @@ def test_a_record_taken_back_mid_extraction_and_cut_before_its_facts_are_retract
     workspace.retract(YOU, id, "said in error")
     layer.go.set()
     thread.join(10)
-    assert isinstance(out[0], KeyboardInterrupt) and layer.facts(record=id) != [] and workspace.store.state(CLAIMED)
+    assert isinstance(out[0], KeyboardInterrupt) and workspace.store.state(CLAIMED)
+    assert [f.status for f in layer.facts(record=id, latest=False)] == ["replaced"]  # withdrawn, not yet retracted
     workspace.run_once(agents=False)
     assert layer.facts(record=id) == [] and not workspace.store.state(CLAIMED) and workspace.store.state(RETRY) == []
 
