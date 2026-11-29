@@ -864,6 +864,7 @@ def test_the_newer_line_counts_every_newer_proposal_of_the_curator_still_waiting
     assert CliRunner().invoke(main, ["serve", "--once", "--workspace", str(root)]).exit_code == 2
     by, later = Caller("things/curator", "agent"), stamp(NOW + timedelta(hours=1))
     with open_it(root, script) as workspace:  # rows the curator filed after the list was shown
+        workspace.store.create(Identity("things/old", "things", "Old"))  # what the archive closes
         for id, name in (("p_newer000001", "Hooli"), ("p_newer000002", "Vandelay")):
             propose(workspace.store, Proposal(id=id, kind="article.admit", target=f"things/{name.lower()}", by=by,
                                           at=later, payload={"name": name, "keys": {}}, reason="Came up twice."))
