@@ -28,7 +28,7 @@ cerebro trust --new-id examples/backstage-clock
 cd examples/backstage-clock
 cerebro secrets set fireworks
 cerebro secrets set typesafe
-cerebro serve --once --yes --see-first "All three scenes, all five cues, and all three props"
+cerebro serve --once --yes
 ```
 
 The first run asks which articles you want. If any admits wait after that run, accept the ones you want, then run another pass.
