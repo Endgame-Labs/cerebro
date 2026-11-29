@@ -40,7 +40,7 @@ def _refused(tmp_path: Path, text: str) -> str:
     ("collections:\n  things:\n    descripton: x\n", 'settings.yaml: line 3: unknown key "descripton": delete it, or fix its spelling'),
     ("store:\n  paht: x.db\n", 'settings.yaml: line 2: unknown key "paht": delete it, or fix its spelling'),
     ("store:\n  class: sqlite\n  path: x.db\n  shards: 2\n", 'settings.yaml: line 4: unknown key "shards": delete it, or fix its spelling'),
-    ("facts: { revisions: 3 }\n", 'settings.yaml: line 1: unknown key "revisions": delete it, or fix its spelling'),
+    ("id: w-1\nfacts:\n  revisions_kept: 3\n", 'settings.yaml: line 2: unknown key "facts": delete it, or fix its spelling'),
     ("compile:\n  concurency: 4\n", 'settings.yaml: line 2: unknown key "concurency": delete it, or fix its spelling'),
     ("search:\n  rerank: true\n  rerank_tpo: 5\n", 'settings.yaml: line 3: unknown key "rerank_tpo": delete it, or fix its spelling'),
     ("schedule:\n  sources: 15m\n  setle: 1m\n", 'settings.yaml: line 3: unknown key "setle": delete it, or fix its spelling'),

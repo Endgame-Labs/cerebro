@@ -83,10 +83,8 @@ def workspace(root: Path) -> Cerebro:
 
 def run_pass(root: Path) -> None:
     import cerebro.budget
-    import cerebro.facts
 
     cerebro.budget.Ledger.record_extracted = lambda *args, **kwargs: None  # type: ignore[method-assign]
-    cerebro.facts.Revisions.extract = lambda self, record: self.handler.extract(record)  # type: ignore[method-assign]
     with workspace(root) as c:
         print(json.dumps(c.run_once().failed))
 

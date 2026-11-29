@@ -219,11 +219,14 @@ def test_a_log_row_is_written_through_the_stores_scrub(store: Store) -> None:
                                                               "n": 1}
 
 
-def test_state_keeps_a_value_by_key(store: Store) -> None:
+def test_state_keeps_a_value_by_key_and_gives_the_keys_that_end_alike(store: Store) -> None:
     assert store.state("cursor:notes") is None
     store.set_state("cursor:notes", "7")
     store.set_state("cursor:notes", {"page": 2})
     assert store.state("cursor:notes") == {"page": 2}
+    for key in ("saved:notes/a/r 1", "saved:mail/r 1", "saved:notes/r 10"):
+        store.set_state(key, {})
+    assert sorted(store.states_ending("/r 1")) == ["saved:mail/r 1", "saved:notes/a/r 1"]
 
 
 def test_a_fact_links_to_many_articles_once_each(store: Store) -> None:
@@ -537,49 +540,15 @@ def test_rows_and_fields_written_from_threads_side_by_side_each_land(store: Stor
         assert sorted(r.seq for r in store.rows("spend", since=seq)) == seqs[n + 1:]
 
 
-def fact(id: str, text: str) -> dict[str, object]:
-    return {"id": id, "text": text, "record": "local/discounts.md"}
-
-
-def test_the_facts_of_an_earlier_save_are_kept_as_superseded_the_latest_save_first(store: Store) -> None:
-    assert store.supersede("local", "local/discounts.md", "r1", T1, [fact("f_1", "The limit is 10%.")], 10) == 0
-    store.supersede("local", "local/discounts.md", "r2", T2, [fact("f_2", "The limit is 15%.")], 10)
-    store.supersede("local", "local/other.md", "r1", T2, [fact("f_9", "Another.")], 10)
-    rows = store.superseded(source="local", record="local/discounts.md")
-    assert [(r["fact"]["id"], r["revision"], r["at"], r["status"]) for r in rows] == [
-        ("f_2", "r2", T2, "superseded"), ("f_1", "r1", T1, "superseded")]
-    assert rows[1]["fact"] == fact("f_1", "The limit is 10%.") and rows[1]["source"] == "local"
-    assert [r["fact"]["id"] for r in store.superseded(ids=["f_9", "f_x"])] == ["f_9"]
-    assert len(store.superseded()) == 3 and store.superseded(ids=[]) == []
-
-
-def test_a_fact_kept_already_keeps_its_first_row(store: Store) -> None:
-    store.supersede("local", "a.md", "r1", T1, [fact("f_1", "First.")], 10)
-    store.supersede("local", "a.md", "r2", T2, [fact("f_1", "Again.")], 10)
-    assert [(r["revision"], r["fact"]["text"]) for r in store.superseded()] == [("r1", "First.")]
-
-
-def test_past_the_bound_the_oldest_saves_of_a_record_are_dropped_and_no_other_records(store: Store) -> None:
-    store.supersede("local", "b.md", "r1", T1, [fact("f_b", "Other record.")], 1)
-    for n in range(1, 6):
-        dropped = store.supersede("local", "a.md", f"r{n}", T2, [fact(f"f_{n}a", "x"), fact(f"f_{n}b", "y")], 2)
-        assert dropped == (2 if n > 2 else 0)
-    assert [r["revision"] for r in store.superseded(record="a.md")] == ["r5", "r5", "r4", "r4"]
-    assert [r["fact"]["id"] for r in store.superseded(record="b.md")] == ["f_b"]
-    assert store.supersede("local", "c.md", "r1", T1, [fact("f_c", "None kept.")], 0) == 1
-    assert store.superseded(record="c.md") == []
-
-
-def test_a_superseded_fact_retracted_stays_readable_marked_retracted(store: Store) -> None:
-    store.supersede("local", "a.md", "r1", T1, [fact("f_1", "One."), fact("f_2", "Two.")], 10)
-    assert store.retract_superseded(["f_1", "f_none"]) == 1 and store.retract_superseded(["f_1"]) == 0
-    assert {r["fact"]["id"]: r["status"] for r in store.superseded()} == {"f_1": "retracted", "f_2": "superseded"}
-
-
-def test_a_superseded_fact_is_written_through_the_stores_scrub(store: Store) -> None:
-    store.scrub = lambda text: text.replace("sk-123456", "[secret]")
-    store.supersede("local", "a.md", "r1", T1, [fact("f_1", "The key is sk-123456.")], 10)
-    assert store.superseded()[0]["fact"]["text"] == "The key is [secret]."
+def test_what_the_facts_layer_dropped_is_one_row_a_document_and_none_removes_it(store: Store) -> None:
+    one, two = {"record": "local/a.md", "candidates": 2, "why": {"grounded": 2}}, {"record": "local/b.md", "candidates": 1}
+    store.keep_drops("doc_a", {"record": "local/a.md", "candidates": 1})
+    store.keep_drops("doc_a", one)
+    store.keep_drops("doc_b", two)
+    assert store.drops() == {"doc_a": one, "doc_b": two}
+    store.keep_drops("doc_b", None)
+    store.keep_drops("doc_c", None)
+    assert store.drops() == {"doc_a": one}
 
 
 def test_a_dropped_field_leaves_the_article_and_its_index_and_dropping_one_not_held_changes_nothing(

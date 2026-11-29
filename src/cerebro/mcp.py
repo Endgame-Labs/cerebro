@@ -91,7 +91,7 @@ from .budget import Stopped
 from .caller import LOCAL, Caller
 from .connector import Record, one_line
 from .errors import CerebroError
-from .facts import Fact, superseded
+from .facts import REPLACED, Fact, earlier_save
 from .ground import citation_of, quote_named
 from .held import FIRST_RUN_KEY, stand_ins
 from .lookup import OPERATIONS, REQUESTS, FindResult, QueryResult, ReadResult
@@ -552,7 +552,7 @@ def _fact_line(fact: Fact) -> str:
     own = said == citation_of(fact).quote  # the fact's own words alone: else each record's quoted, another's named
     quote = (f' "{said}"' if said and said != fact.text else "") if own else f" {said}"
     return f"- {fact.id} [{fact.at}, {fact.record}] {fact.text}{quote}" + (
-        "" if fact.status == "current" else f" [{superseded(fact)}]" if fact.status == "superseded"
+        "" if fact.status == "current" else f" [{earlier_save(fact)}]" if fact.status == REPLACED
         else f" [{fact.status}]")
 
 

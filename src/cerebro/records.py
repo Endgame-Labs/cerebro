@@ -494,7 +494,7 @@ def _take_back(store: Store, extraction: Extraction | None, proposal: Proposal) 
     what, by = _said_by(store, extraction, id)
     if what == "fact":
         fact = extraction.facts(ids=[id])[0] if extraction is not None else None
-        if fact is None or fact.status not in ("current", "superseded"):
+        if fact is None or fact.status == "retracted":
             raise NothingStands(f"retract: fact {id} is retracted already: query facts for those that stand")
         extraction.retract(id)  # type: ignore[union-attr]
         return [id], []
@@ -508,12 +508,12 @@ def _take_back(store: Store, extraction: Extraction | None, proposal: Proposal) 
             if id in claims and not _lives(claims[id], datetime.fromisoformat(at)):  # its facts are retracted below
                 store.set_state(CLAIMED, {k: v for k, v in claims.items() if k != id})
     withdrew: list[str] = []
-    taken = retracted_records(store)
+    taken, kept = retracted_records(store), store.record(id)
     first_by_caller = decided_by_caller(proposal) and not taken.get(id, ("", ""))[1]  # it holds back later saves
-    if first_by_caller or not was_retracted(store.record(id), taken):  # type: ignore[arg-type]
+    if first_by_caller or not was_retracted(kept, taken):  # type: ignore[arg-type]
         propose(store, proposal)  # filed before its facts are read: a pass that saves them later sees it as it checks
         withdrew.append(id)
-    for fact in extraction.facts(record=id, latest=False) if extraction is not None else []:  # every save of it
+    for fact in extraction.facts(source=kept.source, record=id, latest=False) if extraction is not None else []:
         if _taken_back(by, fact.at, at, at if decided_by_caller(proposal) else ""):  # type: ignore[arg-type]
             extraction.retract(fact.id)  # type: ignore[union-attr]
             withdrew.append(fact.id)
@@ -573,7 +573,9 @@ def finish_retracts(store: Store, extraction: Extraction, at: str) -> tuple[dict
         if row.kind not in RETRACTS or row.applied:
             continue
         try:
-            standing = {f.id for f in extraction.facts(record=row.target, latest=False)} | {row.target}
+            kept = store.record(row.target)  # None for a fact's retract
+            standing = {f.id for f in (extraction.facts(source=kept.source, record=row.target, latest=False)
+                                       if kept is not None else [])} | {row.target}
             withdrew, _ = _take_back(store, extraction, row)
         except NothingStands:
             withdrew = []
@@ -956,10 +958,10 @@ def _holds(store: Store, id: str, token: str) -> None:
 
 
 def _withdraw(extraction: Extraction, id: str, facts: list[Fact]) -> None:
-    """Retract every fact of a record taken back that still stands: those its extraction gave, and any the layer
+    """Retract every fact of a told record taken back that still stands: those its extraction gave, and any the layer
     holds of it. A retract of a fact already retracted changes nothing."""
-    for fact in [*facts, *extraction.facts(record=id, latest=False)]:
-        if fact.status in ("current", "superseded", "contradicted"):
+    for fact in [*facts, *extraction.facts(source=TOLD, record=id, latest=False)]:
+        if fact.status != "retracted":
             extraction.retract(fact.id)
 
 
@@ -969,7 +971,7 @@ def _drop_own(store: Store, extraction: Extraction, facts: list[Fact]) -> None:
     holder linked, as a layer that gives the same fact the same id may give, is that holder's and stands."""
     mine = [f.id for f in facts if not store.articles_of(f.id)]
     for fact in extraction.facts(ids=mine) if mine else []:
-        if fact.status in ("current", "superseded", "contradicted"):
+        if fact.status != "retracted":
             extraction.retract(fact.id)
 
 
@@ -1087,7 +1089,7 @@ def _keep_facts(store: Store, extraction: Extraction | None, record: Record, at:
                 try:
                     if record.id in (store.state(RETRY) or []):
                         said = "so another process took it over, and it or a later pass extracts its facts"
-                    elif extraction.facts(record=record.id):
+                    elif extraction.facts(source=record.source, record=record.id):
                         said = "so another process took it over and gave its facts"
                     else:
                         said = "and it was taken back meanwhile, so none of its facts stand"
@@ -1364,7 +1366,7 @@ def _tell_as(store: Store, extraction: Extraction | None, caller: Caller, text: 
     if article is not None and article.identity.title:
         fields["subject"] = article.identity.title
     record = Record(id=_new_id("r"), source=TOLD, revision="1", at=at, body=text, by=caller, fields=fields,
-                    extract="facts" if lane == FACT else "")
+                    extract="facts" if lane == FACT else "", **_targets_keys(article))
     result = TellResult(record.id)
     if lane == FACT:
         token = _keep(store, record, at)
@@ -1374,6 +1376,13 @@ def _tell_as(store: Store, extraction: Extraction | None, caller: Caller, text: 
         _keep(store, record, at, lambda: _file(store, held, caller, str(kind), planned, record, at, result, root))
         _released(store, held)
     return result
+
+
+def _targets_keys(article: Article | None) -> dict[str, Any]:
+    """The keys a tell carries: its target article's, as the article holds them when told, each one it only carries,
+    so its facts reach what they reach and it names nothing. A tell with no target carries none."""
+    keys = {key: list(values) for key, values in (article.identity.keys if article is not None else {}).items()}
+    return {"keys": keys, "carried": list(keys)}
 
 
 def _count(n: int) -> str:
@@ -1418,7 +1427,7 @@ def _tell_sorted(store: Store, extraction: Extraction | None, caller: Caller, te
     if article is not None and article.identity.title:
         fields["subject"] = article.identity.title
     record = Record(id=id, source=TOLD, revision="1", at=at, body=text, by=caller, fields=fields,
-                    extract="facts" if stated else "")
+                    extract="facts" if stated else "", **_targets_keys(article))
     result = TellResult(record.id, returned=returned)
     result.notes.append(f"Sorted {record.id} sentence by sentence: {_count(len(stated))} to facts, "
                         f"{_count(len(asked))} to proposals, {_count(len(returned))} handed back.")

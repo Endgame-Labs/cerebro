@@ -7,6 +7,7 @@ article's clock, so an instruction counts once."""
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -43,24 +44,32 @@ def cited(prompt: str) -> dict[str, str]:
     return {"Summary": f"x [^{first.group(1)}]"} if first else {"Summary": "x"}
 
 
-def note(id: str, body: str) -> Record:
-    return Record(id=id, source="notes", revision="1", at="2026-11-17T08:00:00Z", body=body, keys={"topic": ["first"]})
+def cites_every(prompt: str) -> dict[str, str]:
+    """A summary that cites every fact the prompt shows."""
+    ids = dict.fromkeys(re.findall(r"\[\^([^\]\s]+)\]", prompt.split("<evidence>")[-1]))
+    return {"Summary": " ".join(f"x [^{id}]." for id in ids) or "x"}
+
+
+def note(id: str, body: str, revision: str = "1") -> Record:
+    return Record(id=id, source="notes", revision=revision, at="2026-11-17T08:00:00Z", body=body,
+                  keys={"topic": ["first"]})
 
 
 def opened(tmp_path: Path, hands: Hands, store: MemoryStore, extraction: FakeExtraction,
-           notes: FakeConnector) -> Cerebro:
+           notes: FakeConnector, run: Callable[[str], dict[str, str]] = cited) -> Cerebro:
     return Cerebro(tmp_path, store=store, extraction=extraction, clock=hands, connectors=[notes],
-                   agent_run=ScriptedRun(cited, clock=hands))
+                   agent_run=ScriptedRun(run, clock=hands))
 
 
-def workspace(tmp_path: Path, hands: Hands, front: str = "", settings: str = "{}\n") -> tuple[Cerebro, FakeConnector]:
+def workspace(tmp_path: Path, hands: Hands, front: str = "", settings: str = "{}\n",
+              run: Callable[[str], dict[str, str]] = cited) -> tuple[Cerebro, FakeConnector]:
     """A workspace with one writer for the things collection, which holds things/first, over every note."""
     notes = FakeConnector("notes", [note("n0", "The first note.")])
     (tmp_path / "agents" / "things").mkdir(parents=True, exist_ok=True)
     (tmp_path / "settings.yaml").write_text(settings)
     (tmp_path / "agents" / "things" / "article.md").write_text(
         f"---\nevidence:\n  - query: {{ from: facts, source: notes }}\n{front}---\n\n# Output\n\n## Summary\n")
-    cerebro = opened(tmp_path, hands, MemoryStore(), FakeExtraction(), notes)
+    cerebro = opened(tmp_path, hands, MemoryStore(), FakeExtraction(), notes, run)
     cerebro.store.create(Identity("things/first", "things", "First", {"topic": ["first"]}))
     return cerebro, notes
 
@@ -265,6 +274,36 @@ def test_a_cited_fact_retracted_runs_at_once(tmp_path: Path) -> None:
     notes.remove(fact.record)  # the note whose fact the article cites
     result = cerebro.run_once(scheduled=True)
     assert result.retracted == 1 and result.compiled == ["things/first"]
+
+
+def test_a_cited_fact_retracted_while_its_run_is_under_way_runs_at_once(tmp_path: Path) -> None:
+    hands, opens = Hands(datetime(2026, 11, 17, 9, tzinfo=UTC)), []
+
+    def taken_back_as_it_runs(prompt: str) -> dict[str, str]:
+        written = cited(prompt)
+        opens[0].extraction.retract(re.search(r"\[\^([^\]\s]+)\]", written["Summary"]).group(1))
+        return written
+
+    cerebro, notes = workspace(tmp_path, hands, run=taken_back_as_it_runs)
+    opens.append(cerebro)
+    assert cerebro.run_once(scheduled=True).compiled == ["things/first"]
+    notes.add(note("n1", "A later note."))
+    hands.move(hours=1)
+    assert cerebro.run_once(scheduled=True).compiled == ["things/first"]  # inside the cooldown
+
+
+def test_a_cited_fact_that_no_longer_stands_runs_at_once_and_a_later_run_that_still_cites_it_waits(
+        tmp_path: Path) -> None:
+    hands = Hands(datetime(2026, 11, 17, 9, tzinfo=UTC))
+    cerebro, notes = workspace(tmp_path, hands, "  - query: { from: facts, source: notes, latest: false }\n",
+                               run=cites_every)
+    assert cerebro.run_once(scheduled=True).compiled == ["things/first"]
+    notes.add(note("n0", "The first note, revised.", revision="2"))  # the fact of its first save is replaced
+    hands.move(hours=1)
+    assert cerebro.run_once(scheduled=True).compiled == ["things/first"]
+    notes.add(note("n1", "A later note."))
+    hands.move(minutes=30)
+    assert cerebro.run_once(scheduled=True).compiled == []  # what it cites left the live set before its last run
 
 
 def test_a_retracted_fact_the_article_does_not_cite_waits(tmp_path: Path) -> None:

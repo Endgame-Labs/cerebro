@@ -281,8 +281,7 @@ def _probe(where: str, raw: Any, seen: set[str]) -> Probe:
 def _fact(row: dict[str, Any]) -> Fact:
     quotes = [Quote(row["quote"], row.get("speaker", ""), row["at"])] if row.get("quote") else []
     return Fact(row["id"], row["text"], row["subject"], "", row["at"], "local", row["source"], quotes,
-                status=row.get("status", "current"), revision=row.get("revision", ""),
-                superseded_at=row.get("superseded_at", ""))
+                status=row.get("status", "current"), replaced_at=row.get("replaced_at", ""))
 
 
 def load(path: Path | str) -> Suite:
@@ -308,6 +307,8 @@ def load(path: Path | str) -> Suite:
     if "cases" in raw and "facts" in raw:
         try:
             facts = {row["id"]: _fact(row) for row in raw["facts"]}
+            for row in raw["facts"]:  # the other side of each dispute, by id, each without its own
+                facts[row["id"]].disputed_by = [replace(facts[id], disputed_by=[]) for id in row.get("disputed_by", [])]
             cases = [Case(c["id"], c["sentence"], c["label"], c.get("group", ""), c.get("kind", ""))
                      for c in raw["cases"]]
         except (KeyError, TypeError) as error:

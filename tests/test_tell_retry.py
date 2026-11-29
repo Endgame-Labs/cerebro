@@ -219,8 +219,19 @@ def test_a_pass_under_way_beside_a_tell_does_not_extract_its_record_a_second_tim
     assert layer.calls == [id] and len(layer.facts(record=id)) == 1
 
 
-def test_a_record_taken_back_while_its_facts_were_extracted_keeps_no_fact(tmp_path: Path) -> None:
-    layer = Held()
+class Superseded(Held):
+    """The fake facts layer, whose told record's fact is superseded as its extraction ends, as by a later fact of
+    another record."""
+
+    def extract(self, record: Record) -> Extracted:
+        out = super().extract(record)
+        for fact in [*out.facts, *self.by_record[record.id]] if record.source == TOLD else []:
+            fact.status = "superseded"
+        return out
+
+
+def test_a_record_taken_back_while_its_facts_were_extracted_keeps_no_fact_whatever_its_status(tmp_path: Path) -> None:
+    layer = Superseded()
     workspace = in_memory(tmp_path, layer)
     thread, out = telling(workspace)
     assert layer.started.wait(10)
@@ -228,7 +239,8 @@ def test_a_record_taken_back_while_its_facts_were_extracted_keeps_no_fact(tmp_pa
     workspace.retract(YOU, id, "said in error")
     layer.go.set()
     thread.join(10)
-    assert out[0].facts == [] and layer.facts(record=id) == [] and workspace.store.facts_of("projects/harbor") == []
+    assert out[0].facts == [] and workspace.store.facts_of("projects/harbor") == []
+    assert [f.status for f in layer.by_record[id]] == ["retracted"]
     assert workspace.store.state(RETRY) == [] and not workspace.store.state(CLAIMED)
 
 

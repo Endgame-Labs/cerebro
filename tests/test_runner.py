@@ -1399,7 +1399,8 @@ def test_a_removed_record_whose_id_is_a_number_is_forgotten_by_its_text() -> Non
     assert store.state("keys:files") == {"8": {"email": ["c@d.example"]}} and store.state("ours:files") == {}
 
 
-def test_a_field_its_record_no_longer_gives_is_shown_retired_to_the_articles_writer(tmp_path: Path) -> None:
+def test_a_field_its_record_no_longer_gives_is_shown_retired_to_the_articles_writer_and_a_contradicted_one_stands(
+        tmp_path: Path) -> None:
     from cerebro.agent import load_agent
     from cerebro.article import Property
     from cerebro.caller import Caller
@@ -1416,16 +1417,20 @@ def test_a_field_its_record_no_longer_gives_is_shown_retired_to_the_articles_wri
                       agent_run=ScriptedRun(lambda prompt: {}))
     cerebro.store.create(Identity("things/alder", "things", "Alder", {"part_id": ["P1"]}))
     cerebro.run_once(agents=False)
-    cerebro.store.set_field("things/alder", "owner", Property("Ada", Caller("things/article", "agent"),
-                                                              "2026-11-10T10:00:00Z"))
+    for name, value in (("owner", "Ada"), ("phase", "draft")):
+        cerebro.store.set_field("things/alder", name, Property(value, Caller("things/article", "agent"),
+                                                               "2026-11-10T10:00:00Z"))
     source.add(Record(id="P1", source="parts", revision="2", at="2026-11-11T09:00:00Z", body=None,
-                      keys={"part_id": ["P1"]}, fields={"phase": "draft"}, extract="records", into="things"))
+                      keys={"part_id": ["P1"]}, fields={"phase": "done"}, extract="records", into="things"))
     cerebro.run_once(agents=False)
+    for fact in cerebro.extraction.by_record["P1#fields"]:
+        if fact.text == "The phase of Alder is done.":
+            fact.status = "contradicted"  # as a fact of another record contradicts it: the field still stands
     agent = load_agent(tmp_path / "agents" / "things" / "article.md", tmp_path / "agents")
     read = render(gather(agent, cerebro.lookup, {}, this="things/alder"))
     assert ("retired: The owner of Alder is Ada. Its record no longer gives the field owner, so this fact no longer "
             "stands.") in read
-    assert "field phase" not in read  # a field whose fact stands is not said to be retired
+    assert "The phase of Alder is done." in read and "field phase" not in read  # its field's fact stands
 
 
 def test_an_admitted_article_no_writer_has_written_has_its_copy_at_once_front_matter_and_the_empty_note(

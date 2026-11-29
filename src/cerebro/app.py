@@ -61,7 +61,7 @@ from .curate import (
 from .errors import CerebroError
 from .evidence import BUILTIN, STDERR_BYTES, Finished, Launch, start
 from .facts import STATE as FACTS_STATE
-from .facts import Extraction, FactoidExtraction, Revisions, kind_notices, revisions_kept
+from .facts import Extraction, FactoidExtraction, kind_notices
 from .gateway import NO_KEY, Gateway, read_providers
 from .ground import TALLY
 from .lookup import (
@@ -405,11 +405,6 @@ class Cerebro:
         self.index = index
         self.gateway = Gateway(read_providers(self.settings), self.clock, project.zone, secret=self._header_secret)
         self._own_extraction = extraction is None
-        self.extraction = extraction or FactoidExtraction(self.root, self.models["extraction"],
-                                                          key=self._compile_key, kinds=project.kinds,
-                                                          gateway=self.gateway, mask=self.mask_quoted,
-                                                          speakers=lambda source: getattr(
-                                                              self.connectors.get(source), "speaker_pattern", ""))
         own_id = self.settings.get("id")
         self.secrets = secrets if secrets is not None or not own_id else open_secrets(str(own_id), root=self.root)
         self.mask = Mask()
@@ -450,9 +445,11 @@ class Cerebro:
         self.refused += refused
         self._slugged: dict[Callable[[str], str], tuple[Any, Any, list[str]]] = {}  # by slug: the forms, slugged
         self.store = self._open_store(store)
-        if self.extraction is not None:  # earlier saves of a record stay readable, in the store
-            self.extraction = Revisions(self.extraction, self.store, keep=revisions_kept(self.settings),
-                                        clock=self.clock)
+        self.extraction = extraction or FactoidExtraction(self.root, self.models["extraction"], store=self.store,
+                                                          key=self._compile_key, kinds=project.kinds,
+                                                          gateway=self.gateway, mask=self.mask_quoted,
+                                                          speakers=lambda source: getattr(
+                                                              self.connectors.get(source), "speaker_pattern", ""))
         self.ledger = Ledger(self.store, project.caps, self.gateway.check)
         self.asker: Rewriter | None = None  # what `ask_model` asks, the extraction model when None
         kinds = [kind for app in self.apps for kind in app.kinds]
@@ -1248,13 +1245,16 @@ class Cerebro:
         }
 
     def _facts_status(self) -> dict[str, Any]:
-        """The current facts, how many records gave them and by source, and, when the facts layer's checks dropped any
-        candidate facts, how many, from how many records, and why, the commonest reason first."""
+        """The facts that stand, the current and any contradicted apart, how many records gave them and by source,
+        and, when the facts layer's checks dropped any candidate facts, how many, from how many records, and why, the
+        commonest reason first."""
         held = self.extraction.facts() if self.extraction is not None else []
         by_source: dict[str, int] = {}
         for fact in held:
             by_source[fact.source or "unknown"] = by_source.get(fact.source or "unknown", 0) + 1
-        facts: dict[str, Any] = {"current": len(held), "records": len({(f.source, f.record) for f in held}),
+        disputed = sum(f.status == "contradicted" for f in held)
+        facts: dict[str, Any] = {"current": len(held) - disputed, **({"contradicted": disputed} if disputed else {}),
+                                 "records": len({(f.source, f.record) for f in held}),
                                  "by_source": dict(sorted(by_source.items()))}
         if dropped := self.extraction.dropped() if self.extraction is not None else {}:
             why: dict[str, int] = {}

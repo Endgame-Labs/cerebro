@@ -140,9 +140,9 @@ NOT_KNOWN = {UNSEARCHED: "its evidence searches facts by meaning, which asks a m
              UNTOLD: "its evidence tells or takes back a fact, which a dry run does not do, so it cannot tell",
              UNRUN: "its evidence runs a script, which a dry run does not run, so it cannot tell"}
 WRITES = ("create", "set_identity", "write_compilation", "delete_compilation", "set_field", "drop_field", "keep", "append",
-          "set_state", "link", "unlink", "supersede", "retract_superseded")
+          "set_state", "link", "unlink", "keep_drops")
 READS = ("article", "query", "bound", "named", "keyed", "collections", "record", "records", "rows", "latest",
-         "total", "articles_of", "ties_of", "facts_of", "superseded", "cursor", "changed_since",
+         "total", "articles_of", "ties_of", "facts_of", "drops", "cursor", "changed_since",
          "linking_to")
 _GONE = object()
 
@@ -170,14 +170,6 @@ class _Overlay(Store):
     def keep(self, record: Any, *, unique: Any = ()) -> Any:
         self.dropped += 1
         return record
-
-    def retract_superseded(self, ids: list[str]) -> int:
-        self.dropped += 1
-        return 0
-
-    def supersede(self, *args: Any, **kwargs: Any) -> int:
-        self.dropped += 1
-        return 0
 
     @contextlib.contextmanager
     def exclusive(self) -> Iterator[None]:

@@ -64,7 +64,7 @@ def test_a_pass_that_writes_facts_and_a_search_row_leaves_every_file_under_cereb
         assert workspace.index.search("articles", "launch", 5)
         found = modes(root / ".cerebro")  # SQLite's side files are there while the store is open
     assert {"cerebro.sqlite", "cerebro.sqlite-wal", "cerebro.sqlite-shm", "factoid", "factoid/store.db",
-            "factoid/index.db", "factoid/calls.db", "factoid/origins.json"} <= set(found)
+            "factoid/index.db", "factoid/calls.db"} <= set(found)
     assert owner_only(root / ".cerebro"), found
     assert stat.S_IMODE(os.stat(root).st_mode) == private.FOLDER
 

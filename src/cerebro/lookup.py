@@ -10,8 +10,8 @@ seam, and `StoreLookup` answers it over a store, the facts layer, and the kinds 
   a value, and a value may be a window, read at the lookup's clock in its time zone (see `window`). Matches come
   newest first, `count` counts them all, and `limit` and `offset` page through them. A query of `facts` holds each
   record at its latest revision, unless it says `latest: false`: then the facts earlier saves gave come too, each
-  marked `superseded` with the revision it came from and when a later save replaced it. `record: document` names
-  the kind, not a record: it keeps the facts of every document, as `Documents` tells one, whatever their date.
+  marked `replaced`, with when a later save replaced it. `record: document` names the kind, not a record: it keeps
+  the facts of every document, as `Documents` tells one, whatever their date.
 - `read` gives up to 20 articles whole, or facts by id or by record. An outside caller and an agent get an article's
   text and the facts learned since it was written, never all of its facts: `query` with `from: facts` and
   `articles: <id>` gives those. `about` gives the article's facts that hold one of its words.
@@ -44,7 +44,7 @@ from .clock import stamp, system_clock
 from .connector import Record
 from .errors import ArgumentsRefused
 from .expiry import marks
-from .facts import Extraction, Fact, Quote
+from .facts import LIVE, Extraction, Fact, Quote, said_last
 from .identity import follow, in_working_set, redirects, tied
 from .models import Decider, ModelSpec
 from .records import (
@@ -100,7 +100,7 @@ MAX_LISTED = 1000  # values one filter's list may hold
 LINK = re.compile(r"[a-z0-9][a-z0-9_-]*/[^/\s]+")
 OWN = ("id", "status", "compiled_at")  # what a collection's filter reads from an article itself, not a property
 LINKED = "linked"  # the field that links an article to others: a list of their ids
-FACT_FIELDS = ("id", "text", "subject", "kind", "at", "source", "record", "status", "revision", "superseded_at")
+FACT_FIELDS = ("id", "text", "subject", "kind", "at", "source", "record", "status", "replaced_at")
 
 MASKED = ("a value the workspace's secrets store holds was masked in what you sent, before anything was kept or a "
           "model read it")
@@ -845,7 +845,7 @@ class StoreLookup(Lookup):
             hits = self.extraction.search(words, TOP)
         except BudgetSpent as error:
             return {}, [], [f"the facts were not searched, so these are articles alone: {error}"]
-        current = {f.id: f for f in self.extraction.facts(ids=[hit.id for hit in hits]) if f.status == "current"}
+        current = {f.id: f for f in self.extraction.facts(ids=[hit.id for hit in hits]) if f.status in LIVE}
         if terms := about_terms(words):
             current = {id: f for id, f in current.items()
                        if any(_matches(term, word) for term in terms for word in _words(f"{f.text} {f.subject}"))}
@@ -1097,7 +1097,7 @@ class StoreLookup(Lookup):
         if linked_to is not None:
             found, ties = self._tied_to(found, linked_to, mentions, wanted)
         found = [f for f in found
-                 if all(holds(w, _fact_fields(f).get("at" if k == "window" else k), self.zone)
+                 if all(holds(w, said_last(f) if k == "window" else _fact_fields(f).get(k), self.zone)
                         for k, w in windows.items())
                  and all(compares(_fact_fields(f).get(k), "=", v) for k, v in rest.items() if k not in windows)]
         if speaker is not None:
@@ -1190,8 +1190,9 @@ class StoreLookup(Lookup):
                     if since:
                         result.since_written[article.identity.id] = since
                 continue
-            facts = self._facts_named(id.strip())
-            if (record := self.store.record(id.strip())) is not None and self._facts_only(caller, record.source):
+            record = self.store.record(id.strip())
+            facts = self._facts_named(id.strip(), record)
+            if record is not None and self._facts_only(caller, record.source):
                 result.warnings.append(_facts_of(record, self.store.scrubbing()))
             if retracted := record is not None and was_retracted(record, taken):
                 result.warnings.append(f"record {record.id} was retracted")
@@ -1252,17 +1253,20 @@ class StoreLookup(Lookup):
         return moment[0].astimezone(self.zone).isoformat() if moment else at
 
     def _linked(self, article: str) -> list[Fact]:
-        """The current facts linked to an article, newest first."""
+        """The facts that stand linked to an article, newest first."""
         ids = self.store.facts_of(article)
         if self.extraction is None or not ids:
             return []
-        return [f for f in self.extraction.facts(ids=ids) if f.status == "current"]
+        return [f for f in self.extraction.facts(ids=ids) if f.status in LIVE]
 
-    def _facts_named(self, id: str) -> list[Fact]:
-        """A fact by its id, whatever its status, or the current facts of a record by its id."""
+    def _facts_named(self, id: str, kept: Record | None) -> list[Fact]:
+        """A fact by its id, whatever its status, or the current facts of a record by its id: by its source too when
+        the store keeps the record, as `kept`. A source's record is read by its id alone, since an id names no
+        source."""
         if self.extraction is None:
             return []
-        return self.extraction.facts(ids=[id]) or self.extraction.facts(record=id)
+        return self.extraction.facts(ids=[id]) or self.extraction.facts(source=kept.source if kept else None,
+                                                                         record=id)
 
     # -- tell, decide, retract ------------------------------------------------------------------------------------
 

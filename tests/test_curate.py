@@ -19,7 +19,7 @@ from cerebro.clock import stamp
 from cerebro.connector import Record
 from cerebro.curate import Curated, in_scope, run_curator
 from cerebro.evidence import gather, render
-from cerebro.facts import Fact, Revisions
+from cerebro.facts import Fact
 from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore, ScriptedRun
 from cerebro.identity import held_by, link, redirects
 from cerebro.lookup import StoreLookup
@@ -77,9 +77,11 @@ def told(store: MemoryStore, kind: str, target: str, text: str, at: datetime, by
     return tell(store, None, by, text, target=target, kind=kind, clock=lambda: at).proposals[0]
 
 
-def dated(store: MemoryStore, layer: Revisions, article: str, at: datetime, tied: datetime | None = None) -> None:
-    """A record dated `at`, taken in by the facts layer, its fact tied to `article` at `tied`, or at `at`."""
-    record = Record(id=f"r-{article}-{stamp(at)}", source="src", revision="1", at=stamp(at), body=f"{article} news.")
+def dated(store: MemoryStore, layer: FakeExtraction, article: str, at: datetime, tied: datetime | None = None) -> None:
+    """A record dated `at`, kept in the store as an app keeps one and taken in by the facts layer, its fact tied to
+    `article` at `tied`, or at `at`."""
+    record = store.keep(Record(id=f"r-{article}-{stamp(at)}", source="src", revision="1", at=stamp(at),
+                               body=f"{article} news."))
     for fact in layer.extract(record).facts:
         store.link(fact.id, [article], at=stamp(tied or at))
 
@@ -596,7 +598,7 @@ def test_a_curator_does_not_undo_what_a_caller_decided_until_something_new_arriv
     # a caller's admit, carried out: neither the old records it brings in, read late, nor the curator's own re-key is
     # anything new
     store = MemoryStore()
-    layer = Revisions(FakeExtraction(), store)
+    layer = FakeExtraction()
     asked = told(store, "article.admit", "things/alder", "keep Alder", hour(0))
     run(store, ("admit", {"name": "Alder", "keys": {"code": ["a-1"]}, "reason": "asked", "proposals": [asked]}),
         at=hour(1))
@@ -636,7 +638,7 @@ def test_a_curator_does_not_undo_what_a_caller_decided_until_something_new_arriv
 
     # a caller's merge, carried out, moves old facts: the split is refused until news of either article
     store = MemoryStore()
-    layer = Revisions(FakeExtraction(), store)
+    layer = FakeExtraction()
     run(store, *TWO, at=hour(0))
     dated(store, layer, "things/alder-works", hour(0))
     merge = told(store, "article.merge", "things/alder", "merge it with things/alder-works", hour(1))
@@ -994,7 +996,7 @@ def test_a_curator_left_out_by_name_is_shown_again(tmp_path: Path) -> None:
 def test_a_merged_path_is_followed_by_every_reader_and_a_proposer_is_shown_where_its_proposal_was_made(
         tmp_path: Path) -> None:
     store = MemoryStore()
-    layer = Revisions(FakeExtraction(), store)
+    layer = FakeExtraction()
     store.create(Identity("things/alder", "things", "Alder"))
     store.create(Identity("things/alder-works", "things", "Alder Works"))
     store.create(Identity("parts/bolt", "parts", "Bolt"))

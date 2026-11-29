@@ -50,14 +50,14 @@ upcoming, its claims stay out of Current, and Under review says the day it
 takes effect. Each version is valid from its own day until the day of the
 version that takes effect next after it, so a window never ends before it
 starts, and the current version runs until the upcoming one's day, or with
-no end. Each version before the current one is superseded. Each row cites
+no end. Each version before the current one is replaced. Each row cites
 the facts that give its days. Only the current version's claims go under
 Current. A document saved again is one more version of it: your evidence
 holds, under a second heading that says every revision of each record, the
 facts its earlier saves gave and its latest save no longer does, each
 marked as an earlier save with its own day and the day of the save that
 replaced it. Give each earlier save a row of its own, named by the document
-and the day its facts give, superseded by the save after it, and keep its
+and the day its facts give, replaced by the save after it, and keep its
 claims out of Current.
 Cite a fact of an earlier save only beside a fact of a later save of the
 same document, in a row of Versions or in a sentence that says what changed

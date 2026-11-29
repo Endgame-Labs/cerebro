@@ -112,7 +112,18 @@ from .curate import (
 )
 from .errors import CerebroError
 from .evidence import IN_FIRST_BUILD, RECENT_DAYS
-from .facts import Extracted, ExtractionFailed, Fact, _Hooks, field_name, revision_of, saved_revision
+from .facts import (
+    FIELDS,
+    LIVE,
+    SAVED,
+    Extracted,
+    ExtractionFailed,
+    Fact,
+    _Hooks,
+    field_name,
+    revision_of,
+    saved_revision,
+)
 from .ground import counted
 from .held import (
     OWN_WEIGHED,
@@ -378,9 +389,9 @@ class _Beat:
     scheduled: str | None = None
     retried: str | None = None
     file: str | None = None  # the agent's file, and its subagents', as its last run read them
-    # Each article its runs wrote on, by id: when its last run there started, and the agent's files and the workspace's
-    # settings as that run read them. A writer's cooldown counts from it, article by article.
-    articles: dict[str, dict[str, str]] | None = None
+    # Each article its runs wrote on, by id: when its last run there started, the agent's files and the workspace's
+    # settings as that run read them, and the facts its text cites that stood then. A writer's cooldown counts from it.
+    articles: dict[str, dict[str, Any]] | None = None
     # The articles a scheduled run left to do in its period, held, waiting for a cap or failed: the period start, and
     # each article with how its next run runs. The period stays due, and its next run runs on these alone.
     pending: dict[str, Any] | None = None
@@ -499,7 +510,7 @@ def _ran(workspace: Cerebro, agent: Agent, word: str | None, run: Run | None, fa
         beat.ran = stamp(began or now)
         beat.file = _file_stamp(workspace, agent)
     if articles:
-        beat.articles = (beat.articles or {}) | dict.fromkeys(articles, _mark(workspace, agent, began or now))
+        beat.articles = (beat.articles or {}) | {id: _mark(workspace, agent, began or now, id) for id in articles}
     if word is not None:
         when = began or now
         start = stamp(_period(word, when.astimezone(zone_of(workspace.settings)))[0])
@@ -517,17 +528,27 @@ def ran_on(workspace: Cerebro, agent: Agent, article: str, began: datetime) -> N
     """Move `article`'s mark to `began` for a run of `agent` that landed there, by hand or in a pass, so its cooldown
     counts from there and an instruction it took in is no cause again. One write under the store's lock, since a
     pass's compiles run side by side."""
-    mark = _mark(workspace, agent, began)
+    mark = _mark(workspace, agent, began, article)
     with workspace.store.exclusive():
         beat = _beat(workspace, agent)
         beat.articles = (beat.articles or {}) | {article: mark}
         workspace.store.set_state(f"heartbeat:{agent.id}", asdict(beat))
 
 
-def _mark(workspace: Cerebro, agent: Agent, began: datetime) -> dict[str, str]:
+def _mark(workspace: Cerebro, agent: Agent, began: datetime, article_id: str) -> dict[str, Any]:
     """What a run of `agent` keeps on an article it ran on: when it began, the agent's files as the workspace read
-    them, and the workspace's settings as they stand, which `_at_once` and `_older` read as causes once they change."""
-    return {"ran": stamp(began), "file": _file_stamp(workspace, agent), "setting": _setting_stamp(workspace)}
+    them, the workspace's settings as they stand, and the facts that stand of those the text of the agent and its
+    subagents there cites, which `_at_once` and `_older` read as causes once they change."""
+    return {"ran": stamp(began), "file": _file_stamp(workspace, agent), "setting": _setting_stamp(workspace),
+            "stood": [f.id for f in _cited(workspace, agent, article_id) if f.status in LIVE]}
+
+
+def _cited(workspace: Cerebro, agent: Agent, article_id: str) -> list[Fact]:
+    """The facts the text of `agent` and its subagents on an article cites, whatever their status."""
+    article, writers = workspace.store.article(article_id), (agent.id, *agent.subagent_ids)
+    cites = list(dict.fromkeys(c.id for part in (article.compilations if article else []) if part.by in writers
+                               for c in part.citations if c.kind == "fact"))
+    return workspace.extraction.facts(ids=cites) if cites and workspace.extraction is not None else []
 
 
 def _older(workspace: Cerebro, agent: Agent) -> list[str]:
@@ -609,11 +630,12 @@ def _setting_stamp(workspace: Cerebro) -> str:
     return hashed.hexdigest()[:16]
 
 
-def _at_once(workspace: Cerebro, agent: Agent, article_id: str, mark: dict[str, str]) -> str:
+def _at_once(workspace: Cerebro, agent: Agent, article_id: str, mark: dict[str, Any]) -> str:
     """Why `agent` runs on `article_id` now though new evidence would wait, or empty, counted since its last run there,
     `mark`: the article's first build, a change to the agent's file or a subagent's, a change to `workspace.md` or an
     ejected prompt, an instruction on the article that another than the agent decided, or a fact its text cites that
-    was retracted. An instruction counts once, against the run that took it in, since that run moves the mark."""
+    was retracted, or that stood at that run and no longer stands. Each counts once, against the run that took it in,
+    since that run moves the mark: a fact retracted while the run was under way stood at none, and still counts."""
     if not written(workspace, agent, article_id):
         return "its first build"
     if mark.get("file") != _file_stamp(workspace, agent):
@@ -626,12 +648,10 @@ def _at_once(workspace: Cerebro, agent: Agent, article_id: str, mark: dict[str, 
             and (p.decided_by or p.by).name != agent.id and _when(p.decided_at or p.at) > since  # type: ignore[operator]
             for p in proposals(workspace.store)):
         return "an instruction on it"
-    article, writers = workspace.store.article(article_id), (agent.id, *agent.subagent_ids)
-    cites = [c.id for part in (article.compilations if article else []) if part.by in writers for c in part.citations
-             if c.kind == "fact"]
-    if cites and workspace.extraction is not None and any(
-            fact.status == "retracted" for fact in workspace.extraction.facts(ids=list(dict.fromkeys(cites)))):
-        return "a fact its text cites was retracted"
+    stood = set(mark.get("stood") or [])
+    if any(f.status == "retracted" or f.id in stood and f.status not in LIVE
+           for f in _cited(workspace, agent, article_id)):
+        return "a fact its text cites no longer stands"
     return ""
 
 
@@ -1717,8 +1737,9 @@ def _extract_whole(workspace: Cerebro, record: Record, result: PassResult, lande
                    fields: bool = False) -> bool:
     """Extract one whole record, a source's or one an app kept, held to the extraction cap and its cost kept, and add
     its facts to `landed`, and with `fields`, as for a source's record, its fields too, as `_extract_fields` does.
-    Raises what the handler or the cap raises on its text. False when its fields failed, which it reports, so the
-    record waits for the next pass with its text."""
+    The revision it was taken in at, with its own time, is kept under `saved:<source>/<record>` once its facts are
+    given, so a save that fails is tried again. Raises what the handler or the cap raises on its text. False when its
+    fields failed, which it reports, so the record waits for the next pass with its text."""
     decision = decide(workspace, record)
     if decision.act == NOTHING:
         return _extract_fields(workspace, record.source, record, result, landed) if fields else True
@@ -1733,6 +1754,8 @@ def _extract_whole(workspace: Cerebro, record: Record, result: PassResult, lande
         raise
     finally:
         workspace.ledger.record_extracted(workspace.clock(), model, extracted, record.id)
+    if (revision := revision_of(record)) != saved_revision(workspace.store, record.source, record.id):
+        workspace.store.set_state(f"{SAVED}{record.source}/{record.id}", {"revision": revision, "dated": record.at})
     result.extracted += len(extracted.facts)
     result.read += 1
     landed += [(fact, record) for fact in extracted.facts]
@@ -1772,6 +1795,8 @@ def _extract_fields(workspace: Cerebro, name: str, record: Record, result: PassR
         return False
     finally:
         workspace.ledger.record_extracted(workspace.clock(), model, extracted, record.id)
+    if workspace.store.state(marker := f"{SAVED}{name}/{record.id}{FIELDS}") is None:  # the source a read by id finds
+        workspace.store.set_state(marker, {})
     result.extracted += len(extracted.facts)
     landed += [(fact, record) for fact in extracted.facts]
     return True
@@ -1789,7 +1814,7 @@ KEPT_CURSOR, KEPT_FAILED = own_key("cursor", "kept"), own_key("failed", "kept") 
 def _extract_kept(workspace: Cerebro, result: PassResult) -> list[tuple[Fact, Record]]:
     """Extract each record an app kept or revised since the last pass, and each that failed before, as a source's
     records are: held to the extraction cap, and tried again next pass when it fails. A revised record is handed over
-    whole, so the facts layer replaces what its earlier revision gave, and keeps that as superseded. A revision a
+    whole, so the facts layer marks what its earlier revision gave and this one does not as replaced. A revision a
     retract took back is never extracted, and what it gave while a retract landed, or what a pass that stopped
     before it checked left, is withdrawn."""
     landed: list[tuple[Fact, Record]] = []
@@ -1842,7 +1867,8 @@ def _withdraw_retracted(workspace: Cerebro, record: Record, result: PassResult) 
     so: those a pass read as the retract landed, and those a pass that stopped before it checked left behind. A
     failure is reported and gives False, so the record waits for the next pass, and the pass goes on."""
     try:
-        standing = workspace.extraction.facts(record=record.id, latest=False)  # type: ignore[union-attr]
+        standing = workspace.extraction.facts(source=record.source, record=record.id,  # type: ignore[union-attr]
+                                              latest=False)
         for fact in standing:
             workspace.extraction.retract(fact.id)  # type: ignore[union-attr]
     except Exception as error:  # noqa: BLE001 - one record's failure is reported, and the rest go on

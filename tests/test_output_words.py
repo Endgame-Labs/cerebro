@@ -240,10 +240,11 @@ def test_the_admit_lines_the_review_and_connect_waits_the_cooldown_and_the_compi
     of status, and the at-once reasons."""
     from datetime import UTC, datetime, timedelta
 
-    from cerebro import cli
+    from cerebro import cli, runner
+    from cerebro.connector import Record
     from cerebro.fakes import FakeConnector, FakeExtraction, ScriptedRun
     from cerebro.records import Proposal, propose
-    from cerebro.runner import _at_once
+    from cerebro.runner import _at_once, _file_stamp, _setting_stamp
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     root = tmp_path / "w"
@@ -279,6 +280,8 @@ def test_the_admit_lines_the_review_and_connect_waits_the_cooldown_and_the_compi
                                       by=Caller("projects/curator", "agent"), at="2026-11-18T09:00:00Z"))
         propose(workspace.store, Proposal(id="p_two", kind="article.admit", target="projects/vega",
                                           by=Caller("places/curator", "agent"), at="2026-11-18T09:00:00Z"))
+    extraction.extract(Record(id="n0", source="notes", revision="1", body="Alder ships late."))
+    extraction.by_record["n0"][0].status = "contradicted"  # as a fact of another record contradicts it
     seen += [walked := run("review", input=""), run("review", "--accept", "p_one"), run("review", "--accept", "p_one"),
              run("connect", "code", input=""), run("status")]
     hands = [datetime(2026, 11, 17, 9, tzinfo=UTC)]
@@ -289,9 +292,16 @@ def test_the_admit_lines_the_review_and_connect_waits_the_cooldown_and_the_compi
         (root / "agents" / "places" / "article.md").write_text(
             "---\nevidence:\n  - articles: [projects]\n---\n\n# Output\n\n## Summary\n\nShort.\n")
         article = workspace.store.query("places")[0].identity.id
-        mark = {"ran": "2026-11-17T09:00:00Z", "file": "", "setting": ""}
+        agent, mark = workspace.agent("places/article"), {"ran": "2026-11-17T09:00:00Z", "file": "", "setting": ""}
+        [cited] = extraction.extract(Record(id="n1", source="notes", revision="1", body="Alder ships.")).facts
+        extraction.retract(cited.id)
+        gone = {**mark, "file": _file_stamp(workspace, agent), "setting": _setting_stamp(workspace)}
         seen += [*first.warnings, *first.skipped.values(), *workspace.run_once(scheduled=True).skipped.values(),
-                 _at_once(workspace, workspace.agent("places/article"), article, mark)]
+                 _at_once(workspace, agent, article, mark)]
+        monkeypatch.setattr(runner, "_cited", lambda *_: extraction.facts(ids=[cited.id]))  # as if its text cites it
+        seen.append(_at_once(workspace, agent, article, gone))
+    assert any("no longer stands" in line for line in seen), seen
+    assert any("facts     0 current, 1 contradicted, from 1 record" in line for line in seen), seen
     assert any("compile order: places <-> projects" in line for line in seen), seen
     assert any("is already in the working set" in line for line in seen), seen
     assert any("is already accepted, nothing to do" in line for line in seen), seen
@@ -1076,3 +1086,32 @@ def test_the_authority_lines_a_person_and_a_curator_read_say_no_section_brain_or
     shown = _on_yours(store, load_agent(tmp_path / "agents" / "things" / "curator.md", tmp_path / "agents"))
     lines += [line for e in shown for line in [e.heading, *e.lines]]
     assert len(shown[0].lines) == 3 and not [line for line in lines if words.search(line) or WORDS.search(line)], lines
+
+
+def test_a_facts_status_an_earlier_save_a_later_saying_and_an_older_store_say_no_section_brain_or_page(
+        tmp_path: Path) -> None:
+    """How a writer, the judge and an outside agent read a fact in each of Factoid's statuses, and the one line an
+    older Cerebro's store is refused with."""
+    import sqlite3
+    from dataclasses import replace
+
+    from cerebro.evidence import _item
+    from cerebro.facts import Fact, Quote, earlier_save
+    from cerebro.mcp import _fact_line
+    from cerebro.reply import _fact as replied
+    from cerebro.store import SchemaError, SQLiteStore
+
+    words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
+    fact = Fact("f_1", "Vega leads the review.", "Vega", "fact", "2026-09-01T09:00:00Z", "notes", "a",
+                [Quote("Vega leads the review.", "", "2026-11-20T09:00:00Z")])
+    old = replace(fact, status="replaced", replaced_at="2026-11-02T09:00:00Z")
+    lines = [_item(replace(fact, status=status)).text
+             for status in ("current", "contradicted", "superseded", "ended", "corrected", "retracted")]
+    lines += [_item(old).text, _fact_line(old), earlier_save(old), json.dumps(replied(old, {}))]
+    SQLiteStore(tmp_path / "old.sqlite").close()
+    with sqlite3.connect(tmp_path / "old.sqlite") as db:
+        db.execute("pragma user_version = 1")
+    with pytest.raises(SchemaError) as refused:
+        SQLiteStore(tmp_path / "old.sqlite")
+    lines.append(str(refused.value))
+    assert not [line for line in lines if words.search(line) or WORDS.search(line)], lines

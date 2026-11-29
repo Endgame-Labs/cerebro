@@ -30,7 +30,6 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import datetime
 from itertools import pairwise
 from typing import Any
 
@@ -40,12 +39,12 @@ from .clean import PARSER, inert
 from .connector import masked_first
 from .errors import CerebroError
 from .evidence import CITE
-from .facts import Fact
+from .facts import REPLACED, Fact, earlier_save, shown_status, stated_on
 from .models import Answer, Decider, DecisionError, DecisionTooLarge, Score
 
 __all__ = ["CONTRACT", "FLOOR", "MARK", "SCALE", "UNSUPPORTED", "Editor", "Judge", "Verdict", "bounded_quote",
            "citation_of", "counted", "fields_of", "own_sides", "quote_for", "quote_line", "quote_named",
-           "split_sentences", "tallied", "unmarked"]
+           "split_sentences", "stated_on", "tallied", "unmarked"]
 
 FLOOR = 0.6  # `min_grounding` when neither the agent file nor settings.yaml sets one
 MARK_LINE = re.compile(rf"[ \t>]*{re.escape(MARK)}(?::.*)?[ \t]*\r?\n?")  # a block's mark, or a copy of its definition
@@ -148,7 +147,12 @@ words of its source, `speaker`, who said them, `about`, `stated_on` and `record`
 or source names the kind of source it was, such as a call or an email. A relative \
 date in a fact, such as next month, is read from its `stated_on`, and `today` is the day of the run. A fact with \
 `earlier_save` is from an earlier save of its record, and one with `out_of_date` from a document a person marked out \
-of date: each backs what was, or what that save or document said, and never a statement of what holds now. A fact's \
+of date: each backs what was, or what that save or document said, and never a statement of what holds now. A fact \
+with `status` was judged against other facts: `contradicted` means another fact disagrees with it, each in \
+`disputed_by` by id and text, so it backs a sentence that says the facts disagree and never a plain statement of what \
+it says, while any other status, such as \
+`superseded`, `ended` or `corrected`, means it no longer holds, so it backs what was and never a statement of what \
+holds now. A fact's \
 `own_side` names the people its record marks as of the workspace's own side. An id that is an article's path cites \
 that article, and its `text` is the article as the writer read it. `not_found` lists cited ids that name nothing the \
 writer read, and `retracted` cited ids of facts or records that were taken back: they back nothing.
@@ -266,22 +270,6 @@ def quote_line(fact: Fact) -> str:
     return f' (quote: {inert(citation_of(fact).source)} "{quote}")'
 
 
-def _stated_on(at: str) -> str:
-    """The day `at` names, as Oct 8, 2026, or "" when it names none."""
-    try:
-        day = datetime.fromisoformat(at)
-    except ValueError:
-        return ""
-    return f"{day:%b} {day.day}, {day.year}"
-
-
-def _earlier_save(fact: Fact) -> str:
-    revision = fact.revision.split(":", 1)[-1][:12]
-    day = _stated_on(fact.superseded_at) or fact.superseded_at[:10]
-    return (f"an earlier save of its record{f' (revision {revision})' if revision else ''}, superseded"
-            f"{f' on {day}' if day else ''} by a later save")
-
-
 def own_sides(record: Callable[[str], Any], facts: Iterable[Fact]) -> dict[str, list[str]]:
     """The people each record of `facts` marks as the workspace's own side, under its `ours` field, by record id, as
     `record(id)` reads it. A record that cannot be read, or marks no one, gives nothing."""
@@ -304,13 +292,17 @@ def fields_of(id: str, citation: Citation | None, fact: Fact | None, text: str =
     read of it, `text`, else its quote. None when it holds no words."""
     if fact is not None:
         fields: dict[str, Any] = {"text": fact.text}
-        if fact.status == "superseded":
-            fields["earlier_save"] = _earlier_save(fact)
+        if fact.status == REPLACED:
+            fields["earlier_save"] = earlier_save(fact)
+        elif (status := shown_status(fact)) != "current":
+            fields["status"] = status
+        if fact.disputed_by:
+            fields["disputed_by"] = {other.id: other.text for other in fact.disputed_by}
         if stale:
             fields["out_of_date"] = stale.split(": ", 1)[-1] if stale.startswith("stale ") else stale
         if fact.subject:
             fields["about"] = fact.subject
-        if stated := _stated_on(fact.at):
+        if stated := stated_on(fact.at):
             fields["stated_on"] = stated
         sources = [{k: v for k, v in (("speaker", q.speaker.strip()), ("quote", " ".join(q.text.split())),
                                       ("record", q.record or fact.record)) if v}

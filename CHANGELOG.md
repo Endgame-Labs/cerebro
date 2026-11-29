@@ -2,6 +2,24 @@
 
 What changed in each release, newest first.
 
+## 0.1.5 (unreleased)
+
+- **A fact the facts layer found out of date reads `retracted`.** Each fact now reads the status Factoid gives it. A fact a later fact took the place of reads `superseded`, `ended` or `corrected`. A fact another one disagrees with reads `contradicted` and still stands, so a query, a `read` and an article's count of facts keep it. A fact only an earlier save of its record gave reads `replaced`, where it read `superseded`, and a reply gives when it was replaced as `replaced_at`, in place of `superseded_at` and `revision`. The writer and the judge see each status, and the judge is told that a fact that no longer holds backs only what was.
+- **A writer states a disputed fact as plain truth.** A contradicted fact's line in a writer's evidence now names the fact it disagrees with, which the writer may cite, and the writer is told to say the facts disagree and give the other side. The judge backs a sentence that says so, and marks a plain statement of either side. Once the other side is taken back, the fact reads to both as one that stands.
+- **Factoid's extractor does not know what a record is about.** It now reads a line that names the record, its keys and the ids it links, as `This Record is about Acme Works, acme.example.`, and each fact it gives carries the record's keys. A record whose keys change is read again, even when its text is the same, so its facts carry the new keys. That read costs what extracting the record costs.
+- **An agent keeps text whose fact no longer stands until its cooldown ends.** An agent now runs on the next pass, whatever its cooldown, once a fact its text cited at its last run stops standing, as when a later save of its record no longer gives it. Before, only a fact you took back did this.
+- **`cerebro status` counts a contradicted fact as current.** Its facts line now counts them apart, as `facts     40 current, 2 contradicted, from 12 records`.
+- **A query's `since` misses a fact a later record said again.** `since` now counts from when a fact was last said, as `window` does.
+- **`facts: revisions_kept:` caps how many earlier saves keep their facts.** Every earlier save now keeps its facts, so the key is gone. A `settings.yaml` that sets it is refused with a line that says to delete it.
+
+### Upgrading
+
+- 0.1.5 cannot read a workspace an older Cerebro made, and stops with a line that says so. Move `.cerebro/cerebro.sqlite` and `.cerebro/factoid/` aside, and the next run starts anew.
+- Starting anew loses what people told Cerebro, their decisions on proposals, and app records such as notes. Every record is extracted again. On the default models that cost about 3 cents for each 1,000 words of a record's text, so a 300-word email cost under a cent. The figure comes from one run of three made-up records, of 47, 284 and 1,138 words, on an empty workspace, which cost $0.0395 in all.
+- Delete `facts: revisions_kept:` from `settings.yaml` if you set it.
+- An app or an agent of your own that read a fact's `superseded_at` or `revision` reads `replaced_at` now. No reply numbers the saves.
+- A `Store` of your own needs `states_ending(suffix)`, which gives the keys of the state kept whose name ends with `suffix`.
+
 ## 0.1.4
 
 - **`cerebro serve` misses an edited agent file until you restart it.** It now reads agent files again before each pass, so a file you save runs on the next pass, unless its heartbeat is `manual`. An agent woken only by `hourly`, `daily` or `weekly` runs at once on each article it last wrote from the old file. A change to `extensions.py` still needs a restart.
