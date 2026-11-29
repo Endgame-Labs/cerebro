@@ -376,7 +376,9 @@ def empty_note(article: Article, facts: list[Fact] | None = None, zone: tzinfo =
     named = article.properties.get("source")
     admitted = article.identity.admitted_by
     source = str(named.value) if named is not None else admitted.name if admitted is not None else "you"
-    current = [f for f in facts or [] if f.status == "current"]
+    from .facts import LIVE  # the facts layer reads this module
+
+    current = [f for f in facts or [] if f.status in LIVE]
     source = inert(source)  # a claim's value, shown as written and never as markup
     if not current:
         return [lead, f"Identity from {source}. No facts yet."]

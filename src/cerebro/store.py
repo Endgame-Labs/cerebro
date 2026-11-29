@@ -6,7 +6,7 @@ store holds everything Cerebro produces for a workspace, in one file:
 - first-party records, whole;
 - named append-only logs, such as `proposals` and `agent-runs`, and a small space of state by key;
 - links from facts to articles, each saying how the fact is tied to the article;
-- the facts of each record's earlier saves, superseded, up to a bound of saves per record.
+- what the facts layer's checks dropped from each document it read, one row a document.
 
 Nothing is overwritten wholesale. A part is replaced only by another write of that heading, and a property only
 by another write of that field, by the article's curator when it admits it or by one of the article's agents, each
@@ -508,22 +508,15 @@ class Store:
         learned at or after it, as UTC: a link with no time is never after it."""
         raise NotImplementedError
 
-    # -- earlier saves
-    def supersede(self, source: str, record: str, revision: str, at: str, facts: list[dict[str, Any]],
-                  keep: int) -> int:
-        """Keep the facts one earlier revision of a record gave, each a map with its `id`, as superseded at `at`, the
-        time a later revision replaced it. A fact kept already keeps its first row. Then keep only the `keep` latest
-        saves of the record, and drop the facts of older ones, the oldest first. Gives how many facts it dropped."""
+    # -- what the facts layer dropped
+    def keep_drops(self, document: str, drops: dict[str, Any] | None) -> None:
+        """Keep what the facts layer's checks dropped from one document at its last extraction, in place of what was
+        kept for it: a map of the `record` it is of, as `<source>/<record>`, how many `candidates`, and how many
+        failed each check, as `why`. None keeps nothing for it."""
         raise NotImplementedError
 
-    def superseded(self, *, source: str | None = None, record: str | None = None,
-                   ids: list[str] | None = None) -> list[dict[str, Any]]:
-        """The superseded facts kept that meet every filter given, the latest superseded first, each a map of
-        `source`, `record`, `revision`, `at`, `status` (`superseded` or `retracted`) and `fact`, as it was kept."""
-        raise NotImplementedError
-
-    def retract_superseded(self, ids: list[str]) -> int:
-        """Mark superseded facts retracted. They stay readable by id. Gives how many were superseded until now."""
+    def drops(self) -> dict[str, dict[str, Any]]:
+        """What `keep_drops` keeps, by document."""
         raise NotImplementedError
 
     # -- history
@@ -624,7 +617,7 @@ def open_store(root: Path, settings: dict[str, Any] | None = None) -> Store:
 
 
 # -- The SQLite file: its schema, and the files it refuses
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 APPLICATION_ID = 0x43455242  # "CERB" in the file's header, so a SQLite file of another program is told apart
 
 # Every table, and an index for each way the store reads it. A property's values sit in `property_values`, one row
@@ -658,10 +651,7 @@ create table links (fact_id text not null, article_id text not null, how text no
 create index links_fact on links (fact_id);
 create index links_article on links (article_id);
 create table changes (seq integer primary key autoincrement, kind text not null, id text not null);
-create table superseded (seq integer primary key autoincrement, save integer not null, source text not null,
-    record text not null, revision text not null, at text not null, fact_id text not null unique,
-    status text not null, body text not null);
-create index superseded_record on superseded (source, record, save)
+create table drops (document text primary key, body text not null)
 """
 
 OPEN_WAIT = 2.0  # seconds an open that must write waits for another process's write before it says the store is busy
@@ -680,9 +670,10 @@ def _refused(path: Path | str, owner: int, version: int, tables: set[str]) -> Sc
     if owner != APPLICATION_ID:
         return _not_a_store(path, "it holds another program's tables")
     if version != SCHEMA_VERSION:
-        return SchemaError(f"{path} was made by a different version of Cerebro, which this one cannot read: move the "
-                           "file aside and the next run starts a new store, which loses what people told, their "
-                           "decisions and app records while sources are read again, or run the version that made it")
+        return SchemaError(f"{path} was made by a different version of Cerebro, which this one cannot read: move it "
+                           "and .cerebro/factoid/ aside and the next run starts anew, which loses what people told, "
+                           "their decisions and app records while every record is extracted again, or run the "
+                           "version that made it")
     return None
 
 
@@ -1388,48 +1379,16 @@ class SQLiteStore(Store):
         return [id for (id,) in self._all("select fact_id from links where article_id = ? group by fact_id "
                                           "order by min(rowid)", (article_id,))]
 
-    # -- earlier saves
-    def supersede(self, source: str, record: str, revision: str, at: str, facts: list[dict[str, Any]],
-                  keep: int) -> int:
-        scrub = self.scrubbing()
+    # -- what the facts layer dropped
+    def keep_drops(self, document: str, drops: dict[str, Any] | None) -> None:
         with self._tx() as db:
-            save = db.execute("select coalesce(max(save), 0) + 1 from superseded").fetchone()[0]
-            for fact in facts:
-                db.execute("insert or ignore into superseded (save, source, record, revision, at, fact_id, status, "
-                           "body) values (?,?,?,?,?,?,?,?)", (save, source, record, revision, at, fact["id"],
-                                                              "superseded", json.dumps(scrubbed(fact, scrub))))
-            saves = [s for (s,) in db.execute("select distinct save from superseded where source = ? and record = ? "
-                                              "order by save desc", (source, record))]
-            old = saves[max(keep, 0):]
-            if not old:
-                return 0
-            marks = ",".join("?" * len(old))
-            return db.execute(f"delete from superseded where source = ? and record = ? and save in ({marks})",
-                              (source, record, *old)).rowcount
+            if drops is None:
+                db.execute("delete from drops where document = ?", (document,))
+            else:
+                db.execute("insert or replace into drops values (?,?)", (document, json.dumps(drops)))
 
-    def superseded(self, *, source: str | None = None, record: str | None = None,
-                   ids: list[str] | None = None) -> list[dict[str, Any]]:
-        where, params = [], []
-        for column, value in (("source", source), ("record", record)):
-            if value is not None:
-                where.append(f"{column} = ?")
-                params.append(value)
-        if ids is not None:
-            if not ids:
-                return []
-            where.append(f"fact_id in ({','.join('?' * len(ids))})")
-            params += ids
-        rows = self._all("select source, record, revision, at, status, body from superseded"
-                         + (" where " + " and ".join(where) if where else "") + " order by save desc, seq", params)
-        return [{"source": s, "record": r, "revision": v, "at": a, "status": st, "fact": json.loads(b)}
-                for s, r, v, a, st, b in rows]
-
-    def retract_superseded(self, ids: list[str]) -> int:
-        if not ids:
-            return 0
-        with self._tx() as db:
-            return db.execute(f"update superseded set status = 'retracted' where status = 'superseded' and fact_id in "
-                              f"({','.join('?' * len(ids))})", ids).rowcount
+    def drops(self) -> dict[str, dict[str, Any]]:
+        return {document: json.loads(body) for document, body in self._all("select document, body from drops")}
 
     # -- history
     def cursor(self) -> int:

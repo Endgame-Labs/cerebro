@@ -1076,3 +1076,32 @@ def test_the_authority_lines_a_person_and_a_curator_read_say_no_section_brain_or
     shown = _on_yours(store, load_agent(tmp_path / "agents" / "things" / "curator.md", tmp_path / "agents"))
     lines += [line for e in shown for line in [e.heading, *e.lines]]
     assert len(shown[0].lines) == 3 and not [line for line in lines if words.search(line) or WORDS.search(line)], lines
+
+
+def test_a_facts_status_an_earlier_save_a_later_saying_and_an_older_store_say_no_section_brain_or_page(
+        tmp_path: Path) -> None:
+    """How a writer, the judge and an outside agent read a fact in each of Factoid's statuses, and the one line an
+    older Cerebro's store is refused with."""
+    import sqlite3
+    from dataclasses import replace
+
+    from cerebro.evidence import _item
+    from cerebro.facts import Fact, Quote, earlier_save
+    from cerebro.ground import fields_of
+    from cerebro.mcp import _fact_line
+    from cerebro.store import SchemaError, SQLiteStore
+
+    words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
+    fact = Fact("f_1", "Vega leads the review.", "Vega", "fact", "2026-09-01T09:00:00Z", "notes", "a",
+                [Quote("Vega leads the review.", "", "2026-11-20T09:00:00Z")])
+    old = replace(fact, status="replaced", revision="1", superseded_at="2026-11-02T09:00:00Z")
+    lines = [_item(replace(fact, status=status)).text
+             for status in ("current", "contradicted", "superseded", "ended", "corrected", "retracted")]
+    lines += [_item(old).text, _fact_line(old), earlier_save(old), fields_of("f_1", None, old)["earlier_save"]]
+    SQLiteStore(tmp_path / "old.sqlite").close()
+    with sqlite3.connect(tmp_path / "old.sqlite") as db:
+        db.execute("pragma user_version = 1")
+    with pytest.raises(SchemaError) as refused:
+        SQLiteStore(tmp_path / "old.sqlite")
+    lines.append(str(refused.value))
+    assert not [line for line in lines if words.search(line) or WORDS.search(line)], lines

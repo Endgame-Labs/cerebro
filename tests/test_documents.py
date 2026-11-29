@@ -13,7 +13,6 @@ from test_mcp import over_mcp
 from test_tokens import no_network  # noqa: F401  autouse: sockets reach 127.0.0.1 alone
 
 from cerebro import Caller, Cerebro, Record
-from cerebro.facts import Revisions
 from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore, ScriptedRun
 from cerebro.lookup import Documents, StoreLookup
 from cerebro.store import SQLiteStore, Store
@@ -56,9 +55,9 @@ def store(request: pytest.FixtureRequest) -> Iterator[Store]:
     made.close()
 
 
-def lookup_on(root: Path, store: Store) -> tuple[StoreLookup, Revisions]:
+def lookup_on(root: Path, store: Store) -> tuple[StoreLookup, FakeExtraction]:
     write(root)
-    layer = Revisions(FakeExtraction(), store, clock=lambda: NOW)
+    layer = FakeExtraction()
     for rel, text in FILES.items():
         layer.extract(Record(id=rel, source="local", revision="1", at="2026-11-01", body=text.split("\n\n", 1)[1]))
     layer.extract(Record(id="calls/4120", source="gong", revision="1", at="2026-11-04", body="Alder signed."))
@@ -112,8 +111,8 @@ def test_record_document_with_latest_false_gives_every_save_of_every_document(tm
                          body="Reps may give up to 15% without approval."))
     latest = lookup.query(AGENT, "facts", {"record": "document"}).items
     every = lookup.query(AGENT, "facts", {"record": "document", "latest": False}).items
-    assert [f.text for f in every if f.status == "superseded"] == ["Reps may give up to 10% without approval."]
-    assert {f.id for f in every} - {f.id for f in latest} == {f.id for f in every if f.status == "superseded"}
+    assert [f.text for f in every if f.status == "replaced"] == ["Reps may give up to 10% without approval."]
+    assert {f.id for f in every} - {f.id for f in latest} == {f.id for f in every if f.status == "replaced"}
 
 
 def test_a_workspace_with_no_folder_tells_no_document() -> None:

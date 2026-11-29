@@ -112,7 +112,7 @@ from .curate import (
 )
 from .errors import CerebroError
 from .evidence import IN_FIRST_BUILD, RECENT_DAYS
-from .facts import Extracted, ExtractionFailed, Fact, _Hooks, field_name, revision_of, saved_revision
+from .facts import LIVE, SAVED, Extracted, ExtractionFailed, Fact, _Hooks, field_name, revision_of, saved_revision
 from .ground import counted
 from .held import (
     OWN_WEIGHED,
@@ -613,7 +613,7 @@ def _at_once(workspace: Cerebro, agent: Agent, article_id: str, mark: dict[str, 
     """Why `agent` runs on `article_id` now though new evidence would wait, or empty, counted since its last run there,
     `mark`: the article's first build, a change to the agent's file or a subagent's, a change to `workspace.md` or an
     ejected prompt, an instruction on the article that another than the agent decided, or a fact its text cites that
-    was retracted. An instruction counts once, against the run that took it in, since that run moves the mark."""
+    no longer stands. An instruction counts once, against the run that took it in, since that run moves the mark."""
     if not written(workspace, agent, article_id):
         return "its first build"
     if mark.get("file") != _file_stamp(workspace, agent):
@@ -630,8 +630,8 @@ def _at_once(workspace: Cerebro, agent: Agent, article_id: str, mark: dict[str, 
     cites = [c.id for part in (article.compilations if article else []) if part.by in writers for c in part.citations
              if c.kind == "fact"]
     if cites and workspace.extraction is not None and any(
-            fact.status == "retracted" for fact in workspace.extraction.facts(ids=list(dict.fromkeys(cites)))):
-        return "a fact its text cites was retracted"
+            fact.status not in LIVE for fact in workspace.extraction.facts(ids=list(dict.fromkeys(cites)))):
+        return "a fact its text cites no longer stands"
     return ""
 
 
@@ -1717,8 +1717,9 @@ def _extract_whole(workspace: Cerebro, record: Record, result: PassResult, lande
                    fields: bool = False) -> bool:
     """Extract one whole record, a source's or one an app kept, held to the extraction cap and its cost kept, and add
     its facts to `landed`, and with `fields`, as for a source's record, its fields too, as `_extract_fields` does.
-    Raises what the handler or the cap raises on its text. False when its fields failed, which it reports, so the
-    record waits for the next pass with its text."""
+    The revision it was taken in at, with its own time, is kept under `saved:<source>/<record>` once its facts are
+    given, so a save that fails is tried again. Raises what the handler or the cap raises on its text. False when its
+    fields failed, which it reports, so the record waits for the next pass with its text."""
     decision = decide(workspace, record)
     if decision.act == NOTHING:
         return _extract_fields(workspace, record.source, record, result, landed) if fields else True
@@ -1733,6 +1734,8 @@ def _extract_whole(workspace: Cerebro, record: Record, result: PassResult, lande
         raise
     finally:
         workspace.ledger.record_extracted(workspace.clock(), model, extracted, record.id)
+    if (revision := revision_of(record)) != saved_revision(workspace.store, record.source, record.id):
+        workspace.store.set_state(f"{SAVED}{record.source}/{record.id}", {"revision": revision, "dated": record.at})
     result.extracted += len(extracted.facts)
     result.read += 1
     landed += [(fact, record) for fact in extracted.facts]
@@ -1789,7 +1792,7 @@ KEPT_CURSOR, KEPT_FAILED = own_key("cursor", "kept"), own_key("failed", "kept") 
 def _extract_kept(workspace: Cerebro, result: PassResult) -> list[tuple[Fact, Record]]:
     """Extract each record an app kept or revised since the last pass, and each that failed before, as a source's
     records are: held to the extraction cap, and tried again next pass when it fails. A revised record is handed over
-    whole, so the facts layer replaces what its earlier revision gave, and keeps that as superseded. A revision a
+    whole, so the facts layer marks what its earlier revision gave and this one does not as replaced. A revision a
     retract took back is never extracted, and what it gave while a retract landed, or what a pass that stopped
     before it checked left, is withdrawn."""
     landed: list[tuple[Fact, Record]] = []
@@ -1842,7 +1845,8 @@ def _withdraw_retracted(workspace: Cerebro, record: Record, result: PassResult) 
     so: those a pass read as the retract landed, and those a pass that stopped before it checked left behind. A
     failure is reported and gives False, so the record waits for the next pass, and the pass goes on."""
     try:
-        standing = workspace.extraction.facts(record=record.id, latest=False)  # type: ignore[union-attr]
+        standing = workspace.extraction.facts(source=record.source, record=record.id,  # type: ignore[union-attr]
+                                              latest=False)
         for fact in standing:
             workspace.extraction.retract(fact.id)  # type: ignore[union-attr]
     except Exception as error:  # noqa: BLE001 - one record's failure is reported, and the rest go on

@@ -61,7 +61,7 @@ from .curate import (
 from .errors import CerebroError
 from .evidence import BUILTIN, STDERR_BYTES, Finished, Launch, start
 from .facts import STATE as FACTS_STATE
-from .facts import Extraction, FactoidExtraction, Revisions, kind_notices, revisions_kept
+from .facts import Extraction, FactoidExtraction, kind_notices
 from .gateway import NO_KEY, Gateway, read_providers
 from .ground import TALLY
 from .lookup import (
@@ -450,9 +450,8 @@ class Cerebro:
         self.refused += refused
         self._slugged: dict[Callable[[str], str], tuple[Any, Any, list[str]]] = {}  # by slug: the forms, slugged
         self.store = self._open_store(store)
-        if self.extraction is not None:  # earlier saves of a record stay readable, in the store
-            self.extraction = Revisions(self.extraction, self.store, keep=revisions_kept(self.settings),
-                                        clock=self.clock)
+        if self.extraction is not None:  # what the facts layer says beside its facts is kept in the store
+            self.extraction.store = self.store
         self.ledger = Ledger(self.store, project.caps, self.gateway.check)
         self.asker: Rewriter | None = None  # what `ask_model` asks, the extraction model when None
         kinds = [kind for app in self.apps for kind in app.kinds]

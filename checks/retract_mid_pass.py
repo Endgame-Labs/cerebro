@@ -53,9 +53,9 @@ class Shared(FakeExtraction):
         with open(self.root / "facts.lock", "a+") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             if (self.root / "facts.pickle").exists():
-                self.by_record, self.field_of = pickle.loads((self.root / "facts.pickle").read_bytes())
+                self.by_record, self.field_of, self.saves = pickle.loads((self.root / "facts.pickle").read_bytes())
             yield
-            (self.root / "facts.pickle").write_bytes(pickle.dumps((self.by_record, self.field_of)))
+            (self.root / "facts.pickle").write_bytes(pickle.dumps((self.by_record, self.field_of, self.saves)))
 
     def extract(self, record: Any) -> Any:
         (self.root / "reading").touch()
@@ -83,10 +83,8 @@ def workspace(root: Path) -> Cerebro:
 
 def run_pass(root: Path) -> None:
     import cerebro.budget
-    import cerebro.facts
 
     cerebro.budget.Ledger.record_extracted = lambda *args, **kwargs: None  # type: ignore[method-assign]
-    cerebro.facts.Revisions.extract = lambda self, record: self.handler.extract(record)  # type: ignore[method-assign]
     with workspace(root) as c:
         print(json.dumps(c.run_once().failed))
 

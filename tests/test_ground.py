@@ -206,8 +206,8 @@ def test_a_request_too_large_is_split_and_a_lone_sentence_too_large_is_unscored(
 
 
 def test_the_judge_reads_an_earlier_save_and_an_out_of_date_document_as_such_and_a_records_own_side() -> None:
-    old = Fact("f_2", "The limit is 10%.", "", "", "2026-09-01", "local", "local/policy.md", status="superseded",
-               revision="sha256:aaa1", superseded_at="2026-11-10T00:00:00Z")
+    old = Fact("f_2", "The limit is 10%.", "", "", "2026-09-01", "local", "local/policy.md", status="replaced",
+               revision="1", superseded_at="2026-11-10T00:00:00Z")
     said = fields_of("f_2", None, old, stale="stale fact: a person marked its document out of date", own=["Robin"])
-    assert said["earlier_save"].startswith("an earlier save of its record (revision aaa1), superseded on Nov 10, 2026")
+    assert said["earlier_save"].startswith("an earlier save of its record (revision 1), replaced on Nov 10, 2026")
     assert said["out_of_date"] == "a person marked its document out of date" and said["own_side"] == ["Robin"]

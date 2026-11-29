@@ -1,5 +1,6 @@
-"""Earlier saves of a record: the facts a revision gave and the next one no longer does are kept as superseded, out
-of every read unless a query of facts says `latest: false`, and an article cites them only as history."""
+"""Earlier saves of a record: the facts a revision gave and the next one no longer does read as the facts layer's
+`replaced`, out of every read unless a query of facts says `latest: false`, and an article cites them only as
+history."""
 
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ from test_tokens import no_network  # noqa: F401  autouse: sockets reach 127.0.0
 
 from cerebro import Caller, Cerebro, Record
 from cerebro.article import Identity
-from cerebro.facts import Fact, Revisions, revisions_kept
+from cerebro.facts import Fact
 from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore, ScriptedRun
 from cerebro.lookup import StoreLookup
 from cerebro.store import SQLiteStore, Store
@@ -43,8 +44,8 @@ def store(request: pytest.FixtureRequest) -> Iterator[Store]:
     made.close()
 
 
-def facts_layer(store: Store, keep: int = 10) -> Revisions:
-    return Revisions(FakeExtraction(), store, keep=keep, clock=lambda: NOW)
+def facts_layer(store: Store) -> FakeExtraction:
+    return FakeExtraction()
 
 
 def texts(facts: list[Fact]) -> list[str]:
@@ -68,32 +69,14 @@ def test_latest_false_adds_the_earlier_saves_each_marked_with_its_revision_and_d
     layer.extract(V2)
     result = StoreLookup(store, layer).query(AGENT, "facts", {"record": DOC, "latest": False})
     assert result.warnings == [] and result.count == 3
-    old = [f for f in result.items if f.status == "superseded"]
+    old = [f for f in result.items if f.status == "replaced"]
     assert [(f.text, f.revision, f.superseded_at, f.at) for f in old] == [
-        ("The discount limit without approval is 10%.", "sha256:aaa1", "2026-11-10", "2026-09-01")]
+        ("The discount limit without approval is 10%.", "1", "2026-11-10", "2026-09-01")]
     assert texts(result.items)[0] == "The discount limit without approval is 15%."  # newest first by its own time
-    assert StoreLookup(store, layer).query(AGENT, "facts", {"latest": "false", "revision": "sha256:aaa1"}).count == 1
+    assert StoreLookup(store, layer).query(AGENT, "facts", {"latest": "false", "revision": "1"}).count == 1
 
 
-def test_a_fact_the_new_save_gives_again_in_the_same_words_is_not_superseded(store: Store) -> None:
-    layer = facts_layer(store)
-    first = layer.extract(V1).facts
-    lead = next(f for f in first if "sales lead" in f.text)
-    moved = Record(id=DOC, source="local", revision="sha256:ddd4", at="2026-11-10",
-                   body="A deal over the limit needs the sales lead.\n\nThe discount limit without approval is 15%.")
-    layer.extract(moved)  # the same words at another place: a new id from this layer, as Factoid gives one
-    assert lead.id not in {f.id for f in layer.facts(record=DOC)}
-    assert texts(layer.facts(record=DOC, latest=False)).count("A deal over the limit needs the sales lead.") == 1
-
-
-def test_a_record_taken_in_again_at_the_revision_it_holds_supersedes_nothing(store: Store) -> None:
-    layer = facts_layer(store)
-    layer.extract(V1)
-    layer.extract(Record(id=DOC, source="local", revision=V1.revision, at=V1.at, body=V2.body))  # other words, as a
-    assert store.superseded() == []  # model's may differ on a retry of one revision
-
-
-def test_every_read_but_one_that_asks_leaves_a_superseded_fact_out(store: Store) -> None:
+def test_every_read_but_one_that_asks_leaves_a_replaced_fact_out(store: Store) -> None:
     layer = facts_layer(store)
     store.create(Identity("knowledge/discounts", "knowledge", "Discounts"))
     first = layer.extract(V1).facts
@@ -110,19 +93,10 @@ def test_every_read_but_one_that_asks_leaves_a_superseded_fact_out(store: Store)
     linked = lookup.query(AGENT, "facts", {"articles": "knowledge/discounts", "latest": False})
     assert [f.id for f in linked.items] == [old]  # its link stays, for a query that asks
     by_id = lookup.read(AGENT, [old]).facts
-    assert [(f.id, f.status, f.revision) for f in by_id] == [(old, "superseded", "sha256:aaa1")]
+    assert [(f.id, f.status, f.revision) for f in by_id] == [(old, "replaced", "1")]
 
 
-def test_a_fact_retracted_before_a_new_save_never_comes_back_as_superseded(store: Store) -> None:
-    layer = facts_layer(store)
-    gone = layer.extract(V1).facts[0]
-    StoreLookup(store, layer).retract(YOU, gone.id)
-    layer.extract(V2)
-    assert gone.id not in {f.id for f in layer.facts(latest=False)}
-    assert [f.status for f in layer.facts(ids=[gone.id])] == ["retracted"]
-
-
-def test_a_superseded_fact_a_person_retracts_stays_retracted_through_later_saves(store: Store) -> None:
+def test_a_replaced_fact_a_person_retracts_stays_retracted_through_later_saves(store: Store) -> None:
     layer = facts_layer(store)
     old = layer.extract(V1).facts[0]
     layer.extract(V2)
@@ -131,37 +105,6 @@ def test_a_superseded_fact_a_person_retracts_stays_retracted_through_later_saves
     layer.extract(V3)
     assert old.id not in {f.id for f in layer.facts(latest=False)}
     assert [f.status for f in layer.facts(ids=[old.id])] == ["retracted"]
-
-
-def test_past_the_bound_the_oldest_saves_go_and_the_store_grows_by_the_bound_alone(store: Store) -> None:
-    layer = facts_layer(store, keep=2)
-    for n in range(50):
-        layer.extract(Record(id=DOC, source="local", revision=f"r{n}", at=f"2026-09-{1 + n % 28:02d}",
-                             body=f"The discount limit without approval is {n}%.\n\nA deal over the limit needs the "
-                                  "sales lead."))
-    kept = layer.facts(record=DOC, latest=False)
-    assert sorted(f.revision for f in kept if f.status == "superseded") == ["r47", "r48"]
-    assert len(store.superseded()) <= 2 * 2  # two saves of two facts at most, one the latest save repeats
-
-
-def test_the_workspace_takes_the_bound_from_its_settings_and_refuses_one_that_is_no_whole_number(tmp_path: Path) -> None:
-    from cerebro.project import WorkspaceError, check_settings
-
-    assert revisions_kept({}) == 10 and revisions_kept({"facts": {"revisions_kept": 3}}) == 3
-    for bad in ({"facts": {"revisions_kept": -1}}, {"facts": {"revisions_kept": "ten"}}, {"facts": 3}):
-        with pytest.raises(WorkspaceError, match="facts"):
-            check_settings(bad)
-    (tmp_path / "settings.yaml").write_text("facts:\n  revisions_kept: 3\n")
-    with Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction()) as workspace:
-        assert isinstance(workspace.extraction, Revisions) and workspace.extraction.keep == 3
-
-
-def test_the_workspaces_mask_covers_a_superseded_fact_on_its_way_out(store: Store) -> None:
-    layer = facts_layer(store)
-    layer.extract(Record(id=DOC, source="local", revision="1", at="2026-09-01", body="The code is QX7-PLUM-81."))
-    layer.extract(Record(id=DOC, source="local", revision="2", at="2026-11-01", body="The code was rotated."))
-    store.scrub = lambda text: text.replace("QX7-PLUM-81", "[masked]")  # a secret read after the fact was kept
-    assert texts(layer.facts(latest=False))[-1] == "The code is [masked]."
 
 
 # -- through a pass, MCP and the JSON API ---------------------------------------------------------------------------
@@ -178,16 +121,15 @@ def workspace_with_a_note(root: Path, run: ScriptedRun | None = None) -> tuple[C
     return workspace, notes
 
 
-def test_a_record_removed_at_its_source_takes_its_superseded_facts_with_it(tmp_path: Path) -> None:
+def test_a_record_removed_at_its_source_takes_its_replaced_facts_with_it(tmp_path: Path) -> None:
     workspace, notes = workspace_with_a_note(tmp_path)
     workspace.run_once()
     notes.add(V2)
     workspace.run_once()
-    assert [f.status for f in workspace.extraction.facts(record=DOC, latest=False)].count("superseded") == 1
+    assert [f.status for f in workspace.extraction.facts(record=DOC, latest=False)].count("replaced") == 1
     notes.remove(DOC)
     result = workspace.run_once()
     assert result.retracted == 3 and workspace.extraction.facts(record=DOC, latest=False) == []
-    assert {r["status"] for r in workspace.store.superseded()} == {"retracted"}
 
 
 def test_a_persons_correction_stands_through_a_new_save(tmp_path: Path) -> None:
@@ -217,7 +159,7 @@ def write_both(prompt: str) -> dict[str, str]:
                         f"| 2026-09-01 | current [^{old.group(1)}] |"}
 
 
-def test_a_writer_reads_an_earlier_save_beside_the_later_one_marked_as_superseded(tmp_path: Path) -> None:
+def test_a_writer_reads_an_earlier_save_beside_the_later_one_marked_as_replaced(tmp_path: Path) -> None:
     seen: list[str] = []
     workspace, notes = workspace_with_a_note(tmp_path, ScriptedRun(lambda p: seen.append(p) or write_both(p),
                                                             clock=lambda: NOW))
@@ -225,7 +167,7 @@ def test_a_writer_reads_an_earlier_save_beside_the_later_one_marked_as_supersede
     notes.add(V2)
     workspace.run_once()
     assert "Facts, mentions True, every revision of each record" in seen[-1]
-    assert "an earlier save (revision aaa1), stated on 2026-09-01, superseded on 2026-11-10 by a later save of " + DOC in seen[-1]
+    assert "an earlier save (revision 1), stated on 2026-09-01, replaced on 2026-11-10 by a later save of " + DOC in seen[-1]
 
 
 def test_latest_false_reaches_an_outside_agent_over_mcp_and_the_json_api_alike(tmp_path: Path) -> None:
@@ -243,16 +185,16 @@ def test_latest_false_reaches_an_outside_agent_over_mcp_and_the_json_api_alike(t
 
     every, latest = over_mcp(workspace, calls)
     assert every.structured_content["count"] == 3 and latest.structured_content["count"] == 2
-    old = [f for f in every.structured_content["items"] if f.get("status") == "superseded"]
-    assert [(f["revision"], f["superseded_at"]) for f in old] == [("sha256:aaa1", "2026-11-10")]
-    assert "[an earlier save (revision aaa1), stated on 2026-09-01, superseded on 2026-11-10" in every.content[0].text
+    old = [f for f in every.structured_content["items"] if f.get("status") == "replaced"]
+    assert [(f["revision"], f["superseded_at"]) for f in old] == [("1", "2026-11-10")]
+    assert "[an earlier save (revision 1), stated on 2026-09-01, replaced on 2026-11-10" in every.content[0].text
     assert "earlier save" not in latest.content[0].text and "warnings" not in every.structured_content
     token = workspace.make_token("desk-agent").token
     with serving(workspace) as client:
         answered = call(client, "query", {"from": "facts", "record": DOC, "latest": False}, token).json()
         refused = call(client, "query", {"from": "facts", "record": DOC, "latest": False}, None)
-    assert answered["count"] == 3 and [f["revision"] for f in answered["items"] if f.get("status") == "superseded"] == [
-        "sha256:aaa1"]
+    assert answered["count"] == 3 and [f["revision"] for f in answered["items"] if f.get("status") == "replaced"] == [
+        "1"]
     assert refused.status_code == 401
 
 

@@ -267,6 +267,17 @@ def test_a_cited_fact_retracted_runs_at_once(tmp_path: Path) -> None:
     assert result.retracted == 1 and result.compiled == ["things/first"]
 
 
+def test_a_cited_fact_that_no_longer_stands_runs_at_once(tmp_path: Path) -> None:
+    hands = Hands(datetime(2026, 11, 17, 9, tzinfo=UTC))
+    cerebro, _ = workspace(tmp_path, hands)
+    assert cerebro.run_once(scheduled=True).compiled == ["things/first"]
+    hands.move(hours=1)
+    [part] = cerebro.store.article("things/first").compilations
+    [cited] = [c.id for c in part.citations if c.kind == "fact"]
+    next(f for f in cerebro.extraction.by_record["n0"] if f.id == cited).status = "superseded"  # by a later fact
+    assert cerebro.run_once(scheduled=True).compiled == ["things/first"]
+
+
 def test_a_retracted_fact_the_article_does_not_cite_waits(tmp_path: Path) -> None:
     hands = Hands(datetime(2026, 11, 17, 9, tzinfo=UTC))
     cerebro, notes = workspace(tmp_path, hands)

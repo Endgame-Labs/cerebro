@@ -25,7 +25,7 @@ from .article import Article, Compilation, Identity, Property, fields
 from .caller import Caller
 from .connector import Connector, CursorError, Listing, Record, RecordNotFound, gone
 from .evidence import Evidence
-from .facts import Extracted, Extraction, Fact, FactNotFound, Mention, NoBody, Quote
+from .facts import LIVE, REPLACED, Extracted, Extraction, Fact, FactNotFound, Mention, NoBody, Quote
 from .models import Answer, Choice, Decider, Decision, DecisionError, Question, Score, TokenCount, YesNo
 from .run import RUN_ID, AgentRun, Entry, Rewriter, Run, Usage
 from .search import Hit, Index
@@ -218,7 +218,7 @@ class MemoryStore(Store):
         self.links: list[tuple[str, str, str]] = []
         self.learned: dict[tuple[str, str], str] = {}
         self.history: list[tuple[str, str]] = []
-        self.earlier: list[dict[str, Any]] = []
+        self.kept_drops: dict[str, dict[str, Any]] = {}
         self._exclusive = threading.RLock()
 
     @contextmanager
@@ -413,32 +413,13 @@ class MemoryStore(Store):
         return list(dict.fromkeys(fact for fact, article, _ in self.links if article == article_id
                                   and (floor is None or "" < self.learned[(fact, article)] >= floor)))
 
-    def supersede(self, source: str, record: str, revision: str, at: str, facts: list[dict[str, Any]],
-                  keep: int) -> int:
-        save, scrub = max((row["save"] for row in self.earlier), default=0) + 1, self.scrubbing()
-        held = {row["fact"]["id"] for row in self.earlier}
-        self.earlier += [{"save": save, "source": source, "record": record, "revision": revision, "at": at,
-                          "status": "superseded", "fact": deepcopy(scrubbed(fact, scrub))}
-                         for fact in facts if fact["id"] not in held]
-        saves = sorted({row["save"] for row in self.earlier if (row["source"], row["record"]) == (source, record)},
-                       reverse=True)
-        old = set(saves[max(keep, 0):])
-        kept = [row for row in self.earlier if (row["source"], row["record"]) != (source, record) or row["save"] not in old]
-        dropped, self.earlier = len(self.earlier) - len(kept), kept
-        return dropped
+    def keep_drops(self, document: str, drops: dict[str, Any] | None) -> None:
+        self.kept_drops.pop(document, None)
+        if drops is not None:
+            self.kept_drops[document] = deepcopy(drops)
 
-    def superseded(self, *, source: str | None = None, record: str | None = None,
-                   ids: list[str] | None = None) -> list[dict[str, Any]]:
-        found = [row for row in self.earlier if (source is None or row["source"] == source)
-                 and (record is None or row["record"] == record) and (ids is None or row["fact"]["id"] in ids)]
-        return [deepcopy({k: v for k, v in row.items() if k != "save"})
-                for row in sorted(found, key=lambda row: -row["save"])]
-
-    def retract_superseded(self, ids: list[str]) -> int:
-        found = [row for row in self.earlier if row["fact"]["id"] in ids and row["status"] == "superseded"]
-        for row in found:
-            row["status"] = "retracted"
-        return len(found)
+    def drops(self) -> dict[str, dict[str, Any]]:
+        return deepcopy(self.kept_drops)
 
     def cursor(self) -> int:
         return len(self.history)
@@ -459,7 +440,7 @@ def _locked(write: Callable[..., Any]) -> Callable[..., Any]:
 # thread then never lands while `exclusive` copies the dicts it would roll back to
 for _write in (MemoryStore.create, MemoryStore.set_identity, MemoryStore.write_compilation, MemoryStore.delete_compilation,
                MemoryStore.set_field, MemoryStore.drop_field, MemoryStore.keep, MemoryStore.append, MemoryStore.set_state,
-               MemoryStore.link, MemoryStore.unlink, MemoryStore.supersede, MemoryStore.retract_superseded):
+               MemoryStore.link, MemoryStore.unlink, MemoryStore.keep_drops):
     setattr(MemoryStore, _write.__name__, _locked(_write))
 
 
@@ -513,7 +494,8 @@ class FakeExtraction(Extraction):
     `kinds` are the kinds of fact it gives, as a workspace's `facts/` folder would define them. With them, a paragraph
     takes the record's `kind` field if that is one of them, or else the first kind a word of whose name it holds, as
     `risk` for `risk_objection`, or else the first kind. Without them, a fact's kind is the record's `kind` field, or
-    `note`, and it does not say its kinds ahead of time. With `searches_retracted`, its search still finds a retracted
+    `note`, and it does not say its kinds ahead of time. A record sent again is a new save of it, as in Factoid: a fact
+    the earlier save gave that this one does not is `replaced`, with the save it came from and this one's time. With `searches_retracted`, its search still finds a retracted
     fact, as a facts layer whose index keeps its words may, so a caller must leave it out.
 
     With `names`, it gives mentions as Factoid does instead: each of those names a paragraph holds, the one it holds
@@ -523,6 +505,7 @@ class FakeExtraction(Extraction):
                  names: list[str] | None = None) -> None:
         self.searches_retracted = searches_retracted  # as an index that still holds a retracted fact's words
         self.by_record: dict[str, list[Fact]] = {}
+        self.saves: dict[str, int] = {}  # how many times each record was taken in
         self.field_of: dict[str, str] = {}  # the field each fact of a record's fields says
         self._kinds = list(kinds or [])
         self._names = list(names or [])
@@ -557,14 +540,17 @@ class FakeExtraction(Extraction):
         for fact in facts:
             fact.subject = next((m.text for m in fact.mentions if m.role == "subject"), "")
         earlier = [f for f in self.by_record.pop(record.id, []) if f.id not in {g.id for g in facts}]
+        save = self.saves[record.id] = self.saves.get(record.id, 0) + 1
         for fact in earlier:
-            fact.status = "retracted"  # a fact the new revision no longer gives stays readable by its id
+            if fact.status in LIVE:  # a fact the new save no longer gives stays readable by its id
+                fact.status, fact.revision = REPLACED, str(save - 1)
+                fact.superseded_at = record.at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.by_record[record.id] = facts + earlier
         return Extracted(deepcopy(facts), input_tokens=len(record.body) // 4, output_tokens=len(facts) * 20)
 
     def extract_fields(self, record: Record) -> Extracted:
         """One fact a field, as Factoid's structured document gives them: a value given again is the fact held, a
-        changed one is a new fact, the old one retracted, and a field gone retracts its fact. Kept apart from the
+        changed one is a new fact that supersedes the old one, and a field gone retracts its fact. Kept apart from the
         record's text, under `<id>#fields`."""
         from .facts import FIELD_KIND, field_rows, field_sentence
 
@@ -579,7 +565,7 @@ class FakeExtraction(Extraction):
             if any(f.text == text for f in standing):
                 continue
             for old in standing:
-                old.status = "retracted"  # a changed value replaces the old fact
+                old.status = "superseded"  # a changed value supersedes the old fact
             fact = Fact(id=fact_id(f"{record.id}#fields:{row['key']}:{text}"), text=text, subject="",  # as Factoid's
                         kind=FIELD_KIND, at=learned, source=record.source, record=record.id,
                         quotes=[Quote(row["value"], at=learned)], field=row["key"])
@@ -591,8 +577,9 @@ class FakeExtraction(Extraction):
     def facts(self, *, ids: list[str] | None = None, source: str | None = None, record: str | None = None,
               since: str | None = None, kinds: list[str] | None = None, limit: int | None = None,
               latest: bool = True) -> list[Fact]:
+        statuses = LIVE if latest else (*LIVE, REPLACED)
         found = [f for facts in self.by_record.values() for f in facts
-                 if (f.id in ids if ids is not None else f.status == "current") and (source is None or f.source == source)
+                 if (f.id in ids if ids is not None else f.status in statuses) and (source is None or f.source == source)
                  and (record is None or f.record == record) and (since is None or f.at >= since)
                  and (kinds is None or f.kind in kinds)]
         found = sorted(found, key=lambda f: f.at, reverse=True)

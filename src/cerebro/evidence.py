@@ -61,7 +61,7 @@ from .clock import Clock, pinned, seconds, system_clock
 from .connector import NOBODY, Connector, Record, masked_first, masking, one_line
 from .connectors.database import Rows, row_text
 from .errors import CerebroError
-from .facts import FIELD_KIND, Fact, superseded
+from .facts import FIELD_KIND, LIVE, REPLACED, Fact, earlier_save, said_last
 from .file import File
 from .identity import follow, held_by, redirects, tied
 from .lookup import Lookup, QueryResult
@@ -385,10 +385,12 @@ TITLE_CAP = 120  # the characters of a title a fact's label shows
 
 def _item(thing: Any) -> Item:
     if isinstance(thing, Fact):
-        from .ground import citation_of, quote_line  # grounding imports this module, so its helpers load at the call
+        from .ground import citation_of, quote_line, stated_on  # grounding imports this module: its helpers load here
         text = f"- [^{thing.id}] {thing.text}" + quote_line(thing)
-        if thing.status == "superseded":  # history only, which the judge holds to what was
-            text += f" [{superseded(thing)}]"
+        if (said := stated_on(said_last(thing))) != stated_on(thing.at):  # said again on a later day
+            text += f" [last said {said}]"
+        if thing.status != "current":  # an earlier save is history only, which the judge holds to what was
+            text += f" [{earlier_save(thing) if thing.status == REPLACED else thing.status}]"
         return Item(f"fact:{thing.id}", text, [citation_of(thing)], thing.at, thing.record)
     if isinstance(thing, Article):
         id = thing.identity.id
@@ -1271,10 +1273,10 @@ class _Gatherer:
         if article is None or extraction is None or not article.properties:
             return []
         linked = extraction.facts(ids=store.facts_of(article_id))
-        standing = {(f.record, f.field) for f in linked if f.field and f.status == "current"}
+        standing = {(f.record, f.field) for f in linked if f.field and f.status in LIVE}
         gone: dict[tuple[str, str], Fact] = {}
         for fact in sorted(linked, key=lambda f: f.at):
-            if fact.kind == FIELD_KIND and fact.field in article.properties and fact.status != "current" and \
+            if fact.kind == FIELD_KIND and fact.field in article.properties and fact.status not in LIVE and \
                     (fact.record, fact.field) not in standing:
                 gone[(fact.record, fact.field)] = fact
         return [f"retired: {fact.text} Its record no longer gives the field {fact.field}, so this fact no longer "

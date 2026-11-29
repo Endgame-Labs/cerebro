@@ -83,9 +83,9 @@ class _Current:
 
 def revision(store: Store, extraction: Extraction | None, record: str, current: _Current | None = None) -> str:
     """The revision of a record as an expire binds to it: the one the store keeps, as for a told record, or else the
-    one its source gave when the facts layer last took it in, as `facts.Revisions` keeps it, a hash of its body when
-    the source gives none. So a source that lists the same revision again leaves the expire where it was. A facts
-    layer that keeps no saves leaves only a hash of the ids of the facts it gives now."""
+    one its source gave when a pass last took it in, as `facts.saved_revision` reads it, a hash of its body when
+    the source gives none. So a source that lists the same revision again leaves the expire where it was. A record
+    no pass took in leaves only a hash of the ids of the facts it gives now."""
     kept = store.record(record)
     if kept is not None:
         return kept.revision

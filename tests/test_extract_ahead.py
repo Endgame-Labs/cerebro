@@ -105,7 +105,7 @@ def test_records_asked_ahead_land_what_one_at_a_time_lands_with_the_same_calls_a
     assert beside_calls["n"] == alone_calls["n"]  # no call asked twice, and none wasted
     assert beside_calls["most"] > alone_calls["most"]  # calls ran side by side
     assert beside_counted == alone_counted == list(range(10))  # the live row counts each record once, in order
-    assert any("| superseded |" in f for f in beside["facts"])
+    assert any("| replaced |" in f for f in beside["facts"])
     assert sum("Quarry ships every order on Friday." in f for f in beside["facts"]) == 1  # the first record's alone
 
 

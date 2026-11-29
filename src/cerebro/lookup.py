@@ -10,7 +10,7 @@ seam, and `StoreLookup` answers it over a store, the facts layer, and the kinds 
   a value, and a value may be a window, read at the lookup's clock in its time zone (see `window`). Matches come
   newest first, `count` counts them all, and `limit` and `offset` page through them. A query of `facts` holds each
   record at its latest revision, unless it says `latest: false`: then the facts earlier saves gave come too, each
-  marked `superseded` with the revision it came from and when a later save replaced it. `record: document` names
+  marked `replaced` with the save it came from and when a later save replaced it. `record: document` names
   the kind, not a record: it keeps the facts of every document, as `Documents` tells one, whatever their date.
 - `read` gives up to 20 articles whole, or facts by id or by record. An outside caller and an agent get an article's
   text and the facts learned since it was written, never all of its facts: `query` with `from: facts` and
@@ -44,7 +44,7 @@ from .clock import stamp, system_clock
 from .connector import Record
 from .errors import ArgumentsRefused
 from .expiry import marks
-from .facts import Extraction, Fact, Quote
+from .facts import LIVE, Extraction, Fact, Quote, said_last
 from .identity import follow, in_working_set, redirects, tied
 from .models import Decider, ModelSpec
 from .records import (
@@ -845,7 +845,7 @@ class StoreLookup(Lookup):
             hits = self.extraction.search(words, TOP)
         except BudgetSpent as error:
             return {}, [], [f"the facts were not searched, so these are articles alone: {error}"]
-        current = {f.id: f for f in self.extraction.facts(ids=[hit.id for hit in hits]) if f.status == "current"}
+        current = {f.id: f for f in self.extraction.facts(ids=[hit.id for hit in hits]) if f.status in LIVE}
         if terms := about_terms(words):
             current = {id: f for id, f in current.items()
                        if any(_matches(term, word) for term in terms for word in _words(f"{f.text} {f.subject}"))}
@@ -1097,7 +1097,7 @@ class StoreLookup(Lookup):
         if linked_to is not None:
             found, ties = self._tied_to(found, linked_to, mentions, wanted)
         found = [f for f in found
-                 if all(holds(w, _fact_fields(f).get("at" if k == "window" else k), self.zone)
+                 if all(holds(w, said_last(f) if k == "window" else _fact_fields(f).get(k), self.zone)
                         for k, w in windows.items())
                  and all(compares(_fact_fields(f).get(k), "=", v) for k, v in rest.items() if k not in windows)]
         if speaker is not None:
@@ -1252,11 +1252,11 @@ class StoreLookup(Lookup):
         return moment[0].astimezone(self.zone).isoformat() if moment else at
 
     def _linked(self, article: str) -> list[Fact]:
-        """The current facts linked to an article, newest first."""
+        """The facts that stand linked to an article, newest first."""
         ids = self.store.facts_of(article)
         if self.extraction is None or not ids:
             return []
-        return [f for f in self.extraction.facts(ids=ids) if f.status == "current"]
+        return [f for f in self.extraction.facts(ids=ids) if f.status in LIVE]
 
     def _facts_named(self, id: str) -> list[Fact]:
         """A fact by its id, whatever its status, or the current facts of a record by its id."""

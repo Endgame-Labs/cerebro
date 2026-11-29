@@ -26,7 +26,6 @@ from cerebro.facts import (
     KindError,
     Mention,
     Quote,
-    Revisions,
     factoid_models,
     kind_name,
     kind_notices,
@@ -35,7 +34,6 @@ from cerebro.facts import (
 from cerebro.fakes import FakeExtraction
 from cerebro.gateway import Gateway
 from cerebro.models import ModelSpec
-from cerebro.store import SQLiteStore
 
 
 class ScriptedModels:
@@ -100,26 +98,64 @@ def on_factoid(root: Path, gateway: Gateway | None = None) -> tuple[FactoidExtra
                              gateway=gateway), models
 
 
-@pytest.fixture(params=["fake", "factoid", "factoid keeping earlier saves"])
+@pytest.fixture(params=["fake", "factoid"])
 def extraction(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Extraction]:
     if request.param == "fake":
         yield FakeExtraction(kinds=["note", "risk_objection"])
         return
     handler, _ = on_factoid(tmp_path)
-    yield handler if request.param == "factoid" else Revisions(handler, SQLiteStore())
+    yield handler
     handler.close()
 
 
-def test_factoid_retracts_a_saved_again_documents_facts_and_cerebro_keeps_them_as_superseded(tmp_path: Path) -> None:
+def test_a_saved_again_documents_dropped_facts_read_back_as_factoid_replaced_them(tmp_path: Path) -> None:
     handler, _ = on_factoid(tmp_path)
-    layer = Revisions(handler, SQLiteStore())
-    first = {f.id: f.text for f in layer.extract(MEMO).facts}
-    layer.extract(Record(id="memo-1", source="notes", revision="2", at="2026-11-02T09:00:00Z",
-                         body="The launch review is cancelled."))
-    assert {f.status for f in handler.facts(ids=list(first))} == {"retracted"}  # Factoid keeps no history of its own
-    earlier = [f for f in layer.facts(record="memo-1", latest=False) if f.status == "superseded"]
-    assert {f.id: f.text for f in earlier} == first and {f.revision for f in earlier} == {"1"}
-    assert not set(first) & {f.id for f in layer.facts(record="memo-1")}
+    first = {f.id: f.text for f in handler.extract(MEMO).facts}
+    handler.extract(Record(id="memo-1", source="notes", revision="2", at="2026-11-02T09:00:00Z",
+                           body="The launch review is cancelled."))
+    earlier = [f for f in handler.facts(record="memo-1", latest=False) if f.status == "replaced"]
+    assert {f.id: f.text for f in earlier} == first and {(f.revision, f.superseded_at) for f in earlier} == {
+        ("1", "2026-11-02T09:00:00Z")}
+    assert {f.status for f in handler.facts(ids=list(first))} == {"replaced"}
+    assert not set(first) & {f.id for f in handler.facts(record="memo-1")}
+    handler.close()
+
+
+def test_a_fact_shows_factoids_status_and_a_contradicted_one_still_stands(tmp_path: Path) -> None:
+    handler, models = on_factoid(tmp_path)
+
+    def said(id: str, day: str, body: str) -> str:
+        return handler.extract(Record(id=id, source="notes", revision="1", at=f"2026-11-{day}T09:00:00Z",
+                                      body=body)).facts[0].id
+
+    first = said("a", "01", "Vega leads the review.")
+    models.pairs = "contradicts"
+    second = said("b", "02", "Vega skips the review.")
+    assert {(f.id, f.status) for f in handler.facts()} == {(first, "contradicted"), (second, "contradicted")}
+    models.pairs = "supersedes"
+    third = said("c", "03", "Vega now chairs the review.")
+    assert {f.id: f.status for f in handler.facts(ids=[first, second, third])} == {
+        first: "superseded", second: "superseded", third: "current"}
+    handler.close()
+
+
+def test_a_fact_said_again_is_in_a_window_by_when_it_was_last_said_and_its_evidence_shows_that_day(
+        tmp_path: Path) -> None:
+    from datetime import UTC, datetime
+
+    from cerebro.caller import Caller
+    from cerebro.evidence import _item
+    from cerebro.fakes import MemoryStore
+    from cerebro.lookup import StoreLookup
+
+    handler, models = on_factoid(tmp_path)
+    models.pairs = "duplicate"  # the second record states the first one's fact again
+    handler.extract(Record(id="a", source="notes", revision="1", at="2026-09-01T09:00:00Z", body="Vega leads the review."))
+    handler.extract(Record(id="b", source="notes", revision="1", at="2026-11-20T09:00:00Z",
+                           body="Vega leads the review, as agreed."))
+    lookup = StoreLookup(MemoryStore(), handler, clock=lambda: datetime(2026, 11, 25, 9, tzinfo=UTC))
+    [fact] = lookup.query(Caller("you", "person"), "facts", {"window": "last_30_days"}).items
+    assert fact.at == "2026-09-01T09:00:00Z" and _item(fact).text.endswith(" [last said Nov 20, 2026]")
     handler.close()
 
 
@@ -262,10 +298,10 @@ def test_a_workspace_given_no_handler_extracts_through_factoid_and_closes_it(tmp
     close = FactoidExtraction.close
     monkeypatch.setattr(FactoidExtraction, "close", lambda self: built.append(self) or close(self))
     with Cerebro(tmp_path, store=MemoryStore(), agent_run=ScriptedRun(lambda prompt: {})) as workspace:
-        assert isinstance(workspace.extraction, Revisions) and isinstance(workspace.extraction.handler, FactoidExtraction)
-        speakers = workspace.extraction.handler.speakers
+        assert isinstance(workspace.extraction, FactoidExtraction)
+        speakers = workspace.extraction.speakers
         assert (speakers("calls"), speakers("notes")) == (GongConnector.speaker_pattern, "")
-    assert built == [workspace.extraction.handler]
+    assert built == [workspace.extraction]
 
 
 def test_a_note_from_a_folder_gives_facts_of_every_line_of_its_body_and_none_of_its_header_lines(
@@ -338,7 +374,7 @@ def test_a_transcripts_cited_passages_reach_the_checks_with_their_speakers_and_a
     handler.close()
 
 
-def test_no_model_sees_a_records_address_and_its_origin_is_kept_where_none_reads_it(tmp_path: Path) -> None:
+def test_no_model_sees_a_records_address_and_its_origin_comes_back_from_its_document(tmp_path: Path) -> None:
     handler, models = on_factoid(tmp_path)
     record = Record(id="local/2026-11-12-launch-sync.md", source="local", revision="1",
                     body="Priya Raman moved the launch.\n\nTomas Weber owns the payments review.")
@@ -349,6 +385,7 @@ def test_no_model_sees_a_records_address_and_its_origin_is_kept_where_none_reads
     handler.close()
     again, _ = on_factoid(tmp_path)
     assert {(f.source, f.record) for f in again.facts()} == {("local", record.id), ("notes", "memo-2")}
+    assert not (tmp_path / ".cerebro" / "factoid" / "origins.json").exists()  # the document's uri holds it
     again.close()
 
 

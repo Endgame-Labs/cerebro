@@ -175,7 +175,8 @@ def test_a_file_of_another_schema_version_or_program_is_refused_with_what_to_do(
     SQLiteStore(old).close()
     with sqlite3.connect(old) as db:
         db.execute("pragma user_version = 99")
-    with pytest.raises(SchemaError, match=r"made by a different version of Cerebro, which this one cannot read: move the file aside"):
+    with pytest.raises(SchemaError, match=r"made by a different version of Cerebro, which this one cannot read: move it "
+                                          r"and \.cerebro/factoid/ aside"):
         SQLiteStore(old)
     other = tmp_path / "other.sqlite"
     with sqlite3.connect(other) as db:

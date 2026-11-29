@@ -245,6 +245,22 @@ def test_an_accepted_fact_retract_takes_the_fact_back_and_a_source_takes_back_on
         retract(store, facts, CRM, told.record)
 
 
+def test_a_caller_takes_back_a_fact_whatever_its_status_but_retracted(store: Store) -> None:
+    facts = FakeExtraction()
+    told = tell(store, facts, YOU, "The review moved.", "projects/apollo", as_="fact")
+    facts.by_record[told.record][0].status = "ended"  # as a later fact of another record ended it
+    retract(store, facts, YOU, told.facts[0])
+    assert facts.facts(ids=told.facts)[0].status == "retracted"
+
+
+def test_a_tell_carries_its_targets_keys_as_keys_it_only_carries(store: Store) -> None:
+    told = tell(store, FakeExtraction(), YOU, "The review moved.", "projects/apollo", as_="fact")
+    kept = store.record(told.record)
+    assert kept is not None and (kept.keys, kept.carried) == ({"code": ["apollo"]}, ["code"])
+    alone = store.record(tell(store, FakeExtraction(), YOU, "Orion signed the plan.", as_="fact").record)
+    assert alone is not None and (alone.keys, alone.carried) == ({}, [])
+
+
 def test_each_kind_of_caller_reads_whole_in_a_line() -> None:
     from cerebro.caller import describe
 

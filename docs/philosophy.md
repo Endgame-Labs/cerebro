@@ -4,7 +4,7 @@ This page explains the ideas behind Cerebro, so you can predict what it does and
 
 ## Your sources are kept as they came
 
-Everything Cerebro knows starts as a record: a note, a message, a call, a ticket, or something you tell it. A record is kept whole and never edited. If a source changes a record, Cerebro keeps each version, and marks the facts that only the old one gave as superseded.
+Everything Cerebro knows starts as a record: a note, a message, a call, a ticket, or something you tell it. A record is kept whole and never edited. If a source changes a record, Cerebro keeps each version, and marks the facts that only the old one gave as replaced.
 
 This means you can always trace a sentence in the wiki back to the words it came from. Nothing in the wiki rests on something Cerebro cannot show you.
 

@@ -40,12 +40,12 @@ from .clean import PARSER, inert
 from .connector import masked_first
 from .errors import CerebroError
 from .evidence import CITE
-from .facts import Fact
+from .facts import REPLACED, Fact
 from .models import Answer, Decider, DecisionError, DecisionTooLarge, Score
 
 __all__ = ["CONTRACT", "FLOOR", "MARK", "SCALE", "UNSUPPORTED", "Editor", "Judge", "Verdict", "bounded_quote",
            "citation_of", "counted", "fields_of", "own_sides", "quote_for", "quote_line", "quote_named",
-           "split_sentences", "tallied", "unmarked"]
+           "split_sentences", "stated_on", "tallied", "unmarked"]
 
 FLOOR = 0.6  # `min_grounding` when neither the agent file nor settings.yaml sets one
 MARK_LINE = re.compile(rf"[ \t>]*{re.escape(MARK)}(?::.*)?[ \t]*\r?\n?")  # a block's mark, or a copy of its definition
@@ -266,7 +266,7 @@ def quote_line(fact: Fact) -> str:
     return f' (quote: {inert(citation_of(fact).source)} "{quote}")'
 
 
-def _stated_on(at: str) -> str:
+def stated_on(at: str) -> str:
     """The day `at` names, as Oct 8, 2026, or "" when it names none."""
     try:
         day = datetime.fromisoformat(at)
@@ -276,9 +276,8 @@ def _stated_on(at: str) -> str:
 
 
 def _earlier_save(fact: Fact) -> str:
-    revision = fact.revision.split(":", 1)[-1][:12]
-    day = _stated_on(fact.superseded_at) or fact.superseded_at[:10]
-    return (f"an earlier save of its record{f' (revision {revision})' if revision else ''}, superseded"
+    day = stated_on(fact.superseded_at) or fact.superseded_at[:10]
+    return (f"an earlier save of its record{f' (revision {fact.revision})' if fact.revision else ''}, replaced"
             f"{f' on {day}' if day else ''} by a later save")
 
 
@@ -304,13 +303,15 @@ def fields_of(id: str, citation: Citation | None, fact: Fact | None, text: str =
     read of it, `text`, else its quote. None when it holds no words."""
     if fact is not None:
         fields: dict[str, Any] = {"text": fact.text}
-        if fact.status == "superseded":
+        if fact.status == REPLACED:
             fields["earlier_save"] = _earlier_save(fact)
+        elif fact.status != "current":
+            fields["status"] = fact.status
         if stale:
             fields["out_of_date"] = stale.split(": ", 1)[-1] if stale.startswith("stale ") else stale
         if fact.subject:
             fields["about"] = fact.subject
-        if stated := _stated_on(fact.at):
+        if stated := stated_on(fact.at):
             fields["stated_on"] = stated
         sources = [{k: v for k, v in (("speaker", q.speaker.strip()), ("quote", " ".join(q.text.split())),
                                       ("record", q.record or fact.record)) if v}
