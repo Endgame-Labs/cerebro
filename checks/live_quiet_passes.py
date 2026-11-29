@@ -266,7 +266,7 @@ def main() -> int:
             (root / rel).write_text(text, encoding="utf-8")
         with Cerebro(root, trusted=True) as workspace:
             workspace.sf_run = refuse_sf
-            curate.fingerprint = spy(curate.fingerprint, workspace)  # what a curator's wake compares
+            curate.digest = spy(curate.digest, workspace)  # what a curator's wake compares
             out = first_run(workspace, choose=taken_whole, say=lambda line: None)
             if out is None or out.result is None or out.waits or out.quit:
                 reasons.append("the first run did not build what its approved list holds")

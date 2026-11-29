@@ -70,20 +70,17 @@ from .evidence import (
     SUMMARY_NOTE,
     DecisionKeepJudge,
     Evidence,
-    EvidenceError,
     Item,
     LastSets,
     Starter,
     _front,
     digest,
-    digest_of,
-    fingerprint,
     gather,
 )
 from .facts import Fact
 from .ground import FLOOR, Editor, Judge, Verdict, citation_of, fields_of, own_sides, quote_line, tallied, unmarked
 from .identity import in_working_set
-from .lookup import LINKED, MAX_READ, Lookup, OperationError
+from .lookup import LINKED, MAX_READ, Lookup
 from .models import Decider, ModelSpec, TokenCount, cost, price_of, read_model
 from .records import RETRACTS, decided_by_caller, proposals, retracted_records, was_retracted
 from .reply import outside
@@ -897,8 +894,8 @@ def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], ow
 
     def read() -> None:
         if ended:  # read, whatever lands: the same evidence does not run it again
-            store.set_state(_read(agent, article),
-                            _land_own(c, article, [agent.id], agent, evidence, writes, run.ended_at) or stamp_)
+            writes.land(run.ended_at)
+            store.set_state(_read(agent, article), stamp_)
 
     lands = _lands(run, bool(text))  # land what it handed in
     if not lands or not text:
@@ -923,9 +920,6 @@ def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], ow
         read()
         if not ended:  # a run cut short lands what it set, and is not done reading: the next pass runs it
             writes.land(run.ended_at)
-        elif (seen := store.state(_read(agent, article))) != stamp_:  # its part read what its own writes moved too
-            store.write_compilation(replace(next(s for s in store.article(article).compilations if s.by == agent.id),
-                                            digest=seen))
         _drop_material_of(store, article, orphans)
         _keep_left(store, agent, article, evidence, run.started_at)
         rendered.place(store, agent, article)
@@ -941,42 +935,6 @@ def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], ow
         if run.status == "done" else []
     return _finish(store, article, c.root, Compiled(run, None, dropped=dropped, runs=[run], notes=[*short, *noted],
                                                     cleaned=again), grounding)
-
-
-def _land_own(c: _Compile, article: str, writers: list[str], agent: Agent, evidence: list[Evidence], writes: _Writes,
-              at: str) -> str | None:
-    """Land the fields one agent's run set, at when it ended, and give the digest of what it has read: what it read,
-    with each item its own writes moved taken in. An item of a line that reads the store alone moves only by the
-    write, inside the one store write, but a fact, which the facts layer gives. None when it set none."""
-    if not writes.sets:
-        return None
-    alone = replace(agent, evidence=[line for line in agent.evidence
-                                     if line.kind in OWN_LINES and line.kind not in c.functions])
-
-    def read() -> dict[str, str] | None:
-        try:
-            return fingerprint(agent, gather(alone, c.lookup, {}, c.workspace, this=article, writers=writers,
-                                             root=c.root, now=c.clock(), zone=c.zone,
-                                             last=_last_sets(c.store, agent, article)))
-        except (OperationError, EvidenceError):  # a line it cannot read leaves the write unmeasured
-            return None
-
-    stored = fingerprint(agent, evidence)
-    with c.store.exclusive():
-        before = read()
-        writes.land(at)
-        after = read() if before is not None else None
-    for key in (before.keys() | after.keys()) if before is not None and after is not None else ():
-        if before.get(key) != after.get(key) and stored.get(key) == before.get(key) and \
-                not key.partition("\0")[2].startswith("fact:"):
-            if key in after:
-                stored[key] = after[key]
-            else:
-                del stored[key]
-    return digest_of(stored)
-
-
-OWN_LINES = ("query", "articles", "left", "held")  # the lines a writer's own writes can move: those of the store
 
 
 FAILED_WAIT = 30  # seconds after a first failed run, one pass under serve's default: each failure on the same
@@ -1612,17 +1570,14 @@ class _Composing:
             store.set_state(_read(composer, article), _stamp_of(self.own_read, *_returned(self.subs, self.held)))
 
     def land_sets(self) -> None:
-        """Land the fields each run set that lands as `_lands` says, each agent taking in as read what its own writes
-        alone moved in what it reads. Another agent's write stays news to it."""
-        c, article, own = self.c, self.article, self.own
+        """Land the fields each run set that lands as `_lands` says."""
+        own = self.own
         for n, run in self.ran.items():
-            if _lands(run, self.subs[n].id in self.stood) and (read := _land_own(
-                    c, article, self.writers, self.subs[n], self.reads[n], self.sub_writes[n], run.ended_at)) \
-                    and self.held[n].get("digest") == self.stamps[n]:  # one not done reading runs again
-                self.held[n]["digest"] = _stamp_of(read, self.composer.context)
+            if _lands(run, self.subs[n].id in self.stood):
+                self.sub_writes[n].land(run.ended_at)
         if own is not None and _lands(own, self.composer.id in self.stood):
-            self.own_read = _land_own(c, article, self.writers, self.composer, self.lead, self.writes,
-                                      own.ended_at) or digest(self.composer, self.lead)
+            self.writes.land(own.ended_at)
+            self.own_read = digest(self.composer, self.lead)
 
     def unlanded(self) -> Compiled:
         """Nothing of the run lands: the article stays as it was, less the lines whose facts were withdrawn, and

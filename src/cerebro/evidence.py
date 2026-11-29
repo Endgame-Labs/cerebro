@@ -75,7 +75,7 @@ from .workspace import Workspace
 
 __all__ = ["BUILTIN", "KEEP_BAR", "KEEP_BARS", "LEFT_OUT", "DecisionKeepJudge", "Evidence",
            "EvidenceError", "Finished", "Item", "KeepJudge", "KeepScores", "LastSets", "Launch", "NotBuilt", "Passage",
-           "ScriptError", "SqlError", "Starter", "blocks", "choose", "digest", "estimate_tokens", "fingerprint", "gather",
+           "ScriptError", "SqlError", "Starter", "blocks", "choose", "digest", "estimate_tokens", "gather",
            "gather_failed", "keep_bar", "left_key", "preload", "render", "start"]
 
 BUILTIN = ("query", "facts", "articles", "left", "files", "sql", "script")
@@ -313,18 +313,9 @@ def gather_failed(row: dict[str, Any]) -> bool:
 
 
 def digest(agent: Agent, evidence: list[Evidence]) -> str:
-    """One stable hash of the agent's file and of everything its lines returned, as `fingerprint` counts them."""
-    return digest_of(fingerprint(agent, evidence))
-
-
-def digest_of(printed: dict[str, str]) -> str:
-    return "sha256:" + hashlib.sha256(json.dumps(printed, sort_keys=True).encode()).hexdigest()[:16]
-
-
-def fingerprint(agent: Agent, evidence: list[Evidence]) -> dict[str, str]:
-    """The agent's file and everything its lines returned, before preload cut it, item by item, so what moved can be
-    told from what did not: the file under "", then each entry under its spelling, each item it counts under the entry
-    and the item's key, and an entry with no items by its notes and its files. The budget, the day, and what was
+    """One stable hash of the agent's file and everything its lines returned, before preload cut it, item by item:
+    the file under "", then each entry under its spelling, each item it counts under the entry and the item's key,
+    and an entry with no items by its notes and its files. The budget, the day, and what was
     left out move nothing, and a new or changed fact, article, match or script output moves it. A left entry moves
     nothing: the change of its query is what wakes the agent. What the agent's own runs wrote moves nothing either: an
     entry's `counted` rows and an item's `counts` stand in for it."""
@@ -343,7 +334,7 @@ def fingerprint(agent: Agent, evidence: list[Evidence]) -> dict[str, str]:
                 out[f"{name}\0{i.key}"] = hashed((i.text if i.counts is None else i.counts).encode())
         else:
             out[name] = hashed("\n".join(entry.lines).encode() + b"".join(files))
-    return out
+    return "sha256:" + hashlib.sha256(json.dumps(out, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def _file_bytes(path: Path | None) -> bytes:

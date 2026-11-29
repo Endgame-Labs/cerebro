@@ -1547,33 +1547,16 @@ def test_a_retracted_fact_whose_id_is_not_label_safe_is_withdrawn_from_the_text_
 LINKS = "---\nevidence:\n  - items: {}\n  - articles: [this.related]\n---\n\n# Instructions\n\nDraft it.\n"
 
 
-def test_a_writer_is_fresh_after_a_run_that_set_a_field_its_own_evidence_reads(tmp_path: Path) -> None:
+def test_a_writer_whose_run_set_a_field_its_own_evidence_reads_runs_once_more_on_it(tmp_path: Path) -> None:
     agents = workspace(tmp_path, {"briefs/article.md": LINKS})
     store, _items, _prompts, common = setup(tmp_path)
     store.create(Identity("briefs/alder", "briefs", "Alder"))
     store.create(Identity("things/beam", "things", "Beam"))
     common["lookup"] = StoreLookup(store, FakeExtraction())
     run = ScriptedRun(lambda p: "B [^r0].", calls=[("override", {"field": "related", "value": ["things/beam"]})])
-    assert compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common).run is not None
+    for _ in range(2):  # its own write moved what it reads, as anyone's would
+        assert compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common).run is not None
     assert compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common).skipped
-    store.drop_field("briefs/alder", "related")  # another agent puts back what the first run read: news
-    assert compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common).run is not None
-
-
-def test_a_subagent_is_fresh_after_a_run_that_set_a_field_its_own_evidence_reads(tmp_path: Path) -> None:
-    agents = workspace(tmp_path, {"briefs/article.md": JOINED, "briefs/subagents/risks.md": LINKS + "\n# Output\n\n## Risks\n",
-                                  "briefs/subagents/people.md": part("People")})
-    store, _items, _prompts, common = setup(tmp_path)
-    store.create(Identity("briefs/alder", "briefs", "Alder"))
-    store.create(Identity("things/beam", "things", "Beam"))
-    common["lookup"] = StoreLookup(store, FakeExtraction())
-    run = ByAgent({"briefs/subagents/risks": ScriptedRun(lambda p: "R [^r0].", calls=[
-        ("override", {"field": "related", "value": ["things/beam"]})]),
-                   "briefs/subagents/people": ScriptedRun(lambda p: "P [^r0].")})
-    compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common)
-    run.ran.clear()
-    compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common)
-    assert run.ran == []
 
 
 def test_a_writer_that_sets_a_field_to_the_value_it_holds_keeps_its_first_credit_and_adds_its_cites(
