@@ -66,7 +66,7 @@ from .held import (
     pinned_waiting,
 )
 from .identity import ADMITTED_FROM, admitted_from, follow, naming_keys, redirects, working
-from .lookup import LINKED, Lookup, OperationError
+from .lookup import LINKED, Lookup, OperationError, reads
 from .models import Decider, ModelSpec
 from .project import read_ours
 from .records import (
@@ -307,11 +307,9 @@ def record_at(store: Store, source: str, id: str) -> str:
 
 def _news(store: Store, extraction: Extraction | None, sources: Collection[str], articles: Iterable[str],
           payload: Mapping[str, Any], since: str) -> bool:
-    """Whether something new arrived about these articles after `since`: a fact tied to one whose record's own time
-    is later, or a record held for its collection, dated later, that its keys or name would bind. A fact's tie time
-    is no measure: a pass ties old facts again, and an admit brings old held records in."""
-    ids = [f for a in articles for f in store.facts_of(a)]
-    for fact in extraction.facts(ids=ids) if extraction is not None and ids else []:
+    """Whether something new arrived about these articles after `since`: a fact one reads whose record's own time is
+    later, or a record a source listed, dated later, that carries one of its keys."""
+    for fact in [f for a in articles for f in reads(store, extraction, a)] if extraction is not None else []:
         if (at := record_at(store, fact.source, fact.record)) and at > since:
             return True
     for a in articles:

@@ -425,7 +425,9 @@ def test_a_sorted_sentence_asking_a_change_to_another_article_is_handed_back_and
     assert told.notes[-1] == f'Handed back the change in "{text}": it asks for a change to another article, so tell ' \
         "it again with that article as the target."
     assert [f.text for f in facts.facts(ids=told.facts)] == [text]
-    assert told.facts[0] in store.facts_of("projects/apollo") and told.facts[0] in store.facts_of("projects/vega")
+    from cerebro.lookup import reads
+
+    assert [f.id for f in reads(store, facts, "projects/apollo")] == told.facts  # its target's, never a name's
 
 
 def test_a_command_into_a_collection_with_no_curator_is_refused_whoever_sends_it(store: Store, tmp_path: Path) -> None:

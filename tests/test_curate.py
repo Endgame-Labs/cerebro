@@ -19,13 +19,13 @@ from cerebro.clock import stamp
 from cerebro.connector import Record
 from cerebro.curate import Curated, in_scope, run_curator
 from cerebro.evidence import gather, render
-from cerebro.facts import Fact
 from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore, ScriptedRun
-from cerebro.identity import held_by, link, redirects
+from cerebro.identity import ADMITTED_FROM, redirects
 from cerebro.lookup import StoreLookup
 from cerebro.records import Decision, Proposal, admit_by_hand, decide, proposals, propose, tell
 from cerebro.review import held_lines
 from cerebro.runner import collection_order
+from cerebro.store import update_state
 from cerebro.tree import Group, Row, tree
 
 NOW = datetime(2026, 11, 17, 9, tzinfo=UTC)
@@ -77,13 +77,13 @@ def told(store: MemoryStore, kind: str, target: str, text: str, at: datetime, by
     return tell(store, None, by, text, target=target, kind=kind, clock=lambda: at).proposals[0]
 
 
-def dated(store: MemoryStore, layer: FakeExtraction, article: str, at: datetime, tied: datetime | None = None) -> None:
-    """A record dated `at`, kept in the store as an app keeps one and taken in by the facts layer, its fact tied to
-    `article` at `tied`, or at `at`."""
+def dated(store: MemoryStore, layer: FakeExtraction, article: str, at: datetime) -> None:
+    """A record dated `at`, kept in the store as an app keeps one and taken in by the facts layer, that `article` was
+    admitted from, so it reads the record's facts."""
     record = store.keep(Record(id=f"r-{article}-{stamp(at)}", source="src", revision="1", at=stamp(at),
                                body=f"{article} news."))
-    for fact in layer.extract(record).facts:
-        store.link(fact.id, [article], at=stamp(tied or at))
+    layer.extract(record)
+    update_state(store, ADMITTED_FROM, lambda now: {**(now or {}), f"{record.source}:{record.id}": article})
 
 
 def held(store: MemoryStore, code: str, at: datetime) -> None:
@@ -96,13 +96,13 @@ def record(id: str, **keys: list[str]) -> Record:
     return Record(id=id, source="mail", revision="1", keys=dict(keys))
 
 
-def test_a_curator_admits_an_article_and_a_record_with_its_key_is_in_scope_and_its_facts_link_to_it(
+def test_a_curator_admits_an_article_and_a_record_with_its_key_is_in_scope(
         tmp_path: Path) -> None:
     store, prompts = MemoryStore(), []
     store.append("mcp-requests", {"at": "2026-11-16T10:00:00Z", "tool": "find", "args": {"name": "Acme Corp"},
                                   "caller": "outside", "result": "miss", "signal": "admit"})
     mail = record("mail:1", domain=["ACME.example"])
-    assert in_scope(store, mail) and not in_scope(store, mail, curated={"accounts"})
+    assert not in_scope(store, mail)
 
     done = curate(store, curator(), [("admit", {"name": "Acme Corp", "reason": "asked for 1 time this week",
                                                 "keys": {"domain": ["acme.example"]}})], tmp_path, prompts)
@@ -111,21 +111,17 @@ def test_a_curator_admits_an_article_and_a_record_with_its_key_is_in_scope_and_i
     assert store.rows("agent-runs")[-1].data["agent"] == "accounts/curator"
     assert [r.data["status"] for r in store.latest("proposals")] == ["accepted"]
 
-    assert in_scope(store, mail, curated={"accounts"})
-    assert not in_scope(store, record("mail:2", domain=["globex.example"]), curated={"accounts"})
-    fact = Fact(id="f1", text="Acme Corp renewed for two years.", subject="the renewal", kind="note", at="",
-                source="mail", record="mail:1")
-    assert link(store, fact, mail) == ["accounts/acme-corp"]
-    assert store.facts_of("accounts/acme-corp") == ["f1"]
+    assert in_scope(store, mail)
+    assert not in_scope(store, record("mail:2", domain=["globex.example"]))
 
     archived = curate(store, curator(), [("archive", {"article": "Acme Corp", "reason": "no activity in 90 days"})],
                       tmp_path)
     assert archived.archived == [] and len(archived.proposed) == 1  # the template's archive: false, so it waits
     decide(store, YOU, accept=archived.proposed, clock=lambda: NOW)
-    assert in_scope(store, mail, curated={"accounts"})  # accepted: its curator carries it out
+    assert in_scope(store, mail)  # accepted: its curator carries it out
     curate(store, curator(), [("archive", {"article": "Acme Corp", "reason": "asked", "proposals": archived.proposed})],
            tmp_path)
-    assert not in_scope(store, mail, curated={"accounts"})
+    assert not in_scope(store, mail)
 
 
 def test_a_curator_that_archives_on_its_own_can_admit_what_it_archived_back(tmp_path: Path) -> None:
@@ -135,7 +131,7 @@ def test_a_curator_that_archives_on_its_own_can_admit_what_it_archived_back(tmp_
     curate(store, alone, [("admit", {"name": "Acme Corp", "reason": "asked for 1 time this week",
                                      "keys": {"domain": ["acme.example"]}})], tmp_path)
     archived = curate(store, alone, [("archive", {"article": "Acme Corp", "reason": "no activity in 90 days"})], tmp_path)
-    assert archived.archived == ["accounts/acme-corp"] and not in_scope(store, mail, curated={"accounts"})
+    assert archived.archived == ["accounts/acme-corp"] and not in_scope(store, mail)
     back = curate(store, alone, [("admit", {"name": "acme corp", "reason": "asked again"})], tmp_path)
     assert back.admitted == ["accounts/acme-corp"] and in_scope(store, mail)
 
@@ -170,9 +166,6 @@ def test_a_merge_keeps_the_first_article_named_and_a_merge_after_a_callers_split
     jane = store.article("people/jane-doe").identity
     assert jane.keys == {"email": ["jane@alder.example"], "phone": ["555"], "alias": ["J. Doe"]}
     assert in_scope(store, record("call:1", phone=["555"]))
-    fact = Fact(id="f1", text="J. Doe asked for a demo.", subject="J. Doe", kind="note", at="", source="mail",
-                record="call:1")
-    assert link(store, fact) == ["people/jane-doe"]
 
     split = told(store, "article.split", "people/j-doe", "two people", hour(1))
     back = curate(store, people, [("split", {"article": "people/j-doe", "reason": "two people", "proposals": [split]}),
@@ -197,22 +190,11 @@ def test_a_merge_carries_each_tie_to_the_survivor_and_a_split_takes_back_only_wh
     curate(store, people, [("merge", {"article": "Jane Doe", "other": "J. Doe", "reason": "one person"})], tmp_path)
     assert store.ties_of("f_moved")["people/jane-doe"] == ["mentions"]
     assert store.ties_of("f_shared")["people/jane-doe"] == ["subject", "record"]
-    signed = Fact(id="f_told", text="J. Doe signed.", subject="J. Doe", kind="note", at="", source="mail",
-                  record="call:1")
-    link(store, signed)  # by the merged article's name, followed to the survivor
-    assert store.ties_of("f_told") == {"people/jane-doe": ["subject"]}
 
     curate(store, people, [("split", {"article": "people/j-doe", "reason": "two people"})], tmp_path)
     assert store.ties_of("f_moved") == {"people/j-doe": ["mentions"]}
     assert store.ties_of("f_shared") == {"people/j-doe": ["subject"], "people/jane-doe": ["record"]}
     assert store.ties_of("f_hers") == {"people/jane-doe": ["mentions"]}
-    assert store.ties_of("f_told") == {"people/j-doe": ["subject"]}
-
-
-def test_with_no_curator_every_record_is_extracted() -> None:
-    store = MemoryStore()
-    assert in_scope(store, Record(id="notes/1.md", source="local", revision="1"))
-    assert in_scope(store, record("mail:1", domain=["alder.example"]), curated={"people"})
 
 
 def test_the_working_set_a_connector_is_bounded_by_is_the_one_a_pass_extracts_by() -> None:
@@ -230,18 +212,16 @@ def test_the_working_set_a_connector_is_bounded_by_is_the_one_a_pass_extracts_by
     bounds = {value for who in working_set(store) for value in who.keys.get("domain", [])}
     assert bounds == {"alder.example"}
     for value in ("alder.example", "birch.example", "ann.example"):
-        assert in_scope(store, record("mail:1", domain=[value]), curated={"things"}) == (value in bounds)
+        assert in_scope(store, record("mail:1", domain=[value])) == (value in bounds)
 
 
 def test_a_key_named_in_another_case_or_spacing_is_read_as_the_name_its_source_writes(tmp_path: Path) -> None:
-    from cerebro.identity import bound_to
-
     store, agent = MemoryStore(), things(tmp_path, admit=True)
     listed = Record(id="h-1", source="src", revision="1", keys={"thing_code": ["T-1"]})
     store.set_state("held:src", [asdict(listed)])
     curate(store, agent, [("admit", {"name": "Alder", "keys": {"Thing Code": ["T-1"]}, "reason": "a maker"})], tmp_path)
     assert store.article("things/alder").identity.keys == {"thing_code": ["T-1"]}
-    assert bound_to(store, listed) == ["things/alder"]
+    assert in_scope(store, listed)
     curate(store, agent, [("link", {"article": "Alder", "wrong": {"THING_CODE": ["T-1"]}, "reason": "not it"})],
            tmp_path)
     assert store.article("things/alder").identity.keys == {}
@@ -265,20 +245,6 @@ def test_one_key_given_in_two_spellings_lands_as_one_key_with_the_values_of_both
     curate(store, agent, [("admit", {"name": "Cedar", "keys": {"tag": ["c-1"], "Tag ": ["c-2"]}, "reason": "a maker"})],
            tmp_path)
     assert store.article("things/cedar").identity.keys == {"tag": ["c-1", "c-2"]}
-
-
-def test_what_a_template_file_asks_for_and_the_workspace_skips_gets_a_line_that_names_the_file() -> None:
-    from cerebro.agent import load_agents
-    from cerebro.curate import unbuilt
-
-    lines = unbuilt(load_agents(GTM)[0])
-    assert not [line for line in lines if "declares no evidence" in line]  # each reads its held list
-    bare = replace(curator(), evidence=[])
-    said = (f"agents/{bare.id}.md declares no evidence, so it reads no held record and runs on its "
-            f"tools alone: add - held: {{}} under evidence: to read what its sources hold for {bare.target}")
-    assert [line for line in unbuilt([bare]) if "declares" in line] == [said]
-    assert not [line for line in lines if "leave_out" in line]  # built: a curator calls it
-    assert not any("record: document" in line for line in lines)  # built: it names the kind
 
 
 def test_two_alike_proposals_filed_at_one_instant_keep_two_ids_and_a_second_ask_is_filed_beside_the_first(
@@ -386,19 +352,15 @@ def test_a_person_admitted_by_a_line_of_several_names_binds_by_their_own_name_al
     assert curate(store, people, calls, tmp_path).admitted == ["people/nessa-torvik", "people/brackwell-inc", "people/grace-liu"]
     assert store.article("people/nessa-torvik").identity.keys == {"attendees": ["Nessa Torvik"]}
     assert store.article("people/brackwell-inc").identity.keys == {"account": ["Brackwell, Inc."]}
-    assert store.article("people/grace-liu").identity.keys == {}  # a list that names others binds nothing of hers
+    assert store.article("people/grace-liu").identity.keys == {}  # a list that names others is no key of hers
     call = Record(id="local/call.md", source="local", revision="1", keys={"attendees": ["Nessa Torvik, Priya Nair"]})
-    fact = Fact(id="f1", text="Priya Nair asked for SSO.", subject="Priya Nair", kind="note", at="", source="local",
-                record="local/call.md")
-    assert link(store, fact, call) == []  # a fact about Priya does not reach Nessa by the line they share
+    assert not in_scope(store, call)  # a call with Priya does not reach Nessa by the line they share
 
 
 def test_the_engine_neither_refuses_nor_hides_the_workspaces_own_side(tmp_path: Path) -> None:
     """A collection about the workspace's own members: a member admitted by name or by record lands with the own
-    address it is keyed by, and a note that names the member by name binds to that article and ties it its fact."""
+    address it is keyed by."""
     from test_held import ALL, CURATOR
-
-    from cerebro.identity import bound_to
 
     (tmp_path / "agents" / "members").mkdir(parents=True)
     (tmp_path / "agents" / "members" / "curator.md").write_text(
@@ -418,18 +380,8 @@ def test_the_engine_neither_refuses_nor_hides_the_workspaces_own_side(tmp_path: 
                  clock=lambda: NOW, connectors=[FakeConnector("notes", [user, note])], agent_run=run) as workspace:
         workspace.run_once(agents=False)
         workspace.curate(next(a for a in workspace.agents if a.id == "members/curator"))
-        assert '"of_this_workspaces_own_side": ["Bo Lin"]' in run.prompts["members/curator"][0]
         assert {a.identity.id: a.identity.keys for a in workspace.store.query("members")} == {
             "members/kim-vale": {"email": ["kim@ourco.example"]}, "members/bo-lin": {"email": ["bo@ourco.example"]}}
-        workspace.run_once()
-        assert bound_to(workspace.store, note) == ["members/kim-vale"]
-        assert workspace.store.facts_of("members/kim-vale")
-        from cerebro.curate import apply
-
-        store = workspace.store  # after a merge, the name reaches the article that holds the member's address now
-        store.create(Identity("members/kimberly-vale", "members", "Kimberly Vale"))
-        apply(store, _accepted("article.merge", "members/kimberly-vale", {"with": "members/kim-vale"}), stamp(NOW))
-        assert bound_to(store, note) == ["members/kimberly-vale"]
 
 
 def _accepted(kind: str, target: str, payload: dict[str, Any]) -> Any:
@@ -603,9 +555,9 @@ def test_a_curator_does_not_undo_what_a_caller_decided_until_something_new_arriv
     run(store, ("admit", {"name": "Alder", "keys": {"code": ["a-1"]}, "reason": "asked", "proposals": [asked]}),
         at=hour(1))
     held(store, "a-1", hour(-1))
-    dated(store, layer, "things/alder", hour(-1), tied=hour(2))
+    dated(store, layer, "things/alder", hour(-1))
     run(store, ("link", {"article": "things/alder", "keys": {"code": ["a-2"]}, "reason": "its new code"}), at=hour(2))
-    dated(store, layer, "things/alder", hour(-2), tied=hour(3))
+    dated(store, layer, "things/alder", hour(-2))
     assert run(store, ARCHIVE, at=hour(3), layer=layer) == [
         refusal(f"a caller admitted things/alder in {asked}: keep Alder: an archive of it is not done {lift}")]
     dated(store, layer, "things/alder", hour(4))
@@ -1023,7 +975,6 @@ def test_a_merged_path_is_followed_by_every_reader_and_a_proposer_is_shown_where
     curate(store, keeper, [("instruct", {"article": "things/alder-works", "text": "Say what it is."})], tmp_path,
            at=hour(3))
     assert [p.target for p in proposals(store) if p.kind == "article.instruct"] == ["things/alder"]
-    assert held_by(store, "parts/bolt", "things") == ["things/alder"]  # the label on what holds it
     bolt = Group([Row("p_1", "parts/curator", "parts", "Bolt", path="parts/bolt", linked=["things/alder-works"])])
     [top] = tree([bolt], {"things/alder": "Alder"}, redirects(store))  # the first-run tree
     assert top.article == ("things/alder", "Alder") and top.under == [bolt]

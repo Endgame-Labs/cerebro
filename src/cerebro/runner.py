@@ -1944,15 +1944,16 @@ def _keep_keys(workspace: Cerebro, name: str, record: Record | str) -> None:
             if record in (workspace.store.state(each) or {}):
                 update_state(workspace.store, each, lambda now: {k: v for k, v in (now or {}).items() if k != record})
         return
-    if kept.get(record.id) != (linked_keys(record) or None):
+    id = str(record.id)
+    if kept.get(id) != (linked_keys(record) or None):
         keys = linked_keys(record) if record.keys else None
-        update_state(workspace.store, key, lambda now: {**{k: v for k, v in (now or {}).items() if k != record.id},
-                                                    **({record.id: keys} if keys else {})})
+        update_state(workspace.store, key, lambda now: {**{k: v for k, v in (now or {}).items() if k != id},
+                                                    **({id: keys} if keys else {})})
     # the names of the parties on it who are yours, as its source says, kept for the label its facts carry
     names = [str(n) for n in record.fields.get("ours") or [] if str(n).strip()]
-    if (workspace.store.state(f"ours:{name}") or {}).get(record.id) != (names or None):
+    if (workspace.store.state(f"ours:{name}") or {}).get(id) != (names or None):
         update_state(workspace.store, f"ours:{name}", lambda now: {**{k: v for k, v in (now or {}).items()
-                                                                 if k != record.id}, **({record.id: names} if names else {})})
+                                                                 if k != id}, **({id: names} if names else {})})
 
 
 # -- the order collections compile in ------------------------------------------------------------------------------

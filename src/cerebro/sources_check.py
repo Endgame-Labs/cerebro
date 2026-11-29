@@ -148,7 +148,7 @@ class Checked:
             out.append(f"waiting   {_count(waiting, 'record')} {'waits' if one else 'wait'} for the next pass: {names}")
         elif not self.failure and not self.unread:
             out.append(f"waiting   none: the next pass has nothing of {self.name} to take in")
-        if self.first_run and (waiting or self.unread) and not (self.whole and self.cursor):
+        if self.first_run and (waiting or self.unread or kept) and not (self.whole and self.cursor):
             out.append("first run cerebro serve --once runs the workspace's first run instead, so each record is "
                        "held: it is taken in only once the first run's list is decided")
         return out

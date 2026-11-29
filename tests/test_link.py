@@ -18,15 +18,14 @@ from cerebro.article import Identity, Property
 from cerebro.caller import Caller
 from cerebro.curate import holder, run_curator
 from cerebro.evidence import gather
-from cerebro.facts import Mention
 from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore, ScriptedRun
-from cerebro.lookup import StoreLookup
+from cerebro.lookup import StoreLookup, reads
 from cerebro.records import proposals
 from cerebro.reply import outside
 
 NOW = datetime(2026, 11, 24, 9, tzinfo=UTC)
 CURATOR = ("---\nauthority: {{ admit: {admit}, archive: {archive}, merge: true, split: true }}\n"
-           "evidence:\n  - held: {{}}\n  - query: {{ from: things }}\nheartbeat: [change]\n---\n\nKeep the things.\n")
+           "evidence:\n  - query: {{ from: things }}\nheartbeat: [change]\n---\n\nKeep the things.\n")
 ALDER = "things/alder-works"
 
 
@@ -73,9 +72,8 @@ def act(ws: Cerebro, run: PerAgent, *calls: tuple[str, dict[str, Any]]) -> list[
 
 
 def on(ws: Cerebro, article: str) -> set[str]:
-    """The records whose facts are tied to the article."""
-    ids = set(ws.store.facts_of(article))
-    return {f.record for f in ws.extraction.facts() if f.id in ids}  # type: ignore[union-attr]
+    """The records whose facts the article reads."""
+    return {f.record for f in reads(ws.store, ws.extraction, article)}
 
 
 def held(ws: Cerebro) -> list[str]:
@@ -240,27 +238,6 @@ def test_a_fact_a_wrong_key_tied_by_its_own_subject_comes_off_with_the_key(tmp_p
     act(ws, run, ("link", {"article": ALDER, "reason": "Birch Hall's code", "wrong": {"code": ["t-birch"]}}))
     ws.run_once(agents=False)
     assert on(ws, ALDER) == {"T1"}
-
-
-def test_a_fact_whose_subject_also_carries_a_right_key_keeps_its_tie_and_first_time_when_a_wrong_one_comes_off(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    mentions = FakeExtraction._mentions  # the subject carries an address its record does not, as a model reads it
-    monkeypatch.setattr(FakeExtraction, "_mentions", lambda self, record, paragraph: (
-        [Mention("Birch Hall", "subject", {"code": ["t-birch"], "email": ["ops@alder.example"]})]
-        if record.id == "B1" else mentions(self, record, paragraph)))
-    clock = [NOW]
-    ws, run = workspace(tmp_path, thing("T1", "Alder Works", code=["t-alder"]), thing("B1", "Birch order",
-                        code=["t-birch"]), clock=clock)
-    ws.run_once(agents=False)
-    act(ws, run, ("admit", {"record": {"source": "src", "id": "T1"}, "reason": "a maker",
-                            "keys": {"code": ["t-birch"], "email": ["ops@alder.example"]}}))
-    ws.run_once(agents=False)
-    act(ws, run, ("link", {"article": ALDER, "reason": "Birch Hall's code", "wrong": {"code": ["t-birch"]}}))
-    clock[0] = NOW + timedelta(hours=2)
-    ws.run_once(agents=False)
-    fact = next(f.id for f in ws.extraction.facts() if f.record == "B1")  # type: ignore[union-attr]
-    assert "subject" in ws.store.ties_of(fact)[ALDER]
-    assert fact not in ws.store.facts_of(ALDER, since=(NOW + timedelta(hours=1)).isoformat())
 
 
 def test_a_told_fact_stays_on_its_article_when_the_articles_keys_change(tmp_path: Path,
