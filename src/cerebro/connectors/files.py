@@ -64,7 +64,6 @@ from ..connector import (
     CursorError,
     Listing,
     Ours,
-    QuestionError,
     Record,
     RecordNotFound,
     address_keys,
@@ -101,9 +100,9 @@ QUESTIONS = {
     "notes": "one row for each value of the header line `each` in the files the source reads, the same in any case, "
              "with the values of the header line `with` in the files that carry it, the line as written when it "
              "gives an address beside a name, how many files carry it and their first and last date, the most files "
-             "first; asked with `with` alone, one row for each file that carries that line, the newest first, its id "
-             "the one an admit by record takes, with the line's values and the file's date; params: with, and each, "
-             "the source file's notes: words when left out",
+             "first; with no `each`, one row for each file, or each that carries `with`, the newest first, its id the "
+             "one an admit by record takes, with that line's values and the file's date; params: each and with, the "
+             "source file's notes: words when left out",
 }
 TAKES = {"header_values": {"word": Text("topic", required=True, what="the header line to read")},
          "notes": {"each": Text("topic", what="the header line each row is a value of"),
@@ -1254,19 +1253,14 @@ class FilesConnector(Connector):
     def _notes_of(self, read: dict[str, Any], limit: int) -> Listing:
         """The `notes` question: one row for each value of the header line `each`, with the values of `with` in the
         files that carry it, its key that header word, so an article admitted with it reads every file that carries
-        the line. A
-        person the line names keeps the address written beside the name: a line that gives one is under `written` as
-        the file writes it, since the line as its key keeps it holds names alone."""
+        the line. A person the line names keeps the address written beside the name: a line that gives one is under
+        `written` as the file writes it, since the line as its key keeps it holds names alone."""
         each, with_ = (_word(read[key]) or self.notes.get(key, "") for key in NOTES)
-        if not with_:
-            raise QuestionError(f"files source {self.name}: notes needs with, a header word, and each for one row for "
-                                f"each value of another: give them, or name them in sources/{self.name}.yaml as "
-                                "notes: {each: <word>, with: <word>}")
         if not each:
             return self._notes_with(with_, limit)
         found: dict[str, dict[str, Any]] = {}
         for record in self._current():
-            beside = list(dict.fromkeys(record.keys.get(with_, [])))
+            beside = list(dict.fromkeys(record.keys.get(with_, []))) if with_ else []
             for value in dict.fromkeys(record.keys.get(each, [])):
                 row = found.setdefault(" ".join(value.split()).lower(), {"name": value, "files": set(), "dates": [],
                                                                          "with": [], "written": []})
@@ -1277,7 +1271,7 @@ class FilesConnector(Connector):
                 row["with"] += [v for v in beside if v not in row["with"]]
         rows = sorted(found.values(), key=lambda r: (-len(r["files"]), r["name"].lower()))
         answer = [Record(id=row["name"], source=self.name, revision="", keys={each: [row["name"]]},
-                         fields={"name": row["name"], with_: row["with"],
+                         fields={"name": row["name"], **({with_: row["with"]} if with_ else {}),
                                  **({"written": row["written"]} if row["written"] else {}),
                                  "files": len(row["files"]),
                                  "first": min(row["dates"], default=""), "last": max(row["dates"], default="")})
@@ -1285,15 +1279,18 @@ class FilesConnector(Connector):
         return Listing(answer, None, [], len(rows) > limit, [])
 
     def _notes_with(self, with_: str, limit: int) -> Listing:
-        """The `notes` question asked `with` alone: one row for each file that carries that header line, the newest
-        first, its id the record's own, with the line's values, as written when one gives an address, and its date."""
-        found = sorted((r for r in self._current() if r.keys.get(with_)), key=lambda r: (r.at or "", r.id), reverse=True)
+        """The `notes` question with no `each`: one row for each file, or each that carries the header line `with`,
+        the newest first, its id the record's own, with that line's values, as written when one gives an address,
+        and its date."""
+        found = sorted((r for r in self._current() if not with_ or r.keys.get(with_)), key=lambda r: (r.at or "", r.id),
+                       reverse=True)
         answer = []
         for record in found[:limit]:
-            values = list(dict.fromkeys(record.keys[with_]))
+            values = list(dict.fromkeys(record.keys.get(with_, []))) if with_ else []
             written = [w for v in values if (w := self._written.get(record.id, {}).get(with_, {}).get(v))]
             answer.append(Record(id=record.id, source=self.name, revision="", fields={
-                with_: values, **({"written": written} if written else {}), "date": (record.at or "")[:10]}))
+                **({with_: values} if with_ else {}), **({"written": written} if written else {}),
+                "date": (record.at or "")[:10]}))
         return Listing(answer, None, [], len(found) > limit, [])
 
     def get(self, id: str) -> Record:

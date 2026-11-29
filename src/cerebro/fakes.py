@@ -117,19 +117,19 @@ class FakeConnector(Connector):
 
     def ask(self, question: str, params: Mapping[str, Any] | None = None, *, limit: int = 25) -> Listing:
         """The files source's `header_values`, over every key of the records it holds: one row for each value of
-        the key `word`, with how many records carry it and their first and last date. And its `notes` asked `with`
-        alone: one row for each record that carries that key, the newest first, by the record's own id."""
-        if question == "notes" and set(params or {}) == {"with"}:
-            with_ = str((params or {})["with"])
-            held = sorted((r for r in self.records.values() if r.keys.get(with_)), key=lambda r: (r.at or "", r.id),
-                          reverse=True)
+        the key `word`, with how many records carry it and their first and last date. And its `notes` with no
+        `each`: one row for each record, or each that carries the key `with`, the newest first, by its own id."""
+        if question == "notes" and set(params or {}) <= {"with"}:
+            with_ = str((params or {}).get("with") or "")
+            held = sorted((r for r in self.records.values() if not with_ or r.keys.get(with_)),
+                          key=lambda r: (r.at or "", r.id), reverse=True)
             return Listing([Record(id=r.id, source=self.name, revision="", fields={
-                with_: list(r.keys[with_]), "date": (r.at or "")[:10]}) for r in held[:limit]], None, [],
-                len(held) > limit)
+                **({with_: list(r.keys[with_])} if with_ else {}), "date": (r.at or "")[:10]}) for r in held[:limit]],
+                None, [], len(held) > limit)
         word = str((params or {}).get("word") or "")
         if question != "header_values" or not word or set(params or {}) != {"word"}:
             raise QuestionError(f"source {self.name} answers header_values, whose one param is word, and notes "
-                                "asked with alone")
+                                "with no each")
         found: dict[str, tuple[str, dict[str, str]]] = {}
         for record in self.records.values():
             for value in record.keys.get(word, []):

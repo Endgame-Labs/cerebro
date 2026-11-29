@@ -333,13 +333,19 @@ def test_a_source_file_that_names_its_notes_words_loads_and_the_notes_question_n
     assert [(r.id, r.fields["crew"]) for r in rows] == [("Apollo", ["Ada Park", "Bo Lin"]), ("Vega", ["Ada Park"])]
 
 
-def test_the_notes_question_with_no_words_named_and_a_source_file_notes_of_another_shape_are_refused(
-        root: Path) -> None:
-    from cerebro.connector import QuestionError
+def test_the_notes_question_lists_the_newest_files_with_no_words_and_groups_with_each_alone(root: Path) -> None:
+    connector = make(notes_root(root))
+    ids = [r.id for r in connector.ask("notes").records]  # every file the source reads, the newest first
+    assert ids.index("notes/two.md") < ids.index("notes/three.md") < ids.index("notes/one.md")
+    two = connector.ask("notes", limit=2)
+    assert len(two.records) == 2 and two.more and set(two.records[0].fields) == {"date"}
+    assert [(r.id, r.fields["files"]) for r in connector.ask("notes", {"each": "project"}).records] == [
+        ("Apollo", 2), ("Vega", 1)]
+
+
+def test_a_source_file_notes_of_another_shape_is_refused(root: Path) -> None:
     from cerebro.source import SourceError
 
-    with pytest.raises(QuestionError, match="notes needs with, a header word"):
-        make(notes_root(root)).ask("notes", {"each": "project"})
     for given in ({"each": "project"}, {"each": "project", "with": "crew", "by": "x"}, {"each": "", "with": "crew"},
                   "project"):
         with pytest.raises(SourceError, match="notes:"):
