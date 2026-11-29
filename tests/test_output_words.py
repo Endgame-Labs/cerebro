@@ -279,8 +279,8 @@ def test_the_admit_lines_the_review_and_connect_waits_the_cooldown_and_the_compi
         seen += set_by(workspace.store, "projects/apollo-launch")
         propose(workspace.store, Proposal(id="p_gone", kind="article.archive", target="projects/apollo-two",
                                           by=Caller("projects/curator", "agent"), at="2026-11-18T09:00:00Z"))
-    seen.append(closed := run("review", "--accept", "p_gone"))
-    assert closed.startswith("Closed p_gone: ") and any(" set by " in line for line in seen), closed
+    seen.append(refused := run("review", "--accept", "p_gone"))
+    assert "p_gone was not decided: " in refused and any(" set by " in line for line in seen), refused
     hands = [datetime(2026, 11, 17, 9, tzinfo=UTC)]
     with Cerebro(root, extraction=extraction, clock=lambda: hands[0], connectors=[FakeConnector("notes", [])],
                  agent_run=ScriptedRun(lambda p: {"Summary": "x"})) as workspace:

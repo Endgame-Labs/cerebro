@@ -286,7 +286,7 @@ def decided_row(space: Workspace, id: str) -> Any:
         return next(p for p in proposals(opened.store) if p.id == id)
 
 
-def test_a_waiting_archive_of_a_thing_a_person_merged_away_since_is_closed_when_approved(
+def test_a_yes_on_a_waiting_archive_of_a_thing_a_person_merged_away_since_fails_with_the_acts_refusal(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     space = held(tmp_path, monkeypatch)
     space.curate(("archive", {"article": "things/alder-works", "reason": "no activity since spring"}))
@@ -295,9 +295,10 @@ def test_a_waiting_archive_of_a_thing_a_person_merged_away_since_is_closed_when_
     assert redirects_of(space) == {"things/alder-works": "things/alder"}
     shown = [r for r in space.waiting() if r["id"] == row["id"]]
     assert not shown or "nothing" in shown[0]["change"], shown
-    closed = space.run("review", "--accept", row["id"])
-    assert closed.exit_code == 0 and f"Closed {row['id']}: things/alder-works was merged into" in closed.output
-    assert decided_row(space, row["id"]).status == "withdrawn"  # closed by the yes, with no curator run
+    refused = space.run("review", "--accept", row["id"])
+    assert refused.exit_code == 1, refused.output
+    assert f"{row['id']} was not decided: things/alder-works was merged into" in refused.output, refused.output
+    assert decided_row(space, row["id"]).status == "waiting"  # as a caller's own archive of it would be refused
     one_state(space)
     assert space.state()["articles"]["things/alder-works"][0] == "merged"
 

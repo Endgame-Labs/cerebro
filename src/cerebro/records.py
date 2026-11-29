@@ -1514,9 +1514,6 @@ def _accept(store: Store, extraction: Extraction | None, caller: Caller, decisio
     if row.kind not in APPLIES or stated(store, row):
         try:
             decided.applied, note = _apply(store, extraction, decided, at)
-        except Gone as error:  # what it names was archived, merged or taken out since: the yes closes it
-            propose(store, replace(decided, status=WITHDRAWN, decision_reason=str(error)))
-            return f"Closed {row.id}: {error}."
         except CerebroError as error:
             raise _NotApplied(str(error)) from error
     propose(store, _landing(extraction, decided))
