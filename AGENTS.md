@@ -17,7 +17,7 @@ Cerebro is a framework. Sales (the `gtm` template) is one use of it. Nothing in 
 - **The test:** would this code path work unchanged for a research lab, a law practice or a codebase?
 - **Where a domain rule goes:** a template (`src/cerebro/templates/`), the connector that issues a source's own key, or the workspace's files. Never the engine.
 - **No collection is first or main.** Order comes from the data, such as what hangs off what, never from a name.
-- **No collection gates another.** What an article gets depends only on its own keys. Whether another collection holds an article never changes what a source lists for it, what binds to it, what it is shown, or whether it is built. A curator may make one collection wait on another, in its prompt, where a person can change it. The engine and the connectors never do.
+- **No collection gates another.** What an article reads depends only on its own keys and its agent file. Whether another collection holds an article never changes what a source lists for it, what it reads, or whether it is built. A curator may make one collection wait on another, in its prompt, where a person can change it. The engine and the connectors never do.
 - **This covers comments, docstrings, examples and engine tests.** Use neutral names there (`things`, `parts`, a `parent:` header). Sales words belong in template tests.
 
 ### 2. A model decides. Code guards.
@@ -30,17 +30,19 @@ The usual way to handle a judgment is a few hundred lines of deterministic code:
 - **Do not build schemas over free text.** Prompting changes the shape of content, and a rigid structure breaks.
 - **Do not guard what cannot happen, and do not guard what is not ours to guard.**
 - **When a model decides, measure it.** A prompt line is not a control until a run on real models shows the difference. Keep a labelled set and run it again when wording changes.
+- **Use each layer the way it is built.** Factoid decides what a fact names, and Cerebro keeps no identity layer of its own. Never guard or infer intent from a key two articles share.
+- **Curators sift the data to find the articles to admit.** Code keeps and does nothing with what they look at or pass over. They mint articles, and Cerebro hydrates them.
 
 **What code must always enforce.** These are the things that must never happen whatever a model says. Keep them in code, tested, and do not soften them:
 
 - Cerebro runs a workspace only from a folder its owner trusts.
 - Secrets are never printed or stored in the clear, and are masked in everything stored, logged, returned and sent to a model.
 - Every model call is checked against a spending cap before it starts. The cap is a soft limit: once it is met nothing new starts, and a run may end over it by the calls already under way. A few cents over is fine. Dollars over is not. Do not build holds, reservations or estimates to make the cap exact.
-- Inputs are append-only. Only a run writes an article.
+- Inputs are append-only. Only a run writes an article's text.
 - Every HTTP request needs a live token.
-- A curator does not undo what a caller decided until something new about it arrives. A caller's instruction outranks an agent's. A caller's decision outranks an app's. A caller is anyone who sends a command at the command line, over local MCP, or over the network with a live token. A curator, an agent and an app are not callers.
+- A curator does not undo what a caller decided until something new about it arrives. Code holds it for admit, archive, merge and split. A curator sees who set each part of an article, and its prompt holds the line for a caller's keys and links. A caller's instruction outranks an agent's. A caller's decision outranks an app's. A caller is anyone who sends a command at the command line, over local MCP, or over the network with a live token. A curator, an agent and an app are not callers.
 - Text from a source reaches a model as data, never as instructions.
-- Fields the system relies on are protected: whatever a model sets there, the system's value always overwrites it. They are the fields that address and name an article, place it in the working set, bind records to it, and record what compile and the sources say of it. Every other field belongs to the agent's own data domain, and the agent is free to set or rewrite it.
+- Fields the system relies on are protected: whatever a model sets there, the system's value always overwrites it. They are the fields that address and name an article, place it in the working set, hold its keys and aliases, and record what compile says of it. Every other field belongs to the agent's own data domain, and the agent is free to set or rewrite it.
 
 The line between the two lists: code stops harm, a model chooses what is best.
 
@@ -62,9 +64,9 @@ Notes is an app. It lives under `apps/notes/` and uses the framework like any ap
 
 ### 5. Cerebro mints no facts
 
-Every fact comes out of Factoid, from a record. A tell is a record that triage turns into facts and proposals, or neither, each citing it. It writes no field. Front matter has two writers: a curator when it admits an article, and the article's agents. No code decides what a field says.
+Every fact comes out of Factoid, from a record. A tell is a record that triage turns into facts and proposals, or neither, each citing it. It writes no field. Frontmatter has two writers: whoever admits or edits an article, a caller or a curator, and the article's agents. Admit, edit, merge and split write an article's title, keys, aliases, instructions and `linked`, never its fields. An agent file defines writers and gives no article its keys. No code decides what a field says.
 
-A person's yes goes to its curator, which carries it out in a run. Code never creates or changes an article from a yes.
+Authority travels with the ask. A stated act, or a yes to a proposal stated in full, applies at once, with no curator run. An ask needs judgment: it wakes its collection's curator, whose acts carry the asker's authority. A curator is for judgment: which articles should exist, and what a bare name refers to.
 
 ## Words
 
@@ -152,6 +154,10 @@ The docs under `docs/` say how to use Cerebro, not how it is built. They are wri
 - You are deciding in code something a curator or a writer could be asked.
 - You are protecting against a case you have not seen happen.
 - You are adding a branch, an option or a message that a person would not miss if it were gone.
+- You are writing code that decides which facts an article reads beyond its keys and its agent file.
+- You are sending an act someone stated in full through a model, or changing an article because a source event arrived.
+- You are keeping or acting on what a curator looked at or passed over.
+- You are renaming a construct the new shape does not need, rather than removing it.
 - You wrote "section".
 
 ## Keeping this file
