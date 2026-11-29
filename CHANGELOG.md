@@ -2,6 +2,19 @@
 
 What changed in each release, newest first.
 
+## 0.1.5 (unreleased)
+
+- **A fact the facts layer found out of date reads `retracted`.** Each fact now reads the status Factoid gives it. A fact a later fact took the place of reads `superseded`, `ended` or `corrected`. A fact another one disagrees with reads `contradicted` and still stands, so a query, a `read` and an article's count of facts keep it. A fact only an earlier save of its record gave reads `replaced`, where it read `superseded`. The writer and the judge see each status, and the judge is told that a fact that no longer holds backs only what was.
+- **An agent keeps text whose fact no longer stands until its cooldown ends.** An agent now runs on the next pass, whatever its cooldown, once a fact its text cited at its last run stops standing, as when a later save of its record no longer gives it. Before, only a fact you took back did this.
+- **A query's `since` misses a fact a later record said again.** `since` now counts from when a fact was last said, as `window` does.
+- **`facts: revisions_kept:` caps how many earlier saves keep their facts.** Every earlier save now keeps its facts, so the key is gone. A `settings.yaml` that sets it is refused with a line that says to delete it.
+
+### Upgrading
+
+- 0.1.5 cannot read a workspace an older Cerebro made, and stops with a line that says so. Move `.cerebro/cerebro.sqlite` and `.cerebro/factoid/` aside, and the next run starts anew.
+- Starting anew loses what people told Cerebro, their decisions on proposals, and app records such as notes. Every record is extracted again. On the default models that cost about 3 cents for each 1,000 words of a record's text in our run, so a 300-word email cost under a cent.
+- Delete `facts: revisions_kept:` from `settings.yaml` if you set it.
+
 ## 0.1.4
 
 - **`cerebro serve` misses an edited agent file until you restart it.** It now reads agent files again before each pass, so a file you save runs on the next pass, unless its heartbeat is `manual`. An agent woken only by `hourly`, `daily` or `weekly` runs at once on each article it last wrote from the old file. A change to `extensions.py` still needs a restart.

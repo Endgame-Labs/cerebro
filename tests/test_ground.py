@@ -205,9 +205,17 @@ def test_a_request_too_large_is_split_and_a_lone_sentence_too_large_is_unscored(
     assert "unscored" in weak.scores[1] and "more than the judge reads" in weak.scores[1]
 
 
-def test_the_judge_reads_an_earlier_save_and_an_out_of_date_document_as_such_and_a_records_own_side() -> None:
+def test_the_judge_and_a_writer_read_a_facts_status_an_earlier_save_an_out_of_date_document_and_a_records_own_side(
+) -> None:
+    from dataclasses import replace
+
+    from cerebro.evidence import _item
+    from cerebro.facts import earlier_save
+
     old = Fact("f_2", "The limit is 10%.", "", "", "2026-09-01", "local", "local/policy.md", status="replaced",
                revision="1", superseded_at="2026-11-10T00:00:00Z")
     said = fields_of("f_2", None, old, stale="stale fact: a person marked its document out of date", own=["Robin"])
-    assert said["earlier_save"].startswith("an earlier save of its record (revision 1), replaced on Nov 10, 2026")
+    assert said["earlier_save"] == earlier_save(old) and f"[{earlier_save(old)}]" in _item(old).text  # one wording
     assert said["out_of_date"] == "a person marked its document out of date" and said["own_side"] == ["Robin"]
+    gone = replace(old, status="superseded", revision="", superseded_at="")
+    assert fields_of("f_2", None, gone)["status"] == "superseded" and "[superseded]" in _item(gone).text

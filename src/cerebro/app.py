@@ -405,11 +405,6 @@ class Cerebro:
         self.index = index
         self.gateway = Gateway(read_providers(self.settings), self.clock, project.zone, secret=self._header_secret)
         self._own_extraction = extraction is None
-        self.extraction = extraction or FactoidExtraction(self.root, self.models["extraction"],
-                                                          key=self._compile_key, kinds=project.kinds,
-                                                          gateway=self.gateway, mask=self.mask_quoted,
-                                                          speakers=lambda source: getattr(
-                                                              self.connectors.get(source), "speaker_pattern", ""))
         own_id = self.settings.get("id")
         self.secrets = secrets if secrets is not None or not own_id else open_secrets(str(own_id), root=self.root)
         self.mask = Mask()
@@ -450,8 +445,11 @@ class Cerebro:
         self.refused += refused
         self._slugged: dict[Callable[[str], str], tuple[Any, Any, list[str]]] = {}  # by slug: the forms, slugged
         self.store = self._open_store(store)
-        if self.extraction is not None:  # what the facts layer says beside its facts is kept in the store
-            self.extraction.store = self.store
+        self.extraction = extraction or FactoidExtraction(self.root, self.models["extraction"], store=self.store,
+                                                          key=self._compile_key, kinds=project.kinds,
+                                                          gateway=self.gateway, mask=self.mask_quoted,
+                                                          speakers=lambda source: getattr(
+                                                              self.connectors.get(source), "speaker_pattern", ""))
         self.ledger = Ledger(self.store, project.caps, self.gateway.check)
         self.asker: Rewriter | None = None  # what `ask_model` asks, the extraction model when None
         kinds = [kind for app in self.apps for kind in app.kinds]

@@ -18,7 +18,7 @@ from cerebro.app import Cerebro
 from cerebro.article import Identity
 from cerebro.connector import Record
 from cerebro.facts import FactoidExtraction
-from cerebro.fakes import FakeConnector
+from cerebro.fakes import FakeConnector, MemoryStore
 from cerebro.models import ModelSpec, TokenCount, cost, price_of
 from cerebro.runner import run_pass
 
@@ -53,7 +53,8 @@ def _workspace(root: Path, n: int, width: int, extra: str = "") -> tuple[Cerebro
     root.mkdir(parents=True)
     (root / "settings.yaml").write_text(f"compile: {{ concurrency: {width} }}\n{extra}")
     connector = FakeConnector("notes", _records(n))
-    handler = FactoidExtraction(root, ModelSpec("fireworks", "glm-5p3-flash", "low"))  # its own client, stood in for
+    handler = FactoidExtraction(root, ModelSpec("fireworks", "glm-5p3-flash", "low"),  # its own client, stood in for
+                                store=MemoryStore())
     workspace = Cerebro(root, connectors=[connector], trusted=True, extraction=handler)
     OPEN.append(handler)
     for k in range(n):
@@ -167,7 +168,7 @@ def _billed(root: Path, width: int, records: list[Record], extra: str = "",
     """A pass over `records` at `width`: the records that landed, the ledger's rows, and the calls to the model."""
     root.mkdir(parents=True)
     (root / "settings.yaml").write_text(f"compile: {{ concurrency: {width} }}\n{extra}")
-    handler = FactoidExtraction(root, ModelSpec("fireworks", "glm-5p3-flash", "low"))
+    handler = FactoidExtraction(root, ModelSpec("fireworks", "glm-5p3-flash", "low"), store=MemoryStore())
     OPEN.append(handler)
     with Cerebro(root, connectors=[FakeConnector("notes", records)], trusted=True, extraction=handler) as workspace:
         calls = slow_models.install(workspace, delay)

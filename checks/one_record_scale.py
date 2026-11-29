@@ -3,9 +3,10 @@ rows loaded in bulk rather than extracted. Not part of the test suite, and it ca
 
     PYTHONPATH=src python checks/one_record_scale.py
 
-It loads 1,000, 10,000 and 100,000 records of three facts each, times a read of one record's facts by its source, as
-a pass reads a record it acts on, and prints each time. It exits 1 unless each read takes at most twice the
-1,000-record one.
+It loads 1,000, 10,000 and 100,000 records, each with three facts that mention a thing under a key and a fields
+document of one fact. It times a read of one record's facts by its source and id, as a pass reads a record it acts on,
+and exits 1 unless each takes at most twice the 1,000-record one. It also prints, unchecked, a read by the record's id
+alone, which reads every fact that stands.
 """
 
 from __future__ import annotations
@@ -18,7 +19,8 @@ from pathlib import Path
 
 from factoid import Document
 
-from cerebro.facts import FactoidExtraction
+from cerebro.facts import FIELDS, FactoidExtraction
+from cerebro.fakes import MemoryStore
 
 SIZES = (1_000, 10_000, 100_000)
 FACTS = 3  # a record's facts
@@ -27,18 +29,24 @@ AT = "2026-11-01T09:00:00.000000Z"
 
 
 def load(root: Path, n: int) -> None:
-    """`n` records of the `notes` source, each a text document with `FACTS` current facts and a quote of each,
-    written straight to Factoid's store."""
-    FactoidExtraction(root, client=object()).close()  # makes the store's tables
-    documents, facts, quotes = [], [], []
+    """`n` records of the `notes` source, written straight to Factoid's store: each a text document with `FACTS`
+    current facts, a quote of each and a mention of the record's thing, the thing under a key, and a fields document
+    with one current fact."""
+    FactoidExtraction(root, store=MemoryStore(), client=object()).close()  # makes the store's tables
+    documents, facts, quotes, mentions, entities, keys = [], [], [], [], [], []
     for k in range(n):
-        uri = f"cerebro:notes/r{k:06d}"  # as the facts layer names a record's text document
-        document = Document("", uri=uri).id
-        documents.append((document, "ProseDocument", uri, f"r{k:06d}", AT, "{}", "x", AT))
+        uri = f"cerebro:notes/r{k:06d}"  # as the facts layer names a record's text document, and its fields'
+        document, fields, thing = Document("", uri=uri).id, Document("", uri=uri + FIELDS).id, f"ent_{k:07d}"
+        documents += [(document, "ProseDocument", uri, f"r{k:06d}", AT, "{}", "x", AT),
+                      (fields, "RecordFields", uri + FIELDS, f"r{k:06d}", AT, "{}", "x", AT)]
+        entities.append((thing, "Entity", "thing", f"Thing {k}", AT))
+        keys.append(("code", f"r{k:06d}", thing))
+        facts.append((f"fact_{k:07d}f", "FieldValue", f"The phase of Thing {k} is done.", fields, AT, AT, AT, AT))
         for j in range(FACTS):
             text = f"Thing {k} holds part {j}."
             facts.append((f"fact_{k:07d}{j}", "Fact", text, document, AT, AT, AT, AT))
             quotes.append((f"fact_{k:07d}{j}", document, j + 1, 0, len(text), text, AT))
+            mentions.append((f"fact_{k:07d}{j}", f"Thing {k}", "thing", "subject", thing))
     with sqlite3.connect(root / ".cerebro" / "factoid" / "store.db") as db:
         db.executemany("insert into documents (id, class, uri, title, source_datetime, metadata, text, ingested_at) "
                        "values (?,?,?,?,?,?,?,?)", documents)
@@ -46,22 +54,29 @@ def load(root: Path, n: int) -> None:
                        "updated_at) values (?,?,?,?,?,?,?,?)", facts)
         db.executemany('insert into quotes (fact_id, document_id, passage_n, start, "end", text, said_at) '
                        "values (?,?,?,?,?,?,?)", quotes)
+        db.executemany("insert into mentions (fact_id, text, kind, role, entity_id) values (?,?,?,?,?)", mentions)
+        db.executemany("insert into entities (id, class, kind, name, created_at) values (?,?,?,?,?)", entities)
+        db.executemany("insert into entity_keys (key, value, entity_id) values (?,?,?)", keys)
 
 
-def read_time(root: Path, n: int) -> float:
-    """Seconds one read of a record's facts takes, the best of `READS`, once each fact it gives is checked."""
-    handler = FactoidExtraction(root, client=object())
+def read_time(root: Path, n: int) -> tuple[float, float]:
+    """Seconds one read of a record's facts takes by its source and id, the best of `READS`, once each fact it gives is
+    checked, and one read by its id alone."""
+    handler = FactoidExtraction(root, store=MemoryStore(), client=object())
     record = f"r{n // 2:06d}"
     try:
         found = handler.facts(source="notes", record=record)
-        if sorted(f.text for f in found) != [f"Thing {n // 2} holds part {j}." for j in range(FACTS)]:
+        if sorted(f.text for f in found) != sorted([f"The phase of Thing {n // 2} is done.",
+                                                    *(f"Thing {n // 2} holds part {j}." for j in range(FACTS))]):
             raise SystemExit(f"FAIL: the read of {record} gave {[(f.record, f.text) for f in found]}")
         best = float("inf")
         for _ in range(READS):
             start = time.perf_counter()
             handler.facts(source="notes", record=record)
             best = min(best, time.perf_counter() - start)
-        return best
+        start = time.perf_counter()
+        handler.facts(record=record)
+        return best, time.perf_counter() - start
     finally:
         handler.close()
 
@@ -71,8 +86,8 @@ def main() -> int:
     for n in SIZES:
         with tempfile.TemporaryDirectory() as folder:
             load(Path(folder), n)
-            times[n] = read_time(Path(folder), n)
-        print(f"{n:>7} records: {times[n] * 1000:.2f} ms")
+            times[n], alone = read_time(Path(folder), n)
+        print(f"{n:>7} records: {times[n] * 1000:.2f} ms, by id alone {alone * 1000:.0f} ms")
     slow = [n for n in SIZES if times[n] > 2 * times[SIZES[0]]]
     if slow:
         print(f"FAIL: a read at {', '.join(map(str, slow))} records took more than twice the {SIZES[0]}-record one")

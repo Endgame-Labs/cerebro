@@ -508,12 +508,12 @@ def _take_back(store: Store, extraction: Extraction | None, proposal: Proposal) 
             if id in claims and not _lives(claims[id], datetime.fromisoformat(at)):  # its facts are retracted below
                 store.set_state(CLAIMED, {k: v for k, v in claims.items() if k != id})
     withdrew: list[str] = []
-    taken = retracted_records(store)
+    taken, kept = retracted_records(store), store.record(id)
     first_by_caller = decided_by_caller(proposal) and not taken.get(id, ("", ""))[1]  # it holds back later saves
-    if first_by_caller or not was_retracted(store.record(id), taken):  # type: ignore[arg-type]
+    if first_by_caller or not was_retracted(kept, taken):  # type: ignore[arg-type]
         propose(store, proposal)  # filed before its facts are read: a pass that saves them later sees it as it checks
         withdrew.append(id)
-    for fact in extraction.facts(record=id, latest=False) if extraction is not None else []:  # every save of it
+    for fact in extraction.facts(source=kept.source, record=id, latest=False) if extraction is not None else []:
         if _taken_back(by, fact.at, at, at if decided_by_caller(proposal) else ""):  # type: ignore[arg-type]
             extraction.retract(fact.id)  # type: ignore[union-attr]
             withdrew.append(fact.id)
@@ -573,7 +573,9 @@ def finish_retracts(store: Store, extraction: Extraction, at: str) -> tuple[dict
         if row.kind not in RETRACTS or row.applied:
             continue
         try:
-            standing = {f.id for f in extraction.facts(record=row.target, latest=False)} | {row.target}
+            kept = store.record(row.target)  # None for a fact's retract
+            standing = {f.id for f in (extraction.facts(source=kept.source, record=row.target, latest=False)
+                                       if kept is not None else [])} | {row.target}
             withdrew, _ = _take_back(store, extraction, row)
         except NothingStands:
             withdrew = []

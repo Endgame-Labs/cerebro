@@ -25,7 +25,7 @@ from .article import Article, Compilation, Identity, Property, fields
 from .caller import Caller
 from .connector import Connector, CursorError, Listing, Record, RecordNotFound, gone
 from .evidence import Evidence
-from .facts import LIVE, REPLACED, Extracted, Extraction, Fact, FactNotFound, Mention, NoBody, Quote
+from .facts import LIVE, REPLACED, Extracted, Extraction, Fact, FactNotFound, Mention, NoBody, Quote, said_last
 from .models import Answer, Choice, Decider, Decision, DecisionError, Question, Score, TokenCount, YesNo
 from .run import RUN_ID, AgentRun, Entry, Rewriter, Run, Usage
 from .search import Hit, Index
@@ -495,8 +495,9 @@ class FakeExtraction(Extraction):
     takes the record's `kind` field if that is one of them, or else the first kind a word of whose name it holds, as
     `risk` for `risk_objection`, or else the first kind. Without them, a fact's kind is the record's `kind` field, or
     `note`, and it does not say its kinds ahead of time. A record sent again is a new save of it, as in Factoid: a fact
-    the earlier save gave that this one does not is `replaced`, with the save it came from and this one's time. With `searches_retracted`, its search still finds a retracted
-    fact, as a facts layer whose index keeps its words may, so a caller must leave it out.
+    the earlier save gave that this one does not is `replaced`, with the save it came from and this one's time. With
+    `searches_retracted`, its search still finds a retracted fact, as a facts layer whose index keeps its words may, so
+    a caller must leave it out.
 
     With `names`, it gives mentions as Factoid does instead: each of those names a paragraph holds, the one it holds
     first as the fact's `subject` and each other as `about`, and no subject when the paragraph holds none of them."""
@@ -580,7 +581,7 @@ class FakeExtraction(Extraction):
         statuses = LIVE if latest else (*LIVE, REPLACED)
         found = [f for facts in self.by_record.values() for f in facts
                  if (f.id in ids if ids is not None else f.status in statuses) and (source is None or f.source == source)
-                 and (record is None or f.record == record) and (since is None or f.at >= since)
+                 and (record is None or f.record == record) and (since is None or said_last(f) >= since)
                  and (kinds is None or f.kind in kinds)]
         found = sorted(found, key=lambda f: f.at, reverse=True)
         return deepcopy(found if limit is None else found[:limit])

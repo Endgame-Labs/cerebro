@@ -241,3 +241,19 @@ def test_a_query_of_a_collection_no_agent_keeps_says_there_is_none_and_names_tho
     assert "widgets" in missing and "parts, things" in missing and "no articles yet" not in missing, missing
     (empty,) = lookup.query(you, "parts").warnings  # a kept collection with nothing in it yet is still one
     assert "parts has no articles yet" in empty, empty
+
+
+def test_a_contradicted_fact_stands_in_a_search_a_read_and_an_articles_count() -> None:
+    from cerebro.article import markdown
+
+    extraction = FakeExtraction()
+    [fact] = extraction.extract(Record(id="n1", source="notes", revision="1", at="2026-11-01T09:00:00Z",
+                                       body="Alder ships in March.")).facts
+    extraction.by_record["n1"][0].status = "contradicted"  # as a fact of another record contradicts it
+    lookup = StoreLookup(MemoryStore(), extraction, clock=lambda: NOW)
+    lookup.store.create(Identity("things/alder", "things", "Alder"))
+    lookup.store.link(fact.id, ["things/alder"])
+    [found] = lookup.query(YOU, "", matching="Alder ships").items
+    assert [f.id for f in found.folded] == [fact.id]  # the search finds it, folded into its article
+    assert lookup.read(YOU, ["things/alder"]).linked["things/alder"] == [fact.id]
+    assert "1 fact from notes" in markdown(lookup.store.article("things/alder"), extraction.facts(ids=[fact.id]))

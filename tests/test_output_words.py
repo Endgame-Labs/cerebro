@@ -241,9 +241,10 @@ def test_the_admit_lines_the_review_and_connect_waits_the_cooldown_and_the_compi
     from datetime import UTC, datetime, timedelta
 
     from cerebro import cli
+    from cerebro.connector import Record
     from cerebro.fakes import FakeConnector, FakeExtraction, ScriptedRun
     from cerebro.records import Proposal, propose
-    from cerebro.runner import _at_once
+    from cerebro.runner import _at_once, _file_stamp, _setting_stamp
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     root = tmp_path / "w"
@@ -289,9 +290,14 @@ def test_the_admit_lines_the_review_and_connect_waits_the_cooldown_and_the_compi
         (root / "agents" / "places" / "article.md").write_text(
             "---\nevidence:\n  - articles: [projects]\n---\n\n# Output\n\n## Summary\n\nShort.\n")
         article = workspace.store.query("places")[0].identity.id
-        mark = {"ran": "2026-11-17T09:00:00Z", "file": "", "setting": ""}
+        agent, mark = workspace.agent("places/article"), {"ran": "2026-11-17T09:00:00Z", "file": "", "setting": ""}
+        [cited] = extraction.extract(Record(id="n1", source="notes", revision="1", body="Alder ships.")).facts
+        extraction.retract(cited.id)
+        gone = {**mark, "file": _file_stamp(workspace, agent), "setting": _setting_stamp(workspace),
+                "stood": [cited.id]}
         seen += [*first.warnings, *first.skipped.values(), *workspace.run_once(scheduled=True).skipped.values(),
-                 _at_once(workspace, workspace.agent("places/article"), article, mark)]
+                 _at_once(workspace, agent, article, mark), _at_once(workspace, agent, article, gone)]
+    assert any("no longer stands" in line for line in seen), seen
     assert any("compile order: places <-> projects" in line for line in seen), seen
     assert any("is already in the working set" in line for line in seen), seen
     assert any("is already accepted, nothing to do" in line for line in seen), seen
@@ -1087,7 +1093,6 @@ def test_a_facts_status_an_earlier_save_a_later_saying_and_an_older_store_say_no
 
     from cerebro.evidence import _item
     from cerebro.facts import Fact, Quote, earlier_save
-    from cerebro.ground import fields_of
     from cerebro.mcp import _fact_line
     from cerebro.store import SchemaError, SQLiteStore
 
@@ -1097,7 +1102,7 @@ def test_a_facts_status_an_earlier_save_a_later_saying_and_an_older_store_say_no
     old = replace(fact, status="replaced", revision="1", superseded_at="2026-11-02T09:00:00Z")
     lines = [_item(replace(fact, status=status)).text
              for status in ("current", "contradicted", "superseded", "ended", "corrected", "retracted")]
-    lines += [_item(old).text, _fact_line(old), earlier_save(old), fields_of("f_1", None, old)["earlier_save"]]
+    lines += [_item(old).text, _fact_line(old), earlier_save(old)]
     SQLiteStore(tmp_path / "old.sqlite").close()
     with sqlite3.connect(tmp_path / "old.sqlite") as db:
         db.execute("pragma user_version = 1")

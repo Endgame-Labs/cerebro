@@ -871,7 +871,7 @@ def check_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lines: int, see
             shutil.copytree(seed_workspace.root, folder)
             copy = Workspace.__new__(Workspace)
             copy.root, copy.calls, copy.monkeypatch = folder, [], monkeypatch
-            copy.extraction = deepcopy(seed_workspace.extraction, {id(seed_workspace.extraction.store): None})
+            copy.extraction = deepcopy(seed_workspace.extraction)
             copies.append(copy)
             # Held open, once it has read, for the whole line: no other close is then the store's last, which
             # checkpoints and waits for the disk to sync, and this one syncs nothing as it closes.

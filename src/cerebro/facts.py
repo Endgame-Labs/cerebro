@@ -12,10 +12,10 @@ each new one still costs one decision call, for its time properties, and an embe
 plain name a person knows the record by, since Factoid's models read it: which source and record a document holds
 is read back from its uri, which no model reads.
 
-Each document carries every key its record carries as Factoid's context entities: the keys that name it, those it
-only carries, and the ids it links, so each fact of it reaches what those keys name. A fact keeps Factoid's status,
-as Factoid names it, and Factoid keeps a record's earlier saves: a fact an earlier save gave that a later one no
-longer states is `replaced`.
+A record's text document carries every key the record carries as Factoid's context entities: the keys that name it,
+those it only carries, and the ids it links, so each fact of it reaches what those keys name. A fact keeps Factoid's
+status, as Factoid names it, and Factoid keeps a record's earlier saves: a fact an earlier save gave that a later one
+no longer states is `replaced`.
 
 Kinds of fact: a workspace defines its own as Factoid `Fact` subclasses, in Python files under its `facts/` folder,
 and a workspace that defines none has the one kind `fact`. A kind's docstring says what a fact of that kind states,
@@ -193,10 +193,6 @@ class KindError(CerebroError, ValueError):
 class Extraction:
     """The seam a facts layer implements."""
 
-    #: The workspace's store, which the app sets, where a layer keeps what it says beside its facts, such as what its
-    #: checks dropped. None until it is set.
-    store: Any = None
-
     def extract(self, record: Record) -> Extracted:
         """Turn one whole record into facts, as a new save of it when it was taken in before, and say what that
         spent. A fact the earlier save gave and this one no longer states is `replaced`."""
@@ -212,8 +208,9 @@ class Extraction:
               since: str | None = None, kinds: list[str] | None = None, limit: int | None = None,
               latest: bool = True) -> list[Fact]:
         """The facts that stand, as `LIVE` names them, newest first by `at`, that meet every filter given. `since`
-        keeps facts at or after it. Facts asked for by `ids` come whatever their status. With `latest` false, the
-        `replaced` facts of each record's earlier saves come too, where the layer keeps them."""
+        keeps facts last said at or after it, as `said_last` gives it. Facts asked for by `ids` come whatever their
+        status. With `latest` false, the `replaced` facts of each record's earlier saves come too, where the layer keeps
+        them."""
         raise NotImplementedError
 
     def retract(self, fact_id: str) -> None:
@@ -256,7 +253,7 @@ def _meets(fact: Fact, source: str | None, record: str | None, since: str | None
     """Whether `fact` meets a read's filters, as `Extraction.facts` takes them."""
     after = None if since is None else _utc(since) or since
     return ((source is None or fact.source == source) and (record is None or fact.record == record)
-            and (after is None or fact.at >= after) and (kinds is None or fact.kind in kinds))
+            and (after is None or said_last(fact) >= after) and (kinds is None or fact.kind in kinds))
 
 
 # -- statuses and earlier saves ------------------------------------------------------------------------------------
@@ -438,26 +435,26 @@ def _uri(source: str, record: str) -> str:
     return f"{SCHEME}{quote(source, safe='')}/{quote(record, safe='')}"
 
 
-def _origin_of(uri: str | None) -> tuple[str, str]:
-    """The source and record the uri of a document Cerebro made names, its text's or its fields', or empty for any
-    other document."""
-    if not uri or not uri.startswith(SCHEME):
-        return "", ""
-    source, _, record = uri.removeprefix(SCHEME).removesuffix(FIELDS).partition("/")
-    return unquote(source), unquote(record)
+def _own(record: Record) -> Any:
+    """The record's own id, the key value equal to its id, under each key that holds it, as one Factoid mention named
+    as the record is, in one line that spells no tag, since Factoid's models read the name. None when no key holds
+    it."""
+    from factoid import Mention as FactoidMention
+
+    own = {key: record.id for key, values in record.keys.items() if record.id in values}
+    return FactoidMention(_line(record_name(record)), keys=own) if own else None
 
 
 def _carried(record: Record) -> list[Any]:
-    """What every fact of a record carries as Factoid's context entities: each value of each key it holds, as its
-    text, the record's own id, the key value equal to its id, by the name a reader knows the record by, and each id it
-    links, under every key name it holds. Each text is one line that spells no tag, and a value the secrets mask holds
-    is left out, since Factoid's extractor reads each name."""
+    """What every fact of a record's text carries as Factoid's context entities: its own id, as `_own` gives it, each
+    value of each other key it holds, as its text, and each id it links, under every key name it holds. Each text is
+    one line that spells no tag, and a value the secrets mask holds is left out, since Factoid's extractor reads each
+    name."""
     from factoid import Mention as FactoidMention
 
     from .secrets import MARK  # the secrets module reads agent files, which read this one
 
-    own = {key: record.id for key, values in record.keys.items() if record.id in values}
-    out = [FactoidMention(_line(record_name(record)), keys=own)] if own else []
+    out = [own] if (own := _own(record)) is not None else []
     for key, values in record.keys.items():
         out += [FactoidMention(_line(str(v)), keys={key: str(v)}) for v in values if str(v) != record.id]
     out += [FactoidMention(_line(link), keys=dict.fromkeys(record.keys, link)) for link in record.links
@@ -639,8 +636,7 @@ def field_sentence(row: dict[str, str]) -> str:
 @functools.cache
 def _field_document() -> type:
     """The one structured document class a record's fields go to Factoid as, with its one kind of fact, made once
-    for the process: Factoid reads a class by its name. What the record carries, as `_carried` gives it, is set on
-    each document as its context entities, as on a record's text."""
+    for the process: Factoid reads a class by its name."""
     from factoid import Fact as FactoidFact
     from factoid import Ignore, StructuredDocument
 
@@ -649,8 +645,7 @@ def _field_document() -> type:
     return type("RecordFields", (StructuredDocument,), {
         "__module__": __name__, "__doc__": "The fields a source gives one of its records, one row a field.",
         "columns": {"key": Ignore(), "name": Ignore(), "field": Ignore(), "value": FIELD_TEMPLATE},
-        "key": "key", "fact_classes": [field_value], "carried": [],
-        "context_entities": lambda self: self.carried})
+        "key": "key", "fact_classes": [field_value]})
 
 
 # -- Factoid's models, with their keys and hosts --------------------------------------------------------------------
@@ -919,7 +914,8 @@ def _active(app: Any) -> Iterator[Any]:
 class FactoidExtraction(Extraction):
     """The extraction handler on Factoid: one Factoid app per workspace, with its data under its `.cerebro/factoid/`.
 
-    `model` is the workspace's extraction model, the default one if None. `key` reads a provider's key by its name,
+    `model` is the workspace's extraction model, the default one if None. `store` is the workspace's store, where
+    what Factoid's checks dropped is kept, one row a document. `key` reads a provider's key by its name,
     the secrets store first and then the environment, as the workspace reads its own models' keys; without it, the
     provider's own variable in the environment alone, never a key file of Factoid's. `client` stands in for Factoid's
     model client, as in Factoid's own tests, so a test makes no model call. `kinds` is the workspace's kinds of fact,
@@ -927,13 +923,13 @@ class FactoidExtraction(Extraction):
     settings name for its provider, with their headers. `mask` masks a model's error reply. `speakers` gives the
     speaker pattern a source's connector declares, by the source's name, and empty for one that declares none."""
 
-    def __init__(self, root: Path, model: ModelSpec | None = None, *, client: Any = None,
+    def __init__(self, root: Path, model: ModelSpec | None = None, *, store: Any, client: Any = None,
                  key: Callable[[str], str] | None = None, kinds: list[type] | None = None,
                  gateway: Gateway | None = None, mask: Callable[[str], str] | None = None,
                  speakers: Callable[[str], str] = lambda source: ""):
         from factoid import Factoid, Settings
 
-        self.root = Path(root)
+        self.root, self.store = Path(root), store
         self.speakers, self.gateway = speakers, gateway
         self.classes = list(kinds) if kinds is not None else load_kinds(self.root)
         self._kinds = [kind_name(k) for k in self.classes] or ["fact"]
@@ -1027,6 +1023,8 @@ class FactoidExtraction(Extraction):
         return document
 
     def extract(self, record: Record) -> Extracted:
+        from factoid import Entity
+
         document = self._document(record)
 
         def failed(error: Exception) -> str:
@@ -1042,7 +1040,8 @@ class FactoidExtraction(Extraction):
             return said
 
         with _active(self.app) as app:
-            _own_id(app, record)
+            if (own := _own(record)) is not None:  # before Factoid reads it, so its facts find it by key, not by name
+                app.upsert_entity(Entity, own.text, keys=own.keys)
             ingested, spent = _spending(app, lambda: app.ingest(document), failed)
             facts = self._load([fact.id for fact in ingested.facts])
             if not ingested.unchanged:  # a document Factoid skipped as unchanged keeps the count it had
@@ -1055,7 +1054,6 @@ class FactoidExtraction(Extraction):
         metadata = {"source_datetime": min(at, stamp(system_clock()))} if (at := _utc(record.at)) else {}
         document = _field_document().from_records(rows, metadata=metadata, uri=_uri(record.source, record.id) + FIELDS,
                                                   title=f"{record_name(record)}, its fields")
-        document.carried = _carried(record)
 
         def failed(error: Exception) -> str:
             why = "" if _factoids_own(error) else ": " + type(error).__name__
@@ -1065,7 +1063,6 @@ class FactoidExtraction(Extraction):
             if not rows:  # every field gone from the record: none of its field facts holds now
                 self._retire_fields(app, document.id, set())
                 return Extracted([])
-            _own_id(app, record)
             ingested, spent = _spending(app, lambda: app.ingest(document), failed)
             # the same fields again are the document Factoid holds: it gives back what it holds, which is not new
             facts = [] if ingested.unchanged else self._load([fact.id for fact in ingested.facts])
@@ -1229,27 +1226,25 @@ class FactoidExtraction(Extraction):
         return kind_name(klass)
 
     def _origin(self, document_id: str) -> tuple[str, str]:
-        """The source and record of a Factoid document, from its uri, or empty for one Cerebro did not make. A
+        """The source and record of a Factoid document, from the uri Cerebro gave it, its text's or its fields'. A
         document's id is fixed by its uri, so what is read once holds."""
         if document_id not in self._origins:
-            row = self.app.store.document_row(document_id)
-            self._origins[document_id] = _origin_of(row["uri"] if row is not None else None)
+            uri = self.app.store.document_row(document_id)["uri"]
+            source, _, record = uri.removeprefix(SCHEME).removesuffix(FIELDS).partition("/")
+            self._origins[document_id] = unquote(source), unquote(record)
         return self._origins[document_id]
 
     # -- what Factoid's checks dropped, in the workspace's store
 
     def dropped(self) -> dict[str, dict[str, Any]]:
         """What Factoid's checks dropped from each record at its last extraction, as the store keeps it."""
-        kept = self.store.drops() if self.store is not None else {}
         return dict(sorted((row["record"], {"candidates": row["candidates"], "why": row["why"]})
-                           for row in kept.values()))
+                           for row in self.store.drops().values()))
 
     def _keep_dropped(self, document_id: str, record: Record | None, rejected: list[Any]) -> None:
         """Count the candidates Factoid dropped from a document, by the checks they failed, in the store: a check by
         its own name, as `grounded`, and a code check's line as Factoid writes it. A document that lost none keeps
         no row."""
-        if self.store is None:
-            return
         why: dict[str, int] = {}
         for candidate in rejected:
             for reason in candidate.reasons or ["unknown"]:
@@ -1258,16 +1253,6 @@ class FactoidExtraction(Extraction):
         self.store.keep_drops(document_id, {"record": f"{record.source}/{record.id}", "candidates": len(rejected),
                                               "why": dict(sorted(why.items()))} if rejected and record is not None
                                 else None)
-
-
-def _own_id(app: Any, record: Record) -> None:
-    """Make the record's own id, the key value equal to its id, a Factoid entity named as the record is, before its
-    document is read, so its facts link to that entity by key and never to a namesake. A record whose keys hold no own
-    id makes none."""
-    from factoid import Entity
-
-    if own := {key: record.id for key, values in record.keys.items() if record.id in values}:
-        app.upsert_entity(Entity, record_name(record), keys=own)
 
 
 def _document_id(uri: str) -> str:

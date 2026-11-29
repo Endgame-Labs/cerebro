@@ -31,7 +31,7 @@ from cerebro.facts import (
     kind_notices,
     load_kinds,
 )
-from cerebro.fakes import FakeExtraction
+from cerebro.fakes import FakeExtraction, MemoryStore
 from cerebro.gateway import Gateway
 from cerebro.models import ModelSpec
 
@@ -94,7 +94,7 @@ class ScriptedModels:
 
 def on_factoid(root: Path, gateway: Gateway | None = None) -> tuple[FactoidExtraction, ScriptedModels]:
     models = ScriptedModels()
-    return FactoidExtraction(root, ModelSpec("fireworks", "glm-5p3-flash", "low"), client=models,
+    return FactoidExtraction(root, ModelSpec("fireworks", "glm-5p3-flash", "low"), store=MemoryStore(), client=models,
                              gateway=gateway), models
 
 
@@ -121,6 +121,20 @@ def test_a_saved_again_documents_dropped_facts_read_back_as_factoid_replaced_the
     handler.close()
 
 
+def test_one_records_facts_read_by_its_source_and_id_are_its_text_and_field_facts_that_stand(tmp_path: Path) -> None:
+    handler, _ = on_factoid(tmp_path)
+    earlier = {f.text for f in handler.extract(MEMO).facts}
+    taken, kept = handler.extract(Record(id="memo-1", source="notes", revision="2", at="2026-11-02T09:00:00Z",
+                                         body="The launch review is cancelled.\n\nRook leaves the team.")).facts
+    handler.retract(taken.id)
+    [field] = handler.extract_fields(Record(id="memo-1", source="notes", revision="2", fields={"name": "Memo",
+                                                                                              "phase": "draft"})).facts
+    assert {f.text for f in handler.facts(source="notes", record="memo-1")} == {kept.text, field.text}
+    assert {f.text for f in handler.facts(source="notes", record="memo-1", latest=False)} == {
+        kept.text, field.text, *earlier}
+    handler.close()
+
+
 def test_a_fact_shows_factoids_status_and_a_contradicted_one_still_stands(tmp_path: Path) -> None:
     handler, models = on_factoid(tmp_path)
 
@@ -139,7 +153,7 @@ def test_a_fact_shows_factoids_status_and_a_contradicted_one_still_stands(tmp_pa
     handler.close()
 
 
-def test_a_fact_said_again_is_in_a_window_by_when_it_was_last_said_and_its_evidence_shows_that_day(
+def test_a_fact_said_again_is_in_a_window_and_since_by_when_it_was_last_said_and_its_evidence_shows_that_day(
         tmp_path: Path) -> None:
     from datetime import UTC, datetime
 
@@ -156,6 +170,7 @@ def test_a_fact_said_again_is_in_a_window_by_when_it_was_last_said_and_its_evide
     lookup = StoreLookup(MemoryStore(), handler, clock=lambda: datetime(2026, 11, 25, 9, tzinfo=UTC))
     [fact] = lookup.query(Caller("you", "person"), "facts", {"window": "last_30_days"}).items
     assert fact.at == "2026-09-01T09:00:00Z" and _item(fact).text.endswith(" [last said Nov 20, 2026]")
+    assert [f.id for f in handler.facts(since="2026-11-01T00:00:00Z")] == [fact.id]
     handler.close()
 
 
@@ -335,8 +350,8 @@ def test_a_transcripts_cited_passages_reach_the_checks_with_their_speakers_and_a
 
     patterns = {"calls": GongConnector.speaker_pattern}
     models = ScriptedModels()
-    handler = FactoidExtraction(tmp_path, ModelSpec("fireworks", "glm-5p3-flash", "low"), client=models,
-                                speakers=lambda source: patterns.get(source, ""))
+    handler = FactoidExtraction(tmp_path, ModelSpec("fireworks", "glm-5p3-flash", "low"), store=MemoryStore(),
+                                client=models, speakers=lambda source: patterns.get(source, ""))
     parties = [("1", "Alex Kim", "alex@us.example"), ("2", "Alex Kim", "alex.kim@them.example"),
                ("3", "Alexandra Catherine J. Whitfield", "aw@us.example")]
     said = [("1", "We can hold the price for this year. It covers every site."),
@@ -561,7 +576,8 @@ def test_a_model_call_of_the_facts_layer_gives_up_after_its_models_retries_so_a_
                 raise httpx.ConnectError("refused")
             return httpx.Response(down)
 
-    http = FactoidExtraction(tmp_path, ModelSpec("fireworks", "glm-5p3-flash", "low", retries=1)).app.client._http
+    http = FactoidExtraction(tmp_path, ModelSpec("fireworks", "glm-5p3-flash", "low", retries=1),
+                             store=MemoryStore()).app.client._http
     http._transport.inner = Down()
     if down == "refused":  # what Factoid's own loop catches, or is answered, and tries again
         with pytest.raises(httpx.ConnectError):
@@ -599,7 +615,8 @@ def test_a_records_fields_become_facts_by_rule_dated_by_it_a_repeat_costs_nothin
 
     models = CountedModels()
     kinds = [type(name, (FactoidFact,), {"__doc__": name}) for name in named]
-    handler = FactoidExtraction(tmp_path, ModelSpec("fireworks", "glm-5p3-flash", "low"), client=models, kinds=kinds)
+    handler = FactoidExtraction(tmp_path, ModelSpec("fireworks", "glm-5p3-flash", "low"), store=MemoryStore(),
+                                client=models, kinds=kinds)
 
     def part(phase: str) -> Record:
         return Record(id="p-7", source="parts", revision=phase, at="2026-11-20T10:00:00Z",

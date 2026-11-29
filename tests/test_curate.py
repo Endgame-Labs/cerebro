@@ -78,12 +78,12 @@ def told(store: MemoryStore, kind: str, target: str, text: str, at: datetime, by
 
 
 def dated(store: MemoryStore, layer: FakeExtraction, article: str, at: datetime, tied: datetime | None = None) -> None:
-    """A record dated `at`, taken in by the facts layer as a pass takes it in, its fact tied to `article` at `tied`,
-    or at `at`."""
-    record = Record(id=f"r-{article}-{stamp(at)}", source="src", revision="1", at=stamp(at), body=f"{article} news.")
+    """A record dated `at`, kept in the store as an app keeps one and taken in by the facts layer, its fact tied to
+    `article` at `tied`, or at `at`."""
+    record = store.keep(Record(id=f"r-{article}-{stamp(at)}", source="src", revision="1", at=stamp(at),
+                               body=f"{article} news."))
     for fact in layer.extract(record).facts:
         store.link(fact.id, [article], at=stamp(tied or at))
-    store.set_state(f"saved:src/{record.id}", {"revision": record.revision, "dated": record.at})
 
 
 def held(store: MemoryStore, code: str, at: datetime) -> None:
