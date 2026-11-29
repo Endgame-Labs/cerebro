@@ -240,12 +240,16 @@ def one(n: int, folder: Path, make: Any) -> dict[str, Any]:
             with workspace.hold(agent):
                 done = workspace.curate(agent)
             run = done.run
-            entries = run.transcript if run else []
-            for i, e in enumerate(entries):
+            waiting: list[dict[str, Any]] = []  # a turn's calls, each until its own reply comes
+            for e in run.transcript if run else []:
                 if e.role == "call":
-                    reply = next((r.text for r in entries[i + 1:] if r.role == "tool"), "")
-                    calls.append({"agent": id, "tool": e.tool, "args": e.args, "reply": reply,
-                                  "error": not reply.startswith("{") or reply.startswith(("{'refused'", "{'error'"))})
+                    waiting.append({"agent": id, "tool": e.tool, "args": e.args, "reply": "", "error": True})
+                    calls.append(waiting[-1])
+                elif e.role == "tool" and waiting:  # replies come in the order of the calls, so the first of its tool
+                    c = next((c for c in waiting if c["tool"] == e.tool), waiting[0])
+                    waiting.remove(c)
+                    c["reply"] = e.text
+                    c["error"] = not e.text.startswith("{") or e.text.startswith(("{'refused'", "{'error'"))
             print(f"run {n}: {id}: {run.status if run else 'skipped'}, "
                   f"{[c['tool'] for c in calls if c['agent'] == id]}")
         line = read(workspace, ids, before, calls)
