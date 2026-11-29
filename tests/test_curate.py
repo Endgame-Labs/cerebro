@@ -222,18 +222,14 @@ def test_two_alike_proposals_filed_at_one_instant_keep_two_ids_and_a_second_ask_
         ("accounts/globex", "a meeting"), ("accounts/globex", "a second meeting")]
 
 
-def test_an_exact_repeat_of_a_curators_own_waiting_ask_is_not_filed_and_another_askers_is(tmp_path: Path) -> None:
+def test_a_repeat_of_a_curators_own_waiting_proposal_is_filed_beside_it(tmp_path: Path) -> None:
     held = replace(curator(), authority=Authority(admit=False, archive=False, merge=False, split=False))
     store = MemoryStore()
     curate(store, held, [("admit", {"article": "accounts/globex", "frontmatter": {"title": "Globex"},
                                     "reason": "a meeting"})], tmp_path)
     again = curate(store, held, [("admit", {"article": "accounts/globex", "frontmatter": {"title": "Globex"},
                                             "reason": "the meeting again"})], tmp_path)
-    assert again.proposed == [] and "waits already" in again.run.transcript[-1].text
-    other = replace(held, id="people/curator")
-    assert curate(store, other, [("admit", {"article": "accounts/globex", "frontmatter": {"title": "Globex"},
-                                            "reason": "a meeting"})], tmp_path).proposed
-    assert len(proposals(store, "waiting")) == 2
+    assert again.proposed and len(proposals(store, "waiting")) == 2
 
 
 def test_an_ask_rejected_beside_an_accept_is_told_as_no_deferral_and_one_not_taken_keeps_proposal_mode(

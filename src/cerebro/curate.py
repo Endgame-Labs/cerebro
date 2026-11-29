@@ -377,15 +377,6 @@ def may_answer(agent: Agent, p: Proposal, named: Collection[str]) -> bool:
     return not carried_out(p) or p.id not in named and p.status == "waiting" and another_curators(p, agent.id)
 
 
-def repeated(store: Store, by: Caller, kind: str, target: str, payload: dict[str, Any]) -> str:
-    """Why an ask is not filed, or "": the same asker's own ask of the same kind, target and payload waits already, so
-    it says nothing new. One that differs in any of them is filed beside it."""
-    same = next((p for p in proposals(store, "waiting") if p.by == by and p.kind == kind and p.target == target
-                 and p.payload == payload), None)
-    return f"{kind.partition('.')[2]} of {target} waits already, in {same.id}, with nothing new: it is not filed " \
-        "again" if same is not None else ""
-
-
 def moot_archive(store: Store, target: str) -> str:
     """Why an archive filed earlier has nothing left to do with the article as it stands, or "": it was merged away
     or archived since."""
@@ -815,11 +806,8 @@ class _Curation:
         if yes and not lands:  # a yes is carried out by an act that lands, never left to wait behind one
             raise CurateError(f"{_either([p.id for p in yes], 'and')} {'is' if len(yes) == 1 else 'are'} accepted by a "
                               f"caller: carry {'it' if len(yes) == 1 else 'them'} out with an act in {self.collection}")
-        if self.agent is not None:
-            if why := turned_down(self.store, self.extraction, kind, target, payload, yes):
-                raise CurateError(why)
-            if not yes and (why := repeated(self.store, self.caller, kind, target, payload)):  # a yes is carried out
-                raise CurateError(why)
+        if self.agent is not None and (why := turned_down(self.store, self.extraction, kind, target, payload, yes)):
+            raise CurateError(why)
         front = payload.get("frontmatter") or {}
         _refuse_secret(self.store, target, str(front.get("title") or ""), front.get("identity"), CurateError)
         at = self.now()

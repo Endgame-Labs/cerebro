@@ -383,17 +383,6 @@ def _may_take_back(store: Store, extraction: Extraction | None, caller: Caller, 
     return what
 
 
-def _may_file(store: Store, caller: Caller, kind: str, planned: tuple[str, dict[str, Any]]) -> None:
-    """Refuse an agent's or an app's told change to which articles exist that repeats its own waiting ask with
-    nothing new, so an app does not file the same ask on every pass."""
-    if kind not in APPLIES or caller.kind == "person":
-        return
-    from .curate import repeated  # imported here, as in `_apply`
-
-    if why := repeated(store, caller, kind, *planned):
-        raise InputError(f"tell: {why}")
-
-
 # -- applying an accepted row ---------------------------------------------------------------------------------------
 
 def instructions_on(store: Store, article: str) -> list[Proposal]:
@@ -1320,7 +1309,6 @@ def _tell_as(store: Store, extraction: Extraction | None, caller: Caller, text: 
         planned = _planned(store, caller, kind, target, text, extraction, root, leftover)
         if kind in RETRACTS:
             _may_take_back(store, extraction, caller, planned[0], "tell")
-        _may_file(store, caller, kind, planned)
     elif target:
         article = _article(store, target)
         if article is None:
@@ -1377,7 +1365,6 @@ def _tell_sorted(store: Store, extraction: Extraction | None, caller: Caller, te
                 planned = _planned(store, caller, part.kind, target, part.text, extraction, root, leftover)
                 if part.kind in RETRACTS:
                     _may_take_back(store, extraction, caller, planned[0], "tell")
-                _may_file(store, caller, part.kind, planned)
                 asked.append((part, planned))
         except (InputError, NotAllowed) as error:
             part.line = f"Filed nothing for {_quoted(part.text)}: {str(error).removeprefix('tell: ')}."

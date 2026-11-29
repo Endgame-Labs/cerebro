@@ -98,7 +98,7 @@ def parent_of(record: str, reason: str = "Alder Gear belongs to it.") -> tuple[s
 
 
 @pytest.mark.usefixtures("every_curator_weighs")  # parts is asked before the parent of its part is proposed
-def test_a_curator_proposing_the_parent_of_what_it_found_files_a_row_of_that_collection_and_a_second_is_not_refused(
+def test_a_curator_proposing_the_parent_of_what_it_found_files_a_row_of_that_collection_and_a_second_is_filed_too(
         tmp_path: Path) -> None:
     from cerebro.first_run import LocalApproval
 
@@ -108,13 +108,13 @@ def test_a_curator_proposing_the_parent_of_what_it_found_files_a_row_of_that_col
         run(workspace, choose=None)
         waiting = proposals(workspace.store, "waiting")
         alder = [p for p in waiting if p.target == "things/alder-works"]
-        assert sorted(p.by.name for p in alder) == ["parts/curator", "things/curator"]  # a repeat is not filed
+        assert sorted(p.by.name for p in alder) == ["parts/curator", "parts/curator", "things/curator"]
         filed = next(p for p in alder if p.by.name == "parts/curator")
         assert filed.payload["record"] == {"source": "src", "id": "T1"}
         assert filed.payload["frontmatter"]["identity"]["code"] == ["t-alder"]
         pile = LocalApproval(workspace).pile()
         things = next(listed for listed in pile.lists if listed.collection == "things")
-        assert [row.agent for row in things.rows] == ["things/curator", "parts/curator"]  # the person sees both
+        assert [row.agent for row in things.rows] == ["things/curator", "parts/curator", "parts/curator"]
         assert script.ran.count("things/curator") == 1  # one round: the row aimed at it is the person's to tick
 
 
@@ -133,18 +133,6 @@ def test_an_admit_one_curator_filed_into_another_collection_and_the_person_left_
         assert left.id in [item.proposal.id for item in workspace.review()]  # still the person's to decide
         workspace.curate(next(agent for agent in workspace.agents if agent.id == "things/curator"))
         assert left.id not in script.read["things/curator"][-1]  # its keeper does not take it up
-
-
-def test_the_same_curator_does_not_file_one_parent_twice(tmp_path: Path) -> None:
-    script = Script({"parts/curator": [], "things/curator": []})
-    with open_it(lay_out_workspace(tmp_path), script) as workspace:
-        run(workspace, choose=None)  # discovery read the sources and holds them; the curators filed nothing
-        script.calls["parts/curator"] = [parent_of("T1"), parent_of("T1", "Named again.")]
-        done = workspace.curate(workspace.agent("parts/curator"))
-        assert [p.target for p in proposals(workspace.store, "waiting")] == ["things/alder-works"]
-        assert done.run is not None
-        said = [e.text for e in done.run.transcript if e.role == "tool"]
-        assert "waits already" in said[1] and "with nothing new" in said[1]
 
 
 # -- what a curator reads on a first run ----------------------------------------------------------------------------
