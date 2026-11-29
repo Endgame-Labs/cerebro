@@ -394,17 +394,18 @@ def test_a_curators_act_takes_the_proposals_it_names_accepted_with_it_or_waiting
         assert [a.identity.id for a in store.query("people")] == ["people/patricia-quill"]
 
 
-@pytest.mark.parametrize("lands", [True, False])
-def test_a_proposer_reads_its_named_proposal_as_its_decider_decided_it(tmp_path: Path, lands: bool) -> None:
+@pytest.mark.parametrize(("lands", "reason"), [(True, ""), (False, "not one of ours"), (False, "")])
+def test_a_proposer_reads_its_named_proposal_as_its_decider_decided_it(tmp_path: Path, lands: bool,
+                                                                        reason: str) -> None:
     agents, store = write_workspace(tmp_path, people=lands), MemoryStore()
     id, later = admit_elsewhere(store, agents), NOW + timedelta(hours=1)  # decided after its run began
     curate(store, curator(agents, "people"), [("admit", {**NAMED, "proposals": [id]})], at=later)
     if not lands:
         act = next(p.id for p in proposals(store, "waiting") if p.by.name == "people/curator")
-        decide(store, YOU, reject=[Decision(act, "not one of ours")], clock=lambda: later)
+        decide(store, YOU, reject=[Decision(act, reason)], clock=lambda: later)
     _, told = curate(store, curator(agents, "things"), [], at=later)
     said = "- your proposal for people/pat-quill was made as people/patricia-quill" if lands else \
-        f"- {id}, admit of people/pat-quill: rejected by a caller: not one of ours"
+        f"- {id}, admit of people/pat-quill: rejected by a caller: {reason or 'no reason given'}"
     assert said in told[0]
 
 

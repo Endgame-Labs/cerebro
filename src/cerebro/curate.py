@@ -1261,8 +1261,8 @@ def _why(store: Store, p: Proposal) -> str:
 
 def _decisions(store: Store, agent: Agent) -> list[Evidence]:
     """What another decided of this curator's proposals after its last run that finished began: each rejection with
-    the reason its decider gave, one with no reason not told, and each proposal of its own, on any collection, made
-    under another path than it asked."""
+    the reason its decider gave, or "no reason given", and each proposal of its own, on any collection, made under
+    another path than it asked."""
     since = last_began(store, agent.id)
     items = []
     for p in proposals(store):
@@ -1271,8 +1271,7 @@ def _decisions(store: Store, agent: Agent) -> list[Evidence]:
         if p.status == "accepted" and p.applied.get("article") not in (None, p.target):
             items.append(Item(f"decision:{p.id}", f"- your proposal for {p.target} was made as "
                                                   f"{p.applied['article']}"))
-        elif p.status == "rejected" and p.decided_by is not None and p.decided_by.name != agent.id \
-                and p.decision_reason.strip():
+        elif p.status == "rejected" and p.decided_by is not None and p.decided_by.name != agent.id:
             items.append(Item(f"decision:{p.id}", f"- {p.id}, {p.kind.partition('.')[2]} of {p.target}: "
                                                   f"{_decided(p)}"))
     if not items:
@@ -1286,7 +1285,7 @@ def _decisions(store: Store, agent: Agent) -> list[Evidence]:
 def _decided(p: Proposal) -> str:
     """How a proposal was decided, and by whom, with its decider's reason."""
     who = "a caller" if p.decided_by is None or p.decided_by.kind == "person" else p.decided_by.name
-    return f"{p.status} by {who}: {p.decision_reason.strip()}"
+    return f"{p.status} by {who}: {p.decision_reason.strip() or 'no reason given'}"
 
 
 def _beside(curation: _Curation) -> list[Evidence]:
