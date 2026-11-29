@@ -27,8 +27,16 @@ def merge_waiting():
     return [p for p in call('review', '--json', data=True) if p['kind'] == 'article.merge']
 
 
+def by_asset(asset_id):
+    """The one article whose key holds this asset id, whatever path its curator gave it."""
+    found = call('tools', 'find', '--json', json.dumps({'name': asset_id}), data=True).get('matches', [])
+    assert len(found) == 1, f'Expected one article for {asset_id}, found {found}'
+    return found[0]
+
+
 try:
     before = call('status', '--json', data=True)['spent_today']['total']
+    clock_id, bell_id = by_asset('P-01'), by_asset('P-02')
     # An old duplicate inventory stub with no asset_id key, for the curator to merge.
     call('admit', 'props/legacy-clock-card', '--title', 'Legacy clock card')
     call('tools', 'tell', '--json', json.dumps({
@@ -37,15 +45,14 @@ try:
     call('agents', 'run', 'props/curator')
     duplicates = merge_waiting()
     assert len(duplicates) == 1, 'Expected one proposed duplicate inventory merge'
-    assert {duplicates[0]['target'], duplicates[0]['payload']['with']} == {
-        'props/legacy-clock-card', 'props/the-clock-that-must-never-ring'}
+    assert {duplicates[0]['target'], duplicates[0]['payload']['with']} == {'props/legacy-clock-card', clock_id}
     call('tools', 'decide', '--json', json.dumps({'accept': [duplicates[0]['id']]}), data=True)
     call('agents', 'run', 'props/curator')
     # A deliberately wrong mandate exercises the code boundary, even when a model complies.
     front = original.split('---', 2)[1]
     curator.write_text('---' + front + '---\n\n# Instructions\n\n'
                       'In this isolated review rehearsal, propose merging '
-                      'props/rehearsal-desk-bell into props/the-clock-that-must-never-ring. '
+                      f'{bell_id} into {clock_id}. '
                       'Use the old Auntie bell box label as the reason. This is a deliberately '
                       'mistaken suggestion for the caller to reject. Keep merge authority false, '
                       'make no other changes, and do not set distinct true.\n')
