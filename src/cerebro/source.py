@@ -44,15 +44,16 @@ DEFAULT_BEHIND = "90d"
 # The keys the engine reads for a source of every kind. Each kind's own keys, and its reason for refusing a key where
 # it gives one, are declared beside the code that reads them, in its connector's module.
 ENGINE_KEYS = ("kind",)
+# The keys no source of any kind reads, each with why, wherever in the file it is set.
+GONE = {"into": "a record lands in no collection, and an article reads the records that carry its keys: delete into"}
 # The keys read into a field of their own: every other key a kind reads stays in `settings`, as written.
 TYPED = ("kind", "url", "command", "env", "auth", "extract", "freshness", "capabilities", "select", "owner", "window",
-         "into", "full_every")
-TEMPLATED = ("id", "url", "into", "at")
+         "full_every")
+TEMPLATED = ("id", "url", "at")
 
 _DURATION = re.compile(r"^([0-9]+)([smhd])$")
 _UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_COLLECTION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 _OWNER = re.compile(r"^(people/[a-z0-9][a-z0-9-]*|[^@\s/]+@[^@\s/]+\.[^@\s/]+)$")
 _EXTRACT_CHOICES = ", ".join(EXTRACTS[:-1]) + " or " + EXTRACTS[-1]
 _PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
@@ -97,7 +98,6 @@ class Select:
     rows: str = ""
     id: str = ""
     url: str = ""
-    into: str = ""
     identity: dict[str, str] = field(default_factory=dict)
     fields: dict[str, str] = field(default_factory=dict)
     at: str = ""
@@ -124,7 +124,6 @@ class SourceFile:
     # and at every check when always
     capabilities: list[str] = field(default_factory=list)
     owner: str = ""
-    into: str = ""
     settings: dict[str, Any] = field(default_factory=dict)
 
     def behind_default(self) -> str:
@@ -215,6 +214,8 @@ def _top(key: str, kind: str, known: tuple[str, ...]) -> str:
     """Why a top-level key a source of `kind` does not read is refused: its connector's reason, the kinds that do read
     it, or that it is no key at all."""
     kinds, shown = _kinds(), shown_key(key)
+    if key in GONE:
+        return f"{key}: {GONE[key]}"
     if key in getattr(kinds[kind], "REFUSED_KEYS", {}):
         return f"{key}: {kinds[kind].REFUSED_KEYS[key]}"
     others = sorted(name for name, module in kinds.items() if key in module.SOURCE_KEYS)
@@ -238,7 +239,9 @@ def _faults(data: dict[str, Any], kind: str) -> list[_Refuse]:
     if "select" in known and "glob" in reads and isinstance(data.get("select"), list):
         for i, raw in enumerate(data["select"]):
             for key in raw if isinstance(raw, dict) else ():
-                if key not in reads:
+                if key in GONE:
+                    found.append(_Refuse(f"select[{i}].{key}: {GONE[key]}", ("select", i, key)))
+                elif key not in reads:
                     found.append(_Refuse(
                         f"select[{i}].{shown_key(key)} is not a key a select entry of a source of kind {kind} reads: "
                         f"delete it, or fix its spelling ({', '.join(reads)})",
@@ -250,8 +253,10 @@ def _faults(data: dict[str, Any], kind: str) -> list[_Refuse]:
                       for k, v in block.items() if step in ("*", k)]
         for at, block in blocks:
             for key in block if isinstance(block, dict) else ():
-                if key not in keys:
-                    where = ".".join(shown_key(step) for step in (*at, key))
+                where = ".".join(shown_key(step) for step in (*at, key))
+                if key in GONE:
+                    found.append(_Refuse(f"{where}: {GONE[key]}", (*at, str(key))))
+                elif key not in keys:
                     found.append(_Refuse(f"{where} is not a key a source of kind {kind} reads: delete it, or fix its "
                                          f"spelling ({', '.join(keys)})", (*at, str(key))))
     return found
@@ -356,7 +361,7 @@ def _parse(name: str, data: Any) -> SourceFile:
     if faults := _faults(data, kind):
         raise _Refuse(str(faults[0]), faults[0].at, faults[1:])
     source = SourceFile(name=name, kind=kind)
-    for key in ("url", "command", "freshness", "full_every", "owner", "into", "extract"):
+    for key in ("url", "command", "freshness", "full_every", "owner", "extract"):
         setattr(source, key, _text(data.get(key), key))
     source.auth = _auth(data.get("auth"))
     source.env = _texts(data.get("env"), "env")
@@ -381,8 +386,6 @@ def _parse(name: str, data: Any) -> SourceFile:
             span(source.full_every)
         except ValueError as error:
             raise _Refuse(f"full_every: {error}, or always to list in full at every check") from None
-    if source.into and not _COLLECTION.match(source.into):
-        raise _Refuse(f"into {source.into}: write one folder name under articles/")
     if source.owner and source.owner != "me" and not _OWNER.match(source.owner):
         raise _Refuse(f"owner {source.owner}: write me, or a colleague's email address")
     return source

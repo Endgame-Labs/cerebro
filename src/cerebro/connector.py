@@ -42,15 +42,14 @@ __all__ = ["MAX_RETRY_WAIT", "PUBLIC_MAIL", "Ask", "Choice", "Connector", "Curso
 class Record:
     """One record of a source, or one first-party record such as a note or a correction.
 
-    `keys` are the values that can bind it to articles, such as `{"email": ["ada@example.com"]}`. `links` are the
-    ids of related records. `body` is None in a listing. A first-party record is kept whole, with `by`, who made it.
-    `extract` is what the record distills into, as its source file says, such as `facts`, and `into` the collection
-    its records land in, when the source names one.
+    `keys` are the values an article reads the record's facts by, such as `{"email": ["ada@example.com"]}`. `links`
+    are the ids of related records. `body` is None in a listing. A first-party record is kept whole, with `by`, who
+    made it. `extract` is what the record distills into, as its source file says, such as `facts`.
 
     `carried` names the keys the record only carries: values that point at something else, such as the addresses of
-    a record's parties and their organisations' domains, and never name the record itself. A carried key never binds the
-    record to an article, and an article admitted from the record does not take it, though the record's facts still
-    link by it. Every other key names it.
+    a record's parties and their organisations' domains, and never name the record itself. An article admitted from
+    the record does not take a key it only carries, though an article that has one reads the record's facts by it.
+    Every other key names it.
     """
 
     id: str
@@ -64,7 +63,6 @@ class Record:
     body: str | None = None
     by: Caller | None = None
     extract: str = ""
-    into: str = ""
     carried: list[str] = field(default_factory=list)
 
 

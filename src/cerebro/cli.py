@@ -1318,8 +1318,7 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
             raise click.ClickException(f"{agent.target} holds no article yet for {id} to write: its curator admits "
                                        "them, or run cerebro agents run on that curator")
         with workspace.hold(lists):
-            for line in workspace.ready_by_hand(lists, articles):
-                _echo(f"warning  {line}")
+            workspace.ready_by_hand(lists, articles)
             from .app import MissingModelKey
             from .budget import BudgetSpent, HeldForRoom, UnpricedModel
 
@@ -1888,8 +1887,7 @@ def compile(article: str | None, root: Path | None, dry_run: bool) -> None:
             with contextlib.ExitStack() as held:
                 try:
                     held.enter_context(workspace.hold(agent))
-                    for line in workspace.ready_by_hand(agent, articles):
-                        _echo(f"warning  {line}")
+                    workspace.ready_by_hand(agent, articles)
                 except Exception as error:  # noqa: BLE001 - each of its articles is a failed line, and the rest go on
                     for article_id in articles:
                         counts[_by_hand_failed(workspace, agent, article_id, error)] += 1

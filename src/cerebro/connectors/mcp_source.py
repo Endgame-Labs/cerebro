@@ -3,17 +3,16 @@
 A `kind: mcp` source file says where its server is, `url` or `command`, and binds two operations to its tools:
 `list` gives the ids of the records that changed since a time, and `get` gives one record. Each names a `tool`,
 its `args`, whose strings fill `{since}` and `{id}`, and JSONPaths into the reply: `list.id` for the ids, and
-`get.revision`, `get.at`, `get.text`, `get.url` and each of `get.identity` and `get.fields`. A url, into, identity or field
+`get.revision`, `get.at`, `get.text`, `get.url` and each of `get.identity` and `get.fields`. A url, identity or field
 that does not start with `$` is a template filled with `{id}`. `binding: contract` calls a server's own
-`cerebro.list` and `cerebro.get`, whose replies carry `ids`, and `id`, `revision`, `url`, `at`, `fields`, `text`,
-`into` and `identity`. The JSONPath subset is `$`, `.name`, `['name']`, `[n]` with a negative `n` from the end, and
+`cerebro.list` and `cerebro.get`, whose replies carry `ids`, and `id`, `revision`, `url`, `at`, `fields`, `text` and
+`identity`. The JSONPath subset is `$`, `.name`, `['name']`, `[n]` with a negative `n` from the end, and
 `[*]` or `.*` for every element.
 
 A record's id is what the list gives, its revision what `get.revision` reads, or a hash of the reply when the binding
 names none, and its time what `get.at` reads, or none: a source that cannot say when a record happened gives no time.
 Its body is what `get.text` reads, or the reply's whole text when the binding names no path.
-Its keys are its identity, its extract the file's, else `records` when the record
-lands in a collection and `facts` when not. A reply in which the revision path matches nothing holds no record, as a
+Its keys are its identity, its extract the file's, else `facts`. A reply in which the revision path matches nothing holds no record, as a
 query that found no row, and so does a reply the server marks as an error.
 
 `{since}` is when the last listing began. A first listing, and the first after the binding changes, send the start
@@ -24,7 +23,7 @@ with a list that names `{since}`. A file that names `{since}` and leaves `increm
 is read whole each time, from the window's start. Only a listing that reads the whole window can tell a record is
 gone, and then only one the get tool no longer finds is removed, never one that left the window: an incremental
 listing lists none as removed. `select:` entries match a record's id by glob, a later entry first,
-and override `extract` and `into`: with `select`, an id no entry matches is not read.
+and override `extract`: with `select`, an id no entry matches is not read.
 
 It calls only the binding's tools, and refuses one the server marks as destructive. It keeps no copy of a reply:
 a listing gets each record to learn its revision and drops the body, and the cursor carries ids, short hashes of
@@ -62,14 +61,14 @@ __all__ = ["CONTRACT_GET", "CONTRACT_LIST", "Binding", "CursorError", "JsonPath"
 CONTRACT_LIST = "cerebro.list"
 CONTRACT_GET = "cerebro.get"
 CAPABILITIES = ("enumerate_history", "fetch_by_id", "incremental_since", "bulk_export")
-SOURCE_KEYS = ("url", "command", "env", "auth", "extract", "window", "into", "select", "binding", "read_only",
+SOURCE_KEYS = ("url", "command", "env", "auth", "extract", "window", "select", "binding", "read_only",
                "capabilities", "freshness")
-SELECT_KEYS = ("glob", "extract", "into")
+SELECT_KEYS = ("glob", "extract")
 PAGE_SIZE = 100
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _CURSOR = "mcp1."
 _PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
-_GET_KEYS = ("tool", "args", "revision", "at", "text", "url", "into", "identity", "fields")
+_GET_KEYS = ("tool", "args", "revision", "at", "text", "url", "identity", "fields")
 
 
 class CursorError(SharedCursorError):
@@ -196,7 +195,6 @@ class Binding:
     at: JsonPath | None = None
     text: JsonPath | None = None
     url: JsonPath | str = ""
-    into: str = ""
     identity: dict[str, JsonPath | str] = field(default_factory=dict)
     fields: dict[str, JsonPath | str] = field(default_factory=dict)
     vouched: frozenset[str] = frozenset()  # tools the file's read_only: list says only read
@@ -269,10 +267,9 @@ def _binding(value: Any) -> Binding:
         raise _Refuse("binding.get needs tool, as { tool: get_row, args: { id: \"{id}\" } }")
     found = Binding(list_tool=_scalar(listing["tool"]), get_tool=_scalar(get["tool"]),
                     list_args=_mapping(listing.get("args"), "binding.list.args"),
-                    get_args=_mapping(get.get("args"), "binding.get.args"), into=_scalar(get.get("into")))
+                    get_args=_mapping(get.get("args"), "binding.get.args"))
     _placeholders(found.list_args, ("since",), "binding.list.args")
     _placeholders(found.get_args, ("id",), "binding.get.args")
-    _placeholders(found.into, ("id",), "binding.get.into")
     found.list_id = _path_or_template(listing["id"], "binding.list.id", path_only=True)
     for key in ("revision", "at", "text"):
         if get.get(key) is not None:
@@ -430,7 +427,7 @@ class McpSource(Connector):
         self.notices: list[str] = []
         self._open = client or (lambda: McpClient(reach(source, self.root, credentials=credentials, secret=secret)))
         self._client: McpClient | None = None
-        config = json.dumps([self.source.settings.get("binding"), self.source.extract, self.source.into,
+        config = json.dumps([self.source.settings.get("binding"), self.source.extract,
                              asdict(self.source.window), self.source.capabilities,
                              [asdict(entry) for entry in self.source.select]], sort_keys=True, default=str)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
@@ -492,14 +489,13 @@ class McpSource(Connector):
         ids = [text for text in dict.fromkeys(_scalar(v) for v in found) if text]
         return [id for id in ids if self._entry(id) is not None]
 
-    def _entry(self, id: str) -> tuple[str, str] | None:
-        """The extract and collection a record goes by, or None when `select` reads no record by that id."""
-        extract, into = self.source.extract, self.source.into
+    def _entry(self, id: str) -> str | None:
+        """The extract a record goes by, or None when `select` reads no record by that id."""
         if not self.source.select:
-            return extract, into
+            return self.source.extract
         for entry in reversed(self.source.select):
             if fnmatch.fnmatchcase(id, entry.glob):
-                return entry.extract or extract, entry.into or into
+                return entry.extract or self.source.extract
         return None
 
     # -- getting one record
@@ -521,8 +517,7 @@ class McpSource(Connector):
                 raise RecordNotFound(f"{self.name} has no record {id}: the reply of {binding.get_tool} holds no "
                                      f"{binding.revision.text}")
             revision = _scalar(got[0] if isinstance(got, list) and got else got)
-        record = Record(id=id, source=self.name, revision=revision, body=reply.text,
-                        into=_fill(binding.into, values))
+        record = Record(id=id, source=self.name, revision=revision, body=reply.text)
         if binding.text is not None:
             record.body = self._text(binding.text, doc, id, "text") or ""
         if binding.at is not None:
@@ -558,8 +553,7 @@ class McpSource(Connector):
         return Record(id=_scalar(given.get("id")) or id, source=self.name, revision=_scalar(given.get("revision")),
                       at=_when(_scalar(given.get("at"))), url=_scalar(given.get("url")),
                       keys={k: [_scalar(v)] for k, v in identity.items() if _scalar(v)}, fields=dict(fields),
-                      body=_scalar(given.get("text")), into=_scalar(given.get("into")),
-                      extract=_scalar(given.get("extract")))
+                      body=_scalar(given.get("text")), extract=_scalar(given.get("extract")))
 
     def _get(self, id: str) -> Record:
         entry = self._entry(id)
@@ -575,9 +569,7 @@ class McpSource(Connector):
         record = self._from_contract(id, reply) if self.binding.contract else self._from_binding(id, reply)
         if not record.revision:
             record.revision = "sha256:" + hashlib.sha256(reply.text.encode()).hexdigest()
-        extract, into = entry
-        record.into = into or record.into
-        record.extract = extract or record.extract or ("records" if record.into else "facts")
+        record.extract = entry or record.extract or "facts"
         return record
 
     # -- the cursor

@@ -280,7 +280,6 @@ class _Reading:
         kinds = [kind for app in workspace.apps for kind in app.kinds]
         self.handle = Workspace(self.lookup, self.store, kinds, workspace.clock, mask=workspace.mask_every)
         self.overlay = _Workspace(workspace, self.store, self.facts if self.facts is not None else None)
-        self.linked: list[str] = []
         self.unrun = False
         self.capped = ""  # the cap's own line, once a daily cap stops a run
         self.unread = ""  # why a run's evidence may change before it runs, which a dry run cannot read, or empty
@@ -295,8 +294,8 @@ class _Reading:
         return hits
 
     def ready(self, agent: Agent, articles: list[str]) -> None:
-        """Do first what a run by hand does first: birth a fixed agent's article and link the facts the wiki holds."""
-        self.linked += ready_by_hand(self.overlay, agent, articles)  # type: ignore[arg-type]
+        """Do first what a run by hand does first: birth a fixed agent's article."""
+        ready_by_hand(self.overlay, agent, articles)  # type: ignore[arg-type]
 
     def gather(self, agent: Agent, article: str | None, writers: list[str]) -> list[Evidence]:
         workspace = self.workspace
@@ -423,8 +422,6 @@ def _show(workspace: Cerebro, agent: Agent, named: str) -> Shown:
         out = _composer(workspace, reading, agent, article)
     else:
         out = _single(workspace, reading, agent, article)
-    mask = workspace.mask_every()
-    out.notes += [f"a fact did not link: {mask(line)}" for line in reading.linked]
     if isinstance(reading.store, _Overlay) and reading.store.dropped:
         out.notes.append(DROPPED)
     return out
@@ -820,17 +817,16 @@ def _first_run(reading: _Reading) -> str:
 
 
 def _held_for_first_run(reading: _Reading, first: str) -> str:
-    """Why a writer's run in the first run's build cannot be told now, or empty: the build reads the records held for
-    the first run into facts before its writers run, which asks a model, and discovery holds what it reads first."""
+    """Why a writer's run in the first run's build cannot be told now, or empty: the build reads what the sources
+    listed into facts before its writers run, which asks a model, and discovery lists the sources first."""
     overlay = reading.overlay
     session = first_run._state(overlay) or {}  # type: ignore[arg-type]
-    held = sum(len(reading.store.state(f"held:{name}") or []) for name in sorted(overlay.connectors))
     if first == FIRST_RUN and overlay.connectors and not session.get("read"):
         return ("the first run reads the sources and holds what they list, and its build reads those records into "
                 "facts before this runs, which asks a model, so a dry run cannot tell")
-    if held:
-        return (f"the first run's build reads the {held} record{'' if held == 1 else 's'} held for it into facts "
-                "before this runs, which asks a model, so a dry run cannot tell")
+    if any(reading.store.state(f"held:{name}") for name in overlay.connectors):
+        return ("the first run's build reads what the sources listed into facts before this runs, which asks a "
+                "model, so a dry run cannot tell")
     return ""
 
 

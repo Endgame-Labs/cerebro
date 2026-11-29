@@ -44,13 +44,10 @@ def _label(g: Group) -> str:
 
 
 def _lines(g: Group) -> list[str]:
-    """The lines under a group's name: its lead's reason, who proposed it when more than one proposal did, and how
-    many held records its admit binds if it lands alone, when more than one."""
+    """The lines under a group's name: its lead's reason, and who proposed it when more than one proposal did."""
     out = _reason(g.lead.reason) if g.lead else []
     if len(g.rows) > 1:
         out.append(f"{len(g.rows)} proposals, by {', '.join(sorted({_one(r.agent, NAME_CAP) for r in g.rows}))}")
-    if (binds := len({held for row in g.rows for held in row.binds})) > 1:
-        out.append(f"{binds} records")
     return out
 
 
@@ -78,10 +75,9 @@ def _state(listed: Listed) -> str:
 
 
 def notes(pile: Pile) -> list[str]:
-    """The lines under the tree: why it is plain, why discovery stopped, each curator that did not finish, and what
-    of the workspace's own side is not listed."""
-    return [_one(text, NOTE_CAP * 2) for text in (pile.note, pile.stopped, *(_state(listed) for listed in pile.lists),
-                                                 *(listed.unlisted for listed in pile.lists)) if text]
+    """The lines under the tree: why it is plain, why discovery stopped, and each curator that did not finish."""
+    return [_one(text, NOTE_CAP * 2) for text in (pile.note, pile.stopped, *(_state(listed) for listed in pile.lists))
+            if text]
 
 
 def _parts(pile: Pile) -> tuple[list[Group], list[Group]]:

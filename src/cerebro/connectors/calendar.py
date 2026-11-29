@@ -5,8 +5,8 @@ feed on every `list` and `get`, as the docs say a calendar check does. It never 
 from the environment or the disk, and has no way to write anything back.
 
 A record's id is the event's UID, and for one date of a recurring event the UID, `#`, and that occurrence's key:
-its start in UTC as `20261020T190000Z`, or an all-day date as `20261020`. Its time is its start. Its keys, what can
-bind it to an article, are the addresses of its organizer and attendees under `email`, and their companies'
+its start in UTC as `20261020T190000Z`, or an all-day date as `20261020`. Its time is its start. Its keys, what an
+article reads its facts by, are the addresses of its organizer and attendees under `email`, and their companies'
 domains under `domain`, never yours and never one at your company's domains, nor a public mail service's domain.
 Its fields are a meeting's, less what binding fills in: a timed meeting's `date`,
 `start` and `end` in the workspace's zone, an all-day meeting's days as the event names them, and `status` upcoming
@@ -68,9 +68,8 @@ from .questions import LATEST, MOST_ENGAGED, Conversation, Days, asked, machine_
 __all__ = ["CalendarConnector", "CalendarError", "CursorError"]
 
 KIND = "calendar"
-SOURCE_KEYS = ("auth", "extract", "window", "into", "owner", "freshness")
+SOURCE_KEYS = ("auth", "extract", "window", "owner", "freshness")
 REFUSED_KEYS = {"select": "a calendar reads its whole feed: delete select"}
-INTO = "calls"
 # The keys an event only carries, which point at its people and their companies: its `calendar_event_id` names it.
 CARRIED = ("email", "domain")
 DEFAULT_AHEAD = "14d"
@@ -211,7 +210,7 @@ class CalendarConnector(Connector):
         self.ours = ours
         self.me = frozenset(e.strip().lower() for e in ours.addresses)
         self.company = frozenset(d.strip().strip(".").lstrip("@").lower() for d in ours.domains)
-        config = json.dumps([asdict(self.source.window), self.source.extract, self.source.into, sorted(self.me),
+        config = json.dumps([asdict(self.source.window), self.source.extract, sorted(self.me),
                              sorted(self.company), str(self.zone)], sort_keys=True)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
 
@@ -278,10 +277,9 @@ class CalendarConnector(Connector):
         record_keys = self._keys(instance)
         record = Record(id=instance.id, source=self.name, revision="", at=_stamp(instance.start),
                         keys=record_keys, fields=fields, body=instance.description,
-                        extract=self.source.extract or "none", into=self.source.into or INTO,
+                        extract=self.source.extract or "none",
                         carried=[k for k in CARRIED if k in record_keys])
-        whole = json.dumps([record.at, record.keys, record.fields, record.body, record.extract, record.into],
-                           sort_keys=True)
+        whole = json.dumps([record.at, record.keys, record.fields, record.body, record.extract], sort_keys=True)
         record.revision = hashlib.sha256(whole.encode()).hexdigest()[:16]
         return record
 

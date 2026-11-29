@@ -106,8 +106,7 @@ KEPT = ("", "bot_message", "thread_broadcast", "file_share", "me_message")
 DEAD_TOKEN = ("invalid_auth", "token_revoked", "token_expired", "account_inactive", "not_authed")
 SOURCE_KEYS = ("auth", "extract", "window", "channels", "bots", "owner", "freshness")
 _ELSEWHERE = "a slack source reads Slack's Web API and takes no url or command, so the token is not sent anywhere else"
-REFUSED_KEYS = {"url": f"{_ELSEWHERE}: delete url", "command": f"{_ELSEWHERE}: delete command",
-                "into": "a slack message is a record and never an article: delete into"}
+REFUSED_KEYS = {"url": f"{_ELSEWHERE}: delete url", "command": f"{_ELSEWHERE}: delete command"}
 _CURSOR = "slack1."
 _WORD = re.compile(r"^[a-z][a-z0-9_.:,]{0,80}$")
 _ID = re.compile(r"^([A-Z0-9]{2,32}):([0-9]{1,12}\.[0-9]{6})$")

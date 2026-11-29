@@ -1,9 +1,8 @@
 """Curation: which articles a collection holds, and so which records are in the working set.
 
-The working set is every article whose status is `active`. A record is in scope, and so extracted, when one of its
-keys binds it to an article in the working set, and held when it binds only to articles out of it. A record bound to
-none is held when it names a collection a curator keeps, and extracted otherwise, so a workspace with no curator
-extracts what it lists.
+The working set is every article whose status is `active`. A record is in scope, and so extracted, when an article in
+the working set, in any collection, has one of its keys, one it only carries too, or was admitted from it, as
+`in_scope` says. Any other record stays unread, whatever curators there are.
 
 A curator, `<collection>/curator.md`, runs on its collection through `compile.run_agent`, held to the compilation cap
 and recorded like any run. Its tools, on every run:
@@ -57,18 +56,16 @@ from .connectors import CONNECTORS
 from .errors import CerebroError
 from .evidence import Evidence, EvidenceError, Item, KeepJudge, Starter, _item, fingerprint, gather
 from .expiry import KIND as EXPIRE
-from .facts import SAVED, Extraction
+from .facts import SAVED, Extraction, record_name
 from .fetch import askable, fetch_tool
 from .held import (
     FIRST_RUN_KEY,
     OWN_SIDE,
-    Held,
-    held_for,
     own_names,
     passed_first_run,
     pinned_waiting,
 )
-from .identity import ADMITTED_FROM, follow, reached, redirects, working, would_bind
+from .identity import ADMITTED_FROM, admitted_from, follow, naming_keys, redirects, working
 from .lookup import LINKED, Lookup, OperationError
 from .models import Decider, ModelSpec
 from .project import read_ours
@@ -105,7 +102,6 @@ __all__ = [
     "own_values",
     "proposing",
     "run_curator",
-    "unbuilt",
     "working_set",
 ]
 
@@ -147,28 +143,11 @@ def working_set(store: Store) -> list[Identity]:
             if working(store, article.identity.id)]
 
 
-def in_scope(store: Store, record: Record, *, curated: Collection[str] = ()) -> bool:
-    """Whether a listed record is extracted. It is when a key binds it to an article in the working set, and not
-    when it binds only to articles out of it. One bound to none is held when its collection, `into`, is one of
-    `curated`, the collections a curator keeps, and extracted otherwise. A key the record only carries counts here,
-    as the domain of a part's parties puts the part in scope with its parent, though it binds the part to nothing."""
-    ids = reached(store, record)
-    if ids:
-        return any(working(store, id) for id in ids)
-    return not (record.into and record.into in curated)
-
-
-def unbuilt(agents: list[Agent]) -> list[str]:
-    """A line for each thing an agent file asks for that the workspace skips, naming the file, so nothing is skipped
-    in silence: a curator that declares no evidence, which reads no held record."""
-    lines = []
-    for agent in agents:
-        name = f"agents/{agent.id}.md"
-        if agent.role == "curator" and not agent.evidence:
-            lines.append(f"{name} declares no evidence, so it reads no held record and runs on its "
-                         "tools alone: add - held: {} under evidence: to read what its sources hold for "
-                         f"{agent.target}")
-    return lines
+def in_scope(store: Store, record: Record) -> bool:
+    """Whether a model reads a listed record: an article in the working set, in any collection, has one of its keys,
+    one it only carries too, or was admitted from it."""
+    ids = [id for key, values in record.keys.items() for value in values for id in store.bound(key, str(value))]
+    return any(working(store, id) for id in [*ids, *admitted_from(store, record)])
 
 
 def _reads(agent: Agent) -> set[str]:
@@ -207,17 +186,13 @@ def nothing_to_weigh(agent: Agent, *, lookup: Lookup, store: Store, functions: d
                      workspace: Workspace | None, root: Path, clock: Clock, sources: Mapping[str, Connector],
                      ours: Any = None) -> bool:
     """Whether the curator `agent` has nothing to propose from: no source answers its questions, no other curator's
-    proposal waits on its collection, its sources hold no record for its collection, whether or not its file reads
-    them, and its other evidence lines gather nothing. A line that does not read is its run's to say, so the curator
-    is asked."""
+    proposal waits on its collection, and its evidence lines gather nothing. A line that does not read is its run's to
+    say, so the curator is asked."""
     if askable(sources) or _on_yours(store, agent):
         return False
-    if held_for(store, agent.target, sorted(sources), ours=ours).total:
-        return False
-    lines = [line for line in agent.evidence if line.kind != "held"]
     try:
-        gathered = gather(replace(agent, evidence=lines), lookup, functions, workspace, writers=[agent.id], root=root,
-                          now=clock(), sources=sources)
+        gathered = gather(agent, lookup, functions, workspace, writers=[agent.id], root=root, now=clock(),
+                          sources=sources)
     except Exception:  # noqa: BLE001 - the run says what the gather could not read
         return False
     return not any(entry.items or entry.files for entry in gathered)
@@ -282,13 +257,13 @@ def left_first_run(store: Store) -> bool:
 
 def renewed(store: Store, sources: Collection[str], article: str, payload: Mapping[str, Any], since: str) -> bool:
     """Whether something new names what a deferred admit of `article` named: a record one of `sources` holds, dated
-    after `since`, that the admit's keys or name would bind. A deferral holds until then."""
+    after `since`, that carries one of the admit's keys. A deferral holds until then."""
     keys = {str(k): list(v) for k, v in dict(payload.get("keys") or {}).items() if isinstance(v, list)}
-    name = str(payload.get("name") or payload.get("title") or "")
     for source in sources:
         for row in store.state(f"held:{source}") or []:
             record = record_from(row)
-            if record.at and since and record.at > since and would_bind(store, article, keys, name, record):
+            if record.at and since and record.at > since and any(
+                    str(v).lower() in {str(x).lower() for x in record.keys.get(k, [])} for k, vs in keys.items() for v in vs):
                 return True
     return False
 
@@ -774,8 +749,7 @@ def _admit(store: Store, target: str, payload: dict[str, Any], by: Caller, at: s
     instructions on it."""
     applied, note = _landed(store, target, payload, by, at, reason)
     ref = payload.get("record")
-    if isinstance(ref, dict) and _lands_in(store, ref, applied["article"].rpartition("/")[0]):
-        # the article binds the record of its own collection it was made of
+    if isinstance(ref, dict):  # the article reads the record it was made of
         update_state(store, ADMITTED_FROM, lambda kept: {**(kept or {}),
                                                          f"{ref['source']}:{ref['id']}": applied["article"]})
     said = instruct(store, applied["article"], str(payload["instructions"]), by, at) \
@@ -848,12 +822,6 @@ def _held_elsewhere(store: Store, target: str, keys: dict[str, list[str]]) -> tu
 
 def _stays(key: str, value: str, other: str) -> str:
     return f"The key {key} {value} stays on {other}, which holds it, so it is not added."
-
-
-def _lands_in(store: Store, ref: dict[str, Any], collection: str) -> bool:
-    """Whether the held record `ref` names, by source and id, lands in `collection`, as its listing says."""
-    return any(row.get("id") == ref.get("id") and row.get("into") == collection
-               for row in store.state(f"held:{ref.get('source')}") or [])
 
 
 def _set_fields(store: Store, article: str, payload: dict[str, Any], by: Caller, at: str) -> dict[str, Any]:
@@ -1085,11 +1053,11 @@ def _refusing(call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
         return {"refused": str(error), "note": f"refused: {error}"}
 
 
-def _with_record(keys: dict[str, list[str]], found: Held) -> dict[str, list[str]]:
-    """An admit's keys with those its held record names it by. A key the record only carries binds nothing, whoever
+def _with_record(keys: dict[str, list[str]], found: Record) -> dict[str, list[str]]:
+    """An admit's keys with those that name the record it is made of, never one the record only carries, whoever
     gives it."""
-    out = {key: values for key, values in keys.items() if key not in found.carried}
-    for key, values in found.naming().items():
+    out = {key: values for key, values in keys.items() if key not in (found.carried or ())}
+    for key, values in naming_keys(found).items():
         out[key] = list(dict.fromkeys([*out.get(key, []), *values]))
     return out
 
@@ -1387,43 +1355,34 @@ class _Curation:
 
     # -- admit by a held record, or several
 
-    def held_map(self, refs: list[Any]) -> dict[tuple[str, str], Held]:
-        """The records held for this collection that `refs` name, by source and id, read once for a call however
-        many it names, and weighing no other held record."""
+    def held_map(self, refs: list[Any]) -> dict[tuple[str, str], Record]:
+        """The unread records the listings of this workspace's sources keep that `refs` name, by source and id, read
+        once for a call however many it names."""
         named = {_ref(ref) for ref in refs}
-        return {(h.source, h.id): h for h in held_for(self.store, self.collection, self.sources, limit=None,
-                                                       ours=self.ours, only=named).items}
+        return {(r.source, r.id): r for source in dict.fromkeys(s for s, _ in named) if source in self.sources
+                for r in map(record_from, self.store.state(f"held:{source}") or []) if (r.source, r.id) in named}
 
-    def held(self, ref: Any, held: dict[tuple[str, str], Held] | None = None) -> Held:
-        """The held record of this collection an admit names by its source and id, from `held` when given."""
+    def held(self, ref: Any, held: dict[tuple[str, str], Record] | None = None) -> Record:
+        """The unread record an admit names by its source and id, from `held` when given."""
         source, id = _ref(ref)
         if not source or not id:
-            raise CurateError("admit: a record names its source and its id, as your held list gives them")
+            raise CurateError("admit: a record names its source and its id, as fetch gives them")
         found = (self.held_map([ref]) if held is None else held).get((source, id)) or self.told(source, id)
         if found is None:
-            raise CurateError(f"admit: no record of {source} with id {id} is held for {self.collection}: give one your "
-                              "held list shows, or admit by name and keys")
+            raise CurateError(f"admit: no unread record of {source or 'a source'} has the id {id}: admit it by name "
+                              "and keys")
         return found
 
-    def told(self, source: str, id: str) -> Held | None:
-        """The told record an accepted admit of this collection cites, as a held record an admit is made from, or
-        None. It never sits on the held list."""
+    def told(self, source: str, id: str) -> Record | None:
+        """The told record an accepted admit of this collection cites, named as that admit names it, as an unread
+        record an admit is made from, or None."""
         record = self.store.record(id) if source == TOLD else None
         row = next((p for p in proposals(self.store, "accepted") if p.kind == "article.admit" and not carried_out(p)
                     and id in p.cites and p.target.startswith(self.collection + "/")), None)
         if record is None or row is None:
             return None
-        return Held(TOLD, id, str(row.payload.get("name") or row.payload.get("title") or record.body), at=record.at)
-
-    def held_there(self, collection: str, ref: Any) -> Held:
-        """The held record of another collection a proposal names by its source and id."""
-        source, id = _ref(ref)
-        found = next((h for h in held_for(self.store, collection, self.sources, limit=None, ours=self.ours,
-                                          only={(source, id)}).items if (h.source, h.id) == (source, id)), None)
-        if found is None:
-            raise CurateError(f"admit: no record of {source or 'a source'} with id {id or '?'} is held for {collection}: "
-                              f"admit it by name and keys with collection {collection}")
-        return found
+        named = str(row.payload.get("name") or row.payload.get("title") or record.body)
+        return replace(record, fields={**record.fields, "name": named})
 
     def admit_records(self, records: list[Any], reason: str, group: str) -> dict[str, Any]:
         """Admit several held records in one call, each with its own reason or the call's, under one group, and
@@ -1440,7 +1399,7 @@ class _Curation:
                 found = self.held(ref, held)
                 if not said.strip():
                     raise CurateError("admit: give a one-line reason, for the call or for this record")
-                done = self.admit(found.name, found.naming(), f"{said} ({group})" if group else said, group=group,
+                done = self.admit(record_name(found), naming_keys(found), f"{said} ({group})" if group else said, group=group,
                                   record=(found.source, found.id))
             except (CurateError, Gone) as error:
                 out["refused"][label] = str(error)
@@ -1475,7 +1434,7 @@ class _Curation:
             except CurateError as error:
                 refused[_label(ref)] = str(error).replace("admit:", "leave_out:", 1)
                 continue
-            rows.append({"name": found.name, "source": found.source, "id": found.id})
+            rows.append({"name": record_name(found), "source": found.source, "id": found.id})
         if not refs:
             if not name.strip():
                 raise CurateError("leave_out: name the candidate, or give a record your held list shows")
@@ -1740,12 +1699,13 @@ class _Curation:
                     raise CurateError(f"admit: instructions are a note to the writers of your own collection, so a "
                                       f"proposal for {other} takes none: put what its curator should know in reason")
                 if record and other is not None:
-                    found = self.held_there(other, record)  # the parent of what it found, held for that collection
-                    return self.admit_elsewhere(other, name.strip() or found.name, _with_record(keys, found),
+                    found = self.held(record)  # the parent of what it found
+                    return self.admit_elsewhere(other, name.strip() or record_name(found), _with_record(keys, found),
                                                 reason, (found.source, found.id), fields)
                 if record:
                     found = self.held(record)
-                    return admit_named(name.strip() or found.name, _with_record(keys, found), (found.source, found.id))
+                    return admit_named(name.strip() or record_name(found), _with_record(keys, found),
+                                       (found.source, found.id))
                 if other is None:
                     return admit_named(name, keys)
                 return self.admit_elsewhere(other, name, keys, reason, fields=fields)
@@ -2190,7 +2150,7 @@ def _curator_tools(curation: _Curation, lookup: Lookup, agent_tools: dict[str, C
     questions, and every tool an app gives agents."""
     own = curation.tools()
     tools = agent_surface(lookup, curation.caller) + list(own.values())
-    tools += [fetch_tool(sources, curation.store)] if askable(sources) else []
+    tools += [fetch_tool(sources)] if askable(sources) else []
     return tools + [bind(tool, curation.caller, workspace) for tool in agent_tools.values()]
 
 

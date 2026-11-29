@@ -506,14 +506,10 @@ def title(record: Record) -> str:
 
 def context_of(record: Record) -> dict[str, str]:
     """What the extractor is shown of a record beside its text, its date and its title, from what the record
-    carries, each as the record gives it: the collection it is filed under, its source, each header line or key
-    under its own word, each other field that holds plain values, who on it is on the workspace's own side, from
+    carries, each as the record gives it: its source, each header line or key under its own word, each other field that holds plain values, who on it is on the workspace's own side, from
     its `ours` field, and who made a record kept whole. A field of nested values is left out, and so is the title,
     which is shown as the title. Nothing here knows what any header names: the extractor reads them."""
-    shown: dict[str, str] = {}
-    if record.into:
-        shown["filed under"] = _line(record.into)
-    shown["source"] = _line(record.source)
+    shown: dict[str, str] = {"source": _line(record.source)}
     for name, value in [*record.keys.items(), *record.fields.items()]:
         word = _line(str(name))
         if not word or word in ("title", "ours") or word in shown or (plain := _plain(value)) is None:

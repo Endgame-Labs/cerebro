@@ -1,20 +1,19 @@
-"""One pass over a workspace: list, curate, extract, link, compile, render. A pass runs what is due and nothing else.
+"""One pass over a workspace: list, curate, extract, compile, render. A pass runs what is due and nothing else.
 
 - **List.** Each source lists what changed since the cursor the last pass kept for it, page by page. With no facts
   layer, no source is listed, so its cursor waits for one.
 - **Curate.** Each due curator decides what its collection holds before anything is extracted, so what it admits is
   in scope for this pass. Curators run one at a time, in `curate.curator_order`, so a pass admits the same whatever
   the timing. Only writers run side by side.
-- **Hold.** A listed record out of scope is held, its listing kept without a body under `held:<source>`, and tested
-  again each pass: once a curator admits its article it is extracted. At most `HELD_MAX` are held per source.
+- **Keep the listing.** A listed record out of scope, one no article in the working set has a key of or was admitted
+  from, is not read: its listing is kept without a body under `held:<source>`, and tested again each pass, so it is
+  read once an article gets one of its keys. At most `HELD_MAX` are kept per source.
 - **Extract.** A record its source removed has its facts retracted, so the articles that read them become due. Each
   record in scope is fetched whole and handed to the facts layer, held to the extraction cap and its cost kept,
   unless its source extracts it into `records` or `none`. Its fields go to the facts layer too, one fact a field. A
   record that fails is reported and tried again next pass. A source's cursor moves once its records were handed over.
 - **Kept records.** Each record an app kept or revised since the last pass is extracted the same way, a revision
   replacing what the record gave before.
-- **Link.** Each fact is linked to its articles, as `identity` says, a near match judged by the decision model. An
-  article born after its facts were kept has every current fact linked again by the keys kept under `keys:<source>`.
 - **Compile.** Each article a due writer writes compiles through the app, side by side up to `compile.concurrency`,
   one collection at a time in the order `collection_order` gives. One article's failure stops no other.
 - **Render.** Last, each writer's `rendered:` parts are written by code, with no model, and its copy is written.
@@ -45,21 +44,18 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import json
 import logging
 import os
 import posixpath
 import threading
 import uuid
 import weakref
-from collections import deque
 from collections.abc import Callable, Collection, Iterator
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta, tzinfo
 from functools import partial
-from itertools import islice
 from typing import TYPE_CHECKING, Any
 
 from . import rendered
@@ -70,7 +66,6 @@ from .budget import (
     BudgetError,
     BudgetSpent,
     Caps,
-    Held,
     HeldForRoom,
     Stopped,
     UnpricedModel,
@@ -120,7 +115,6 @@ from .facts import (
     ExtractionFailed,
     Fact,
     _Hooks,
-    field_name,
     revision_of,
     saved_revision,
 )
@@ -132,32 +126,17 @@ from .held import (
     keep_own,
     pass_first_run,
     reweigh_own,
-    waits_for_own,
     weighed,
 )
-from .identity import (
-    DecisionJudge,
-    follow,
-    kept_off,
-    link,
-    link_ties,
-    linked_keys,
-    near_pool,
-    own_articles,
-    reached,
-    redirects,
-    ties,
-    working,
-)
+from .identity import follow, linked_keys, naming_keys, redirects, working
 from .lookup import OperationError
-from .models import DecisionError, ModelSpec, cost
+from .models import ModelSpec, cost
 from .private import make_file, make_folder
 from .project import read_ours, read_schedule, zone_of
 from .records import (
     ACCEPTED,
     RETRACTS,
     RETRY,
-    TOLD,
     Claimed,
     decided_by_caller,
     extract_told,
@@ -171,7 +150,7 @@ from .records import (
 from .rendered import descriptions
 from .run import WROTE_NOTHING, Run
 from .source import read_source, span
-from .store import MENTIONS, RECORD, SUBJECT, Store, own_key, record_from, update_state
+from .store import Store, own_key, record_from, update_state
 
 if TYPE_CHECKING:
     from .app import Cerebro
@@ -205,7 +184,7 @@ class Progress:
 
 @dataclass
 class PassResult:
-    """What one pass did: records listed by source, read whole, and the facts extracted, retracted and linked; the
+    """What one pass did: records listed by source, read whole, and the facts extracted and retracted; the
     articles compiled and the runs; and why each agent was due, ran and wrote nothing, failed or was skipped. `held`
     names each run held for room under a cap, which runs on a later pass and is no failure. `notices` name what was
     read but not acted on, and `warnings` what went wrong around an article that stands.
@@ -221,7 +200,6 @@ class PassResult:
     read: int = 0
     extracted: int = 0
     retracted: int = 0
-    linked: int = 0
     compiled: list[str] = field(default_factory=list)
     runs: list[Run] = field(default_factory=list)
     due: dict[str, str] = field(default_factory=dict)
@@ -286,7 +264,7 @@ def _sources_held(workspace: Cerebro, result: PassResult) -> str:
 def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = None,
              agents: bool = True, say: Callable[[str], None] | None = None, curators: bool = True,
              on: Callable[[Progress], None] | None = None, articles: Collection[str] | None = None) -> PassResult:
-    """One pass over `workspace`: list, curate, extract, link, compile, each agent only when it is due. `scheduled`, as
+    """One pass over `workspace`: list, curate, extract, compile, each agent only when it is due. `scheduled`, as
     under `serve`, checks only the sources whose freshness window has passed; otherwise every source is checked now,
     or the one named `only`. With `agents` false, as `distill` runs it, no agent runs. With `curators` false, as the
     first run builds what a person approved, no curator runs and the writers do. With `articles`, only those are
@@ -308,13 +286,12 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
         if agents and curators:
             _curate(workspace, result)
         if not until:
-            result.tell("stage     extract: reading what the sources listed into facts, and linking them")
+            result.tell("stage     extract: reading what the sources listed into facts")
             if workspace.extraction is not None:
                 _leave_no_retract_half_done(workspace, result)
-            _link(workspace, _extract_all(workspace, sources, result) + _extract_kept(workspace, result), result)
+            own_facts(workspace, _extract_all(workspace, sources, result) + _extract_kept(workspace, result))
             if workspace.lookup.extraction is not None:
                 _retry_told(workspace, result)
-    _link_born(workspace, result)
     if workspace.extraction is not None:
         result.notices += workspace.class_notices()
     if agents:
@@ -1478,7 +1455,7 @@ def decide(workspace: Cerebro, record: Record | Any, ahead: Ahead | None = None)
     when its source says it is gone, else got and read. A record listed, or held before, is held while the first run
     holds it or while it is out of scope, lands only its fields when its source reads it for that or for nothing,
     is held while a first run's build runs when it is dated before the first day the build reads, no admit a
-    person accepted names it and it binds no article of its own collection such an admit made, and is got and read
+    person accepted names it and no article such an admit made has a key that names it, and is got and read
     otherwise. With no `ahead` the record is one the pass got whole: its source reads it for nothing,
     the extraction cap refuses it, or it is read into facts."""
     if not isinstance(record, Record):
@@ -1493,13 +1470,13 @@ def decide(workspace: Cerebro, record: Record | Any, ahead: Ahead | None = None)
         return Decision(TAKE)
     if ahead.discovering and record.id in ahead.first:  # held for the first run's discovery: it waits for the decision
         return Decision(HOLD, FIRST_HOLD)
-    if not in_scope(workspace.store, record, curated=ahead.curated):
-        return Decision(HOLD, "it binds only articles out of the working set" if reached(workspace.store, record) else
-                        f"no article binds it, so it waits for the curator of {record.into}")
+    if not in_scope(workspace.store, record):
+        return Decision(HOLD)
     if record.extract in ("records", "none"):
         return Decision(NOTHING, f"its source extracts it into {record.extract}")
-    if before_cut(record.at, ahead.since) and (record.source, record.id) not in ahead.asked and not (
-            record.into and any(id in ahead.approved for id in own_articles(workspace.store, record))):
+    if before_cut(record.at, ahead.since) and (record.source, record.id) not in ahead.asked and not any(
+            id in ahead.approved for key, values in naming_keys(record).items() for value in values
+            for id in workspace.store.bound(key, str(value))):
         return Decision(HOLD, OLDER_HOLD)
     return Decision(TAKE)
 
@@ -1635,12 +1612,7 @@ def _extract_source(workspace: Cerebro, listed: _Listed, ahead: Ahead, result: P
     held = {row["id"]: record_from(row) for row in was_held if row["id"] not in ahead.gone and row["id"] not in fresh}
     handled = {*tried, *ahead.gone, *fresh, *(row["id"] for row in was_held)}
     ahead = replace(ahead, first=first)
-    taken = {row["id"] for row in was_held if row.get("read") and row["id"] in held}
-    for id in list(taken):  # read before, unchanged: it stays held only while it waits for its own article
-        if not waits_for_own(workspace.store, held[id], ahead.curated):
-            held.pop(id)
-            taken.discard(id)
-    going = [*(record for record in held.values() if record.id not in taken), *listed.records]
+    going = [*held.values(), *listed.records]
     early = _Early(workspace, connector)  # what is asked ahead is let go however the turns end
     try:
         for done, record in enumerate(going, 1):
@@ -1654,9 +1626,6 @@ def _extract_source(workspace: Cerebro, listed: _Listed, ahead: Ahead, result: P
                     result.older.add(f"{name}/{record.id}")
                 continue
             held.pop(record.id, None)
-            if waits_for_own(workspace.store, record, ahead.curated):  # read, and held for its own collection's curator
-                held[record.id] = replace(record, body=None)
-                taken.add(record.id)
             _keep_keys(workspace, name, record)
             if decision.act == NOTHING:  # its text is read for nothing: its fields, as listed, still go
                 if not _extract_fields(workspace, name, record, result, landed):
@@ -1667,8 +1636,7 @@ def _extract_source(workspace: Cerebro, listed: _Listed, ahead: Ahead, result: P
                 waiting.append(record.id)
     finally:
         early.close()
-    rows = {id: asdict(record) | {"listed_at": first.get(record.id, now)} | ({"read": True} if record.id in taken else {})
-            for id, record in held.items()}
+    rows = {id: asdict(record) | {"listed_at": first.get(record.id, now)} for id, record in held.items()}
     _keep_extracted(workspace, listed, handled, waiting, rows, result)
     result.step("distill", "end", name, mark="warning" if waiting else "done",
                 text=f"{_n(result.read - read, 'record')} • {_n(result.extracted - facts, 'fact')}",
@@ -1766,9 +1734,7 @@ def _extract_whole(workspace: Cerebro, record: Record, result: PassResult, lande
 def _extract_fields(workspace: Cerebro, name: str, record: Record, result: PassResult,
                     landed: list[tuple[Fact, Record]]) -> bool:
     """Hand the fields a source gives a record in scope to the facts layer, one fact a field, each value as the
-    source gave it, held to the extraction cap and its cost kept, and add their facts to `landed`. A record that gives
-    no name of its own is named as the one article of its own it binds.
-    A failure is reported and gives False, so the record waits for the next pass, and the pass goes on."""
+    source gave it, held to the extraction cap and its cost kept, and add their facts to `landed`. A failure is reported and gives False, so the record waits for the next pass, and the pass goes on."""
     if workspace.extraction is None:
         return True
     if not record.fields:  # nothing to say, and a field fact standing from before no longer holds: no model call
@@ -1778,14 +1744,10 @@ def _extract_fields(workspace: Cerebro, name: str, record: Record, result: PassR
             result.failed[f"sources/{name}/{record.id}#fields"] = f"{type(error).__name__}: {error}"
             return False
         return True
-    worded = record
-    own = own_articles(workspace.store, record)
-    if not _gives_a_name(record) and len(own) == 1 and (article := workspace.store.article(own[0])) and article.identity.title:
-        worded = replace(record, keys={**record.keys, "name": [article.identity.title]})  # never named by its id
     model, extracted = workspace.models["extraction"], Extracted([])
     try:
         workspace.ledger.check("extraction", workspace.clock(), model)
-        extracted = workspace.extraction.extract_fields(worded)
+        extracted = workspace.extraction.extract_fields(record)
     except ExtractionFailed as error:
         extracted = error.spent
         result.failed[f"sources/{name}/{record.id}#fields"] = f"{type(error).__name__}: {error}"
@@ -1800,12 +1762,6 @@ def _extract_fields(workspace: Cerebro, name: str, record: Record, result: PassR
     result.extracted += len(extracted.facts)
     landed += [(fact, record) for fact in extracted.facts]
     return True
-
-
-def _gives_a_name(record: Record) -> bool:
-    """Whether a record gives a name of its own: a `name` key, or a `name`, `title` or `subject` field."""
-    return any(str(v).strip() for v in record.keys.get("name", [])) or any(
-        isinstance(record.fields.get(k), str) and record.fields[k].strip() for k in ("name", "title", "subject"))
 
 
 KEPT_CURSOR, KEPT_FAILED = own_key("cursor", "kept"), own_key("failed", "kept")  # how far into the store's changes kept records were read
@@ -1975,17 +1931,16 @@ def _gone_at_source(workspace: Cerebro, name: str, id: str, result: PassResult, 
 
 
 def _keep_keys(workspace: Cerebro, name: str, record: Record | str) -> None:
-    """Keep the keys of a record just extracted, or forget those of a record removed, under `keys:<source>`, the
-    names of those it only carries under `carried:<source>`, and the name a field of it gives under `name:<source>`,
-    so its facts can be linked again when an article is born, as landing linked them. A record with no keys keeps
-    nothing. A removed id that is not text, such as a number, is taken by its text, as the store keeps it."""
+    """Keep the keys of a record just extracted, or forget those of a record removed, under `keys:<source>`, and who
+    on it is on the workspace's own side under `ours:<source>`, for the label its facts carry. A record with no keys
+    keeps none. A removed id that is not text, such as a number, is taken by its text, as the store keeps it."""
     key = f"keys:{name}"
     kept = workspace.store.state(key) or {}
     if not isinstance(record, Record):
         record = str(record)
         if record in kept:
             update_state(workspace.store, key, lambda now: {k: v for k, v in (now or {}).items() if k != record})
-        for each in (f"ours:{name}", f"carried:{name}", f"name:{name}"):
+        for each in (f"ours:{name}",):
             if record in (workspace.store.state(each) or {}):
                 update_state(workspace.store, each, lambda now: {k: v for k, v in (now or {}).items() if k != record})
         return
@@ -1993,116 +1948,11 @@ def _keep_keys(workspace: Cerebro, name: str, record: Record | str) -> None:
         keys = linked_keys(record) if record.keys else None
         update_state(workspace.store, key, lambda now: {**{k: v for k, v in (now or {}).items() if k != record.id},
                                                     **({record.id: keys} if keys else {})})
-    carried = [k for k in record.carried or () if k in record.keys]
-    if (workspace.store.state(f"carried:{name}") or {}).get(record.id) != (carried or None):
-        update_state(workspace.store, f"carried:{name}", lambda now: {
-            **{k: v for k, v in (now or {}).items() if k != record.id}, **({record.id: carried} if carried else {})})
-    named = field_name(record)
-    if (workspace.store.state(f"name:{name}") or {}).get(record.id) != (named or None):
-        update_state(workspace.store, f"name:{name}", lambda now: {
-            **{k: v for k, v in (now or {}).items() if k != record.id}, **({record.id: named} if named else {})})
     # the names of the parties on it who are yours, as its source says, kept for the label its facts carry
     names = [str(n) for n in record.fields.get("ours") or [] if str(n).strip()]
     if (workspace.store.state(f"ours:{name}") or {}).get(record.id) != (names or None):
         update_state(workspace.store, f"ours:{name}", lambda now: {**{k: v for k, v in (now or {}).items()
                                                                  if k != record.id}, **({record.id: names} if names else {})})
-
-
-LINKED = own_key("linked", "articles")  # each article every current fact was linked to, by a digest of its keys then
-
-
-def _link(workspace: Cerebro, landed: list[tuple[Fact, Record]], result: PassResult) -> None:
-    """Link each fact to its articles, in order, on this thread. The ties of up to `compile.concurrency` facts are
-    worked out at once, so their judge calls wait side by side. With a decision model, a near match goes to its judge,
-    each call held to the extraction cap as `budget.Held` holds it, under the fact's id, priced on the decision
-    model. The working set is read once for every near match. A fact whose judge fails is linked by its other ties,
-    and one line in `failed` counts them and names the first error. Results match one fact at a time only while
-    `ties` reads nothing `link_ties` writes, and linking changes no article."""
-    learned, model = stamp(workspace.clock()), workspace.models["decision"]
-    width = max(1, int((workspace.settings.get("compile") or {}).get("concurrency") or 8))
-    waiting, among = iter(landed), near_pool(workspace.store) if workspace.decider is not None else []
-    asked: deque[tuple[Fact, Record, Future[list[tuple[str, str]]]]] = deque()
-    missed: list[DecisionError] = []
-
-    def ask(fact: Fact, record: Record) -> tuple[Fact, Record, Future[list[tuple[str, str]]]]:
-        judge = None if workspace.decider is None else DecisionJudge(
-            Held(workspace.decider, workspace.ledger, "extraction", model, workspace.clock, fact.id))
-        return fact, record, pool.submit(ties, workspace.store, fact, record, judge, among=among)
-
-    with ThreadPoolExecutor(max_workers=width) as pool:
-        asked.extend(ask(*pair) for pair in islice(waiting, width))
-        while asked:
-            fact, record, made = asked.popleft()
-            try:
-                if isinstance(failed := made.exception(), DecisionError):
-                    missed.append(failed)
-                    made = pool.submit(ties, workspace.store, fact, record)
-                result.linked += bool(link_ties(workspace.store, fact.id, made.result(), learned))
-            except Exception as error:  # noqa: BLE001 - one fact's failure is reported, and the rest go on
-                result.failed[f"facts/{fact.id}"] = f"{type(error).__name__}: {error}"
-            asked.extend(ask(*pair) for pair in islice(waiting, 1))
-    if missed:
-        count = "1 fact" if len(missed) == 1 else f"{len(missed)} facts"
-        result.failed["facts"] = f"linking {count} by a near match failed: {missed[0]}"
-    own_facts(workspace, landed)
-
-
-def _link_born(workspace: Cerebro, result: PassResult) -> None:
-    """Link the facts kept before an article was born, or before its keys last changed, to it. Each article not seen
-    with its keys as they are, as `cerebro:linked:articles` keeps them, has every current fact linked again, by its
-    record's kept keys and by name, as `identity.link` does with no judge, so it costs no model call, once the facts
-    a record tied to it lose that tie, so a key taken off unties what it brought. A link already there is left."""
-    if workspace.extraction is None:
-        return
-    store = workspace.store
-    seen = store.state(LINKED) or {}
-    every = {a.identity.id: (a.identity.status, hashlib.sha256(json.dumps(a.identity.keys, sort_keys=True).encode())
-                             .hexdigest()[:16]) for c in store.collections() for a in store.query(c)}
-    born = [id for id, (_, digest) in every.items() if seen.get(id) != digest]
-    if not born:
-        return
-    changed = {id for id in born if id in seen and every[id][0] != "merged"}  # a merged one keeps its ties for a split
-    taken_off: dict[str, set[tuple[str, str]]] = {id: set() for id in changed}
-    for p in proposals(store, "accepted") if changed else []:
-        if p.kind == "article.link" and p.target in changed:
-            removed = ((p.applied or {}).get("keys") or {}).get("removed", {})
-            taken_off[p.target] |= {(k, v.lower()) for k, vs in removed.items() for v in vs}
-    moved, among = redirects(workspace.store), near_pool(store) if changed else []
-    keys: dict[str, dict[str, dict[str, list[str]]]] = {}
-    ours: dict[str, dict[str, list[str]]] = {}  # who each record marks as the workspace's own, which binds no namesake
-    only: dict[str, dict[str, list[str]]] = {}  # the keys each record only carries
-    named: dict[str, dict[str, str]] = {}  # the name a field of each record gives
-    learned = stamp(workspace.clock())
-    for fact in workspace.extraction.facts():
-        if fact.source not in keys:  # a source's records, or an app's kind's
-            keys[fact.source] = workspace.store.state(f"keys:{fact.source}") or {}
-            ours[fact.source] = workspace.store.state(f"ours:{fact.source}") or {}
-            only[fact.source] = workspace.store.state(f"carried:{fact.source}") or {}
-            named[fact.source] = workspace.store.state(f"name:{fact.source}") or {}
-        marked, own = ours[fact.source].get(fact.record), named[fact.source].get(fact.record)
-        record = Record(id=fact.record, source=fact.source, revision="", keys=keys[fact.source].get(fact.record, {}),
-                        fields={**({"ours": marked} if marked else {}), **({"name": own} if own else {})},
-                        carried=only[fact.source].get(fact.record, []))
-        if changed and fact.source != TOLD:  # a told fact is tied by its target, which no key of its record gives
-            for id in changed - set(reached(store, record)):
-                if RECORD in store.ties_of(fact.id).get(id, []):
-                    store.unlink(fact.id, [id], RECORD)
-            for id, how in kept_off(store, fact, record, among):
-                if id in changed:  # `link` below ties it again by what still holds, such as a key
-                    store.unlink(fact.id, [id], how)
-            carried = {(k, v.lower()) for m in fact.mentions for k, vs in m.keys.items() for v in vs}
-            for id in [id for id in changed if taken_off[id] & carried]:  # a judge's tie to it goes too: one row
-                if id not in {tied for tied, _ in ties(store, fact, record)}:
-                    store.unlink(fact.id, [id], SUBJECT)
-                    store.unlink(fact.id, [id], MENTIONS)
-        before = set(workspace.store.articles_of(fact.id))
-        try:
-            found = link(workspace.store, fact, record, at=learned)
-        except Exception as error:  # noqa: BLE001 - one fact's failure is reported, and the rest go on
-            result.failed[f"facts/{fact.id}"] = f"{type(error).__name__}: {error}"
-            continue
-        result.linked += bool({follow(id, moved) for id in found} - before)
-    update_state(store, LINKED, lambda now: {**(now or {}), **{id: digest for id, (_, digest) in every.items()}})
 
 
 # -- the order collections compile in ------------------------------------------------------------------------------
@@ -2361,7 +2211,6 @@ def _compile_due(workspace: Cerebro, due: list[tuple[Agent, str | None]], result
     for agent, _, article in plan:
         if fixed(agent) and workspace.store.article(article) is None:
             birth(workspace.store, agent, article, stamp(workspace.clock()))
-    _link_born(workspace, result)
     began = workspace.clock()  # when this pass's compile turns began, by the workspace's clock
     if plan:
         # due, not to write: whether each is written is known only once its compile has read what it reads
@@ -2815,15 +2664,11 @@ def _copy(workspace: Cerebro, article_id: str, result: PassResult) -> None:
 # -- a run by hand -------------------------------------------------------------------------------------------------
 
 
-def ready_by_hand(workspace: Cerebro, agent: Agent, articles: list[str]) -> list[str]:
-    """Ready a run by hand as a pass readies a due one: birth a fixed agent's article, then link to each article not
-    linked before the facts the workspace already holds. Gives a line for each fact that failed to link."""
+def ready_by_hand(workspace: Cerebro, agent: Agent, articles: list[str]) -> None:
+    """Ready a run by hand as a pass readies a due one: birth a fixed agent's article."""
     for article in articles:
         if fixed(agent) and workspace.store.article(article) is None:
             birth(workspace.store, agent, article, stamp(workspace.clock()))
-    result = PassResult()
-    _link_born(workspace, result)
-    return [f"{id}: {why}" for id, why in result.failed.items()]
 
 
 def left_by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Any, result: PassResult) -> None:

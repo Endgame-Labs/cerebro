@@ -17,9 +17,7 @@ from typing import TYPE_CHECKING, Any
 from .caller import Caller, describe
 from .connector import one_line
 from .errors import CerebroError
-from .identity import would_bind
 from .records import DecideResult, Decision, Review, proposals
-from .store import record_from, scrubbed
 
 if TYPE_CHECKING:
     from .app import Cerebro
@@ -32,7 +30,6 @@ __all__ = [
     "NotATerminal",
     "Walked",
     "agent_named",
-    "binds",
     "filed_by",
     "lines",
     "parse",
@@ -92,35 +89,13 @@ def parse(text: str) -> Answer | None:
     return Answer(choice, f"{after} {rest}".strip().lstrip(":").strip())
 
 
-def row(item: Review, held: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def row(item: Review) -> dict[str, Any]:
     """One proposal awaiting review as data: its id, kind and target, what accepting it would change, who filed it
-    and when, its reason, what it cites, what it carries, and under `binds` the held records an admit's keys would
-    bring in, as `binds` gives them."""
+    and when, its reason, what it cites, and what it carries."""
     p = item.proposal
     return {"id": p.id, "kind": p.kind, "target": p.target, "title": item.title, "change": item.change,
             "by": {"name": p.by.name, "kind": p.by.kind}, "at": p.at, "reason": p.reason, "cites": list(p.cites),
-            "payload": dict(p.payload), "binds": list(held or [])}
-
-
-def binds(workspace: Cerebro, item: Review) -> list[dict[str, Any]]:
-    """The records the sources hold back that an admit would bind and bring in once made, by the keys and name it
-    asks for, each with its source, id and fields, such as a status and a date, so a person sees what the article would be about. Masked of every
-    value the secrets store holds, since a held record's fields were never masked by a read of their own."""
-    if item.proposal.kind != "article.admit":
-        return []
-    payload = item.proposal.payload
-    keys = payload.get("keys") if isinstance(payload.get("keys"), dict) else {}
-    keys = {str(k): v for k, v in keys.items() if isinstance(v, list)}
-    title = str(payload.get("name") or payload.get("title") or "")
-    if not keys and not title:
-        return []
-    found = []
-    for source in sorted(workspace.connectors):
-        for row in workspace.store.state(f"held:{source}") or []:
-            held = record_from({"source": source, "revision": "", **row})  # with the keys it only carries
-            if would_bind(workspace.store, item.proposal.target, keys, title, held):  # as the store binds it
-                found.append({"source": source, "id": row["id"], "fields": row.get("fields") or {}})
-    return scrubbed(found, workspace.mask_every())  # every secret the store holds, read yet or not
+            "payload": dict(p.payload)}
 
 
 MAX_ACCEPTED = 10  # accepted proposals not carried out yet that a list names, one a line
@@ -153,12 +128,12 @@ def _with_curators(workspace: Cerebro) -> list[str]:
 
 def waiting(workspace: Cerebro, caller: Caller) -> list[dict[str, Any]]:
     """The proposals awaiting review by `caller`, oldest first, as `row` gives each, read through the app's review."""
-    return [row(item, binds(workspace, item)) for item in workspace.review(caller)]
+    return [row(item) for item in workspace.review(caller)]
 
 
-def lines(item: Review, n: int, of: int, held: list[dict[str, Any]] | None = None) -> list[str]:
+def lines(item: Review, n: int, of: int) -> list[str]:
     """How one proposal shows to a person: its id and place, its kind and target, the name and keys an admit gives,
-    what it would change, who filed it and when, why, what it cites, and each held record it would bring in."""
+    what it would change, who filed it and when, why, and what it cites."""
     p = item.proposal
     shown = [f"{p.id}  {n} of {of}, awaiting review",
              f"  {p.kind.removeprefix('article.').removeprefix('record.'):<8} {p.target}"]
@@ -177,9 +152,6 @@ def lines(item: Review, n: int, of: int, held: list[dict[str, Any]] | None = Non
              f"  why      {p.reason or 'no reason given'}"]
     if p.cites:
         shown.append(f"  cites    {', '.join(p.cites)}")
-    for record in held or []:
-        said = ", ".join(f"{k} {v}" for k, v in record["fields"].items() if v not in (None, "", [], {}))
-        shown.append(f"  binds    {record['source']} {record['id']}" + (f": {one_line(said, 160)}" if said else ""))
     return shown
 
 
@@ -216,7 +188,7 @@ def walk(workspace: Cerebro, caller: Caller, ask: Callable[[str], str] | None, s
         return walked
     if ask is None:
         for n, item in enumerate(found, 1):
-            for line in lines(item, n, len(found), binds(workspace, item)):
+            for line in lines(item, n, len(found)):
                 say(line)
         for line in held_lines(workspace):
             say(f"waiting   {line}")
@@ -233,7 +205,7 @@ def walk(workspace: Cerebro, caller: Caller, ask: Callable[[str], str] | None, s
                 say(f"{id}  {n} of {len(found)}, {row.status} since: {row.decision_reason or 'decided elsewhere'}")
                 continue
             item = now
-        for line in lines(item, n, len(found), binds(workspace, item)):
+        for line in lines(item, n, len(found)):
             say(line)
         answer = _ask(ask, say, id)
         if answer.choice == QUIT:

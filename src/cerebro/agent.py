@@ -32,7 +32,7 @@ from .apps import bind
 from .article import atx
 from .errors import CerebroError
 from .models import ENTRY_KEYS, ModelSettingsError, read_model
-from .store import LOGS, RELATIONS
+from .store import LOGS
 from .window import is_window, shaped
 
 __all__ = [
@@ -50,7 +50,7 @@ SCHEDULES = {"hourly": "1h", "daily": "1d", "weekly": "7d"}
 READ_TOOLS = ("query", "read")
 CURATOR_TOOLS = ("admit", "link", "instruct", "archive", "merge", "split", "fetch", "leave_out", "reject")
 EVIDENCE_OPTIONS = ("keep", "top", "keep_bar", "summary", "text_only")
-FACTS_KEYS = ("classes", "window", "mentions", "latest", "relation")
+FACTS_KEYS = ("classes", "window", "latest")
 FILES = ("facts", *LOGS)  # what a query reads as lines, not articles
 SITE = ("collections",)
 AUTHORITY_KEYS = ("admit", "archive", "merge", "split")
@@ -415,8 +415,9 @@ def _query(file: _File, n: int, kind: str, value: Any, curates: bool) -> None:
         if (key == "window" or shaped(filter_value)) and not is_window(filter_value):
             raise file.fail(f"{where} {key} {filter_value!r} is no window: write one such as last_30_days, "
                             "next_14_days, before_last_365_days, this_quarter or this_fiscal_year")
-        if source == "facts" and str(key).lower() == "relation" and filter_value not in RELATIONS:
-            raise file.fail(f"{where} relation {filter_value!r} is not {' or '.join(RELATIONS)}: use one")
+        if source == "facts" and str(key).lower() in ("mentions", "relation"):
+            raise file.fail(f"{where} from facts takes no {key}: a fact reaches an article by the keys it carries, "
+                            f"so delete {key}")
         if source == "facts" and str(key).lower() == "speaker_side":
             if str(filter_value).lower() not in ("yours", "theirs", "unknown"):
                 raise file.fail(f"{where} speaker_side {filter_value!r} is not yours, theirs or unknown: use one")
@@ -504,26 +505,14 @@ def _evidence(file: _File, value: Any, curates: bool) -> list[EvidenceLine]:
                 raise file.fail(f"evidence {n}, facts window {args['window']!r} is no window: write one such as "
                                 "last_30_days or this_quarter")
             _kinds(file, f"evidence {n}, facts", "classes", args.get("classes", []))
-            relation = args.get("relation", [*RELATIONS])
-            if not (relation in RELATIONS or (isinstance(relation, list) and relation
-                                              and all(r in RELATIONS for r in relation))):
-                raise file.fail(f"evidence {n}, facts relation is {relation!r}: write {' or '.join(RELATIONS)}, or "
-                                "a list of them, as relation: subject")
-            for flag in ("mentions", "latest"):
-                if flag in args and not isinstance(args[flag], bool):
-                    raise file.fail(f"evidence {n}, facts {flag} is {args[flag]!r}: write true or false")
+            if "latest" in args and not isinstance(args["latest"], bool):
+                raise file.fail(f"evidence {n}, facts latest is {args['latest']!r}: write true or false")
         elif kind in ("articles", "files"):
             _paths(file, n, kind, args)
         elif kind in ("query", "left"):
             _query(file, n, kind, args, curates)
         elif kind == "sql":
             _sql(file, n, args)
-        elif kind == "held":  # the records held for a curator's collection: held.py reads and checks the line
-            from .held import check_line
-            extra = sorted(set(args) - {"limit", "fields"}, key=str) if isinstance(args, dict) else []
-            at = ("evidence", n - 1, kind, extra[0]) if extra else ()
-            args = check_line(args, curates,
-                              lambda problem, n=n, at=at: file.fail(f"evidence {n}, held: {problem}", *at))
         elif kind == "script":
             if not isinstance(args, dict) or not isinstance(args.get("run"), str) or not args["run"].strip():
                 raise file.fail(f"evidence {n}, script takes run, the script's path in the workspace's folder: write "
@@ -1011,7 +1000,7 @@ def _listed_by_none(agent: Agent, refused: dict[str, tuple[list[str] | None, int
             f"agents/{collection}/article.md, where its heading goes")
 
 
-CHECKED = ("query", "left", "facts", "articles", "files", "sql", "held", "script")  # kinds load_agent checks itself
+CHECKED = ("query", "left", "facts", "articles", "files", "sql", "script")  # kinds load_agent checks itself
 
 
 def _arguments(fn: Any) -> tuple[list[str], list[str]] | None:
@@ -1047,13 +1036,13 @@ def _app_line(n: int, line: EvidenceLine, fn: Any) -> tuple[str, int]:
 
 def refuse_unknown_kinds(agents: list[Agent], given: Iterable[str] | Mapping[str, Any],
                          notices: list[str]) -> tuple[list[Agent], list[str], list[str]]:
-    """The agents whose every evidence line names a kind that is `given`, by Cerebro or an app of the workspace, or
-    `held`, and whose every line of an app's kind holds a map of its function's arguments; one line refusing each
+    """The agents whose every evidence line names a kind that is `given`, by Cerebro or an app of the workspace, and
+    whose every line of an app's kind holds a map of its function's arguments; one line refusing each
     other agent, at its first such line; and `notices` less each that names a refused agent's file, with a line for
     each subagent a refused composer leaves. A refused subagent leaves its composer as a subagent file that does not
     load does. When `given` maps a kind to its function, a line is checked against the arguments the function takes."""
     functions = dict(given) if isinstance(given, Mapping) else {}
-    known = sorted({*given, "held"})
+    known = sorted(given)
 
     def problem(agent: Agent) -> tuple[str, int]:
         for n, line in enumerate(agent.evidence, 1):
