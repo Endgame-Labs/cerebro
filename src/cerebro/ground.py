@@ -146,9 +146,8 @@ names the article, and `operating_context` says what the workspace is about.
 words of its source, `speaker`, who said them, `about`, `stated_on` and `record`, where it was stated, whose path \
 or source names the kind of source it was, such as a call or an email. A relative \
 date in a fact, such as next month, is read from its `stated_on`, and `today` is the day of the run. A fact with \
-`earlier_save` is from an earlier save of its record, or from a record its source took back, and one with \
-`out_of_date` from a document a person marked out of date: each backs what was, or what that save or document said, \
-and never a statement of what holds now. A fact \
+`earlier_save` is from an earlier save of its record, and one with `out_of_date` from a document a person marked out \
+of date: each backs what was, or what that save or document said, and never a statement of what holds now. A fact \
 with `status` was judged against other facts: `contradicted` means another fact disagrees with it, each in \
 `disputed_by` by id and text, so it backs a sentence that says the facts disagree and never a plain statement of what \
 it says, while any other status, such as \
