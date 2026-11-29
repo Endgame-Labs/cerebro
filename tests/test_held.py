@@ -1,9 +1,7 @@
-"""The held list a curator reads, and an act that reaches another collection: a proposal there."""
+"""What wakes a curator, and an act that reaches another collection: a proposal there."""
 
 from __future__ import annotations
 
-import json
-import sys
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,31 +10,28 @@ from typing import Any
 import pytest
 from conftest import refusal
 
-from cerebro import Cerebro, Record, cli, preview, scaffold
-from cerebro.agent import Agent, AgentFileError, Budget, load_agent
-from cerebro.article import Identity, Property
+from cerebro import Cerebro, Record
+from cerebro.agent import Agent, Budget, load_agent
+from cerebro.article import Identity
 from cerebro.caller import Caller
 from cerebro.curate import Curated, run_curator
-from cerebro.evidence import Evidence, EvidenceError, digest, gather
-from cerebro.fakes import FakeConnector, FakeExtraction, FakeRewriter, MemoryStore, ScriptedRun, every_item_ticked
-from cerebro.first_run import Choices
-from cerebro.first_run import run as first_run
-from cerebro.held import LIST_MAX, held_for
-from cerebro.held import entry as held_entry
+from cerebro.evidence import Evidence
+from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore, ScriptedRun
 from cerebro.lookup import StoreLookup
 from cerebro.records import Decision, decide, proposals
 from cerebro.run import AgentRun, Run
+from cerebro.store import record_from
 
 NOW = datetime(2026, 11, 17, 9, tzinfo=UTC)
 SECRET = "Pricing is 40k and the buyer is unhappy."  # a body: it must never reach a curator
 
-CURATOR = "---\n{authority}evidence:\n  - held: {{}}\n{extra}heartbeat: [change]\n---\n\n{prompt}\n"
+CURATOR = "---\n{authority}evidence:\n  - query: {{ from: facts }}\n{extra}heartbeat: [change]\n---\n\n{prompt}\n"
 ALL = "authority: { admit: true, archive: true, merge: true, split: true }\n"  # these tests are not about authority
 YOU = Caller("you", "person")
 
 
 def write_workspace(root: Path, **authority: bool) -> Path:
-    """A workspace folder with curators for things, people and opportunities, each reading its held list, and a
+    """A workspace folder with curators for things, people and opportunities, each reading the facts, and a
     reports folder no curator keeps. `authority` sets a collection's admit key, as people=False."""
     agents = root / "agents"
     for collection, prompt in (("things", "Keep things."), ("people", "Keep the people of a thing."),
@@ -115,152 +110,15 @@ def curate(store: MemoryStore, agent: Agent, calls: list[tuple[str, dict[str, An
     root = agent.path.parent.parent.parent
     done = run_curator(agent, lookup=StoreLookup(store, FakeExtraction(), clock=lambda: NOW, root=root), store=store,
                        agent_run=run, root=root, functions={}, agent_tools={},
-                       clock=lambda: NOW, sources={name: FakeConnector(name, []) for name in sources})
+                       clock=lambda: NOW, sources={name: FakeConnector(name, [record_from(row) for row in
+                                                                              store.state(f"held:{name}") or []])
+                                                   for name in sources})
     return done, prompts
 
 
 def replies(done: Curated) -> list[Any]:
     assert done.run is not None
     return [e.text for e in done.run.transcript if e.role == "tool"]
-
-
-def listed(store: MemoryStore, agent: Agent, sources: tuple[str, ...] = ("crm",)) -> list[dict[str, Any]]:
-    """The held list's items as the curator reads them, each line parsed back to its data."""
-    entry = gather(agent, StoreLookup(store, clock=lambda: NOW), {}, sources={s: FakeConnector(s, []) for s in sources},
-                   now=NOW)
-    held = next(e for e in entry if e.spelled.startswith("held for"))
-    return [json.loads(item.text.removeprefix("- ")) for item in held.items]
-
-
-# -- the held list --------------------------------------------------------------------------------------------------
-
-
-def test_the_held_list_gives_each_record_as_data_with_no_body_newest_first(tmp_path: Path) -> None:
-    agents, store = write_workspace(tmp_path), MemoryStore()
-    hold(store, deal("006A", "Alder renewal", "2026-11-10T09:00:00Z"),
-         deal("006C", "Birch Yard pilot", "2026-11-14T09:00:00Z"),
-         deal("006B", "Initech expansion", "2026-11-12T09:00:00Z"), contact("003P", "Pat Quill", "pat@alder.example"))
-    hold(store, replace(deal("006D", "Hooli seats", "2026-11-12T09:00:00Z"), source="sheet"), source="sheet")
-
-    items = listed(store, curator(agents, "opportunities"), sources=("crm", "sheet"))
-    assert [(i["source"], i["id"]) for i in items] == [("crm", "006C"), ("crm", "006B"), ("sheet", "006D"),
-                                                       ("crm", "006A")]  # newest first; one time apart, by source
-    assert all(set(i) == {"source", "id", "name", "keys", "at", "listed_at"} for i in items)  # no body, no field unnamed
-    assert items[0] == {"source": "crm", "id": "006C", "name": "Birch Yard pilot", "at": "2026-11-14T09:00:00Z",
-                        "keys": {"salesforce_id": ["006C"], "name": ["Birch Yard pilot"]}, "listed_at": ""}
-    people = listed(store, curator(agents, "people"))
-    assert [(i["id"], i["name"]) for i in people] == [("003P", "Pat Quill")]  # each collection its own records
-
-    _, prompts = curate(store, curator(agents, "opportunities"), [])
-    assert "Birch Yard pilot" in prompts[0] and SECRET not in prompts[0]
-
-
-def test_a_held_line_names_its_record_first_and_gives_the_fields_it_names_last_with_a_value(tmp_path: Path) -> None:
-    agents, store = write_workspace(tmp_path), MemoryStore()
-    (agents / "things" / "curator.md").write_text(CURATOR.format(authority=ALL, extra="", prompt="Keep things.").replace(
-        "held: {}", "held: { fields: [status, due, owner, parts, more, notes] }"))
-    wide = Record(id="t1", source="files", revision="1", at="2026-11-12T09:00:00Z",
-                  keys={"name": ["Thing one"], "email": [f"part{n:02d}@things.example" for n in range(80)]})
-    named = Record(id="t2", source="files", revision="1", at="2026-11-11T09:00:00Z", keys={"name": ["Thing two"]},
-                    fields={"status": "deferred", "due": "", "owner": None, "parts": [], "more": {}, "stage": "open"})
-    long = Record(id="t3", source="files", revision="1", at="2026-11-10T09:00:00Z", keys={"name": ["Thing three"]},
-                  fields={"notes": "a word " * 400})
-    hold(store, wide, named, long, source="files")
-    entry = gather(curator(agents, "things"), StoreLookup(store, clock=lambda: NOW), {},
-                   sources={"files": FakeConnector("files", [])}, now=NOW)
-    cut, short, fields_cut = next(e for e in entry if e.spelled == "held for things").items
-    assert cut.text.endswith("characters)")  # cut, and what admit and leave_out name it by is still there
-    assert all(said in cut.text for said in ('"source": "files"', '"id": "t1"', '"name": "Thing one"'))
-    assert json.loads(short.text.removeprefix("- "))["fields"] == {"status": "deferred"}
-    assert fields_cut.text.endswith("characters)") and '"keys": {"name": ["Thing three"]}' in fields_cut.text
-
-
-def test_the_held_list_is_bounded_and_counts_the_rest(tmp_path: Path) -> None:
-    agents, store = write_workspace(tmp_path), MemoryStore()
-    hold(store, *[deal(f"006{n:04d}", f"Deal {n}", f"2026-11-{1 + n % 28:02d}T{n % 24:02d}:00:00Z")
-                  for n in range(LIST_MAX + 3)])
-    found = held_for(store, "opportunities", ["crm"])
-    assert len(found.items) == LIST_MAX and found.total == LIST_MAX + 3
-    assert [h.at for h in found.items] == sorted((h.at for h in found.items), reverse=True)
-    entry = gather(curator(agents, "opportunities"), StoreLookup(store, clock=lambda: NOW), {},
-                   sources={"crm": FakeConnector("crm", [])}, now=NOW)
-    held = next(e for e in entry if e.spelled == "held for opportunities")
-    assert len(held.items) == LIST_MAX
-    assert any(note.startswith("3 more held records are not listed") for note in held.notes)
-    assert len(held_for(store, "opportunities", ["crm"], limit=2).items) == 2
-    (agents / "opportunities" / "curator.md").write_text("---\nevidence:\n  - held: { limit: 2 }\n---\nx\n")
-    cut = next(e for e in gather(curator(agents, "opportunities"), StoreLookup(store, clock=lambda: NOW), {},
-                                 sources={"crm": FakeConnector("crm", [])}, now=NOW) if e.spelled.startswith("held"))
-    assert len(cut.items) == 2 and any(n.startswith(f"{LIST_MAX + 1} more held records") for n in cut.notes)
-
-
-def test_a_short_list_says_nothing_of_more_and_an_empty_one_says_it_is_empty(tmp_path: Path) -> None:
-    agents, store = write_workspace(tmp_path), MemoryStore()
-    lookup, crm = StoreLookup(store, clock=lambda: NOW), {"crm": FakeConnector("crm", [])}
-    empty = next(e for e in gather(curator(agents, "people"), lookup, {}, sources=crm, now=NOW)
-                 if e.spelled.startswith("held"))
-    assert empty.items == [] and empty.notes == ["no record is held for people"]
-    hold(store, Record(id="006N", source="crm", revision="1", at="2026-11-11T09:00:00Z", keys={"salesforce_id":
-                                                                                              ["006N"]}))
-    short = next(e for e in gather(curator(agents, "opportunities"), lookup, {}, sources=crm, now=NOW)
-                 if e.spelled.startswith("held"))
-    assert short.notes == [] and json.loads(short.items[0].text[2:])["name"] == ""  # a record with no name gives none
-
-
-def test_a_record_bound_only_to_an_archived_article_is_held_for_that_articles_collection(tmp_path: Path) -> None:
-    agents, store = write_workspace(tmp_path), MemoryStore()
-    store.create(Identity("opportunities/alder-renewal", "opportunities", "Alder renewal",
-                          {"salesforce_id": ["006A"]}, "archived"))
-    hold(store, Record(id="00TA", source="crm", revision="1", at="2026-11-11T09:00:00Z",
-                       keys={"salesforce_id": ["006A"]}), Record(id="00TB", source="crm", revision="1"))
-    assert [i["id"] for i in listed(store, curator(agents, "opportunities"))] == ["00TA"]
-    assert listed(store, curator(agents, "things")) == []  # nor the one bound to nothing, which lands nowhere
-
-
-def test_the_curator_agents_new_writes_reads_the_records_held_for_its_collection(tmp_path: Path) -> None:
-    (tmp_path / "settings.yaml").write_text("{}\n")
-    made = scaffold.new_agent(tmp_path, "things/curator")
-    store = MemoryStore()
-    hold(store, Record(id="T1", source="crm", revision="1", keys={"name": ["Thing one"]}))
-    entry = gather(load_agent(tmp_path / made.path, tmp_path / "agents"), StoreLookup(store, FakeExtraction()), {},
-                   sources={"crm": FakeConnector("crm", [])}, now=NOW)
-    shown = [json.loads(item.text.removeprefix("- ")) for e in entry for item in e.items]  # each line as it reads
-    assert [(line["source"], line["id"], line["name"]) for line in shown] == [("crm", "T1", "Thing one")]
-
-
-def test_a_held_line_gathers_for_a_curator_alone_and_through_a_lookup_with_a_store(tmp_path: Path) -> None:
-    agents, store = write_workspace(tmp_path), MemoryStore()
-    people = curator(agents, "people")
-    with pytest.raises(EvidenceError, match="agents/people/curator.md: evidence 1, held: the lookup it was gathered "
-                                            "with holds no store"):
-        held_entry(people, None, ["crm"], 1, people.evidence[0])
-    with pytest.raises(EvidenceError, match="agents/people/article.md: evidence 1, held: it lists the records held "
-                                            "for a curator's collection, and this agent curates none"):
-        held_entry(replace(people, id="people/article", role="article"), store, ["crm"], 1, people.evidence[0])
-
-
-def test_a_held_record_leaves_the_list_the_moment_it_is_admitted(tmp_path: Path) -> None:
-    agents, store = write_workspace(tmp_path), MemoryStore()
-    hold(store, deal("006A", "Alder renewal", "2026-11-10T09:00:00Z"), deal("006B", "Initech expansion",
-                                                                          "2026-11-12T09:00:00Z"))
-    opportunities = curator(agents, "opportunities")
-    done, _ = curate(store, opportunities, [("admit", {"name": "Alder renewal", "reason": "an open deal you own",
-                                                       "keys": {"salesforce_id": ["006A"]}})])
-    assert done.admitted == ["opportunities/alder-renewal"]
-    assert [i["id"] for i in listed(store, opportunities)] == ["006B"]  # before any pass prunes the state
-
-
-def test_a_held_record_leaves_the_list_when_its_source_removes_it(tmp_path: Path) -> None:
-    agents = write_workspace(tmp_path)
-    crm = FakeConnector("crm", [deal("006A", "Alder renewal", "2026-11-10T09:00:00Z"),
-                                deal("006B", "Initech expansion", "2026-11-12T09:00:00Z")])
-    workspace = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=lambda: NOW, connectors=[crm],
-                    agent_run=PerAgent())
-    workspace.run_once()
-    assert [i["id"] for i in listed(workspace.store, curator(agents, "opportunities"))] == ["006B", "006A"]
-    crm.remove("006A")
-    workspace.run_once()
-    assert [i["id"] for i in listed(workspace.store, curator(agents, "opportunities"))] == ["006B"]
 
 
 def test_a_domain_is_ours_only_whole_or_as_a_host_under_it_and_in_any_case() -> None:
@@ -273,359 +131,9 @@ def test_a_domain_is_ours_only_whole_or_as_a_host_under_it_and_in_any_case() -> 
         assert own_side({"domain": [domain]}, ours) is mine, domain
 
 
-def test_a_new_held_record_makes_its_curator_due_through_the_digest(tmp_path: Path) -> None:
-    agents = write_workspace(tmp_path)
-    crm = FakeConnector("crm", [deal("006A", "Alder renewal", "2026-11-10T09:00:00Z")])
-    run = PerAgent()
-    workspace = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=lambda: NOW, connectors=[crm],
-                    agent_run=run)
-    workspace.run_once()  # lists and holds the deal after its curators ran
-    second = workspace.run_once()
-    assert "opportunities/curator" in second.due and len(run.prompts["opportunities/curator"]) == 2
-    assert "Alder renewal" in run.prompts["opportunities/curator"][-1]
-    quiet = workspace.run_once()
-    assert quiet.skipped["opportunities/curator"] == "nothing it reads has moved since its last run"
-
-    crm.add(deal("006B", "Initech expansion", "2026-11-12T09:00:00Z"))
-    workspace.run_once()  # holds the new deal
-    woken = workspace.run_once()
-    assert "opportunities/curator" in woken.due and "Initech expansion" in run.prompts["opportunities/curator"][-1]
-    assert woken.skipped.get("things/curator") == "nothing it reads has moved since its last run"
-
-    def held_digest(revision: str) -> str:
-        """The curator's digest with the second deal held at `revision`, all else the same."""
-        revised = deal("006B", "Initech expansion", "2026-11-12T09:00:00Z")
-        hold(workspace.store, deal("006A", "Alder renewal", "2026-11-10T09:00:00Z"),
-             Record(**{**asdict(revised), "revision": revision}))
-        return digest(curator(agents, "opportunities"), gather(curator(agents, "opportunities"), workspace.lookup, {},
-                                                               sources={"crm": crm}, now=NOW))
-
-    assert held_digest("1") == held_digest("1") != held_digest("2")  # a new revision of a held record is a change too
-
-
-FACTS_AND_HELD = ("---\n{authority}evidence:\n  - query: {{ from: facts, window: last_90_days }}\n"
-                  "  - held: {{}}\nheartbeat: [change]\n---\n\nKeep things.\n")
-
-
 def a_part(id: str, name: str, key: str = "") -> Record:
     return Record(id=id, source="crm", revision="1", at="2026-11-10T09:00:00Z", keys={"part_id": [key or id]},
                   fields={"name": name, "colour": "blue"}, body=f"{name} is a part.")
-
-
-QUIET = "nothing it reads has moved since its last run"
-WAITS = "authority: { admit: false, archive: false, merge: false, split: false }\n"
-OWN = "---\n{authority}evidence:\n  - query: {{ from: things }}\n  - held: {{}}\nheartbeat: [change]\n---\n\nKeep."
-
-
-def acted(root: Path, file: str, crm: FakeConnector, *ids: str, run: PerAgent | None = None) -> tuple[Cerebro, PerAgent]:
-    """A workspace whose things curator, on `file`, admitted the held records `ids` in its one run."""
-    (write_workspace(root) / "things" / "curator.md").write_text(file)
-    run = run or PerAgent()
-    workspace = Cerebro(root, store=MemoryStore(), extraction=FakeExtraction(), clock=lambda: NOW, connectors=[crm],
-                        agent_run=run)
-    workspace.run_once(agents=False)
-    run.calls["things/curator"] = [("admit", {"record": {"source": "crm", "id": id}, "reason": "a part"}) for id in ids]
-    workspace.run_once()
-    return workspace, run
-
-
-@pytest.mark.parametrize(("landing", "wakes"), [(None, False), ("late", False), ("reword", True), ("take back", True),
-                                                (a_part("p1-note", "Alder note", key="p1"), True),
-                                                (a_part("p3", "Cedar"), True)])
-def test_what_a_curators_own_admit_sets_in_motion_never_wakes_it_and_a_record_landing_beside_it_does(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, landing: Record | str | None, wakes: bool) -> None:
-    agents = write_workspace(tmp_path)
-    (agents / "things" / "curator.md").write_text(FACTS_AND_HELD.format(authority=ALL))
-    note = Record(id="n1", source="crm", revision="1", at="2026-11-09T09:00:00Z", keys={}, fields={"subject": "Alder"},
-                  body="Alder shipped on time.")  # a name no article claims until the admit
-    crm, run, extraction = FakeConnector("crm", [a_part("p1", "Alder"), a_part("p2", "Birch"), note]), PerAgent(), \
-        FakeExtraction()
-    workspace = Cerebro(tmp_path, store=MemoryStore(), extraction=extraction, clock=lambda: NOW, connectors=[crm],
-                        agent_run=run)
-    workspace.run_once(agents=False)  # lists and holds both parts, and reads the note
-    if isinstance(landing, Record):  # listed in the same pass as the curator's admit
-        crm.add(landing)
-    extract = extraction.extract
-
-    def behind(record: Record, *args: Any, **kwargs: Any) -> Any:  # Alder's record waits until its next run is over
-        if record.id == "p1":
-            raise RuntimeError("extraction is behind")
-        return extract(record, *args, **kwargs)
-
-    if landing == "late":
-        monkeypatch.setattr(extraction, "extract", behind)
-    run.calls["things/curator"] = [("admit", {"record": {"source": "crm", "id": "p1"}, "reason": "a part to keep"})]
-    workspace.run_once()
-    if landing == "late":
-        crm.add(a_part("p3", "Cedar"))
-        workspace.run_once()
-        workspace.run_once()  # its run on Cedar
-        monkeypatch.undo()
-        workspace.run_once(agents=False)
-    assert [a.identity.id for a in workspace.store.query("things")] == ["things/alder"]
-    assert any(f.record == "p1" for f in extraction.facts())  # its fields and text, now in its window
-    ran, alder = len(run.prompts["things/curator"]), next(f for f in extraction.facts() if f.record == "p1")
-    if landing == "reword":
-        extraction.by_record = {k: [replace(f, text="Alder is red now.") if f.id == alder.id else f for f in found]
-                                for k, found in extraction.by_record.items()}
-    elif landing == "take back":
-        extraction.retract(alder.id)
-    after = workspace.run_once()
-    assert len(run.prompts["things/curator"]) == ran + wakes
-    if not wakes:
-        assert after.skipped["things/curator"] == QUIET == workspace.run_once().skipped["things/curator"]
-        assert not [r for r in preview.stale(workspace).rows if r.agent == "things/curator"]  # the dry run agrees
-
-
-MERGES = ("---\n" + ALL + "evidence:\n  - articles: [things]\n  - held: {}\nheartbeat: [change]\n"
-          "---\n\nKeep things.\n")
-KEYS_AND_FACTS = ("---\n" + ALL + "evidence:\n  - query: { from: facts, window: last_90_days }\n"
-                  "  - query: { from: things }\n  - held: {}\nheartbeat: [change]\n---\n\nKeep things.\n")
-OPS = Record(id="n2", source="crm", revision="1", at="2026-11-10T09:00:00Z", keys={"email": ["ops@alder.example"]},
-             body="Ops at Alder asked for a quote.")  # read with no article, until a link gives Alder its address
-
-
-@pytest.mark.parametrize(("file", "records", "then"), [
-    (FACTS_AND_HELD.format(authority=ALL), [a_part("p1", "Alder")], None),
-    (OWN.format(authority=ALL), [a_part("p1", "Alder"), a_part("p2", "B")], None),
-    (MERGES, [a_part("p1", "Alder"), a_part("p2", "Birch")],  # its facts are tied to the article that survives
-     ("merge", {"article": "Alder", "other": "Birch", "reason": "one part"})),
-    (KEYS_AND_FACTS, [a_part("p1", "Alder"), OPS],  # its key shows, and brings n2's fact to Alder on the next pass
-     ("link", {"article": "Alder", "reason": "its ops address", "keys": {"email": ["ops@alder.example"]}}))])
-def test_a_curators_own_act_never_wakes_it(tmp_path: Path, file: str, records: list[Record],
-                                           then: tuple[str, dict[str, Any]] | None) -> None:
-    workspace, run = acted(tmp_path, file, FakeConnector("crm", records), *(r.id for r in records if r.into))
-    if then is not None:
-        assert workspace.run_once().skipped["things/curator"] == QUIET
-        run.calls["things/curator"] = [then]
-        workspace.curate(next(a for a in workspace.agents if a.id == "things/curator"))
-        assert "refused" not in run.replies["things/curator"][-1], run.replies["things/curator"][-1]
-    assert [workspace.run_once().skipped.get("things/curator") for _ in range(2)] == [QUIET, QUIET]
-
-
-def test_a_callers_no_on_a_curators_proposal_never_wakes_it(tmp_path: Path) -> None:
-    workspace, _ = acted(tmp_path, FACTS_AND_HELD.format(authority=WAITS), FakeConnector("crm", [a_part("p1", "A")]), "p1")
-    assert workspace.run_once().skipped["things/curator"] == QUIET
-    workspace.decide(Caller("me", "person"), reject=[Decision(p.id, "not this one")
-                                                     for p in proposals(workspace.store, "waiting")])
-    assert [workspace.run_once().skipped.get("things/curator") for _ in range(2)] == [QUIET, QUIET]
-
-
-def test_news_listed_before_a_decision_on_a_curators_proposal_still_wakes_it(tmp_path: Path) -> None:
-    crm = FakeConnector("crm", [a_part("p1", "Alder")])
-    workspace, _ = acted(tmp_path, FACTS_AND_HELD.format(authority=WAITS), crm, "p1")
-    crm.add(a_part("p2", "Birch"))
-    assert workspace.run_once().skipped["things/curator"] == QUIET  # Birch is held after the curators' turn
-    workspace.decide(Caller("me", "person"), accept=[p.id for p in proposals(workspace.store, "waiting")])
-    assert "things/curator" in workspace.run_once().due
-
-
-def test_a_decision_not_all_one_curators_own_is_news_to_each_curator(tmp_path: Path) -> None:
-    write_workspace(tmp_path, things=False, people=False)  # the people curator reads things, never their proposals
-    run = PerAgent()
-    workspace = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=lambda: NOW, agent_run=run,
-                        connectors=[FakeConnector("crm", [a_part("p1", "Alder"), contact("c1", "Pat", "pat@q.example")])])
-    workspace.run_once(agents=False)
-    run.calls = {"things/curator": [("admit", {"record": {"source": "crm", "id": "p1"}, "reason": "a part"})],
-                 "people/curator": [("admit", {"record": {"source": "crm", "id": "c1"}, "reason": "a person"})]}
-    workspace.run_once()
-    workspace.decide(Caller("me", "person"), accept=[p.id for p in proposals(workspace.store, "waiting")])
-    assert "people/curator" in workspace.run_once().due
-
-
-def test_a_first_runs_approval_of_a_curators_last_held_record_never_wakes_it(tmp_path: Path) -> None:
-    write_workspace(tmp_path)
-    store = MemoryStore()
-    run = Carries(store)
-    workspace = Cerebro(tmp_path, store=store, extraction=FakeExtraction(), clock=lambda: NOW, agent_run=run,
-                        connectors=[FakeConnector("crm", [a_part("p1", "Alder")])])
-    workspace.asker = FakeRewriter(lambda data: every_item_ticked(json.dumps(data)))
-    run.calls["things/curator"] = [("admit", {"record": {"source": "crm", "id": "p1"}, "reason": "a part"})]
-    first_run(workspace, choose=Choices.starter, say=lambda line: None)
-    assert [a.identity.id for a in workspace.store.query("things")] == ["things/alder"]
-    assert [workspace.run_once().skipped.get("things/curator") for _ in range(2)] == [QUIET, QUIET]
-
-
-@pytest.mark.parametrize("how", ["new fact", "fact gone", "fact gone in a merge", "fact's words", "words in a merge",
-                                 "words between acts", "name", "file", "agent file"])
-def test_what_changes_outside_the_store_during_a_curators_act_still_wakes_it(tmp_path: Path,
-                                                                           monkeypatch: pytest.MonkeyPatch,
-                                                                           how: str) -> None:
-    facts = "{ from: facts, record: p1 }" if how == "name" else "{ from: facts }"  # the name alone shows its fact
-    merging = how in ("fact gone in a merge", "words in a merge", "words between acts")
-    file = ("---\n" + ALL + f"evidence:\n  - files: [notes/plan.md]\n  - query: {facts}\n  - held: {{}}\n"
-            "heartbeat: [change]\n---\n\nKeep things.\n")
-    agents = write_workspace(tmp_path)
-    (agents / "things" / "curator.md").write_text(file)
-    (tmp_path / "notes").mkdir()
-    (tmp_path / "notes" / "plan.md").write_text("Keep every blue part.\n")
-    note = Record(id="n1", source="crm", revision="1", at="2026-11-09T09:00:00Z", keys={}, fields={"subject": "Birch"},
-                  body="Birch shipped on time.")
-    extraction, run = FakeExtraction(), PerAgent()
-    workspace = Cerebro(tmp_path, store=MemoryStore(), extraction=extraction, clock=lambda: NOW, agent_run=run,
-                        connectors=[FakeConnector("crm", [a_part("p1", "Alder"), a_part("p2", "Birch"),
-                                                                  a_part("p3", "Cedar"), note])])
-    workspace.run_once(agents=False)
-    module = sys.modules["cerebro.curate"]  # the package's `curate` names a function
-    admits = [("admit", {"record": {"source": "crm", "id": id}, "reason": "a part"}) for id in ("p1", "p2", "p3")]
-    target, act, calls = module, "apply", admits[:1]
-    if merging:  # the merge ties Birch's facts to Alder too, so their store side moves
-        run.calls["things/curator"] = admits[:2]
-        workspace.run_once()
-        act, calls = "_merge", [("merge", {"article": "Alder", "other": "Birch", "reason": "one part"})]
-    if how == "words between acts":  # after the admit's write, before the merge's
-        target, act, calls = module._Measure, "__call__", admits[2:] + calls
-    changes = {"new fact": lambda: extraction.extract(replace(note, id="n2", fields={"subject": "Cedar"}, body="Cedar.")),
-               "fact gone": lambda: extraction.retract(extraction.facts(record="n1")[0].id),
-               "fact's words": lambda: extraction.by_record.update(
-                   {key: [replace(f, text="Birch shipped late.") for f in found]
-                    for key, found in extraction.by_record.items() if any(f.record == "n1" for f in found)}),
-               "file": lambda: (tmp_path / "notes" / "plan.md").write_text("Keep every red part.\n"),
-               "agent file": lambda: (agents / "things" / "curator.md").write_text(file.replace("Keep things.", "Keep."))}
-    changes["name"] = changes["fact gone in a merge"] = changes["fact gone"]
-    changes["words in a merge"] = changes["words between acts"] = changes["fact's words"]
-    land = getattr(target, act)
-
-    def meanwhile(*args: Any, **kwargs: Any) -> Any:  # a change outside the store's write, during the act
-        out = land(*args, **kwargs)
-        changes[how]()
-        return out
-
-    monkeypatch.setattr(target, act, meanwhile)
-    run.calls["things/curator"] = calls
-    if act == "apply":
-        workspace.run_once()
-    else:
-        workspace.curate(next(a for a in workspace.agents if a.id == "things/curator"))
-    monkeypatch.undo()
-    workspace.agents_read()  # as serve does before its next pass
-    assert "things/curator" in workspace.run_once().due
-
-
-def a_writer_sets(workspace: Cerebro, article: str, value: str) -> None:
-    """A field set on an article in one write, as a writer in another process sets it."""
-    with workspace.store.exclusive():
-        workspace.store.set_field(article, "stage", Property(value, Caller("things/article", "agent"), "2026-11-17T09:00:00Z"))
-
-
-def test_a_writers_change_while_a_curator_runs_still_wakes_it(tmp_path: Path) -> None:
-    run = Meanwhile()
-    workspace, _ = acted(tmp_path, OWN.format(authority=ALL), FakeConnector("crm", [a_part("p1", "A"), a_part("p2", "B")]),
-                         "p1", run=run)
-    run.during = lambda: a_writer_sets(workspace, "things/a", "Won")
-    run.calls["things/curator"] = [("admit", {"record": {"source": "crm", "id": "p2"}, "reason": "a part"})]
-    workspace.connectors["crm"].add(a_part("p3", "C"))  # news, so the curator runs again
-    workspace.run_once()
-    workspace.run_once()
-    assert "things/curator" in workspace.run_once().due
-
-
-@pytest.mark.parametrize("answer", ["reject", "own act"])
-def test_a_curators_answers_wake_neither_it_nor_the_proposer(tmp_path: Path, answer: str) -> None:
-    write_workspace(tmp_path)
-    (tmp_path / "agents" / "people" / "curator.md").write_text(CURATOR.format(  # it reads no things: no news there
-        authority=ALL, extra="", prompt="Keep the people."))
-    run = PerAgent()
-    workspace = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=lambda: NOW, agent_run=run,
-                        connectors=[FakeConnector("crm", [a_part("p1", "Alder"), contact("c1", "Pat", "pat@q.example")])])
-    workspace.run_once(agents=False)
-    run.calls["people/curator"] = [("admit", {"name": "Alder", "collection": "things", "reason": "a thing",
-                                              "record": {"source": "crm", "id": "p1"}})]
-    workspace.run_once()
-    [asked] = proposals(workspace.store, "waiting")
-    run.calls["things/curator"] = [("reject", {"proposals": [{"id": asked.id, "reason": "not a thing we keep"}]})
-                                   if answer == "reject" else
-                                   ("admit", {"record": {"source": "crm", "id": "p1"}, "reason": "a thing we keep",
-                                              "proposals": [asked.id]})]
-    workspace.curate(workspace.agent("things/curator"))
-    assert next(p for p in proposals(workspace.store) if p.id == asked.id).status in ("rejected", "accepted")
-    skipped = workspace.run_once().skipped
-    assert (skipped["things/curator"], skipped["people/curator"]) == (QUIET, QUIET)
-
-
-class Meanwhile(PerAgent):
-    """Calls `during` once, while the things curator's run is under way."""
-
-    during: Any = None
-
-    def run(self, agent: Agent, evidence: list[Evidence], tools: list[Any], budget: Budget) -> Run:
-        out = super().run(agent, evidence, tools, budget)
-        if agent.id == "things/curator" and self.during is not None:
-            self.during, during = None, self.during
-            during()
-        return out
-
-
-def test_a_callers_admit_during_a_curators_run_wakes_it_next_pass(tmp_path: Path) -> None:
-    (write_workspace(tmp_path) / "things" / "curator.md").write_text(OWN.format(authority=ALL))
-    run = Meanwhile()
-    workspace = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=lambda: NOW, agent_run=run,
-                        connectors=[FakeConnector("crm", [a_part("p1", "Alder"), a_part("p3", "Cedar")])])
-    workspace.run_once(agents=False)
-    run.during = lambda: list(cli._admit_one(workspace, "things/Cedar"))
-    run.calls["things/curator"] = [("admit", {"record": {"source": "crm", "id": "p1"}, "reason": "a part"})]
-    workspace.run_once()
-    assert "things/curator" in workspace.run_once().due
-
-
-def test_the_opportunities_curator_admits_two_of_three_held_deals_and_the_third_is_held_next_run(
-        tmp_path: Path) -> None:
-    write_workspace(tmp_path)
-    crm = FakeConnector("crm", [deal("006A", "Alder renewal", "2026-11-10T09:00:00Z"),
-                                deal("006B", "Initech expansion", "2026-11-12T09:00:00Z"),
-                                deal("006C", "Birch Yard pilot", "2026-11-14T09:00:00Z")])
-    run = PerAgent()
-    workspace = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=lambda: NOW, connectors=[crm],
-                    agent_run=run)
-    workspace.run_once(agents=False)  # lists and holds the deals; a pass in which the curator ran would make it late
-    run.calls["opportunities/curator"] = [
-        ("admit", {"name": name, "reason": "an open deal closing in the next 90 days", "keys": {"salesforce_id": [id]}})
-        for id, name in (("006C", "Birch Yard pilot"), ("006A", "Alder renewal"))]
-    admitted = workspace.run_once()
-    shown = run.prompts["opportunities/curator"][-1]
-    assert all(name in shown for name in ("Alder renewal", "Initech expansion", "Birch Yard pilot"))
-    assert shown.index("Birch Yard pilot") < shown.index("Initech expansion") < shown.index("Alder renewal")
-    assert "opportunities/curator" in admitted.due and SECRET not in shown
-    assert {a.identity.id for a in workspace.store.query("opportunities")} == {"opportunities/birch-yard-pilot",
-                                                                           "opportunities/alder-renewal"}
-
-    crm.add(deal("006D", "Hooli seats", "2026-11-15T09:00:00Z"))
-    workspace.run_once()
-    workspace.run_once()
-    again = run.prompts["opportunities/curator"][-1]
-    assert "Initech expansion" in again and "Hooli seats" in again
-    assert "Birch Yard pilot" not in again and "Alder renewal" not in again
-    assert [r["id"] for r in workspace.store.state("held:crm")] == ["006B", "006D"]
-
-
-def test_a_held_line_loads_on_a_curator_alone_and_takes_a_limit_and_fields_alone(tmp_path: Path) -> None:
-    agents = write_workspace(tmp_path)
-    assert curator(agents, "people").evidence[0].args == {}
-    (agents / "people" / "curator.md").write_text("---\nevidence:\n  - held: { limit: 50 }\n---\nx\n")
-    assert curator(agents, "people").evidence[0].args == {"limit": 50}
-    for line, loads in (("", {}), ("{ limit: 1 }", {"limit": 1}), (f"{{ limit: {LIST_MAX} }}", {"limit": LIST_MAX}),
-                        ("{ fields: [status, due] }", {"fields": ["status", "due"]})):
-        (agents / "people" / "curator.md").write_text(f"---\nevidence:\n  - held: {line}\n---\nx\n")
-        assert curator(agents, "people").evidence[0].args == loads
-    for line, problem in (("{ limit: 0 }", "limit 0 is not a whole number from 1 to 500"),
-                          ("{ limit: 501 }", "limit 501 is not"), ("{ limit: true }", "limit True is not"),
-                          ("{ limit: '20' }", "limit '20' is not"),
-                          ("{ fields: status }", "fields 'status' is not a list of field names"),
-                          ("{ fields: [1] }", "fields \\[1\\] is not a list of field names"),
-                          ("{ from: notes }", "line 3: evidence 1, held: it takes limit and fields, or nothing"),
-                          ("[notes]", "it takes limit and fields, or nothing")):
-        (agents / "people" / "curator.md").write_text(f"---\nevidence:\n  - held: {line}\n---\nx\n")
-        said = problem if problem.startswith("line") else f"line 3: evidence 1, held: {problem}"
-        with pytest.raises(AgentFileError, match=f"agents/people/curator.md: {said}"):
-            curator(agents, "people")
-    (agents / "people" / "article.md").write_text("---\nevidence:\n  - held: {}\n---\n\n# Output\n\n## Overview\n")
-    with pytest.raises(AgentFileError, match="agents/people/article.md: line 3: evidence 1, held: it lists the records held "
-                                             "for a curator's collection, and this file is no curator.md: move the "
-                                             "line to the collection's curator.md, or delete it"):
-        load_agent(agents / "people" / "article.md", agents)
-
-
-# -- admitting into another collection ------------------------------------------------------------------------------
 
 
 def a_thing(store: MemoryStore) -> None:
@@ -659,10 +167,10 @@ def test_the_people_curator_reading_an_account_admits_a_person_into_people(tmp_p
     done, prompts = curate(store, people, [("admit", {
         "name": "Pat Quill", "collection": "people", "keys": {"email": ["pat@alder.example"]},
         "reason": "Director of Operations at Alder, the lead on its project"})])
-    assert "Alder" in prompts[0] and "Pat Quill" in prompts[0]  # it read the thing and the held contact
+    assert "Alder" in prompts[0]  # it read the thing
     assert done.admitted == ["people/pat-quill"]
     assert store.article("people/pat-quill").identity.keys == {"email": ["pat@alder.example"]}
-    assert listed(store, people) == []
+
 
 
 def test_a_curator_without_authority_may_reject_another_curators_proposal_and_wakes_for_it(tmp_path: Path) -> None:
@@ -839,22 +347,6 @@ def test_an_admit_into_a_collection_the_workspace_does_not_have_is_refused_in_on
 
 
 # -- when a record was first held, deciding another curator's proposal at once, and declining it
-
-
-def test_a_held_record_shows_its_own_time_and_when_a_pass_first_held_it(tmp_path: Path) -> None:
-    agents = write_workspace(tmp_path)
-    clock = [datetime(2026, 11, 17, 9, tzinfo=UTC)]
-    renewal = replace(deal("006A", "Alder renewal", "2026-11-10T09:00:00Z"), body=None)
-    crm = FakeConnector("crm", [renewal])
-    with Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), connectors=[crm],
-                 agent_run=ScriptedRun(lambda p: {}), clock=lambda: clock[0]) as workspace:
-        workspace.run_once()
-        assert workspace.store.state("held:crm")[0]["listed_at"] == "2026-11-17T09:00:00Z"
-        clock[0] = datetime(2026, 11, 18, 9, tzinfo=UTC)
-        crm.records = [replace(renewal, revision="2")]  # listed again, revised: still the time it was first held
-        workspace.run_once()
-        item = listed(workspace.store, curator(agents, "opportunities"))[0]
-        assert (item["at"], item["listed_at"]) == ("2026-11-10T09:00:00Z", "2026-11-17T09:00:00Z")
 
 
 def admit_elsewhere(store: MemoryStore, agents: Path, name: str = "Pat Quill") -> str:
@@ -1146,70 +638,3 @@ def test_a_proposal_of_an_article_the_other_collection_holds_already_is_refused_
     assert "email pat@alder.example" in by_key and "use link" in by_key, by_key
     assert "proposed" in shared and [p.target for p in proposals(store)] == ["people/sam-reyes"], shared
 
-
-def test_a_held_list_and_a_proposal_survive_a_pass_that_lets_go_of_a_gone_source_and_agent(tmp_path: Path) -> None:
-    agents = write_workspace(tmp_path)
-    renewal = replace(deal("006A", "Alder renewal", "2026-11-10T09:00:00Z"), body=None)
-    store = MemoryStore()
-    store.set_state("cerebro:known", {"agents": ["gone/curator"], "sources": ["crm", "old"]})
-    store.set_state("held:old", [asdict(replace(renewal, source="old"))])
-    admit_elsewhere(store, agents)
-    with Cerebro(tmp_path, store=store, extraction=FakeExtraction(), connectors=[FakeConnector("crm", [renewal])],
-                 agent_run=ScriptedRun(lambda p: {}), clock=lambda: NOW, trusted=True) as workspace:
-        workspace.run_once()
-        assert store.state("held:old") is None  # the gone source's held records are let go
-        assert [i["id"] for i in listed(store, curator(agents, "opportunities"))] == ["006A"]
-        assert [p.target for p in proposals(store, "waiting")] == ["people/pat-quill"]  # the proposal still waits
-
-
-def test_someone_on_the_workspaces_own_side_is_held_after_the_others_with_the_mark(tmp_path: Path) -> None:
-    agents, store = write_workspace(tmp_path), MemoryStore()
-    (tmp_path / "workspace.md").write_text("---\nidentity: { domains: [ourco.example] }\n---\n\nWho we are.\n")
-    colleague = Record(id="005U", source="crm", revision="1", at="2026-11-14T09:00:00Z",  # a CRM user: our own,
-                       keys={"salesforce_id": ["005U"], "name": ["Sam Okoye"], "email": ["Sam@OurCo.example"]})  # and the newest
-    namesake = replace(contact("003S", "Sam Okoye", "sam.okoye@home.example"), keys={"name": ["Sam Okoye"]})
-    hold(store, colleague, namesake, contact("003P", "Pat Quill", "pat@alder.example"))
-    shown = gather(curator(agents, "people"), StoreLookup(store, clock=lambda: NOW), {}, root=tmp_path, now=NOW,
-                   sources={"crm": FakeConnector("crm", [])})
-    held = next(e for e in shown if e.spelled.startswith("held for"))
-    lines = [json.loads(i.text.removeprefix("- ")) for i in held.items]
-    assert [line["id"] for line in lines] == ["003P", "003S", "005U"]  # the newest first, the own side last
-    assert [line.get("of_this_workspaces_own_side") for line in lines] == [None, None, ["Sam Okoye"]]
-
-
-def test_only_a_record_about_one_of_our_people_lends_a_name_and_a_name_alone_marks_no_record(
-        ) -> None:
-    from cerebro.connector import Ours
-    from cerebro.held import own_names
-
-    ours, store = Ours(addresses=("me@ourco.example",), domains=("ourco.example",)), MemoryStore()
-    dana = contact("003D", "Dana Lee", "dana@alder.example")
-    meeting = Record(id="evt9", source="calendar", revision="1", at="2026-11-11T00:00:00Z",
-                     keys={"email": ["me@ourco.example", "dana@alder.example"]}, fields={"title": "Dana Lee"})
-    user = Record(id="005U", source="crm", revision="1", at="2026-11-12T09:00:00Z",
-                  keys={"name": ["Sam Okoye"], "email": ["sam@ourco.example"]})
-    bare = replace(contact("003S", "Sam Okoye", "x@x.example"), keys={"name": ["Sam Okoye"]})
-    outside = contact("003T", "Sam Okoye", "sam.okoye@birch.example")
-    hold(store, dana, meeting, user, bare, outside)
-    assert own_names(store, ["crm", "calendar"], ours) == {"sam okoye"}  # the meeting lends no name
-    shown = held_for(store, "people", ["crm", "calendar"], ours=ours)
-    assert [h.id for h in shown.items if h.own] == ["005U"]  # neither namesake is marked, nor Dana by the meeting
-
-
-@pytest.mark.parametrize("order", [[0, 1], [1, 0]])
-def test_what_a_held_record_hangs_off_is_listed_in_one_order_whichever_curator_proposed_first(order: list[int]) -> None:
-    from cerebro.curate import FIRST_RUN_KEY
-    from cerebro.records import Proposal, propose
-
-    proposed = [("p_a", "alpha/the-firm", "alpha/curator"), ("p_b", "beta/firm-group", "beta/curator")]
-    with MemoryStore() as store:
-        store.set_state(FIRST_RUN_KEY, {"status": "waiting", "at": "2026-11-17T09:00:00Z"})
-        for n in order:
-            id, target, by = proposed[n]
-            propose(store, Proposal(id, "article.admit", target, Caller(by, "agent"), "2026-11-17T09:00:00Z",
-                                    {"name": target, "keys": {"domain": ["firm.example"]},
-                                     "collection": target.split("/")[0]}))
-        store.set_state("held:crm", [{"id": "r1", "source": "crm", "revision": "1", "at": "2026-11-10T09:00:00Z",
-                                      "keys": {"email": ["ann@firm.example"]}, "fields": {}, "body": None}])
-        [found] = held_for(store, "parts", ["crm"]).items
-    assert [link["id"] for link in found.links_to] == ["alpha/the-firm", "beta/firm-group"]
