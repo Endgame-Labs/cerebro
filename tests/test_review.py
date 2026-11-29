@@ -302,7 +302,7 @@ def test_accept_from_decides_each_curator_on_its_own_and_one_alone_with_nothing_
     assert workspace.waiting() == []
 
 
-def test_an_id_no_proposal_has_is_refused_naming_a_command_and_saying_nothing_was_applied(workspace: Workspace) -> None:
+def test_an_id_no_proposal_has_is_refused_naming_a_command_and_the_rest_of_the_line_lands(workspace: Workspace) -> None:
     unknown = workspace.run("review", "--accept", "p_nothing")
     assert unknown.exit_code == 1
     assert unknown.output.splitlines() == [
@@ -310,8 +310,10 @@ def test_an_id_no_proposal_has_is_refused_naming_a_command_and_saying_nothing_wa
         "applied.")]
     (lumen,) = workspace.curate("Lumen")
     some = workspace.run("review", "--accept", f"{lumen},p_nothing")
-    assert some.exit_code == 1 and some.output.splitlines() == unknown.output.splitlines()
-    assert [item["id"] for item in workspace.waiting()] == [lumen]
+    assert some.exit_code == 1 and some.output.splitlines() == [
+        f"Accepted {lumen}. projects/lumen is a new article in the working set.",
+        "refused  there is no proposal 'p_nothing': cerebro review --json lists the ids awaiting review"]
+    assert workspace.waiting() == []
 
 
 # -- each value read as one record of comma separated fields, and nothing dropped -----------------------------------
@@ -507,20 +509,15 @@ def test_an_agent_that_curates_nothing_is_refused_by_a_curators_flag(workspace: 
     assert [item["id"] for item in workspace.waiting()] == [lumen]
 
 
-def test_a_mistyped_id_beside_reject_from_decides_nothing_and_the_curators_admits_wait(workspace: Workspace) -> None:
-    """The person meant to keep one admit and reject the rest: a mistyped id refuses the whole line."""
-    lumen, harbor, quarry = workspace.curate("Lumen", "Harbor", "Quarry")
+def test_a_mistyped_id_beside_reject_from_fails_alone_and_the_curators_admits_are_rejected(workspace: Workspace) -> None:
+    lumen, *_ = workspace.curate("Lumen", "Harbor", "Quarry")
     typo = lumen[:-2] + "xx"
     done = workspace.run("review", "--reject-from", "agents/projects/curator.md", "--accept", typo)
     assert done.exit_code == 1
-    assert done.output.splitlines() == [
-        (f"refused  there is no proposal '{typo}': cerebro review --json lists the ids awaiting review. Nothing was "
-         "applied.")]
-    assert [item["id"] for item in workspace.waiting()] == [lumen, harbor, quarry]
-    kept = workspace.run("review", "--reject-from", "agents/projects/curator.md", "--accept", lumen)
-    assert kept.exit_code == 0, kept.output
-    assert workspace.waiting() == []
-    assert workspace.article("projects/lumen") is not None
+    assert done.output.splitlines()[0] == (f"refused  there is no proposal '{typo}': cerebro review --json lists the "
+                                           "ids awaiting review")
+    assert [line.split()[0] for line in done.output.splitlines()[1:]] == ["Rejected"] * 3
+    assert workspace.waiting() == [] and workspace.article("projects/lumen") is None
 
 
 FLAGS = ("--accept", "--reject", "--accept-from", "--reject-from")
@@ -529,7 +526,7 @@ FLAGS = ("--accept", "--reject", "--accept-from", "--reject-from")
 @pytest.mark.parametrize("bad_first", [False, True], ids=["good first", "bad first"])
 @pytest.mark.parametrize("bad_flag", FLAGS)
 @pytest.mark.parametrize("good_flag", FLAGS)
-def test_one_bad_value_anywhere_on_the_line_decides_nothing(
+def test_a_bad_curator_file_refuses_the_line_and_a_bad_id_fails_alone(
         workspace: Workspace, good_flag: str, bad_flag: str, bad_first: bool) -> None:
     (lumen,) = workspace.curate("Lumen")
     archive_by(workspace, "p_arch00000001")
@@ -540,14 +537,14 @@ def test_one_bad_value_anywhere_on_the_line_decides_nothing(
     args = [*pairs[1], *pairs[0]] if bad_first else [*pairs[0], *pairs[1]]
     done = workspace.run("review", *args)
     assert done.exit_code == 1, done.output
-    assert "Nothing was applied." in done.output or "nothing was decided" in done.output or (
-        "is no agent of this workspace" in done.output)
-    assert not any(line.startswith(("Accepted ", "Rejected ")) for line in done.output.splitlines()), done.output
-    assert [item["id"] for item in workspace.waiting()] == [lumen, "p_arch00000001"]
-    assert workspace.article("projects/lumen") is None
+    waiting = [item["id"] for item in workspace.waiting()]
+    if bad_flag.endswith("-from"):  # the line names no curator: the command is refused before anything is decided
+        assert "is no agent of this workspace" in done.output and waiting == [lumen, "p_arch00000001"]
+    else:  # the id fails alone, and the rest lands
+        assert "refused  there is no proposal 'p_nothing'" in done.output and waiting == ["p_arch00000001"]
 
 
-# -- a line decides all of it or none of it, faults that show only as a decision lands included ---------------------
+# -- each id of a line lands or fails on its own, faults that show only as a decision lands included -----------------
 
 
 def filed(workspace: Workspace, *rows: Proposal) -> None:
@@ -568,35 +565,30 @@ def state(workspace: Workspace) -> Any:
     return rows, articles, facts
 
 
-def test_an_accept_that_cannot_land_once_an_earlier_one_of_the_line_lands_decides_nothing(workspace: Workspace) -> None:
+def test_an_accept_that_cannot_land_once_an_earlier_one_of_the_line_lands_fails_alone(workspace: Workspace) -> None:
     (one,) = facts_of(workspace, "Lumen moved to the east wing.")
     (quarry,) = workspace.curate("Quarry")
     retract_by(workspace, "p_retract00001", one)
     retract_by(workspace, "p_retract00002", one)
-    before = state(workspace)
     done = workspace.run("review", "--accept", f"{quarry},p_retract00001,p_retract00002")
     assert done.exit_code == 1
-    assert done.output.splitlines() == [
-        (f"refused  p_retract00002 was not decided: retract: fact {one} is retracted already: query facts for those "
-         "that stand. Nothing was applied.")]
-    assert state(workspace) == before and workspace.article("projects/quarry") is None
-    alone = workspace.run("review", "--accept", "p_retract00002")  # the second withdrawal alone lands
-    assert alone.exit_code == 0, alone.output
+    assert done.output.splitlines()[-1] == (f"refused  p_retract00002 was not decided: retract: fact {one} is "
+                                            "retracted already: query facts for those that stand")
+    assert workspace.article("projects/quarry") is not None and dict(state(workspace)[2])[one] == "retracted"
+    assert dict(state(workspace)[0])["p_retract00002"] == "waiting"
 
 
-def test_a_fault_found_as_the_line_is_proven_prints_json_for_the_ids_that_cannot_land(workspace: Workspace) -> None:
+def test_a_fault_found_as_the_line_lands_prints_json_for_every_id_of_it(workspace: Workspace) -> None:
     (one,) = facts_of(workspace, "Lumen moved to the east wing.")
     (quarry,) = workspace.curate("Quarry")
     retract_by(workspace, "p_retract00001", one)
     retract_by(workspace, "p_retract00002", one)
-    before = state(workspace)
     done = workspace.run("review", "--accept", f"{quarry},p_retract00001,p_retract00002", "--json")
     assert done.exit_code == 1
     said = json.loads(done.output)
-    assert said["answers"] == {"p_retract00002": "failed"}
+    assert said["answers"] == {quarry: "decided", "p_retract00001": "decided", "p_retract00002": "failed"}
     assert said["notes"]["p_retract00002"].startswith(f"p_retract00002 was not decided: retract: fact {one} is "
                                                       "retracted already")
-    assert state(workspace) == before
 
 
 def facts_of(workspace: Workspace, *texts: str) -> list[str]:
@@ -613,32 +605,15 @@ def retract_by(workspace: Workspace, id: str, fact: str) -> None:
                           reason="it no longer holds"))
 
 
-def test_two_withdrawals_of_one_fact_on_a_line_are_proven_as_they_would_land_and_decide_nothing(
-        workspace: Workspace) -> None:
-    (one,) = facts_of(workspace, "Lumen moved to the east wing.")
-    retract_by(workspace, "p_retract00001", one)
-    retract_by(workspace, "p_retract00002", one)
-    before = state(workspace)
-    done = workspace.run("review", "--accept", "p_retract00001,p_retract00002")
-    assert done.exit_code == 1
-    assert done.output.splitlines()[-1].startswith("refused  p_retract00002 was not decided: retract: fact ")
-    assert done.output.splitlines()[-1].endswith("Nothing was applied.")
-    assert state(workspace) == before
-
-
-def test_the_facts_layer_withdraws_only_once_the_store_has_kept_the_whole_line(workspace: Workspace) -> None:
+def test_the_facts_layer_withdraws_what_the_ids_that_landed_took_back(workspace: Workspace) -> None:
     one, two = facts_of(workspace, "Lumen moved to the east wing.", "Harbor closed for a week.")
     (quarry,) = workspace.curate("Quarry")
     retract_by(workspace, "p_retract00001", one)
     retract_by(workspace, "p_retract00002", two)
     retract_by(workspace, "p_retract00003", two)
-    before = state(workspace)
     done = workspace.run("review", "--accept", f"p_retract00001,{quarry},p_retract00002,p_retract00003")
-    assert done.exit_code == 1 and done.output.rstrip().endswith("Nothing was applied.")
-    assert state(workspace) == before  # the facts stand too
-    landed = workspace.run("review", "--accept", f"p_retract00001,{quarry}")
-    assert landed.exit_code == 0, landed.output
-    assert dict(state(workspace)[2]) == {one: "retracted", two: "current"}
+    assert done.exit_code == 1 and "refused  p_retract00003 was not decided" in done.output
+    assert dict(state(workspace)[2]) == {one: "retracted", two: "retracted"}  # the facts of what landed went
     assert dict(state(workspace)[0])[quarry] == "accepted"
 
 
@@ -760,8 +735,6 @@ def one_line(rng: Any, waiting: list[str], decided: list[str]) -> list[str]:
 def one_by_one(workspace: Workspace, args: list[str]) -> tuple[bool, Any]:
     """The line's ids decided in decide's own order on a copy of the store, as one `decide` call, each on what the
     ones before it leave: whether every one landed or stood, and the store after."""
-    from cerebro.records import decide
-
     accept = [args[i + 1] for i in range(0, len(args), 2) if args[i] == "--accept"]
     reject = [args[i + 1] for i in range(0, len(args), 2) if args[i] == "--reject"]
     with Cerebro(workspace.root, extraction=workspace.extraction) as app:
@@ -773,17 +746,15 @@ def one_by_one(workspace: Workspace, args: list[str]) -> tuple[bool, Any]:
             else:
                 reject += [id for id in admits if id not in accept and id not in reject]
         rows = {p.id: p.status for p in proposals(app.store)}
-        result = decide(app.store, Caller("you", "person"), accept or None, reject or None,
-                        extraction=app.lookup.extraction)
+        result = app.decide(Caller("you", "person"), accept or None, reject or None)
     asked = dict.fromkeys(accept, "accepted") | dict.fromkeys(reject, "rejected")
     landed = all(said == "decided" or rows.get(id) == asked[id] for id, said in result.answers.items())
     return landed, snapshot(workspace)
 
 
 def check_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lines: int, seed: int) -> dict[str, int]:
-    """Run `lines` generated lines, each on a fresh copy of one seeded workspace: a line that exits 0 leaves the store
-    as its ids decided one by one leave it; one that exits 1 leaves it as it was, and the ids decided one by one do
-    not all land there; and a second run of it decides nothing new."""
+    """Run `lines` generated lines, each on a fresh copy of one seeded workspace: a line leaves the store as its ids
+    decided one by one leave it, and exits 0 when every one of them landed or stood; and so does a second run of it."""
     import random
     import shutil
     import sqlite3
@@ -793,7 +764,7 @@ def check_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lines: int, see
 
     seed_workspace = Workspace(tmp_path / "seed", monkeypatch)
     waiting, decided = line_seed(seed_workspace)
-    rng, tally, before = random.Random(seed), {"all": 0, "none": 0}, snapshot(seed_workspace)
+    rng, tally = random.Random(seed), {"all": 0, "some": 0}
     for n in range(lines):
         args = one_line(rng, waiting, decided)
         copies, held = [], []
@@ -814,26 +785,21 @@ def check_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lines: int, see
         done = line.run("review", *args)
         after = snapshot(line)
         landed, expected = one_by_one(reference, args)
-        assert done.exit_code in (0, 1), (args, done.output)
-        if done.exit_code == 0:
-            assert landed and after == expected, (args, done.output)
-            tally["all"] += 1
-        else:
-            assert not landed and after == before, (args, done.output)
-            assert not any(row.startswith(("Accepted ", "Rejected ")) for row in done.output.splitlines()), args
-            tally["none"] += 1
-        again = line.run("review", *args)
-        assert snapshot(line) == after, (args, again.output)
+        assert done.exit_code == (0 if landed else 1) and after == expected, (args, done.output)
+        tally["all" if landed else "some"] += 1
+        again = line.run("review", *args)  # an id an earlier one left unable to land may land now
+        landed, expected = one_by_one(reference, args)
+        assert again.exit_code == (0 if landed else 1) and snapshot(line) == expected, (args, again.output)
         for db, copy in zip(held, copies, strict=True):
             db.close()
             shutil.rmtree(copy.root)
     return tally
 
 
-def test_generated_lines_decide_all_or_none_as_their_ids_decided_one_by_one_would(
+def test_generated_lines_decide_as_their_ids_decided_one_by_one_would(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     tally = check_lines(tmp_path, monkeypatch, 120, 20261119)
-    assert tally["all"] > 20 and tally["none"] > 20, tally
+    assert tally["all"] > 20 and tally["some"] > 20, tally
 
 
 def test_a_proposal_an_earlier_one_of_the_line_withdraws_is_refused_as_failed_and_says_why(workspace: Workspace) -> None:
@@ -849,15 +815,12 @@ def test_a_proposal_an_earlier_one_of_the_line_withdraws_is_refused_as_failed_an
                           cites=["r_note00000001"], reason="wrong"),
           Proposal("p_cites0000001", "article.admit", "projects/lumen", by, "2026-11-19T09:00:01Z",
                    payload={"frontmatter": {"title": "Lumen"}}, cites=["r_note00000001"], reason="the note"))
-    before = state(workspace)
     said = workspace.run("review", "--accept", "p_rr0000000001,p_cites0000001", "--json")
-    assert said.exit_code == 1 and json.loads(said.output)["answers"] == {"p_cites0000001": "failed"}
-    done = workspace.run("review", "--accept", "p_rr0000000001,p_cites0000001")
-    assert done.exit_code == 1
-    assert done.output.splitlines() == [
-        ("refused  p_cites0000001 was not decided: an earlier decision of this decide leaves it withdrawn: its "
-         "record r_note00000001 was retracted. Nothing was applied.")]
-    assert state(workspace) == before
+    assert said.exit_code == 1 and json.loads(said.output)["answers"] == {"p_rr0000000001": "decided",
+                                                                         "p_cites0000001": "failed"}
+    assert json.loads(said.output)["notes"]["p_cites0000001"] == (
+        "p_cites0000001 was not decided: an earlier decision of this decide leaves it withdrawn: its record "
+        "r_note00000001 was retracted")
 
 
 def test_a_store_that_runs_out_of_room_as_the_line_lands_names_that_as_the_cause(workspace: Workspace) -> None:

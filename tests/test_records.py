@@ -101,17 +101,18 @@ def test_an_id_a_decide_is_given_twice_is_decided_once(store: Store) -> None:
     assert [row.data["status"] for row in store.rows("proposals", {"id": "p_aa"})] == ["waiting", "accepted"]
 
 
-def test_a_refused_decide_leaves_no_mark_on_an_articles_copy(tmp_path: Any) -> None:
-    from cerebro.compile import UNMIRRORED
+def test_a_batch_yes_lands_each_row_on_its_own_and_a_stale_archive_fails_with_its_acts_line(tmp_path: Any) -> None:
     from cerebro.records import Proposal, propose
 
-    (tmp_path / "articles" / "projects").mkdir(parents=True)
-    (tmp_path / "articles" / "projects" / "vega.md").write_text("---\ntitle: Vega\n---\n\nVega.\n")
     with SQLiteStore(tmp_path / "store.db") as store:
-        store.create(Identity("projects/vega", "projects", "Vega"))
-        propose(store, Proposal("p_arch", "article.archive", "projects/vega", CURATOR, "2026-11-02T09:00:00Z"))
-        assert decide(store, YOU, accept=["p_arch", "p_none"], root=tmp_path).answers["p_arch"] == "not decided"
-        assert store.state(UNMIRRORED) is None
+        for id in ("projects/vega", "projects/atlas"):
+            store.create(Identity(id, "projects", id.partition("/")[2].title()))
+        for id, target in (("p_vega", "projects/vega"), ("p_gone", "projects/gone"), ("p_atlas", "projects/atlas")):
+            propose(store, Proposal(id, "article.archive", target, CURATOR, "2026-11-02T09:00:00Z"))
+        said = decide(store, YOU, accept=["p_vega", "p_gone", "p_atlas"], root=tmp_path)
+        assert said.answers == {"p_vega": "decided", "p_gone": "failed", "p_atlas": "decided"}
+        assert said.notes["p_gone"] == "p_gone was not decided: projects/gone is gone, so nothing is left to apply"
+        assert [store.article(id).identity.status for id in ("projects/vega", "projects/atlas")] == ["archived"] * 2
 
 
 def test_a_told_merge_names_the_other_article_and_a_told_split_of_a_merged_path_is_answered_on_its_survivor(store: Store,

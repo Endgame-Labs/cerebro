@@ -1408,10 +1408,6 @@ class _NotApplied(CerebroError):
     """An accept whose change could not be made: nothing of it is written."""
 
 
-class _Refused(CerebroError):
-    """A decide one id of which could not be decided as asked: raised to undo the rest."""
-
-
 class _HeldFacts:
     """The facts layer as a decide or a tell sees it while its write lands: reads go to `inner`, and a fact it
     withdraws reads as withdrawn and is held in `withdrawn`, to be withdrawn once the store has kept the whole write,
@@ -1547,8 +1543,8 @@ def _cited(store: Store, row: Proposal) -> list[Proposal]:
 
 def _decided(store: Store, extraction: Extraction | None, caller: Caller, entries: list[tuple[Decision, bool]],
              at: str, root: Path | None) -> DecideResult:
-    """Decide each entry in turn, on the store as the ones before it leave it, and give each id's answer: run inside
-    one exclusive block, which the caller undoes when one is not decided."""
+    """Decide each entry in turn, on the store as the ones before it leave it, and give each id's answer: each lands
+    or fails on its own, and one that fails leaves nothing of itself written."""
     result = DecideResult()
     start = {p.id: p for p in proposals(store)}
     for decision, yes in entries:
@@ -1562,11 +1558,14 @@ def _decided(store: Store, extraction: Extraction | None, caller: Caller, entrie
         if fault := _fault(store, caller, id, row, root, yes):
             result.answers[id], result.notes[id] = fault
             continue
+        held = (len(extraction.withdrawn), len(extraction.rows)) if isinstance(extraction, _HeldFacts) else None
         try:
             with store.exclusive():
                 note = _accept(store, extraction, caller, decision, row, at) if yes else \
                     _reject(store, extraction, caller, decision, row, at)  # type: ignore[arg-type]
         except _NotApplied as error:
+            if held is not None:  # what it would have withdrawn from the facts layer goes with it
+                del extraction.withdrawn[held[0]:], extraction.rows[held[1]:]  # type: ignore[union-attr]
             result.answers[id], result.notes[id] = "failed", f"{id} was not decided: {error}"
             continue
         if decision.reason.strip():
@@ -1575,38 +1574,15 @@ def _decided(store: Store, extraction: Extraction | None, caller: Caller, entrie
     return result
 
 
-def _sunk(store: Store, result: DecideResult, entries: list[tuple[Decision, bool]]) -> list[str]:
-    """The ids of a decide that were not decided as asked: any but one decided, or one that stood already as
-    asked."""
-    asked = {d.id: ACCEPTED if yes else REJECTED for d, yes in entries}
-    state = {p.id: p.status for p in proposals(store) if p.id in asked}
-    return [id for id, said in result.answers.items()
-            if said != "decided" and not (said == "already decided" and state.get(id) == asked[id])]
-
-
 def _land(store: Store, extraction: Extraction | None, caller: Caller, entries: list[tuple[Decision, bool]],
           clock: Clock, curators: Path | None) -> DecideResult:
-    """Decide `entries` in one write that lands whole or not at all, then withdraw the facts its retracts took
+    """Decide `entries`, each landing or failing on its own, in one write, then withdraw the facts its retracts took
     back."""
     at = stamp(clock())
     held = _HeldFacts(extraction) if extraction is not None else None
-    result = DecideResult()
-
-    def write() -> None:
-        nonlocal result
+    try:
         with store.exclusive():
             result = _decided(store, held, caller, entries, at, curators)  # type: ignore[arg-type]
-            if sunk := _sunk(store, result, entries):
-                raise _Refused(", ".join(sunk))
-
-    try:
-        write()
-    except _Refused as refused:
-        for id, said in result.answers.items():
-            if said == "decided":
-                result.answers[id], result.notes[id] = "not decided", (
-                    f"{id} was not decided, since {refused} could not be, and a decide lands whole or not at all")
-        return result
     except Exception as error:
         if isinstance(error, CerebroError) and not isinstance(error, StoreError):
             raise
@@ -1628,9 +1604,8 @@ def _land(store: Store, extraction: Extraction | None, caller: Caller, entries: 
 def decide(store: Store, caller: Caller, accept: list[str | Decision] | None = None,
            reject: list[str | Decision] | None = None, *, extraction: Extraction | None = None,
            clock: Clock = system_clock, root: Path | None = None, curators: Path | None = None) -> DecideResult:
-    """Accept or reject proposals, each by its id or by a `Decision` with a reason, in one write that lands whole or
-    not at all: when one id cannot be decided as asked, none is, and the answers say which and why. An id that
-    stands already as asked changes nothing and sinks nothing. Each decision is a new row of the `proposals` log for
+    """Accept or reject proposals, each by its id or by a `Decision` with a reason: each lands or fails on its own,
+    and the answers say which and why. An id that stands already as asked changes nothing. Each decision is a new row of the `proposals` log for
     that id. An accepted admit, edit, archive, merge or split that asks for judgment is carried out by its
     collection's curator on its next run, and any other is applied now. An id in both lists, or more than 500 ids, refuses the whole call before
     anything is written. Which rows a curator decides is read from the curator files under `curators`, the

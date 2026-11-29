@@ -42,7 +42,7 @@ def local(workspace: Cerebro, *calls: tuple[str, dict[str, Any]]) -> list[Any]:
     return anyio.run(run)
 
 
-def test_a_decide_entry_with_no_id_answers_by_itself_and_the_call_lands_none(
+def test_a_decide_entry_with_no_id_answers_by_itself_and_the_rest_land(
         tmp_path: Path) -> None:
     workspace = waiting(workspace_at(tmp_path / "workspace"), "p_a1", "p_a2", "p_a3")
     token = workspace.make_token("desk").token
@@ -50,9 +50,9 @@ def test_a_decide_entry_with_no_id_answers_by_itself_and_the_call_lands_none(
         api = call(client, "decide", {"accept": ["p_a1", {"reason": "the second, with its id forgotten"}]}, token)
         mcp = Session(client, token).call("decide", {"reject": [{"reason": "no id"}, "p_a2"]})
     assert api.status_code == 200, api.text
-    assert api.json()["answers"] == {"p_a1": "not decided", "": "unknown"}
-    assert not mcp["isError"] and mcp["structuredContent"]["answers"] == {"": "unknown", "p_a2": "not decided"}
-    assert [p.id for p in proposals(workspace.store, WAITING)] == ["p_a1", "p_a2", "p_a3"]
+    assert api.json()["answers"] == {"p_a1": "decided", "": "unknown"}
+    assert not mcp["isError"] and mcp["structuredContent"]["answers"] == {"": "unknown", "p_a2": "decided"}
+    assert [p.id for p in proposals(workspace.store, WAITING)] == ["p_a3"]
 
 
 def test_a_key_that_differs_from_an_argument_only_in_case_is_that_argument(

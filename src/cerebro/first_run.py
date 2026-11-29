@@ -325,8 +325,8 @@ class LocalApproval(Approval):
 
 
     def apply(self, choices: Choices) -> Applied:
-        """Decide the list as `choices` say, in one `decide` call as the person, in one write that lands whole or
-        not at all. A yes makes each article its lead row states, and the path of each other row of it leads there:
+        """Decide the list as `choices` say, in `decide` calls as the person, each row landing or failing on its own:
+        one whose act is refused says so with the act's own line. A yes makes each article its lead row states, and the path of each other row of it leads there:
         those rows wait, and their curator edits in what they add. What is left alone is marked as offered,
         never rejected. Refused for an agent, an app or a source, none of which is a caller."""
         if self.caller.kind != "person":
@@ -340,31 +340,25 @@ class LocalApproval(Approval):
         applied = Applied(already={id: line for id, line in stood.items() if line})
         articles = [[id for id in ids if id in rows] for ids in choices.accept]
         answers: dict[str, str] = {}
-        try:
-            with self.workspace.store.exclusive():
-                self._not_compiling([rows[ids[0]] for ids in articles if ids])
-                for ids in articles:
-                    if ids:
-                        _lead_to(self.workspace, rows[ids[0]].path, [rows[id].path for id in ids[1:]])
-                calls: list[list[str]] = []
-                for ids in articles:  # the lead of each article, which carries the rest
-                    if not calls or len(calls[-1]) >= MAX_DECIDE:
-                        calls.append([])
-                    calls[-1] += ids[:1]
-                for accept in (call for call in calls if call):
-                    said = self.workspace.decide(self.caller, list(accept))
-                    answers |= said.answers
-                    applied.notes |= said.notes
-                    if any(answer != "decided" for answer in answers.values()):
-                        raise _Refused
-                offer(self.workspace, [rows[id] for id in choices.leave if id in rows])
-                if not self.late and not any(articles) and self._list_declined():
-                    _declined_whole(self.workspace)  # clearing its session is part of the same write
-        except _Refused:
-            applied.refused = {id: applied.notes.get(id, answer) for id, answer in answers.items()
-                               if answer not in ("decided", "not decided")}
-            return applied
-        applied.accepted = [ids[0] for ids in articles if ids]
+        with self.workspace.store.exclusive():
+            self._not_compiling([rows[ids[0]] for ids in articles if ids])
+            for ids in articles:
+                if ids:
+                    _lead_to(self.workspace, rows[ids[0]].path, [rows[id].path for id in ids[1:]])
+            calls: list[list[str]] = []
+            for ids in articles:  # the lead of each article
+                if not calls or len(calls[-1]) >= MAX_DECIDE:
+                    calls.append([])
+                calls[-1] += ids[:1]
+            for accept in (call for call in calls if call):
+                said = self.workspace.decide(self.caller, list(accept))
+                answers |= said.answers
+                applied.notes |= said.notes
+            offer(self.workspace, [rows[id] for id in choices.leave if id in rows])
+            if not self.late and not any(articles) and self._list_declined():
+                _declined_whole(self.workspace)  # clearing its session is part of the same write
+        applied.refused = {id: applied.notes.get(id, answer) for id, answer in answers.items() if answer != "decided"}
+        applied.accepted = [id for id, answer in answers.items() if answer == "decided"]
         return applied
 
     def _list_declined(self) -> bool:
@@ -408,10 +402,6 @@ def offer(workspace: Cerebro, rows: list[Row]) -> None:
     session = session or {"status": "done"}
     session["offered"] = sorted({*(session.get("offered") or []), *left})
     _save(workspace, session)
-
-
-class _Refused(CerebroError):
-    """A list whose decide did not land: raised to undo what was filed for it."""
 
 
 def _lead_to(workspace: Cerebro, lead: str, paths: list[str]) -> None:

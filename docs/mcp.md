@@ -54,7 +54,7 @@ The examples below show the reply as your agent reads it.
 | `query` | List, filter or search articles, facts and logs | `query { "matching": "security review" }` |
 | `read` | Get an article's full text, or the quote behind a fact | `read { "ids": ["projects/atlas"] }` |
 | `tell` | Tell the wiki a fact, or ask for a change, in plain words | `tell { "text": "The Atlas launch moved to 16 December.", "target": "projects/atlas", "as": "fact" }` |
-| `decide` | Accept or reject what agents propose, in one call that lands whole or not at all. | `decide { "accept": ["p_0a1f"] }` |
+| `decide` | Accept or reject what agents propose. Each entry lands or fails on its own. | `decide { "accept": ["p_0a1f"] }` |
 | `retract` | Take back a record or fact by its id | `retract { "id": "<id>", "reason": "a typo" }` |
 | `admit` | Add an article at a path in slug form, with its title and keys | `admit { "article": "projects/vega", "reason": "the notes name it", "frontmatter": { "title": "Vega", "identity": { "project": ["Vega"] } } }` |
 | `edit` | Change an article's title, keys, aliases or links | `edit { "article": "projects/atlas", "reason": "its code name", "frontmatter": { "identity": { "project": ["Atlas", "ATL"] } } }` |

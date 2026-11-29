@@ -1075,8 +1075,8 @@ def server(workspace: Cerebro, *, budget: int = BUDGET, log: bool | None = None,
 
     def decide(ctx: Context, accept: list[str | Entry] | None = None,
                reject: list[str | Entry] | None = None) -> dict[str, Any]:
-        """Accept or reject what agents propose: each entry a proposal id, or { id, reason }. The call lands whole
-        or not at all."""
+        """Accept or reject what agents propose: each entry a proposal id, or { id, reason }. Each entry lands or
+        fails on its own."""
         given = {side: None if entries is None else
                  [e if isinstance(e, str) else e.model_dump(exclude_unset=True) for e in entries]
                  for side, entries in (("accept", accept), ("reject", reject))}

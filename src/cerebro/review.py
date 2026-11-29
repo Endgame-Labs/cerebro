@@ -253,9 +253,8 @@ def standing(workspace: Cerebro, result: DecideResult, accept: list[str], reject
 
 
 def refused(result: DecideResult, stood: Mapping[str, str] | None = None) -> list[str]:
-    """The ids of a decide that were refused, but those that `stood` already as asked, and those not decided only
-    because another was refused."""
-    return [id for id, said in result.answers.items() if said not in ("decided", "not decided") and id not in (stood or {})]
+    """The ids of a decide that were refused, but those that `stood` already as asked."""
+    return [id for id, said in result.answers.items() if said != "decided" and id not in (stood or {})]
 
 
 def result_lines(result: DecideResult, stood: Mapping[str, str] | None = None) -> list[str]:

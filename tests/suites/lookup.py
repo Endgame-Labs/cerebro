@@ -157,14 +157,11 @@ def test_tell_keeps_its_record_whole_and_its_target_reads_its_facts(parts: tuple
     assert lookup.read(YOU, "projects/apollo").facts[0].text == "The review moved to April."
 
 
-def test_decide_lands_whole_or_not_at_all_and_an_accept_is_left_for_the_curator(parts: tuple[Lookup, Store]) -> None:
+def test_decide_lands_each_id_on_its_own_and_an_accept_is_left_for_the_curator(parts: tuple[Lookup, Store]) -> None:
     lookup, store = parts
     result = lookup.decide(YOU, accept=["p_2", "p_none"], reject=[Decision("p_1", "not yet")])
     assert isinstance(result, DecideResult)
-    assert result.answers == {"p_2": "not decided", "p_none": "unknown", "p_1": "not decided"}
-    assert store.article("projects/vega").identity.status == "active"
-    assert lookup.decide(YOU, accept=["p_2"], reject=[Decision("p_1", "not yet")]).answers == {
-        "p_2": "decided", "p_1": "decided"}
+    assert result.answers == {"p_2": "decided", "p_none": "unknown", "p_1": "decided"}
     assert store.article("projects/vega").identity.status == "active"
     assert {row["id"]: row["status"] for row in lookup.query(YOU, "proposals").items} == {
         "p_1": "rejected", "p_2": "accepted"}

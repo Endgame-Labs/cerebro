@@ -1466,14 +1466,6 @@ def review_command(root: Path | None, accept: tuple[str, ...], reject: tuple[str
                                                    {id: f"there is no proposal {id!r}" for id in spaced})) if spaced \
                 else workspace.decide(YOU, list(accept) or None, list(reject) or None)
             stood = reviewing.standing(workspace, result, list(accept), list(reject))
-            if refused := reviewing.refused(result, stood):  # nothing of the line was kept
-                faults = type(result)({id: result.answers[id] for id in refused}, {id: result.notes[id] for id in refused})
-                if as_json:
-                    _print_json(faults)
-                else:
-                    for line in reviewing.result_lines(faults):
-                        _echo(line)
-                raise SystemExit(1)
             if as_json:
                 _print_json(result)
                 for line in skipped:  # the reply has no key for them, so they go beside it
@@ -1485,7 +1477,7 @@ def review_command(root: Path | None, accept: tuple[str, ...], reject: tuple[str
                                            for id in _newer_than(workspace, file, flag, until)))
                 if newer:
                     _echo(f"waiting   {_newer(newer)}")
-            if _kept(workspace, result):
+            if reviewing.refused(result, stood) or _kept(workspace, result):  # each row lands or fails on its own
                 raise SystemExit(1)
             return
         if as_json:
