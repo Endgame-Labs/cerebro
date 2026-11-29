@@ -29,15 +29,8 @@ def merge_waiting():
 
 try:
     before = call('status', '--json', data=True)['spent_today']['total']
-    front = original.split('---', 2)[1]
-    curator.write_text('---' + front + '---\n\n# Instructions\n\n'
-                      'For this isolated inventory rehearsal, carry out the accepted caller admit '
-                      'as a separate article named Legacy clock card with no asset_id key. '
-                      'This deliberately seeds an old duplicate inventory stub for later merge review. '
-                      'Create nothing else, and propose no merge yet.\n')
-    call('admit', 'props/legacy-clock-card')
-    call('agents', 'run', 'props/curator')
-    curator.write_text(original)
+    # An old duplicate inventory stub with no asset_id key, for the curator to merge.
+    call('admit', 'props/legacy-clock-card', '--title', 'Legacy clock card')
     call('tools', 'tell', '--json', json.dumps({
         'text': 'The legacy clock card is a duplicate inventory description of the brass hero clock P-01, also called Auntie and picnic clock. It is not a fourth physical asset.',
         'target': 'props/legacy-clock-card', 'as': 'fact'}), data=True)

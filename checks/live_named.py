@@ -56,20 +56,22 @@ def workspace(root: Path, case: dict[str, Any], fake: bool) -> Cerebro:
         found.store.create(Identity(article["id"], article["id"].partition("/")[0], article["title"], article["keys"],
                                     "active"))
     for collection in (case["curator"], other):  # a decided row of its own: neither is in its first run
-        propose(found.store, Proposal(f"p_seed_{collection}", "article.link", case["articles"][0]["id"],
+        propose(found.store, Proposal(f"p_seed_{collection}", "article.edit", case["articles"][0]["id"],
                                       Caller(f"{collection}/curator", "agent"), at, status="accepted",
                                       decided_by=Caller("you", "person"), decided_at=at))
     for p in case["planted"]:
         propose(found.store, Proposal(p["id"], "article.admit", f"{case['curator']}/{p['id'][2:].replace('_', '-')}",
                                       Caller(case["filer"], "agent"), at,
-                                      payload={"name": p["name"], "keys": p["keys"]}, reason=p["reason"]))
+                                      payload={"frontmatter": {"title": p["name"], "identity": p["keys"]}},
+                                      reason=p["reason"]))
     return found
 
 
 def of(act: Proposal, planted: list[dict[str, Any]]) -> str | None:
     """The thing an act is of, by a key value or the name it shares with a planted proposal, or None."""
-    values = {str(v).lower() for vs in (act.payload.get("keys") or {}).values() if isinstance(vs, list) for v in vs}
-    name = str(act.payload.get("name") or act.target.rpartition("/")[2]).lower()
+    front = act.payload.get("frontmatter") or {}
+    values = {str(v).lower() for vs in (front.get("identity") or {}).values() if isinstance(vs, list) for v in vs}
+    name = str(front.get("title") or act.target.rpartition("/")[2].replace("-", " ")).lower()
     for p in planted:
         if values & {v.lower() for vs in p["keys"].values() for v in vs} or name == p["name"].lower():
             return p["thing"]
@@ -84,7 +86,9 @@ def trial(case: dict[str, Any], n: int, fake: bool, said: Counter[str], wrong: l
         if fake:  # the stand-in names the two proposals of the first thing and rejects the wrong thing
             first, second = (p for p in case["planted"] if p["thing"] == case["planted"][0]["thing"])
             bad = next(p for p in case["planted"] if p["thing"] is None)
-            ws.agent_run.calls = [("admit", {"name": first["name"], "keys": first["keys"], "reason": "Stocked.",
+            path = f"{case['curator']}/{first['name'].lower().replace(' ', '-')}"
+            ws.agent_run.calls = [("admit", {"article": path, "frontmatter": {"title": first["name"],
+                                             "identity": first["keys"]}, "reason": "Stocked.",
                                              "proposals": [first["id"], second["id"]]}),
                                   ("reject", {"proposals": [{"id": bad["id"], "reason": "Not one of ours."}]})]
         ws.curate(ws.agent(curator), wake="daily")

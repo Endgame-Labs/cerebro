@@ -1,4 +1,4 @@
-"""One live run of the gtm accounts curator on real models, to see that it binds the keys its sources issue: a gtm
+"""One live run of the gtm accounts curator on real models, to see that it gives accounts the keys its sources issue: a gtm
 workspace in a temporary folder with a daily cap of $1, three accounts already in the working set, one of them with a
 wrong channel, the curator's admits landing on its own, and stand-in
 Slack, GitHub and Linear sources that answer fetch from made-up rows. Nothing outside this machine is contacted but the
@@ -7,11 +7,12 @@ models. Not part of the test suite: it calls real models and costs some cents.
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_keys.py
 
 The rows are a labelled set: a channel, a repository
-and a project that each belong to one account, a repository that belongs to two, and rows that belong to several
-accounts or to none. Halvorsen Marine starts with the random channel, which the set expects taken off. It prints each
-fetch and admit the curator made and each bind its proposals hold, then the binds right, wrong and missed, the wrong
-values taken off, admits and links refused, and what the run cost, then PASS, or FAIL with every reason. It passes only
-when every bind the set expects is proposed and no other, and the wrong value is gone. It never prints a key.
+and a project that each belong to one account, a repository that belongs to two, which both accounts take as a key,
+and rows that belong to several accounts or to none. Halvorsen Marine starts with the random channel, which the set
+expects taken off. It reads each account's keys as the run leaves them, whatever acts gave them, and prints each fetch
+the curator made and each source key an account has, then the keys right, wrong and missed, the wrong values taken
+off, the curator's acts refused, and what the run cost, then PASS, or FAIL with every reason. It passes only when each
+account has every key the set gives it and no other source key, and the wrong value is gone. It never prints a key.
 """
 
 from __future__ import annotations
@@ -35,7 +36,6 @@ from cerebro.caller import Caller
 from cerebro.connector import Listing, QuestionError, Record
 from cerebro.connectors import github, linear, slack
 from cerebro.fakes import FakeConnector
-from cerebro.records import proposals
 
 ACCOUNTS = {"accounts/halvorsen-marine": ("Halvorsen Marine", "halvorsen.example"),
             "accounts/pellucid-bio": ("Pellucid Bio", "pellucid.example"),
@@ -93,7 +93,7 @@ def sources() -> list[FakeConnector]:
 
 
 def expected() -> dict[tuple[str, str], set[str]]:
-    """Each bind the set expects, as (account, key) with the spellings of the one value that make it."""
+    """Each key the set gives an account, as (account, key) with the spellings of the one value that make it."""
     want: dict[tuple[str, str], set[str]] = {}
     for id, name, _, _, account in CHANNELS:
         if account:
@@ -107,20 +107,12 @@ def expected() -> dict[tuple[str, str], set[str]]:
     return want
 
 
-def binds(workspace: Cerebro) -> list[tuple[str, str, str]]:
-    """Each source key value the curator's proposals bind to an account, as (account, key, value): what an admit
-    holds, and what a link added."""
+def keyed(workspace: Cerebro) -> list[tuple[str, str, str]]:
+    """Each source key value an account in the working set has as the run leaves it, as (account, key, value)."""
     found = []
-    for row in proposals(workspace.store):
-        if row.kind == "article.link":
-            added = (row.applied.get("keys") or {}).get("added") or {}
-            found += [(row.target, key, str(v).strip().lstrip("#").casefold())
-                      for key, values in added.items() if key in KEYS for v in values]
-        if row.kind != "article.admit":
-            continue
-        for article in row.payload.get("articles") or [row.target]:
-            found += [(article, key, str(v).strip().lstrip("#").casefold())
-                      for key, values in (row.payload.get("keys") or {}).items() if key in KEYS for v in values]
+    for article in workspace.store.query("accounts"):
+        found += [(article.identity.id, key, str(v).strip().lstrip("#").casefold())
+                  for key, values in article.identity.keys.items() if key in KEYS for v in values]
     return sorted(set(found))
 
 
@@ -152,24 +144,26 @@ def main() -> int:
             refused = 0
             if done.run is not None:
                 fetches(done.run)
-                refused = sum(1 for e in done.run.transcript if e.role == "tool" and e.tool in ("admit", "link")
+                refused = sum(1 for e in done.run.transcript if e.role == "tool"
+                              and e.tool in ("admit", "link", "edit", "merge", "split")
                               and ("refused" in e.text or "validation" in e.text.lower()))
             else:
                 reasons.append("the curator did not run")
-            got = binds(workspace)
-            for bind in got:
-                print(f"bind  {bind[0]}  {bind[1]} {bind[2]}")
+            got = keyed(workspace)
+            for item in got:
+                print(f"key   {item[0]}  {item[1]} {item[2]}")
             want = expected()
             right = {item for item, spelled in want.items()
                      if any(a == item[0] and k == item[1].split(":")[0] and v in spelled for a, k, v in got)}
-            wrong = [b for b in got if not any(b[0] == a and b[1] == k.split(":")[0] and b[2] in spelled
-                                               for (a, k), spelled in want.items())]
+            wrong = [g for g in got if not any(g[0] == a and g[1] == k.split(":")[0] and g[2] in spelled
+                                               for (a, k), spelled in want.items())
+                     and g != (WRONG[0], WRONG[1], WRONG[2].casefold())]
             missed = sorted(set(want) - right)
             kept = workspace.store.article(WRONG[0]).identity.keys.get(WRONG[1], [])
             off = int(WRONG[2].casefold() not in {str(v).casefold() for v in kept})
             spent = workspace.ledger.spent(workspace.clock())
             print(f"\nright {len(right)} of {len(want)}, wrong {len(wrong)}, wrong values taken off {off} of 1, "
-                  f"admits and links refused {refused}, "
+                  f"acts refused {refused}, "
                   f"spent ${spent:.4f}, {time.monotonic() - started:.0f}s")
             reasons += [f"missed {account} {key}" for account, key in missed]
             reasons += [f"wrong {account} {key} {value}" for account, key, value in wrong]

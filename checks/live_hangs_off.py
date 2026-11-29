@@ -191,7 +191,7 @@ def main() -> int:
                 propose(workspace.store, Proposal(
                     id=f"p_check{slug[:6]}", kind="article.admit", target=f"accounts/{slug}",
                     by=Caller("accounts/curator", "agent"), at=since, reason=f"{company}: calls both ways this month",
-                    payload={"name": company, "keys": {"domain": [domain]}}))
+                    payload={"frontmatter": {"title": company, "identity": {"domain": [domain]}}}))
         print(f"setup spent ${setup:.4f}")
         kept = Path(folder) / "kept"
         shutil.copytree(root, kept)

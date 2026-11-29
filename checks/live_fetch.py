@@ -73,10 +73,10 @@ def fetches(run: Run) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
                 print(f"    row {row.get('name', '')!r} keys {row['keys']} into {row['into']!r} {row['fields']}"
                   + (f" bound {row['bound']}" if row.get("bound") else ""))
             rows += got.get("rows", [])
-        elif entry.role == "call" and entry.tool in ("admit", "link", "instruct"):
+        elif entry.role == "call" and entry.tool in ("admit", "edit"):
             print(f"  {entry.tool} {entry.args}")
             admits += [entry.args] if entry.tool == "admit" else []
-        elif entry.role == "tool" and entry.tool in ("admit", "link", "instruct"):
+        elif entry.role == "tool" and entry.tool in ("admit", "edit"):
             print(f"    {entry.text[:200]}")
     for entry in run.transcript:
         if entry.role == "model" and entry.text.strip():
