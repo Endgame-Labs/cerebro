@@ -53,7 +53,7 @@ def _fact(fact: Fact, stale: dict[str, str], quote: bool = True, ties: dict[str,
             "relation": tie if tie == MENTIONS else None, "via": tie if tie == RECORD else None,
             "at": fact.at, "record": fact.record, "quote": quote_named(fact) if quote else None,
             "status": fact.status if fact.status != "current" else None, "out_of_date": stale.get(fact.id),
-            **({"revision": fact.revision, "superseded_at": fact.superseded_at} if fact.status == REPLACED else {})}
+            **({"replaced_at": fact.replaced_at} if fact.status == REPLACED else {})}
 
 
 def _article(article: Article, result: ReadResult | None = None) -> dict[str, Any]:

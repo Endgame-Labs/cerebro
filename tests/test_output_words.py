@@ -280,6 +280,8 @@ def test_the_admit_lines_the_review_and_connect_waits_the_cooldown_and_the_compi
                                       by=Caller("projects/curator", "agent"), at="2026-11-18T09:00:00Z"))
         propose(workspace.store, Proposal(id="p_two", kind="article.admit", target="projects/vega",
                                           by=Caller("places/curator", "agent"), at="2026-11-18T09:00:00Z"))
+    extraction.extract(Record(id="n0", source="notes", revision="1", body="Alder ships late."))
+    extraction.by_record["n0"][0].status = "contradicted"  # as a fact of another record contradicts it
     seen += [walked := run("review", input=""), run("review", "--accept", "p_one"), run("review", "--accept", "p_one"),
              run("connect", "code", input=""), run("status")]
     hands = [datetime(2026, 11, 17, 9, tzinfo=UTC)]
@@ -298,6 +300,7 @@ def test_the_admit_lines_the_review_and_connect_waits_the_cooldown_and_the_compi
         seen += [*first.warnings, *first.skipped.values(), *workspace.run_once(scheduled=True).skipped.values(),
                  _at_once(workspace, agent, article, mark), _at_once(workspace, agent, article, gone)]
     assert any("no longer stands" in line for line in seen), seen
+    assert any("facts     0 current, 1 contradicted, from 1 record" in line for line in seen), seen
     assert any("compile order: places <-> projects" in line for line in seen), seen
     assert any("is already in the working set" in line for line in seen), seen
     assert any("is already accepted, nothing to do" in line for line in seen), seen
@@ -1094,15 +1097,16 @@ def test_a_facts_status_an_earlier_save_a_later_saying_and_an_older_store_say_no
     from cerebro.evidence import _item
     from cerebro.facts import Fact, Quote, earlier_save
     from cerebro.mcp import _fact_line
+    from cerebro.reply import _fact as replied
     from cerebro.store import SchemaError, SQLiteStore
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     fact = Fact("f_1", "Vega leads the review.", "Vega", "fact", "2026-09-01T09:00:00Z", "notes", "a",
                 [Quote("Vega leads the review.", "", "2026-11-20T09:00:00Z")])
-    old = replace(fact, status="replaced", revision="1", superseded_at="2026-11-02T09:00:00Z")
+    old = replace(fact, status="replaced", replaced_at="2026-11-02T09:00:00Z")
     lines = [_item(replace(fact, status=status)).text
              for status in ("current", "contradicted", "superseded", "ended", "corrected", "retracted")]
-    lines += [_item(old).text, _fact_line(old), earlier_save(old)]
+    lines += [_item(old).text, _fact_line(old), earlier_save(old), json.dumps(replied(old, {}))]
     SQLiteStore(tmp_path / "old.sqlite").close()
     with sqlite3.connect(tmp_path / "old.sqlite") as db:
         db.execute("pragma user_version = 1")

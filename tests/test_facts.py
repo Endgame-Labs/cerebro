@@ -114,8 +114,7 @@ def test_a_saved_again_documents_dropped_facts_read_back_as_factoid_replaced_the
     handler.extract(Record(id="memo-1", source="notes", revision="2", at="2026-11-02T09:00:00Z",
                            body="The launch review is cancelled."))
     earlier = [f for f in handler.facts(record="memo-1", latest=False) if f.status == "replaced"]
-    assert {f.id: f.text for f in earlier} == first and {(f.revision, f.superseded_at) for f in earlier} == {
-        ("1", "2026-11-02T09:00:00Z")}
+    assert {f.id: f.text for f in earlier} == first and {f.replaced_at for f in earlier} == {"2026-11-02T09:00:00Z"}
     assert {f.status for f in handler.facts(ids=list(first))} == {"replaced"}
     assert not set(first) & {f.id for f in handler.facts(record="memo-1")}
     handler.close()

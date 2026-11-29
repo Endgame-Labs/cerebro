@@ -495,7 +495,7 @@ class FakeExtraction(Extraction):
     takes the record's `kind` field if that is one of them, or else the first kind a word of whose name it holds, as
     `risk` for `risk_objection`, or else the first kind. Without them, a fact's kind is the record's `kind` field, or
     `note`, and it does not say its kinds ahead of time. A record sent again is a new save of it, as in Factoid: a fact
-    the earlier save gave that this one does not is `replaced`, with the save it came from and this one's time. With
+    the earlier save gave that this one does not is `replaced`, with this one's time. With
     `searches_retracted`, its search still finds a retracted fact, as a facts layer whose index keeps its words may, so
     a caller must leave it out.
 
@@ -506,7 +506,6 @@ class FakeExtraction(Extraction):
                  names: list[str] | None = None) -> None:
         self.searches_retracted = searches_retracted  # as an index that still holds a retracted fact's words
         self.by_record: dict[str, list[Fact]] = {}
-        self.saves: dict[str, int] = {}  # how many times each record was taken in
         self.field_of: dict[str, str] = {}  # the field each fact of a record's fields says
         self._kinds = list(kinds or [])
         self._names = list(names or [])
@@ -541,11 +540,10 @@ class FakeExtraction(Extraction):
         for fact in facts:
             fact.subject = next((m.text for m in fact.mentions if m.role == "subject"), "")
         earlier = [f for f in self.by_record.pop(record.id, []) if f.id not in {g.id for g in facts}]
-        save = self.saves[record.id] = self.saves.get(record.id, 0) + 1
         for fact in earlier:
             if fact.status in LIVE:  # a fact the new save no longer gives stays readable by its id
-                fact.status, fact.revision = REPLACED, str(save - 1)
-                fact.superseded_at = record.at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+                fact.status = REPLACED
+                fact.replaced_at = record.at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.by_record[record.id] = facts + earlier
         return Extracted(deepcopy(facts), input_tokens=len(record.body) // 4, output_tokens=len(facts) * 20)
 

@@ -213,9 +213,9 @@ def test_the_judge_and_a_writer_read_a_facts_status_an_earlier_save_an_out_of_da
     from cerebro.facts import earlier_save
 
     old = Fact("f_2", "The limit is 10%.", "", "", "2026-09-01", "local", "local/policy.md", status="replaced",
-               revision="1", superseded_at="2026-11-10T00:00:00Z")
+               replaced_at="2026-11-10T00:00:00Z")
     said = fields_of("f_2", None, old, stale="stale fact: a person marked its document out of date", own=["Robin"])
     assert said["earlier_save"] == earlier_save(old) and f"[{earlier_save(old)}]" in _item(old).text  # one wording
     assert said["out_of_date"] == "a person marked its document out of date" and said["own_side"] == ["Robin"]
-    gone = replace(old, status="superseded", revision="", superseded_at="")
+    gone = replace(old, status="superseded", replaced_at="")
     assert fields_of("f_2", None, gone)["status"] == "superseded" and "[superseded]" in _item(gone).text

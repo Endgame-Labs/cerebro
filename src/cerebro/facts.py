@@ -129,10 +129,9 @@ class Fact:
 
     `subject` is the words of the mention the fact is about. `status` is the facts layer's own name for it, as
     Factoid names it: `current`, `contradicted`, `superseded`, `ended`, `corrected`, `replaced` for a fact an earlier
-    save of its record gave and a later one no longer does, or `retracted`. A replaced fact carries the `revision`,
-    the save of its record it came from, the first being 1, and `superseded_at`, the time of the save that replaced
-    it, or when that save was taken in if it gives no time. `field` is the field a `field_value` fact states, by its
-    name in the record, and empty for any other fact.
+    save of its record gave and a later one no longer does, or `retracted`. A replaced fact carries `replaced_at`, the
+    time of the save that replaced it, or when that save was taken in if it gives no time. `field` is the field a
+    `field_value` fact states, by its name in the record, and empty for any other fact.
     """
 
     id: str
@@ -145,8 +144,7 @@ class Fact:
     quotes: list[Quote] = field(default_factory=list)
     mentions: list[Mention] = field(default_factory=list)
     status: str = "current"
-    revision: str = ""
-    superseded_at: str = ""
+    replaced_at: str = ""
     field: str = ""
 
 
@@ -268,11 +266,10 @@ SAVED = "saved:"
 
 
 def earlier_save(fact: Fact) -> str:
-    """How a replaced fact is marked where a model or a person reads it: an earlier save, which save, its own day,
-    and the day of the later save that replaced it."""
-    revision = f" (revision {fact.revision})" if fact.revision else ""
+    """How a replaced fact is marked where a model or a person reads it: an earlier save, its own day, and the day of
+    the later save that replaced it."""
     stated = f", stated on {fact.at[:10]}" if fact.at else ""
-    return f"an earlier save{revision}{stated}, replaced on {fact.superseded_at[:10]} by a later save of {fact.record}"
+    return f"an earlier save{stated}, replaced on {fact.replaced_at[:10]} by a later save of {fact.record}"
 
 
 def said_last(fact: Fact) -> str:
@@ -449,9 +446,10 @@ def _own(record: Record) -> Any:
 
 def _carried(record: Record) -> list[Any]:
     """What every fact of a record's text carries as Factoid's context entities: its own id, as `_own` gives it, each
-    value of each other key it holds, as its text, and each id it links, under every key name it holds. Each text is
-    one line that spells no tag. A value the secrets mask holds is left out, since Factoid's extractor reads each
-    name, and so is a key whose name the mask holds, since every such name masks alike."""
+    value of each other key it holds, as its text, and each id it links, once, under the key names that hold its own
+    id, so a record with no own id carries no link. Each text is one line that spells no tag. A value the secrets
+    mask holds is left out, since Factoid's extractor reads each name, and so is a key whose name the mask holds,
+    since every such name masks alike."""
     from factoid import Mention as FactoidMention
 
     from .secrets import MARK  # the secrets module reads agent files, which read this one
@@ -460,7 +458,8 @@ def _carried(record: Record) -> list[Any]:
     out = [own] if (own := _own(record)) is not None else []
     for key, values in keys.items():
         out += [FactoidMention(_line(str(v)), keys={key: str(v)}) for v in values if str(v) != record.id]
-    out += [FactoidMention(_line(link), keys=dict.fromkeys(keys, link)) for link in record.links if keys]
+    if own is not None:
+        out += [FactoidMention(_line(link), keys=dict.fromkeys(own.keys, link)) for link in record.links]
     return [m for m in out if not any(MARK in v for v in m.keys.values())]
 
 
@@ -1205,17 +1204,15 @@ class FactoidExtraction(Extraction):
             return [self._read(app, f) for f in loaded]
 
     def _read(self, app: Any, fact: Any) -> Fact:
-        """A Factoid fact as Cerebro's, and a replaced one with the save of its record it came from, counted from 1, and
-        when the next save replaced it: that save's own time, or when it was taken in."""
+        """A Factoid fact as Cerebro's, and a replaced one with when the next save of its record replaced it: that
+        save's own time, which only Factoid's revisions table holds, or when it was taken in."""
         read = _fact(fact, self._origin, self._kind(app, fact))
         if fact.status != REPLACED:
             return read
         row = app.store.fact_row(fact.id)
-        n = int(row["revision"])
         later = app.store.one("select source_datetime from revisions where document_id = ? and n = ?",
-                              (fact.document_id, n + 1)) or app.store.document_row(fact.document_id)
-        at = _utc(later["source_datetime"]) or _utc(row["updated_at"])
-        return replace(read, revision=str(n + 1), superseded_at=at)
+                              (fact.document_id, int(row["revision"]) + 1)) or app.store.document_row(fact.document_id)
+        return replace(read, replaced_at=_utc(later["source_datetime"]) or _utc(row["updated_at"]))
 
     def _kind(self, app: Any, fact: Any) -> str:
         """A fact's kind, from its class. A field's fact, or one of a kind the workspace no longer defines, comes back as

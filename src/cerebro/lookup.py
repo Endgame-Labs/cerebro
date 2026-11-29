@@ -100,7 +100,7 @@ MAX_LISTED = 1000  # values one filter's list may hold
 LINK = re.compile(r"[a-z0-9][a-z0-9_-]*/[^/\s]+")
 OWN = ("id", "status", "compiled_at")  # what a collection's filter reads from an article itself, not a property
 LINKED = "linked"  # the field that links an article to others: a list of their ids
-FACT_FIELDS = ("id", "text", "subject", "kind", "at", "source", "record", "status", "revision", "superseded_at")
+FACT_FIELDS = ("id", "text", "subject", "kind", "at", "source", "record", "status", "replaced_at")
 
 MASKED = ("a value the workspace's secrets store holds was masked in what you sent, before anything was kept or a "
           "model read it")

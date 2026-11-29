@@ -146,12 +146,12 @@ def main() -> int:
             every = workspace.lookup.query(agent, "facts", {"record": DOC, "latest": False}).items
             latest = workspace.lookup.query(agent, "facts", {"record": DOC}).items
             for fact in every:
-                print(f"- {fact.id} [{fact.status}{', revision ' + fact.revision if fact.revision else ''}"
-                      f"{', replaced ' + fact.superseded_at if fact.superseded_at else ''}] {fact.text}")
+                print(f"- {fact.id} [{fact.status}{', replaced ' + fact.replaced_at if fact.replaced_at else ''}] "
+                      f"{fact.text}")
             old = {f.id: f for f in every if f.status == "replaced"}
-            if not old or not all(f.revision and f.superseded_at for f in old.values()):
-                reasons.append(f"latest: false gave no replaced fact of the first save marked with its save: "
-                               f"{[(f.id, f.status, f.revision) for f in every]}")
+            if not old or not all(f.replaced_at for f in old.values()):
+                reasons.append(f"latest: false gave no replaced fact of the first save marked with when it was "
+                               f"replaced: {[(f.id, f.status, f.replaced_at) for f in every]}")
             if not any(OLD.search(f.text) for f in old.values()):
                 reasons.append("no replaced fact holds the old 10% limit")
             if {f.id for f in latest} & set(old) or not any(NEW.search(f.text) for f in latest):

@@ -178,8 +178,13 @@ def test_each_fact_carries_every_key_its_record_holds_and_its_own_id_is_an_entit
             ("crm_id", "acme-1"), ("domain", "acme.example"), ("email", "ada@acme.example"), ("crm_id", "opp-7"))]
         assert None not in found and namesake.id not in found and app.load_entity(found[0]).name == "Acme"
         assert app.store.entity_by_key("domain", "acme-1") is None  # its own id, under the key that holds it alone
+        assert app.store.entity_by_key("domain", "opp-7") is None  # and a link, under that key alone
         assert all({f.id for f in app.entity_facts(app.load_entity(id))} == facts for id in found)
     assert {m.text for f in layer.facts(record="acme-1") for m in f.mentions} == {"Vega", "Orion"}  # what they name
+    layer.extract(Record(id="n-9", source="notes", revision="1", body="Vega ships the parts.",
+                         keys={"domain": ["acme.example"]}, links=["opp-8"]))
+    with layer.app.active() as app:
+        assert not app.store.query("select 1 from entity_keys where value = ?", ("opp-8",))  # no own id, no link
     layer.close()
 
 

@@ -1245,13 +1245,16 @@ class Cerebro:
         }
 
     def _facts_status(self) -> dict[str, Any]:
-        """The current facts, how many records gave them and by source, and, when the facts layer's checks dropped any
-        candidate facts, how many, from how many records, and why, the commonest reason first."""
+        """The facts that stand, the current and any contradicted apart, how many records gave them and by source,
+        and, when the facts layer's checks dropped any candidate facts, how many, from how many records, and why, the
+        commonest reason first."""
         held = self.extraction.facts() if self.extraction is not None else []
         by_source: dict[str, int] = {}
         for fact in held:
             by_source[fact.source or "unknown"] = by_source.get(fact.source or "unknown", 0) + 1
-        facts: dict[str, Any] = {"current": len(held), "records": len({(f.source, f.record) for f in held}),
+        disputed = sum(f.status == "contradicted" for f in held)
+        facts: dict[str, Any] = {"current": len(held) - disputed, **({"contradicted": disputed} if disputed else {}),
+                                 "records": len({(f.source, f.record) for f in held}),
                                  "by_source": dict(sorted(by_source.items()))}
         if dropped := self.extraction.dropped() if self.extraction is not None else {}:
             why: dict[str, int] = {}

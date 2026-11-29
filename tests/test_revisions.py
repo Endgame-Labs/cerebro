@@ -59,10 +59,10 @@ def test_a_query_of_facts_gives_the_latest_save_alone_by_default(store: Store) -
     result = StoreLookup(store, layer).query(AGENT, "facts", {"record": DOC})
     assert texts(result.items) == ["The discount limit without approval is 15%.",
                                    "A deal over the limit needs the sales lead."]
-    assert all(f.status == "current" and not f.revision for f in result.items) and result.count == 2
+    assert all(f.status == "current" and not f.replaced_at for f in result.items) and result.count == 2
 
 
-def test_latest_false_adds_the_earlier_saves_each_marked_with_its_revision_and_date_and_no_warning(
+def test_latest_false_adds_the_earlier_saves_each_marked_with_when_it_was_replaced_and_no_warning(
         store: Store) -> None:
     layer = facts_layer(store)
     layer.extract(V1)
@@ -70,10 +70,10 @@ def test_latest_false_adds_the_earlier_saves_each_marked_with_its_revision_and_d
     result = StoreLookup(store, layer).query(AGENT, "facts", {"record": DOC, "latest": False})
     assert result.warnings == [] and result.count == 3
     old = [f for f in result.items if f.status == "replaced"]
-    assert [(f.text, f.revision, f.superseded_at, f.at) for f in old] == [
-        ("The discount limit without approval is 10%.", "1", "2026-11-10", "2026-09-01")]
+    assert [(f.text, f.replaced_at, f.at) for f in old] == [
+        ("The discount limit without approval is 10%.", "2026-11-10", "2026-09-01")]
     assert texts(result.items)[0] == "The discount limit without approval is 15%."  # newest first by its own time
-    assert StoreLookup(store, layer).query(AGENT, "facts", {"latest": "false", "revision": "1"}).count == 1
+    assert StoreLookup(store, layer).query(AGENT, "facts", {"latest": "false", "replaced_at": "2026-11-10"}).count == 1
 
 
 def test_every_read_but_one_that_asks_leaves_a_replaced_fact_out(store: Store) -> None:
@@ -93,7 +93,7 @@ def test_every_read_but_one_that_asks_leaves_a_replaced_fact_out(store: Store) -
     linked = lookup.query(AGENT, "facts", {"articles": "knowledge/discounts", "latest": False})
     assert [f.id for f in linked.items] == [old]  # its link stays, for a query that asks
     by_id = lookup.read(AGENT, [old]).facts
-    assert [(f.id, f.status, f.revision) for f in by_id] == [(old, "replaced", "1")]
+    assert [(f.id, f.status) for f in by_id] == [(old, "replaced")]
 
 
 def test_a_replaced_fact_a_person_retracts_stays_retracted_through_later_saves(store: Store) -> None:
@@ -167,7 +167,7 @@ def test_a_writer_reads_an_earlier_save_beside_the_later_one_marked_as_replaced(
     notes.add(V2)
     workspace.run_once()
     assert "Facts, mentions True, every revision of each record" in seen[-1]
-    assert "an earlier save (revision 1), stated on 2026-09-01, replaced on 2026-11-10 by a later save of " + DOC in seen[-1]
+    assert "an earlier save, stated on 2026-09-01, replaced on 2026-11-10 by a later save of " + DOC in seen[-1]
 
 
 def test_latest_false_reaches_an_outside_agent_over_mcp_and_the_json_api_alike(tmp_path: Path) -> None:
@@ -186,15 +186,15 @@ def test_latest_false_reaches_an_outside_agent_over_mcp_and_the_json_api_alike(t
     every, latest = over_mcp(workspace, calls)
     assert every.structured_content["count"] == 3 and latest.structured_content["count"] == 2
     old = [f for f in every.structured_content["items"] if f.get("status") == "replaced"]
-    assert [(f["revision"], f["superseded_at"]) for f in old] == [("1", "2026-11-10")]
-    assert "[an earlier save (revision 1), stated on 2026-09-01, replaced on 2026-11-10" in every.content[0].text
+    assert [f["replaced_at"] for f in old] == ["2026-11-10"] and "revision" not in old[0]
+    assert "[an earlier save, stated on 2026-09-01, replaced on 2026-11-10" in every.content[0].text
     assert "earlier save" not in latest.content[0].text and "warnings" not in every.structured_content
     token = workspace.make_token("desk-agent").token
     with serving(workspace) as client:
         answered = call(client, "query", {"from": "facts", "record": DOC, "latest": False}, token).json()
         refused = call(client, "query", {"from": "facts", "record": DOC, "latest": False}, None)
-    assert answered["count"] == 3 and [f["revision"] for f in answered["items"] if f.get("status") == "replaced"] == [
-        "1"]
+    old = [f for f in answered["items"] if f.get("status") == "replaced"]
+    assert answered["count"] == 3 and [f["replaced_at"] for f in old] == ["2026-11-10"]
     assert refused.status_code == 401
 
 

@@ -1069,7 +1069,8 @@ def status(root: Path | None, as_json: bool) -> None:
     else:
         facts = data["facts"]
         where = ", ".join(f"{n} from {source}" for source, n in facts["by_source"].items())
-        _echo(f"facts     {facts['current']} current, from {_count(facts['records'], 'record')}"
+        disputed = f", {facts['contradicted']} contradicted" if facts.get("contradicted") else ""
+        _echo(f"facts     {facts['current']} current{disputed}, from {_count(facts['records'], 'record')}"
                    + (f": {where}" if where else ": a pass reads the sources, as cerebro serve --once"))
         if dropped := facts.get("dropped"):
             why = ", ".join(f"{name} {n}" for name, n in dropped["why"].items())
