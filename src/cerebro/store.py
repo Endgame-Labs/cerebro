@@ -418,7 +418,7 @@ class Store:
         raise NotImplementedError
 
     def named(self, name: str) -> list[str]:
-        """The ids of articles whose title or an alias is `name`, ignoring case."""
+        """The ids of articles whose title or an alias is `name`, ignoring case in any script."""
         raise NotImplementedError
 
     def keyed(self, value: str) -> list[str]:
@@ -866,6 +866,12 @@ def _finish_later() -> None:
 atexit.register(_finish_later)
 
 
+def _folding(db: sqlite3.Connection) -> sqlite3.Connection:
+    """`db` with `casefold`, Python's case fold: SQLite's own `lower` folds ASCII letters alone."""
+    db.create_function("casefold", 1, lambda value: str(value).casefold(), deterministic=True)
+    return db
+
+
 class SQLiteStore(Store):
     """The basic store for one person: a SQLite file, or memory when `path` is None.
 
@@ -882,12 +888,13 @@ class SQLiteStore(Store):
         self._waits = threading.local()  # a `brief_wait`'s seconds, for the thread inside it
         self._unwritable: str | None = None  # the line a write is refused with, for a store opened to read alone
         if path is None:
-            self.db = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+            self.db = _folding(sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None))
         else:
             _look(path)
             make_folder(path.parent)
             make_file(path)  # SQLite gives the files it makes beside it this file's mode
-            self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None, timeout=timeout)
+            self.db = _folding(sqlite3.connect(path, check_same_thread=False, isolation_level=None,
+                                               timeout=timeout))
         try:
             if path is not None:
                 self.db.execute("pragma journal_mode=wal")
@@ -965,8 +972,8 @@ class SQLiteStore(Store):
             if "immutable" in query and wal.exists():
                 break
             try:
-                self.db = sqlite3.connect(uri + query, uri=True, check_same_thread=False, isolation_level=None,
-                                          timeout=self.timeout)
+                self.db = _folding(sqlite3.connect(uri + query, uri=True, check_same_thread=False,
+                                                   isolation_level=None, timeout=self.timeout))
             except sqlite3.Error:
                 continue
             try:
@@ -1111,7 +1118,8 @@ class SQLiteStore(Store):
             if db.execute("select 1 from articles where id = ?", (identity.id,)).fetchone():
                 raise StoreError(f"article {identity.id} exists already: write its parts or set its fields")
             db.execute("insert into articles values (?,?,?,?)", (identity.id, identity.collection,
-                                                                 identity.title.lower(), json.dumps(asdict(identity))))
+                                                                 identity.title.casefold(),
+                                                                 json.dumps(asdict(identity))))
             self._index_keys(db, identity)
             self._changed(db, "article", identity.id)
 
@@ -1123,7 +1131,7 @@ class SQLiteStore(Store):
                 raise StoreError(f"article {identity.id} is in {collection}, and its collection cannot change: "
                                  "create an article in the other collection")
             db.execute("update articles set title = ?, body = ? where id = ?",
-                       (identity.title.lower(), json.dumps(asdict(identity)), identity.id))
+                       (identity.title.casefold(), json.dumps(asdict(identity)), identity.id))
             self._index_keys(db, identity)
             self._changed(db, "article", identity.id)
 
@@ -1250,7 +1258,7 @@ class SQLiteStore(Store):
     def named(self, name: str) -> list[str]:
         return [id for (id,) in self._all(
             "select id from articles where title = ? or exists (select 1 from json_each(body, '$.aliases') "
-            "where lower(value) = ?) order by id", (name.lower(), name.lower()))]
+            "where casefold(value) = ?) order by id", (name.casefold(), name.casefold()))]
 
     def keyed(self, value: str) -> list[str]:
         return [id for (id,) in self._all("select distinct article_id from keys where value = ? order by article_id",

@@ -1080,7 +1080,7 @@ class _Curation:
         done = {"article.admit": self.done.admitted, "article.edit": self.done.edited,
                 "article.archive": self.done.archived, "article.merge": self.done.merged,
                 "article.split": self.done.split}[kind]
-        if not applied.get("distinct") and (kind != "article.admit" or len(applied) > 2):  # not a closed ask
+        if not applied.get("distinct") and (kind != "article.admit" or "created" in applied or "back" in applied):
             done.append(str(applied.get("merged") or applied["article"]))
         return {"article": applied["article"], **{k: applied[k] for k in ("into", "merged", "gone") if k in applied},
                 "note": note}

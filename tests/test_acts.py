@@ -155,10 +155,13 @@ def test_an_admit_that_carries_out_a_callers_ask_of_an_article_there_closes_the_
     with workspace(tmp_path) as w:
         act(w, "admit", article="things/patricia-quill", frontmatter={"title": "Pat Quill"})
         [asked] = w.tell(YOU, "Admit Pat Quill.", target="things/Pat Quill", kind="article.admit").proposals
-        [reply] = curated(w, ("admit", {"article": "things/patricia-quill", "reason": "Pat is Patricia",
-                                        "proposals": [asked]}))
+        answer = {"article": "things/patricia-quill", "reason": "Pat is Patricia", "proposals": [asked]}
+        w.agent_run.calls[:] = [("admit", answer)]  # type: ignore[attr-defined]
+        done = w.curate(w.agent("things/curator"))  # type: ignore[arg-type]
+        [reply] = [e.text for e in done.run.transcript if e.role == "tool"]  # type: ignore[union-attr]
         assert "things/patricia-quill is in the working set already: the ask is answered" in reply, reply
         assert f"'carried_out': ['{asked}']" in reply, reply
+        assert done.admitted == [] and done.carried == [asked]  # the run admitted nothing
 
 
 def test_a_split_leaves_each_article_with_what_it_states(tmp_path: Path) -> None:

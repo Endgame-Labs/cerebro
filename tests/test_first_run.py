@@ -752,6 +752,10 @@ def test_an_admit_into_another_collection_is_a_row_of_that_collections_list_and_
         things = next(listed for listed in LocalApproval(workspace).pile().lists if listed.collection == "things")
         assert ("Hooli", "visits/curator") in [(row.name, row.agent) for row in things.proposed()]
         assert out is not None and not any("waits with its collection's curator" in line for line in out.lines)
+        shown = lines(LocalApproval(workspace).pile())
+        hooli_at = next(n for n, line in enumerate(shown) if "Hooli" in line)
+        assert [n for n, line in enumerate(shown) if "its curator carries it out on its next run" in line] == [
+            hooli_at + 2], shown  # under its reason, and under no row its own curator filed
         run(workspace, choose=lambda pile: Choices(accept=[[row.id] for row in pile.rows() if not row.left_out]))
         [hooli] = [p for p in proposals(workspace.store) if p.target == "things/hooli"]
         assert hooli.status == "accepted" and not carried_out(hooli)  # an ask: the curator of things carries it out

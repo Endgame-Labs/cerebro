@@ -327,7 +327,7 @@ class MemoryStore(Store):
 
     def named(self, name: str) -> list[str]:
         return sorted(id for id, who in self.identities.items()
-                      if name.lower() in {n.lower() for n in [who.title, *who.aliases]})
+                      if name.casefold() in {n.casefold() for n in [who.title, *who.aliases]})
 
     def keep(self, record: Record, *, unique: Sequence[str] = ()) -> Record:
         self.masked(record)

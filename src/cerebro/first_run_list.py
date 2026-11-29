@@ -44,9 +44,12 @@ def _label(g: Group) -> str:
 
 
 def _lines(g: Group) -> list[str]:
-    """The lines under a group's name: its lead's reason, who proposed it when more than one proposal did, and how
-    many held records its admit binds if it lands alone, when more than one."""
+    """The lines under a group's name: its lead's reason, that a tick leaves it to its collection's curator when
+    another curator filed it, who proposed it when more than one proposal did, and how many held records its admit
+    binds if it lands alone, when more than one."""
     out = _reason(g.lead.reason) if g.lead else []
+    if g.lead and g.lead.agent != f"{g.collection}/curator":  # an ask: a yes leaves it to that curator
+        out.append("its curator carries it out on its next run")
     if len(g.rows) > 1:
         out.append(f"{len(g.rows)} proposals, by {', '.join(sorted({_one(r.agent, NAME_CAP) for r in g.rows}))}")
     if (binds := len({held for row in g.rows for held in row.binds})) > 1:

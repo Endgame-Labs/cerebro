@@ -148,12 +148,14 @@ def test_a_property_that_is_not_json_data_or_is_named_id_is_refused(store: Store
     assert set(store.article("projects/a").properties) == {"team"}
 
 
-def test_keys_and_titles_find_their_articles(store: Store) -> None:
+def test_keys_titles_and_aliases_find_their_articles_whatever_the_case_in_any_script(store: Store) -> None:
     store.create(Identity("projects/apollo", "projects", "Apollo", {"email": ["Team@Apollo.example"]}))
     store.create(Identity("teams/apollo", "teams", "Apollo"))
+    store.create(Identity("teams/emile", "teams", "Émile Works", aliases=["Émile"]))
     assert store.bound("email", "team@apollo.example") == ["projects/apollo"]
     assert store.bound("domain", "apollo.example") == []
     assert store.named("apollo") == ["projects/apollo", "teams/apollo"]
+    assert store.named("émile works") == store.named("ÉMILE") == ["teams/emile"]
 
 
 def test_the_articles_whose_field_holds_an_id_are_found_by_it_in_any_case(store: Store) -> None:
