@@ -66,7 +66,7 @@ Notes is an app. It lives under `apps/notes/` and uses the framework like any ap
 
 Every fact comes out of Factoid, from a record. A tell is a record that triage turns into facts and proposals, or neither, each citing it. It writes no field. Frontmatter has two writers: whoever admits or edits an article, a caller or a curator, and the article's agents. Admit, edit, merge and split write an article's title, keys, aliases, instructions and `linked`, never its fields. An agent file defines writers and gives no article its keys. No code decides what a field says.
 
-Authority travels with the ask. A stated act, or a yes to a proposal stated in full, applies at once, with no curator run. An ask needs judgment: it wakes its collection's curator, whose acts carry the asker's authority. A curator is for judgment: which articles should exist, and what a bare name refers to.
+Authority travels with the request. A stated act, or a yes to a proposal stated in full, applies at once, with no curator run. A request for the curator needs judgment: it wakes its collection's curator, whose acts carry the requester's authority. A curator is for judgment: which articles should exist, and what a bare name refers to.
 
 ## Words
 
