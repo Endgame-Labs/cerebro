@@ -502,17 +502,25 @@ def markdown(article: Article, facts: list[Fact] | None = None, zone: tzinfo = U
 
 def mirror(article: Article, root: Path, facts: list[Fact] | None = None, zone: tzinfo = UTC,
            retracted: Callable[[list[str]], Collection[str]] | None = None) -> Path:
-    """Write the article's copy under `root/articles/`, as `markdown` lays it out, read-only, and return its path.
+    """Write the article's copy under `root/articles/`, as `markdown` lays it out, read-only, and return its path. An
+    article archived or merged away has no copy: one it had is made writable and removed.
 
     The copy goes to a temporary name, is made read-only and is renamed into place, so a reader never sees half a
     file. Windows cannot rename over a read-only file, so there the copy it replaces is made writable first. An
     OSError means the copy was not written, as for an id whose path resolves outside `articles/`.
     """
+    from .identity import in_working_set  # identity reads this module
+
     folder = (root / "articles").resolve()
     path = (folder / f"{article.identity.id}.md").resolve()
     if not path.is_relative_to(folder):
         raise OSError(f"articles/{article.identity.id}.md resolves outside articles/, so no copy is written: the id "
                       "names a path out of the mirror folder")
+    if not in_working_set(article.identity):
+        if path.exists():
+            os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
+            path.unlink()
+        return path
     make_folder(path.parent)
     partial = path.with_name(f".{path.name}.partial")
     try:

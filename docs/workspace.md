@@ -24,7 +24,7 @@ team-wiki/
 |---|---|---|
 | `settings.yaml`, `workspace.md`, `profile.md`, `AGENTS.md`, `agents/`, `sources/` | What you write and review | Yes |
 | `local/` | Notes you drop in | Your choice |
-| `articles/` | A read-only copy of each article, rewritten after each run. Edits are handled via tell commands, as [docs/tell.md](tell.md) shows. | No |
+| `articles/` | A read-only copy of each article in the working set, rewritten after each run. An archived or merged article has none. Edits are handled via tell commands, as [docs/tell.md](tell.md) shows. | No |
 | `.cerebro/` | The store: articles, facts, logs and tokens, in one SQLite file | No |
 | The secrets store | Model keys and source logins, kept outside the folder | Never |
 

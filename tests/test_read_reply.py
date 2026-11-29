@@ -65,7 +65,8 @@ def test_a_read_gives_the_facts_learned_since_the_article_was_written_and_never_
                                             at="2026-11-19T09:00:00Z", body="The beta now starts with 45 teams.", keys=DESK)).facts
     [article] = workspace.call(YOU, "read", {"ids": ["projects/harbor"]})["articles"]
     assert article["facts_since_written"] == [{"id": later[0].id, "text": "The beta now starts with 45 teams.",
-                                               "at": later[0].at, "record": "local/later.md"}]
+                                               "at": later[0].at, "source": "local", "record": "local/later.md",
+                                               "status": "current"}]
 
 
 def test_a_fact_asked_for_by_its_own_id_comes_back_small_with_the_words_that_hold_it(tmp_path: Path) -> None:
@@ -73,8 +74,8 @@ def test_a_fact_asked_for_by_its_own_id_comes_back_small_with_the_words_that_hol
     fact = workspace.lookup.read(YOU, ["projects/harbor"]).facts[1]
     reply = workspace.call(YOU, "read", {"ids": [fact.id]})
     assert reply == {"facts": [{"id": fact.id, "text": "Ben Ito owns the data export.", "kind": "note",
-                                "at": fact.at, "record": "local/2026-11-16-harbor-sync.md",
-                                "quote": "Ben Ito owns the data export."}]}
+                                "at": fact.at, "source": "local", "record": "local/2026-11-16-harbor-sync.md",
+                                "quote": "Ben Ito owns the data export.", "status": "current"}]}
 
 
 def test_an_empty_field_is_left_out_at_any_depth_and_a_number_or_a_yes_or_no_stays() -> None:

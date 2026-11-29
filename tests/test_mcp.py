@@ -53,7 +53,7 @@ def over_mcp(workspace: Cerebro, calls: Callable[[Client], Awaitable[Any]], **op
 
 
 
-def test_a_fact_an_article_reads_by_key_whose_subject_is_of_the_own_side_says_so_over_mcp(tmp_path: Path) -> None:
+def test_a_fact_an_article_reads_by_key_shows_its_source_record_time_status_and_own_side_over_mcp(tmp_path: Path) -> None:
     from conftest import DESK, desk
 
     from cerebro.fakes import FakeConnector
@@ -69,6 +69,7 @@ def test_a_fact_an_article_reads_by_key_whose_subject_is_of_the_own_side_says_so
 
     [item] = over_mcp(workspace, calls).structured_content["items"]
     assert item["of_this_workspaces_own_side"] == "Kim Vale"
+    assert (item["source"], item["record"], item["at"], item["status"]) == ("notes", "n1", note.at, "current")
 
 def test_an_outside_agent_sees_each_tool_with_the_arguments_and_wording_the_docs_give(tmp_path: Path) -> None:
     async def listed(client: Client) -> dict[str, Any]:
