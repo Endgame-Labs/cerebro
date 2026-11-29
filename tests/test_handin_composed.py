@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
-from cerebro import Cerebro, Record, cli
+from cerebro import Caller, Cerebro, Record, cli
 from cerebro.agent import Agent, Budget
 from cerebro.article import Identity
 from cerebro.cli import main
@@ -101,7 +101,11 @@ class Workspace:
             opened.run_once(agents=False)
 
     def move(self) -> None:
-        """The notes go and a new one comes, so what cited the old notes no longer stands."""
+        """A person takes back the notes' facts, the notes go, and a new one comes, so what cited the old notes is
+        retracted: a record its source removes alone leaves its lines, as its facts are only replaced."""
+        with self.open() as opened:
+            for fact in opened.extraction.facts(source="notes"):
+                opened.retract(Caller("you", "person"), fact.id, "taken back")
         for id in list(self.notes.records):
             self.notes.remove(id)
         self.notes.add(self.note("yard", 9))

@@ -130,7 +130,8 @@ class Fact:
     `subject` is the words of the mention the fact is about. `status` is the facts layer's own name for it, as
     Factoid names it: `current`, `contradicted`, `superseded`, `ended`, `corrected`, `replaced` for a fact an earlier
     save of its record gave and a later one no longer does, or `retracted`. A replaced fact carries `replaced_at`, the
-    time of the save that replaced it, or when that save was taken in if it gives no time. A contradicted fact carries
+    time of the save that replaced it, or when that save was taken in if it gives no time, and `taken_back` when no
+    save replaced it, as its record was taken back at its source. A contradicted fact carries
     `disputed_by`, the standing facts the facts layer pairs with it as contradicting it, each without its own.
     `field` is the field a `field_value` fact states, by its name in the record, and empty for any other fact.
     """
@@ -147,6 +148,7 @@ class Fact:
     disputed_by: list[Fact] = field(default_factory=list)
     status: str = "current"
     replaced_at: str = ""
+    taken_back: bool = False
     field: str = ""
 
 
@@ -217,6 +219,11 @@ class Extraction:
         """Retract one fact: it stays readable by its id, with status `retracted`, and leaves every other read."""
         raise NotImplementedError
 
+    def withdraw(self, source: str, record: str) -> list[str]:
+        """Take back what one record states, its text and its fields: a fact no other record states is `replaced`,
+        unless a person retracted it, and one another record states stands. Gives the ids of the facts replaced."""
+        raise NotImplementedError
+
     def search(self, text: str, top_k: int = 10, *, source: str | None = None) -> list[Hit]:
         """The facts that stand whose words match `text`, best first, as hits by fact id."""
         raise NotImplementedError
@@ -263,21 +270,20 @@ def _meets(fact: Fact, source: str | None, record: str | None, since: str | None
 LIVE = ("current", "contradicted")
 #: Factoid's status of a fact an earlier save of its record gave and a later save no longer states.
 REPLACED = "replaced"
+#: Why Factoid replaced a fact whose record was taken back, as `withdraw` tells it and a read finds it again.
+_TAKEN_BACK = "its record was taken back"
 #: The state key under which the revision a record was last taken in at is kept, with its own time.
 SAVED = "saved:"
 
 
 def earlier_save(fact: Fact) -> str:
     """How a replaced fact is marked where a model or a person reads it: an earlier save, its own day, and the day of
-    the later save that replaced it."""
-    stated = f", stated on {day}" if (day := stated_on(fact.at)) else ""
-    return f"an earlier save{stated}, replaced on {stated_on(fact.replaced_at)} by a later save of {fact.record}"
-
-
-def shown_status(fact: Fact) -> str:
-    """A fact's status as a writer and the judge read it: Factoid's, but `current` for a contradicted fact no standing
-    fact disagrees with any longer, as once the other side is taken back, which Factoid leaves contradicted."""
-    return "current" if fact.status == "contradicted" and not fact.disputed_by else fact.status
+    the later save that replaced it, or, for a record taken back at its source, the day it was taken back."""
+    day, gone = stated_on(fact.at), stated_on(fact.replaced_at)
+    if fact.taken_back:
+        return f"stated{f' on {day}' if day else ''} in {fact.record}, taken back at its source on {gone}"
+    stated = f", stated on {day}" if day else ""
+    return f"an earlier save{stated}, replaced on {gone} by a later save of {fact.record}"
 
 
 def stated_on(at: str) -> str:
@@ -660,7 +666,8 @@ def field_sentence(row: dict[str, str]) -> str:
 @functools.cache
 def _field_document() -> type:
     """The one structured document class a record's fields go to Factoid as, with its one kind of fact, made once
-    for the process: Factoid reads a class by its name."""
+    for the process: Factoid reads a class by its name. What the record carries, as `_carried` gives it, is set on
+    each document as its context entities, as on a record's text."""
     from factoid import Fact as FactoidFact
     from factoid import Ignore, StructuredDocument
 
@@ -669,7 +676,8 @@ def _field_document() -> type:
     return type("RecordFields", (StructuredDocument,), {
         "__module__": __name__, "__doc__": "The fields a source gives one of its records, one row a field.",
         "columns": {"key": Ignore(), "name": Ignore(), "field": Ignore(), "value": FIELD_TEMPLATE},
-        "key": "key", "fact_classes": [field_value]})
+        "key": "key", "fact_classes": [field_value], "carried": [],
+        "context_entities": lambda self: self.carried})
 
 
 # -- Factoid's models, with their keys and hosts --------------------------------------------------------------------
@@ -1073,11 +1081,17 @@ class FactoidExtraction(Extraction):
         return replace(spent, facts=facts)
 
     def extract_fields(self, record: Record) -> Extracted:
-        rows = field_rows(record)
+        from factoid import Entity
+
+        rows, carried = field_rows(record), _carried(record)
         # a row ahead, such as a meeting to come, is dated now: Factoid ranks a fact low until its time comes
-        metadata = {"source_datetime": min(at, stamp(system_clock()))} if (at := _utc(record.at)) else {}
+        now = stamp(system_clock())
+        metadata: dict[str, Any] = {"source_datetime": min(at, now)} if (at := _utc(record.at)) else {}
+        if keys := sorted({(k, v) for m in carried for k, v in m.keys.items()}):
+            metadata["keys"] = [list(pair) for pair in keys]
         document = _field_document().from_records(rows, metadata=metadata, uri=_uri(record.source, record.id) + FIELDS,
                                                   title=f"{record_name(record)}, its fields")
+        document.carried = carried
 
         def failed(error: Exception) -> str:
             why = "" if _factoids_own(error) else ": " + type(error).__name__
@@ -1085,21 +1099,24 @@ class FactoidExtraction(Extraction):
 
         with _active(self.app) as app:
             if not rows:  # every field gone from the record: none of its field facts holds now
-                self._retire_fields(app, document.id, set())
+                self._retire_fields(app, document.id, set(), metadata.get("source_datetime", now))
                 return Extracted([])
+            if (own := _own(record)) is not None:  # before Factoid reads it, as for its text
+                app.upsert_entity(Entity, own.text, keys=own.keys)
             ingested, spent = _spending(app, lambda: app.ingest(document), failed)
             # the same fields again are the document Factoid holds: it gives back what it holds, which is not new
             facts = [] if ingested.unchanged else self._load([fact.id for fact in ingested.facts])
-            self._retire_fields(app, document.id, {row["key"] for row in rows})
+            self._retire_fields(app, document.id, {row["key"] for row in rows}, metadata.get("source_datetime", now))
         return replace(spent, facts=facts)
 
     @staticmethod
-    def _retire_fields(app: Any, document_id: str, kept: set[str]) -> None:
-        """Retract each current fact of a fields document whose field the record no longer gives: Factoid leaves a
-        row missing from a re-import as it was, and a field gone at the source no longer holds."""
+    def _retire_fields(app: Any, document_id: str, kept: set[str], at: str) -> None:
+        """Mark `replaced` at `at` each current fact of a fields document whose field the record no longer gives,
+        restoring nothing it replaced: Factoid updates a keyed table's rows in place, and leaves a row missing from a
+        re-import as it was."""
         for fact in app.list_facts(document_id=document_id, status="current"):
             if str((fact.scores.get("cell") or {}).get("key")) not in kept:
-                fact.retract("its field is gone from its record")
+                app.store.replace_fact(fact.id, None, "its field is gone from its record", at)
 
     # -- calls asked ahead of a record's turn
 
@@ -1212,6 +1229,12 @@ class FactoidExtraction(Extraction):
             if not left:  # a record with no fact left, as one taken out at its source, counts no drops
                 self._keep_dropped(fact.document_id, None, [])
 
+    def withdraw(self, source: str, record: str) -> list[str]:
+        with _active(self.app) as app:
+            return [id for document in (_document_id(_uri(source, record) + end) for end in ("", FIELDS))
+                    if app.store.document_row(document) is not None
+                    for id in app.withdraw_document(document, _TAKEN_BACK)]
+
     def search(self, text: str, top_k: int = 10, *, source: str | None = None) -> list[Hit]:
         return self.search_spent(text, top_k, source=source)[0]
 
@@ -1241,10 +1264,8 @@ class FactoidExtraction(Extraction):
             return [self._read(app, f) for f in loaded]
 
     def _read(self, app: Any, fact: Any) -> Fact:
-        """A Factoid fact as Cerebro's, and a replaced one with when the save of its record that replaced it was made:
-        that save's own time, or when it was taken in. The save is the version that stood when Factoid replaced the
-        fact: the first one Factoid kept aside after then, as its revisions table keeps each when the next arrives, or
-        else the document as it stands. A try that failed is a version too, so the next save is not always it."""
+        """A Factoid fact as Cerebro's, and a replaced one with when it was replaced, as Factoid's `fact.replaced`
+        event tells it: the replacing save's own time, or when its documents were withdrawn."""
         read = _fact(fact, self._origin, self._kind(app, fact))
         if fact.status == "contradicted":  # the other side of each contradiction Factoid paired it in
             pairs = [r["other_id"] if r["fact_id"] == fact.id else r["fact_id"] for r in app.store.relations(fact.id)
@@ -1254,11 +1275,9 @@ class FactoidExtraction(Extraction):
                                               if f is not None and f.status in LIVE])
         if fact.status != REPLACED:
             return read
-        row = app.store.fact_row(fact.id)
-        save = app.store.one("select source_datetime from revisions where document_id = ? and saved_at > ? order by n"
-                             " limit 1", (fact.document_id, row["updated_at"])) \
-            or app.store.document_row(fact.document_id)
-        return replace(read, replaced_at=_utc(save["source_datetime"]) or _utc(row["updated_at"]))
+        told = [json.loads(e["data"]) for e in app.store.events_for(fact.id) if e["type"] == "fact.replaced"]
+        last = told[-1] if told else {}
+        return replace(read, replaced_at=_utc(last.get("replaced_at") or ""), taken_back=last.get("reason") == _TAKEN_BACK)
 
     def _kind(self, app: Any, fact: Any) -> str:
         """A fact's kind, from its class. A field's fact, or one of a kind the workspace no longer defines, comes back as

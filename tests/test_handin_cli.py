@@ -12,7 +12,7 @@ from typing import Any, Self
 import pytest
 from click.testing import CliRunner
 
-from cerebro import Cerebro, Record, cli
+from cerebro import Caller, Cerebro, Record, cli
 from cerebro.agent import Agent
 from cerebro.cli import main
 from cerebro.compile import Compiled
@@ -105,11 +105,11 @@ def test_a_run_by_hand_that_wrote_nothing_once_its_evidence_moved_says_what_of_i
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     w = Workspace(tmp_path / "w", monkeypatch)
     assert w.cli("agents", "run", "reports/weekly").exit_code == 0
-    for record in NOTES:
-        w.notes.remove(record.id)
     w.notes.add(Record(id="n9", source="notes", revision="1", at="2026-11-12T09:00:00Z",
                                body="A crane moved to the east quay."))
     with w.open() as opened:
+        for fact in opened.extraction.facts(source="notes"):  # a person takes back what the notes said
+            opened.retract(Caller("you", "person"), fact.id, "taken back")
         opened.run_once(agents=False)
     w.said[0] = lambda prompt: ""
     told = w.cli("agents", "run", "reports/weekly")

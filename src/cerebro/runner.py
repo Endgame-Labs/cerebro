@@ -7,10 +7,11 @@
   the timing. Only writers run side by side.
 - **Hold.** A listed record out of scope is held, its listing kept without a body under `held:<source>`, and tested
   again each pass: once a curator admits its article it is extracted. At most `HELD_MAX` are held per source.
-- **Extract.** A record its source removed has its facts retracted, so the articles that read them become due. Each
-  record in scope is fetched whole and handed to the facts layer, held to the extraction cap and its cost kept,
-  unless its source extracts it into `records` or `none`. Its fields go to the facts layer too, one fact a field. A
-  record that fails is reported and tried again next pass. A source's cursor moves once its records were handed over.
+- **Extract.** A record its source removed is withdrawn, so a fact only it stated is replaced, and the articles
+  that read its facts become due. Each record in scope is fetched whole and handed to the facts layer, held to the
+  extraction cap and its cost kept, unless its source extracts it into `records` or `none`. Its fields go to the facts
+  layer too, one fact a field. A record that fails is reported and tried again next pass. A source's cursor moves
+  once its records were handed over.
 - **Kept records.** Each record an app kept or revised since the last pass is extracted the same way, a revision
   replacing what the record gave before.
 - **Link.** Each fact is linked to its articles, as `identity` says, a near match judged by the decision model. An
@@ -1929,16 +1930,14 @@ def _retry_told(workspace: Cerebro, result: PassResult) -> None:
 
 
 def _retract(workspace: Cerebro, name: str, id: str, result: PassResult) -> None:
-    """Retract the facts of a record its source removed: its current ones, and those its earlier saves gave. A record
-    whose id holds a stored value is named without it."""
+    """Withdraw a record its source removed: each fact no other record states is replaced, and one another record
+    states stands. A record whose id holds a stored value is named without it."""
     mask = workspace.mask_every()
     hidden = mask(str(id)) != str(id)
     _gone_at_source(workspace, name, id, result, hidden)
     _keep_keys(workspace, name, id)
     try:
-        for fact in workspace.extraction.facts(source=name, record=id, latest=False):  # type: ignore[union-attr]
-            workspace.extraction.retract(fact.id)  # type: ignore[union-attr]
-            result.retracted += 1
+        result.retracted += len(workspace.extraction.withdraw(name, id))  # type: ignore[union-attr]
     except Exception as error:  # noqa: BLE001 - one record's failure is reported, and the rest go on
         if hidden:
             result.failed[f"sources/{name}: a removed record whose id holds a value the secrets store keeps"] = \

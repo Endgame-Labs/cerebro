@@ -121,7 +121,7 @@ def workspace_with_a_note(root: Path, run: ScriptedRun | None = None) -> tuple[C
     return workspace, notes
 
 
-def test_a_record_removed_at_its_source_takes_its_replaced_facts_with_it(tmp_path: Path) -> None:
+def test_a_record_removed_at_its_source_leaves_none_of_its_facts_standing(tmp_path: Path) -> None:
     workspace, notes = workspace_with_a_note(tmp_path)
     workspace.run_once()
     notes.add(V2)
@@ -129,7 +129,8 @@ def test_a_record_removed_at_its_source_takes_its_replaced_facts_with_it(tmp_pat
     assert [f.status for f in workspace.extraction.facts(record=DOC, latest=False)].count("replaced") == 1
     notes.remove(DOC)
     result = workspace.run_once()
-    assert result.retracted == 3 and workspace.extraction.facts(record=DOC, latest=False) == []
+    assert result.retracted == 2 and workspace.extraction.facts(record=DOC) == []
+    assert {f.status for f in workspace.extraction.facts(record=DOC, latest=False)} == {"replaced"}
 
 
 def test_a_persons_correction_stands_through_a_new_save(tmp_path: Path) -> None:

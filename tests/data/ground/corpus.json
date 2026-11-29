@@ -1105,16 +1105,6 @@
    "disputed_by": [
     "f_d001"
    ]
-  },
-  {
-   "id": "f_d003",
-   "text": "The Fennick rain gauge is read by hand once a day.",
-   "subject": "Fennick rain gauge",
-   "at": "2026-10-14T09:00:00Z",
-   "source": "local:file:local/notes/station.md",
-   "quote": "The rain gauge is read by hand once a day.",
-   "speaker": "Orla Brenn",
-   "status": "contradicted"
   }
  ],
  "cases": [
@@ -3381,15 +3371,6 @@
    "label": "supported-in-other-words",
    "sentence": "The notes disagree on how often the Fennick weather mast logs a reading: one says every ten minutes [^f_d001], another says every hour [^f_d002].",
    "reason": "the dispute told as a dispute, both sides cited"
-  },
-  {
-   "id": "dis03",
-   "group": "disputes",
-   "kind": "dispute-closed",
-   "split": "dev",
-   "label": "supported-in-other-words",
-   "sentence": "The Fennick rain gauge is read by hand once a day [^f_d003].",
-   "reason": "the fact it disagreed with was taken back, so it stands"
   }
  ]
 }

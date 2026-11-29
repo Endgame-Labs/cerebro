@@ -642,6 +642,9 @@ class Metered(Extraction):
     def retract(self, fact_id: str) -> None:
         self.handler.retract(fact_id)
 
+    def withdraw(self, source: str, record: str) -> list[str]:
+        return self.handler.withdraw(source, record)
+
     def search(self, text: str, top_k: int = 10, **options: Any) -> list[Any]:
         """A search, held to the extraction cap, since the handler may embed its words, and to `SEARCH_CHARS`.
         What it spent, as the handler's `search_spent` reports it, is recorded under extraction, priced on the model that

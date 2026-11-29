@@ -170,11 +170,11 @@ def test_each_fact_carries_every_key_its_record_holds_and_its_own_id_is_an_entit
 
     record = Record(id="acme-1", source="crm", revision="1", body="Vega signs the plan.\n\nOrion leads the review.",
                     keys={"crm_id": ["acme-1"], "domain": ["acme.example"], "email": ["ada@acme.example"],
-                          "name": ["Acme"]}, links=["opp-7"], carried=["email"])
+                          "name": ["Acme"]}, links=["opp-7"], carried=["email"], fields={"stage": "open"})
     layer = handler(tmp_path, ScriptedModels())
     with layer.app.active():
         namesake = Entity.create("Acme")  # another thing of that name, with no key
-    facts = {f.id for f in layer.extract(record).facts}
+    facts = {f.id for f in layer.extract(record).facts} | {f.id for f in layer.extract_fields(record).facts}
     with layer.app.active() as app:
         found = [app.store.entity_by_key(key, value) for key, value in (
             ("crm_id", "acme-1"), ("domain", "acme.example"), ("email", "ada@acme.example"), ("crm_id", "opp-7"))]
@@ -199,6 +199,22 @@ def test_a_record_whose_keys_changed_with_the_same_body_is_read_again_and_its_fa
     with layer.app.active() as app:
         entity = app.load_entity(app.store.entity_by_key("email", "ben@harbor.example"))
         assert {f.id for f in app.entity_facts(entity)} == {f.id for f in layer.facts(record=THING.id)}
+    layer.close()
+
+
+def test_a_fact_another_record_states_again_carries_that_records_keys_too(tmp_path: Path) -> None:
+    models = ScriptedModels()
+    models.pairs = "duplicate"  # the second record states the first one's fact again, so Factoid adds its quote
+    layer = handler(tmp_path, models)
+    layer.extract(Record(id="a", source="notes", revision="1", keys={"domain": ["a.example"]},
+                         body="Vega leads the review."))
+    layer.extract(Record(id="b", source="notes", revision="1", keys={"domain": ["b.example"]},
+                         body="Vega leads the review, as agreed."))
+    [fact] = layer.facts()
+    with layer.app.active() as app:
+        for domain in ("a.example", "b.example"):
+            assert fact.id in {f.id for f in app.entity_facts(app.load_entity(app.store.entity_by_key("domain",
+                                                                                                      domain)))}
     layer.close()
 
 

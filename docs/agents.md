@@ -137,7 +137,7 @@ After an agent writes an article, new evidence waits four hours before it rewrit
 heartbeat: { on: [change], cooldown: 30m }
 ```
 
-When a fact an article cites stops standing, its agent runs there on the next pass, whatever its cooldown, unless its heartbeat is `manual`. A fact stops standing when you take it or its record back, when a later save of its record no longer gives it, or when a later fact takes its place. A fact that a later save or a later fact replaces while the agent is writing there waits out the cooldown, though one you take back then does not. If the agent's last run there failed, it still waits first, as [a failed run does](runs.md#when-a-run-fails).
+When a fact an article cites stops standing, its agent runs there on the next pass, whatever its cooldown, unless its heartbeat is `manual`. A fact stops standing when you take it or its record back, when its source removes the only record that states it, when a later save of its record no longer gives it, or when a later fact takes its place. A fact that a later save or a later fact replaces while the agent is writing there waits out the cooldown, though one you take back then does not. If the agent's last run there failed, it still waits first, as [a failed run does](runs.md#when-a-run-fails).
 
 An agent with nothing new to write can say so, with a reason. Its run wrote nothing, and the article keeps the text it had. The pass prints the reason, and the agent runs again once its evidence moves:
 
@@ -281,7 +281,7 @@ Atlas moves to spring because the audit runs late [^fact_01m7p4qga4pxpjkgvf].[^u
 [^unsupported]: Not fully backed by the facts it cites.
 ```
 
-When you take a fact back, at the command line or through a client over MCP or the JSON API, or a source removes the record, Cerebro takes out the lines whose every cited fact was taken back, from text its writer did not rewrite in that run.
+When you take a fact back, at the command line or through a client over MCP or the JSON API, Cerebro takes out the lines whose every cited fact was taken back, from text its writer did not rewrite in that run. When a source removes a record, its facts that no other record states stop standing, and the agents that cite them write again.
 
 The floor is 0.6. Set `min_grounding` in an agent's front matter to change it for that agent, or in `settings.yaml` for every agent:
 
