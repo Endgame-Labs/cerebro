@@ -13,8 +13,11 @@ seam, and `StoreLookup` answers it over a store, the facts layer, and the kinds 
   marked `replaced`, with when a later save replaced it. `record: document` names the kind, not a record: it keeps
   the facts of every document, as `Documents` tells one, whatever their date.
 - `read` gives up to 20 articles whole, or facts by id or by record. An outside caller and an agent get an article's
-  text and the facts learned since it was written, never all of its facts: `query` with `from: facts` and
-  `articles: <id>` gives those. `about` gives the article's facts that hold one of its words.
+  text and the facts last said since it was written, never all of its facts: `query` with `from: facts` and
+  `articles: <id>` gives those, as `reads` reads them. `about` gives the article's facts that hold one of its words.
+
+A fact whose subject its record marks as the workspace's own side, under `ours:<source>`, is labelled so in every
+reply, as `own_side` gives it.
 
 `query` with `matching` searches: on a collection it ranks the articles whose text holds its words, best first,
 among those the other filters keep, through the search index, which it first brings up to the store. On `facts` it
@@ -45,9 +48,10 @@ from .connector import Record
 from .errors import ArgumentsRefused
 from .expiry import marks
 from .facts import LIVE, Extraction, Fact, Quote, said_last
-from .identity import follow, in_working_set, redirects, tied
+from .identity import ADMITTED_FROM, follow, in_working_set, redirects
 from .models import Decider, ModelSpec
 from .records import (
+    TOLD,
     DecideResult,
     Decision,
     RetractResult,
@@ -63,9 +67,6 @@ from .search import ARTICLE, ARTICLES, EVERYTHING, FACT, TOP, Found, Hit, Index,
 from .shown import shown_quoted
 from .store import (
     LOGS,
-    MENTIONS,
-    RELATIONS,
-    SUBJECT,
     SQLiteIndex,
     SQLiteStore,
     Store,
@@ -84,7 +85,7 @@ from .window import Span, WindowError, holds, read_time, shaped, span
 __all__ = [
     "CALLER_KINDS", "FIND_KEYS", "LOGS", "MAX_READ", "OPERATIONS", "ORDER_FIELDS", "REQUESTS", "Caller", "CallerError",
     "DecideResult", "Decision", "FindResult", "Lookup", "OperationError", "QueryResult", "ReadResult", "RetractResult",
-    "StoreLookup", "TellResult", "about_terms", "narrow",
+    "StoreLookup", "TellResult", "about_terms", "narrow", "own_label", "reads",
 ]
 
 OPERATIONS = ("find", "query", "read", "tell", "decide", "retract")
@@ -128,9 +129,8 @@ class QueryResult:
     `ordered_by` names the date field a collection's articles came newest first by, if it has one, and `best_first`
     says a `matching` query ranked them, best match first.
 
-    `read_as` is the line that says how to read the records' text, when the reply gives it. `ties` says, by fact
-    id, how each fact of a query by `articles` that is not plainly about them is tied to them: `mentions` when it
-    names them, `record` when it reaches them only through a record of theirs.
+    `read_as` is the line that says how to read the records' text, when the reply gives it. `own_side` names, by
+    fact id, the subject of each fact its record marks as the workspace's own side.
     """
 
     source: str
@@ -141,7 +141,7 @@ class QueryResult:
     best_first: bool = False
     stale: dict[str, str] = field(default_factory=dict)
     read_as: str = ""
-    ties: dict[str, str] = field(default_factory=dict)
+    own_side: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -149,13 +149,11 @@ class ReadResult:
     """Articles whole, and facts: those linked to the articles, then those asked for by id or by record.
 
     `linked` gives each article's facts by id, as kept. `compiled_at` is when the run that wrote an article's oldest
-    part started, in the lookup's time zone, and `facts_since_compiled` how many of its current facts Cerebro
-    learned after its last run started, whatever the dates they speak of, so it is 0 right after a compile. Both are
-    absent for an article no agent has written.
+    part started, in the lookup's time zone, and `facts_since_compiled` how many of its current facts were last said
+    after its last run started, as `said_last` gives it. Both are absent for an article no agent has written.
 
     `instructions` gives the instructions that stand on each article for its writers, each with who gave it and
-    when. `ties` says, by fact id, how a fact not plainly about the articles read is tied to them, as a query's
-    `ties` does. `linked_from` gives, for an article other articles link to, how many of each collection do, each
+    when. `own_side` labels facts as a query's does. `linked_from` gives, for an article other articles link to, how many of each collection do, each
     with the query that lists them.
     """
 
@@ -169,7 +167,7 @@ class ReadResult:
     stale: dict[str, str] = field(default_factory=dict)
     instructions: dict[str, list[dict[str, str]]] = field(default_factory=dict)
     since_written: dict[str, list[Fact]] = field(default_factory=dict)  # by article, newest first
-    ties: dict[str, str] = field(default_factory=dict)
+    own_side: dict[str, str] = field(default_factory=dict)
     linked_from: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
 
 
@@ -392,9 +390,8 @@ def _held(article: Article, key: str) -> list[Any]:
 
 
 def _after_last_run(article: Article) -> str:
-    """The first second after the article's last run started. A fact learned while that run was under way counts,
-    one stamped in the second it started was linked by the pass that compiled it,
-    before the run read its evidence, so it does not."""
+    """The first second after the article's last run started. A fact said while that run was under way counts, and
+    one said in the second it started does not."""
     last = max(s.started or s.at for s in article.compilations if s.started or s.at)
     moment = read_time(last, UTC)
     return stamp(moment[0] + timedelta(seconds=1)) if moment else last
@@ -430,10 +427,50 @@ def _side(quote: Quote) -> str:
     return side if side in SIDES else "unknown"
 
 
-def _names(fact: Fact, names: list[str]) -> bool:
-    """Whether a fact's text or a quote names one of `names` as whole words, in any case."""
-    text = " ".join([fact.text, *(q.text for q in fact.quotes)])
-    return any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text, re.IGNORECASE) for name in names)
+def reads(store: Store, extraction: Extraction, id: str, **filters: Any) -> list[Fact]:
+    """The facts an article reads, the one `id` names or a merge led it to, that meet `filters` as `Extraction.facts`
+    takes them, each once, newest first by when it was last said: those that carry one of its keys, those of each
+    record an admit made it of, and those of each tell to it, its target the caller's own word. Nothing reaches an
+    article by its name."""
+    moved = redirects(store)
+    id = follow(id, moved)
+    article = store.article(id)
+    if article is None:
+        return []
+    source, record = filters.pop("source", None), filters.pop("record", None)
+    found = extraction.facts(keys=article.identity.keys, **filters) if article.identity.keys else []
+    for made, into in (store.state(ADMITTED_FROM) or {}).items():
+        if follow(str(into), moved) == id:
+            src, _, rec = made.partition(":")
+            found += extraction.facts(source=src, record=rec, **filters)
+    for told in store.records(TOLD):
+        if follow(str(told.fields.get("target") or ""), moved) == id:
+            found += extraction.facts(source=TOLD, record=told.id, **filters)
+    kept = {f.id: f for f in found if (source is None or f.source == source) and (record is None or f.record == record)}
+    return sorted(kept.values(), key=said_last, reverse=True)
+
+
+def _folded(name: str) -> str:
+    return " ".join(name.partition(" <")[0].casefold().split())
+
+
+def own_label(quoted: str) -> str:
+    """The label after a fact whose subject, `quoted`, its record marks as the workspace's own side."""
+    return f"[subject: {quoted}, of this workspace's own side]"
+
+
+def own_side(store: Store, facts: list[Fact]) -> dict[str, str]:
+    """The subject of each fact whose record marks it as the workspace's own side, under `ours:<source>`, by fact
+    id."""
+    marked: dict[str, dict[str, Any]] = {}
+    out = {}
+    for fact in facts:
+        if fact.source not in marked:
+            marked[fact.source] = store.state(f"ours:{fact.source}") or {}
+        names = {_folded(str(n)) for n in marked[fact.source].get(fact.record) or []}
+        if fact.subject.strip() and _folded(fact.subject) in names:
+            out[fact.id] = fact.subject
+    return out
 
 
 def _shape(items: list[Any], where: list[Where] | None, order_by: str | None, descending: bool,
@@ -662,9 +699,9 @@ class StoreLookup(Lookup):
         elif matching is not None:
             result = self._matching(source, matching, filters, windows, where, order_by, descending)
         elif source == "facts":
-            items, warnings, ties = self._facts(filters, windows)
+            items, warnings = self._facts(filters, windows)
             items = _shape(items, where, order_by, descending, _fact_fields)
-            result = QueryResult(source, items, len(items), warnings, ties=ties)
+            result = QueryResult(source, items, len(items), warnings)
         elif source in LOGS or app_kind:
             bare = self._facts_only(caller, source)
             result = self._lines(source, filters, windows, where, order_by, descending, bare)
@@ -677,9 +714,8 @@ class StoreLookup(Lookup):
         if offset and offset >= result.count > 0:
             result.warnings.append(f"offset {offset} is past the {result.count} matches: pass a smaller offset")
         result.items = result.items[offset:None if limit is None else offset + limit]
-        result.stale = self._stale([f for item in result.items for f in _facts_in(item)])
-        shown = {f.id for item in result.items for f in _facts_in(item)}
-        result.ties = {id: how for id, how in result.ties.items() if id in shown}
+        shown = [f for item in result.items for f in _facts_in(item)]
+        result.stale, result.own_side = self._stale(shown), own_side(self.store, shown)
         return result
 
     def _facts_only(self, caller: Caller, kind: str) -> bool:
@@ -722,10 +758,9 @@ class StoreLookup(Lookup):
                                  f"{'log' if source in LOGS else 'kind of record'}: filter it by its fields instead")
         place: dict[str, int] = {}
         notes: list[str] = []
-        ties: dict[str, str] = {}
         rerank = self._reranking(notes)
         if source == "facts":
-            facts, warnings, ties = self._facts(filters, windows)  # refuses a workspace with no facts layer
+            facts, warnings = self._facts(filters, windows)  # refuses a workspace with no facts layer
             for hit in reorder(words, self.extraction.search(words, TOP), rerank):  # type: ignore[union-attr]
                 place.setdefault(hit.id, len(place))
             found = QueryResult(source, _shape(facts, where, order_by, descending, _fact_fields), 0, warnings)
@@ -742,8 +777,7 @@ class StoreLookup(Lookup):
         kept = [item for item in found.items if key(item) in place]
         if order_by is None:
             kept.sort(key=lambda item: place[key(item)])
-        result = QueryResult(source, kept, len(kept), said + found.warnings + notes, best_first=order_by is None,
-                             ties=ties)
+        result = QueryResult(source, kept, len(kept), said + found.warnings + notes, best_first=order_by is None)
         if found.items and not kept:
             what = "facts" if source == "facts" else f"articles of {source}"
             narrowed = " that the other filters keep" if filters or where else ""
@@ -790,7 +824,8 @@ class StoreLookup(Lookup):
                                                    "heading": str(hit.attributes.get("heading", "")),
                                                    "place": _place(hit.id)}))
         facts, fact_hits, warnings = self._fact_hits(words)
-        links = {hit.id: self.store.articles_of(hit.id) for hit in fact_hits}
+        read = {id: {f.id for f in reads(self.store, self.extraction, id)} for id in articles} if fact_hits else {}
+        links = {hit.id: [id for id, ids in read.items() if hit.id in ids] for hit in fact_hits}
         items: list[Found] = []
         notes: list[str] = []
         for hit in reorder(words, fuse(article_hits, fact_hits, links), self._reranking(notes)):
@@ -1057,16 +1092,14 @@ class StoreLookup(Lookup):
                 [] if where else [_filters_left_none(f"line of {source}", filters)])
         return result
 
-    def _facts(self, filters: dict[str, Any],
-               windows: dict[str, Span]) -> tuple[list[Fact], list[str], dict[str, str]]:
-        """The facts the filters keep, the warnings, and how each kept fact that is not plainly about the articles
-        `articles` names is tied to them, as `tied` gives it."""
+    def _facts(self, filters: dict[str, Any], windows: dict[str, Span]) -> tuple[list[Fact], list[str]]:
+        """The facts the filters keep, and the warnings. With `articles`, those the articles it names read, as
+        `reads` reads them."""
         if self.extraction is None:
             raise OperationError("query: from facts needs a facts layer, and this workspace has none: query a collection")
         rest = dict(filters)
         about, speaker, side = rest.pop("about", None), rest.pop("speaker", None), rest.pop("speaker_side", None)
         latest, linked_to = rest.pop("latest", True), rest.pop("articles", None)
-        mentions, relation = rest.pop("mentions", False), rest.pop("relation", None)
         kind, classes = rest.pop("kind", None), rest.pop("classes", None)
         kinds = _listed(kind) if classes is None else _listed(classes)
         if kind is not None and classes is not None:  # both apply
@@ -1083,19 +1116,17 @@ class StoreLookup(Lookup):
         passed = ("source", "record", "since")  # handed to the facts layer
         given = {k: rest.pop(k) for k in passed if k in rest and k not in windows}
         documents = str(given.get("record", "")).strip().lower() == DOCUMENT
-        found = self.extraction.facts(source=given.get("source"), record=None if documents else given.get("record"),
-                                      since=given.get("since"), kinds=kinds, latest=not _false(latest))
+        read = {"source": given.get("source"), "record": None if documents else given.get("record"),
+                "since": given.get("since"), "kinds": kinds, "latest": not _false(latest)}
+        if linked_to is not None:
+            paths = linked_to if isinstance(linked_to, list) else [linked_to]
+            found = sorted({f.id: f for path in paths for f in reads(self.store, self.extraction, _path(str(path)), **read)
+                            }.values(), key=said_last, reverse=True)
+        else:
+            found = self.extraction.facts(**read)
         if documents:
             told = Documents(self.root)
             found = [f for f in found if told.holds(f.source, f.record)]
-        wanted = _listed(relation)
-        if wanted is not None and (linked_to is None or not wanted or set(wanted) - set(RELATIONS)):
-            raise OperationError(f"query: relation takes {' or '.join(RELATIONS)}, or a list of them, beside articles, "
-                                 f"and got {relation!r}" + ("" if linked_to is not None else " with no articles")
-                                 + ": pass articles, and relation: subject to keep the facts about them")
-        ties: dict[str, str] = {}
-        if linked_to is not None:
-            found, ties = self._tied_to(found, linked_to, mentions, wanted)
         found = [f for f in found
                  if all(holds(w, said_last(f) if k == "window" else _fact_fields(f).get(k), self.zone)
                         for k, w in windows.items())
@@ -1118,23 +1149,7 @@ class StoreLookup(Lookup):
                          if k != "window" and k not in FACT_FIELDS and k not in passed]
         if not found and not warnings:
             warnings.append(_filters_left_none("fact", filters) if filters else "this workspace has no current fact")
-        kept = {f.id for f in found}
-        return found, warnings, {id: how for id, how in ties.items() if id in kept}
-
-    def _tied_to(self, found: list[Fact], articles: Any, mentions: Any,
-                 wanted: list[str] | None) -> tuple[list[Fact], dict[str, str]]:
-        """The facts of `found` tied to `articles`, by a link or, with `mentions`, by naming one's title, and how each
-        that is not plainly about them is tied, as `tied` gives it. `wanted` keeps the ties it names alone."""
-        moved = redirects(self.store)
-        paths = [follow(_path(str(a)), moved) for a in (articles if isinstance(articles, list) else [articles])]
-        ids = {f for path in paths for f in self.store.facts_of(path)}
-        names = [] if _false(mentions) or not mentions else [
-            a.identity.title for a in (self.store.article(path) for path in paths) if a and a.identity.title]
-        found = [f for f in found if f.id in ids or _names(f, names)]
-        ties = {f.id: tied(self.store, f.id, paths) or MENTIONS for f in found}
-        if wanted is not None:
-            found = [f for f in found if ties[f.id] in wanted]
-        return found, {id: how for id, how in ties.items() if how != SUBJECT}
+        return found, warnings
 
     def _side_warning(self, side: str) -> list[str]:
         """Why a query on one side of a conversation matched nothing, once there are facts at all."""
@@ -1176,7 +1191,7 @@ class StoreLookup(Lookup):
                 continue
             if article is not None:
                 result.articles.append(article)
-                mine = self._linked(article.identity.id)
+                mine = reads(self.store, self.extraction, article.identity.id) if self.extraction else []
                 kept = narrow(mine, terms)
                 if terms and mine and not kept:
                     result.warnings.append(_none_matched(str(about), article.identity.id, mine, terms))
@@ -1184,8 +1199,8 @@ class StoreLookup(Lookup):
                     result.linked[article.identity.id] = [f.id for f in _show_once(result, kept, shown)]
                 if compiled := compiled_at(article):
                     result.compiled_at[article.identity.id] = self._in_zone(compiled)
-                    learned = set(self.store.facts_of(article.identity.id, since=_after_last_run(article)))
-                    since = sorted((f for f in mine if f.id in learned), key=lambda f: f.at, reverse=True)
+                    since = reads(self.store, self.extraction, article.identity.id,  # type: ignore[arg-type]
+                                  since=_after_last_run(article)) if mine else []
                     result.facts_since_compiled[article.identity.id] = len(since)
                     if since:
                         result.since_written[article.identity.id] = since
@@ -1206,10 +1221,7 @@ class StoreLookup(Lookup):
                 result.missing.append(id)
         every = result.facts + [f for fs in result.since_written.values() for f in fs]
         result.stale = self._stale(every)
-        read = [a.identity.id for a in result.articles]
-        for fact in every if read else []:
-            if (how := tied(self.store, fact.id, read)) not in ("", SUBJECT):
-                result.ties[fact.id] = how
+        result.own_side = own_side(self.store, every)
         self._what_stands_on(result)
         for article in result.articles:
             id, counts = article.identity.id, Counter(w.collection for w in self.pointing(article.identity.id, moved))
@@ -1251,13 +1263,6 @@ class StoreLookup(Lookup):
     def _in_zone(self, at: str) -> str:
         moment = read_time(at, UTC)
         return moment[0].astimezone(self.zone).isoformat() if moment else at
-
-    def _linked(self, article: str) -> list[Fact]:
-        """The facts that stand linked to an article, newest first."""
-        ids = self.store.facts_of(article)
-        if self.extraction is None or not ids:
-            return []
-        return [f for f in self.extraction.facts(ids=ids) if f.status in LIVE]
 
     def _facts_named(self, id: str, kept: Record | None) -> list[Fact]:
         """A fact by its id, whatever its status, or the current facts of a record by its id: by its source too when

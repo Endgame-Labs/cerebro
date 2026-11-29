@@ -58,18 +58,18 @@ from .article import passages as passages_of
 from .budget import BudgetSpent, Held, Ledger
 from .caller import Caller
 from .clock import Clock, pinned, seconds, system_clock
-from .connector import NOBODY, Connector, Record, masked_first, masking, one_line
+from .connector import Connector, Record, masked_first, masking, one_line
 from .connectors.database import Rows, row_text
 from .errors import CerebroError
 from .facts import FIELD_KIND, LIVE, REPLACED, Fact, earlier_save, said_last, shown_status, stated_on
 from .file import File
-from .identity import follow, held_by, redirects, tied
-from .lookup import Lookup, QueryResult
+from .identity import follow, redirects
+from .lookup import Lookup, QueryResult, own_label, reads
 from .models import Decider, DecisionError, DecisionTooLarge, ModelSpec, YesNo, wire_id
 from .records import WAITING, proposal_from
 from .rendered import MARK
 from .shown import shown
-from .store import LOGS, MENTIONS, SUBJECT, Store, compares, own_key, scrubbed, update_state
+from .store import LOGS, Store, compares, own_key, scrubbed, update_state
 from .window import Span, WindowError, holds, is_window, read_time, span
 from .workspace import Workspace
 
@@ -193,8 +193,6 @@ def gather(agent: Agent, lookup: Lookup, functions: dict[str, Callable[..., Any]
                 out.append(gatherer.script(n, line))
             elif line.kind == "sql":
                 out.append(gatherer.sql(n, line, sources or {}))
-            elif line.kind == "held":  # the records held for a curator's collection
-                out.append(_held(agent, lookup, sources or {}, n, line, root))
             else:
                 raise EvidenceError(f"{gatherer.name}: evidence kind {line.kind!r} is not one Cerebro or an app "
                                     f"gives: use one of {', '.join(BUILTIN)}, or an @evidence name")
@@ -203,27 +201,6 @@ def gather(agent: Agent, lookup: Lookup, functions: dict[str, Callable[..., Any]
 
 RECENT_DAYS = 14  # a first run and its build read the records of these last days before the first run began
 IN_FIRST_BUILD: ContextVar[bool] = ContextVar("in_first_build", default=False)  # while a first run's build runs
-
-
-def _held(agent: Agent, lookup: Lookup, sources: Mapping[str, Connector], n: int, line: EvidenceLine,
-          root: Path | None) -> Evidence:
-    """A held line's entry, with who is on the workspace's own side as the workspace at `root` says, or no one. While
-    the workspace's first run is open, and while its build runs, it lists the records of the last `RECENT_DAYS` days
-    before the first run began, and counts the older ones: the runs after it list them."""
-    from .held import before_cut, entry, first_run_open, first_run_since  # held imports this module: it loads here
-    from .project import read_ours
-    ours = read_ours(root) if root is not None else NOBODY
-    store = getattr(lookup, "store", None)
-    out = entry(agent, store, list(sources), n, line, ours)
-    if not (first_run_open(store) or IN_FIRST_BUILD.get()):
-        return out
-    since = first_run_since(store)
-    kept = [item for item in out.items if not before_cut(item.at, since)]
-    if older := len(out.items) - len(kept):
-        out.items = kept
-        out.notes.append(f"{older} held records from before {since} are not listed on the first run: the runs after "
-                         "it list them")
-    return out
 
 
 def _ordered(filters: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
@@ -1050,7 +1027,6 @@ class _Gatherer:
         self.name = f"agents/{agent.id}.md"
         self._this_article: Article | None = None
         self._runs: set[str] | None = None
-        self._held: dict[tuple[str, str], list[str]] = {}
 
     def fail(self, n: int, line: EvidenceLine, problem: str) -> EvidenceError:
         return EvidenceError(f"{self.name}: evidence {n}, {line.kind}: {problem}")
@@ -1134,49 +1110,14 @@ class _Gatherer:
                                                                                             default=str)
         return item
 
-    def fact(self, fact: Fact, of: Any, result: QueryResult) -> Item:
-        """A fact of a query by the article `of`, labelled with how it is tied and marked by an expire of its
-        document, as the query's result says."""
-        item = self.tied(_item(fact), fact, of, getattr(result, "ties", {}).get(fact.id))
+    def fact(self, fact: Fact, result: QueryResult) -> Item:
+        """A fact of a query, labelled when its subject is of the workspace's own side, its title quoted so it can
+        neither read as the label's own words nor start a line, and marked by an expire of its document, as the
+        query's result says."""
+        item = _item(fact)
+        if subject := getattr(result, "own_side", {}).get(fact.id):
+            item = replace(item, text=f"{item.text} {own_label(_quoted(subject))}")
         return _marked(item, getattr(result, "stale", {}).get(fact.id))
-
-    def tied(self, item: Item, fact: Fact, of: Any, how: str | None) -> Item:
-        """A fact's item with a label after it when it is not plainly about the article `of` its line read it by: how
-        it is tied, the title of what it is about, and the other article of `of`'s collection that holds that, each
-        title quoted, so no title can read as the label's own words or start a line. A subject the fact's record names
-        among the parties who are yours, its `ours`, is marked of this workspace's own side."""
-        store = getattr(self.lookup, "store", None)
-        if how and store is not None and isinstance(of, list):  # a line of several articles: the one tied as `how`
-            of = next((id for id in of if tied(store, fact.id, [id]) == how), None)
-        article = store.article(of) if how and store is not None and isinstance(of, str) else None
-        if article is None:
-            return item
-        parts = [how if how == MENTIONS else "from this article's record" if of == self.this else
-                 f"from a record of {_quoted(article.identity.title)}"]
-        about = next((id for id, kept in store.ties_of(fact.id).items() if SUBJECT in kept), None)
-        held = store.article(about) if about is not None else None
-        if held is not None:
-            parts.append(f"subject: {_quoted(held.identity.title)}")
-            group = article.identity.collection
-            if held.identity.collection == group:
-                holders = []
-            elif (about, group) in self._held:
-                holders = self._held[(about, group)]
-            else:
-                holders = self._held[(about, group)] = held_by(store, about, group)
-            if holders and of not in holders:
-                parts[-1] += ", of " + " and ".join(_quoted(t.identity.title if (t := store.article(h)) else h)
-                                                    for h in holders)
-        elif fact.subject and any(m.role == SUBJECT and m.text == fact.subject for m in fact.mentions):
-            parts.append(f"subject: {_quoted(fact.subject)}")
-        subject = held.identity.title if held is not None else fact.subject
-        if len(parts) > 1 and subject.strip():
-            mine = (store.state(f"ours:{fact.source}") or {}).get(fact.record) or next(
-                ((row.get("fields") or {}).get("ours") or [] for row in store.state(f"held:{fact.source}") or []
-                 if row.get("id") == fact.record), [])
-            if " ".join(subject.casefold().split()) in {" ".join(str(n).casefold().split()) for n in mine}:
-                parts[-1] += ", of this workspace's own side"
-        return replace(item, text=f"{item.text} [{'; '.join(parts)}]")
 
     # -- the articles `this` and its fields name
 
@@ -1242,8 +1183,7 @@ class _Gatherer:
         items = list(result.items)
         if all(isinstance(item, Fact) for item in items):
             items.sort(key=said_last, reverse=True)
-        of = resolved.get("articles") if source == "facts" else None
-        entry.items = [self.fact(thing, of, result) if isinstance(thing, Fact) else
+        entry.items = [self.fact(thing, result) if isinstance(thing, Fact) else
                        self.admitted(self.counted(_item(thing), thing), thing) for thing in items]
         if source in LOGS:
             entry.counted = [_item(row) for row in (self.others_row(source, row) for row in items) if row]
@@ -1276,7 +1216,7 @@ class _Gatherer:
         article = store.article(article_id) if store is not None else None
         if article is None or extraction is None or not article.properties:
             return []
-        linked = extraction.facts(ids=store.facts_of(article_id))
+        linked = reads(store, extraction, article_id, latest=None)
         standing = {(f.record, f.field) for f in linked if f.field and f.status in LIVE}
         gone: dict[tuple[str, str], Fact] = {}
         for fact in sorted(linked, key=lambda f: f.at):
@@ -1321,7 +1261,7 @@ class _Gatherer:
                 entry.items.append(self.front_and_text(article, own))
                 if not text_only:
                     facts = self.lookup.query(self.caller, "facts", {"articles": id})
-                    entry.items += [self.fact(f, id, facts)
+                    entry.items += [self.fact(f, facts)
                                     for f in sorted(facts.items, key=said_last, reverse=True)]
         return self.keep(n, line, entry, articles) if "keep" in line.options else entry
 
