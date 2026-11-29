@@ -96,19 +96,19 @@ _PATH_SAFE = "$&+:=@"  # what a path segment of a url keeps unescaped, past lett
 # The question a curator may ask the source with `ask`, with the params it takes.
 QUESTIONS = {
     "header_values": "one row for each value of the header line `word`, such as topic, in the files the source "
-                     "reads, the same in any case, with how many files carry it, the ids of the newest of them under "
-                     "record_ids, which an admit by record takes, and their first and last date, the value of the "
-                     "newest file first; params: word (required)",
+                     "reads, the same in any case, with how many files carry it and their first and last date, the "
+                     "value of the newest file first; params: word (required)",
     "notes": "one row for each value of the header line `each` in the files the source reads, the same in any case, "
              "with the values of the header line `with` in the files that carry it, the line as written when it "
              "gives an address beside a name, how many files carry it and their first and last date, the most files "
-             "first; params: each and with, the source file's notes: words when left out",
+             "first; asked with `with` alone, one row for each file that carries that line, the newest first, its id "
+             "the one an admit by record takes, with the line's values and the file's date; params: with, and each, "
+             "the source file's notes: words when left out",
 }
 TAKES = {"header_values": {"word": Text("topic", required=True, what="the header line to read")},
          "notes": {"each": Text("topic", what="the header line each row is a value of"),
                    "with": Text("owner", what="the header line whose values go with it")}}
 NOTES = ("each", "with")  # what a source file's `notes:` names, each a header word
-RECORD_IDS = 5  # the ids of the newest files a `header_values` row lists
 
 
 def _word(text: Any) -> str:
@@ -1247,7 +1247,6 @@ class FilesConnector(Connector):
                       key=lambda r: max(r["files"].values()), reverse=True)
         answer = [Record(id=row["name"], source=self.name, revision="", keys={word: [row["name"]]},
                          fields={"name": row["name"], "files": len(row["files"]),
-                                 "record_ids": sorted(row["files"], key=row["files"].get, reverse=True)[:RECORD_IDS],
                                  "first": min(row["dates"], default=""), "last": max(row["dates"], default="")})
                   for row in rows[:limit]]
         return Listing(answer, None, [], len(rows) > limit, [])
@@ -1259,9 +1258,12 @@ class FilesConnector(Connector):
         person the line names keeps the address written beside the name: a line that gives one is under `written` as
         the file writes it, since the line as its key keeps it holds names alone."""
         each, with_ = (_word(read[key]) or self.notes.get(key, "") for key in NOTES)
-        if not each or not with_:
-            raise QuestionError(f"files source {self.name}: notes needs each and with, two header words: give them, "
-                                f"or name them in sources/{self.name}.yaml as notes: {{each: <word>, with: <word>}}")
+        if not with_:
+            raise QuestionError(f"files source {self.name}: notes needs with, a header word, and each for one row for "
+                                f"each value of another: give them, or name them in sources/{self.name}.yaml as "
+                                "notes: {each: <word>, with: <word>}")
+        if not each:
+            return self._notes_with(with_, limit)
         found: dict[str, dict[str, Any]] = {}
         for record in self._current():
             beside = list(dict.fromkeys(record.keys.get(with_, [])))
@@ -1281,6 +1283,18 @@ class FilesConnector(Connector):
                                  "first": min(row["dates"], default=""), "last": max(row["dates"], default="")})
                   for row in rows[:limit]]
         return Listing(answer, None, [], len(rows) > limit, [])
+
+    def _notes_with(self, with_: str, limit: int) -> Listing:
+        """The `notes` question asked `with` alone: one row for each file that carries that header line, the newest
+        first, its id the record's own, with the line's values, as written when one gives an address, and its date."""
+        found = sorted((r for r in self._current() if r.keys.get(with_)), key=lambda r: (r.at or "", r.id), reverse=True)
+        answer = []
+        for record in found[:limit]:
+            values = list(dict.fromkeys(record.keys[with_]))
+            written = [w for v in values if (w := self._written.get(record.id, {}).get(with_, {}).get(v))]
+            answer.append(Record(id=record.id, source=self.name, revision="", fields={
+                with_: values, **({"written": written} if written else {}), "date": (record.at or "")[:10]}))
+        return Listing(answer, None, [], len(found) > limit, [])
 
     def get(self, id: str) -> Record:
         """One record whole, read again from where the last read found it, or from a new read of every file when

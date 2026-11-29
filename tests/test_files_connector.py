@@ -338,8 +338,8 @@ def test_the_notes_question_with_no_words_named_and_a_source_file_notes_of_anoth
     from cerebro.connector import QuestionError
     from cerebro.source import SourceError
 
-    with pytest.raises(QuestionError, match="notes needs each and with, two header words"):
-        make(notes_root(root)).ask("notes")
+    with pytest.raises(QuestionError, match="notes needs with, a header word"):
+        make(notes_root(root)).ask("notes", {"each": "project"})
     for given in ({"each": "project"}, {"each": "project", "with": "crew", "by": "x"}, {"each": "", "with": "crew"},
                   "project"):
         with pytest.raises(SourceError, match="notes:"):
