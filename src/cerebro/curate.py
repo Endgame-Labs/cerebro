@@ -24,9 +24,8 @@ yes stays that caller's one decision. `apply` makes the change, the one place ar
 `distinct_from` pairs are rows of the `merges` log, and every write goes through the store's own methods.
 
 A curator may not undo what a caller decided, yes or no, until something new about it arrives: `turned_down` refuses
-the act, and its deferred list shows the admits a caller turned down. On the workspace's first run a curator runs in
-proposal mode, as `proposing` says: every admit it makes, into its collection or another, waits for a caller, so what
-it would admit is one list a caller decides.
+the act. On the workspace's first run a curator runs in proposal mode, as `proposing` says: every admit it makes,
+into its collection or another, waits for a caller, so what it would admit is one list a caller decides.
 """
 
 from __future__ import annotations
@@ -1116,7 +1115,7 @@ def _woke(wake: str, accepted: Collection[str] = ()) -> list[Evidence]:
                      "this one fill in the rest.",
             "hand": "What woke this run: a run you asked for with agents run.",
             "change": "What woke this run: a change wake: your evidence moved since your last run. Weigh by your "
-                      "mandate what is new in it, each held record and proposal, and nothing more."}.get(
+                      "mandate what is new in it and nothing more."}.get(
         wake, f"What woke this run: the {wake} schedule.")
     lines = [f"What woke this run: a proposal was accepted for your collection: {', '.join(accepted)}"] if accepted \
         else []
