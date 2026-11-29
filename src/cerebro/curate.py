@@ -471,7 +471,7 @@ def frontmatter(given: Any) -> dict[str, Any]:
         if part in given:
             if not isinstance(given[part], str):
                 raise CurateError(f"frontmatter {part} is text")
-            out[part] = " ".join(given[part].split())
+            out[part] = " ".join(given[part].split()) if part == "title" else given[part].strip()
     if "identity" in given:
         if not isinstance(given["identity"], dict):
             raise CurateError('frontmatter identity maps each key to its values, as {"domain": ["alder.example"]}')

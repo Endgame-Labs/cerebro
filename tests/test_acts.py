@@ -185,6 +185,16 @@ def test_an_edit_gives_a_new_title_and_the_path_stays(tmp_path: Path) -> None:
         assert "id: things/alder-works\ntitle: Alder Works\n" in copy
 
 
+def test_an_edits_instructions_keep_their_lines_and_lose_only_the_space_at_their_ends(tmp_path: Path) -> None:
+    from cerebro.records import instructions_on
+
+    with workspace(tmp_path) as w:
+        act(w, "admit", article="things/alder")
+        act(w, "edit", article="things/alder", frontmatter={"instructions": "  Lead with the risk.\n\n- then the plan \n"})
+        assert [p.payload["text"] for p in instructions_on(w.store, "things/alder")] == [
+            "Lead with the risk.\n\n- then the plan"]
+
+
 def test_an_acts_linked_replaces_the_articles_links_and_empty_takes_them_off(tmp_path: Path) -> None:
     with workspace(tmp_path) as w:
         act(w, "admit", article="things/alder", frontmatter={"linked": ["things/birch", "things/cedar"]})
