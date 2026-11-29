@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import refusal
+from conftest import Mute, refusal
 
 from cerebro import Cerebro, Record
 from cerebro.agent import Agent, Budget, load_agent
@@ -377,7 +377,7 @@ def test_a_late_curator_is_not_held_back_for_a_proposal_it_filed_for_another_col
 def test_a_curator_whose_only_work_is_another_curators_proposal_has_something_to_weigh(tmp_path: Path) -> None:
     agents = write_workspace(tmp_path)
     with Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=lambda: NOW,
-                 agent_run=ScriptedRun(lambda p: {}), connectors=[FakeConnector("crm", [])]) as workspace:
+                 agent_run=ScriptedRun(lambda p: {}), connectors=[Mute("crm", [])]) as workspace:
         assert workspace.weighs_nothing(workspace.agent("people/curator"))
         admit_elsewhere(workspace.store, agents)
         assert not workspace.weighs_nothing(workspace.agent("people/curator"))

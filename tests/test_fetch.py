@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
-from conftest import GTM
+from conftest import GTM, Mute
 from test_connector_salesforce import ACME, INITECH, ME, FakeOrg, make, seed, sf_id
 
 from cerebro.agent import Agent, Authority, Budget, load_agent
@@ -21,7 +21,7 @@ from cerebro.connectors.files import FilesConnector
 from cerebro.connectors.salesforce import QUESTIONS
 from cerebro.curate import Curated, in_scope, run_curator, working_set
 from cerebro.evidence import Evidence
-from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore
+from cerebro.fakes import FakeExtraction, MemoryStore
 from cerebro.fetch import MAX_BYTES, MAX_KEY, MAX_ROWS, NOTE, fetch_tool
 from cerebro.lookup import StoreLookup
 from cerebro.run import AgentRun, Entry, Run, Usage
@@ -194,14 +194,14 @@ def test_an_address_in_place_of_a_source_name_is_refused_in_one_line_and_reaches
 
 
 def test_a_source_the_workspace_does_not_configure_is_refused_naming_those_it_does() -> None:
-    reply = fetch_tool({"crm": make(FakeOrg(seed())), "notes": FakeConnector("notes", [])})(
+    reply = fetch_tool({"crm": make(FakeOrg(seed())), "notes": Mute("notes", [])})(
         source="warehouse", question="accounts_i_own")
     assert reply == {"refused": "fetch: this workspace has no source named 'warehouse': name one of crm "
                                 f"({', '.join(QUESTIONS)}), notes (no questions)"}
 
 
 def test_a_source_that_answers_no_questions_says_so_in_one_line_and_is_never_asked(tmp_path: Path) -> None:
-    mail = FakeConnector("mail", [Record(id="m1", source="mail", revision="1", body="Hello.")])
+    mail = Mute("mail", [Record(id="m1", source="mail", revision="1", body="Hello.")])
     mail.ask = None  # a call would fail: the tool reads only that it lists no questions
     reply = fetch_tool({"mail": mail})(source="mail", question="threads_by_domain")
     assert reply == {"refused": "source mail answers no questions: admit from your evidence instead"}
@@ -209,7 +209,7 @@ def test_a_source_that_answers_no_questions_says_so_in_one_line_and_is_never_ask
 
 def test_a_curator_whose_sources_answer_no_questions_is_not_offered_fetch(tmp_path: Path) -> None:
     run = Asking(lambda tools: None)
-    curate(MemoryStore(), run, {"mail": FakeConnector("mail", [])}, tmp_path)
+    curate(MemoryStore(), run, {"mail": Mute("mail", [])}, tmp_path)
     assert "fetch" not in run.offered and "admit" in run.offered
 
 
@@ -349,7 +349,7 @@ def test_a_workspace_with_no_sources_says_so_when_fetch_is_called() -> None:
 
 
 def test_the_tool_names_each_source_and_its_questions_for_the_model_and_takes_plain_types() -> None:
-    fetch = fetch_tool({"crm": make(FakeOrg(seed())), "mail": FakeConnector("mail", [])})
+    fetch = fetch_tool({"crm": make(FakeOrg(seed())), "mail": Mute("mail", [])})
     assert fetch.__name__ == "fetch"
     assert "crm: accounts_i_own gives the accounts the login owns" in fetch.__doc__
     assert "search_accounts gives" in fetch.__doc__ and "mail" not in fetch.__doc__

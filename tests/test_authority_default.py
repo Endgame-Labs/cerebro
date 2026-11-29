@@ -64,12 +64,11 @@ class Workspace:
         monkeypatch.setattr(cli, "_asking", lambda: True)
         monkeypatch.setattr(Cerebro, "weighs_nothing", lambda self, agent: False)  # its scripted calls stand in
 
-    def write(self, collection: str, line: str, held: bool = False) -> None:
-        """The curator file of `collection`, with `held` its held line, where another curator's proposal reaches it."""
+    def write(self, collection: str, line: str) -> None:
+        """The curator file of `collection`."""
         (self.root / "agents" / collection).mkdir(parents=True, exist_ok=True)
-        text = CURATOR.format(line=f"{line}\n" if line else "", collection=collection)
         (self.root / "agents" / collection / "curator.md").write_text(
-            text.replace("heartbeat:", "  - held: {}\nheartbeat:") if held else text)
+            CURATOR.format(line=f"{line}\n" if line else "", collection=collection))
 
     def clock(self) -> datetime:
         return datetime.now(UTC) + self.ahead

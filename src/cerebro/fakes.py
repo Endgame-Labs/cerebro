@@ -15,15 +15,16 @@ import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from copy import deepcopy
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from .agent import Agent, Budget
 from .apps import App, ToolError, evidence, mcp_tool
 from .article import Article, Compilation, Identity, Property, fields
 from .caller import Caller
-from .connector import Connector, CursorError, Listing, Record, RecordNotFound, gone
+from .connector import Connector, CursorError, Listing, QuestionError, Record, RecordNotFound, gone
 from .evidence import Evidence
 from .facts import (
     LIVE,
@@ -114,6 +115,14 @@ class FakeConnector(Connector):
         if id not in self.records:
             raise RecordNotFound(f"{self.name} has no record {id}: list the source for the ids it holds")
         return deepcopy(self.records[id])
+
+    questions: ClassVar[Mapping[str, str]] = {"records": "each record the source holds, with its keys; params: none"}
+
+    def ask(self, question: str, params: Mapping[str, Any] | None = None, *, limit: int = 25) -> Listing:
+        if question not in self.questions or params:
+            raise QuestionError(f"source {self.name} answers records, with no params")
+        rows = [replace(deepcopy(r), body=None) for r in self.records.values()]
+        return Listing(rows[:limit], None, [], len(rows) > limit)
 
 
 class FakeChanges(Connector):

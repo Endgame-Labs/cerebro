@@ -1073,7 +1073,7 @@ def test_the_authority_lines_a_person_and_a_curator_read_say_no_section_brain_or
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     (tmp_path / "agents" / "things").mkdir(parents=True)
     (tmp_path / "agents" / "things" / "curator.md").write_text(
-        "---\nauthority: { admit: true, merge: true }\nevidence:\n  - held: {}\nheartbeat: [manual]\n---\n\nKeep.\n")
+        "---\nauthority: { admit: true, merge: true }\nevidence:\n  - query: { from: facts }\nheartbeat: [manual]\n---\n\nKeep.\n")
     by, store = Caller("parts/curator", "agent"), MemoryStore()
     admit = Proposal(id="p_1", kind="article.admit", target="things/alder", by=by, at="2026-11-20T09:00:00Z",
                      payload={"name": "Alder", "keys": {"domain": ["alder.example"]}}, reason="named twice")

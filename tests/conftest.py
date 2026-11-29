@@ -11,12 +11,13 @@ import socket
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
+from cerebro.fakes import FakeConnector
 from cerebro.models import PROVIDERS
 from cerebro.run import block_model_requests
 
@@ -140,6 +141,12 @@ def desk(store: Any = None) -> Any:
     store = MemoryStore() if store is None else store
     store.create(Identity("desks/all", "desks", "All", keys=DESK))
     return store
+
+
+class Mute(FakeConnector):
+    """A source that answers no questions, so a curator learns of its records only from its evidence."""
+
+    questions: ClassVar[Mapping[str, str]] = {}
 
 
 def keyed(root: Path, id: str, keys: dict[str, list[str]]) -> None:

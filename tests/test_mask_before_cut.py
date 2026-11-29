@@ -367,16 +367,15 @@ def test_a_fact_kept_before_its_secret_was_saved_reaches_an_agent_masked_across_
     from cerebro.evidence import TITLE_CAP, gather, render
     from cerebro.fakes import MemoryStore
     from cerebro.ground import QUOTE_BOUND
-    from cerebro.identity import RECORD
     from cerebro.lookup import StoreLookup
 
     secret, store, extraction = SECRETS[name], MemoryStore(), FakeExtraction()
     things = []
     for n, (quoted, titled) in enumerate(zip(offsets(QUOTE_BOUND, secret), offsets(TITLE_CAP, secret), strict=True)):
-        store.create(Identity(f"things/t{n}", "things", "x" * titled + secret + " and the rest of it"))
-        [fact] = extraction.extract(Record(id=f"r{n}.md", source="local", revision="1",
-                                           body="x" * quoted + secret + " and the rest of it")).facts
-        store.link(fact.id, [f"things/t{n}"], how=RECORD)
+        store.create(Identity(f"things/t{n}", "things", "x" * titled + secret + " and the rest of it",
+                              keys={"thing": [f"t{n}"]}))
+        extraction.extract(Record(id=f"r{n}.md", source="local", revision="1", keys={"thing": [f"t{n}"]},
+                                  body="x" * quoted + secret + " and the rest of it"))
         things.append(f"things/t{n}")
     store.create(Identity("parts/one", "parts", "One"))
     store.set_field("parts/one", "linked", Property(things, YOU, "2026-11-01T00:00:00Z"))
@@ -417,7 +416,7 @@ def test_the_mask_finds_a_secret_a_source_already_escaped_or_folded_onto_one_lin
 # -- a first run says and returns no part of a secret a source or a curator echoes
 
 
-CURATES = "---\nevidence:\n  - held: {}\nheartbeat: [daily]\n---\n\nKeep the things.\n"
+CURATES = "---\nevidence:\n  - query: { from: facts }\nheartbeat: [daily]\n---\n\nKeep the things.\n"
 WRITES = ("---\nevidence:\n  - query: { from: facts, source: desk }\nheartbeat: [change]\n---\n\nWrite the thing.\n\n"
           "# Output\n\n## Summary\n")
 ITEMS = [Record(id=f"d{n}", source="desk", revision="1", at="2026-11-10T09:00:00Z", keys={"name": [name]},
@@ -507,9 +506,6 @@ def test_what_was_kept_before_its_secret_was_saved_reaches_a_curator_masked_acro
     from pydantic_ai.messages import TextPart
 
     from cerebro.curate import NOTE_CAP
-    from cerebro.fakes import MemoryStore
-    from cerebro.held import MAX_LINE
-    from cerebro.held import entry as held_entry
     from cerebro.preview import show
     from cerebro.records import Proposal, propose
 
@@ -519,25 +515,15 @@ def test_what_was_kept_before_its_secret_was_saved_reaches_a_curator_masked_acro
         sent.extend(strings(messages))
         return ModelResponse(parts=[TextPart("Done.")])
 
-    def row(id: str, value: str) -> dict[str, Any]:
-        return dataclasses.asdict(Record(id=id, source="desk", revision="1", at=at, keys={"ref": [value]}))
-
-    def line(agent: Agent, value: str) -> str:  # the held line of a record whose ref is `value`
-        store = MemoryStore()
-        store.set_state("held:desk", [row("t0", value)])
-        return held_entry(agent, store, ["desk"], 1, agent.evidence[0]).items[0].text
-
     def said(start: int) -> str:
         return "x" * start + secret + " and the rest of it"
 
     root = first_workspace(tmp_path / "ws")
-    (root / "agents" / "things" / "curator.md").write_text(CURATES.replace("{}\n", "{}\n  - query: { from: things }\n"))
+    (root / "agents" / "things" / "curator.md").write_text(CURATES.replace("}\n", "}\n  - query: { from: things }\n", 1))
     with Cerebro(root, trusted=True, agent_run=PydanticRun(FunctionModel(model)), extraction=FakeExtraction(),
                  secrets=secrets, connectors=[FakeConnector("desk", [])], clock=lambda: DAY) as workspace:
         agent, store = workspace.agent("things/curator"), workspace.store
-        # each kept while the secrets store held nothing: a held row, an accepted admit's reasons, an admit's reason
-        store.set_state("held:desk", [row(f"t{n}", padded(start, secret, lambda value: line(agent, value)))
-                                      for n, start in enumerate(offsets(len("- ") + MAX_LINE, secret))])
+        # each kept while the secrets store held nothing: an accepted admit's reasons, an admit's reason
         for n, start in enumerate(offsets(NOTE_CAP, secret)):
             propose(store, Proposal(f"p_d{n}", "article.admit", f"things/d{n}", YOU, at, {"title": f"D{n}"},
                                     status="accepted", decided_by=YOU, decided_at=at, decision_reason=said(start)))
@@ -983,7 +969,7 @@ def test_a_title_a_curators_model_writes_with_a_stored_value_in_it_is_refused_an
 
     secret = {**SECRETS, "short": "prodkey01"}[name]
     root = first_workspace(tmp_path / "ws")
-    (root / "agents" / "things" / "curator.md").write_text(CURATES.replace("held: {}", "query: { from: facts }"))
+    (root / "agents" / "things" / "curator.md").write_text(CURATES)
     said: list[str] = []
 
     def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:

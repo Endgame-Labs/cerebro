@@ -86,7 +86,7 @@ class Workspace:
             for record in notes:
                 self.extraction.extract(record)
             for name in ("alpha", "beta"):
-                workspace.store.create(Identity(f"things/{name}", "things", name.title()))
+                workspace.store.create(Identity(f"things/{name}", "things", name.title(), keys={"thing": [name]}))
 
     def open(self) -> Cerebro:
         return Cerebro(self.root, extraction=self.extraction, connectors=[self.notes], clock=self.hands,
@@ -431,7 +431,7 @@ def test_every_error_either_command_prints_is_masked_and_clean(tmp_path: Path,
 def test_a_run_by_hand_links_the_facts_first_and_both_commands_do_the_same(tmp_path: Path,
                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
     told = Record(id="n1", source="notes", revision="1", at="2026-11-16T08:00:00Z",
-                  body="Alpha shipped its first part.", fields={"subject": "Alpha"})
+                  body="Alpha shipped its first part.", fields={"subject": "Alpha"}, keys={"thing": ["alpha"]})
     w = Workspace(tmp_path, monkeypatch, told)
     agent_file(tmp_path, "things/article", "  - facts: {}\n", "Sum up each thing.")
     before = w.snapshot()
@@ -554,11 +554,11 @@ def test_every_curator_is_given_one_set_of_tools_and_preview_shows_it_and_a_tool
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."))
     (tmp_path / "extensions.py").write_text(TOOLS)
-    file = "---\nevidence:\n  - query: { from: facts }\n  - held: {}\nheartbeat: [manual]\n---\n\nKeep the things.\n"
+    file = "---\nevidence:\n  - query: { from: facts }\nheartbeat: [manual]\n---\n\nKeep the things.\n"
     (tmp_path / "agents" / "things" / "curator.md").write_text(file)
     shown_ = curator_matches(w, tmp_path, "things/curator")
     assert blocks(shown_)["=== tools"] == ("query, read, admit, link, instruct, archive, merge, split, leave_out, reject, "
-                                           "lookup_thing")
+                                           "fetch, lookup_thing")
     (tmp_path / "agents" / "things" / "curator.md").write_text(file.replace("---\n", "---\ntools: [admit]\n", 1))
     refused = w.run("agents", "run", "things/curator", "--show-prompt")
     assert refused.exit_code == 1 and "a curator is given every curator tool, fetch where a source answers " \
@@ -571,7 +571,7 @@ def test_a_curator_in_the_first_run_is_shown_as_its_run_by_hand_sends_it(tmp_pat
     (tmp_path / "agents" / "things" / "curator.md").unlink()
     (tmp_path / "agents" / "projects").mkdir()
     (tmp_path / "agents" / "projects" / "curator.md").write_text(
-        "---\nevidence:\n  - held: {}\nheartbeat: [manual]\n---\n\nKeep the projects.\n")
+        "---\nevidence:\n  - query: { from: facts }\nheartbeat: [manual]\n---\n\nKeep the projects.\n")
     before = w.snapshot()
     shown_ = w.run("agents", "run", "projects/curator", "--show-prompt")
     assert w.snapshot() == before  # the first run did not begin
@@ -1268,7 +1268,7 @@ def test_records_held_for_the_first_run_make_its_builds_writers_not_known(tmp_pa
     assert rows[("reports/weekly", "reports/weekly")] == "not known", rows
     assert set(rows.values()) == {"not known", "stale"}, rows  # one never written runs whatever the build reads
     out = w.run("compile", "--dry-run").output
-    assert "the first run's build reads the 2 records held for it into facts before this runs" in out, out
+    assert "the first run's build reads what the sources listed into facts before this runs" in out, out
 
 
 EXTENSIONS_PICKY = '''from cerebro import Workspace, Caller, evidence

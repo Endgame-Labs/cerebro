@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 from click.testing import CliRunner
+from conftest import Mute
 
 from cerebro import Cerebro, Record, cli
 from cerebro.article import Identity
@@ -656,8 +657,8 @@ def first_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, paid: bool) ->
     if not paid:
         space.spent("2026-11-19T00:05:00Z", "compilation", 60.0)
     monkeypatch.setattr(space, "open", lambda folder=None: Cerebro(
-        space.root, store=space.store, extraction=space.extraction, connectors=[space.things], clock=space.clock,
-        secrets=FakeSecrets(KEYS), agent_run=Run(write)))
+        space.root, store=space.store, extraction=space.extraction, clock=space.clock, secrets=FakeSecrets(KEYS),
+        connectors=[Mute("things", list(space.things.records.values()))], agent_run=Run(write)))
     return space.cli(monkeypatch, "serve", "--once", "--plain", "--yes")
 
 

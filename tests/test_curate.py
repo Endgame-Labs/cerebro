@@ -866,7 +866,7 @@ def test_an_approved_proposal_the_curator_filed_is_made_at_its_path_and_name(tmp
 def test_an_accepted_proposal_whose_target_is_gone_or_done_closes_with_no_model(tmp_path: Path) -> None:
     things(tmp_path)
     (tmp_path / "agents" / "things" / "curator.md").write_text(  # it reads no article: nothing it reads moves
-        "---\nevidence:\n  - held: {}\nheartbeat: [change]\n---\n\nKeep things.\n")
+        "---\nevidence:\n  - query: { from: facts }\nheartbeat: [change]\n---\n\nKeep things.\n")
     (tmp_path / "settings.yaml").write_text("{}\n")
     with Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=lambda: NOW,
                  agent_run=PerAgent()) as workspace:

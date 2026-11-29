@@ -111,8 +111,9 @@ def stand_in(root: Path) -> Cerebro:
             listed = [rows.get(i.key.removeprefix("proposal:")) for entry in evidence for i in entry.items
                       if i.key.startswith("proposal:")]
             yes = [p for p in listed if p is not None and p.status == "accepted"]
-            if yes:  # the build: each accepted row carried out at its name, as the curator's list shows it
+            if yes:  # the build: each accepted row carried out at its name and record, as the curator's list shows it
                 script = [("admit", {"name": p.payload.get("name") or p.target.rpartition("/")[2],
+                                     **({"record": p.payload["record"]} if p.payload.get("record") else {}),
                                      "reason": "Approved.", "proposals": [p.id]}) for p in yes]
             elif agent.id == "calls/curator":  # a call whose header line names its account: it sits under that row
                 script = list(call)
@@ -132,12 +133,12 @@ def stand_in(root: Path) -> Cerebro:
 
     (root / "agents" / "accounts").mkdir(parents=True)
     (root / "agents" / "accounts" / "curator.md").write_text(
-        "---\nauthority: { admit: true, archive: true, merge: true, split: true }\nevidence:\n  - held: {}\nheartbeat: [daily]\n---\n\nKeep the accounts.\n")
+        "---\nauthority: { admit: true, archive: true, merge: true, split: true }\nevidence:\n  - query: { from: facts }\nheartbeat: [daily]\n---\n\nKeep the accounts.\n")
     (root / "agents" / "accounts" / "article.md").write_text(
         "---\nevidence:\n  - query: { from: facts, source: crm }\n---\n\nWrite the account.\n\n# Output\n\n## Summary\n")
     (root / "agents" / "calls").mkdir(parents=True)
     (root / "agents" / "calls" / "curator.md").write_text(
-        "---\nauthority: { admit: true, archive: true, merge: true, split: true }\nevidence:\n  - held: {}\nheartbeat: [daily]\n---\n\nKeep the calls.\n")
+        "---\nauthority: { admit: true, archive: true, merge: true, split: true }\nevidence:\n  - query: { from: facts }\nheartbeat: [daily]\n---\n\nKeep the calls.\n")
     (root / "agents" / "topics").mkdir(parents=True)
     (root / "agents" / "topics" / "curator.md").write_text(
         "---\nauthority: { admit: true, archive: true, merge: true, split: true }\nevidence:\n  - query: { from: facts, source: crm }\nheartbeat: [daily]\n---\n\n"

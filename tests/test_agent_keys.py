@@ -21,7 +21,7 @@ def lay_out_workspace(tmp_path: Path, files: dict[str, str]) -> Path:
     return root
 
 
-ENGINE = "articles, facts, files, held, left, query, script, sql"
+ENGINE = "articles, facts, files, left, query, script, sql"
 
 
 def unknown(id: str, line: int, kind: str, fix: str) -> str:
@@ -62,7 +62,7 @@ def lookup_web(question: str) -> str:
     return question
 
 
-CURATOR = "---\nevidence:\n  - held: {}\n---\n\nKeep the things.\n"
+CURATOR = "---\nevidence:\n  - query: { from: facts }\n---\n\nKeep the things.\n"
 
 
 def test_a_tool_an_app_of_the_workspace_gives_loads(tmp_path: Path) -> None:
@@ -157,13 +157,11 @@ REFUSED = [
     ("reports/a.md", "rendered:\n  Contents: { kind: collections, stile: headings }\n",
      "line 3: rendered: Contents takes kind, style, show and place, not stile"),
     ("reports/a.md", "evidence:\n  - facts:\n      window: last_90_days\n      clases: [plans]\n",
-     "line 5: evidence 1, facts takes classes, window, mentions, latest, relation, not clases"),
+     "line 5: evidence 1, facts takes classes, window, latest, not clases"),
     ("reports/a.md", "evidence:\n  - sql:\n      source: warehouse\n      query: select 1\n      host: db.example\n",
      "line 6: evidence 1, sql: it names host"),
     ("reports/a.md", "evidence:\n  - script:\n      run: scripts/a.sh\n      args: [1]\n",
      "line 5: evidence 1, script takes run alone, not args"),
-    ("things/curator.md", "evidence:\n  - held:\n      limt: 20\n",
-     "line 4: evidence 1, held: it takes limit and fields"),
     ("reports/a.md", "evidence:\n  - query: { from: things }\n    keeep: open ones\n",
      "line 3: evidence 1 names 2 kinds, query and keeep"),
     ("reports/a.md", "heartbeat:\n  on: [change]\n  off: [x]\n", "line 4: heartbeat: off: is no key of a heartbeat"),
@@ -235,8 +233,8 @@ def test_an_empty_budget_loads_on_the_default_budget(tmp_path: Path, value: str)
 
 SHAPES = {"a word": "projects", "a list": "[a, b]", "a number": "3", "null": "null", "a nested list": "[[a]]",
           "a map with an unknown key": "{ zzz: 1 }", "true": "true"}
-# The shapes a kind takes: facts, held and an app's kind read null as {}, and articles and files take a list of paths.
-TAKEN = {("facts", "null"), ("held", "null"), ("articles", "a list"), ("files", "a list"), ("usage", "null")}
+# The shapes a kind takes: facts and an app's kind read null as {}, and articles and files take a list of paths.
+TAKEN = {("facts", "null"), ("articles", "a list"), ("files", "a list"), ("usage", "null")}
 
 
 def usage(collection: str = "everything") -> list[dict[str, str]]:
@@ -257,17 +255,16 @@ def refusal(path: Path, root: Path, given: object = None) -> str:
 
 
 @pytest.mark.parametrize("shape", SHAPES)
-@pytest.mark.parametrize("kind", ["query", "left", "facts", "articles", "files", "sql", "held", "script", "usage"])
+@pytest.mark.parametrize("kind", ["query", "left", "facts", "articles", "files", "sql", "script", "usage"])
 def test_an_evidence_line_of_the_wrong_shape_is_refused_with_its_line(tmp_path: Path, kind: str, shape: str) -> None:
-    name, tools = ("curator", "") if kind == "held" else ("writer", "")
-    path = tmp_path / "things" / f"{name}.md"
+    path = tmp_path / "things" / "writer.md"
     path.parent.mkdir()
-    path.write_text(f"---\n{tools}evidence:\n  - {kind}: {SHAPES[shape]}\n---\nWrite.\n", encoding="utf-8")
+    path.write_text(f"---\nevidence:\n  - {kind}: {SHAPES[shape]}\n---\nWrite.\n", encoding="utf-8")
     said = refusal(path, tmp_path)
     if (kind, shape) in TAKEN:
         assert said == ""
     else:
-        assert said.startswith(f"agents/things/{name}.md: line {3 + bool(tools)}: evidence 1"), said
+        assert said.startswith("agents/things/writer.md: line 3: evidence 1"), said
 
 
 def test_an_app_kind_takes_a_map_of_the_arguments_its_function_takes(tmp_path: Path) -> None:
@@ -465,7 +462,7 @@ def test_a_curators_refused_file_keeps_what_is_held_for_it(tmp_path: Path) -> No
     from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore
 
     root = lay_out_workspace(tmp_path, {"things/curator.md": (
-        "---\nevidence:\n  - held: {}\n  - fcats: {}\nheartbeat: [change]\n---\nAdmit things.\n")})
+        "---\nevidence:\n  - query: { from: facts }\n  - fcats: {}\nheartbeat: [change]\n---\nAdmit things.\n")})
     record = Record(id="r1", source="crm", revision="1", at="2026-11-12T09:00:00Z", keys={"name": ["Alder"]},
                     fields={})
     store = MemoryStore()
