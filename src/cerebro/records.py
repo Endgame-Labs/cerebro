@@ -1495,12 +1495,14 @@ def _fault(store: Store, caller: Caller, id: str, row: Proposal | None, root: Pa
 
 
 def stated(store: Store, row: Proposal) -> bool:
-    """Whether a row states its act in full, so a yes applies it as it stands: its own collection's curator filed
-    it, or a curator filed it as an admit in proposal mode, as every admit of the first run is. Any other admit, edit,
-    archive, merge or split asks for judgment, which the collection's curator gives."""
+    """Whether a row states its act in full, so a yes applies it as it stands: one of a curator's acts, never a tell,
+    which is words and cites its record, filed by its own collection's curator, or as an admit in proposal mode, as
+    every admit of the first run is. Any other admit, edit, archive, merge or split asks for judgment, which the
+    collection's curator gives."""
     from .curate import proposing  # imported here, as in `_apply`
 
-    return row.by.kind == "agent" and row.by.name.endswith("/curator") and (
+    return row.by.kind == "agent" and row.by.name.endswith("/curator") and not any(
+        store.record(id) is not None for id in row.cites) and (
         row.by.name == f"{row.target.rpartition('/')[0]}/curator"
         or row.kind == "article.admit" and proposing(store, row.by.name))
 

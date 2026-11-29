@@ -482,7 +482,7 @@ def test_a_curator_asks_for_meetings_admits_a_domain_and_the_meetings_of_that_do
 
     def script(tools: dict[str, Callable[..., object]]) -> None:
         asked.append(tools["fetch"](source="calendar", question="meetings"))
-        tools["admit"](name="Acme", keys=asked[0]["rows"][0]["keys"], reason="a meeting on the calendar")
+        tools["admit"](article="accounts/acme", frontmatter={"title": "Acme", "identity": asked[0]["rows"][0]["keys"]}, reason="a meeting on the calendar")
 
     done = curate(store, Asking(script), {"calendar": connector}, tmp_path)
     assert asked[0]["rows"] == [

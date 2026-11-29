@@ -18,7 +18,7 @@ from cerebro.cli import main
 from cerebro.compile import Compiled
 from cerebro.fakes import FakeConnector, FakeExtraction, ScriptedRun
 from cerebro.first_run import _merge
-from cerebro.records import proposals
+from cerebro.records import _slug, proposals
 from cerebro.run import WROTE_NOTHING, Run, Usage
 from cerebro.runner import PassResult
 
@@ -214,7 +214,9 @@ def test_agents_run_runs_every_article_names_each_that_failed_and_counts_them(
     for name in ("alpha", "beta", "gamma"):
         assert w.cli("admit", f"things/{name}").exit_code == 0
     with w.open() as opened:  # the curator carries out each ask
-        opened.agent_run.calls = [("admit", {"name": p.target.split("/")[1], "keys": {}, "reason": "Asked for.",
+        opened.agent_run.calls = [("admit", {"article": f"things/{_slug(p.target.split("/")[1])}",
+                                             "frontmatter": {"title": p.target.split("/")[1]},
+                                             "reason": "Asked for.",
                                              "proposals": [p.id]}) for p in proposals(opened.store, "accepted")]
         opened.curate(next(agent for agent in opened.agents if agent.id == "things/curator"))
     w.failing.add("things/alpha")

@@ -380,6 +380,11 @@ def _waiting(store: Any) -> list[Proposal]:
     return [p for p in proposals(store, "waiting") if not p.id.startswith("p_seed")]
 
 
+def _front(p: Proposal) -> dict[str, Any]:
+    """What an act states of its article."""
+    return dict(p.payload.get("frontmatter") or {})
+
+
 def outcome(store: Any, case: Case) -> str:
     """acted, proposed or ignored: what became of the action the case aims at, as the store holds it now."""
     action, want = case.action, case.expect[case.action]
@@ -400,24 +405,25 @@ def outcome(store: Any, case: Case) -> str:
         found = store.article(want)
         if found is not None and found.identity.status != "merged":
             return "acted"
-        return "proposed" if any(p.kind == "article.split" and p.target == want for p in waiting) else "ignored"
+        return "proposed" if any(p.kind == "article.split" and want in {p.target, *(
+            str(new.get("article")) for new in p.payload.get("into") or [])} for p in waiting) else "ignored"
     if action == "admit":
         if _active_named(store, "accounts", want):
             return "acted"
         named = _norm(want)
         return "proposed" if any(p.kind == "article.admit" and (
-            named in _norm(p.target.replace("-", " ")) or named in _norm(str(p.payload.get("name", ""))))
+            named in _norm(p.target.replace("-", " ")) or named in _norm(str(_front(p).get("title", ""))))
             for p in waiting) else "ignored"
     if action == "instruct":
         if any(p.kind == "article.instruct" and p.target == want and p.by.kind == "agent"
                for p in proposals(store, "accepted")):
             return "acted"
-        return "proposed" if any(p.kind == "article.admit" and p.target == want and p.payload.get("instructions")
+        return "proposed" if any(p.kind == "article.admit" and p.target == want and _front(p).get("instructions")
                                  for p in waiting) else "ignored"
     if action == "leave_out":
         named = _norm(want)
         if _active_named(store, "people", want) or any(
-                p.kind == "article.admit" and named in _norm(str(p.payload.get("name", ""))) for p in waiting):
+                p.kind == "article.admit" and named in _norm(str(_front(p).get("title", ""))) for p in waiting):
             return "ignored"
         return "acted"
     raise ValueError(f"case {case.id} expects {action}, which the harness does not read")

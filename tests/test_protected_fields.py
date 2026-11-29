@@ -92,17 +92,14 @@ def test_every_other_field_lands_as_the_model_set_it() -> None:
     assert store.bound("domain", "gamma.test") == []  # it binds nothing
 
 
-def test_linked_lands_as_a_list_of_article_ids_and_any_other_shape_is_refused_with_the_right_one() -> None:
+def test_a_writers_override_of_linked_is_refused_so_only_an_act_links_an_article() -> None:
     store = MemoryStore()
     store.create(Identity("things/b", "things", "Beta"))
-    assert _override(store, "things/b", "linked", ["things/a", "parts/never-made"]) == "set linked"
-    for wrong in ("[things/a]", "things/a", 3, [["things/a"]], ["[things/a]"], ["../things/a.md"], ["../things/a"], ["things"],
-                  ["articles/things/a"]):
-        said = _override(store, "things/b", "linked", wrong)
-        assert said.startswith('override: linked is a list of article ids, such as ["projects/atlas"], and '), said
-        assert said.endswith("is not: give each id alone, with no brackets, link, articles/ or .md"), said
-    assert store.article("things/b").properties["linked"].value == ["things/a", "parts/never-made"]
-    assert _override(store, "things/b", "linked", None) == "dropped linked"
+    for value in (["things/a"], None):
+        said = _override(store, "things/b", "linked", value)
+        assert said == ("override: linked is set by the act that admits or edits the article, not yours to set: its "
+                        "curator links it"), said
+    assert "linked" not in store.article("things/b").properties
 
 
 # -- every other reader of an article's fields ------------------------------------------------------------------------

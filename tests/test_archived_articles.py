@@ -119,7 +119,7 @@ def _curator_admits(w, name: str) -> list[str]:  # type: ignore[no-untyped-def]
     curator = load_agent(w.root / "agents" / "things" / "curator.md", w.root / "agents")
     with w.open() as workspace:
         done = run_curator(curator, lookup=workspace.lookup, store=workspace.store,
-                           agent_run=ScriptedRun(lambda p: {}, [("admit", {"name": name, "reason": "seen again"})]),
+                           agent_run=ScriptedRun(lambda p: {}, [("admit", {"article": name, "reason": "seen again"})]),
                            root=w.root, functions={}, agent_tools={}, clock=workspace.clock)
         assert done.admitted == []
         return [e.text for e in done.run.transcript if e.role == "tool"]  # type: ignore[union-attr]

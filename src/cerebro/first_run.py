@@ -1614,12 +1614,12 @@ def proposers(pile: Pile) -> list[str]:
 
 
 def admit_form(workspace: Cerebro, by: list[str] | None = None) -> str:
-    """The hand admit a first run's lines name: `cerebro admit <collection>/<name>`
+    """The hand admit a first run's lines name: `cerebro admit <collection>/<slug> --title "<name>"`
     with the collection the first by id of the curators `by` keeps, those that proposed the list's rows,
     or of every curator when none proposed."""
     curators = sorted(set(by or []) or {a.id for a in workspace.agents if a.role == "curator"})
     collection = next((a.target for id in curators for a in workspace.agents if a.id == id and a.target), "<collection>")
-    return f"cerebro admit {collection}/<name>"
+    return f'cerebro admit {collection}/<slug> --title "<name>"'
 
 
 # -- past the run: a curator run by hand, distill and serve -----------------------------------------------------------

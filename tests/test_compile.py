@@ -1059,7 +1059,8 @@ def test_material_goes_with_its_article_when_it_is_archived_merged_or_split_or_i
     gone = next(p for p in ("briefs/alder", "briefs/birch-yard") if store.article(p).identity.status == "merged")
     survivor = "briefs/birch-yard" if gone == "briefs/alder" else "briefs/alder"
     compile_article(composer, agent_run=run, this=survivor, **common, scheduled=True)
-    apply(store, Proposal("p_3", "article.split", gone, you, "2026-11-18T11:00:00Z"), "2026-11-18T11:00:00Z")
+    apply(store, Proposal("p_3", "article.split", survivor, you, "2026-11-18T11:00:00Z", {"into": [{"article": gone}]}),
+          "2026-11-18T11:00:00Z")
     assert store.state(material_key(survivor)) is None
 
 
@@ -1546,7 +1547,7 @@ def test_a_retracted_fact_whose_id_is_not_label_safe_is_withdrawn_from_the_text_
     assert f"[^{label(beside)}]: retracted" in copy and f"[^{kept}]: retracted" not in copy, copy
 
 
-LINKS = "---\nevidence:\n  - items: {}\n  - articles: [this.linked]\n---\n\n# Instructions\n\nDraft it.\n"
+LINKS = "---\nevidence:\n  - items: {}\n  - articles: [this.related]\n---\n\n# Instructions\n\nDraft it.\n"
 
 
 def test_a_writer_is_fresh_after_a_run_that_set_a_field_its_own_evidence_reads(tmp_path: Path) -> None:
@@ -1555,10 +1556,10 @@ def test_a_writer_is_fresh_after_a_run_that_set_a_field_its_own_evidence_reads(t
     store.create(Identity("briefs/alder", "briefs", "Alder"))
     store.create(Identity("things/beam", "things", "Beam"))
     common["lookup"] = StoreLookup(store, FakeExtraction())
-    run = ScriptedRun(lambda p: "B [^r0].", calls=[("override", {"field": "linked", "value": ["things/beam"]})])
+    run = ScriptedRun(lambda p: "B [^r0].", calls=[("override", {"field": "related", "value": ["things/beam"]})])
     assert compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common).run is not None
     assert compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common).skipped
-    store.drop_field("briefs/alder", "linked")  # another agent puts back what the first run read: news
+    store.drop_field("briefs/alder", "related")  # another agent puts back what the first run read: news
     assert compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common).run is not None
 
 
@@ -1570,7 +1571,7 @@ def test_a_subagent_is_fresh_after_a_run_that_set_a_field_its_own_evidence_reads
     store.create(Identity("things/beam", "things", "Beam"))
     common["lookup"] = StoreLookup(store, FakeExtraction())
     run = ByAgent({"briefs/subagents/risks": ScriptedRun(lambda p: "R [^r0].", calls=[
-        ("override", {"field": "linked", "value": ["things/beam"]})]),
+        ("override", {"field": "related", "value": ["things/beam"]})]),
                    "briefs/subagents/people": ScriptedRun(lambda p: "P [^r0].")})
     compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common)
     run.ran.clear()
@@ -1608,7 +1609,7 @@ def test_a_subagent_is_due_when_another_agent_of_its_article_set_a_field_its_evi
     store.create(Identity("things/beam", "things", "Beam"))
     common["lookup"] = StoreLookup(store, FakeExtraction())
     run = ByAgent({"briefs/subagents/risks": ScriptedRun(lambda p: "R [^r0].", calls=[
-        ("override", {"field": "linked", "value": ["things/beam"]})]),
+        ("override", {"field": "related", "value": ["things/beam"]})]),
                    "briefs/subagents/people": ScriptedRun(lambda p: "P [^r0].")})
     compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common)
     run.ran.clear()

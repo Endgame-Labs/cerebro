@@ -269,10 +269,10 @@ def test_the_admit_lines_the_review_and_connect_waits_the_cooldown_and_the_compi
     def run(*args: str, input: str | None = None) -> str:
         return CliRunner().invoke(main, [*args, "--workspace", str(root)], input=input).output
 
-    seen = [run("admit", "projects/Apollo Launch", "places/North depot")]
-    with Cerebro(root, extraction=extraction) as workspace:
-        carry(workspace)  # the curators make what was asked for
-    seen += [run("admit", "projects/Apollo Launch"),
+    seen = [run("admit", "projects/apollo-launch", "--title", "Apollo Launch"),
+            run("admit", "places/north-depot", "--title", "North depot", "--identity", "code=nd"),
+            run("admit", "projects/a", "projects/b", "--title", "A"), run("admit", "projects/a", "--identity", "code")]
+    seen += [run("admit", "projects/apollo-launch"),
             run("admit", "Ada Park"), run("admit", "reports/Weekly"), run("admit", "plaecs/north-depot"),
             run("admit", "projects/Apollo Rollout"), run("admit", "projects/Apollo"), run("admit")]
     with Cerebro(root, extraction=extraction) as workspace:
@@ -303,7 +303,7 @@ def test_the_admit_lines_the_review_and_connect_waits_the_cooldown_and_the_compi
     assert any("no longer stands" in line for line in seen), seen
     assert any("facts     0 current, 1 contradicted, from 1 record" in line for line in seen), seen
     assert any("compile order: places <-> projects" in line for line in seen), seen
-    assert any("is already in the working set" in line for line in seen), seen
+    assert any("is in the working set already: edit changes it" in line for line in seen), seen
     assert any("is already accepted, nothing to do" in line for line in seen), seen
     assert any("input is not a terminal" in line for line in seen), seen
     assert "1 proposal waits with its collection's curator" in walked, walked

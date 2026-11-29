@@ -586,7 +586,7 @@ def test_a_curator_asks_for_the_calls_with_a_domain_admits_it_and_that_domains_c
 
     def script(tools: dict[str, Callable[..., Any]]) -> None:
         asked.append(tools["fetch"](source="gong", question="calls_with", params={"domain": "acme.example"}))
-        tools["admit"](name="Acme Corp", keys=asked[0]["rows"][0]["keys"], reason="a call you spoke on")
+        tools["admit"](article="accounts/acme-corp", frontmatter={"title": "Acme Corp", "identity": asked[0]["rows"][0]["keys"]}, reason="a call you spoke on")
 
     done = curate(store, Asking(script), {"gong": connector}, tmp_path)
     assert asked[0]["rows"][0] == {

@@ -620,7 +620,7 @@ def test_a_curator_asks_channels_named_admits_the_channel_and_its_messages_then_
     def script(tools: dict) -> None:
         asked.append(tools["fetch"](source="chat", question="channels_named", params={"name": "northwind"}))
         row = asked[0]["rows"][0]
-        tools["admit"](name="Northwind", keys=row["keys"], reason=f"its channel #{row['name']}, shared with "
+        tools["admit"](article="accounts/northwind", frontmatter={"title": "Northwind", "identity": row["keys"]}, reason=f"its channel #{row['name']}, shared with "
                                                                    f"{', '.join(row['fields']['outside_domains'])}")
 
     run = Asking(script)

@@ -14,7 +14,7 @@ from cerebro import Cerebro, Record
 from cerebro.article import Identity
 from cerebro.clock import Clock, stamp
 from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore, ScriptedRun
-from cerebro.records import proposals
+from cerebro.records import _slug, proposals
 from cerebro.run import AgentRun
 
 NOTES = [Record(id=f"n{n}", source="notes", revision="1", at="2026-11-10T09:00:00Z", body=f"Note {n}.")
@@ -409,7 +409,9 @@ def test_a_curator_runs_before_extraction_and_only_what_it_admits_is_extracted(t
                                            body=f"Note {n}.", keys={"topic": [topic]}, into="notes")
                                     for n, topic in enumerate(["alpha", "beta"])])
     admits = ScriptedRun(lambda prompt: cited(prompt),
-                         calls=[("admit", {"name": "Alpha", "keys": {"topic": ["alpha"]}, "reason": "asked for"})])
+                         calls=[("admit", {"article": "notes/alpha",
+                                           "frontmatter": {"title": "Alpha", "identity": {"topic": ["alpha"]}},
+                                           "reason": "asked for"})])
     cerebro = workspace(tmp_path, extraction=FakeExtraction(), notes=notes, run=admits)
     result = cerebro.run_once()
     assert result.due["notes/curator"] == "change" and "notes/curator" not in result.failed
@@ -758,10 +760,12 @@ class Curators(AgentRun):
 
         if agent.id == "zones/curator":
             time.sleep(0.02)  # long enough that a run side by side starts before this one admits
-            calls = [("admit", {"name": "Zone A", "reason": "a zone"})]
+            calls = [("admit", {"article": "zones/zone-a", "frontmatter": {"title": "Zone A"}, "reason": "a zone"})]
         else:
             seen = ScriptedRun(lambda prompt: {}).run(agent, evidence, [], budget).transcript[0].text
-            calls = [("admit", {"name": f"Alert {zone}", "reason": "a zone to watch"})
+            calls = [("admit", {"article": f"alerts/{_slug(f"Alert {zone}")}",
+                                "frontmatter": {"title": f"Alert {zone}"},
+                                "reason": "a zone to watch"})
                      for zone in sorted(set(re.findall(r"zones/(zone-\w+)", seen)))]
         return ScriptedRun(lambda prompt: {}, calls=calls).run(agent, evidence, tools, budget)
 
@@ -1440,19 +1444,17 @@ def test_an_admitted_article_no_writer_has_written_has_its_copy_at_once_front_ma
     (tmp_path / "settings.yaml").write_text("{}\n")
     (tmp_path / "agents" / "things").mkdir(parents=True)
     (tmp_path / "agents" / "things" / "curator.md").write_text("---\nauthority: { admit: true, archive: true, merge: true, split: true }\n---\n\nKeep the things.\n")
-    admits = ScriptedRun(lambda prompt: {}, calls=[("admit", {"name": "Alder", "reason": "a thing we keep",
-                                                              "keys": {"part_id": ["P1"]},
-                                                              "fields": {"phase": "draft"}})])
+    admits = ScriptedRun(lambda prompt: {}, calls=[("admit", {"article": "things/alder", "reason": "a thing we keep",
+                                                              "frontmatter": {"title": "Alder",
+                                                                              "identity": {"part_id": ["P1"]}}})])
     cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), agent_run=admits)
     cerebro.run_once()
-    assert cerebro.store.article("things/alder").properties["phase"].value == "draft"  # its curator set it
     copy = tmp_path / "articles" / "things" / "alder.md"
     assert cerebro.store.article("things/alder") is not None and copy.is_file()  # a link to it opens
     text = copy.read_text()
     assert text.startswith("---\nid: things/alder\ntitle: Alder\n") and (NOTE_LEAD in text or NOTE_RAN_LEAD in text)
     assert cerebro.store.article("things/alder").compilations == []  # only a run writes its text
-    # an outside caller over MCP finds, queries and reads it, each reply marking it pending, as status lists it:
-    # the field its curator set at admit is no run's writing
+    # an outside caller over MCP finds, queries and reads it, each reply marking it pending, as status lists it
     import anyio
     from mcp import Client
 
@@ -1463,7 +1465,7 @@ def test_an_admitted_article_no_writer_has_written_has_its_copy_at_once_front_ma
 
     found, queried, read = anyio.run(ask)
     assert "things/alder (matched on name) [pending: article admitted but not yet written]" in found
-    assert "things/alder: Alder (phase: draft) [pending]" in queried
+    assert "things/alder: Alder [pending]" in queried
     assert "pending: article admitted but not yet written" in read and "compiled_at" not in read
     assert cerebro.status()["pending"] == ["things/alder"] and "things" not in cerebro.status()["articles"]
     assert "unwritten" not in cerebro.status()
@@ -1535,7 +1537,8 @@ def test_a_new_accepted_proposal_wakes_its_curator_whatever_its_heartbeat_and_ag
                                  kind="admit").proposals[0] for name in ("Alder", "Birch"))
 
     def carry(id: str, name: str) -> list[tuple[str, dict[str, Any]]]:
-        return [("admit", {"name": name, "reason": "Asked for.", "proposals": [id]})]
+        return [("admit", {"article": f"things/{_slug(name)}", "frontmatter": {"title": name}, "reason": "Asked for.",
+                           "proposals": [id]})]
 
     acts.calls, acts.ends = [carry(alder, "Alder"), carry(birch, "Birch")], ["budget spent", "done"]
     woken = cerebro.run_once()  # a hand-run curator, woken by a new yes; its run stops at its budget after one
@@ -1558,7 +1561,8 @@ def test_a_decision_or_a_rejected_admit_does_not_wake_its_curator(tmp_path: Path
     run = PerAgent()
     with Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), agent_run=run,
                  clock=lambda: datetime(2026, 11, 17, 9, tzinfo=UTC)) as cerebro:
-        run.calls["things/curator"] = [("admit", {"name": "Alder", "reason": "a maker"})]
+        run.calls["things/curator"] = [("admit", {"article": "things/alder", "frontmatter": {"title": "Alder"},
+                                                  "reason": "a maker"})]
         cerebro.curate(cerebro.agent("things/curator"))
         [asked] = proposals(cerebro.store, "waiting")
         # a caller's decision on proposals of several curators is not measured as one curator's act

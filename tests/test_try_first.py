@@ -172,7 +172,7 @@ def test_show_prompt_on_a_curator_shows_its_tools_and_what_woke_it(tmp_path: Pat
     curator = w.run("agents", "run", "things/curator", "--show-prompt")
     assert curator.exit_code == 0, curator.output
     lines = curator.output.splitlines()
-    assert lines[lines.index("=== tools") + 2].startswith("query, read, admit, link, instruct, archive, merge, split")
+    assert lines[lines.index("=== tools") + 2].startswith("query, read, admit, edit, archive, merge, split")
     assert "Keep the things." in curator.output and "What woke this run: the first run." in curator.output
     assert w.snapshot() == before
 
@@ -557,7 +557,7 @@ def test_every_curator_is_given_one_set_of_tools_and_preview_shows_it_and_a_tool
     file = "---\nevidence:\n  - query: { from: facts }\n  - held: {}\nheartbeat: [manual]\n---\n\nKeep the things.\n"
     (tmp_path / "agents" / "things" / "curator.md").write_text(file)
     shown_ = curator_matches(w, tmp_path, "things/curator")
-    assert blocks(shown_)["=== tools"] == ("query, read, admit, link, instruct, archive, merge, split, leave_out, reject, "
+    assert blocks(shown_)["=== tools"] == ("query, read, admit, edit, archive, merge, split, leave_out, reject, "
                                            "lookup_thing")
     (tmp_path / "agents" / "things" / "curator.md").write_text(file.replace("---\n", "---\ntools: [admit]\n", 1))
     refused = w.run("agents", "run", "things/curator", "--show-prompt")

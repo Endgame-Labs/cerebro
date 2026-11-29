@@ -639,11 +639,11 @@ def _listed(value: Any) -> list[Any]:
 
 
 def slug_path(article: str, act: str) -> str:
-    """The path an act names, refused unless it is in slug form, `<collection>/<slug>`, as `accounts/apple-inc`, with
+    """The path an act names, refused unless it is in slug form, `<collection>/<slug>`, as `things/alder-works`, with
     the line that shows the form."""
     path = article.strip().removeprefix("articles/").removesuffix(".md")
     collection, _, name = path.rpartition("/")
-    slug = f"{_slug(collection) or 'things'}/{_slug(name) or 'name'}"
+    slug = f"{_slug(collection) or '<collection>'}/{_slug(name) or '<slug>'}"
     if path != slug or not COLLECTION.fullmatch(collection):
         title = f", titled {name.strip()}" if name.strip() and name.strip() != _slug(name) else ""
         raise CurateError(f"{act}: {article.strip() or 'the article'} is not a path in slug form: give {slug}"
@@ -919,7 +919,7 @@ def _refusing(call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
 
 ANSWERS = ("Name in `proposals` the ids this act answers or carries out: a waiting proposal of another curator waits "
            "with it or lands with it, and an accepted proposal is carried out by it.")
-ARTICLE = ("Name the article by its path, as accounts/apple-inc. A path in another collection makes the act a "
+ARTICLE = ("Name the article by its path, as things/alder-works. A path in another collection makes the act a "
            "proposal there, for its curator.")
 FRONT = ("frontmatter states the article: {title, identity, aliases, instructions, linked}. identity maps each key to "
          "its values, such as {\"domain\": [\"alder.example\"]}: the article reads the facts that carry them. aliases "
@@ -1237,7 +1237,7 @@ class _Curation:
 
         def admit(article: str, reason: str, frontmatter: dict[str, Any] | None = None,
                   record: dict[str, str] | None = None, proposals: list[str] | None = None) -> dict[str, Any]:
-            """Admit an article: give its path in slug form, as accounts/apple-inc, and its name as frontmatter's
+            """Admit an article: give its path in slug form, as things/alder-works, and its name as frontmatter's
             title, else the title is the slug. An article that already holds the path in the working set is refused:
             edit changes it. An archived article at the path comes back, as the frontmatter states it. Give record,
             {"source", "id"} as fetch or your evidence shows it, to admit that record: the title is then its name and

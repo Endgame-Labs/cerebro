@@ -24,7 +24,7 @@ from cerebro import cli, first_run
 from cerebro.first_run import Choices, Listed, Pile, Row, run
 from cerebro.records import proposals
 
-QUIT = "Nothing recorded. Run again when you are ready, or admit one with cerebro admit {}/<name>."
+QUIT = 'Nothing recorded. Run again when you are ready, or admit one with cerebro admit {}/<slug> --title "<name>".'
 
 
 def late_list_left(root: Path, script: Script) -> tuple[list[str], object]:
@@ -85,7 +85,7 @@ def test_the_plain_accept_line_names_a_collection_a_row_was_proposed_to() -> Non
                                                        left_out=True)]),
                  Listed("things/curator", "things", [Row("p_1", "things/curator", "things", "Alder Works")])])
     ran = CliRunner().invoke(click.command()(lambda: cli._accept_line(pile)), [], input="q\n")
-    assert "Accept admits the ticked ones, and the rest wait. Add with cerebro admit things/<name>." in ran.output
+    assert 'Accept admits the ticked ones, and the rest wait. Add with cerebro admit things/<slug> --title "<name>".' in ran.output
 
 
 def test_off_a_terminal_a_waiting_late_list_is_never_asked_from_a_pipe_and_the_pass_goes_on(

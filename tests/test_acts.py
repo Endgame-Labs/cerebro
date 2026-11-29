@@ -158,14 +158,13 @@ def test_an_edit_gives_a_new_title_and_the_path_stays(tmp_path: Path) -> None:
         assert "id: accounts/apple-inc\ntitle: Apple Inc.\n" in copy
 
 
-def test_a_writers_override_of_linked_is_refused_and_an_acts_linked_stands(tmp_path: Path) -> None:
-    from cerebro.compile import field_refused
-
+def test_an_acts_linked_replaces_the_articles_links_and_empty_takes_them_off(tmp_path: Path) -> None:
     with workspace(tmp_path) as w:
-        act(w, "admit", article="things/alder", frontmatter={"linked": ["things/birch"]})
+        act(w, "admit", article="things/alder", frontmatter={"linked": ["things/birch", "things/cedar"]})
+        assert w.store.article("things/alder").properties[LINKED].value == ["things/birch", "things/cedar"]
+        edited = act(w, "edit", article="things/alder", frontmatter={"linked": ["things/birch"]})
         assert w.store.article("things/alder").properties[LINKED].value == ["things/birch"]
-    assert "linked is set by the act that admits or edits the article" in field_refused(
-        "things/alder", LINKED, ["things/cedar"])
+        assert edited["gone"] == ["link things/cedar"]
 
 
 def test_a_curators_act_reads_the_store_as_it_lands_so_an_admit_a_caller_made_meanwhile_refuses_it(

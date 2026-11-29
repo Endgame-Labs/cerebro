@@ -627,7 +627,7 @@ def test_a_curator_asks_for_projects_admits_one_and_its_issues_and_update_are_th
     def script(tools: dict[str, Callable[..., Any]]) -> None:
         asked.append(tools["fetch"](source="linear", question="projects"))
         row = next(r for r in asked[0]["rows"] if r["name"] == "project 64")
-        tools["admit"](name="Acme Corp", keys=row["keys"], reason="its project, project 64, is Acme's rollout")
+        tools["admit"](article="accounts/acme-corp", frontmatter={"title": "Acme Corp", "identity": row["keys"]}, reason="its project, project 64, is Acme's rollout")
 
     run = Asking(script)
     done = curate(store, run, {"linear": linear}, tmp_path)
@@ -650,7 +650,7 @@ def test_a_customer_request_on_an_issue_binds_that_issue_to_the_account_admitted
     def script(tools: dict[str, Callable[..., Any]]) -> None:
         rows = tools["fetch"](source="linear", question="customer_needs")["rows"]
         row = next(r for r in rows if r["name"] == "name 4" and "linear_issues" in r["keys"])
-        tools["admit"](name="name 4", keys=row["keys"], reason="asked for ENG-107")
+        tools["admit"](article="accounts/name-4", frontmatter={"title": "name 4", "identity": row["keys"]}, reason="asked for ENG-107")
 
     assert curate(store, Asking(script), {"linear": linear}, tmp_path).admitted == ["accounts/name-4"]
     assert bound_to(store, linear.get("ENG-107")) == ["accounts/name-4"]

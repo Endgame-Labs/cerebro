@@ -511,8 +511,9 @@ def test_in_a_first_run_not_begun_the_check_says_serve_once_takes_records_in_onl
     things = {"things": 'kind: files\nselect:\n  - glob: "things/*.md"\n    extract: facts\n    into: things\n'}
     root = _workspace(tmp_path / "w", {**NOTES, **things}, {**FILES, **CURATOR,
                                                            "things/alder.md": "Date: 2026-11-02\n\nAlder.\n"})
-    admit = [("admit", {"record": {"source": "things", "id": "things/alder.md"}, "name": "Alder",
-                        "reason": "It names a launch.", "group": "notes"})]
+    admit = [("admit", {"article": "things/alder", "frontmatter": {"title": "Alder"},
+                        "record": {"source": "things", "id": "things/alder.md"},
+                        "reason": "It names a launch. (notes)"})]
     extraction = FakeExtraction()
     monkeypatch.setattr(cli, "open_workspace", lambda folder: Cerebro(
         root, agent_run=ScriptedRun(lambda prompt: {}, admit if proposes else []), extraction=extraction))
@@ -580,7 +581,8 @@ def test_an_mcp_source_whose_listing_never_names_since_is_said_to_read_all_of_it
     assert _since(SimpleNamespace(root=root), "rows", None) == f"from {words}"  # type: ignore[arg-type]
 
 
-ADMIT = [("admit", {"name": "Alpha", "keys": {"topic": ["alpha"]}, "reason": "It names a launch."})]
+ADMIT = [("admit", {"article": "things/alpha", "frontmatter": {"title": "Alpha", "identity": {"topic": ["alpha"]}},
+                    "reason": "It names a launch."})]
 BEATING = "---\nauthority: {{ admit: true, archive: true, merge: true, split: true }}\n{beat}---\nKeep things.\n"
 KEPT_BY_CURATORS = ("heartbeat:things/curator", "lease:things/curator", "curated:things/curator")
 

@@ -91,15 +91,16 @@ def stand_in(root: Path) -> Cerebro:
     records = [Record(id=f"r{n}", source="crm", revision="1", at=stamp(now - timedelta(days=7)),
                       keys={"domain": [domain], "name": [name]}, fields={"name": name, "subject": name},
                       body=f"{name} asked for a pilot plan.", into="accounts") for n, (name, domain) in enumerate(names)]
-    calls = [("admit", {"record": {"source": "crm", "id": f"r{n}"}, "reason": f"Two calls with {name}.",
-                        "group": "you own (crm)"}) for n, (name, _) in enumerate(names[:4])]
+    calls = [("admit", {"article": f"accounts/{name.lower().replace(' ', '-')}", "record": {"source": "crm", "id": f"r{n}"},
+                        "reason": f"Two calls with {name}. (you own (crm))"}) for n, (name, _) in enumerate(names[:4])]
     calls.append(("leave_out", {"reason": "vendor", "record": {"source": "crm", "id": "r4"}}))
     records.append(Record(id="c1", source="crm", revision="1", at=stamp(now - timedelta(days=3)),
                           keys={"account": ["Brightwater Logistics"]}, fields={"subject": "Brightwater security call"},
                           body="Brightwater Logistics asked for SSO.", into="calls"))
-    call = [("admit", {"record": {"source": "crm", "id": "c1"}, "name": "Brightwater security call",
-                       "reason": "a call in your notes", "group": "calls in your notes",
-                       "fields": {"linked": ["accounts/brightwater-logistics"]}})]
+    call = [("admit", {"article": "calls/brightwater-security-call", "record": {"source": "crm", "id": "c1"},
+                       "frontmatter": {"title": "Brightwater security call",
+                                       "linked": ["accounts/brightwater-logistics"]},
+                       "reason": "a call in your notes (calls in your notes)"})]
 
     class Scripted(AgentRun):
         def run(self, agent: Any, evidence: Any, tools: Any, budget: Any) -> Any:
@@ -112,17 +113,16 @@ def stand_in(root: Path) -> Cerebro:
                       if i.key.startswith("proposal:")]
             yes = [p for p in listed if p is not None and p.status == "accepted"]
             if yes:  # the build: each accepted row carried out at its name, as the curator's list shows it
-                script = [("admit", {"name": p.payload.get("name") or p.target.rpartition("/")[2],
-                                     "reason": "Approved.", "proposals": [p.id]}) for p in yes]
+                script = [("admit", {"article": p.target, "reason": "Approved.", "proposals": [p.id]}) for p in yes]
             elif agent.id == "calls/curator":  # a call whose header line names its account: it sits under that row
                 script = list(call)
             elif agent.id == "topics/curator":  # nothing to read before the first facts exist
                 found = any("fact_" in line for entry in evidence for line in entry.lines)
-                script = [("admit", {"name": "Pilot plans", "reason": "Pilots asked for by four accounts.",
-                                     "group": "named in your facts"}),
+                script = [("admit", {"article": "topics/pilot-plans", "frontmatter": {"title": "Pilot plans"},
+                                     "reason": "Pilots asked for by four accounts. (named in your facts)"}),
                           # a proposal of an account: in the working set on the first run, declined on the second
-                          ("admit", {"name": "Kestrel Foods", "collection": "accounts",
-                                     "keys": {"domain": ["kestrel.example"]},
+                          ("admit", {"article": "accounts/kestrel-foods",
+                                     "frontmatter": {"identity": {"domain": ["kestrel.example"]}},
                                      "reason": "Kestrel Foods asked for a pilot plan."})] if found else []
             else:
                 script = list(calls) if agent.role == "curator" else []

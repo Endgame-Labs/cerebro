@@ -82,7 +82,7 @@ from .tokens import HIDDEN, hide_tokens
 from .window import Span, WindowError, holds, read_time, shaped, span
 
 __all__ = [
-    "ACTS", "CALLER_KINDS", "FIND_KEYS", "LOGS", "MAX_READ", "OPERATIONS", "ORDER_FIELDS", "REQUESTS", "Caller", "CallerError",
+    "ACTS", "CALLER_KINDS", "LOGS", "MAX_READ", "OPERATIONS", "ORDER_FIELDS", "REQUESTS", "Caller", "CallerError",
     "DecideResult", "Decision", "FindResult", "Lookup", "OperationError", "QueryResult", "ReadResult", "RetractResult",
     "StoreLookup", "TellResult", "about_terms", "narrow",
 ]
@@ -94,7 +94,6 @@ REQUESTS = "mcp-requests"
 
 MAX_READ = 20
 BY_ID = ("proposals",)  # logs whose rows are the states of one thing by its id: a query reads each one's latest
-FIND_KEYS = ("alias", "email", "domain")
 ORDER_FIELDS = ("date", "start", "created", "compiled_at")
 FEW_VALUES = 12
 MAX_LISTED = 1000  # values one filter's list may hold
@@ -113,7 +112,7 @@ SEARCH_BEHIND = ("matching ranked with the search index as it stood: another pro
 @dataclass
 class FindResult:
     """The articles a name resolves to, in path order, and what of each it matched: `id`, `path`, `name`, a key such
-    as `email`, or `domain` for an email whose domain an article holds. `warnings` says why it resolved to none."""
+    as `email`, that holds it. `warnings` says why it resolved to none."""
 
     name: str
     matches: list[str] = field(default_factory=list)
@@ -563,7 +562,7 @@ class StoreLookup(Lookup):
 
     def __init__(self, store: Store, extraction: Extraction | None = None, kinds: list[str] | None = None,
                  index: Index | None = None, *, clock: Callable[[], datetime] | None = None, zone: tzinfo = UTC,
-                 fiscal_start: int | None = None, keys: tuple[str, ...] = FIND_KEYS, rerank: Rerank | None = None,
+                 fiscal_start: int | None = None, rerank: Rerank | None = None,
                  decider: Decider | None = None, ledger: Ledger | None = None, decision_model: ModelSpec | None = None,
                  root: Path | None = None, agent_text: list[str] | None = None,
                  masks: Callable[[], Callable[[str], str]] | None = None,
@@ -581,7 +580,6 @@ class StoreLookup(Lookup):
         self.clock = clock or system_clock
         self.zone = zone
         self.fiscal = fiscal or (lambda: (fiscal_start, None))
-        self.keys = tuple(keys)
         self.rerank = rerank  # what reorders the best hits of `matching`, such as a model: none by default
         # what sorts a tell sent with no `as` and no `kind`, the ledger its calls count in, and the workspace's folder,
         # where an ejected `tell-sort` prompt is read: with no decider, such a tell keeps nothing and asks for `as`
@@ -604,12 +602,9 @@ class StoreLookup(Lookup):
             matched[_path(name)] = "id" if _path(name) == name else "path"
         for id in self.store.named(name):
             matched.setdefault(id, "name")
-        for key in self.keys:
-            for id in self.store.bound(key, name):
-                matched.setdefault(id, key)
-        domain = name.rpartition("@")[2] if "@" in name else ""
-        if not matched and domain:
-            matched = dict.fromkeys(self.store.bound("domain", domain), "domain")
+        for id in self.store.keyed(name):  # a value of any of its keys, named as the key that holds it
+            held = (article := self.store.article(id)) is not None and article.identity.keys or {}
+            matched.setdefault(id, next((k for k, vs in held.items() if name.lower() in map(str.lower, vs)), "key"))
         moved = redirects(self.store)
         found: dict[str, str] = {}
         for id, how in matched.items():  # a merged article is found as the one it was merged into

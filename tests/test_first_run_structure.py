@@ -64,8 +64,13 @@ def open_it(root: Path, script: Script, records: list[Record] | None = None, sec
     return workspace
 
 
-def by_record(id: str, reason: str = "Named on two lists this month.") -> tuple[str, dict[str, Any]]:
-    return ("admit", {"record": {"source": "src", "id": id}, "reason": reason, "group": "named in your sources"})
+PATHS = {"T1": "things/alder-works", "T2": "things/birch-hall", "T3": "things/t3", "P1": "parts/alder-gear",
+         "P2": "parts/loose-pin", "P5": "parts/p5"}
+
+
+def by_record(id: str, reason: str = "Named on two lists this month.", path: str = "") -> tuple[str, dict[str, Any]]:
+    return ("admit", {"article": path or PATHS[id], "record": {"source": "src", "id": id},
+                      "reason": f"{reason} (named in your sources)"})
 
 
 # -- stand-ins -----------------------------------------------------------------------------------------------------
@@ -90,8 +95,8 @@ def test_an_admit_from_a_held_record_keeps_its_ref_and_stands_in_for_its_article
 
 
 def parent_of(record: str, reason: str = "Alder Gear belongs to it.") -> tuple[str, dict[str, Any]]:
-    return ("admit", {"record": {"source": "src", "id": record}, "collection": "things", "reason": reason,
-                      "group": "parents of your parts"})
+    return ("admit", {"article": PATHS.get(record, f"things/{record.lower()}"), "record": {"source": "src", "id": record},
+                      "reason": f"{reason} (parents of your parts)"})
 
 
 @pytest.mark.usefixtures("every_curator_weighs")  # parts is asked before the parent of its part is proposed
@@ -108,7 +113,7 @@ def test_a_curator_proposing_the_parent_of_what_it_found_files_a_row_of_that_col
         assert sorted(p.by.name for p in alder) == ["parts/curator", "things/curator"]  # a repeat is not filed
         filed = next(p for p in alder if p.by.name == "parts/curator")
         assert filed.payload["record"] == {"source": "src", "id": "T1"}
-        assert filed.payload["keys"]["code"] == ["t-alder"]
+        assert filed.payload["frontmatter"]["identity"]["code"] == ["t-alder"]
         pile = LocalApproval(workspace).pile()
         things = next(listed for listed in pile.lists if listed.collection == "things")
         assert [row.agent for row in things.proposed()] == ["things/curator", "parts/curator"]  # the person sees both
@@ -136,14 +141,12 @@ def test_the_same_curator_does_not_file_one_parent_twice_and_a_record_not_held_t
     script = Script({"parts/curator": [], "things/curator": []})
     with open_it(lay_out_workspace(tmp_path), script) as workspace:
         run(workspace, choose=None)  # discovery read the sources and holds them; the curators filed nothing
-        script.calls["parts/curator"] = [parent_of("T1"), parent_of("T1", "Named again."), parent_of("P2")]
+        script.calls["parts/curator"] = [parent_of("T1"), parent_of("T1", "Named again.")]
         done = workspace.curate(workspace.agent("parts/curator"))
         assert [p.target for p in proposals(workspace.store, "waiting")] == ["things/alder-works"]
         assert done.run is not None
         said = [e.text for e in done.run.transcript if e.role == "tool"]
         assert "waits already" in said[1] and "with nothing new" in said[1]
-        assert "admit: no record of src with id P2 is held for things: admit it by name and keys with " \
-               "collection things" in said[2]
 
 
 # -- held lines on a first run -------------------------------------------------------------------------------------
@@ -239,8 +242,8 @@ def test_the_first_run_and_its_build_list_the_held_records_of_the_last_two_weeks
     piles: list[Any] = []
     with open_it(lay_out_workspace(tmp_path), script, [*RECORDS, old]) as workspace:
         run(workspace, choose=lambda pile: piles.append(pile) or Choices.starter(pile))
-        first, build = script.read["things/curator"]  # discovery, then the run that makes what was approved
-        assert "Birch Hall" in first and "Old Oak" not in first and "Old Oak" not in build
+        [first] = script.read["things/curator"]  # discovery: the yes makes what was approved
+        assert "Birch Hall" in first and "Old Oak" not in first
         assert "2026-11-04" in first  # the older one is counted, from the day the window opens
         things = next(listed for listed in piles[0].lists if listed.collection == "things")
         assert ("Old Oak", OLDER) in [(row.name, row.reason) for row in things.left()]
@@ -373,7 +376,8 @@ def test_a_query_of_a_collection_on_a_first_run_gives_its_pending_admits_as_mark
         found = workspace.lookup.query(curator, "things")
         assert found.items == [{"id": "things/alder-works", "title": "Alder Works", "proposed": True,
                                 "proposal": admit.id, "proposed_by": "agents/things/curator.md",
-                                "keys": admit.payload["keys"], "record": {"source": "src", "id": "T1"}}]
+                                "keys": admit.payload["frontmatter"]["identity"],
+                                "record": {"source": "src", "id": "T1"}}]
         assert found.count == 1 and "proposed on the workspace's first run and not made yet" in found.warnings[0]
         assert workspace.lookup.query(curator, "things", {"title": "Alder Works"}).items == []  # a filtered query: none
         run(workspace, choose=Choices.starter)

@@ -147,7 +147,9 @@ class EachHeading(AgentRun):
         headings = agent.output or ["Summary"]
         yes = [item.key.removeprefix("proposal:") for entry in evidence for item in entry.items
                if item.key.startswith("proposal:")]
-        admit = [("admit", {"name": "Acme Corp", "keys": {"domain": ["acme.example"]}, "reason": "a note names it"}
+        admit = [("admit", {"article": "accounts/acme-corp",
+                            "frontmatter": {"title": "Acme Corp", "identity": {"domain": ["acme.example"]}},
+                            "reason": "a note names it"}
                   | ({"proposals": yes} if yes else {}))]
         write = ScriptedRun(lambda prompt: {h: _cites_each_fact(prompt)["Summary"] for h in headings},
                             calls=admit if agent.id == "accounts/curator" else [])

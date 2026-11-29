@@ -90,8 +90,8 @@ def test_a_list_declined_whole_builds_nothing_and_the_next_run_asks_the_curators
         assert first is not None and first.result is None  # nothing is built
         # the hand admit names a collection the list's rows were in, from the curators that proposed them, not the
         # first curator of all by id
-        assert "Nothing approved: the wiki starts empty; add with cerebro admit things/<name>." in first.lines
-        assert first.next == "cerebro admit things/<name>"
+        assert 'Nothing approved: the wiki starts empty; add with cerebro admit things/<slug> --title "<name>".' in first.lines
+        assert first.next == 'cerebro admit things/<slug> --title "<name>"'
         assert in_first_run(workspace) and workspace.store.article("things/alder-works") is None
         asked = script.ran.count("things/curator")
         script.calls["things/curator"] = [by_record("T2")]
@@ -112,7 +112,7 @@ def test_a_first_run_that_proposes_nothing_says_so_names_the_hand_admit_and_no_o
     with open_it(root, script, [*RECORDS, older]) as workspace:
         out = run(workspace, choose=Choices.starter, say=lambda line: None)
     assert out is not None
-    assert "Nothing to propose: the wiki starts empty; add with cerebro admit parts/<name>." in out.lines
+    assert 'Nothing to propose: the wiki starts empty; add with cerebro admit parts/<slug> --title "<name>".' in out.lines
     assert not any(line.startswith("Nothing approved") for line in out.lines)
     assert out.result.older and not any("older record" in line for line in out.result.notices)  # no article to rewrite
 
@@ -306,7 +306,9 @@ def test_a_curator_that_proposed_nothing_waits_for_its_own_heartbeat_and_propose
         run(workspace, choose=Choices.starter, say=said.append)
         assert script.ran.count("members/curator") == 1  # not asked again in the pass that built
         assert not any("agents/members/curator.md" in line for line in said if line.startswith("stage     late"))
-        script.calls["members/curator"] = [("admit", {"name": "Kim Vale", "reason": "Placed now.", "group": "met"})]
+        script.calls["members/curator"] = [("admit", {"article": "members/kim-vale",
+                                                      "frontmatter": {"title": "Kim Vale"},
+                                                      "reason": "Placed now. (met)"})]
         now[0] = NOW + timedelta(days=1, hours=1)
         workspace.run_once()
         assert script.ran.count("members/curator") == 2  # at its own next heartbeat
@@ -360,7 +362,7 @@ def test_a_held_record_sharing_a_header_value_with_a_proposed_one_is_still_on_a_
                       into="things", carried=["parent"])  # a header line, as a files source carries it
 
     records = [*RECORDS, call("C1", "Alder call one"), call("C2", "Alder call two")]
-    script = Script({"things/curator": [by_record("C1")], "parts/curator": []})
+    script = Script({"things/curator": [by_record("C1", path="things/alder-call-one")], "parts/curator": []})
     with open_it(lay_out_workspace(tmp_path), script, records) as workspace:
         run(workspace, choose=None, say=lambda line: None)
         pile = LocalApproval(workspace).pile()
@@ -446,7 +448,7 @@ def test_a_list_declined_with_decide_between_runs_starts_afresh_and_builds_nothi
         workspace.call(Caller("you", "person"), "decide", {"reject": waiting})
         out = run(workspace, choose=None, say=lambda line: None)
         assert out is not None and out.result is None and workspace.store.article("things/alder-works") is None
-        assert "Nothing approved: the wiki starts empty; add with cerebro admit things/<name>." in out.lines
+        assert 'Nothing approved: the wiki starts empty; add with cerebro admit things/<slug> --title "<name>".' in out.lines
         assert _session(workspace).get("status") == "declined"
         asked = script.ran.count("things/curator")
         run(workspace, choose=None, say=lambda line: None)
@@ -500,8 +502,8 @@ def test_serve_prints_a_declined_list_plain_with_a_next_line(tmp_path: Path, mon
     done = CliRunner().invoke(main, ["serve", "--once", "--workspace", str(root)])
     out = done.output.splitlines()
     assert done.exit_code == 0, done.output
-    assert "Nothing approved: the wiki starts empty; add with cerebro admit things/<name>." in out
-    assert "next      cerebro admit things/<name>" in out and not any(line.startswith("waiting") for line in out)
+    assert 'Nothing approved: the wiki starts empty; add with cerebro admit things/<slug> --title "<name>".' in out
+    assert 'next      cerebro admit things/<slug> --title "<name>"' in out and not any(line.startswith("waiting") for line in out)
 
 
 # -- a round's curators side by side under one cap: every model call is checked against the cap, the runs under way counted

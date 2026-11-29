@@ -27,6 +27,7 @@ from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore
 from cerebro.fetch import MAX_BYTES, MAX_KEY, MAX_ROWS, NOTE, fetch_tool
 from cerebro.identity import bound_to
 from cerebro.lookup import StoreLookup
+from cerebro.records import _slug
 from cerebro.run import AgentRun, Entry, Run, Usage
 from cerebro.secrets import Mask
 from cerebro.source import Select, SourceFile
@@ -98,7 +99,7 @@ def test_a_curator_asks_the_salesforce_stand_in_admits_two_accounts_and_their_re
         asked.append(tools["fetch"](source="crm", question="accounts_i_own"))
         for row in asked[0]["rows"][:2]:
             active = row["fields"]["last_activity"]
-            tools["admit"](name=row["name"], keys=row["keys"], reason=f"owned, last active {active}")
+            tools["admit"](article=f"accounts/{_slug(row["name"])}", frontmatter={"title": row["name"], "identity": row["keys"]}, reason=f"owned, last active {active}")
 
     run = Asking(script)
     done = curate(store, run, {"crm": crm}, tmp_path)
@@ -127,7 +128,7 @@ def test_a_curator_asks_the_files_stand_in_and_an_admit_by_a_header_line_binds_e
         ("Apollo", {"topic": ["Apollo"]}, 2), ("Borealis", {"topic": ["Borealis"]}, 1)]
     assert answer["rows"][0]["fields"] | {"into": answer["rows"][0]["into"]} == {
         "files": 2, "first": "2026-11-01", "last": "2026-11-09", "into": "accounts"}
-    run = Asking(lambda tools: tools["admit"](name="Apollo", keys=answer["rows"][0]["keys"], reason="two notes"))
+    run = Asking(lambda tools: tools["admit"](article="accounts/apollo", frontmatter={"title": "Apollo", "identity": answer["rows"][0]["keys"]}, reason="two notes"))
     assert curate(store, run, {"notes": files}, tmp_path).admitted == ["accounts/apollo"]
     assert all(in_scope(store, files.get(id), curated={"accounts"}) for id in ("notes/kickoff.md", "notes/review.md"))
     assert not in_scope(store, files.get("notes/plain.md"), curated={"accounts"})

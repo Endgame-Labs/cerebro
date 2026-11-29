@@ -643,7 +643,7 @@ def test_a_curator_asks_threads_by_domain_admits_a_domain_and_its_mail_is_then_i
         asked.append(tools["fetch"](source="mail", question="threads_by_domain"))
         top = asked[0]["rows"][0]
         turns = top["fields"]["turns"][0]
-        tools["admit"](name="Acme", keys=top["keys"],
+        tools["admit"](article="accounts/acme", frontmatter={"title": "Acme", "identity": top["keys"]},
                        reason=f"1 thread with replies both ways, {turns['ours']} and {turns['theirs']} turns")
 
     run = Asking(script)

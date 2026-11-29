@@ -4,6 +4,7 @@ Neutral collections only: `things` and `parts`. Fakes only."""
 from __future__ import annotations
 
 import re
+import shlex
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
@@ -43,7 +44,7 @@ VALE = [replace(r, carried=["domain"]) for r in (  # a party's domain, which a r
 
 
 def test_a_held_record_sharing_only_a_domain_with_a_proposed_row_is_on_a_list(tmp_path: Path) -> None:
-    script = Script({"things/curator": [by_record("M1")], "parts/curator": [by_record("P7")]})
+    script = Script({"things/curator": [by_record("M1", path="things/vale-kickoff")], "parts/curator": [by_record("P7", path="parts/kim-vale")]})
     with open_it(lay_out_workspace(tmp_path), script, [*RECORDS, *VALE]) as workspace:
         run(workspace, choose=None, say=lambda line: None)
         assert "Lee Moss" in _names(listed(workspace, "parts"))
@@ -51,7 +52,7 @@ def test_a_held_record_sharing_only_a_domain_with_a_proposed_row_is_on_a_list(tm
 
 
 def test_a_held_record_sharing_only_a_domain_with_a_declined_row_is_on_the_next_list(tmp_path: Path) -> None:
-    script = Script({"things/curator": [by_record("M1")], "parts/curator": [by_record("P7")]})
+    script = Script({"things/curator": [by_record("M1", path="things/vale-kickoff")], "parts/curator": [by_record("P7", path="parts/kim-vale")]})
     with open_it(lay_out_workspace(tmp_path), script, [*RECORDS, *VALE]) as workspace:
         run(workspace, choose=review_rest(workspace), say=lambda line: None)
         script.calls.update({"things/curator": [by_record("T1")], "parts/curator": [by_record("P1")]})
@@ -66,8 +67,9 @@ def test_a_held_record_sharing_only_a_domain_with_a_declined_row_is_on_the_next_
 def test_each_admit_counts_the_held_records_it_binds_when_it_alone_is_accepted(tmp_path: Path) -> None:
     records = [rec("U1", "Unit 7", "things", tag=["x"]), rec("U2", "Unit 8", "things", tag=["x"]),
                rec("U3", "Unit 7 log", "things", tag=["x"]), rec("U4", "Unit 9", "things")]
-    things = [("admit", {"name": "Unit 7", "keys": {"tag": ["x"]}, "reason": "Named in three readings."}),
-              by_record("U2"), by_record("U4")]
+    things = [("admit", {"article": "things/unit-7", "frontmatter": {"title": "Unit 7", "identity": {"tag": ["x"]}},
+                         "reason": "Named in three readings."}),
+              by_record("U2", path="things/unit-8"), by_record("U4", path="things/unit-9")]
     shown, landed = {}, Counter()
     for title in ("Unit 7", "Unit 8", "Unit 9"):  # each in a workspace of its own, accepted alone
         with open_it(lay_out_workspace(tmp_path / title), Script({"things/curator": things, "parts/curator": []}),
@@ -144,13 +146,12 @@ def test_the_admit_a_declined_list_names_runs_as_printed(tmp_path: Path, monkeyp
     monkeypatch.setattr(cli, "open_workspace", lambda root: open_it(root, script))
     done = CliRunner().invoke(main, ["serve", "--once", "--workspace", str(root)])
     told = next(line for line in done.output.splitlines() if line.startswith("next")).split(None, 1)[1]
-    program, *args = told.replace("<name>", "Elm Yard").split(" ", 2)
+    program, *args = shlex.split(told.replace("<slug>", "elm-yard").replace("<name>", "Elm Yard"))
     assert program == "cerebro"
-    followed = CliRunner().invoke(main, [*args[:1], args[1] if len(args) > 1 else "", "--workspace", str(root)]
-                                  if len(args) > 1 else [*args, "--workspace", str(root)])
+    followed = CliRunner().invoke(main, [*args, "--workspace", str(root)])
     assert followed.exit_code == 0, followed.output
     with open_it(root, script) as workspace:
-        assert "things/elm-yard" in carried(workspace)
+        assert workspace.store.article("things/elm-yard").identity.title == "Elm Yard"
 
 
 # -- only an admit a curator proposed approves the list

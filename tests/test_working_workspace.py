@@ -92,7 +92,8 @@ def test_a_pass_on_a_gtm_template_workspace_compiles_a_real_article_from_a_folde
                                        extract="records", into="accounts")])
     facts, decider = FakeExtraction(), ReadsFacts()
     admit = ScriptedRun(lambda prompt: {}, clock=lambda: NOW, calls=[(
-        "admit", {"name": "Acme Corp", "keys": {"domain": ["acme.example"]}, "reason": "a renewal in local notes"})])
+        "admit", {"article": "accounts/acme-corp", "frontmatter": {"title": "Acme Corp", "identity": {
+            "domain": ["acme.example"]}}, "reason": "a renewal in local notes"})])
     runs = ByAgent({"accounts/curator": admit,
                     "accounts/subagents/overview": ScriptedRun(overview, clock=lambda: NOW)})
     with Cerebro(root, connectors=[crm], extraction=facts, agent_run=runs, decider=decider,
@@ -185,7 +186,8 @@ def test_a_data_blocks_citation_reads_back_over_mcp_and_http_and_keeps_its_footn
         return {"Stakeholders": f"```yaml\n- person: Dana Reyes\n  role: decides\n  fact: \"[^{found[1]}]\"\n```\n"}
 
     admit = ScriptedRun(lambda prompt: {}, clock=lambda: NOW, calls=[(
-        "admit", {"name": "Acme Corp", "keys": {"domain": ["acme.example"]}, "reason": "a renewal in local notes"})])
+        "admit", {"article": "accounts/acme-corp", "frontmatter": {"title": "Acme Corp", "identity": {
+            "domain": ["acme.example"]}}, "reason": "a renewal in local notes"})])
     runs = ByAgent({"accounts/curator": admit,
                     "accounts/subagents/stakeholders": ScriptedRun(stakeholders, clock=lambda: NOW)})
     with Cerebro(root, extraction=FakeExtraction(["identity", "relationship", "decision_commitment"]), agent_run=runs,
@@ -228,7 +230,8 @@ def test_the_index_is_told_to_leave_out_the_contents_the_wiki_writes_so_groundin
         return "\n\n".join(f"## {h}\n\n- [Acme Corp](../accounts/acme-corp.md) - an account." for h in asked)
 
     admit = ScriptedRun(lambda prompt: {}, clock=lambda: NOW, calls=[(
-        "admit", {"name": "Acme Corp", "keys": {"domain": ["acme.example"]}, "reason": "a renewal in local notes"})])
+        "admit", {"article": "accounts/acme-corp", "frontmatter": {"title": "Acme Corp", "identity": {
+            "domain": ["acme.example"]}}, "reason": "a renewal in local notes"})])
     runs = ByAgent({"accounts/curator": admit, "accounts/subagents/overview": ScriptedRun(overview, clock=lambda: NOW),
                     "digests/index": ScriptedRun(index, clock=lambda: NOW)})
     with Cerebro(root, extraction=FakeExtraction(), agent_run=runs, decider=ReadsFacts(), clock=lambda: NOW) as workspace:

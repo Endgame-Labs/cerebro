@@ -363,7 +363,7 @@ def test_a_list_approved_with_nothing_picked_writes_nothing_rejects_nothing_and_
         curators = {row.data["run"] for row in workspace.store.rows("agent-runs")}
         assert {row.data["run"] for row in workspace.store.rows("spend")} <= curators  # only discovery spent
         assert out.lines[0].startswith("the first run's list: 2 admit proposals awaiting review")
-        assert admit_form(workspace).startswith("cerebro admit ") and admit_form(workspace).endswith("/<name>")
+        assert admit_form(workspace).startswith("cerebro admit ") and admit_form(workspace).endswith("/<slug> --title \"<name>\"")
 
 
 def test_quitting_records_nothing_and_the_next_run_shows_the_list_again_with_no_model_call(tmp_path: Path) -> None:

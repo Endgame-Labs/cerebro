@@ -1688,7 +1688,7 @@ def admit(articles: tuple[str, ...], title: str | None, identity: tuple[str, ...
                 except CurateError:
                     collection, _, name = text.strip().rpartition("/")
                     raise CerebroError(f"admit {text}: it is not a path in slug form: cerebro admit "
-                                       f'{_slug(collection) or "things"}/{_slug(name) or "name"} --title '
+                                       f'{_slug(collection) or "<collection>"}/{_slug(name) or "<slug>"} --title '
                                        f'"{name.strip()}"') from None
                 _echo(workspace.call(YOU, "admit", {"article": text, "reason": "admitted with cerebro admit",
                                                      "frontmatter": front})["note"])
@@ -3526,7 +3526,7 @@ def _accept_line(pile: Any) -> Any:
     # curator when none did
     of = {listed.agent: listed.collection for listed in pile.lists}
     first = next((of[id] for id in proposers(pile) or sorted(of) if of.get(id)), "")
-    form = f"cerebro admit {shown(first, 80) if first else '<collection>'}/<name>"
+    form = f'cerebro admit {shown(first, 80) if first else "<collection>"}/<slug> --title "<name>"'
     click.echo("", err=True)
     click.echo(f"Accept admits the ticked ones, and the rest wait. Add with {form}.", err=True)
     while True:

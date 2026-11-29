@@ -471,7 +471,7 @@ def test_a_curator_asks_for_meetings_admits_a_domain_and_that_domains_notes_and_
     def script(tools: dict[str, Callable[..., Any]]) -> None:
         asked.append(tools["fetch"](source="granola", question="meetings"))
         row = next(r for r in asked[0]["rows"] if r["id"] == "acme.example")
-        tools["admit"](name="Acme", keys=row["keys"], reason="a meeting you sat in")
+        tools["admit"](article="accounts/acme", frontmatter={"title": "Acme", "identity": row["keys"]}, reason="a meeting you sat in")
 
     done = curate(store, Asking(script), {"granola": connector}, tmp_path)
     assert asked[0]["rows"] == [

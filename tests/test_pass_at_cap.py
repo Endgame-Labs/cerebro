@@ -639,7 +639,8 @@ def first_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, paid: bool) ->
         "---\nevidence:\n  - query: { from: facts, source: things }\n---\n\nAdmit what the facts name.\n")
     (space.root / "agents" / "things" / "article.md").write_text(
         "---\nevidence:\n  - query: { from: facts, source: things }\n---\n\n# Output\n\n## Summary\n")
-    admit = [("admit", {"name": "Thing Nine", "reason": "a fact names it"})]
+    admit = [("admit", {"article": "things/thing-nine", "frontmatter": {"title": "Thing Nine"},
+                        "reason": "a fact names it"})]
 
     def write(prompt: str) -> Any:
         if paid and "Admit what the facts name" in prompt:
@@ -666,10 +667,8 @@ def test_a_first_run_the_cap_left_with_nothing_done_exits_1(tmp_path: Path, monk
 
 
 def test_a_first_run_whose_curator_paid_before_the_cap_exits_0(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A model call recorded before the stop is something done, so the stop is no failure: the build's curator
-    run, which makes the approved article, waits for the cap."""
+    """A model call recorded before the stop is something done, so the stop is no failure."""
     ran = first_run(tmp_path, monkeypatch, paid=True)
-    assert "held      things/curator: model calls spent $60.00 of the $50 daily cap on 2026-11-19 (UTC)" in ran.output
     assert ran.exit_code == 0, ran.output
 
 

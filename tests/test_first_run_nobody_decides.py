@@ -180,7 +180,9 @@ def test_a_failed_run_beside_a_list_that_goes_on_is_a_line_to_check_and_runs_aga
                    for line in out.lines)
         assert any(line.startswith("failed    parts/curator") for line in said)
         assert script.ran.count("parts/curator") == 1  # not asked again inside the first run
-    script.down, script.calls["parts/curator"] = False, [("admit", {"name": "Alder Gear", "reason": "Listed twice."})]
+    script.down, script.calls["parts/curator"] = False, [("admit", {"article": "parts/alder-gear",
+                                                                    "frontmatter": {"title": "Alder Gear"},
+                                                                    "reason": "Listed twice."})]
     later = Cerebro(root, agent_run=script, extraction=FakeExtraction(), clock=lambda: NOW + timedelta(minutes=1),
                     connectors=[FakeConnector("src", list(RECORDS))])
     with later as workspace:
@@ -244,7 +246,9 @@ def test_a_row_declined_twice_is_not_raised_again_by_a_record_older_than_the_las
     from cerebro.records import decide
 
     script = Script({"things/curator": [by_record("T1"), by_record("T2")], "parts/curator": []})
-    again = [("admit", {"name": "Birch Hall", "keys": {"code": ["t-birch"]}, "reason": "Asked again today."})]
+    again = [("admit", {"article": "things/birch-hall",
+                        "frontmatter": {"title": "Birch Hall", "identity": {"code": ["t-birch"]}},
+                        "reason": "Asked again today."})]
     ticks = iter(range(10_000))
     with Cerebro(lay_out_workspace(tmp_path), agent_run=script, extraction=FakeExtraction(),
                  clock=lambda: datetime(2026, 11, 18, 9, tzinfo=UTC) + timedelta(hours=next(ticks)),

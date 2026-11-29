@@ -791,7 +791,7 @@ def test_a_curator_asks_for_repositories_admits_the_account_one_names_and_its_re
     def script(tools: dict[str, Callable[..., Any]]) -> None:
         asked.append(tools["fetch"](source="github", question="repositories"))
         row = next(r for r in asked[0]["rows"] if "initech" in r["name"])
-        tools["admit"](name="Initech", keys=row["keys"], reason="the repository syncs Initech's dispatch system")
+        tools["admit"](article="accounts/initech", frontmatter={"title": "Initech", "identity": row["keys"]}, reason="the repository syncs Initech's dispatch system")
 
     run = Asking(script)
     done = curate(store, run, {"github": github}, tmp_path)

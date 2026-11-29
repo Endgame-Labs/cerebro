@@ -408,7 +408,8 @@ def test_what_waits_for_the_person_is_what_the_last_line_names_and_nothing_follo
         return settled(pile, {r.id for r in pile.rows() if r.name in ("Alder Works", "Initech")})
 
     screen, out, _ = still()
-    admits = [*ADMITS[:2], ("admit", {"record": {"source": "crm", "id": "001C"}, "reason": "One call.", "group": "you own (crm)"})]
+    admits = [*ADMITS[:2], ("admit", {"article": "things/initech", "record": {"source": "crm", "id": "001C"},
+                                      "reason": "One call. (you own (crm))"})]
     with open_it(lay_out_workspace(tmp_path), Script({"things/curator": admits})) as workspace:
         cli._print_first_run(run(workspace, on=screen, choose=choose), workspace, screen=screen)
     shown = screen_of(out.getvalue()).split("\n")

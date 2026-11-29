@@ -131,9 +131,9 @@ NO_LOG = "CEREBRO_NO_REQUEST_LOG"
 logger = logging.getLogger(__name__)
 ID_PREFIX = re.compile(r"(f|p|r)_[0-9a-z]+$")  # a fact, a proposal or a record, by its id
 
-FIND = ("Which article is this? Resolves a name, alias, email, domain, article id or path to the articles it names, "
-        "exactly, and says what each matched on. An email that names no article falls back to its domain. find does "
-        "not search: to search or filter, use query.")
+FIND = ("Which article is this? Resolves a name, alias, article id or path, or a value of an article's keys such as "
+        "an email or a domain, to the articles it names, exactly, and says what each matched on. find does not "
+        "search: to search or filter, use query.")
 QUERY = ("Search or filter: which articles or lines, and how many? matching takes words, and ranks what the filters "
          "keep by what it discusses, best match first. Leave from out to search everything at once, the articles "
          "of every collection and the facts: that needs matching, and takes no other filter. It gives one list, "

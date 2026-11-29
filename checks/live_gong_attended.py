@@ -111,8 +111,10 @@ def stand_in(root: Path) -> Cerebro:
             by_name = {tool.__name__: tool for tool in tools}
             rows = by_name["fetch"](source="gong", question="calls_by_domain", params={"took_part": "me"})
             for row in (rows or {}).get("rows", []):
-                by_name["admit"](name=row["id"].split(".")[0].title(), keys=row["keys"],
-                                 reason=f"{row['fields'].get('took_part')} call you took part in", group=GROUP)
+                name = row["id"].split(".")[0]
+                by_name["admit"](article=f"accounts/{name.lower()}",
+                                 frontmatter={"title": name.title(), "identity": row["keys"]},
+                                 reason=f"{row['fields'].get('took_part')} call you took part in ({GROUP})")
             return replace(ScriptedRun(lambda p: {}).run(agent, evidence, [], budget), id=f"run_{uuid.uuid4().hex[:8]}")
 
     folder = root / "agents" / "accounts"

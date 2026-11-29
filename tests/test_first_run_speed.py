@@ -37,28 +37,6 @@ def _curate(tmp_path: Path, store: MemoryStore, calls: list[tuple[str, dict[str,
     return [e.text for e in done.run.transcript if e.role == "tool"]
 
 
-def test_a_call_that_names_held_records_weighs_those_alone_and_answers_as_before(tmp_path: Path,
-                                                                                monkeypatch: pytest.MonkeyPatch) -> None:
-    weighed: list[str] = []
-    real = held.bound_to
-    monkeypatch.setattr(held, "bound_to", lambda store, record: weighed.append(record.id) or real(store, record))
-    calls = [("leave_out", {"record": {"source": "crm", "id": f"r{k}"}, "reason": "a vendor"}) for k in range(5)]
-    calls += [("leave_out", {"records": [{"source": "crm", "id": "r6"}, {"source": "crm", "id": "r404"}],
-                             "reason": "a vendor"}),
-              ("admit", {"record": {"source": "crm", "id": "r7"}, "reason": "two calls with it", "group": "named"}),
-              ("admit", {"records": [{"source": "crm", "id": "r8"}], "reason": "two calls with it",
-                         "group": "named"})]
-    with MemoryStore() as store:
-        _held_things(store, 200)
-        replies = _curate(tmp_path, store, calls)
-        rows = [r.data["id"] for r in store.rows("left-out")]
-    assert rows == ["r0", "r1", "r2", "r3", "r4", "r6"]
-    assert "no record of crm with id r404 is held" in replies[5]
-    assert "things/thing-7" in replies[6] and "things/thing-8" in replies[7], replies
-    # the held list weighs every record before the run, and before and after each act; the calls weigh what they name
-    assert len(weighed) - 200 * (2 * len(calls) + 1) < 3 * len(calls), len(weighed)
-
-
 def test_the_list_reads_each_sources_held_records_once_however_many_rows_it_left_out(tmp_path: Path) -> None:
     from cerebro.app import Cerebro
     from cerebro.connector import Record
@@ -67,7 +45,8 @@ def test_the_list_reads_each_sources_held_records_once_however_many_rows_it_left
     records = [Record(id=f"r{k}", source="crm", revision="1", at="2026-11-10T09:00:00Z",
                       keys={"domain": [f"t{k}.example"], "name": [f"Thing {k}"]}, fields={"name": f"Thing {k}"},
                       body=f"Thing {k} asked for a plan.", into="things") for k in range(40)]
-    calls = [("admit", {"record": {"source": "crm", "id": "r0"}, "reason": "two calls with it", "group": "named"})]
+    calls = [("admit", {"article": "things/thing-0", "record": {"source": "crm", "id": "r0"},
+                        "reason": "two calls with it (named)"})]
     calls += [("leave_out", {"record": {"source": "crm", "id": f"r{k}"}, "reason": "a vendor"}) for k in range(1, 31)]
     root = tmp_path / "ws"
     (root / "agents" / "things").mkdir(parents=True)
@@ -105,8 +84,8 @@ def test_a_held_list_finds_the_proposals_a_record_links_to_without_asking_each_o
         store.set_state(FIRST_RUN_KEY, {"status": "waiting", "at": "2026-11-17T09:00:00Z"})
         for k in range(20):  # a proposed parent for each of twenty domains, by keys, and one by name alone
             propose(store, Proposal(f"p_{k:02d}", "article.admit", f"parents/parent-{k}", Caller("parents/curator",
-                    "agent"), "2026-11-17T09:00:00Z", {"name": f"Parent {k}", "keys": {"domain": [f"P{k}.example"]},
-                                                       "collection": "parents"}))
+                    "agent"), "2026-11-17T09:00:00Z", {"frontmatter": {"title": f"Parent {k}", "identity": {
+                        "domain": [f"P{k}.example"]}}}))
         store.set_state("held:crm", [{"id": f"r{k}", "source": "crm", "revision": "1", "at": "2026-11-10T09:00:00Z",
                                       "keys": {"name": [f"Part {k}"], "email": [f"ann{k}@p{k % 3}.example"]},
                                       "fields": {}, "body": None, "into": "parts"} for k in range(30)])

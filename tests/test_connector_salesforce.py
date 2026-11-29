@@ -30,6 +30,7 @@ from cerebro.connectors.salesforce import (
     record_text,
     website_domain,
 )
+from cerebro.records import _slug
 from cerebro.source import SourceError, SourceFile, Window, source_of
 
 DATA = Path(__file__).parent / "data" / "salesforce"
@@ -343,9 +344,8 @@ def test_an_email_holds_its_parties_addresses_and_an_opportunity_its_own_id_too(
 
 def test_accounts_contacts_and_users_land_by_the_mapping(connector: SalesforceConnector) -> None:
     acme = connector.get(ACME)
-    assert acme.keys == {"salesforce_id": [ACME], "name": ["Acme Corp"], "aliases": ["acme.example"]}
-    assert acme.fields == {"owner": "me", "industry": "Manufacturing", "website": "https://www.acme.example/",
-                           "domain": "acme.example"}
+    assert acme.keys == {"salesforce_id": [ACME], "name": ["Acme Corp"], "domain": ["acme.example"]}
+    assert acme.fields == {"owner": "me", "industry": "Manufacturing", "website": "https://www.acme.example/"}
     assert acme.into == "accounts" and acme.extract == "records" and acme.links == [ME]
     assert acme.revision.startswith("2026-10-06T12:00:00.000+0000+") and acme.at == "2026-10-06T12:00:00Z"
     initech = connector.get(INITECH)
@@ -911,7 +911,7 @@ class _Admits:
         if not self.asked:
             self.asked.append(by_name["fetch"](source="crm", question="opportunities_i_own"))
             for row in self.asked[0]["rows"]:
-                by_name["admit"](name=row["name"], keys=row["keys"], reason="an open deal you own")
+                by_name["admit"](article=f"opportunities/{_slug(row["name"])}", frontmatter={"title": row["name"], "identity": row["keys"]}, reason="an open deal you own")
         return Run(id=f"run_{len(self.asked)}", agent=agent.id, target=agent.target, status="done",
                    usage=Usage(model="scripted"))
 

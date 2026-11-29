@@ -93,8 +93,8 @@ def test_a_callers_proposal_is_accepted_as_filed_and_an_agents_waits_for_review(
 def test_an_id_a_decide_is_given_twice_is_decided_once(store: Store) -> None:
     from cerebro.records import Proposal, propose
 
-    for id in ("p_aa", "p_bb"):
-        propose(store, Proposal(id, "article.admit", "projects/orion", CURATOR, "2026-11-02T09:00:00Z"))
+    for id, target in (("p_aa", "projects/orion"), ("p_bb", "projects/lyra")):
+        propose(store, Proposal(id, "article.admit", target, CURATOR, "2026-11-02T09:00:00Z"))
     assert decide(store, YOU, accept=["p_bb", "p_aa", "p_aa"], clock=Ticking()).answers == {
         "p_bb": "decided", "p_aa": "decided"}
     assert [row.data["status"] for row in store.rows("proposals", {"id": "p_aa"})] == ["waiting", "accepted"]
@@ -113,20 +113,24 @@ def test_a_refused_decide_leaves_no_mark_on_an_articles_copy(tmp_path: Any) -> N
         assert store.state(UNMIRRORED) is None
 
 
-def test_a_told_merge_names_the_other_article_and_a_told_split_the_one_it_was_merged_into(store: Store,
+def test_a_told_merge_names_the_other_article_and_a_told_split_of_a_merged_path_is_answered_on_its_survivor(store: Store,
                                                                                          tmp_path: Path) -> None:
     clock = Ticking()
     store.link("f_1", ["projects/vega"])
     merged = tell(store, None, YOU, "Merge this with Vega.", "projects/apollo", kind="merge", clock=clock)
     [row] = proposals(store)
     assert (row.status, row.payload, row.applied) == ("accepted", {"with": "projects/vega"}, {})
-    carry_out(store, tmp_path, "merge", article="projects/apollo", other="projects/vega", proposals=merged.proposals)
+    carry_out(store, tmp_path, "merge", article="projects/apollo", other="projects/vega", proposals=merged.proposals,
+              frontmatter={"identity": {"code": ["apollo", "vega"]}})
     assert store.bound("code", "vega") == ["projects/apollo"] and "f_1" in store.facts_of("projects/apollo")
     assert store.article("projects/vega").identity.status == "merged"
     split = tell(store, None, YOU, "Split it back out.", "projects/vega", kind="split", clock=clock)
-    assert proposals(store)[-1].payload == {"from": "projects/apollo"}
-    carry_out(store, tmp_path, "split", article="projects/vega", proposals=split.proposals)
-    assert store.facts_of("projects/apollo") == [] and store.article("projects/vega").identity.status == "active"
+    assert proposals(store)[-1].payload == {"text": "Split it back out."}
+    carry_out(store, tmp_path, "split", article="projects/apollo", proposals=split.proposals,
+              frontmatter={"identity": {"code": ["apollo"]}},
+              into=[{"article": "projects/vega", "frontmatter": {"identity": {"code": ["vega"]}}}])
+    assert store.article("projects/vega").identity.status == "active"
+    assert store.bound("code", "vega") == ["projects/vega"]
 
 
 def test_who_is_asking_decides_what_they_may_do_and_a_refused_tell_leaves_nothing(store: Store) -> None:
@@ -146,16 +150,14 @@ def test_who_is_asking_decides_what_they_may_do_and_a_refused_tell_leaves_nothin
     assert retract(store, facts, YOU, told.facts[0]).withdrew == told.facts
 
 
-def test_a_tell_to_a_merged_id_links_its_fact_to_the_survivor_and_a_split_gives_it_back(store: Store,
+def test_a_tell_to_a_merged_id_links_its_fact_to_the_survivor(store: Store,
                                                                                        tmp_path: Path) -> None:
     clock, facts = Ticking(), FakeExtraction()
     merged = tell(store, None, YOU, "Merge this with Vega.", "projects/apollo", kind="merge", clock=clock)
     carry_out(store, tmp_path, "merge", article="projects/apollo", other="projects/vega", proposals=merged.proposals)
     told = tell(store, facts, YOU, "Vega ships in May.", "projects/vega", as_="fact", clock=clock)
     assert store.facts_of("projects/apollo") == told.facts and store.facts_of("projects/vega") == []
-    split = tell(store, None, YOU, "Split it back out.", "projects/vega", kind="split", clock=clock)
-    carry_out(store, tmp_path, "split", article="projects/vega", proposals=split.proposals)
-    assert store.facts_of("projects/vega") == told.facts and store.facts_of("projects/apollo") == []
+
 
 
 def test_any_caller_takes_back_what_another_caller_told(store: Store) -> None:
@@ -431,7 +433,7 @@ def test_a_sorted_sentence_asking_a_change_to_another_article_is_handed_back_and
 def test_a_command_into_a_collection_with_no_curator_is_refused_whoever_sends_it(store: Store, tmp_path: Path) -> None:
     for caller, kind, target, verb in ((YOU, "admit", "projects/orion", "admitted"),
                                        (CURATOR, "archive", "projects/vega", "archived"),
-                                       (APP, "article.link", "projects/apollo", "linked")):
+                                       (APP, "article.edit", "projects/apollo", "edited")):
         with pytest.raises(InputError, match=f"^tell: articles/projects has no curator, so nothing is {verb} there$"):
             tell(store, None, caller, "Vega's code is vg.", target, kind=kind, root=tmp_path)
     assert store.rows("proposals") == [] and store.records("tell") == []
