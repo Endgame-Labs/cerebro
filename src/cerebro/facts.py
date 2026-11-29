@@ -130,7 +130,8 @@ class Fact:
     `subject` is the words of the mention the fact is about. `status` is the facts layer's own name for it, as
     Factoid names it: `current`, `contradicted`, `superseded`, `ended`, `corrected`, `replaced` for a fact an earlier
     save of its record gave and a later one no longer does, or `retracted`. A replaced fact carries `replaced_at`, the
-    time of the save that replaced it, or when that save was taken in if it gives no time. A contradicted fact carries
+    time of the save that replaced it, or when that save was taken in if it gives no time, and `taken_back` when no
+    save replaced it, as its record was taken back at its source. A contradicted fact carries
     `disputed_by`, the standing facts the facts layer pairs with it as contradicting it, each without its own.
     `field` is the field a `field_value` fact states, by its name in the record, and empty for any other fact.
     """
@@ -147,6 +148,7 @@ class Fact:
     disputed_by: list[Fact] = field(default_factory=list)
     status: str = "current"
     replaced_at: str = ""
+    taken_back: bool = False
     field: str = ""
 
 
@@ -268,15 +270,20 @@ def _meets(fact: Fact, source: str | None, record: str | None, since: str | None
 LIVE = ("current", "contradicted")
 #: Factoid's status of a fact an earlier save of its record gave and a later save no longer states.
 REPLACED = "replaced"
+#: Why Factoid replaced a fact whose record was taken back, as `withdraw` tells it and a read finds it again.
+_TAKEN_BACK = "its record was taken back"
 #: The state key under which the revision a record was last taken in at is kept, with its own time.
 SAVED = "saved:"
 
 
 def earlier_save(fact: Fact) -> str:
     """How a replaced fact is marked where a model or a person reads it: an earlier save, its own day, and the day of
-    the later save that replaced it."""
-    stated = f", stated on {day}" if (day := stated_on(fact.at)) else ""
-    return f"an earlier save{stated}, replaced on {stated_on(fact.replaced_at)} by a later save of {fact.record}"
+    the later save that replaced it, or, for a record taken back at its source, the day it was taken back."""
+    day, gone = stated_on(fact.at), stated_on(fact.replaced_at)
+    if fact.taken_back:
+        return f"stated{f' on {day}' if day else ''} in {fact.record}, taken back at its source on {gone}"
+    stated = f", stated on {day}" if day else ""
+    return f"an earlier save{stated}, replaced on {gone} by a later save of {fact.record}"
 
 
 def stated_on(at: str) -> str:
@@ -1226,7 +1233,7 @@ class FactoidExtraction(Extraction):
         with _active(self.app) as app:
             return [id for document in (_document_id(_uri(source, record) + end) for end in ("", FIELDS))
                     if app.store.document_row(document) is not None
-                    for id in app.withdraw_document(document, "its record was taken back")]
+                    for id in app.withdraw_document(document, _TAKEN_BACK)]
 
     def search(self, text: str, top_k: int = 10, *, source: str | None = None) -> list[Hit]:
         return self.search_spent(text, top_k, source=source)[0]
@@ -1269,7 +1276,8 @@ class FactoidExtraction(Extraction):
         if fact.status != REPLACED:
             return read
         told = [json.loads(e["data"]) for e in app.store.events_for(fact.id) if e["type"] == "fact.replaced"]
-        return replace(read, replaced_at=_utc(told[-1].get("replaced_at") or "") if told else "")
+        last = told[-1] if told else {}
+        return replace(read, replaced_at=_utc(last.get("replaced_at") or ""), taken_back=last.get("reason") == _TAKEN_BACK)
 
     def _kind(self, app: Any, fact: Any) -> str:
         """A fact's kind, from its class. A field's fact, or one of a kind the workspace no longer defines, comes back as

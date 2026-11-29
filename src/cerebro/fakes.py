@@ -599,7 +599,7 @@ class FakeExtraction(Extraction):
         taken = [f for key in (record, f"{record}#fields") for f in self.by_record.get(key, [])
                  if f.source == source and f.status not in ("retracted", REPLACED)]
         for fact in taken:
-            fact.status, fact.replaced_at = REPLACED, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            fact.status, fact.replaced_at, fact.taken_back = REPLACED, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), True
         return [f.id for f in taken]
 
     def search(self, text: str, top_k: int = 10, *, source: str | None = None) -> list[Hit]:

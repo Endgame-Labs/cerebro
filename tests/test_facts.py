@@ -235,6 +235,21 @@ def test_taking_back_a_tell_brings_back_the_fact_it_corrected(tmp_path: Path) ->
     handler.close()
 
 
+def test_a_fact_of_a_record_removed_at_its_source_reads_as_taken_back_there_on_its_day(tmp_path: Path) -> None:
+    from cerebro.evidence import _item
+    from cerebro.facts import stated_on
+    from cerebro.mcp import _fact_line
+
+    handler, _ = on_factoid(tmp_path)
+    fact = handler.extract(MEMO).facts[0]
+    handler.withdraw("notes", "memo-1")
+    [gone] = handler.facts(ids=[fact.id])
+    day = stated_on(gone.replaced_at)
+    for line in (_item(gone).text, _fact_line(gone)):
+        assert f"taken back at its source on {day}" in line and "later save" not in line
+    handler.close()
+
+
 def test_a_fact_said_again_is_in_a_window_and_since_by_when_it_was_last_said_and_its_evidence_shows_that_day(
         tmp_path: Path) -> None:
     from datetime import UTC, datetime
