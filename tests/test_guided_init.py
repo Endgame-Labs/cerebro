@@ -709,7 +709,7 @@ def made(tmp_path: Path, *args: str) -> Path:
     return root
 
 
-def test_init_with_an_email_reads_back_its_own_side_and_a_colleagues_record_carries_the_mark_not_a_key(
+def test_init_with_an_email_reads_back_its_own_side_and_a_colleagues_record_carries_the_mark(
         tmp_path: Path) -> None:
     from cerebro import held
 
@@ -722,9 +722,6 @@ def test_init_with_an_email_reads_back_its_own_side_and_a_colleagues_record_carr
     colleague = Record(id="m1", source="mail", revision="1", at="2026-11-18T09:00:00Z",
                        keys={"email": ["bo@ourco.example"]})
     assert held.own_side(colleague.keys, ours) and held.one_of_ours(colleague.keys, ours)
-    assert ("domain", "ourco.example") not in held.linked(colleague, ours)  # the mark, never a key
-    assert ("domain", "ourco.example") in held.linked(colleague)  # which it would be with no own side
-    assert held.parties_outside(colleague, ours) == []
 
 
 def test_an_address_at_a_public_mail_service_gives_no_domain_and_no_placeholder(tmp_path: Path) -> None:

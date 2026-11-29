@@ -17,6 +17,7 @@ from typing import Any
 
 import anyio
 import pytest
+from conftest import keyed
 from mcp import Client
 from mcp.types import Implementation
 
@@ -101,7 +102,7 @@ NOW = datetime(2026, 11, 17, 9, tzinfo=UTC)  # the one time the real pieces read
 def note(root: Path, path: str, days_ago: int, text: str) -> None:
     day = (NOW - timedelta(days=days_ago)).date().isoformat()
     (root / path).parent.mkdir(parents=True, exist_ok=True)
-    (root / path).write_text(f"Date: {day}\n\n{text}\n")
+    (root / path).write_text(f"Date: {day}\nProject: Launch\n\n{text}\n")
 
 
 def real_workspace(root: Path) -> Path:
@@ -114,6 +115,7 @@ def real_workspace(root: Path) -> Path:
     note(root, "local/kickoff.md", 2, "The launch review moved to March 3.\n\nVega leads the review.")
     note(root, "local/budget.md", 1, "The launch budget is set at 40 hours a week.")
     note(root, "mail/newsletter.md", 1, "A newsletter nobody asked for.")
+    keyed(root, "projects/launch", {"project": ["Launch"]})  # an article with the notes' key, so a pass reads them
     return root
 
 

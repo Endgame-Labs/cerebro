@@ -48,17 +48,15 @@ def test_an_article_for_one_of_the_workspaces_own_people_in_any_collection_fails
     assert len(reasons) == 2 and all("on the workspace's own side" in r for r in reasons), reasons
 
 
-def test_an_account_linking_facts_of_another_accounts_note_or_most_facts_fails(live_gtm) -> None:  # type: ignore[no-untyped-def]
+def test_an_account_reading_facts_of_another_accounts_note_or_most_facts_fails(live_gtm) -> None:  # type: ignore[no-untyped-def]
+    from cerebro.identity import ADMITTED_FROM
+
     workspace = stand_in(("accounts/alder-works", "accounts", "Alder Works"), ("accounts/birch-hall", "accounts", "Birch Hall"))
-    facts = {f.record: [] for f in workspace.extraction.facts()}
-    for f in workspace.extraction.facts():
-        facts[f.record].append(f.id)
-    for id in facts["local/calls/a.md"]:
-        workspace.store.link(id, ["accounts/alder-works"])
+    workspace.store.set_state(ADMITTED_FROM, {"local:local/calls/a.md": "accounts/alder-works"})
     reasons: list[str] = []
     live_gtm.borrowed_facts(workspace, live_gtm.accounts_of(NOTES), reasons)
     assert reasons == []  # its own note's facts, half of the workspace's
-    workspace.store.link(facts["local/calls/b.md"][0], ["accounts/alder-works"])
+    workspace.store.set_state(ADMITTED_FROM, {f"local:local/calls/{n}.md": "accounts/alder-works" for n in "ab"})
     live_gtm.borrowed_facts(workspace, live_gtm.accounts_of(NOTES), reasons)
     assert any("a note keyed to Birch Hall" in r for r in reasons), reasons
     assert any("more than half" in r for r in reasons), reasons

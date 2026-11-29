@@ -15,15 +15,17 @@ from cerebro.compile import compile_article, targets
 from cerebro.connector import Record
 from cerebro.evidence import gather
 from cerebro.fakes import FakeExtraction, MemoryStore, ScriptedRun
+from cerebro.identity import ADMITTED_FROM
 from cerebro.lookup import StoreLookup
+from cerebro.store import update_state
 
 ARTICLE = "calls/acme-qbr"
 
 
 def _facts(extraction: FakeExtraction, store: MemoryStore, record: Record, fields: bool = False) -> None:
-    made = extraction.extract_fields(record) if fields else extraction.extract(record)
-    for fact in made.facts:
-        store.link(fact.id, [ARTICLE])
+    """The record's facts, read by the call's article as by one admitted from it."""
+    extraction.extract_fields(record) if fields else extraction.extract(record)
+    update_state(store, ADMITTED_FROM, lambda now: {**(now or {}), f"{record.source}:{record.id}": ARTICLE})
 
 
 def test_a_call_holds_the_prep_until_the_calendar_says_it_happened_then_only_the_write_up(tmp_path: Path) -> None:

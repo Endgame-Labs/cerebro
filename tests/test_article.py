@@ -9,7 +9,19 @@ from pathlib import Path
 import pytest
 import yaml
 
-from cerebro.article import Article, Citation, Compilation, Identity, Property, body, cut, markdown, mirror, passages
+from cerebro.article import (
+    READ_ONLY,
+    Article,
+    Citation,
+    Compilation,
+    Identity,
+    Property,
+    body,
+    cut,
+    markdown,
+    mirror,
+    passages,
+)
 from cerebro.caller import Caller
 from cerebro.facts import Fact
 
@@ -96,7 +108,7 @@ def test_a_part_written_whole_reads_as_written_beside_parts_under_their_headings
         Compilation("calls/kickoff", "calls/article", "They met [^f_1].\n\n## Decisions\n\nA pilot [^f_2].",
                 "calls/article", digest="d", citations=cited, whole=True)])
     assert body(article) == "## Contents\n\n- [Calls](./)\n\nThey met [^f_1].\n\n## Decisions\n\nA pilot [^f_2]."
-    assert "\n---\n\n## Contents\n\n- [Calls](./)\n\nThey met [^f_1].\n\n## Decisions\n\nA pilot [^f_2].\n\n" \
+    assert f"\n---\n\n{READ_ONLY}\n\n## Contents\n\n- [Calls](./)\n\nThey met [^f_1].\n\n## Decisions\n\nA pilot [^f_2].\n\n" \
         in markdown(article)
     shown = passages(article)
     assert [(p.heading, p.text, p.by, p.digest, [c.id for c in p.citations]) for p in shown] == [

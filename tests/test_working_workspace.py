@@ -26,6 +26,7 @@ from test_tokens import no_network, serving  # noqa: F401  autouse: sockets reac
 from cerebro import Caller, Cerebro, Record
 from cerebro.agent import Budget
 from cerebro.fakes import FakeConnector, FakeDecider, FakeExtraction, ScriptedRun
+from cerebro.lookup import reads
 from cerebro.run import AgentRun, Run
 
 NOW = datetime(2026, 11, 17, 9, tzinfo=UTC)
@@ -113,7 +114,7 @@ def test_a_pass_on_a_gtm_template_workspace_compiles_a_real_article_from_a_folde
         renewal = facts.facts(record="local/acme.md")[0]
         [stage] = facts.facts(record="crm:acme")  # the crm record's field, as a fact of its own
         assert stage.text == "The stage of Acme Corp is Negotiation."  # no name of its own: named as its article is
-        assert sorted(workspace.store.facts_of("accounts/acme-corp")) == sorted([renewal.id, stage.id])
+        assert sorted(f.id for f in reads(workspace.store, facts, "accounts/acme-corp")) == sorted([renewal.id, stage.id])
 
         # a composer and its subagents write the article; grounding marks the claim its fact does not back
         assert first.compiled == ["accounts/acme-corp"]
@@ -135,7 +136,7 @@ def test_a_pass_on_a_gtm_template_workspace_compiles_a_real_article_from_a_folde
         # pass after it, with nothing changed, runs nothing
         settles = workspace.run_once()
         assert settles.compiled == [] and sorted(run.agent for run in settles.runs) == [
-            "accounts/curator", "people/curator"]  # the curators that read facts; the weekly report ran this period
+            "accounts/curator", "calls/curator", "people/curator"]  # the curators that read facts; the weekly report ran this period
         # on nothing to cite, so it is not run again; the risk curator reads only risk facts, and saw the accounts
         # curator's admit in the first pass, so nothing it reads moved; the index compiled after the collections it
         # reads, so it read what they wrote in the first pass and nothing it reads moved since

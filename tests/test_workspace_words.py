@@ -332,15 +332,14 @@ def test_every_line_the_first_run_and_its_meter_spell_and_a_declined_runs_lines_
     with open_it(lay_out_workspace(tmp_path), Script({"things/curator": list(ADMITS)})) as workspace:
         out = run(workspace, choose=review_rest(workspace))  # declined whole in cerebro review
     assert out is not None and out.next
-    bound = Row("p_1", "things/curator", "things", "Alder Works", "Named twice.",
-                binds=[("local", "a.md"), ("local", "b.md")])
+    bound = Row("p_1", "things/curator", "things", "Alder Works", "Named twice.")
     pile = Pile([Listed("things/curator", "things", [bound, Row("left-out:1", "things/curator", "things", "Kim Vale",
                                                                 "Named once.", left_out=True)],
                         said="Left out 1: 1 named once."),
                  Listed("parts/curator", "parts", [], said="Found nothing to weigh, so nothing was admitted.")],
                 groups=[Group([bound])])
     text = "\n".join([*out.lines, out.next, KEPT, NONE_LEFT, KEPT_LAST, *lines(pile), *lines(Pile(pile.lists, late=True))])
-    assert "Named once." in text and "2 records" in text and "parts: " not in text
+    assert "Named once." in text and "parts: " not in text
     assert not words.search(text), words.findall(text)
 
 

@@ -95,7 +95,7 @@ import test_tell_retry as t
 
 root, step = Path(sys.argv[1]), sys.argv[2]
 if step == "landing":
-    cerebro.records.link = lambda *a, **k: os.kill(os.getpid(), signal.SIGKILL)
+    cerebro.records.link_to = lambda *a, **k: os.kill(os.getpid(), signal.SIGKILL)
 workspace = t.make_workspace(root, t.FileExtraction(root / "layer", kill="" if step == "landing" else step))
 workspace.tell(Caller("you", "person"), t.SAID, "projects/harbor", "fact")
 """

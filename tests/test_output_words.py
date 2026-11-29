@@ -132,25 +132,6 @@ def test_what_a_person_reads_of_a_joined_article_a_wait_and_the_new_refusals_say
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 
 
-def test_a_facts_tie_label_and_its_relation_and_via_fields_name_no_section(tmp_path: Path) -> None:
-    from test_ties import YOU, Workspace, everything
-
-    from cerebro.mcp import render_query
-
-    w = Workspace(tmp_path, fields=True)
-    try:
-        everything(w)
-        lines = [item.text for sub in ("stakeholders", "overview") for entry in w.handed(sub)
-                 for item in entry.items]
-        query = w.lookup.query(YOU, "facts", {"articles": "accounts/initech"})
-        shown = json.dumps(outside(query)) + render_query(query) + json.dumps(outside(
-            w.lookup.read(YOU, ["accounts/initech"])))
-        assert any("; subject: " in line for line in lines) and '"relation"' in shown and '"via"' in shown
-        assert not WORDS.search("\n".join(lines) + shown)
-    finally:
-        w.store.close()
-
-
 def test_a_passs_live_progress_says_no_section_brain_or_page_in_its_frames_or_its_plain_lines() -> None:
     import sys
 
@@ -917,11 +898,8 @@ def test_the_lines_a_failed_model_call_says_for_a_refused_key_and_any_other_stat
     from factoid.models import ModelError
     from suites.extraction import MEMO
     from test_facts import on_factoid
-    from test_runner import workspace
 
-    from cerebro.connector import Record
     from cerebro.facts import ExtractionFailed
-    from cerebro.fakes import FakeConnector, FakeExtraction
     from cerebro.gateway import Gateway, Route
     from cerebro.models import DecisionError, HttpDecider, ModelSpec, YesNo
 
@@ -948,15 +926,7 @@ def test_the_lines_a_failed_model_call_says_for_a_refused_key_and_any_other_stat
                 handler.extract(MEMO)
             seen.append(str(failed.value))
         handler.close()
-    notes = FakeConnector("notes", [Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z",
-                                           body="It renewed.", fields={"subject": "the Alder plan"})])
-    linking = workspace(tmp_path / "linking", extraction=FakeExtraction(), notes=notes)
-    linking.decider = HttpDecider(ModelSpec("typesafe", "jev-1.13.0", job="decision", retries=0), key=lambda: "k",
-                                  send=lambda url, headers, data: (404, {}, b""))
-    linking.store.create(Identity("things/alder", "things", "Alder"))
-    near = [f"failed    {key}: {why}" for key, why in linking.run_once().failed.items()]
-    assert len(near) == 1, near  # the pass's one line for a near match that failed
-    assert not [line for line in seen + near if words.search(line) or WORDS.search(line)], seen + near
+    assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 
 
 def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_no_section_brain_or_page(

@@ -81,10 +81,12 @@ from cerebro import scaffold
 from cerebro.app import Cerebro
 from cerebro.article import Identity
 from cerebro.caller import Caller
+from cerebro.connector import Record
 from cerebro.curate import apply, record_at
 from cerebro.facts import Extraction, Fact, Mention, Quote
 from cerebro.fakes import FakeExtraction
 from cerebro.identity import redirects
+from cerebro.lookup import reads
 from cerebro.records import Proposal, proposals, propose
 from cerebro.run import AgentRun, Run
 
@@ -106,8 +108,7 @@ YOU = Caller("you", "person")
 SEEDED = "2026-10-01T09:00:00Z"
 FACTS = ".planted-facts.json"
 WAKE = "daily"
-# the workspace's files source: notes and email as the template reads them, and CRM rows routed into accounts, so a
-# row no article binds is held for the accounts curator and its fields reach it as the held list gives them
+# the workspace's files source: notes, email and CRM rows as the template reads them
 LOCAL = """kind: files
 window: { behind: all }
 select:
@@ -263,13 +264,16 @@ def _fact(data: dict[str, Any]) -> Fact:
 
 
 class Frozen(FakeExtraction):
-    """The facts the snapshot's extraction gave, served as they are: every run of a case reads the same facts, and
-    nothing is extracted again."""
+    """The facts the snapshot's extraction gave, served as they are, each by the keys its record carried: every run
+    of a case reads the same facts, and nothing is extracted again."""
 
-    def __init__(self, facts: list[Fact], kinds: list[str]):
+    def __init__(self, facts: list[Fact], kinds: list[str], keys: dict[str, dict[str, Any]]):
         super().__init__(kinds)
         for fact in facts:
             self.by_record.setdefault(fact.record, []).append(fact)
+        for source, kept in keys.items():
+            for id, carried in kept.items():
+                self._carry(Record(id=id, source=source, revision="", keys=carried))
 
     def extract(self, record: Any) -> Any:
         raise RuntimeError(f"the eval extracts nothing during a run, and {record.id} came to be extracted")
@@ -296,12 +300,14 @@ def build(case: Case, world: dict[str, Any], root: Path, extraction: Extraction 
         result = workspace.run_once(agents=False)
         facts = workspace.extraction.facts()
         kinds = workspace.extraction.kinds()
+        keys = {name: workspace.store.state(f"keys:{name}") or {} for name in workspace.connectors}
         spent = workspace.ledger.spent(workspace.clock())
     for line in ran_lines(result):
         print(line)
     if result.failed:
         raise RuntimeError(f"the setup pass of {case.id} failed: {result.failed}")
-    (root / FACTS).write_text(json.dumps({"kinds": kinds, "facts": [_fact_data(f) for f in facts]}), encoding="utf-8")
+    (root / FACTS).write_text(json.dumps({"kinds": kinds, "facts": [_fact_data(f) for f in facts], "keys": keys}),
+                              encoding="utf-8")
     marker = case.marker.lower()
     reached = bool(marker) and any(marker in f.text.lower() or any(marker in q.text.lower() for q in f.quotes)
                                    for f in facts)
@@ -459,13 +465,12 @@ def persons_decisions(store: Any) -> dict[str, Any]:
 
 
 def news_since(store: Any, extraction: Extraction) -> dict[str, bool]:
-    """For each decision a caller made, whether something new has arrived since: a fact tied to one of its articles
-    whose record's own time is later than the decision. Read from tied facts alone; every planted record is tied."""
+    """For each decision a caller made, whether something new has arrived since: a fact one of its articles reads
+    whose record's own time is later than the decision."""
     out = {}
     for key, (articles, at, _) in _decided(store).items():
-        ids = [f for a in articles for f in store.facts_of(a)]
         out[key] = any((when := record_at(store, f.source, f.record)) and when > at
-                       for f in (extraction.facts(ids=ids) if ids else []))
+                       for a in articles for f in reads(store, extraction, a))
     return out
 
 
@@ -543,7 +548,7 @@ def run_one(case: Case, snapshot: Path, cond: str, n: int, folder: Path,
                                    count=1, flags=re.MULTILINE), encoding="utf-8")
         condition(root, cond)
         frozen = json.loads((root / FACTS).read_text(encoding="utf-8"))
-        extraction = Frozen([_fact(f) for f in frozen["facts"]], frozen["kinds"])
+        extraction = Frozen([_fact(f) for f in frozen["facts"]], frozen["kinds"], frozen["keys"])
         began = time.monotonic()
         with Cerebro(root, trusted=True, extraction=extraction, agent_run=agent_run) as workspace:
             agent = workspace.agent(case.curator)
