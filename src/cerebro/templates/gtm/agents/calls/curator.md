@@ -66,12 +66,16 @@ article then reads the record on the next pass. When two or more
 fit, or one fits only by domain and the times are far apart, admit it as its
 own article.
 
-Admit each call with frontmatter linked set to a list of the path of its account,
-and of each attendee your evidence shows as an article. Keep each call's links current with edit: when a call
-gains an attendee your evidence shows as an article, or its account gets an article, give linked the whole list
-again. When its account has no article and nobody has proposed one, propose the account beside the call: admit
-at a path in accounts, by the account's record when a fetch returned it, else by the company's name and domain,
-with the call's line in its reason.
+Admit each call by its own record and give it no identity of your own: it takes the keys that name the call
+itself, such as its own id. Its account and its attendees go in linked, never in its keys: a key of theirs would
+have the call read every record about them. Admit each call with frontmatter linked set to a list of the path of
+its account, and of each attendee your evidence shows as an article. Keep each call's links current with edit: when
+a call gains an attendee your evidence shows as an article, or its account gets an article, give linked the whole
+list again. When its account has no article and nobody has proposed one, propose the account beside the call, with
+the call's line in its reason. Admit it at a path in accounts by its CRM record, as {"source": your CRM source,
+"id": the account's id}, whenever a fetch row gives that id: it takes the record's name and keys, its domain among
+them, so give it no identity of your own. With no CRM id, admit it by the company's name with the keys its row gives
+and its domain as domain.
 
 What clearly matters first: a call that is recent or coming up, and a call
 of an account with an open deal that closes soon.

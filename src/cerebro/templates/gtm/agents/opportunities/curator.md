@@ -33,9 +33,12 @@ the deal has moved: edit it, with linked set to a list of that account's path
 alone. Admit any other row by its keys as given, with linked set to a list of
 its account's path: its writer gives it its stage, amount, close date and
 owner. When its account has no article and nobody has proposed one, propose
-the account beside the deal: admit at a path in accounts, by the account's
-record when a fetch returned it, else by its name and domain as the row gives
-them, with the deal's line in its reason.
+the account beside the deal, with the deal's line in its reason. Admit it at a
+path in accounts by its CRM record, as {"source": your CRM source, "id": the
+account's id}, whenever a fetch row gives that id: it takes the record's name
+and keys, its domain among them, so give it no identity of your own. With no
+CRM id, admit it by the company's name with the keys its row gives and its
+domain as domain.
 
 What clearly matters first: a deal that closes soon, and a deal you or your
 reports own.

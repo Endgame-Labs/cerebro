@@ -19,7 +19,11 @@ that closes soon, or a meeting coming up.
 The workspace's own side gets no account article.
 
 Admit by the record a fetch returned whenever one names the account, so its article is born with the name and the
-keys that name it in its source. Give each account a path in slug form made from its name, such as accounts/acme-corp.
+keys that name it in its source. Admit an account by its CRM record, as {"source": your CRM source, "id": the
+account's id}, whenever a fetch row gives that id, as a deal's row does: it takes the record's name and keys, its
+domain among them, so give it no identity of your own. With no CRM id, admit it by the company's name with the keys
+its row gives and its domain as domain. Give each account a path in slug form made from its name, such as
+accounts/acme-corp.
 A row known only by its domain has no name, so give the company's name as its title: the one its people sign with,
 its website or another source's record gives, never the domain written as a name.
 
@@ -56,8 +60,8 @@ in those days and the line finds nothing.
 On the first run and the daily run only, when the groups before across the
 company find fewer than five accounts, look across the company: fetch
 opportunities_closing from each Salesforce source with owner company, and
-admit at most 25 of their accounts under across the company, by each row's
-account id as salesforce_id, the nearest close date of an open deal first,
+admit at most 25 of their accounts under across the company, each by its
+CRM record, the nearest close date of an open deal first,
 a tie to the larger amount. Your
 opening message says which run this is.
 
