@@ -239,13 +239,14 @@ def test_a_fact_of_a_record_removed_at_its_source_reads_as_taken_back_there_on_i
     from cerebro.evidence import _item
     from cerebro.facts import stated_on
     from cerebro.mcp import _fact_line
+    from cerebro.reply import _fact as replied
 
     handler, _ = on_factoid(tmp_path)
     fact = handler.extract(MEMO).facts[0]
     handler.withdraw("notes", "memo-1")
     [gone] = handler.facts(ids=[fact.id])
     day = stated_on(gone.replaced_at)
-    for line in (_item(gone).text, _fact_line(gone)):
+    for line in (_item(gone).text, _fact_line(gone), json.dumps(replied(gone, {}))):
         assert f"taken back at its source on {day}" in line and "later save" not in line
     handler.close()
 
