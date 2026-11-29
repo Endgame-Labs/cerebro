@@ -272,6 +272,11 @@ def test_a_read_with_a_limit_of_one_gives_the_fact_said_last() -> None:
     extraction.extract(Record(id="n3", source="notes", revision="1", at="2026-11-12T09:00:00Z", body="It shipped."))
     store.set_state(ADMITTED_FROM, {"notes:n3": ["projects/atlas"]})  # a fact it reads apart from its keys, said last
     assert [f.text for f in reads(store, extraction, "projects/atlas", limit=1)] == ["It shipped."]
+    from cerebro.facts import Quote
+
+    [march] = [f for f in extraction.by_record["n1"] if f.text == "The review is in March."]
+    march.quotes.append(Quote("The review is in March.", at="2026-11-20T09:00:00Z", record="n4"))  # said again
+    assert [f.text for f in reads(store, extraction, "projects/atlas", limit=1)] == ["The review is in March."]
 
 
 def test_a_read_of_every_save_gives_a_replaced_fact_on_the_key_and_never_a_retracted_one() -> None:
