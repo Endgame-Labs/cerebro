@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 from click.testing import CliRunner
+from conftest import keyed
 from test_cli import NOTE
 
 from cerebro import cli
@@ -47,7 +48,8 @@ def lay_out_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
                                                                 decider=FakeDecider({"s1": 0})))
     root = tmp_path / "team"
     assert CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1"]).exit_code == 0
-    (root / "local" / "kickoff.md").write_text(NOTE)
+    (root / "local" / "kickoff.md").write_text("Project: Atlas\n" + NOTE)
+    keyed(root, "projects/atlas", {"project": ["Atlas"]})  # an article that reads the note
     (root / "agents" / "digests").mkdir(parents=True)
     (root / "agents" / "digests" / "weekly.md").write_text(AGENT)
     return root
@@ -260,6 +262,7 @@ def test_status_counts_what_the_latest_run_of_each_part_left_on_the_article(
                                                                 decider=Picky()))
     root = tmp_path / "team"
     assert CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1"]).exit_code == 0
+    keyed(root, "projects/atlas", {"project": ["Atlas"]})  # an article that reads every note
     (root / "sources" / "other.yaml").write_text(OTHER)
     (root / "other").mkdir()
     (root / "agents" / "digests" / "subagents").mkdir(parents=True)
@@ -270,7 +273,7 @@ def test_status_counts_what_the_latest_run_of_each_part_left_on_the_article(
 
     def counts_after(*notes: tuple[str, str]) -> Any:  # a pass that takes in each note, then what status counts
         for path, text in notes:
-            (root / path).write_text(f"Date: 2026-11-10\n\n{text}\n")
+            (root / path).write_text(f"Date: 2026-11-10\nProject: Atlas\n\n{text}\n")
         assert CliRunner().invoke(cli.main, ["serve", "--once", "--workspace", str(root)]).exit_code == 0
         return json.loads(CliRunner().invoke(cli.main, ["status", "--json", "--workspace", str(root)]).output)[
             "grounding"]

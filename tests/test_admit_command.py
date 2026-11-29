@@ -8,7 +8,6 @@ is a slug of letters of any script, at most 80. Each name is admitted on its own
 
 from __future__ import annotations
 
-from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -37,11 +36,11 @@ class Workspace:
             (root / "agents" / folder).mkdir()
             (root / "agents" / folder / "article.md").write_text("---\nevidence:\n  - query: { from: facts }\n---\n\n"
                                                                  "# Output\n\n## Summary\n")
-        self.extraction = FakeExtraction()
+        self.extraction, self.src = FakeExtraction(), FakeConnector("src", [])
         monkeypatch.setattr(cli, "open_workspace", lambda folder: self.open())
 
     def open(self) -> Cerebro:
-        return Cerebro(self.root, extraction=self.extraction, connectors=[FakeConnector("src", [])])
+        return Cerebro(self.root, extraction=self.extraction, connectors=[self.src])
 
     def run(self, *args: str) -> Result:
         return CliRunner().invoke(main, ["admit", *args, "--workspace", str(self.root)])
@@ -63,8 +62,7 @@ class Workspace:
     def carry(self, curator: str, **admit: Any) -> None:
         """The curator `curator`, a stand-in, runs once and makes the admit `admit`."""
         run = ScriptedRun(lambda prompt: {}, [("admit", {"reason": "Asked for by name.", **admit})])
-        with Cerebro(self.root, extraction=self.extraction, connectors=[FakeConnector("src", [])],
-                     agent_run=run) as workspace:
+        with Cerebro(self.root, extraction=self.extraction, connectors=[self.src], agent_run=run) as workspace:
             workspace.curate(next(a for a in workspace.agents if a.id == curator))
 
 
@@ -78,8 +76,7 @@ def test_a_person_admits_by_collection_and_name_and_its_curator_makes_it_as_thei
     w = Workspace(tmp_path / "w", monkeypatch, "projects", "places")
     held = Record(id="r-77", source="src", revision="1", at="2026-11-18T09:00:00Z",
                   keys={"project_id": ["PRJ-77"]}, fields={"name": "Apollo Launch"})
-    with w.open() as workspace:
-        workspace.store.set_state("held:src", [asdict(held)])
+    w.src.add(held)
     done = w.run("projects/Apollo Launch")
     assert done.exit_code == 0, done.output
     id = asked_as(done)

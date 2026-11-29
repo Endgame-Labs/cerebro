@@ -192,7 +192,8 @@ def test_a_curator_reads_its_deferred_list_the_admits_of_its_collection_a_person
     from cerebro.records import Proposal, propose
     curator = Caller("accounts/curator", "agent")
     for id, target, name in (("p_1", "accounts/pied-piper", "Pied Piper"), ("p_2", "people/jane", "Jane")):
-        propose(store, Proposal(id, "article.admit", target, curator, "2026-11-01T09:00:00Z", {"name": name},
+        propose(store, Proposal(id, "article.admit", target, curator, "2026-11-01T09:00:00Z",
+                                {"name": name, "keys": {"domain": [f"{target.rpartition('/')[2]}.example"]}},
                                 reason="one inbound message", status="rejected", decided_by=YOU,
                                 decided_at="2026-11-02T09:00:00Z", decision_reason="a vendor"))
     prompts: list[str] = []
@@ -202,9 +203,9 @@ def test_a_curator_reads_its_deferred_list_the_admits_of_its_collection_a_person
     assert "- Pied Piper (accounts/pied-piper), deferred by you on 2026-11-02: a vendor" in deferred
     assert "Jane" not in deferred  # another collection's admit is not this curator's
     assert "a caller rejected admit of accounts/pied-piper in p_1: a vendor" in replies[0]["refused"]
-    listed(store, ("001P", {"domain": ["piedpiper.example"]}), at="2026-11-10T09:00:00Z")  # newer than the no
+    listed(store, ("001P", {"domain": ["pied-piper.example"]}), at="2026-11-10T09:00:00Z")  # newer than the no
     prompts.clear()
-    _, replies = curate(store, agent("accounts"), [("admit", {"name": "Pied Piper", "domain": ["piedpiper.example"],
+    _, replies = curate(store, agent("accounts"), [("admit", {"name": "Pied Piper", "domain": ["pied-piper.example"],
                                                               "reason": "asked again"})],
                         tmp_path, prompts, sources=("crm",))
     assert "## Your deferred list" not in prompts[0]

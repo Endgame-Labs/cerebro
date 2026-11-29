@@ -19,7 +19,7 @@ select:
   - glob: "local/**/*.md"
     extract: facts
 """
-CRM = "kind: salesforce\norg: work\nwindow: { behind: 30d }\nobjects:\n  Account: { into: accounts }\n"
+CRM = "kind: salesforce\norg: work\nwindow: { behind: 30d }\nobjects:\n  Account: { identity: { salesforce_id: Id } }\n"
 
 
 def workspace(tmp_path: Path, files: dict[str, str]) -> Path:
@@ -88,7 +88,8 @@ def test_a_built_kind_keeps_the_lines_of_its_own(tmp_path: Path) -> None:
     (tmp_path / "work.yaml").write_text("kind: linear\nteams: [ENG]\n")
     (tmp_path / "crm.yaml").write_text(CRM)
     assert read_source(tmp_path / "work.yaml").settings == {"teams": ["ENG"]}
-    assert read_source(tmp_path / "crm.yaml").settings == {"org": "work", "objects": {"Account": {"into": "accounts"}}}
+    assert read_source(tmp_path / "crm.yaml").settings == {
+        "org": "work", "objects": {"Account": {"identity": {"salesforce_id": "Id"}}}}
 
 
 def test_the_calendar_alone_reads_ahead(tmp_path: Path) -> None:
@@ -105,7 +106,7 @@ def test_every_line_of_a_source_file_reads_into_its_record(tmp_path: Path) -> No
                     "    url: \"https://files.example/{path}\"\n    at: \"2026-11-01\"\n"
                     "    identity: { origin: \"{path}\" }\n    fields: { kind: shared, size: 3 }\n")
     source = read_source(path)
-    assert (source.name, source.extract, source.into, source.freshness) == ("shared", "records", "", "1d")
+    assert (source.name, source.extract, source.freshness) == ("shared", "records", "1d")
     assert source.select == [Select(glob="~/shared/*.md", extract="facts", id="shared:{path}",
                                     url="https://files.example/{path}", at="2026-11-01",
                                     identity={"origin": "{path}"}, fields={"kind": "shared", "size": "3"})]

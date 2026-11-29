@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -79,7 +80,7 @@ def started(tmp_path: Path, **options: str) -> tuple[Cerebro, FakeConnector, Han
     hands = Hands(datetime(2026, 11, 17, 9, tzinfo=UTC))
     cerebro, notes = workspace(tmp_path, hands, **options)
     assert cerebro.run_once(scheduled=True).compiled == ["things/first"]
-    notes.add(note("n1", "A later note."))
+    notes.add(replace(note("n1", "A later note."), at="2026-11-17T10:00:00Z"))  # said after the article was written
     hands.move(hours=1)
     return cerebro, notes, hands
 
