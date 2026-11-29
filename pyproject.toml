@@ -7,7 +7,7 @@ license = "MIT"
 requires-python = ">=3.13"
 dependencies = [
     "click==8.5.1",
-    "factoid==0.1.30",  # from PyPI, pinned exactly: a release, never the repository's main
+    "factoid @ git+https://github.com/Endgame-Labs/factoid@d55c577c0d2e53e08e01316f9517c22b9b0a337c",  # an integration commit, pinned exactly, until its release
     "httpx>=0.28.1",
     "keyring>=25.7.0",
     "markdown-it-py==4.3.0",
@@ -29,6 +29,9 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/cerebro"]
+
+[tool.hatch.metadata]
+allow-direct-references = true  # the factoid pin names a commit until its release
 
 [dependency-groups]
 dev = [
