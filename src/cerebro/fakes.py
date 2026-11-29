@@ -15,7 +15,6 @@ import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from copy import deepcopy
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
@@ -25,6 +24,8 @@ from .apps import App, ToolError, evidence, mcp_tool
 from .article import Article, Compilation, Identity, Property, fields
 from .caller import Caller
 from .connector import Connector, CursorError, Listing, QuestionError, Record, RecordNotFound, gone
+from .connectors.files import QUESTIONS as FILES_QUESTIONS
+from .connectors.files import RECORD_IDS
 from .evidence import Evidence
 from .facts import (
     LIVE,
@@ -116,12 +117,23 @@ class FakeConnector(Connector):
             raise RecordNotFound(f"{self.name} has no record {id}: list the source for the ids it holds")
         return deepcopy(self.records[id])
 
-    questions: ClassVar[Mapping[str, str]] = {"records": "each record the source holds, with its keys; params: none"}
+    questions: ClassVar[Mapping[str, str]] = {"header_values": FILES_QUESTIONS["header_values"]}
 
     def ask(self, question: str, params: Mapping[str, Any] | None = None, *, limit: int = 25) -> Listing:
-        if question not in self.questions or params:
-            raise QuestionError(f"source {self.name} answers records, with no params")
-        rows = [replace(deepcopy(r), body=None) for r in self.records.values()]
+        """The files source's `header_values`, over every key of the records it holds: one row for each value of
+        the key `word`, with how many records carry it, the ids of the newest under `records`, and their first and last
+        date."""
+        word = str((params or {}).get("word") or "")
+        if question not in self.questions or not word or set(params or {}) != {"word"}:
+            raise QuestionError(f"source {self.name} answers header_values, whose one param is word")
+        found: dict[str, tuple[str, dict[str, str]]] = {}
+        for record in self.records.values():
+            for value in record.keys.get(word, []):
+                found.setdefault(_folded(value), (str(value), {}))[1][record.id] = record.at or ""
+        rows = [Record(id=name, source=self.name, revision="", keys={word: [name]}, fields={
+            "name": name, "files": len(ids), "records": sorted(ids, key=ids.get, reverse=True)[:RECORD_IDS],
+            "first": min((at[:10] for at in ids.values() if at), default=""),
+            "last": max((at[:10] for at in ids.values() if at), default="")}) for name, ids in found.values()]
         return Listing(rows[:limit], None, [], len(rows) > limit)
 
 

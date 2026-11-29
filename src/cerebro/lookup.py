@@ -440,7 +440,7 @@ def reads(store: Store, extraction: Extraction, id: str, **filters: Any) -> list
     source, record = filters.pop("source", None), filters.pop("record", None)
     found = extraction.facts(keys=article.identity.keys, **filters) if article.identity.keys else []
     for made, into in (store.state(ADMITTED_FROM) or {}).items():
-        if follow(str(into), moved) == id:
+        if any(follow(str(one), moved) == id for one in into):
             src, _, rec = made.partition(":")
             found += extraction.facts(source=src, record=rec, **filters)
     for told in store.records(TOLD):

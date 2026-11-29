@@ -113,7 +113,7 @@ def test_a_pass_on_a_gtm_template_workspace_compiles_a_real_article_from_a_folde
         assert facts.facts(record="local/globex.md") == []
         renewal = facts.facts(record="local/acme.md")[0]
         [stage] = facts.facts(record="crm:acme")  # the crm record's field, as a fact of its own
-        assert stage.text == "The stage of Acme Corp is Negotiation."  # no name of its own: named as its article is
+        assert stage.text == "The stage of crm:acme is Negotiation."  # no name of its own: named by its id
         assert sorted(f.id for f in reads(workspace.store, facts, "accounts/acme-corp")) == sorted([renewal.id, stage.id])
 
         # a composer and its subagents write the article; grounding marks the claim its fact does not back

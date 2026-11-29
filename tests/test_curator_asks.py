@@ -272,6 +272,19 @@ def test_a_keyless_article_admitted_from_a_note_with_no_header_lines_reads_that_
         extraction.extract(Record(id=id, source="crm", revision="1", body=body))
     assert [f.text for f in reads(store, extraction, "people/kim-vale")] == ["Kim Vale moved the review."]
 
+
+def test_a_record_two_admits_were_made_from_is_read_by_both_articles(store: Store, tmp_path: Path) -> None:
+    from cerebro.lookup import reads
+
+    listed(store, ("003A", {}))
+    for name in ("Kim Vale", "Lee Park"):
+        curate(store, agent("people"), [("admit", {"record": {"source": "crm", "id": "003A"}, "name": name,
+                                                   "reason": "on the call"})], tmp_path, sources=("crm",))
+    extraction = FakeExtraction()
+    extraction.extract(Record(id="003A", source="crm", revision="1", body="Kim Vale moved the review."))
+    assert [[f.text for f in reads(store, extraction, f"people/{id}")] for id in ("kim-vale", "lee-park")] == [
+        ["Kim Vale moved the review."]] * 2
+
 # -- leave_out -------------------------------------------------------------------------------------------------------
 
 

@@ -345,7 +345,7 @@ def test_real_gtm_template_agent_files_gather_through_the_real_lookup_and_store(
     with SQLiteStore(tmp_path / "cerebro.sqlite") as store:
         store.create(Identity("accounts/acme", "accounts", "Acme", acme))
         store.create(Identity("knowledge/pilot-playbook", "knowledge", "Pilot playbook"))
-        store.set_state(ADMITTED_FROM, {"local:docs/3": "knowledge/pilot-playbook"})  # the document it was admitted from
+        store.set_state(ADMITTED_FROM, {"local:docs/3": ["knowledge/pilot-playbook"]})  # the document it was admitted from
         for record in notes:
             extraction.extract(record)
         lookup = StoreLookup(store, extraction, clock=lambda: NOW)

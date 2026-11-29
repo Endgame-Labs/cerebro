@@ -61,15 +61,14 @@ def naming_keys(record: Record) -> dict[str, list[str]]:
     return {key: values for key, values in record.keys.items() if key not in carried}
 
 
-ADMITTED_FROM = own_key("admitted-from")  # the article an admit made of each record, by `<source>:<id>`
+ADMITTED_FROM = own_key("admitted-from")  # the articles admits made of each record, by `<source>:<id>`
 OWN_WEIGHED = own_key("own-side")  # with `:<source>`, who was on the workspace's own side when its names were read
 
 
 def admitted_from(store: Store, record: Record) -> list[str]:
-    """The article an admit made of this record, as `curate` keeps it when the admit lands: that article reads the
+    """Each article an admit made of this record, as `curate` keeps them when the admit lands: each reads the
     record's facts whatever keys either holds."""
-    found = (store.state(ADMITTED_FROM) or {}).get(f"{record.source}:{record.id}")
-    return [found] if isinstance(found, str) and found else []
+    return list((store.state(ADMITTED_FROM) or {}).get(f"{record.source}:{record.id}") or [])
 
 
 def link_to(store: Store, fact_id: str, ids: list[str], at: str = "", *, how: str) -> list[str]:

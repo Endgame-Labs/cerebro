@@ -96,8 +96,9 @@ _PATH_SAFE = "$&+:=@"  # what a path segment of a url keeps unescaped, past lett
 # The question a curator may ask the source with `ask`, with the params it takes.
 QUESTIONS = {
     "header_values": "one row for each value of the header line `word`, such as topic, in the files the source "
-                     "reads, the same in any case, with how many files carry it and their first and last date, the "
-                     "most files first; params: word (required)",
+                     "reads, the same in any case, with how many files carry it, the ids of the newest of them under "
+                     "records, which an admit by record takes, and their first and last date, the most files first; "
+                     "params: word (required)",
     "notes": "one row for each value of the header line `each` in the files the source reads, the same in any case, "
              "with the values of the header line `with` in the files that carry it, the line as written when it "
              "gives an address beside a name, how many files carry it and their first and last date, the most files "
@@ -107,6 +108,7 @@ TAKES = {"header_values": {"word": Text("topic", required=True, what="the header
          "notes": {"each": Text("topic", what="the header line each row is a value of"),
                    "with": Text("owner", what="the header line whose values go with it")}}
 NOTES = ("each", "with")  # what a source file's `notes:` names, each a header word
+RECORD_IDS = 20  # the ids of the newest files a `header_values` row lists
 
 
 def _word(text: Any) -> str:
@@ -1238,12 +1240,13 @@ class FilesConnector(Connector):
         found: dict[str, dict[str, Any]] = {}
         for record in self._current():
             for value in dict.fromkeys(record.keys.get(word, [])):
-                row = found.setdefault(" ".join(value.split()).lower(), {"name": value, "files": set(), "dates": []})
-                row["files"].add(record.id)
+                row = found.setdefault(" ".join(value.split()).lower(), {"name": value, "files": {}, "dates": []})
+                row["files"][record.id] = record.at or ""
                 row["dates"] += [record.at[:10]] if record.at else []
         rows = sorted(found.values(), key=lambda r: (-len(r["files"]), r["name"].lower()))
         answer = [Record(id=row["name"], source=self.name, revision="", keys={word: [row["name"]]},
                          fields={"name": row["name"], "files": len(row["files"]),
+                                 "records": sorted(row["files"], key=row["files"].get, reverse=True)[:RECORD_IDS],
                                  "first": min(row["dates"], default=""), "last": max(row["dates"], default="")})
                   for row in rows[:limit]]
         return Listing(answer, None, [], len(rows) > limit, [])

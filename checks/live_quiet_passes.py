@@ -131,9 +131,10 @@ def own_acts(workspace: Cerebro, curator: str) -> tuple[dict[str, tuple[str, str
         for r in [p.payload.get("record"), *(p.payload.get("records") or [])]:
             if isinstance(r, dict):
                 records[f"{r.get('source')}:{r.get('id')}"] = how
-    for key, id in (workspace.store.state(ADMITTED_FROM) or {}).items():
-        if id in articles:
-            records.setdefault(key, articles[id][1])
+    for key, ids in (workspace.store.state(ADMITTED_FROM) or {}).items():
+        for id in ids:
+            if id in articles:
+                records.setdefault(key, articles[id][1])
     return articles, records
 
 

@@ -1734,9 +1734,8 @@ def _extract_whole(workspace: Cerebro, record: Record, result: PassResult, lande
 def _extract_fields(workspace: Cerebro, name: str, record: Record, result: PassResult,
                     landed: list[tuple[Fact, Record]]) -> bool:
     """Hand the fields a source gives a record in scope to the facts layer, one fact a field, each value as the
-    source gave it, held to the extraction cap and its cost kept, and add their facts to `landed`. A record that gives
-    no name of its own is named as the one article in the working set that has one of its own keys.
-    A failure is reported and gives False, so the record waits for the next pass, and the pass goes on."""
+    source gave it, held to the extraction cap and its cost kept, and add their facts to `landed`. A failure is
+    reported and gives False, so the record waits for the next pass, and the pass goes on."""
     if workspace.extraction is None:
         return True
     if not record.fields:  # nothing to say, and a field fact standing from before no longer holds: no model call
@@ -1746,15 +1745,10 @@ def _extract_fields(workspace: Cerebro, name: str, record: Record, result: PassR
             result.failed[f"sources/{name}/{record.id}#fields"] = f"{type(error).__name__}: {error}"
             return False
         return True
-    worded = record
-    own = sorted({id for key, values in record.keys.items() if key not in record.carried for value in values
-                  for id in workspace.store.bound(key, str(value)) if working(workspace.store, id)})
-    if not _gives_a_name(record) and len(own) == 1 and (article := workspace.store.article(own[0])) and article.identity.title:
-        worded = replace(record, keys={**record.keys, "name": [article.identity.title]})  # never named by its id
     model, extracted = workspace.models["extraction"], Extracted([])
     try:
         workspace.ledger.check("extraction", workspace.clock(), model)
-        extracted = workspace.extraction.extract_fields(worded)
+        extracted = workspace.extraction.extract_fields(record)
     except ExtractionFailed as error:
         extracted = error.spent
         result.failed[f"sources/{name}/{record.id}#fields"] = f"{type(error).__name__}: {error}"
@@ -1769,12 +1763,6 @@ def _extract_fields(workspace: Cerebro, name: str, record: Record, result: PassR
     result.extracted += len(extracted.facts)
     landed += [(fact, record) for fact in extracted.facts]
     return True
-
-
-def _gives_a_name(record: Record) -> bool:
-    """Whether a record gives a name of its own: a `name` key, or a `name`, `title` or `subject` field."""
-    return any(str(v).strip() for v in record.keys.get("name", [])) or any(
-        isinstance(record.fields.get(k), str) and record.fields[k].strip() for k in ("name", "title", "subject"))
 
 
 KEPT_CURSOR, KEPT_FAILED = own_key("cursor", "kept"), own_key("failed", "kept")  # how far into the store's changes kept records were read

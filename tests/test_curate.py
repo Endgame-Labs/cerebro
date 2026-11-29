@@ -83,7 +83,7 @@ def dated(store: MemoryStore, layer: FakeExtraction, article: str, at: datetime)
     record = store.keep(Record(id=f"r-{article}-{stamp(at)}", source="src", revision="1", at=stamp(at),
                                body=f"{article} news."))
     layer.extract(record)
-    update_state(store, ADMITTED_FROM, lambda now: {**(now or {}), f"{record.source}:{record.id}": article})
+    update_state(store, ADMITTED_FROM, lambda now: {**(now or {}), f"{record.source}:{record.id}": [article]})
 
 
 def held(store: MemoryStore, code: str, at: datetime) -> None:

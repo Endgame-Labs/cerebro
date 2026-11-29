@@ -114,6 +114,20 @@ def test_a_curator_asks_the_salesforce_stand_in_admits_two_accounts_and_their_re
     assert not any("fetch" in note for note in done.notes)
 
 
+
+def test_a_curator_finds_one_note_with_fetch_and_its_admit_by_that_record_reads_that_note_alone(tmp_path: Path) -> None:
+    from cerebro.identity import admitted_from
+
+    files, store = notes(tmp_path, NOTES), MemoryStore()
+    answer = fetch_tool({"notes": files})(source="notes", question="header_values", params={"word": "topic"})
+    apollo = answer["rows"][0]
+    assert apollo["name"] == "Apollo" and apollo["fields"]["records"] == ["notes/review.md", "notes/kickoff.md"]
+    run = Asking(lambda tools: tools["admit"](record={"source": "notes", "id": apollo["fields"]["records"][1]},
+                                              name="Apollo kickoff", reason="the kickoff call"))
+    assert curate(store, run, {"notes": files}, tmp_path).admitted == ["accounts/apollo-kickoff"]
+    assert admitted_from(store, files.get("notes/kickoff.md")) == ["accounts/apollo-kickoff"]
+    assert in_scope(store, files.get("notes/kickoff.md")) and not in_scope(store, files.get("notes/review.md"))
+
 def test_a_curator_finds_notes_no_article_reads_with_fetch_and_an_admit_by_a_header_line_reads_every_note_with_it(
         tmp_path: Path) -> None:
     files, store = notes(tmp_path, NOTES), MemoryStore()
@@ -121,7 +135,8 @@ def test_a_curator_finds_notes_no_article_reads_with_fetch_and_an_admit_by_a_hea
     answer = fetch_tool({"notes": files})(source="notes", question="header_values", params={"word": "Topic"})
     assert [(r["name"], r["keys"], r["fields"]["files"]) for r in answer["rows"]] == [
         ("Apollo", {"topic": ["Apollo"]}, 2), ("Borealis", {"topic": ["Borealis"]}, 1)]
-    assert answer["rows"][0]["fields"] == {"files": 2, "first": "2026-11-01", "last": "2026-11-09"}
+    assert answer["rows"][0]["fields"] == {"files": 2, "records": ["notes/review.md", "notes/kickoff.md"],
+                                           "first": "2026-11-01", "last": "2026-11-09"}
     run = Asking(lambda tools: tools["admit"](name="Apollo", keys=answer["rows"][0]["keys"], reason="two notes"))
     assert curate(store, run, {"notes": files}, tmp_path).admitted == ["accounts/apollo"]
     assert all(in_scope(store, files.get(id)) for id in ("notes/kickoff.md", "notes/review.md"))

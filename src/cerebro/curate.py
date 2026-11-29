@@ -747,9 +747,10 @@ def _admit(store: Store, target: str, payload: dict[str, Any], by: Caller, at: s
     instructions on it."""
     applied, note = _landed(store, target, payload, by, at, reason)
     ref = payload.get("record")
-    if isinstance(ref, dict):  # the article reads the record it was made of
-        update_state(store, ADMITTED_FROM, lambda kept: {**(kept or {}),
-                                                         f"{ref['source']}:{ref['id']}": applied["article"]})
+    if isinstance(ref, dict):  # the article reads the record it was made of, beside any other made of it
+        made = f"{ref['source']}:{ref['id']}"
+        update_state(store, ADMITTED_FROM, lambda kept: {**(kept or {}), made: list(dict.fromkeys(
+            [*(kept or {}).get(made, []), applied["article"]]))})
     said = instruct(store, applied["article"], str(payload["instructions"]), by, at) \
         if payload.get("instructions") else ""
     if said == "written":

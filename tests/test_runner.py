@@ -1334,7 +1334,7 @@ def test_a_pass_hands_a_records_fields_to_the_facts_layer_as_its_source_gave_the
     result = cerebro.run_once()
     assert result.failed == {} and result.extracted == 2
     said = sorted(f.text for f in facts.facts(record="P1"))
-    assert said == ["The parent of Alder is G9.", "The phase of Alder is draft."]  # whatever groups/nine holds
+    assert said == ["The parent of P1 is G9.", "The phase of P1 is draft."]  # named by the record itself
     read = cerebro.lookup.query(Caller("you", "person"), "facts", {"articles": "things/alder"}).items
     assert sorted(f.id for f in read) == sorted(f.id for f in facts.facts(record="P1"))
     assert cerebro.store.article("things/alder").properties == {}  # a pass writes no field
@@ -1364,7 +1364,7 @@ def test_a_records_fields_that_fail_once_wait_with_its_text_and_come_in_on_a_lat
     first = cerebro.run_once()
     assert "sources/parts/P1#fields" in first.failed and cerebro.store.state("failed:parts") == ["P1"]
     cerebro.run_once()
-    assert "The phase of Alder is draft." in [f.text for f in facts.facts(record="P1")]
+    assert "The phase of P1 is draft." in [f.text for f in facts.facts(record="P1")]
     assert cerebro.store.state("failed:parts") == []
 
 
@@ -1405,13 +1405,13 @@ def test_a_field_its_record_no_longer_gives_is_shown_retired_to_the_articles_wri
                       keys={"part_id": ["P1"]}, fields={"phase": "done"}, extract="records"))
     cerebro.run_once(agents=False)
     for fact in cerebro.extraction.by_record["P1#fields"]:
-        if fact.text == "The phase of Alder is done.":
+        if fact.text == "The phase of P1 is done.":
             fact.status = "contradicted"  # as a fact of another record contradicts it: the field still stands
     agent = load_agent(tmp_path / "agents" / "things" / "article.md", tmp_path / "agents")
     read = render(gather(agent, cerebro.lookup, {}, this="things/alder"))
-    assert ("retired: The owner of Alder is Ada. Its record no longer gives the field owner, so this fact no longer "
+    assert ("retired: The owner of P1 is Ada. Its record no longer gives the field owner, so this fact no longer "
             "stands.") in read
-    assert "The phase of Alder is done." in read and "field phase" not in read  # its field's fact stands
+    assert "The phase of P1 is done." in read and "field phase" not in read  # its field's fact stands
 
 
 def test_an_admitted_article_no_writer_has_written_has_its_copy_at_once_front_matter_and_the_empty_note(
@@ -1548,3 +1548,13 @@ def test_a_decision_or_a_rejected_admit_does_not_wake_its_curator(tmp_path: Path
         run.calls["things/curator"] = []
         cerebro.curate(cerebro.agent("things/curator"))
         assert "Your deferred list" in run.prompts["things/curator"][-1]
+
+
+def test_a_pass_reads_the_record_an_article_was_admitted_from_whatever_keys_it_carries(tmp_path: Path) -> None:
+    from cerebro.identity import ADMITTED_FROM
+
+    plain = Record(id="n11", source="notes", revision="1", at="2026-11-10T09:00:00Z", body="It shipped.")
+    cerebro = workspace(tmp_path, extraction=FakeExtraction(), notes=FakeConnector("notes", [plain]))
+    cerebro.store.create(Identity("projects/atlas", "projects", "Atlas"))
+    cerebro.store.set_state(ADMITTED_FROM, {"notes:n11": ["projects/atlas"]})
+    assert cerebro.run_once().extracted == 1

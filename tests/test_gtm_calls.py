@@ -25,7 +25,7 @@ ARTICLE = "calls/acme-qbr"
 def _facts(extraction: FakeExtraction, store: MemoryStore, record: Record, fields: bool = False) -> None:
     """The record's facts, read by the call's article as by one admitted from it."""
     extraction.extract_fields(record) if fields else extraction.extract(record)
-    update_state(store, ADMITTED_FROM, lambda now: {**(now or {}), f"{record.source}:{record.id}": ARTICLE})
+    update_state(store, ADMITTED_FROM, lambda now: {**(now or {}), f"{record.source}:{record.id}": [ARTICLE]})
 
 
 def test_a_call_holds_the_prep_until_the_calendar_says_it_happened_then_only_the_write_up(tmp_path: Path) -> None:

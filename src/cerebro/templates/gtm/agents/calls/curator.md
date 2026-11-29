@@ -45,9 +45,13 @@ its own. Admit a call two lines find once, under the first.
   call record your facts name whose facts name one of them. Reason: one of
   your accounts was on this call.
 - calls in your notes: a call record from a files source, such as your
-  notes, is one you took part in, since the notes are your own. Admit each by
-  its record, named for the call as its id gives it. Reason: a call in your
-  notes.
+  notes, is one you took part in, since the notes are your own. Ask each files
+  source for `header_values` with word set to attendees: each row lists the
+  ids of its newest notes under `records`. Admit each note by its record, as
+  {"source": the source, "id": one of those ids}, named for the call as its id
+  gives it. Give it no Attendees line as a key: that line names people, not
+  one call, and every later note with the same line would land on it.
+  Reason: a call in your notes.
 
 One call, one article. A recording or notes may be of a meeting this
 collection keeps already.
