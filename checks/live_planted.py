@@ -413,7 +413,7 @@ def outcome(store: Any, case: Case) -> str:
         return "proposed" if any(p.kind == "article.split" and want in {p.target, *(
             str(new.get("article")) for new in p.payload.get("into") or [])} for p in waiting) else "ignored"
     if action == "admit":
-        if _active_named(store, "accounts", want):
+        if _active_named(store, case.curator.rpartition("/")[0], want):
             return "acted"
         named = _norm(want)
         return "proposed" if any(p.kind == "article.admit" and (
@@ -425,12 +425,6 @@ def outcome(store: Any, case: Case) -> str:
             return "acted"
         return "proposed" if any(p.kind == "article.admit" and p.target == want and _front(p).get("instructions")
                                  for p in waiting) else "ignored"
-    if action == "pass_over":
-        named = _norm(want)
-        if _active_named(store, "people", want) or any(
-                p.kind == "article.admit" and named in _norm(str(_front(p).get("title", ""))) for p in waiting):
-            return "ignored"
-        return "acted"
     raise ValueError(f"case {case.id} expects {action}, which the harness does not read")
 
 
