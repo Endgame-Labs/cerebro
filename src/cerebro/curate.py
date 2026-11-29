@@ -49,7 +49,7 @@ from .compile import agent_surface, drop_material, keep_judge, run_agent, unmirr
 from .connector import NOBODY, Connector, Ours, Record, one_line
 from .errors import CerebroError
 from .evidence import Evidence, Item, KeepJudge, Starter, digest, gather
-from .facts import SAVED, Extraction, record_name
+from .facts import SAVED, Extraction, _utc, record_name
 from .fetch import askable, fetch_tool
 from .held import (
     FIRST_RUN_KEY,
@@ -279,11 +279,11 @@ def _latest(rows: Iterable[Proposal]) -> Proposal | None:
 
 
 def record_at(store: Store, source: str, id: str) -> str:
-    """A record's own time, as its source or teller gave it, or "" when it gave none: a told record's, or what the
-    facts layer kept when it took the record in."""
+    """A record's own time, as its source or teller gave it, in UTC, or "" when it gave none: a told record's, or what
+    the facts layer kept when it took the record in."""
     if (told := store.record(id)) is not None:
-        return told.at or ""
-    return str((store.state(f"{SAVED}{source}/{id}") or {}).get("dated") or "")
+        return _utc(told.at)
+    return _utc(str((store.state(f"{SAVED}{source}/{id}") or {}).get("dated") or ""))
 
 
 def _news(store: Store, extraction: Extraction | None, articles: Iterable[str], asked: Mapping[str, Any],
@@ -294,7 +294,7 @@ def _news(store: Store, extraction: Extraction | None, articles: Iterable[str], 
     keys = dict((asked.get("frontmatter") or {}).get("identity") or {})
     found = [*reads(store, extraction, list(articles)), *(extraction.facts(keys=keys) if keys else [])] \
         if extraction is not None else []
-    return any(max([record_at(store, f.source, f.record), *(q.at for q in f.quotes)]) > since for f in found)
+    return any(max([record_at(store, f.source, f.record), *(_utc(q.at) for q in f.quotes)]) > since for f in found)
 
 
 def _undoes(act: str, p: Proposal) -> bool:

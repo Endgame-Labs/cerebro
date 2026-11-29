@@ -516,21 +516,41 @@ def test_a_curator_does_not_undo_what_a_caller_decided_until_something_new_arriv
         assert "things/curator" not in workspace.run_once().due
 
 
-def test_an_admit_of_what_a_caller_archived_waits_for_a_fact_on_its_keys_said_after_the_archive(tmp_path: Path) -> None:
-    """A record read after the archive brings nothing new when it gives no time or an older one: when it was read
-    is never news."""
+def test_what_a_caller_archived_or_turned_down_waits_for_a_fact_on_its_keys_said_after_the_decision(
+        tmp_path: Path) -> None:
+    """A record read after the decision brings nothing new when it gives no time or an older one, in any zone: when it
+    was read is never news. A turned-down admit has no article, so its news is a fact on the keys it gave."""
+    from datetime import timezone
+
+    from cerebro.facts import SAVED
+
     agent, store, layer = things(tmp_path, admit=True, archive=True), MemoryStore(), FakeExtraction()
     curate(store, agent, [TWO[0]], tmp_path, at=hour(0))
     gone = told(store, "article.archive", "things/alder", "we stopped buying", hour(1))
     curate(store, agent, [(ARCHIVE[0], {**ARCHIVE[1], "proposals": [gone]})], tmp_path, at=hour(1))
-    for id, at in (("undated", ""), ("older", stamp(hour(-5)))):
+    east = hour(0).astimezone(timezone(timedelta(hours=2))).isoformat()  # before the archive, though its text sorts after
+    for id, at in (("undated", ""), ("older", stamp(hour(-5))), ("east", east)):
         layer.extract(Record(id=id, source="mail", revision="1", at=at, keys={"code": ["a-1"]}, body="Alder news."))
+        store.set_state(f"{SAVED}mail/{id}", {"revision": "1", "dated": at})  # as a pass keeps a record's own time
     assert f"a caller archived things/alder in {gone}" in said(curate(store, agent, [TWO[0]], tmp_path, at=hour(3),
                                                                       extraction=layer))[0]
     layer.extract(Record(id="later", source="mail", revision="1", at=stamp(hour(4)), keys={"code": ["a-1"]},
                          body="Alder is buying again."))
     curate(store, agent, [TWO[0]], tmp_path, at=hour(5), extraction=layer)
     assert store.article("things/alder").identity.status == "active"
+
+    store, layer = MemoryStore(), FakeExtraction()
+    propose(store, Proposal("p_works", "article.admit", "things/alder-works", BY_THINGS, stamp(hour(0)),
+                            payload={"frontmatter": TWO[1][1]["frontmatter"]}, reason="a maker"))
+    decide(store, YOU, reject=[Decision("p_works", "not a maker")], clock=lambda: hour(1))
+    layer.extract(Record(id="works", source="mail", revision="1", at=stamp(hour(0)), keys={"code": ["w-1"]},
+                         body="Alder Works news."))
+    assert "a caller rejected admit of things/alder-works in p_works" in said(
+        curate(store, agent, [TWO[1]], tmp_path, at=hour(2), extraction=layer))[0]
+    layer.extract(Record(id="works-later", source="mail", revision="1", at=stamp(hour(3)), keys={"code": ["w-1"]},
+                         body="Alder Works is hiring."))
+    curate(store, agent, [TWO[1]], tmp_path, at=hour(4), extraction=layer)
+    assert store.article("things/alder-works").identity.status == "active"
 
 
 def test_a_yes_on_what_a_curator_stated_lands_at_once_and_on_an_ask_waits_for_its_curator(tmp_path: Path) -> None:
