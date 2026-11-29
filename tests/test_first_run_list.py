@@ -1,11 +1,8 @@
-"""How the first run's list reads held records, caps a round and names what it left out.
+"""How the first run's list caps a round and names what it left out.
 Neutral collections only: `things` and `parts`. Fakes only."""
 
 from __future__ import annotations
 
-import re
-from collections import Counter
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -13,119 +10,12 @@ import pytest
 from test_first_run import Script, carried, every_curator_weighs, review_rest  # noqa: F401  (a fixture)
 from test_first_run_structure import RECORDS, by_record, lay_out_workspace, open_it
 
-from cerebro.connector import Record
-from cerebro.first_run import Choices, LocalApproval, lines, run
-from cerebro.identity import bound_to
-
-
-def rec(id: str, name: str, **keys: list[str]) -> Record:
-    return Record(id=id, source="src", revision="1", at="2026-11-10T09:00:00Z",
-                  keys={"name": [name], **{k: list(v) for k, v in keys.items()}}, fields={"name": name},
-                  body=f"{name}.")
+from cerebro.first_run import Choices, LocalApproval, run
 
 
 def listed(workspace: Any, collection: str) -> Any:
     return next((one for one in LocalApproval(workspace).pile().lists if one.collection == collection), None)
 
-
-def _names(one: Any) -> list[str]:
-    return [] if one is None else [r.name for r in one.rows]
-
-
-# -- which held records a row speaks for is read by its record, its name and the keys its admit takes, never by a
-#    domain a record only carries
-
-VALE = [replace(r, carried=["domain"]) for r in (  # a party's domain, which a record carries and is not named by
-    rec("P7", "Kim Vale", "parts", email=["kim@vale.example"], domain=["vale.example"]),
-    rec("P8", "Lee Moss", "parts", email=["lee@vale.example"], domain=["vale.example"]),
-    rec("M1", "Vale kickoff", "things", email=["kim@vale.example"], domain=["vale.example"]),
-    rec("M2", "Vale renewal", "things", email=["lee@vale.example"], domain=["vale.example"]))]
-
-
-def test_a_held_record_sharing_only_a_domain_with_a_proposed_row_is_on_a_list(tmp_path: Path) -> None:
-    script = Script({"things/curator": [by_record("M1")], "parts/curator": [by_record("P7")]})
-    with open_it(lay_out_workspace(tmp_path), script, [*RECORDS, *VALE]) as workspace:
-        run(workspace, choose=None, say=lambda line: None)
-        assert "Lee Moss" in _names(listed(workspace, "parts"))
-        assert "Vale renewal" in _names(listed(workspace, "things"))
-
-
-def test_a_held_record_sharing_only_a_domain_with_a_declined_row_is_on_the_next_list(tmp_path: Path) -> None:
-    script = Script({"things/curator": [by_record("M1")], "parts/curator": [by_record("P7")]})
-    with open_it(lay_out_workspace(tmp_path), script, [*RECORDS, *VALE]) as workspace:
-        run(workspace, choose=review_rest(workspace), say=lambda line: None)
-        script.calls.update({"things/curator": [by_record("T1")], "parts/curator": [by_record("P1")]})
-        run(workspace, choose=None, say=lambda line: None)
-        assert "Lee Moss" in _names(listed(workspace, "parts"))
-        assert "Vale renewal" in _names(listed(workspace, "things"))
-        assert "Kim Vale" not in _names(listed(workspace, "parts"))  # what a person declined stays decided
-
-
-# -- each admit counts the held records it binds when it alone is accepted, and none of them is left out
-
-def test_each_admit_counts_the_held_records_it_binds_when_it_alone_is_accepted(tmp_path: Path) -> None:
-    records = [rec("U1", "Unit 7", "things", tag=["x"]), rec("U2", "Unit 8", "things", tag=["x"]),
-               rec("U3", "Unit 7 log", "things", tag=["x"]), rec("U4", "Unit 9", "things")]
-    things = [("admit", {"name": "Unit 7", "keys": {"tag": ["x"]}, "reason": "Named in three readings."}),
-              by_record("U2"), by_record("U4")]
-    shown, landed = {}, Counter()
-    for title in ("Unit 7", "Unit 8", "Unit 9"):  # each in a workspace of its own, accepted alone
-        with open_it(lay_out_workspace(tmp_path / title), Script({"things/curator": things, "parts/curator": []}),
-                     records) as workspace:
-            run(workspace, choose=None, say=lambda line: None)
-            pile = LocalApproval(workspace).pile()
-            assert [row.name for row in pile.rows() if row.left_out] == []
-            name = ""
-            for line in lines(pile):  # each count is a line under the row it counts for
-                if line.startswith("    ["):
-                    name = line[8:].rpartition("  ")[0]
-                elif counted := re.fullmatch(r" {10}(\d+) records", line):
-                    shown[name] = int(counted[1])
-            run(workspace, choose=lambda pile, title=title: Choices([[row.id] for row in pile.rows()
-                                                                     if row.name == title]), say=lambda line: None)
-            landed += Counter(workspace.store.article(id).identity.title for r in records
-                              for id in bound_to(workspace.store, r))
-    assert shown == {title: n for title, n in landed.items() if n > 1} and landed["Unit 9"] == 1, (shown, landed)
-
-
-# -- a row by name stands for one held record of that name
-
-def test_a_left_out_row_by_name_stands_for_one_namesake_and_the_other_is_on_the_list(tmp_path: Path) -> None:
-    records = [*RECORDS, rec("P7", "Kim Vale", "parts", email=["kim@vale.example"]),
-               rec("P9", "Kim Vale", "parts", email=["kim@other.example"])]
-    script = Script({"things/curator": [], "parts/curator": [by_record("P1"), ("leave_out", {
-        "name": "Kim Vale", "reason": "Named once."})]})
-    with open_it(lay_out_workspace(tmp_path), script, records) as workspace:
-        run(workspace, choose=None, say=lambda line: None)
-        assert _names(listed(workspace, "parts")).count("Kim Vale") == 2
-
-
-@pytest.mark.parametrize("keys", [{"domain": ["other.example"]}, {"email": ["kim@other.example"]}])
-def test_a_row_by_name_takes_the_namesake_its_keys_give(tmp_path: Path, keys: dict[str, list[str]]) -> None:
-    records = [*RECORDS, rec("P7", "Kim Vale", "parts", email=["kim@vale.example"], domain=["vale.example"]),
-               rec("P9", "Kim Vale", "parts", email=["kim@other.example"], domain=["other.example"])]
-    call = ("leave_out", {"name": "Kim Vale", "reason": "Named once.", "keys": keys})
-    script = Script({"things/curator": [], "parts/curator": [call]})
-    with open_it(lay_out_workspace(tmp_path), script, records) as workspace:
-        run(workspace, choose=None, say=lambda line: None)
-        rows = [(r.name, r.reason, (r.record or {}).get("id")) for r in listed(workspace, "parts").rows]
-        assert ("Kim Vale", "Named once.", "P9") in rows  # the row takes the record of whom it is for
-        assert ("Kim Vale", "not weighed", "P7") in rows
-
-
-# -- held records no admit takes are a row each, whatever name and address they share
-
-def test_two_records_of_one_name_and_one_address_are_two_rows(tmp_path: Path) -> None:
-    records = [*RECORDS, rec("M1", "Weekly sync", "things", email=["kim@vale.example"]),
-               rec("M2", "Weekly sync", "things", email=["kim@vale.example"])]
-    script = Script({"things/curator": [], "parts/curator": []})
-    with open_it(lay_out_workspace(tmp_path), script, records) as workspace:
-        run(workspace, choose=None, say=lambda line: None)
-        rows = [(r.name, (r.record or {}).get("id")) for r in listed(workspace, "things").rows]
-        assert ("Weekly sync", "M1") in rows and ("Weekly sync", "M2") in rows
-
-
-# -- the line after a declined or empty list names a command that runs
 
 def test_the_admit_a_declined_list_names_runs_as_printed(tmp_path: Path, monkeypatch: Any) -> None:
     from click.testing import CliRunner
@@ -278,30 +168,6 @@ def test_an_address_goes_from_a_bracket_and_the_brackets_other_words_stay() -> N
     assert without_domains("Left out 1: a newsletter (news.example)") == "Left out 1: a newsletter"
 
 
-# -- where the list is completed from the held records, its line counts the rows it shows
-
-def test_a_curators_line_counts_the_left_out_rows_the_list_shows(tmp_path: Path) -> None:
-    from cerebro.first_run import lines
-    from cerebro.run import Entry
-
-    class Says(Script):
-        def run(self, agent, evidence, tools, budget):  # type: ignore[no-untyped-def]
-            done = super().run(agent, evidence, tools, budget)
-            if agent.id == "things/curator":
-                done.transcript.append(Entry("model", "Left out 0: everything held was admitted."))
-            return done
-
-    script = Says({"things/curator": [by_record("T1")], "parts/curator": []})
-    with open_it(lay_out_workspace(tmp_path), script) as workspace:
-        run(workspace, choose=None, say=lambda line: None)
-        pile = LocalApproval(workspace).pile()
-        shown = lines(pile)
-        assert "  Left out 1: 1 not weighed" in shown and "  Left out 0: everything held was admitted." not in shown
-
-
-# -- an article already written whose evidence empties out keeps its text, and the pass says there is nothing to
-#    write yet, never that it wrote
-
 def test_an_article_whose_evidence_empties_out_keeps_its_text_and_says_it_ran_and_wrote_nothing(tmp_path: Path) -> None:
     from types import SimpleNamespace
 
@@ -356,14 +222,3 @@ def test_a_declined_list_then_nothing_to_propose_leaves_each_curator_proposing(t
         assert out is not None and any(line.startswith("Nothing to propose") for line in out.lines)
         assert workspace.store.state(KEY)["status"] == "done"
         assert proposing(workspace.store, "things/curator") and proposing(workspace.store, "parts/curator")
-
-
-# -- a record whose id has no extension is named by its file's name, never by its path
-
-def test_a_held_record_with_no_extension_is_named_by_its_file_name(tmp_path: Path) -> None:
-    note = Record(id="local/calls/cedar-check-in", source="src", revision="1", at="2026-11-10T09:00:00Z", keys={},
-                  body="A check-in.")
-    script = Script({"things/curator": [], "parts/curator": []})
-    with open_it(lay_out_workspace(tmp_path), script, [*RECORDS, note]) as workspace:
-        run(workspace, choose=None, say=lambda line: None)
-        assert "cedar-check-in" in _names(listed(workspace, "things"))

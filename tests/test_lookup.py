@@ -6,6 +6,7 @@ import json
 from collections.abc import Callable, Iterator
 
 import pytest
+from conftest import DESK
 from suites.lookup import *
 
 from cerebro.article import Identity
@@ -35,16 +36,15 @@ def _spoken() -> tuple[StoreLookup, FakeExtraction]:
     for id, text, speaker in (("call-1", "Pricing casework is the blocker.", "Nessa Torvik"),
                               ("call-2", "The case study ships Friday.", "Dan"),
                               ("call-3", "He asked for a demo.", "Aaron Case")):
-        extraction.extract(Record(id=id, source="calls", revision="1", at=f"2026-11-0{id[-1]}T09:00:00Z", body=text))
+        extraction.extract(Record(id=id, source="calls", revision="1", at=f"2026-11-0{id[-1]}T09:00:00Z", body=text,
+                                  keys=DESK))
         extraction.by_record[id][0].quotes[0].speaker = speaker
     return StoreLookup(MemoryStore(), extraction, clock=lambda: NOW), extraction
 
 
 def test_read_ranks_a_word_said_whole_before_one_it_starts_before_a_speakers_name() -> None:
-    lookup, extraction = _spoken()
-    lookup.store.create(Identity("deals/renewal", "deals", "Renewal"))
-    for fact in extraction.facts():
-        lookup.store.link(fact.id, ["deals/renewal"])
+    lookup, _ = _spoken()
+    lookup.store.create(Identity("deals/renewal", "deals", "Renewal", DESK))
     read = lookup.read(YOU, "deals/renewal", about="case")
     assert [f.record for f in read.facts] == ["call-2", "call-1", "call-3"]  # whole, then casework, then by name
     assert [f.record for f in lookup.read(YOU, "deals/renewal", about="prices").facts] == ["call-1"]  # pric-
@@ -151,13 +151,11 @@ def test_a_read_after_a_record_changed_gives_only_its_new_facts() -> None:
 
     you = Caller("you", "person")
     store, extraction = MemoryStore(), FakeExtraction()
-    store.create(Identity("projects/apollo", "projects", "Apollo"))
-    old = extraction.extract(Record(id="m", source="notes", revision="1", at="2026-11-01T09:00:00Z",
-                                    body="The review is in March.")).facts[0]
-    new = extraction.extract(Record(id="m", source="notes", revision="2", at="2026-11-02T09:00:00Z",
+    store.create(Identity("projects/apollo", "projects", "Apollo", DESK))
+    extraction.extract(Record(id="m", source="notes", revision="1", at="2026-11-01T09:00:00Z", keys=DESK,
+                              body="The review is in March."))
+    new = extraction.extract(Record(id="m", source="notes", revision="2", at="2026-11-02T09:00:00Z", keys=DESK,
                                     body="The review is in April.")).facts[0]
-    store.link(old.id, ["projects/apollo"])
-    store.link(new.id, ["projects/apollo"])
     assert [f.text for f in StoreLookup(store, extraction).read(you, "projects/apollo").facts] == [new.text]
 
 
@@ -248,11 +246,10 @@ def test_a_contradicted_fact_stands_in_a_search_a_read_and_an_articles_count() -
 
     extraction = FakeExtraction()
     [fact] = extraction.extract(Record(id="n1", source="notes", revision="1", at="2026-11-01T09:00:00Z",
-                                       body="Alder ships in March.")).facts
+                                       body="Alder ships in March.", keys=DESK)).facts
     extraction.by_record["n1"][0].status = "contradicted"  # as a fact of another record contradicts it
     lookup = StoreLookup(MemoryStore(), extraction, clock=lambda: NOW)
-    lookup.store.create(Identity("things/alder", "things", "Alder"))
-    lookup.store.link(fact.id, ["things/alder"])
+    lookup.store.create(Identity("things/alder", "things", "Alder", DESK))
     [found] = lookup.query(YOU, "", matching="Alder ships").items
     assert [f.id for f in found.folded] == [fact.id]  # the search finds it, folded into its article
     assert lookup.read(YOU, ["things/alder"]).linked["things/alder"] == [fact.id]

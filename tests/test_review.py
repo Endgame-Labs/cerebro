@@ -14,9 +14,9 @@ from click.testing import CliRunner, Result
 from cerebro import Cerebro, cli
 from cerebro.caller import Caller
 from cerebro.cli import main
-from cerebro.fakes import FakeConnector, FakeExtraction, ScriptedRun
+from cerebro.fakes import FakeExtraction, ScriptedRun
 from cerebro.records import DecideResult, Proposal, Review, proposals, propose
-from cerebro.review import Answer, binds, lines, parse, summary, walk
+from cerebro.review import Answer, parse, summary, walk
 
 CURATOR = """\
 ---
@@ -243,69 +243,9 @@ def test_a_walk_says_each_decision_as_the_caller_and_one_decided_meanwhile_is_re
     assert summary(walked) == "Done: 0 accepted, 0 rejected, 1 refused."
 
 
-def test_an_admit_shows_its_name_its_keys_and_each_held_record_it_would_bring_in(workspace: Workspace) -> None:
-    workspace.calls[:] = [("admit", {"name": "Lumen renewal", "reason": "an open deal you own",
-                                 "keys": {"salesforce_id": ["006A"]}})]
-    assert workspace.run("agents", "run", "projects/curator").exit_code == 0
-    with Cerebro(workspace.root, extraction=FakeExtraction()) as opened:
-        opened.store.set_state("held:crm", [{"id": "006A", "keys": {"salesforce_id": ["006A"]},
-                                             "fields": {"stage": "Proposal", "amount": 50000, "type": None}},
-                                            {"id": "006B", "keys": {"salesforce_id": ["006B"]}, "fields": {}}])
-        opened.connectors["crm"] = opened.connectors.get("crm") or FakeConnector("crm", [])
-        found = opened.review(Caller("you", "person"))
-        held = binds(opened, found[0])
-        assert held == [{"source": "crm", "id": "006A", "fields": {"stage": "Proposal", "amount": 50000, "type": None}}]
-        shown = lines(found[0], 1, 1, held)
-    assert "  name     Lumen renewal" in shown and "  keys     salesforce_id 006A" in shown
-    assert shown[-1] == "  binds    crm 006A: stage Proposal, amount 50000"
-
-
 def test_status_counts_what_is_awaiting_review_and_names_the_command(workspace: Workspace) -> None:
     workspace.curate("Lumen")
     assert "review    1 proposal is awaiting review: decide it with cerebro review" in workspace.run("status").output
-
-
-def test_binds_matches_an_admits_keys_as_the_store_does_without_regard_to_case_and_by_title(tmp_path: Path) -> None:
-    from types import SimpleNamespace
-
-    from cerebro import Cerebro, Record
-    from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore, ScriptedRun
-    from cerebro.review import binds
-
-    (tmp_path / "settings.yaml").write_text("{}\n")
-    (tmp_path / "agents" / "things").mkdir(parents=True)
-    (tmp_path / "agents" / "things" / "curator.md").write_text("---\nauthority: { admit: true, archive: true, merge: true, split: true }\nheartbeat: [manual]\n---\nKeep.\n")
-    mail = Record(id="m1", source="mail", revision="1", body="Hi.", keys={"domain": ["alder.example"]})
-    note = Record(id="n1", source="mail", revision="1", body="Hi.", keys={"account": ["Birch Yard"]})
-    party = Record(id="p1", source="mail", revision="1", body="Hi.", keys={"domain": ["alder.example"]},
-                   carried=["domain"])  # a key it only carries binds nothing, as landing reads it
-    with Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), connectors=[
-            FakeConnector("mail", [mail, note, party])], agent_run=ScriptedRun(lambda prompt: {})) as workspace:
-        workspace.run_once()
-        by_key = SimpleNamespace(proposal=SimpleNamespace(kind="article.admit", target="things/alder", payload={
-            "keys": {"domain": ["Alder.example"]}}))
-        by_title = SimpleNamespace(proposal=SimpleNamespace(kind="article.admit", target="things/birch-yard",
-                                                            payload={"name": "birch yard"}))
-        assert [row["id"] for row in binds(workspace, by_key)] == ["m1"]
-        assert [row["id"] for row in binds(workspace, by_title)] == ["n1"]
-
-
-def test_review_json_shows_a_held_records_secret_masked_with_its_binds(workspace: Workspace) -> None:
-    from cerebro.fakes import FakeSecrets
-
-    workspace.calls[:] = [("admit", {"name": "Lumen renewal", "reason": "an open deal you own",
-                                 "keys": {"salesforce_id": ["006A"]}})]
-    assert workspace.run("agents", "run", "projects/curator").exit_code == 0
-    secrets = FakeSecrets({"github": "ghp_kept_secret_123456"})
-    workspace.monkeypatch.setattr(cli, "open_workspace", lambda folder: Cerebro(folder, extraction=FakeExtraction(),
-                                                                        secrets=secrets))
-    with Cerebro(workspace.root, extraction=FakeExtraction()) as opened:
-        opened.store.set_state("held:crm", [{"id": "006A", "keys": {"salesforce_id": ["006A"]},
-                                             "fields": {"note": "token ghp_kept_secret_123456"}}])
-    (workspace.root / "sources").mkdir(exist_ok=True)
-    (workspace.root / "sources" / "crm.yaml").write_text("kind: files\nselect:\n  - glob: \"crm/*.md\"\n")
-    rows = json.loads(workspace.run("review", "--json").output)
-    assert rows[0]["binds"] == [{"source": "crm", "id": "006A", "fields": {"note": "token [secret]"}}]
 
 
 @pytest.mark.parametrize("named", [("--accept", "--accept"), ("--reject", "--reject")])

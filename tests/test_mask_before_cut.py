@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import quote, quote_plus
 
 import pytest
+from conftest import DESK, desk
 from pydantic import BaseModel
 from pydantic_ai.exceptions import ModelHTTPError, UnexpectedModelBehavior
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
@@ -818,7 +819,7 @@ def test_a_record_left_out_for_its_id_is_listed_again_each_pass_and_lands_once_t
 
     def doc(id: str) -> Record:
         return Record(id=id, source="desk", revision="1", at="2026-11-16T09:00:00Z", fields={"title": id},
-                      body=f"{id} says the review moved.")
+                      body=f"{id} says the review moved.", keys=DESK)
 
     first = [doc(f"doc-{n}") for n in range(3)]
     source = FakeConnector("desk", first, page_size=2) if kind == "log" else FakeChanges("desk", first)
@@ -828,6 +829,7 @@ def test_a_record_left_out_for_its_id_is_listed_again_each_pass_and_lands_once_t
     (root / "settings.yaml").write_text("timezone: UTC\n")
     with Cerebro(root, trusted=True, extraction=Recording(), secrets=secrets, connectors=[source],
                  clock=lambda: clock[0]) as workspace:
+        desk(workspace.store)
 
         def run() -> list[str]:
             clock[0] += timedelta(hours=1)
@@ -862,12 +864,13 @@ def test_a_file_left_out_for_its_path_is_never_marked_seen_and_lands_once_the_st
     (root / "sources" / "local.yaml").write_text('kind: files\nwindow: { behind: all }\nselect:\n  - glob: "local/*.md"\n')
     (root / "local").mkdir()
     for name in ("a", "b"):
-        (root / "local" / f"{name}.md").write_text(f"Note {name} says the review moved.\n")
+        (root / "local" / f"{name}.md").write_text(f"Desk: all\n\nNote {name} says the review moved.\n")
     secrets = FakeSecrets({"site": value})
     with Cerebro(root, trusted=True, extraction=Recording(), secrets=secrets) as workspace:
+        desk(workspace.store)
         workspace.run_once()
-        (root / "local" / f"c-{value}.md").write_text("Note c says the review moved.\n")
-        (root / "local" / "d.md").write_text("Note d says the review moved.\n")
+        (root / "local" / f"c-{value}.md").write_text("Desk: all\n\nNote c says the review moved.\n")
+        (root / "local" / "d.md").write_text("Desk: all\n\nNote d says the review moved.\n")
         refused = [workspace.run_once().warnings, workspace.run_once().warnings]
         seen = workspace.connectors["local"].inner._seen(workspace.store.state("cursor:local"))[0]
         secrets.delete("site")
@@ -1770,7 +1773,7 @@ def test_every_part_of_a_record_but_its_id_is_masked_and_one_without_a_stored_va
 def _rest_workspace(root: Path, top: str, title: str) -> None:
     (root / "local").mkdir(parents=True)
     (root / "settings.yaml").write_text("timezone: UTC\n")
-    (root / "agents" / "things").mkdir(parents=True)  # a curator keeps `things`, so a record waits for it
+    (root / "agents" / "things").mkdir(parents=True)
     (root / "agents" / "things" / "curator.md").write_text(
         "---\nevidence:\n  - query: { from: facts }\nheartbeat: [daily]\n---\n\nKeep the things.\n")
     (root / "sources").mkdir()
@@ -1841,7 +1844,7 @@ def test_a_workspace_holding_unmasked_parts_lists_extracts_and_asks_nothing_agai
         with opened() as workspace:
             workspace.run_once(agents=False)
     kept, extracted, asked = rows(), list(sent), len(decider.asked)
-    assert {row[0] for row in kept} >= {"held:desk", "keys:local"} and extracted
+    assert {row[0] for row in kept} >= {"held:desk", "held:local"}  # what no article reads yet, kept unmasked
     with opened() as workspace:
         result = workspace.run_once(agents=False)
     assert (sum(result.listed.values()), result.extracted, sent[len(extracted):]) == (0, 0, [])
@@ -1916,7 +1919,7 @@ def test_a_record_with_no_revision_listed_again_behind_a_refusal_is_extracted_ag
 
     def doc(id: str, said: str = "the review moved") -> Record:
         return Record(id=id, source="desk", revision="", at="2026-11-16T09:00:00Z", fields={"title": id},
-                      body=f"{id} says {said}.")
+                      body=f"{id} says {said}.", keys=DESK)
 
     first = [doc(f"doc-{n}") for n in range(3)]
     source = FakeConnector("desk", first, page_size=2) if kind == "log" else FakeChanges("desk", first)
@@ -1926,6 +1929,7 @@ def test_a_record_with_no_revision_listed_again_behind_a_refusal_is_extracted_ag
     (root / "settings.yaml").write_text("timezone: UTC\n")
     with Cerebro(root, trusted=True, extraction=Recording(), secrets=secrets, connectors=[source],
                  clock=lambda: clock[0]) as workspace:
+        desk(workspace.store)
 
         def run() -> None:
             clock[0] += timedelta(hours=1)

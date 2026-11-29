@@ -131,14 +131,14 @@ def test_a_facts_query_that_matches_nothing_names_the_filters_that_left_none(tmp
         return [await client.call_tool("query", {"from": "facts", **filters}) for filters in (
             {"kind": "decision"}, {"articles": "projects/vega"}, {"articles": "projects/apollo", "window": "next_7_days"},
             {"dew": "next_30_days"}, {"since": "last_7_days"},
-            {"latest": False, "mentions": True, "articles": "projects/orion"})]
+            {"latest": False, "articles": "projects/orion"})]
 
     workspace = workspace_at(tmp_path / "workspace")
     replies = over_mcp(workspace, calls)
     assert [reply.structured_content["warnings"] for reply in replies] == [
         ["no fact matches kind: decision"], ["no fact matches articles: projects/vega"],
         ["no fact matches articles: projects/apollo, window: next_7_days"], ["no fact has a field dew: check its name"],
-        ["no fact matches since: last_7_days"], ["no fact matches latest: false, mentions: true, articles: projects/orion"]]
+        ["no fact matches since: last_7_days"], ["no fact matches latest: false, articles: projects/orion"]]
     assert workspace.query(YOU, "facts", {"articles": ["projects/vega", "projects/orion"]}).warnings == [
         "no fact matches articles: projects/vega, projects/orion"]
     assert workspace.query(YOU, "facts", {"articles": []}).warnings == ["no fact matches articles: []"]
