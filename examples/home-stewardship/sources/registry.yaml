@@ -6,7 +6,6 @@ select:
     rows: csv
     id: "{row.system_id}"
     at: "{row.updated_on}"
-    into: systems
     identity:
       system_id: "{row.system_id}"
       name: "{row.name}"

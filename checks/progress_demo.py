@@ -82,6 +82,7 @@ def stand_in_pass(plain: bool, pause: float = 1.0) -> int:
     from cerebro import cli
     from cerebro.agent import Agent, Budget
     from cerebro.app import Cerebro
+    from cerebro.article import Identity
     from cerebro.evidence import Evidence
     from cerebro.fakes import FakeExtraction, ScriptedRun
     from cerebro.run import AgentRun, Run
@@ -119,7 +120,9 @@ def stand_in_pass(plain: bool, pause: float = 1.0) -> int:
         return 1
     for n, line in enumerate(["Alpha moves to March.", "Beta ships in May.", "Gamma waits on Delta.",
                               "Delta is unchanged.", "Alpha and Beta share a review."]):
-        (root / "local" / f"note-{n}.md").write_text(f"Date: 2026-11-1{n}\n\n{line}\n", encoding="utf-8")
+        (root / "local" / f"note-{n}.md").write_text(f"Date: 2026-11-1{n}\nProject: Atlas\n\n{line}\n", encoding="utf-8")
+    with Cerebro(root, trusted=True) as workspace:  # an article that has the notes' key, so the pass reads them
+        workspace.store.create(Identity("projects/atlas", "projects", "Atlas", {"project": ["Atlas"]}))
     agent = "---\nevidence:\n  - query: {{ from: facts, source: local }}\nheartbeat: [change]\n---\n\n{}\n\n# Output\n\n## Summary\n"
     for name, about in (("things/notes", "Summarize the notes."), ("parts/writer", "Write the parts."),
                         ("things/review", "Write the review.")):

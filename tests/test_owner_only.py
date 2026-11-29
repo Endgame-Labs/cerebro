@@ -56,9 +56,10 @@ def test_a_pass_that_writes_facts_and_a_search_row_leaves_every_file_under_cereb
     from test_facts import on_factoid
 
     root = made(tmp_path / "desk")
-    (root / "local" / "2026-11-12-sync.md").write_text("Priya Raman moved the launch to 8 December.\n")
+    (root / "local" / "2026-11-12-sync.md").write_text("Project: Launch\n\nPriya Raman moved the launch to 8 December.\n")
     handler, _ = on_factoid(root)
     with Cerebro(root, trusted=True, extraction=handler, agent_run=ScriptedRun(lambda prompt: {})) as workspace:
+        workspace.store.create(Identity("projects/launch", "projects", "Launch", keys={"project": ["Launch"]}))
         assert workspace.run_once(agents=False).extracted == 1
         workspace.index.upsert("articles", [{"id": "projects/launch", "text": "Launch moved to 8 December."}])
         assert workspace.index.search("articles", "launch", 5)
@@ -132,7 +133,8 @@ def test_the_mirrored_articles_are_the_owners_alone(tmp_path: Path, open_mask: N
     path = mirror(article, root)
     os.chmod(path, 0o644)
     mirror(article, root)
-    assert owner_only(root / "articles") and path.is_file()
+    assert {rel: mode for rel, mode in modes(root / "articles").items() if (root / "articles" / rel).is_file()} == {
+        "projects/apollo.md": stat.S_IREAD}  # the owner's alone, to read
 
 
 def test_init_makes_a_new_folder_the_owners_alone(tmp_path: Path, open_mask: None) -> None:

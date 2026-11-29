@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import unicodedata
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
@@ -31,7 +32,7 @@ import yaml
 
 from .caller import Caller
 from .clean import _bare_bad, inert, label
-from .private import make_folder, write_file
+from .private import POSIX, make_folder, write_file
 
 if TYPE_CHECKING:
     from .facts import Fact
@@ -100,6 +101,9 @@ MARK = "[^unsupported]"  # what grounding writes after a sentence its facts do n
 UNSUPPORTED = f"{MARK}: Not fully backed by the facts it cites."  # its one definition, at the end of an article
 NOT_FOUND = "not found"  # the footnote of a citation that names nothing the article's runs read
 RETRACTED = "retracted"  # ... and of one that names a fact that was retracted
+# the first line of every copy's body, under its front matter
+READ_ONLY = ("<!-- This is a read-only copy, rewritten after each run. Edits are handled via tell commands. Learn more "
+             "at docs/tell.md. -->")
 ATX = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
 CLOSING = re.compile(r"(?:^|[ \t]+)#+$")
 FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})")
@@ -453,7 +457,7 @@ def front_matter(front: dict[str, Any]) -> str:
 
 def markdown(article: Article, facts: list[Fact] | None = None, zone: tzinfo = UTC,
              retracted: Callable[[list[str]], Collection[str]] | None = None) -> str:
-    """The article as a person reads it: front matter, the empty-article note while there is nothing else to read,
+    """The article as a person reads it: front matter, `READ_ONLY`, the empty-article note while there is nothing else to read,
     each compilation under its heading, then a footnote per citation with its source and quote, one for each id cited
     with no source that says `NOT_FOUND`, and `UNSUPPORTED` once when a part holds `MARK`. A footnote of an id
     `retracted` gives, asked of every cited id, says `RETRACTED` in place of the rest. `facts` are the facts linked to
@@ -469,7 +473,7 @@ def markdown(article: Article, facts: list[Fact] | None = None, zone: tzinfo = U
     front |= {name: prop.value for name, prop in fields(article).items() if name not in front}  # the system's first
     if at := compiled_at(article):
         front["compiled_at"] = at
-    lines = ["---", front_matter(front), "---", ""]
+    lines = ["---", front_matter(front), "---", "", READ_ONLY, ""]
     for line in empty_note(article, facts, zone):
         lines += [line, ""]
     notes: dict[str, Citation] = {}
@@ -498,10 +502,11 @@ def markdown(article: Article, facts: list[Fact] | None = None, zone: tzinfo = U
 
 def mirror(article: Article, root: Path, facts: list[Fact] | None = None, zone: tzinfo = UTC,
            retracted: Callable[[list[str]], Collection[str]] | None = None) -> Path:
-    """Write the article's copy under `root/articles/`, as `markdown` lays it out, and return its path.
+    """Write the article's copy under `root/articles/`, as `markdown` lays it out, read-only, and return its path.
 
-    The copy goes to a temporary name and is renamed into place, so a reader never sees half a file. An OSError
-    means the copy was not written, as for an id whose path resolves outside `articles/`.
+    The copy goes to a temporary name, is made read-only and is renamed into place, so a reader never sees half a
+    file. Windows cannot rename over a read-only file, so there the copy it replaces is made writable first. An
+    OSError means the copy was not written, as for an id whose path resolves outside `articles/`.
     """
     folder = (root / "articles").resolve()
     path = (folder / f"{article.identity.id}.md").resolve()
@@ -512,7 +517,12 @@ def mirror(article: Article, root: Path, facts: list[Fact] | None = None, zone: 
     partial = path.with_name(f".{path.name}.partial")
     try:
         write_file(partial, markdown(article, facts, zone, retracted))
+        os.chmod(partial, stat.S_IREAD)
+        if not POSIX and path.exists():
+            os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
         os.replace(partial, path)
     finally:
+        if not POSIX and partial.exists():
+            os.chmod(partial, stat.S_IREAD | stat.S_IWRITE)
         partial.unlink(missing_ok=True)
     return path

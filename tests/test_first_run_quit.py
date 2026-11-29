@@ -81,8 +81,6 @@ def test_escape_names_a_collection_a_row_was_proposed_to_never_one_whose_curator
 
 def test_the_plain_accept_line_names_a_collection_a_row_was_proposed_to() -> None:
     pile = Pile([Listed("alpha/curator", "alpha", [], state="nothing"),
-                 Listed("parts/curator", "parts", [Row("left-out:1", "parts/curator", "parts", "Bolt", "not a part",
-                                                       left_out=True)]),
                  Listed("things/curator", "things", [Row("p_1", "things/curator", "things", "Alder Works")])])
     ran = CliRunner().invoke(click.command()(lambda: cli._accept_line(pile)), [], input="q\n")
     assert 'Accept admits the ticked ones, and the rest wait. Add with cerebro admit things/<slug> --title "<name>".' in ran.output

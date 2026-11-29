@@ -586,7 +586,7 @@ fact. If facts disagree, say so and cite both. Leave out anything you cannot
 cite.
 """
 OUTPUT = "\n# Output\n\n## Summary\n"
-FACTS = "evidence:\n  - facts: { window: last_90_days }   # the article's facts from the last 90 days\n"
+FACTS = "evidence:\n  - facts: { window: last_90_days }   # the facts that carry the article's keys, from the last 90 days\n"
 MANUAL = "heartbeat: [manual]   # try it with agents run, then set [change] once it reads well\n"
 SUBAGENTS_HINT = ("# subagents: [overview]   # files under subagents/ beside this one, each returns one part; "
                   "leave it out to write the whole article\n")
@@ -594,7 +594,6 @@ CURATOR = """---
 authority: {{ admit: false, archive: false, merge: false, split: false }}   # what this curator does on its own; a kind set false, or left out, waits for you in cerebro review
 evidence:
   - query: {{ from: facts, window: last_90_days }}   # what the sources say, to admit from
-  - held: {{}}   # the records your sources hold for {collection}, newest first
 heartbeat: [manual]   # try it with agents run, then set [change, daily] once it reads well
 ---
 

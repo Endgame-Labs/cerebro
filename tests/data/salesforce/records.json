@@ -21,8 +21,7 @@
    "title": "Regional Director"
   },
   "body": "",
-  "extract": "records",
-  "into": "people"
+  "extract": "records"
  },
  {
   "id": "001000000000001AAA",
@@ -50,8 +49,7 @@
    "website": "https://www.acme.example/"
   },
   "body": "",
-  "extract": "records",
-  "into": "accounts"
+  "extract": "records"
  },
  {
   "id": "001000000000004AAA",
@@ -79,8 +77,7 @@
    "website": "http://initech.example"
   },
   "body": "",
-  "extract": "records",
-  "into": "accounts"
+  "extract": "records"
  },
  {
   "id": "003000000000001AAA",
@@ -107,8 +104,7 @@
    "title": "Head of Procurement"
   },
   "body": "",
-  "extract": "records",
-  "into": "people"
+  "extract": "records"
  },
  {
   "id": "003000000000002AAA",
@@ -135,8 +131,7 @@
    "title": "CTO"
   },
   "body": "",
-  "extract": "records",
-  "into": "people"
+  "extract": "records"
  },
  {
   "id": "006000000000001AAA",
@@ -170,8 +165,7 @@
    "account": "001000000000001AAA"
   },
   "body": "Opportunity: Acme Corp renewal\nAccount: Acme Corp\nStage: Proposal/Price Quote\nAmount: 50000\nClose date: 2026-11-10\nProbability: 60\nType: Existing Business\nNext step: Send the revised quote\nOwner: Jane Doe\nLast changed: 2026-10-09T12:00:00Z\n",
-  "extract": "facts",
-  "into": "opportunities"
+  "extract": "facts"
  },
  {
   "id": "006000000000002AAA",
@@ -205,8 +199,7 @@
    "account": "001000000000001AAA"
   },
   "body": "Opportunity: Acme Corp expansion\nAccount: Acme Corp\nStage: Qualification\nAmount: 120000\nClose date: 2026-12-30\nOwner: Jane Doe\nLast changed: 2026-09-11T12:00:00Z\n",
-  "extract": "facts",
-  "into": "opportunities"
+  "extract": "facts"
  },
  {
   "id": "006000000000003AAA",
@@ -240,8 +233,7 @@
    "account": "001000000000001AAA"
   },
   "body": "Opportunity: Acme Corp pilot\nAccount: Acme Corp\nStage: Closed Won\nAmount: 10000\nClose date: 2026-06-13\nProbability: 100\nOwner: Jane Doe\nLast changed: 2026-06-13T12:00:00Z\n",
-  "extract": "records",
-  "into": "opportunities"
+  "extract": "records"
  },
  {
   "id": "006000000000004AAA",
@@ -275,8 +267,7 @@
    "account": "001000000000004AAA"
   },
   "body": "Opportunity: Initech platform\nAccount: Initech\nStage: Negotiation/Review\nAmount: 75000\nClose date: 2026-10-25\nOwner: John Roe\nLast changed: 2026-10-10T12:00:00Z\n",
-  "extract": "facts",
-  "into": "opportunities"
+  "extract": "facts"
  },
  {
   "id": "00T000000000001EAA",
@@ -300,8 +291,7 @@
    "subject": "Call about the renewal"
   },
   "body": "Logged activity: Call about the renewal\nAccount: Acme Corp\nDate: 2026-10-01\nStatus: Completed\nWith: Wile Coyote\nOwner: Jane Doe\n\nWile asked for a three-year price.\n",
-  "extract": "facts",
-  "into": ""
+  "extract": "facts"
  },
  {
   "id": "00U000000000001EAA",
@@ -324,8 +314,7 @@
    "kind": "meeting"
   },
   "body": "Event: Quarterly review\nAccount: Acme Corp\nStarts: 2026-10-06T12:00:00Z\nEnds: 2026-10-06T13:00:00Z\nLocation: Video call\nWith: Wile Coyote\nOwner: Jane Doe\n",
-  "extract": "facts",
-  "into": ""
+  "extract": "facts"
  },
  {
   "id": "02s000000000001AAA",
@@ -354,7 +343,6 @@
   },
   "body": "From: \"Wile Coyote\" <wile@acme.example>\nTo: jane.doe@vandelay.example\nDate: 2026-10-08T12:00:00Z\nSubject: Re: renewal quote\n\nThree years works if the price holds.\n",
   "extract": "facts",
-  "into": "",
   "carried": [
    "email",
    "domain"

@@ -1,5 +1,5 @@
-"""Who is on the workspace's own side is told by any spelling and follows its domains, and someone outside who shares
-their name never takes a note or a fact of theirs. Neutral names only: `things` and `parts`."""
+"""Who is on the workspace's own side is told by any spelling and follows its domains. Neutral names only: `things`
+and `parts`."""
 
 from __future__ import annotations
 
@@ -8,13 +8,11 @@ from typing import Any
 
 import pytest
 from test_held import ALL, CURATOR, PerAgent, hold
-from test_own_keys import NOW, curate, lay_out_workspace, told
+from test_own_keys import NOW
 
 from cerebro import Cerebro, Record
-from cerebro.agent import load_agent
 from cerebro.fakes import FakeExtraction, MemoryStore
 from cerebro.held import own_names, same_name
-from cerebro.identity import bound_to
 from cerebro.project import WorkspaceError
 from cerebro.scaffold import set_identity
 
@@ -23,7 +21,7 @@ AT = "2026-11-16T09:00:00Z"
 
 def marked(store: MemoryStore, *names: str, more: tuple[Record, ...] = ()) -> None:
     """A note held as a files source holds it: who on it is the workspace's own, under `ours`."""
-    hold(store, Record(id="notes/kickoff.md", source="notes", revision="1", at=AT, into="things",
+    hold(store, Record(id="notes/kickoff.md", source="notes", revision="1", at=AT,
                        keys={"attendees": [", ".join(["Ann Ross", *names])]}, fields={"ours": list(names)}),
          *more, source="notes")
 
@@ -71,50 +69,6 @@ def test_a_domain_made_the_workspaces_own_reaches_the_names_of_a_note_listed_bef
 
 
 # -- an outside namesake's article takes nothing of the own person's
-
-
-def test_an_own_persons_note_and_its_fact_never_bind_to_an_outside_namesakes_article(tmp_path: Path) -> None:
-    from cerebro.facts import Fact
-    from cerebro.identity import link
-
-    agents, store = lay_out_workspace(tmp_path), MemoryStore()
-    outside = Record(id="p7", source="notes", revision="1", at=AT, into="things",
-                     keys={"email": ["kim@birch.example"]}, fields={"name": "Kim Vale"})
-    marked(store, "Kim Vale", more=(outside,))
-    done = curate(store, load_agent(agents / "things" / "curator.md", agents), [
-        ("admit", {"article": "things/kim-vale", "record": {"source": "notes", "id": "p7"},
-                   "reason": "Someone at Birch, by her own record."})])
-    assert done.admitted == ["things/kim-vale"], told(done)
-    ours = Record(id="notes/kickoff.md", source="notes", revision="1", at=AT, into="things",
-                  keys={"attendees": ["Ann Ross, Kim Vale"]}, fields={"ours": ["Kim Vale"]})
-    fact = Fact(id="f1", text="Kim Vale sent Ann Ross the plan.", subject="Kim Vale", kind="event",
-                source="notes", record=ours.id, at=AT)
-    assert "things/kim-vale" not in bound_to(store, ours)
-    assert "things/kim-vale" not in link(store, fact, ours)
-
-
-def test_a_fact_linked_again_when_an_article_is_born_never_links_to_an_outside_namesake_by_an_own_name(
-        tmp_path: Path) -> None:
-    from types import SimpleNamespace
-
-    from cerebro.facts import Fact
-    from cerebro.runner import PassResult, _link_born
-
-    agents, store = lay_out_workspace(tmp_path), MemoryStore()
-    outside = Record(id="p7", source="notes", revision="1", at=AT, into="things",
-                     keys={"email": ["kim@birch.example"]}, fields={"name": "Kim Vale"})
-    marked(store, "Kim Vale", more=(outside,))
-    done = curate(store, load_agent(agents / "things" / "curator.md", agents), [
-        ("admit", {"article": "things/kim-vale", "record": {"source": "notes", "id": "p7"},
-                   "reason": "Someone at Birch, by her own record."})])
-    assert done.admitted == ["things/kim-vale"], told(done)
-    store.set_state("keys:notes", {"notes/kickoff.md": {"attendees": ["Ann Ross, Kim Vale"]}})
-    store.set_state("ours:notes", {"notes/kickoff.md": ["Kim Vale"]})
-    fact = Fact(id="f1", text="Kim Vale sent Ann Ross the plan.", subject="Kim Vale", kind="event",
-                source="notes", record="notes/kickoff.md", at=AT)
-    workspace = SimpleNamespace(store=store, extraction=SimpleNamespace(facts=lambda: [fact]), clock=lambda: NOW)
-    _link_born(workspace, PassResult())  # type: ignore[arg-type]
-    assert "things/kim-vale" not in store.articles_of("f1")
 
 
 def test_a_domain_no_longer_the_workspaces_own_takes_its_people_off_that_side_at_the_next_pass(tmp_path: Path) -> None:

@@ -162,18 +162,6 @@ def test_a_status_filter_reads_the_systems_status_whoever_wrote_one() -> None:
         assert _status(article) == "active"
 
 
-def test_what_holds_an_article_reads_no_models_claim_of_a_protected_field() -> None:
-    from cerebro.identity import held_by
-
-    store = MemoryStore()
-    for id in ("groups/a", "groups/x"):
-        store.create(Identity(id, "groups", id))
-    store.create(Identity("things/b", "things", "Beta"))
-    store.set_field("things/b", "linked", Property(["groups/a"], WRITER, AT))
-    store.set_field("things/b", "title", Property("groups/x", WRITER, AT))
-    assert held_by(store, "things/b", "groups") == ["groups/a"]
-
-
 def test_what_an_eval_shows_its_judge_holds_no_models_claim_of_a_protected_field() -> None:
     from cerebro.evals import Probe, _rules, _shown, _text
 

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import DESK, desk
 from mcp import Client
 from test_mcp import over_mcp
 from test_tokens import no_network  # noqa: F401  autouse: sockets reach 127.0.0.1 alone
@@ -125,9 +126,9 @@ def test_record_document_reaches_an_outside_agent_over_mcp_and_the_json_api_alik
 
     write(tmp_path)
     (tmp_path / "settings.yaml").write_text("{}\n")
-    notes = FakeConnector("local", [Record(id=rel, source="local", revision="1", at="2026-11-01",
+    notes = FakeConnector("local", [Record(id=rel, source="local", revision="1", at="2026-11-01", keys=DESK,
                                            body=text.split("\n\n", 1)[1]) for rel, text in FILES.items()])
-    workspace = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), connectors=[notes],
+    workspace = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), connectors=[notes],
                     clock=lambda: NOW, agent_run=ScriptedRun(lambda prompt: {}, clock=lambda: NOW))
     workspace.run_once()
 

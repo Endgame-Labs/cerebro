@@ -67,7 +67,7 @@ from .private import make_file, make_folder
 from .search import DurableIndex, Hit
 
 __all__ = [
-    "DEFAULT_PATH", "LOGS", "MENTIONS", "OPS", "RECORD", "RELATIONS", "SCHEMA_VERSION", "SETTINGS_KEYS", "SUBJECT", "TIES", "LogRow", "PropertyError", "SQLiteIndex", "SQLiteStore", "SchemaError", "Store",
+    "DEFAULT_PATH", "LOGS", "MENTIONS", "OPS", "RECORD", "SCHEMA_VERSION", "SETTINGS_KEYS", "SUBJECT", "TIES", "LogRow", "PropertyError", "SQLiteIndex", "SQLiteStore", "SchemaError", "Store",
     "StoreError", "StoreSettingsError", "Where", "check_id", "check_tie", "check_value", "check_where", "compares", "made_unique", "open_store", "order_key", "own_key",
     "scrubbed", "update_state",
 ]
@@ -80,7 +80,6 @@ OPS = ("=", "<", "<=", ">", ">=", "in")
 SUBJECT, MENTIONS, RECORD = "subject", "mentions", "record"
 
 TIES = (SUBJECT, MENTIONS, RECORD)
-RELATIONS = (SUBJECT, MENTIONS)  # what a fact says of an article, as a person or a caller is shown it
 
 # The named logs Cerebro writes, each a query can read: proposals and merges, every agent run, every MCP call, the
 # spend ledger. An app's own logs are named by the app.

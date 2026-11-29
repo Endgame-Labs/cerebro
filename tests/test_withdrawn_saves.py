@@ -20,8 +20,11 @@ from cerebro.store import SQLiteStore, Store
 NOW = datetime(2026, 11, 18, 9, tzinfo=UTC)
 YOU, DESK, AGENT = Caller("you", "person"), Caller("desk-agent", "person"), Caller("notes/article", "agent")
 DOC = "local/knowledge/discounts.md"
-V1 = Record(id=DOC, source="local", revision="sha256:aaa1", at="2026-09-01", body="The discount limit is 10%.")
-V2 = Record(id=DOC, source="local", revision="sha256:bbb2", at="2026-11-10", body="The discount limit is 15%.")
+TOPIC = {"topic": ["Discounts"]}  # the key the document carries, which the workspace's article has
+V1 = Record(id=DOC, source="local", revision="sha256:aaa1", at="2026-09-01", body="The discount limit is 10%.",
+            keys=TOPIC)
+V2 = Record(id=DOC, source="local", revision="sha256:bbb2", at="2026-11-10", body="The discount limit is 15%.",
+            keys=TOPIC)
 
 
 def make_store(kind: str, root: Path) -> Store:
@@ -43,7 +46,9 @@ def fresh_ids(monkeypatch: pytest.MonkeyPatch) -> None:
 def workspace_of(root: Path, kind: str, **options: Any) -> Cerebro:
     (root / "settings.yaml").write_text("{}\n")
     options.setdefault("extraction", FakeExtraction())
-    return Cerebro(root, store=make_store(kind, root), clock=lambda: NOW, trusted=True,
+    store = make_store(kind, root)
+    store.create(Identity("knowledge/discounts", "knowledge", "Discounts", keys=TOPIC))
+    return Cerebro(root, store=store, clock=lambda: NOW, trusted=True,
                    agent_run=ScriptedRun(lambda prompt: {}, clock=lambda: NOW), **options)
 
 

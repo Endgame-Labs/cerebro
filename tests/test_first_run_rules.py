@@ -6,12 +6,13 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from conftest import Mute
 from test_first_run import Script, carried, every_curator_weighs, review_rest, settled  # noqa: F401  (a fixture)
 from test_first_run_structure import by_record, lay_out_workspace, loose_and_its_holder, open_it
 
 from cerebro.first_run import KEY, Choices, run
 
-MEMBERS = "---\nevidence:\n  - held: {}\nheartbeat: [daily]\n---\n\nKeep the members.\n"
+MEMBERS = "---\nevidence:\n  - query: { from: facts }\nheartbeat: [daily]\n---\n\nKeep the members.\n"
 
 
 # -- a curator with nothing to weigh, and no source that answers questions, is left out with no model call
@@ -25,14 +26,13 @@ def test_a_curator_that_fetches_nothing_and_has_nothing_to_weigh_is_not_asked_an
     (root / "agents" / "members").mkdir()
     (root / "agents" / "members" / "curator.md").write_text(MEMBERS)  # no record goes into members
     said: list[str] = []
-    script = Script({"things/curator": [by_record("T1")], "parts/curator": []})
-    with open_it(root, script) as workspace:
+    script = Script({"things/curator": [], "parts/curator": []})
+    with open_it(root, script, source=Mute) as workspace:
         run(workspace, choose=None, say=said.append)
         assert workspace.store.state(KEY)["lists"]["members/curator"]["state"] == "empty"
         shown = lines(LocalApproval(workspace).pile())
         run(workspace, choose=Choices.starter, say=said.append)
-    assert "members/curator" not in script.ran  # neither at discovery nor after the build
-    assert {"things/curator", "parts/curator"} <= set(script.ran)
+    assert script.ran == []  # neither at discovery nor after the build
     assert not any("members" in line for line in [*said, *shown])  # never shown as reviewing, nor on the list
 
 
@@ -47,7 +47,7 @@ def test_a_declined_row_is_nothing_to_weigh(tmp_path: Path) -> None:
     (root / "agents" / "members").mkdir()
     (root / "agents" / "members" / "curator.md").write_text(no_held)
     script = Script({"things/curator": [], "parts/curator": []})
-    with open_it(root, script) as workspace:
+    with open_it(root, script, source=Mute) as workspace:
         declined = Proposal(id=f"p_{uuid.uuid4().hex[:12]}", kind="article.admit", target="members/kim-vale",
                             by=Caller("members/curator", "agent"), at="2026-11-01T09:00:00Z",
                             payload={"name": "Kim Vale", "collection": "members"}, reason="Named.",
@@ -97,7 +97,7 @@ def test_a_list_declined_whole_builds_nothing_and_the_next_run_asks_the_curators
         script.calls["things/curator"] = [by_record("T2")]
         again = run(workspace, choose=Choices.starter, say=lambda line: None)
         assert again is not None and script.ran.count("things/curator") > asked  # its curators are asked again
-        assert [row.name for row in again.pile.rows() if not row.left_out] == ["Birch Hall"]
+        assert [row.name for row in again.pile.rows()] == ["Birch Hall"]
         assert not in_first_run(workspace)
 
 
@@ -108,13 +108,13 @@ def test_a_first_run_that_proposes_nothing_says_so_names_the_hand_admit_and_no_o
 
     root = lay_out_workspace(tmp_path)
     script = Script({"things/curator": [], "parts/curator": []})
-    older = replace(thing("N1", "Old Note", "t-old"), at="2026-10-01T09:00:00Z", into="")  # bound to no collection
+    older = replace(thing("N1", "Old Note", "t-old"), at="2026-10-01T09:00:00Z")  # bound to no collection
     with open_it(root, script, [*RECORDS, older]) as workspace:
         out = run(workspace, choose=Choices.starter, say=lambda line: None)
     assert out is not None
     assert 'Nothing to propose: the wiki starts empty; add with cerebro admit parts/<slug> --title "<name>".' in out.lines
     assert not any(line.startswith("Nothing approved") for line in out.lines)
-    assert out.result.older and not any("older record" in line for line in out.result.notices)  # no article to rewrite
+    assert not any("older record" in line for line in out.result.notices)  # no article to rewrite
 
 
 # -- the curators of a round are asked side by side
@@ -209,73 +209,10 @@ def test_a_curators_last_line_with_a_terminal_escape_is_printed_clean() -> None:
     assert any(line.strip().startswith("Left out 1: a") for line in said)  # under its collection's menu row
 
 
-# -- a ticked held record is filed with that record
+# -- a curator that proposed nothing proposes at its own heartbeat
 
 
-def test_a_ticked_row_of_a_held_record_is_filed_with_that_record(tmp_path: Path) -> None:
-    from cerebro.records import proposals
-
-    script = Script({"things/curator": [by_record("T1")], "parts/curator": []})
-    with open_it(lay_out_workspace(tmp_path), script) as workspace:
-        run(workspace, choose=lambda pile: settled(pile, {row.id for row in pile.rows()}), say=lambda line: None)
-        [filed] = [p for p in proposals(workspace.store) if p.reason.startswith("left out: ")
-                   and p.payload.get("record") == {"source": "src", "id": "T2"}]
-    assert filed.status == "accepted"
-
-
-@pytest.mark.parametrize(("name", "said"), [("Thing {}", "its name holds"), ("Thing three", "its email key holds")])
-def test_a_ticked_row_whose_name_or_key_holds_a_value_saved_as_a_secret_since_it_was_kept_is_refused_and_files_no_admit(
-        tmp_path: Path, name: str, said: str) -> None:
-    from dataclasses import replace
-
-    from test_first_run_structure import RECORDS, thing
-
-    from cerebro.fakes import FakeSecrets
-    from cerebro.first_run import LocalApproval
-    from cerebro.records import InputError, proposals
-
-    value, secrets = "fake_deadbeefc0ffee0123456789abcdef", FakeSecrets()
-    kept = thing("T3", name.format(value), "t-three")
-    kept = replace(kept, keys={**kept.keys, "email": [value]})
-    with open_it(lay_out_workspace(tmp_path), Script({"things/curator": [by_record("T1")], "parts/curator": []}),
-                 [*RECORDS, kept], secrets=secrets) as workspace:
-        run(workspace, choose=None, say=lambda line: None)  # the list waits, the held row kept with it
-        secrets.set("vault", value)  # never read here
-        approval = LocalApproval(workspace)
-        [row] = [row for row in approval.pile().rows() if row.left_out and row.record == {"source": "src", "id": "T3"}]
-        assert row.keys["email"] == ["[secret]"]  # as a screen shows it
-        with pytest.raises(InputError, match=f"{said} a value the secrets store keeps"):
-            approval.apply(Choices(accept=[[row.id]]))
-        assert not [p for p in proposals(workspace.store) if p.reason.startswith("left out: ")]
-
-
-# -- a record on no list. A held record its curator neither proposed nor left out is a row of its Left out
-#    group, `not weighed`, for every collection
-
-
-def test_a_held_record_its_curator_neither_proposed_nor_left_out_is_listed_as_not_weighed(tmp_path: Path) -> None:
-    from test_first_run_structure import RECORDS, thing
-
-    from cerebro.first_run import LocalApproval, lines
-
-    script = Script({"things/curator": [by_record("T1")], "parts/curator": []})
-    with open_it(lay_out_workspace(tmp_path), script, [*RECORDS, thing("T3", "Cedar Row", "t-cedar")]) as workspace:
-        run(workspace, choose=None, say=lambda line: None)
-        pile = LocalApproval(workspace).pile()
-        things = next(listed for listed in pile.lists if listed.collection == "things")
-        assert ("Birch Hall", "not weighed") in [(row.name, row.reason) for row in things.left()]
-        assert things.said == "Left out 2: 2 not weighed"
-        assert [row.name for row in things.proposed()] == ["Alder Works"]  # what it proposed is not listed again
-        assert "    [ ] Birch Hall  things" in lines(pile)
-        LocalApproval(workspace).apply(settled(pile, {row.id for row in pile.rows()}))  # admitted if ticked
-        assert "things/birch-hall" in carried(workspace)
-
-
-# -- a curator that proposed nothing at discovery is not asked again after the build. It is
-#    asked at its own next heartbeat, still in proposal mode, since a person has decided nothing of it
-
-LEAVES_OUT = ("---\nevidence:\n  - held: {}\n  - query: { from: facts }\nheartbeat: [daily]\n"
-              "---\n\nKeep the members.\n")
+READS_A_FILE = "---\nevidence:\n  - files: [members.md]\nheartbeat: [daily]\n---\n\nKeep the members.\n"
 
 
 @pytest.mark.usefixtures("every_curator_weighs")
@@ -285,21 +222,19 @@ def test_a_curator_that_proposed_nothing_waits_for_its_own_heartbeat_and_propose
     from test_first_run_structure import NOW, RECORDS
 
     from cerebro import Cerebro
-    from cerebro.connector import Record
     from cerebro.fakes import FakeConnector, FakeExtraction
     from cerebro.records import proposals
 
-    kim = Record(id="M1", source="src", revision="1", at="2026-11-10T09:00:00Z", keys={"name": ["Kim Vale"]},
-                 fields={"name": "Kim Vale"}, body="Kim Vale.", into="members")  # something it reads, and passes over
     root = lay_out_workspace(tmp_path)
     (root / "agents" / "members").mkdir()
-    (root / "agents" / "members" / "curator.md").write_text(LEAVES_OUT)
+    (root / "agents" / "members" / "curator.md").write_text(READS_A_FILE)
+    (root / "members.md").write_text("Kim Vale joined.\n")  # something it reads, and passes over
     said: list[str] = []
     script = Script({"things/curator": [by_record("T1")], "parts/curator": [],
                      "members/curator": []})
     now = [NOW]
     with Cerebro(root, agent_run=script, extraction=FakeExtraction(), clock=lambda: now[0],
-                 connectors=[FakeConnector("src", [*RECORDS, kim])]) as workspace:
+                 connectors=[FakeConnector("src", list(RECORDS))]) as workspace:
         run(workspace, choose=Choices.starter, say=said.append)
         assert script.ran.count("members/curator") == 1  # not asked again in the pass that built
         assert not any("agents/members/curator.md" in line for line in said if line.startswith("stage     late"))
@@ -313,10 +248,10 @@ def test_a_curator_that_proposed_nothing_waits_for_its_own_heartbeat_and_propose
         assert waits.target == "members/kim-vale"  # still in proposal mode: it waits for a person
 
 
-# -- filing the checked left-out rows and deciding every row is one write, so a stop between them leaves nothing filed and nothing decided
+# -- deciding every row is one write, so a stop leaves nothing decided
 
 
-def test_a_stop_while_a_list_is_decided_leaves_nothing_filed_or_decided(tmp_path: Path) -> None:
+def test_a_stop_while_a_list_is_decided_leaves_nothing_decided(tmp_path: Path) -> None:
     import pytest
 
     from cerebro.first_run import LocalApproval
@@ -334,76 +269,9 @@ def test_a_stop_while_a_list_is_decided_leaves_nothing_filed_or_decided(tmp_path
 
         workspace.decide = stops  # type: ignore[method-assign]
         with pytest.raises(RuntimeError):
-            LocalApproval(workspace).apply(settled(pile, {row.id for row in pile.rows()
-                                                             if row.reason != "not weighed"}))
+            LocalApproval(workspace).apply(settled(pile, {row.id for row in pile.rows()}))
         workspace.decide = decide  # type: ignore[method-assign]
         assert sorted((p.id, p.status) for p in proposals(workspace.store)) == before
-
-
-# -- a header value two records share, such as a parent they name, makes them no same thing
-
-
-def test_a_held_record_sharing_a_header_value_with_a_proposed_one_is_still_on_a_list(tmp_path: Path) -> None:
-    from test_first_run_structure import RECORDS
-
-    from cerebro.connector import Record
-    from cerebro.first_run import LocalApproval
-
-    def call(id: str, name: str) -> Record:
-        return Record(id=id, source="src", revision="1", at="2026-11-10T09:00:00Z",
-                      keys={"name": [name], "parent": ["Alder Works"]}, fields={"name": name}, body=f"{name}.",
-                      into="things", carried=["parent"])  # a header line, as a files source carries it
-
-    records = [*RECORDS, call("C1", "Alder call one"), call("C2", "Alder call two")]
-    script = Script({"things/curator": [by_record("C1", path="things/alder-call-one")], "parts/curator": []})
-    with open_it(lay_out_workspace(tmp_path), script, records) as workspace:
-        run(workspace, choose=None, say=lambda line: None)
-        pile = LocalApproval(workspace).pile()
-        things = next(listed for listed in pile.lists if listed.collection == "things")
-        assert [row.name for row in things.proposed()] == ["Alder call one"]
-        assert "Alder call two" in [row.name for row in things.left()]  # on a list, not hidden by the shared parent
-
-
-# -- a held record no row speaks for is listed under the reason an earlier run gave it, else `not weighed`; records no
-#    admit takes are a row each, whatever name and address they share; each reason under a heading of its own,
-#    `Left out: <reason> (n)`; and named by its record, never by its file path
-
-
-def test_every_held_record_is_a_row_of_its_own_whatever_name_and_address_it_shares(tmp_path: Path) -> None:
-    from test_first_run_structure import RECORDS, part
-
-    from cerebro.first_run import LocalApproval
-
-    records = [*RECORDS, part("P7", "Kim Vale", email="kim@vale.example"), part("P8", "Kim Vale", email="kim@vale.example"),
-               part("P9", "Kim Vale", email="kim@other.example")]
-    script = Script({"things/curator": [], "parts/curator": [by_record("P1")]})
-    with open_it(lay_out_workspace(tmp_path), script, records) as workspace:
-        run(workspace, choose=None, say=lambda line: None)
-        parts = next(listed for listed in LocalApproval(workspace).pile().lists if listed.collection == "parts")
-        kims = [row for row in parts.left() if row.name == "Kim Vale"]  # no admit takes them, so each is a row
-        assert sorted(row.record["id"] for row in kims) == ["P7", "P8", "P9"]
-
-
-def test_held_rows_show_each_with_its_reason_and_a_file_record_by_its_name_not_its_path(
-        tmp_path: Path) -> None:
-    from test_first_run_structure import RECORDS
-
-    from cerebro.connector import Record
-    from cerebro.first_run import LocalApproval, lines
-
-    note = Record(id="local/calls/2026-11-10-cedar-check-in.md", source="src", revision="1",
-                  at="2026-11-10T09:00:00Z", keys={"parent": ["Alder Works"]}, body="A check-in.", into="things",
-                  carried=["parent"])  # a header line, as a files source carries it
-    script = Script({"things/curator": [by_record("T1")], "parts/curator": []})
-    with open_it(lay_out_workspace(tmp_path), script, [*RECORDS, note]) as workspace:
-        run(workspace, choose=None, say=lambda line: None)
-        pile = LocalApproval(workspace).pile()
-        things = next(listed for listed in pile.lists if listed.collection == "things")
-        assert [(row.reason, row.name) for row in things.left()] == [
-            ("not weighed", "Birch Hall"), ("not weighed", "2026-11-10-cedar-check-in")]
-        shown = lines(pile)
-        assert "    [ ] 2026-11-10-cedar-check-in  things" in shown and "          not weighed" in shown
-        assert not any("local/calls/" in line for line in shown)
 
 
 # -- a list declined whole starts afresh however it was declined: its session
@@ -736,7 +604,7 @@ def test_a_list_that_would_make_an_article_while_its_collection_compiles_decides
         workspace.store.set_state("lease:things/article", {"by": "another pass", "until": "2099-01-01T00:00:00Z"})
         pile = LocalApproval(workspace).pile()
         before = sorted((p.id, p.status) for p in proposals(workspace.store))
-        [alder, birch] = [row.id for row in pile.rows() if not row.left_out]
+        [alder, birch] = [row.id for row in pile.rows()]
         with pytest.raises(FirstRunError, match="a compile of things collection runs now"):
             LocalApproval(workspace).apply(Choices(accept=[[alder]], leave=[birch]))
         assert sorted((p.id, p.status) for p in proposals(workspace.store)) == before  # nothing decided

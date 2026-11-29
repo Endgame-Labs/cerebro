@@ -6,6 +6,7 @@ import json
 from collections.abc import Callable, Iterator
 
 import pytest
+from conftest import DESK
 from suites.lookup import *
 
 from cerebro.article import Identity
@@ -35,16 +36,15 @@ def _spoken() -> tuple[StoreLookup, FakeExtraction]:
     for id, text, speaker in (("call-1", "Pricing casework is the blocker.", "Nessa Torvik"),
                               ("call-2", "The case study ships Friday.", "Dan"),
                               ("call-3", "He asked for a demo.", "Aaron Case")):
-        extraction.extract(Record(id=id, source="calls", revision="1", at=f"2026-11-0{id[-1]}T09:00:00Z", body=text))
+        extraction.extract(Record(id=id, source="calls", revision="1", at=f"2026-11-0{id[-1]}T09:00:00Z", body=text,
+                                  keys=DESK))
         extraction.by_record[id][0].quotes[0].speaker = speaker
     return StoreLookup(MemoryStore(), extraction, clock=lambda: NOW), extraction
 
 
 def test_read_ranks_a_word_said_whole_before_one_it_starts_before_a_speakers_name() -> None:
-    lookup, extraction = _spoken()
-    lookup.store.create(Identity("deals/renewal", "deals", "Renewal"))
-    for fact in extraction.facts():
-        lookup.store.link(fact.id, ["deals/renewal"])
+    lookup, _ = _spoken()
+    lookup.store.create(Identity("deals/renewal", "deals", "Renewal", DESK))
     read = lookup.read(YOU, "deals/renewal", about="case")
     assert [f.record for f in read.facts] == ["call-2", "call-1", "call-3"]  # whole, then casework, then by name
     assert [f.record for f in lookup.read(YOU, "deals/renewal", about="prices").facts] == ["call-1"]  # pric-
@@ -151,13 +151,11 @@ def test_a_read_after_a_record_changed_gives_only_its_new_facts() -> None:
 
     you = Caller("you", "person")
     store, extraction = MemoryStore(), FakeExtraction()
-    store.create(Identity("projects/apollo", "projects", "Apollo"))
-    old = extraction.extract(Record(id="m", source="notes", revision="1", at="2026-11-01T09:00:00Z",
-                                    body="The review is in March.")).facts[0]
-    new = extraction.extract(Record(id="m", source="notes", revision="2", at="2026-11-02T09:00:00Z",
+    store.create(Identity("projects/apollo", "projects", "Apollo", DESK))
+    extraction.extract(Record(id="m", source="notes", revision="1", at="2026-11-01T09:00:00Z", keys=DESK,
+                              body="The review is in March."))
+    new = extraction.extract(Record(id="m", source="notes", revision="2", at="2026-11-02T09:00:00Z", keys=DESK,
                                     body="The review is in April.")).facts[0]
-    store.link(old.id, ["projects/apollo"])
-    store.link(new.id, ["projects/apollo"])
     assert [f.text for f in StoreLookup(store, extraction).read(you, "projects/apollo").facts] == [new.text]
 
 
@@ -248,12 +246,60 @@ def test_a_contradicted_fact_stands_in_a_search_a_read_and_an_articles_count() -
 
     extraction = FakeExtraction()
     [fact] = extraction.extract(Record(id="n1", source="notes", revision="1", at="2026-11-01T09:00:00Z",
-                                       body="Alder ships in March.")).facts
+                                       body="Alder ships in March.", keys=DESK)).facts
     extraction.by_record["n1"][0].status = "contradicted"  # as a fact of another record contradicts it
     lookup = StoreLookup(MemoryStore(), extraction, clock=lambda: NOW)
-    lookup.store.create(Identity("things/alder", "things", "Alder"))
-    lookup.store.link(fact.id, ["things/alder"])
+    lookup.store.create(Identity("things/alder", "things", "Alder", DESK))
     [found] = lookup.query(YOU, "", matching="Alder ships").items
     assert [f.id for f in found.folded] == [fact.id]  # the search finds it, folded into its article
     assert lookup.read(YOU, ["things/alder"]).linked["things/alder"] == [fact.id]
     assert "1 fact from notes" in markdown(lookup.store.article("things/alder"), extraction.facts(ids=[fact.id]))
+
+
+# -- what an article reads: its keys, the record it was admitted from, and the tells to it
+
+def test_a_read_with_a_limit_of_one_gives_the_fact_said_last() -> None:
+    from cerebro.lookup import reads
+
+    store, extraction = MemoryStore(), FakeExtraction()
+    store.create(Identity("projects/atlas", "projects", "Atlas", DESK))
+    for id, at, body in (("n1", "2026-11-01T09:00:00Z", "The review is in March."),
+                         ("n2", "2026-11-09T09:00:00Z", "The review is in April.")):
+        extraction.extract(Record(id=id, source="notes", revision="1", at=at, body=body, keys=DESK))
+    assert [f.text for f in reads(store, extraction, "projects/atlas", limit=1)] == ["The review is in April."]
+    from cerebro.identity import ADMITTED_FROM
+
+    extraction.extract(Record(id="n3", source="notes", revision="1", at="2026-11-12T09:00:00Z", body="It shipped."))
+    store.set_state(ADMITTED_FROM, {"notes:n3": ["projects/atlas"]})  # a fact it reads apart from its keys, said last
+    assert [f.text for f in reads(store, extraction, "projects/atlas", limit=1)] == ["It shipped."]
+
+
+def test_a_read_of_every_save_gives_a_replaced_fact_on_the_key_and_never_a_retracted_one() -> None:
+    from cerebro.lookup import reads
+
+    store, extraction = MemoryStore(), FakeExtraction()
+    store.create(Identity("projects/atlas", "projects", "Atlas", DESK))
+    extraction.extract(Record(id="m", source="notes", revision="1", at="2026-11-01T09:00:00Z", keys=DESK,
+                              body="The review is in March."))
+    extraction.extract(Record(id="m", source="notes", revision="2", at="2026-11-02T09:00:00Z", keys=DESK,
+                              body="The review is in April."))
+    [wrong] = extraction.extract(Record(id="w", source="notes", revision="1", at="2026-11-03T09:00:00Z", keys=DESK,
+                                        body="The review is cancelled.")).facts
+    extraction.retract(wrong.id)
+    assert sorted(f.text for f in reads(store, extraction, "projects/atlas", latest=False)) == [
+        "The review is in April.", "The review is in March."]
+
+
+def test_a_tell_to_a_keyless_article_and_one_to_the_path_merged_into_it_reach_its_evidence() -> None:
+    from cerebro.caller import Caller
+    from cerebro.lookup import reads
+
+    store, extraction = MemoryStore(), FakeExtraction()
+    for id, title in (("projects/atlas", "Atlas"), ("projects/atlas-old", "Atlas old")):
+        store.create(Identity(id, "projects", title))
+    lookup, you = StoreLookup(store, extraction), Caller("you", "person")
+    first = lookup.tell(you, "Atlas moved to March.", "projects/atlas", as_="fact")
+    store.append("merges", {"at": "2026-11-18T09:00:00Z", "redirect": "projects/atlas-old", "to": "projects/atlas",
+                            "path": "projects/atlas-old"})
+    later = lookup.tell(you, "Atlas hired a designer.", "projects/atlas-old", as_="fact")
+    assert sorted(f.id for f in reads(store, extraction, "projects/atlas")) == sorted([*first.facts, *later.facts])

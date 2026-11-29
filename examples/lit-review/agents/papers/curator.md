@@ -14,11 +14,13 @@ or the reading list marks it read. Each article is the review's working
 summary of one paper, for Ines while she writes and for her advisor before
 a meeting.
 
-Name each paper by its short citation exactly as the Paper: line of its
-reading notes and the paper column of the reading list write it, such as
-Halvorsen et al. 2023, so the notes and the list both land on it. When a
-paper is read again, its later note is the same paper: one paper, one
-article.
+Ask the reading source and the reading list for header_values with word
+set to paper: each row is a paper a reading note's Paper: line or a row of
+the list names. Name each paper by its short citation exactly as the row
+writes it, such as Halvorsen et al. 2023, and give it that citation as its
+paper key, so its article reads the notes and the list row of that paper.
+When a paper is read again, its later note is the same paper: one paper,
+one article.
 
 Leave out a paper the reading list marks dropped, or a note calls off topic,
 and a paper that sits on the list unread with no reading note yet. Say in

@@ -3,10 +3,10 @@ authority: { admit: true, archive: false, merge: false, split: false }   # what 
 evidence:
   - query: { from: calls, start: last_14_days }   # the calls of the last two weeks, each with its start and keys, so a recording finds its meeting
   - query: { from: accounts }                     # the accounts kept, so a call is linked to its account
-  - held: {}               # the records your sources hold for this collection, newest first
+  - query: { from: facts, window: last_14_days }   # what the sources say of the last two weeks, each fact with its record
 heartbeat: [change, daily]
-budget:                    # sized for the longest held list a run is shown, 500 records, and the mandate's fetches
-  tokens_per_run: 120000   # 30000 for the opening, the held list at about 50 tokens a record; 20000 for the last two weeks' calls; 30000 for the mandate's fetches; the rest for the replies
+budget:                    # sized for two weeks of facts and the mandate's fetches
+  tokens_per_run: 120000   # 30000 for the opening, the facts at about 50 tokens each; 20000 for the last two weeks' calls; 30000 for the mandate's fetches; the rest for the replies
   tool_calls: 60           # about 15 for the mandate's fetches, about 40 for the admits, proposals and archives, and 5 kept for deciding
 ---
 
@@ -15,14 +15,16 @@ budget:                    # sized for the longest held list a run is shown, 500
 Keep every call you took part in, and every call, past and upcoming, of an
 account the wiki holds or ought to. A call is one conversation: a meeting on
 your calendar, its recording, or your notes of it, and it has one article:
-the meeting, its recordings and its notes all land on it. Your held records
-are what your sources hold of each: calendar events, recordings and notes,
-each naming the articles it links to.
+the meeting, its recordings and its notes are all read by it. The facts in
+your evidence each name the record they come from: calendar events,
+recordings and notes the wiki reads, which an account's keys bring in.
 
 Your mandate is the list below. Each line
 names the shapes it asks. A line finds outside domains, and with them their
-calls, and you admit each held record of a domain a line found by
-its record, with the line's reason and the line's name, as written before its colon, in parentheses after it.
+calls: propose the account of a domain the wiki has none of, as below, so its
+calls are read, and admit each call record of that domain your facts name, by
+its record, with the line's reason and the line's name, as written before its
+colon, in parentheses after it.
 Name a meeting from your calendar by its title and the day it starts, such
 as Acme weekly 2026-11-23, so each date of a recurring meeting is a call of
 its own. Admit a call two lines find once, under the first.
@@ -40,22 +42,26 @@ its own. Admit a call two lines find once, under the first.
   for `calls_by_domain` with took_part set to anyone and limit set to 10.
   Reason: a call of an account your company talks to most.
 - calls of your accounts: once the working set holds articles, admit each
-  held record whose keys name one of them. Reason: one of your accounts was
-  on this call.
-- calls in your notes: a held call from a files source, such as your notes,
-  is one you took part in, since the notes are your own. Admit each by its
-  record, named for the call as its id gives it, with the keys it gives.
+  call record your facts name whose facts name one of them. Reason: one of
+  your accounts was on this call.
+- calls in your notes: a call record from a files source, such as your
+  notes, is one you took part in, since the notes are your own. Ask each files
+  source for `header_values` with word set to attendees: each row lists the
+  ids of its newest notes under `record_ids`. Admit each note by its record, as
+  {"source": the source, "id": one of those ids}, named for the call as its id
+  gives it. Give it no Attendees line as a key: that line names people, not
+  one call, and every later note with the same line would land on it.
   Reason: a call in your notes.
 
-One call, one article. A held recording or notes may be of a
-meeting this collection keeps already, when nothing has tied the two yet.
+One call, one article. A recording or notes may be of a meeting this
+collection keeps already.
 Before you admit one as a new article, look in your evidence for that
 meeting: a call article whose start is within a few minutes of the record's
 at, and that shares an outside attendee with it, by address or by domain.
-When exactly one fits, the record is that meeting: edit its article to add the key the
-held record shows that the article lacks, such as its gong_call_id or
-granola_meeting_id, with the reason: the recording of this meeting. The record
-then joins the article on the next pass. When two or more
+When exactly one fits, the record is that meeting: edit its article to give it
+the record's own id under the key its source names it by, such as gong_call_id
+or granola_meeting_id, with the reason: the recording of this meeting. The
+article then reads the record on the next pass. When two or more
 fit, or one fits only by domain and the times are far apart, admit it as its
 own article.
 

@@ -4,7 +4,6 @@ evidence:
   - query: { from: mcp-requests, window: last_14_days, signal: admit }
   - query: { from: calls, start: next_14_days }      # the conversations on your calendar soon
   - query: { from: facts, window: last_90_days }   # what the sources say, so a run also admits from the notes and calls already read
-  - held: {}                                       # the records your sources hold for accounts
 heartbeat: [change, daily]
 ---
 
@@ -77,33 +76,30 @@ company up as you look up a name, and admit it by the record that matches,
 with the meeting as the reason.
 
 Fetch channels from every Slack source each run. It returns the channels the
-source's file lists, each with the articles whose slack_channels binds it. When a listed channel
-belongs to one account, give that account the channel as a slack_channels key,
-so the whole channel lands on its article. A listed channel that no article
-carries and
-that belongs to one account is an admit signal: admit the account, the channel
-as the reason, under from your Slack channels (slack). Bind no channel that
-belongs to several accounts or to none. Take such a channel off an account that
-carries it.
+source's file lists. When a listed channel belongs to one account, give that
+account the channel as a slack_channels key, so its article reads the whole
+channel. A listed channel that no account has as a key, as find tells you by
+its id, and that belongs to one account is an admit signal: admit the account,
+the channel as the reason, under from your Slack channels (slack). Give no
+account a channel that belongs to several accounts or to none. Take such a
+channel off an account that has it.
 
 Fetch repositories from every GitHub source and projects, customers and
-customer_needs from every Linear source each run. Each row names under bound
-the articles that bind it. When a listed repository's name, description or topics name one
-account, or a listed project's name or a customer request on it names one
-account, by the customer's name or domains matching the account's, give that
-account the repository or project as a github_repos or linear_projects key, so
-its activity lands on that article. An account you admit for it goes under from
-the connected repositories (github) or from the connected teams' projects
-(linear). A customer request
-on an issue whose customer is one account binds that issue: fetch that source's
-issues and give the account the issue as a linear_issues key. A
-repository, project or issue that belongs to several accounts, such as a
-monorepo whose description names several, binds to every account it applies to:
-give each of them the key. When you
-cannot tell which accounts it applies to, bind it to every account in the
-working set, including the accounts you admit this run, and to each account
-you admit later; its row's bound shows which accounts bind it already. One
-that belongs to no account stays listed, and you bind it nowhere.
+customer_needs from every Linear source each run. When a listed repository's
+name, description or topics name one account, or a listed project's name or a
+customer request on it names one account, by the customer's name or domains
+matching the account's, give that account the repository or project as a
+github_repos or linear_projects key, so its article reads that activity. An
+account you admit for it goes under from the connected repositories (github)
+or from the connected teams' projects (linear). A customer request on an issue
+whose customer is one account names that issue: fetch that source's issues and
+give the account the issue as a linear_issues key. A repository, project or
+issue that belongs to several accounts, such as a monorepo whose description
+names several, goes to every account it applies to: give each of them the key.
+When you cannot tell which accounts it applies to, give it to every account in
+the working set, including the accounts you admit this run, and to each account
+you admit later; find tells you which accounts have it already. One that
+belongs to no account goes to none.
 
 Admit an account only when the record is that company. A search matches names,
 not companies: a record whose name matches while its domain, website or owner

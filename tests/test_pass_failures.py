@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 import pytest
 from click.testing import CliRunner
+from conftest import DESK, desk
 from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -171,7 +172,7 @@ def test_a_writer_whose_run_stops_at_its_budget_with_nothing_handed_in_fails_and
     from datetime import UTC, datetime, timedelta
 
     from cerebro import Record
-    from cerebro.fakes import FakeConnector, MemoryStore
+    from cerebro.fakes import FakeConnector
 
     at = [datetime(2026, 11, 17, 9, tzinfo=UTC)]
     (tmp_path / "agents" / "reports").mkdir(parents=True)
@@ -179,9 +180,9 @@ def test_a_writer_whose_run_stops_at_its_budget_with_nothing_handed_in_fails_and
     (tmp_path / "agents" / "reports" / "weekly.md").write_text(
         "---\nevidence:\n  - query: { from: facts, source: notes }\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n")
     notes = FakeConnector("notes", [Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z",
-                                           body="Note one.")])
+                                           body="Note one.", keys=DESK)])
     stand = Stand({"reports/weekly": "budget spent"})
-    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=lambda: at[0],
+    cerebro = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), clock=lambda: at[0],
                       connectors=[notes], agent_run=stand)
     first = cerebro.run_once()
     assert first.failed["reports/weekly"].startswith("run run_1: budget spent"), first
@@ -248,7 +249,7 @@ def test_a_writers_wait_on_one_article_is_not_ended_by_its_run_on_another(tmp_pa
 
     from cerebro import Record
     from cerebro.article import Identity
-    from cerebro.fakes import FakeConnector, MemoryStore, ScriptedRun
+    from cerebro.fakes import FakeConnector, ScriptedRun
 
     def cited(prompt: str) -> dict[str, str]:
         first = re.search(r"\[\^([^\]\s]+)\]", prompt.split("<evidence>")[-1])
@@ -266,7 +267,7 @@ def test_a_writers_wait_on_one_article_is_not_ended_by_its_run_on_another(tmp_pa
             return self.fine.run(agent, evidence, tools, budget)
 
     def note(id: str) -> Record:
-        return Record(id=id, source="notes", revision="1", at="2026-11-17T08:00:00Z", body=f"Note {id}.")
+        return Record(id=id, source="notes", revision="1", at="2026-11-17T08:00:00Z", body=f"Note {id}.", keys=DESK)
 
     at = [datetime(2026, 11, 17, 9, tzinfo=UTC)]
     notes, split = FakeConnector("notes", [note("n0")]), Split()
@@ -274,7 +275,7 @@ def test_a_writers_wait_on_one_article_is_not_ended_by_its_run_on_another(tmp_pa
     (tmp_path / "settings.yaml").write_text("compile: { concurrency: 1 }\n")
     (tmp_path / "agents" / "things" / "article.md").write_text(
         "---\nevidence:\n  - query: { from: facts, source: notes }\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n")
-    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=lambda: at[0],
+    cerebro = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), clock=lambda: at[0],
                       connectors=[notes], agent_run=split)
     for id in ("things/a", "things/b"):
         cerebro.store.create(Identity(id, "things", id, {}))

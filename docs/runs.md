@@ -38,7 +38,7 @@ On a terminal, `serve --once` shows each article as it is written, with its time
 
 1. **Read.** Each source lists what changed since last time.
 2. **Curate.** Each curator decides which articles its collection holds.
-3. **Extract.** New and changed records become facts, each linked to the articles it's about.
+3. **Extract.** New and changed records that an article reads become facts. An article reads a record that carries one of its keys, or the one it was admitted from.
 4. **Write.** Each agent whose evidence changed writes its articles. Cerebro checks each sentence against its facts before it lands.
 
 The pass prints a line for each thing it did:
@@ -83,22 +83,17 @@ by agents/projects/curator.md, agents/notes/curator.md
 [ ] Not grouped (1)
     [ ] Borealis  projects
           named once
-[ ] Left out (1)
-    [ ] Cygnus  projects
-          not weighed
 
-3 of 5 selected
+3 of 4 selected
 ```
 
 Each line is one article. What an article links to sits under it, by collection. Proposals of the same thing under two names are one line.
-
-When an article would take more than one record, a line under its name counts them, as `4 records`. The count is what that article binds when it lands. Two articles that share a key or a name may count the same records. A record that shares only its name with the article is not counted when its `email`, its `domain`, or any key a source weighs above 0 differs from the article's.
 
 One model call arranges the tree and says what to tick. When the checks refuse one of its joins, those lines stay apart, and a line says why. When it cannot arrange the tree at all, you see the order the curators filed them, with nothing ticked, and a line that says why.
 
 If a curator fails, the run ends with a line that says so, and that curator runs again on a later pass. A curator with nothing to read yet, such as one that reads only facts, proposes nothing at first. It runs once more once the sources are read, and you decide what it proposes then as a late list, the same way.
 
-Tick a line, and everything under it is ticked too. Untick it, and everything under it goes. A line you tick again on its own lands on its own, even when what it sits under stays unticked. Tick one under "Left out" to admit a record no curator proposed.
+Tick a line, and everything under it is ticked too. Untick it, and everything under it goes. A line you tick again on its own lands on its own, even when what it sits under stays unticked.
 
 Change what is ticked, then approve, or quit to keep nothing. What you leave unticked waits for you. `--yes` takes what the tree ticks, and the run ends by saying what waits:
 

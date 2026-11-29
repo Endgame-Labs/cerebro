@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 from click.testing import CliRunner
+from conftest import keyed
 from test_cli import _cites_each_fact
 
 from cerebro import Cerebro, cli
@@ -39,7 +40,7 @@ from cerebro.runner import run_forever, run_pass
 
 NOW = datetime(2026, 11, 18, 9, tzinfo=UTC)
 YOU = Caller("you", "person")
-CURATOR = "---\nauthority: { admit: true, archive: true, merge: true, split: true }\nevidence:\n  - held: {}\nheartbeat: [daily]\n---\n\nKeep the collection.\n"
+CURATOR = "---\nauthority: { admit: true, archive: true, merge: true, split: true }\nevidence:\n  - query: { from: facts }\nheartbeat: [daily]\n---\n\nKeep the collection.\n"
 KNOWLEDGE = "---\nauthority: { admit: true, archive: true, merge: true, split: true }\nevidence:\n  - query: { from: facts }\nheartbeat: [daily]\n---\n\nKeep the topics.\n"
 ARTICLE = ("---\nevidence:\n  - query: { from: facts, source: crm }\nheartbeat: [change]\n---\n\nWrite the account.\n\n"
            "# Output\n\n## Summary\n")
@@ -47,7 +48,7 @@ ARTICLE = ("---\nevidence:\n  - query: { from: facts, source: crm }\nheartbeat: 
 
 def account(id: str, name: str, domain: str, at: str = "2026-11-10T09:00:00Z") -> Record:
     return Record(id=id, source="crm", revision="1", at=at, keys={"domain": [domain], "name": [name]},
-                  fields={"name": name, "subject": name}, body=f"{name} asked for a renewal quote.", into="things")
+                  fields={"name": name, "subject": name}, body=f"{name} asked for a renewal quote.")
 
 
 RECORDS = [account("001A", "Alder Works", "alder.example"), account("001B", "Birch Yard", "birch.example"),
@@ -174,8 +175,8 @@ def review_rest(workspace: Cerebro, selected: Any = lambda row: False) -> Any:
     """A person at the first run's list who approves the rows `selected` and rejects every other proposed row in cerebro
     review, as one step: the list only approves, so declining a row is review's."""
     def choose(pile: Pile) -> Choices:
-        on = {row.id for row in pile.rows() if not row.left_out and selected(row)}
-        rest = [row.id for row in pile.rows() if not row.left_out and row.id not in on]
+        on = {row.id for row in pile.rows() if selected(row)}
+        rest = [row.id for row in pile.rows() if row.id not in on]
         if rest:
             workspace.call(YOU, "decide", {"reject": rest})
         return settled(pile, on)
@@ -184,7 +185,7 @@ def review_rest(workspace: Cerebro, selected: Any = lambda row: False) -> Any:
 
 def settled(pile: Pile, on: set[str]) -> Choices:
     """The choices of a list on which each article holding a row of `on` is ticked, and nothing else."""
-    return Choices.of(pile, [g for top in [*pile.groups, *pile.left()] for g in (top, *top.under)
+    return Choices.of(pile, [g for top in pile.groups for g in (top, *top.under)
                              if any(row.id in on for row in g.rows)])
 
 
@@ -216,7 +217,7 @@ def test_a_first_run_reads_the_sources_and_proposes_and_writes_and_compiles_noth
         assert again is not None and again.waits and script.ran == ["things/curator"]
 
 
-def test_the_plain_list_shows_each_article_with_its_reason_and_a_held_record_not_weighed_last(tmp_path: Path) -> None:
+def test_the_plain_list_shows_each_article_with_its_reason(tmp_path: Path) -> None:
     with open_it(lay_out_workspace(tmp_path), Script({"things/curator": list(ADMITS)})) as workspace:
         run(workspace, choose=None)
         shown = lines(LocalApproval(workspace).pile())  # no model has arranged it: the order filed, nothing ticked
@@ -224,9 +225,7 @@ def test_the_plain_list_shows_each_article_with_its_reason_and_a_held_record_not
                      "[ ] Not grouped (2)",
                      "    [ ] Alder Works  things", "          Two calls in November, last 2026-11-10. (you own (crm))",
                      "    [ ] Birch Yard  things", "          Replies both ways in 3 threads. (you own (crm))",
-                     "[ ] Left out (1)",
-                     "    [ ] Initech  things", "          not weighed",
-                     "", "0 of 3 selected", "  Left out 1: 1 not weighed"]
+                     "", "0 of 2 selected"]
 
 
 def test_a_group_of_more_than_ten_rows_shows_its_first_five() -> None:
@@ -268,32 +267,30 @@ def test_every_string_the_plain_list_shows_from_a_workspace_or_a_model_is_escape
     from cerebro.tree import plain as plain_groups
 
     bad = "\x1b[2J\r\x07\u202e"
-    rows = [Row("p_1", f"things/curator{bad}", f"things{bad}", f"Alder{bad}", f"why{bad}", path="things/alder"),
-            Row("left-out:1", f"things/curator{bad}", f"things{bad}", f"Initech{bad}", f"vendor{bad}", True)]
+    rows = [Row("p_1", f"things/curator{bad}", f"things{bad}", f"Alder{bad}", f"why{bad}", path="things/alder")]
     pile = Pile([Listed(f"things/curator{bad}", f"things{bad}", rows, note=f"did not finish{bad}")],
-                stopped=f"Discovery stopped{bad}", groups=plain_groups(rows[:1]), note=f"plain{bad}")
+                stopped=f"Discovery stopped{bad}", groups=plain_groups(rows), note=f"plain{bad}")
     text = "\n".join(lines(pile))
     assert not any(c in text for c in "\x1b\r\x07\u202e")
-    assert text.count("\\x1b[2J") == 11  # the agent, each name, collection and reason, both notes, the stop line,
+    assert text.count("\\x1b[2J") == 8  # the agent, the name, collection and reason, the list's note, the stop line,
     # and the collection's own line with its note
 
 
 # -- the decision ---------------------------------------------------------------------------------------------------
 
 
-def test_yes_approves_every_proposed_row_and_no_left_out_row_then_reads_and_compiles_them(
+def test_yes_approves_every_proposed_row_then_reads_and_compiles_them(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root, script = lay_out_workspace(tmp_path), Script({"things/curator": list(ADMITS)})
     monkeypatch.setattr(cli, "open_workspace", lambda root: open_it(root, script))
     done = CliRunner().invoke(main, ["serve", "--once", "--yes", "--workspace", str(root)])
     assert done.exit_code == 0, done.output
     out = done.output.splitlines()
-    assert "    [x] Alder Works  things" in out and "    [ ] Initech  things" in out and "[ ] Left out (1)" in out
-    assert "approved  every proposed article, and none left out, with --yes" in out
+    assert "    [x] Alder Works  things" in out and "approved  every proposed article, with --yes" in out
     assert "wrote     things/alder-works  articles/things/alder-works.md" in out
     assert "wrote     things/birch-yard  articles/things/birch-yard.md" in out
     with open_it(root, script) as workspace:
-        assert articles(workspace) == ["things/alder-works", "things/birch-yard"]  # Initech, left out, is not
+        assert articles(workspace) == ["things/alder-works", "things/birch-yard"]
         assert all(p.status == "accepted" and p.decided_by == (p.by if p.cites else YOU)  # the act is its curator's
                    for p in proposals(workspace.store))
         assert not in_first_run(workspace) and workspace.store.state(KEY)["status"] == "done"
@@ -396,20 +393,11 @@ def test_an_unchecked_row_waits_and_once_a_person_rejects_it_its_curators_admit_
         assert [p.status for p in proposals(workspace.store) if p.target == "things/birch-yard"] == ["rejected"]
 
 
-def test_a_left_out_row_the_person_ticks_is_filed_and_admitted(tmp_path: Path) -> None:
-    with open_it(lay_out_workspace(tmp_path), Script({"things/curator": list(ADMITS)})) as workspace:
-        run(workspace, choose=lambda pile: settled(pile, {r.id for r in pile.rows()}))
-        assert articles(workspace) == ["things/alder-works", "things/birch-yard", "things/initech"]
-        initech = next(p for p in proposals(workspace.store) if p.target == "things/initech" and not p.cites)  # not the act
-        assert initech.status == "accepted" and initech.decided_by == YOU and initech.reason == "left out: not weighed"
-        assert initech.payload["frontmatter"]["identity"]["domain"] == ["initech.example"]  # the held record's keys
-
-
 def test_a_person_s_no_given_while_the_list_is_open_stands_and_the_rest_of_what_is_ticked_lands(tmp_path: Path) -> None:
     with open_it(lay_out_workspace(tmp_path), Script({"things/curator": list(ADMITS)})) as workspace:
         run(workspace, choose=None)
         pile = LocalApproval(workspace).pile()
-        alder, birch = (r.id for r in pile.rows() if not r.left_out)
+        alder, birch = (r.id for r in pile.rows())
         workspace.call(YOU, "decide", {"reject": [{"id": alder, "reason": "not ours"}]})
         applied = LocalApproval(workspace).apply(Choices([[alder], [birch]]))
         assert applied.accepted == [birch] and applied.already == {alder: f"{alder} is already rejected"}
@@ -424,7 +412,7 @@ def test_an_agent_decides_none_of_the_list_and_nothing_lands_any_other_way(tmp_p
         with pytest.raises(NotAllowed, match="the first run's list: reports/weekly is not a caller, and only a caller "
                                               "decides it"):
             LocalApproval(workspace, agent).apply(Choices.starter(pile))
-        said = workspace.call(agent, "decide", {"accept": [r.id for r in pile.rows() if not r.left_out]}) or {}
+        said = workspace.call(agent, "decide", {"accept": [r.id for r in pile.rows()]}) or {}
         assert set(said["answers"].values()) == {"not yours to decide"}
         assert {p.status for p in proposals(workspace.store)} == {"waiting"} and articles(workspace) == []
         assert workspace.store.rows("proposals") and all(row.data["status"] == "waiting"
@@ -532,7 +520,7 @@ def test_the_late_lists_build_compiles_only_the_articles_it_admitted(tmp_path: P
     script = Moves({"things/curator": list(ADMITS), "topics/curator": list(TOPIC)})
     with open_it(lay_out_workspace(tmp_path, knowledge=True), script) as workspace:
         script.crm = workspace.connectors["crm"]
-        out = run(workspace, choose=lambda pile: Choices(accept=[[row.id] for row in pile.rows() if not row.left_out]))
+        out = run(workspace, choose=lambda pile: Choices(accept=[[row.id] for row in pile.rows()]))
         assert out is not None and out.late is not None and "topics/renewals" in articles(workspace)
         runs = {row.data["run"] for row in workspace.store.rows("agent-runs")
                 if row.data["agent"] == "things/article" and row.data["target"] == "things/alder-works"}
@@ -543,15 +531,14 @@ def test_the_build_reads_the_first_runs_14_days_and_the_rows_a_person_ticks_howe
         tmp_path: Path) -> None:
     on_the_cut = account("001E", "Birch Yard", "birch.example", at="2026-11-04T09:00:00Z")  # 14 days before NOW
     older = account("001O", "Alder Works", "alder.example", at="2026-10-01T09:00:00Z")  # older, of a row a person ticks
-    ticked = account("001D", "Cedar Mill", "cedar.example", at="2026-09-01T09:00:00Z")  # older, and a person ticks it
     fields = replace(account("001R", "Alder Works", "alder.example", at="2026-10-01T09:00:00Z"), extract="records")
     own = account("001P", "Pine Row", "pine.example", at="2026-09-01T09:00:00Z")  # older, its curator admits it alone
     keyed = account("001K", "Elm Court", "elm.example", at="2026-09-01T09:00:00Z")  # older, its row admitted by keys
     carries = replace(keyed, id="002K", keys={"domain": ["elm.example"]}, carried=["domain"],
-                      fields={"name": "Elm Court visit"})  # of the row's own collection, only carrying its key
-    part = replace(keyed, id="005K", keys={"domain": ["elm.example"]}, into="parts")  # its key names the row
-    logged = replace(part, id="003K", into="")  # of no collection, though its key names the row
-    topic = replace(carries, id="004K", keys={"domain": ["alder.example"], "topic": ["renewals"]}, into="topics",
+                      fields={"name": "Elm Court visit"})  # only carrying the row's key
+    part = replace(keyed, id="005K", keys={"domain": ["elm.example"]})  # its key names the row
+    logged = replace(part, id="003K")  # its key names the row too
+    topic = replace(carries, id="004K", keys={"domain": ["alder.example"], "topic": ["renewals"]},
                     fields={"name": "Renewals"})  # older, of a row the late list approves
     by_keys = ("admit", {"article": "things/elm-court",
                          "frontmatter": {"title": "Elm Court", "identity": {"domain": ["elm.example"]}},
@@ -562,7 +549,7 @@ def test_the_build_reads_the_first_runs_14_days_and_the_rows_a_person_ticks_howe
     script = Script({"things/curator": [*ADMITS, by_keys], "topics/curator": [late]})
     extraction, clock = FakeExtraction(), [NOW]
     with Cerebro(lay_out_workspace(tmp_path, knowledge=True), agent_run=script, extraction=extraction,
-                 clock=lambda: clock[0], connectors=[FakeConnector("crm", [*RECORDS, on_the_cut, older, ticked, fields,
+                 clock=lambda: clock[0], connectors=[FakeConnector("crm", [*RECORDS, on_the_cut, older, fields,
                                                                          own, keyed, carries, part, logged,
                                                                          topic])]) as workspace:
         script.store = workspace.store
@@ -570,20 +557,18 @@ def test_the_build_reads_the_first_runs_14_days_and_the_rows_a_person_ticks_howe
         clock[0] = NOW + timedelta(days=8)  # a person decides it a week later
         pile = LocalApproval(workspace).pile()
         LocalApproval(workspace).apply(Choices([[row.id] for row in pile.rows() if row.record and row.record["id"] in
-                                                {"001A", "001B", "001D"} or row.name == "Elm Court"]))
+                                                {"001A", "001B"} or row.name == "Elm Court"]))
         script.calls["things/curator"] = [("admit", {"article": "things/pine-row",
                                                      "frontmatter": {"title": "Pine Row"},
                                                      "record": {"source": "crm", "id": "001P"},
                                                      "reason": "Named in a fetched row."})]
-        out = run(workspace, choose=lambda late: Choices([[row.id] for row in late.rows() if not row.left_out]))
-        assert {f.record for f in extraction.facts()} == {"001A", "001B", "001D", "001E", "001K", "001O", "004K"}
-        held = {key.split(":")[2] for key in script.shown["things/curator"] if key.startswith("held:")}
-        assert held == {"001A", "001B", "001C", "001E"}  # what its curator is shown: the same 14 days
-        assert out.result.notices[-1] == ("The wiki starts from the last 14 days. cerebro serve reads 3 older "
-                                          "records on its next passes and rewrites the articles they change.")
+        out = run(workspace, choose=lambda late: Choices([[row.id] for row in late.rows()]))
+        assert {f.record for f in extraction.facts()} == {"001A", "001B", "001E", "001K", "001O", "003K", "004K", "005K"}
+        assert out.result.notices[-1] == ("The wiki starts from the last 14 days. cerebro serve reads 1 older "
+                                          "record on its next pass and rewrites the articles it changes.")
         clock[0] += timedelta(hours=5)
         workspace.run_once(scheduled=True)  # a pass of serve once the source is due
-        assert {"001P", "002K", "003K", "005K"} <= {f.record for f in extraction.facts()}
+        assert {"001P", "002K"} <= {f.record for f in extraction.facts()}
 
 
 def test_off_a_terminal_a_late_list_waits_with_the_line_that_names_the_review_command(tmp_path: Path) -> None:
@@ -704,7 +689,7 @@ def test_a_persons_own_admit_lands_and_the_first_run_still_begins_for_the_curato
 # -- the list as shown and the estimate ----------------------------------------------------------------------------
 
 
-CALLS = "---\nauthority: { admit: true, archive: true, merge: true, split: true }\nevidence:\n  - held: {}\nheartbeat: [daily]\n---\n\nKeep the calls.\n"
+CALLS = "---\nauthority: { admit: true, archive: true, merge: true, split: true }\nevidence:\n  - query: { from: facts }\nheartbeat: [daily]\n---\n\nKeep the calls.\n"
 
 
 def aimed_first_run(tmp_path: Path) -> tuple[Cerebro, Any]:
@@ -728,13 +713,13 @@ def test_an_admit_into_another_collection_is_a_row_of_that_collections_list_and_
     workspace, out = aimed_first_run(tmp_path)
     with workspace:
         things = next(listed for listed in LocalApproval(workspace).pile().lists if listed.collection == "things")
-        assert ("Hooli", "visits/curator") in [(row.name, row.agent) for row in things.proposed()]
+        assert ("Hooli", "visits/curator") in [(row.name, row.agent) for row in things.rows]
         assert out is not None and not any("waits with its collection's curator" in line for line in out.lines)
         shown = lines(LocalApproval(workspace).pile())
         hooli_at = next(n for n, line in enumerate(shown) if "Hooli" in line)
         assert [n for n, line in enumerate(shown) if "its curator carries it out on its next run" in line] == [
             hooli_at + 2], shown  # under its reason, and under no row its own curator filed
-        run(workspace, choose=lambda pile: Choices(accept=[[row.id] for row in pile.rows() if not row.left_out]))
+        run(workspace, choose=lambda pile: Choices(accept=[[row.id] for row in pile.rows()]))
         [hooli] = [p for p in proposals(workspace.store) if p.target == "things/hooli"]
         assert hooli.status == "accepted" and not carried_out(hooli)  # an ask: the curator of things carries it out
         assert "things/hooli" not in [identity.id for identity in working_set(workspace.store)]
@@ -919,7 +904,7 @@ def test_a_long_lived_serve_off_a_terminal_holds_the_list_says_so_once_and_goes_
         tmp_path: Path) -> None:
     now = [NOW]
     crm = FakeConnector("crm", list(RECORDS))
-    note = replace(account("001D", "Hooli", "hooli.example"), into="")  # a record a normal pass would extract
+    note = replace(account("001D", "Hooli", "hooli.example"))  # a record a normal pass would extract
     passes: list[Any] = []
 
     def sleep(seconds: float) -> None:  # past the source's freshness window, so each pass checks it again
@@ -947,24 +932,25 @@ def test_a_long_lived_serve_off_a_terminal_holds_the_list_says_so_once_and_goes_
         workspace.decide(YOU, accept=[p.id for p in rest])  # as a person's token would over the API
         run_forever(workspace, interval=30, stop=lambda: len(passes) >= 5, sleep=sleep, on_pass=passes.append)
         assert passes[4].compiled == [rest[0].target] and articles(workspace) == [rest[0].target]
-        assert "001D" in {f.record for f in workspace.extraction.facts()}  # held for the first run, read once decided
+        assert "001D" not in {f.record for f in workspace.extraction.facts()}  # held for the first run, and no article has its key
 
 
 def test_distill_in_a_first_run_extracts_only_what_is_listed_new_and_says_how_many_records_wait(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    held = replace(account("n1", "Kestrel Foods", "kestrel.example"), into="")  # in scope, held by discovery
+    held = replace(account("n1", "Kestrel Foods", "kestrel.example"))  # in scope, held by discovery
     crm, extraction = FakeConnector("crm", [*RECORDS, held]), FakeExtraction()
     script = Script({"things/curator": list(ADMITS)})
     monkeypatch.setattr(cli, "open_workspace", lambda root: Cerebro(root, agent_run=script, extraction=extraction,
                                                                 clock=lambda: NOW, connectors=[crm]))
     root = lay_out_workspace(tmp_path)
     assert CliRunner().invoke(main, ["serve", "--once", "--workspace", str(root)]).exit_code == 2
-    crm.add(replace(account("n2", "Larkspur Media", "larkspur.example"), into=""))  # new, and in scope
+    keyed(root, "things/larkspur-media", {"domain": ["larkspur.example"]})
+    crm.add(replace(account("n2", "Larkspur Media", "larkspur.example")))  # new, and an article has its key
     distilled = CliRunner().invoke(main, ["distill", "--workspace", str(root)])
     assert distilled.exit_code == 0, distilled.output
     assert {f.record for f in extraction.facts()} == {"n2"}  # never n1, which discovery holds
     assert distilled.output.splitlines()[-1] == (
-        "waiting   a first run is waiting, and 4 records are held for it, extracted only once its list is decided: "
+        "waiting   a first run is waiting, and what the sources list is read only once its list is decided: "
         "run cerebro serve --once at a terminal, or decide it with cerebro review")
 
 
@@ -984,29 +970,3 @@ def test_a_curators_discovery_run_is_its_schedules_run_so_a_pass_the_same_day_do
         assert later.ran.count("things/curator") == 1
 
 
-PARTS = ("---\nauthority: { admit: true, archive: true, merge: true, split: true }\nevidence:\n  - query: { from: facts }\n  - held: {}\n"
-         "heartbeat: [change, daily]\n---\n\nKeep the parts.\n")
-
-
-def test_after_a_first_run_a_pass_the_same_day_runs_by_change_only_the_curator_whose_evidence_the_build_moved(
-        tmp_path: Path) -> None:
-    root = lay_out_workspace(tmp_path)
-    (root / "agents" / "parts").mkdir(parents=True)
-    (root / "agents" / "parts" / "curator.md").write_text(PARTS)  # reads a held record, and facts once there are any
-    records = [*RECORDS, replace(account("p1", "Nessa Torvik", "alder.example"), into="parts")]
-    script, extraction = Script({"things/curator": list(ADMITS)}), FakeExtraction()
-    with Cerebro(root, agent_run=script, extraction=extraction, clock=lambda: NOW,
-                 connectors=[FakeConnector("crm", list(records))]) as workspace:
-        script.store = workspace.store
-        run(workspace, choose=Choices.starter)  # the curators' discovery: the yes made what they proposed
-        assert not in_first_run(workspace) and sorted(a for a in script.ran if a.endswith("curator")) == [
-            "parts/curator", "things/curator"]
-        before = len(script.ran)
-        assert extraction.facts()  # the build extracted facts, which the parts curator never read
-    with Cerebro(root, agent_run=script, extraction=extraction, clock=lambda: NOW + timedelta(hours=2),
-                 connectors=[FakeConnector("crm", list(records))]) as workspace:
-        script.store = workspace.store
-        done = run_pass(workspace)  # a second serve --once, the same day
-        assert [a for a in script.ran[before:] if a.endswith("curator")] == ["parts/curator"]
-        assert done.due == {"parts/curator": "change"}
-        assert done.skipped["things/curator"].startswith("heartbeat is daily: it ran this period")

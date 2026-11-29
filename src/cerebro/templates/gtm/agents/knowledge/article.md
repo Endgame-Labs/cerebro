@@ -1,7 +1,7 @@
 ---
 evidence:
-  - facts: { mentions: true }                   # every fact on the topic, and every fact that names it or an alias, such as a rep's line on a call, whatever its date, each document as its latest revision gives it
-  - facts: { mentions: true, latest: false }    # then what the earlier saves of those documents gave that their latest save no longer does
+  - facts: {}                    # the facts of the topic's document and of its keys, whatever their date, each document as its latest revision gives it
+  - facts: { latest: false }     # then what the earlier saves of those documents gave that their latest save no longer does
   # a run may also call query with source facts and filters { record: <a document's citation source>, latest: false } for every revision of one document it cites, where read gives its latest revision alone
 heartbeat: [change, weekly]
 ---
@@ -13,15 +13,19 @@ team works on it, for a rep who wants the answer before a call. Every claim
 ends with the citation of the fact it rests on, and so does every number and
 date you write.
 
-Your evidence holds the topic's facts. Each fact's quote line names its
-source record: a document, such as
+Your evidence holds the facts of the topic's document and of its keys.
+Before you write, read your own article for its name and aliases, then call
+query with source facts and matching set to its name, and again for each
+alias: that finds the facts anywhere that name the topic, such as what a rep
+said on a call about an account. A search finds what is close to its words,
+not everything: use each fact it finds that speaks to the topic, and leave
+out the rest. Each fact's quote line names its source record: a document,
+such as
 local:record:local/knowledge/pilot-playbook-v2.md, or a call, where the quote
 names who spoke. A document edited in place is its newest version: your
 evidence holds what its latest revision says, and should two facts of one
 document still give different dates, the claims of the later date are the
-document as it stands. It also holds the facts anywhere that name the topic or
-an alias, such as what a rep said on a call about an account: use each one
-that speaks to the topic. A fact whose document is flagged stale has a
+document as it stands. A fact whose document is flagged stale has a
 line under it that says so: flagged while a person decides, or out of date
 as a person marked it. A fact of the same document with no such line, such
 as one a newer revision gave, holds as any other.

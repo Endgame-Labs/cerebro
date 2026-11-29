@@ -49,6 +49,7 @@ from typing import Any
 import yaml
 
 from cerebro.app import Cerebro
+from cerebro.lookup import reads
 from cerebro.records import _slug
 from cerebro.run import AgentRun
 
@@ -92,7 +93,6 @@ TEAM_CURATOR = """---
 authority: { admit: true, archive: false, merge: false, split: false }
 evidence:
   - query: { from: facts, window: last_90_days }
-  - held: {}
 heartbeat: [change, daily]
 ---
 
@@ -268,7 +268,7 @@ def team_checked(workspace: Cerebro, articles: list[dict[str, Any]]) -> list[str
         if not mine:
             reasons.append(f"{name} has no article in {TEAM} keyed by {address}")
             continue
-        tied = workspace.store.facts_of(mine[0])
+        tied = [f.id for f in reads(workspace.store, workspace.extraction, mine[0])]
         records = {facts[f].record for f in tied if f in facts}
         print(f"team     {mine[0]}: {len(tied)} facts from {len(records)} records")
         if not tied:

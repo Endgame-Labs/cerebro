@@ -41,6 +41,7 @@ from cerebro.app import Cerebro
 from cerebro.budget import LOG
 from cerebro.compile import INBOX
 from cerebro.facts import FACTOID_DECISION
+from cerebro.lookup import reads
 from cerebro.models import Decider, Decision, TokenCount, cost
 from cerebro.records import sentences
 
@@ -219,9 +220,9 @@ def main() -> int:
                 reasons.append(f"6: the pass did not rewrite {ARTICLE}")
             elif INBOX not in prompt or "old pricing" not in prompt:
                 reasons.append("6: the instruction did not reach the agent's prompt")
-            linked = set(workspace.store.facts_of(ARTICLE))
+            linked = {f.id for f in reads(workspace.store, workspace.extraction, ARTICLE)}
             if not set(both["facts"] + states["facts"]) <= linked:
-                reasons.append("6: the told facts are not all linked to the article")
+                reasons.append("6: the article does not read every told fact")
             article = workspace.store.article(ARTICLE)
             body = "\n".join(s.text for s in article.compilations) if article else ""
             print(body)

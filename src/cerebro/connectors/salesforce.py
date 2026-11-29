@@ -7,14 +7,12 @@ are about, and the emails related to it. What is logged on an id read for the fi
 window, and from then on by `SystemModstamp` since the last pass, less a half hour of lookback for a clock that runs
 ahead of the org's. No record is read because another one is handed in.
 
-Accounts, contacts and users land by the mapping under `objects:` in the source file, the default one when it names
+Accounts, contacts and users read by the mapping under `objects:` in the source file, the default one when it names
 none: their keys are the mapping's identity fields, and their fields its properties, with a reference to a user
-read as `me` for the login itself, else the user's email. An opportunity is a deal, and lands in the opportunities
-collection on an article of its own, bound by its id alone: its fields are the deal's properties, a date as
-YYYY-MM-DD, an amount and a probability as numbers, whether it is closed and won as booleans, its owner as an
-account's is, and its account by the account's id. Its account is no key, so its fields never land on the account's
-article. Its facts reach its account through its links, which
-name its id. Its owner is a field of the deal, never a link: a fact of the deal is not about its owner. Opportunities, tasks, events and emails are read for
+read as `me` for the login itself, else the user's email. An opportunity is a deal, keyed by its id alone: its
+fields are the deal's properties, a date as YYYY-MM-DD, an amount and a probability as numbers, whether it is closed
+and won as booleans, its owner as an account's is, and its account by the account's id. Its account is no key of
+it, and its facts reach its account through its links, which name its id. Its owner is a field of the deal, never a link: a fact of the deal is not about its owner. Opportunities, tasks, events and emails are read for
 extraction: their body is their text as header lines and then their long text, an email's reduced to what its
 sender newly wrote, as `gmail_text.reduce` says. A closed deal not changed inside the window lands and is not
 extracted. A task is a logged activity and its
@@ -97,10 +95,7 @@ _ASKS = ("", "changes", "full")
 LIMIT_PAUSE = timedelta(minutes=15)
 MAX_BODY = 64 << 20
 SOURCE_KEYS = ("org", "objects", "opportunities", "extract", "window", "freshness", "full_every")
-REFUSED_KEYS = {"into": "a salesforce source lands each object where objects: says, as objects: { Account: { into: "
-                        "accounts } }: delete into"}
 _CURSOR = "sf1."
-DEALS = "opportunities"  # the collection a deal lands in
 CURRENCY = "CurrencyIsoCode"  # an org with one currency has no such field, and names that currency nowhere
 DEAL_SETTINGS = ("default_currency",)
 _GONE = "gone"
@@ -116,11 +111,11 @@ PREFIXES = {"001": ACCOUNT, "003": CONTACT, "005": USER, "006": OPPORTUNITY, "00
 
 # The mapping a source file without `objects:` reads: the gtm template's, which a person may change in the file.
 DEFAULT_OBJECTS: dict[str, dict[str, Any]] = {
-    ACCOUNT: {"into": "accounts", "identity": {"salesforce_id": "Id", "name": "Name", "domain": "Website"},
+    ACCOUNT: {"identity": {"salesforce_id": "Id", "name": "Name", "domain": "Website"},
               "fields": {"owner": "OwnerId", "industry": "Industry", "website": "Website"}},
-    CONTACT: {"into": "people", "identity": {"salesforce_id": "Id", "name": "Name", "email": "Email"},
+    CONTACT: {"identity": {"salesforce_id": "Id", "name": "Name", "email": "Email"},
               "fields": {"account": "AccountId", "title": "Title"}},
-    USER: {"into": "people", "identity": {"salesforce_id": "Id", "name": "Name", "email": "Email"},
+    USER: {"identity": {"salesforce_id": "Id", "name": "Name", "email": "Email"},
            "fields": {"title": "Title"}},
 }
 # The questions a curator may ask the source with `ask`, each with the params it takes.
@@ -727,7 +722,6 @@ def _unique(ids: Iterable[str]) -> list[str]:
 
 @dataclass
 class _ObjectMap:
-    into: str
     identity: dict[str, str]
     fields: dict[str, str]
 
@@ -750,7 +744,7 @@ class _ObjectMap:
 
 
 # The keys of each object's mapping under `objects:`, which `_mapping` reads.
-OBJECT_KEYS = ("into", "identity", "fields")
+OBJECT_KEYS = ("identity", "fields")
 # The keys a file may hold under a mapping of its own, by where the mapping stands, `*` for any one key.
 NESTED_KEYS = {("objects", "*"): OBJECT_KEYS, ("opportunities",): DEAL_SETTINGS}
 
@@ -759,7 +753,8 @@ def _mapping(source: SourceFile) -> dict[str, _ObjectMap]:
     label = f"sources/{source.name}.yaml"
     objects = source.settings.get("objects") or DEFAULT_OBJECTS
     if not isinstance(objects, dict):
-        raise SourceError(f"{label} objects: write a mapping by object, as objects: {{ Account: {{ into: accounts }} }}")
+        raise SourceError(f"{label} objects: write a mapping by object, as objects: {{ Account: {{ identity: "
+                          "{{ salesforce_id: Id }} }} }}")
     found = {}
     for object, raw in objects.items():
         where = f"{label} objects.{object}"
@@ -767,9 +762,6 @@ def _mapping(source: SourceFile) -> dict[str, _ObjectMap]:
             raise SourceError(f"{where}: the connector maps {', '.join(MAPPED)}, and reads opportunities, tasks, "
                               f"events and emails for extraction on its own: delete it")
         raw = raw if isinstance(raw, dict) else {}
-        into = str(raw.get("into") or "")
-        if not into:
-            raise SourceError(f"{where}.into is required: name the collection its records land in")
         parts = {}
         for part in ("identity", "fields"):
             block = raw.get(part) or {}
@@ -781,9 +773,9 @@ def _mapping(source: SourceFile) -> dict[str, _ObjectMap]:
                     raise SourceError(f"{where}.{part}.{key}: {name!r} is not a field this connector reads: write a "
                                       f"Salesforce field name, such as Industry or Owner.Name")
         if "salesforce_id" not in parts["identity"]:
-            raise SourceError(f"{where}.identity needs salesforce_id, as salesforce_id: Id, which links its records "
-                              f"to the articles they land on")
-        found[object] = _ObjectMap(into, parts["identity"], parts["fields"])
+            raise SourceError(f"{where}.identity needs salesforce_id, as salesforce_id: Id, which names each of "
+                              "its records")
+        found[object] = _ObjectMap(parts["identity"], parts["fields"])
     return found
 
 
@@ -1161,8 +1153,7 @@ class SalesforceConnector(Connector):
         when = _time(stamp)
         record = Record(id=id, source=self.name, revision=stamp + "+" + hashlib.sha256(landing.encode()).hexdigest()[:12],
                         at=_stamp(when) if when else "", url=self._url(session, object, id), keys=keys,
-                        links=[link for link in links if link != id], fields=fields, body="", extract="records",
-                        into=mapping.into)
+                        links=[link for link in links if link != id], fields=fields, body="", extract="records")
         return _Found(record, stamp)
 
     def _distilled(self, session: _Session, object: str, row: dict[str, Any]) -> _Found | None:
@@ -1203,7 +1194,7 @@ class SalesforceConnector(Connector):
         changed = _time(_text(row, "LastModifiedDate"))
         if floor is not None and fields["is_closed"] is True and (changed is None or changed < floor):
             record.extract = "records"  # closed, and not changed inside the window
-        record.keys, record.fields, record.into = {"salesforce_id": [record.id]}, fields, DEALS
+        record.keys, record.fields = {"salesforce_id": [record.id]}, fields
         owner = id18(_text(row, "OwnerId"))  # a pointer on the deal, never what its facts are about
         record.links = [link for link in record.links if link != owner]
         landing = json.dumps({"keys": record.keys, "fields": fields}, sort_keys=True, separators=(",", ":"))

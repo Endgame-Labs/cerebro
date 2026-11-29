@@ -47,7 +47,7 @@ from .caller import KIND_WORDS, Caller, check_caller, describe
 from .clock import Clock, stamp, system_clock
 from .connector import Record
 from .errors import CerebroError
-from .identity import follow, link, link_to, redirects
+from .identity import follow, link_to, redirects
 from .models import DECISION_MAX_BYTES, DEFAULTS, Answer, Choice, Decider, DecisionError, ModelSpec, Question, YesNo
 from .store import RECORD, Store, StoreBusy, StoreError, brief_wait, own_key
 
@@ -999,7 +999,7 @@ def _drop_own(store: Store, extraction: Extraction, facts: list[Fact]) -> None:
 
 def extract_told(store: Store, extraction: Extraction, record: Record, at: str, held: str = "",
                  clock: Clock = system_clock) -> list[str]:
-    """Turn a told record into facts, link each to the record's target and to what it names, and give their ids. A
+    """Turn a told record into facts, link each to the record's target, and give their ids. A
     sorted record gives facts of its fact parts alone, so what it asked for is never read as something it stated.
 
     The record waits on `RETRY` from the write that kept it, and leaves it in the write that links its facts, so a
@@ -1022,10 +1022,8 @@ def extract_told(store: Store, extraction: Extraction, record: Record, at: str, 
             lost = ((store.state(CLAIMED) or {}).get(record.id) or {}).get("by") != token
             taken_back = not lost and record.id not in (store.state(RETRY) or [])  # a retract that came since
             if not lost and not taken_back:
-                for fact in facts:
-                    if article is not None:
-                        link_to(store, fact.id, [article.identity.id], at, how=RECORD)
-                    link(store, fact, record, at=at)
+                for fact in facts if article is not None else []:
+                    link_to(store, fact.id, [article.identity.id], at, how=RECORD)
                 store.set_state(RETRY, [w for w in store.state(RETRY) or [] if w != record.id])
                 _let_go(store, record.id, token)
                 settled = True

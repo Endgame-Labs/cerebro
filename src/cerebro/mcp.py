@@ -94,14 +94,14 @@ from .errors import CerebroError
 from .facts import REPLACED, Fact, earlier_save
 from .ground import citation_of, quote_named
 from .held import FIRST_RUN_KEY, stand_ins
-from .lookup import OPERATIONS, REQUESTS, FindResult, QueryResult, ReadResult
+from .lookup import OPERATIONS, REQUESTS, FindResult, QueryResult, ReadResult, own_label
 from .records import Decision
 from .reply import SINCE_WRITTEN, article_text, outside
 from .run import ids_kept, masked_error
 from .run import masked as masked_with
 from .search import ARTICLE, EVERYTHING, Found
 from .secrets import MARK
-from .store import LOGS, MENTIONS, RECORD, StoreBusy, StoreUnwritable, append_later, brief_wait, own_key
+from .store import LOGS, StoreBusy, StoreUnwritable, append_later, brief_wait, own_key
 from .tokens import CALLER_KEY, Gate, Tokens, allowed_hosts, allowed_origins, hide_tokens, is_api, masked
 from .workspace import RECORD_MAX_BYTES
 
@@ -612,7 +612,7 @@ def render_query(result: QueryResult, offset: int = 0, budget: int = BUDGET) -> 
     merged = result.source == EVERYTHING
     if merged and result.items:
         notes.append("each line says what it is, an article or a fact, then its id: read takes either id, an "
-                     "article's for its text, a fact's for its quote. A fact under an article is linked to it.")
+                     "article's for its text, a fact's for its quote. A fact under an article is one it reads.")
     if merged:
         narrower = "more words in matching"
     elif result.ordered_by:
@@ -630,17 +630,17 @@ def render_query(result: QueryResult, offset: int = 0, budget: int = BUDGET) -> 
             said += f". {first.what} is larger than a page holds: query from: {result.source}, id: {first.what} gives it alone"
         return said
 
-    return _cut(notes, [], [_Part(_marked(_item_line(item), item, result.stale, result.ties),
+    return _cut(notes, [], [_Part(_marked(_item_line(item), item, result.stale, result.own_side),
                                   item.id if isinstance(item, Record) else "") for item in result.items], budget, left)
 
 
-def _marked(line: str, item: Any, stale: dict[str, str], ties: dict[str, str] | None = None) -> str:
-    """A fact's line with how it is tied to the articles it was read by, when it is not about them, and the line an
-    expire of its document puts under it, when one does."""
+def _marked(line: str, item: Any, stale: dict[str, str], own: dict[str, str] | None = None) -> str:
+    """A fact's line with the label of a subject its record marks as the workspace's own side, when it is, and the
+    line an expire of its document puts under it, when one does."""
     fact = item.item if isinstance(item, Found) else item
     mark = stale.get(fact.id) if isinstance(fact, Fact) else None
-    tie = (ties or {}).get(fact.id) if isinstance(fact, Fact) else None
-    line += f" [relation: {MENTIONS}]" if tie == MENTIONS else f" [via: {RECORD}]" if tie == RECORD else ""
+    if isinstance(fact, Fact) and (subject := (own or {}).get(fact.id)):
+        line += " " + own_label(json.dumps(subject, ensure_ascii=False))
     return f"{line}\n  {mark}" if mark else line
 
 
@@ -663,7 +663,7 @@ def _article_text(article: Article, result: ReadResult) -> str:
         lines += ["", text]
     if since := result.since_written.get(who.id):
         lines += ["", "facts since written:"] + [_marked(f"- {f.id} [{f.at}, {f.record}] {f.text}", f, result.stale,
-                                                        result.ties) for f in since[:SINCE_WRITTEN]]
+                                                        result.own_side) for f in since[:SINCE_WRITTEN]]
         if (more := len(since) - SINCE_WRITTEN) > 0:
             lines.append(f"- {more} more facts since written: query from: facts, articles: {who.id}")
     return "\n".join(lines)
@@ -683,7 +683,7 @@ def render_read(result: ReadResult, budget: int = BUDGET) -> str:
         if under != heading or not parts:
             heading = under
             parts.append(_Part(f"\nfacts of {under}:" if under else "\nfacts:", under))
-        parts.append(_Part(_marked(_fact_line(fact), fact, result.stale, result.ties), under or fact.record))
+        parts.append(_Part(_marked(_fact_line(fact), fact, result.stale, result.own_side), under or fact.record))
 
     def left(dropped: list[_Part]) -> str:
         counts: dict[str, int] = {}

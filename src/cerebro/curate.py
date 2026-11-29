@@ -1,9 +1,8 @@
 """Curation: which articles a collection holds, and so which records are in the working set.
 
-The working set is every article whose status is `active`. A record is in scope, and so extracted, when one of its
-keys binds it to an article in the working set, and held when it binds only to articles out of it. A record bound to
-none is held when it names a collection a curator keeps, and extracted otherwise, so a workspace with no curator
-extracts what it lists.
+The working set is every article whose status is `active`. A record is in scope, and so extracted, when an article in
+the working set, in any collection, has one of its keys, one it only carries too, or was admitted from it, as
+`in_scope` says. Any other record stays unread, whatever curators there are.
 
 A curator, `<collection>/curator.md`, runs on its collection through `compile.run_agent`, held to the compilation cap
 and recorded like any run. Its tools, on every run, are the five acts a caller has too, each naming its article by a
@@ -47,24 +46,24 @@ from .budget import Ledger
 from .caller import Caller
 from .clock import Clock, stamp, system_clock
 from .compile import agent_surface, drop_material, keep_judge, run_agent, unmirrored
-from .connector import NOBODY, Connector, Ours, Record
+from .connector import NOBODY, Connector, Ours, Record, one_line
 from .errors import CerebroError
 from .evidence import Evidence, Item, KeepJudge, Starter, digest, gather
 from .facts import SAVED, Extraction, record_name
 from .fetch import askable, fetch_tool
 from .held import (
     FIRST_RUN_KEY,
-    held_for,
     own_names,
     passed_first_run,
     pinned_waiting,
 )
-from .identity import ADMITTED_FROM, follow, naming_keys, reached, redirects, working
-from .lookup import LINKED, Lookup
+from .identity import ADMITTED_FROM, admitted_from, follow, naming_keys, redirects, working
+from .lookup import LINKED, Lookup, reads
 from .models import Decider, ModelSpec
 from .project import read_ours
 from .records import (
     APPLIES,
+    TOLD,
     Decision,
     Gone,
     Proposal,
@@ -75,7 +74,7 @@ from .records import (
     propose,
 )
 from .run import WROTE_NOTHING, AgentRun, Run
-from .store import Store, record_from, scrubbed, update_state
+from .store import Store, scrubbed, update_state
 from .workspace import Workspace
 
 __all__ = [
@@ -87,7 +86,6 @@ __all__ = [
     "in_scope",
     "proposing",
     "run_curator",
-    "unbuilt",
     "working_set",
 ]
 
@@ -127,28 +125,16 @@ def working_set(store: Store) -> list[Identity]:
             if working(store, article.identity.id)]
 
 
-def in_scope(store: Store, record: Record, *, curated: Collection[str] = ()) -> bool:
-    """Whether a listed record is extracted. It is when a key binds it to an article in the working set, and not
-    when it binds only to articles out of it. One bound to none is held when its collection, `into`, is one of
-    `curated`, the collections a curator keeps, and extracted otherwise. A key the record only carries counts here,
-    as the domain of a part's parties puts the part in scope with its parent, though it binds the part to nothing."""
-    ids = reached(store, record)
-    if ids:
-        return any(working(store, id) for id in ids)
-    return not (record.into and record.into in curated)
+def readers(store: Store, record: Record) -> list[str]:
+    """The articles in the working set, in any collection, that read a listed record: each has one of its keys, one
+    it only carries too, or was admitted from it."""
+    ids = [id for key, values in record.keys.items() for value in values for id in store.bound(key, str(value))]
+    return [id for id in dict.fromkeys([*ids, *admitted_from(store, record)]) if working(store, id)]
 
 
-def unbuilt(agents: list[Agent]) -> list[str]:
-    """A line for each thing an agent file asks for that the workspace skips, naming the file, so nothing is skipped
-    in silence: a curator that declares no evidence, which reads no held record."""
-    lines = []
-    for agent in agents:
-        name = f"agents/{agent.id}.md"
-        if agent.role == "curator" and not agent.evidence:
-            lines.append(f"{name} declares no evidence, so it reads no held record and runs on its "
-                         "tools alone: add - held: {} under evidence: to read what its sources hold for "
-                         f"{agent.target}")
-    return lines
+def in_scope(store: Store, record: Record) -> bool:
+    """Whether a model reads a listed record: some article in the working set reads it, as `readers` says."""
+    return bool(readers(store, record))
 
 
 def _reads(agent: Agent) -> set[str]:
@@ -187,17 +173,13 @@ def nothing_to_weigh(agent: Agent, *, lookup: Lookup, store: Store, functions: d
                      workspace: Workspace | None, root: Path, clock: Clock, sources: Mapping[str, Connector],
                      ours: Any = None) -> bool:
     """Whether the curator `agent` has nothing to propose from: no source answers its questions, no other curator's
-    proposal waits on its collection, its sources hold no record for its collection, whether or not its file reads
-    them, and its other evidence lines gather nothing. A line that does not read is its run's to say, so the curator
-    is asked."""
+    proposal waits on its collection, and its evidence lines gather nothing. A line that does not read is its run's to
+    say, so the curator is asked."""
     if askable(sources) or _on_yours(store, agent):
         return False
-    if held_for(store, agent.target, sorted(sources), ours=ours).total:
-        return False
-    lines = [line for line in agent.evidence if line.kind != "held"]
     try:
-        gathered = gather(replace(agent, evidence=lines), lookup, functions, workspace, writers=[agent.id], root=root,
-                          now=clock(), sources=sources)
+        gathered = gather(agent, lookup, functions, workspace, writers=[agent.id], root=root, now=clock(),
+                          sources=sources)
     except Exception:  # noqa: BLE001 - the run says what the gather could not read
         return False
     return not any(entry.items or entry.files for entry in gathered)
@@ -304,13 +286,15 @@ def record_at(store: Store, source: str, id: str) -> str:
     return str((store.state(f"{SAVED}{source}/{id}") or {}).get("dated") or "")
 
 
-def _news(store: Store, extraction: Extraction | None, sources: Collection[str], articles: Iterable[str],
-          payload: Mapping[str, Any], since: str) -> bool:
-    """Whether something new arrived about these articles after `since`: a fact tied to one whose record's own time
-    is later. A fact's tie time is no measure: a pass ties old facts again."""
-    ids = [f for a in articles for f in store.facts_of(a)]
-    return any((at := record_at(store, fact.source, fact.record)) and at > since
-               for fact in (extraction.facts(ids=ids) if extraction is not None and ids else []))
+def _news(store: Store, extraction: Extraction | None, articles: Iterable[str], asked: Mapping[str, Any],
+          since: str) -> bool:
+    """Whether something new arrived after `since` about these articles, or about what the turned-down row
+    `asked` stated: a fact one of them reads, or one that carries a key the row gave, whose record's own time, or a
+    later quote's own time, is later. When a fact was taken in is never news."""
+    keys = dict((asked.get("frontmatter") or {}).get("identity") or {})
+    found = [*reads(store, extraction, list(articles)), *(extraction.facts(keys=keys) if keys else [])] \
+        if extraction is not None else []
+    return any(max([record_at(store, f.source, f.record), *(q.at for q in f.quotes)]) > since for f in found)
 
 
 def _undoes(act: str, p: Proposal) -> bool:
@@ -321,8 +305,8 @@ def _undoes(act: str, p: Proposal) -> bool:
     return _act(p) == OPPOSITE.get(act) or act == "article.merge" and _act(p) == KEEP
 
 
-def turned_down(store: Store, extraction: Extraction | None, sources: Collection[str], kind: str, target: str,
-                payload: Mapping[str, Any], named: Iterable[Proposal] = ()) -> str:
+def turned_down(store: Store, extraction: Extraction | None, kind: str, target: str, payload: Mapping[str, Any],
+                named: Iterable[Proposal] = ()) -> str:
     """Why a curator's admit, archive, merge or split would undo what a caller decided, or "": the caller's latest
     word on the act and its opposite for this thing, when the act would undo it and nothing new has arrived since.
     The accepted proposals the act carries out, `named`, are their caller's latest word on their own things, so they
@@ -340,7 +324,7 @@ def turned_down(store: Store, extraction: Extraction | None, sources: Collection
     if any(_alike(_thing(moved, _act(q), q.target, q.payload), thing) for q in named):
         return ""
     latest = _latest(p for p in rows if _alike(_thing(moved, _act(p), p.target, p.payload), thing))
-    if latest is None or not _undoes(act, latest) or _news(store, extraction, sources, sorted(thing), payload,
+    if latest is None or not _undoes(act, latest) or _news(store, extraction, sorted(thing), latest.payload,
                                                            _when(latest)):
         return ""
     asks = "" if not named else (f". The ask this act carries out, {', '.join(q.id for q in named)}, stays accepted "
@@ -658,7 +642,8 @@ def _admit(store: Store, p: Proposal, at: str) -> tuple[dict[str, Any], str]:
     refs = [ref for ref in [p.payload.get("record"), *(p.payload.get("records") or [])] if isinstance(ref, dict)]
     if refs:  # `records` is the first run's: the records of the rows folded into this one
         update_state(store, ADMITTED_FROM, lambda kept: {**(kept or {}), **{
-            f"{ref['source']}:{ref['id']}": article.id for ref in refs}})
+            made: list(dict.fromkeys([*(kept or {}).get(made, []), article.id]))
+            for made in (f"{ref['source']}:{ref['id']}" for ref in refs)}})
     made = {"created": True} if found is None else {"back": True}
     return {"at": at, "article": article.id, **made} | ({"set": set_} if set_ else {}), line
 
@@ -849,7 +834,7 @@ class _Curation:
         self.caller = Caller(agent.id, "agent") if agent is not None else caller or Caller("you", "person")
         self.authority = (agent.authority if agent is not None else None) or Authority()
         self.ours: Ours = NOBODY  # who is on the workspace's own side
-        self.sources: list[str] = []  # the workspace's sources by name, whose listed records an admit names
+        self.sources: Mapping[str, Connector] = {}  # the workspace's sources by name, whose records an admit names
         self.wake = "hand"  # first, a schedule word, change, or hand: what woke this run
         self.own: set[str] = set()  # the folded names of the people on that side, as `own_names` gives them
         self.lookup: Lookup | None = None  # what `reject` decides through
@@ -876,7 +861,7 @@ class _Curation:
             raise CurateError(f"{_either([p.id for p in yes], 'and')} {'is' if len(yes) == 1 else 'are'} accepted by a "
                               f"caller: carry {'it' if len(yes) == 1 else 'them'} out with an act in {self.collection}")
         if self.agent is not None:
-            if why := turned_down(self.store, self.extraction, self.sources, kind, target, payload, yes):
+            if why := turned_down(self.store, self.extraction, kind, target, payload, yes):
                 raise CurateError(why)
             if not yes and (why := repeated(self.store, self.caller, kind, target, payload)):  # a yes is carried out
                 raise CurateError(why)
@@ -1043,15 +1028,30 @@ class _Curation:
         return self.act("article.admit", path, {"frontmatter": stated} | payload, reason)
 
     def listed(self, ref: Any) -> Record:
-        """The record an admit names by its source and id, as its source's listing gave it."""
+        """The record an admit names by its source and id: a told record an accepted ask of this collection cites,
+        or the one its source gives by that id."""
         source, id = _ref(ref)
         if not source or not id:
             raise CurateError('admit: a record names its source and its id, as {"source": "notes", "id": "n1"}')
-        row = next((r for r in self.store.state(f"held:{source}") or [] if r.get("id") == id), None)
-        if row is None:
-            raise CurateError(f"admit: no record of {source} with id {id} is listed: give one fetch or your evidence "
-                              "shows, or admit by path and identity")
-        return record_from(row)
+        if (found := self.told(source, id)) is not None:
+            return found
+        if source not in self.sources:
+            raise CurateError(f"admit: this workspace has no source named {one_line(source, 60)}: give one fetch or "
+                              "your evidence shows, or admit by path and identity")
+        try:
+            return self.sources[source].get(id)
+        except CerebroError as error:
+            raise CurateError(f"admit: {one_line(error, 300)}: admit by path and identity") from None
+
+    def told(self, source: str, id: str) -> Record | None:
+        """The told record an accepted admit of this collection cites, named as that admit names it, or None."""
+        record = self.store.record(id) if source == TOLD else None
+        row = next((p for p in proposals(self.store, "accepted") if p.kind == "article.admit" and not carried_out(p)
+                    and id in p.cites and p.target.startswith(self.collection + "/")), None)
+        if record is None or row is None:
+            return None
+        named = str((row.payload.get("frontmatter") or {}).get("title") or row.payload.get("title") or record.body)
+        return replace(record, fields={**record.fields, "name": named})
 
     def edit(self, article: str, front: Any, reason: str) -> dict[str, Any]:
         who = self.at(article, "edit")
@@ -1358,7 +1358,7 @@ def _curator_tools(curation: _Curation, lookup: Lookup, agent_tools: dict[str, C
     questions, and every tool an app gives agents."""
     own = curation.tools()
     tools = agent_surface(lookup, curation.caller) + list(own.values())
-    tools += [fetch_tool(sources, curation.store)] if askable(sources) else []
+    tools += [fetch_tool(sources)] if askable(sources) else []
     return tools + [bind(tool, curation.caller, workspace) for tool in agent_tools.values()]
 
 
@@ -1397,7 +1397,7 @@ def run_curator(agent: Agent, *, lookup: Lookup, store: Store, agent_run: AgentR
     done = Curated()
     curation = _Curation(agent, store, clock, done, getattr(lookup, "extraction", None))
     curation.ours = read_ours(root)
-    curation.sources = list(sources or {})
+    curation.sources = dict(sources or {})
     first = not store.rows("agent-runs", {"agent": agent.id, "status": "done"})
     curation.wake = "first" if first else wake
     curation.own = own_names(store, sources or {}, curation.ours)

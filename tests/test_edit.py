@@ -17,13 +17,13 @@ from cerebro.caller import Caller
 from cerebro.curate import run_curator
 from cerebro.evidence import gather
 from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore, ScriptedRun
-from cerebro.lookup import StoreLookup
+from cerebro.lookup import StoreLookup, reads
 from cerebro.records import proposals
 from cerebro.reply import outside
 
 NOW = datetime(2026, 11, 24, 9, tzinfo=UTC)
 CURATOR = ("---\nauthority: {{ admit: {admit}, archive: {archive}, merge: true, split: true }}\n"
-           "evidence:\n  - held: {{}}\n  - query: {{ from: things }}\nheartbeat: [change]\n---\n\nKeep the things.\n")
+           "evidence:\n  - query: {{ from: things }}\nheartbeat: [change]\n---\n\nKeep the things.\n")
 ALDER = "things/alder-works"
 
 
@@ -50,8 +50,7 @@ def things(store: MemoryStore, **keys: dict[str, list[str]]) -> None:
 
 
 def thing(id: str, name: str, at: str = "2026-11-20T09:00:00Z", **keys: list[str]) -> Record:
-    return Record(id=id, source="src", revision="1", at=at, keys=keys, fields={"name": name}, body=f"{name} news.",
-                  into="things")
+    return Record(id=id, source="src", revision="1", at=at, keys=keys, fields={"name": name}, body=f"{name} news.")
 
 
 def workspace(root: Path, *records: Record, clock: list[datetime] | None = None,
@@ -71,9 +70,8 @@ def act(ws: Cerebro, run: PerAgent, *calls: tuple[str, dict[str, Any]]) -> list[
 
 
 def on(ws: Cerebro, article: str) -> set[str]:
-    """The records whose facts are tied to the article."""
-    ids = set(ws.store.facts_of(article))
-    return {f.record for f in ws.extraction.facts() if f.id in ids}  # type: ignore[union-attr]
+    """The records whose facts the article reads."""
+    return {f.record for f in reads(ws.store, ws.extraction, article)}
 
 
 def held(ws: Cerebro) -> list[str]:
@@ -110,8 +108,7 @@ def test_a_told_fact_stays_on_its_article_when_the_articles_keys_change(tmp_path
     act(ws, run, ("edit", {"article": ALDER, "frontmatter": {"identity": {"domain": ["alder.example"]}},
                            "reason": "its sales address"}))
     ws.run_once(agents=False)
-    tied = set(ws.store.facts_of(ALDER))
-    assert any("Leeds" in f.text for f in ws.extraction.facts() if f.id in tied)  # type: ignore[union-attr]
+    assert any("Leeds" in f.text for f in reads(ws.store, ws.extraction, ALDER))
 
 
 def test_a_key_change_brings_nothing_new_that_lifts_a_rejected_archive(tmp_path: Path) -> None:
@@ -136,7 +133,7 @@ def test_a_recording_joins_its_meetings_article_by_a_link_of_its_own_id(tmp_path
     meeting = thing("E1", "Weekly sync", calendar_event_id=["evt-1#20261120"])
     recording = Record(id="G1", source="src", revision="1", at="2026-11-20T09:02:00Z",
                        keys={"gong_call_id": ["g-1"], "email": ["dana@alder.example"]}, carried=["email"],
-                       fields={"name": "Weekly sync"}, body="Dana asked for the price list.", into="things")
+                       fields={"name": "Weekly sync"}, body="Dana asked for the price list.")
     ws, run = workspace(tmp_path, meeting, recording)
     ws.run_once(agents=False)
     run.calls["things/curator"] = [("admit", {"article": "things/weekly-sync", "record": {"source": "src", "id": "E1"},

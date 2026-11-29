@@ -300,15 +300,14 @@ def test_the_first_runs_checkbox_screen_never_says_brain_page_or_section(tmp_pat
         text += "\n" + "\n".join(model.render(80, 60, cursor=False))
         model.press(Key.DOWN)
     text += write_plain(lst)
-    assert "Left out (1)" in text and "Not grouped (2)" in text
+    assert "Not grouped (2)" in text
     assert not words.search(text), words.findall(text)
 
 
 def test_every_line_the_first_run_and_its_meter_spell_and_a_declined_runs_lines_never_say_brain_page_or_section(
         tmp_path: Path) -> None:
     """What the first run, its list and the meter that cuts a round spell, outside docstrings, and what a run whose
-    list was declined whole says, its next line too, with each curator's own line under its collection, the count
-    under a row of the held records its admit binds, and the line of a writer run that had nothing to cite."""
+    list was declined whole says, its next line too, with each curator's own line under its collection, and the line of a writer run that had nothing to cite."""
     import ast
 
     from test_first_run import ADMITS, Script, lay_out_workspace, open_it
@@ -332,15 +331,12 @@ def test_every_line_the_first_run_and_its_meter_spell_and_a_declined_runs_lines_
     with open_it(lay_out_workspace(tmp_path), Script({"things/curator": list(ADMITS)})) as workspace:
         out = run(workspace, choose=review_rest(workspace))  # declined whole in cerebro review
     assert out is not None and out.next
-    bound = Row("p_1", "things/curator", "things", "Alder Works", "Named twice.",
-                binds=[("local", "a.md"), ("local", "b.md")])
-    pile = Pile([Listed("things/curator", "things", [bound, Row("left-out:1", "things/curator", "things", "Kim Vale",
-                                                                "Named once.", left_out=True)],
-                        said="Left out 1: 1 named once."),
+    bound = Row("p_1", "things/curator", "things", "Alder Works", "Named twice.")
+    pile = Pile([Listed("things/curator", "things", [bound], said="Left out 1: 1 named once."),
                  Listed("parts/curator", "parts", [], said="Found nothing to weigh, so nothing was admitted.")],
                 groups=[Group([bound])])
     text = "\n".join([*out.lines, out.next, KEPT, NONE_LEFT, KEPT_LAST, *lines(pile), *lines(Pile(pile.lists, late=True))])
-    assert "Named once." in text and "2 records" in text and "parts: " not in text
+    assert "Left out 1: 1 named once." in text and "parts: " not in text
     assert not words.search(text), words.findall(text)
 
 
@@ -402,7 +398,7 @@ def test_what_the_first_runs_list_shows_says_selected_and_never_pick(tmp_path: P
     monkeypatch.setattr(cli, "open_workspace", lambda where=None: open_it(root, script))
     shown += CliRunner().invoke(cli.main, ["serve", "--once", "--yes", "--workspace", str(root)]).output.splitlines()
     text = "\n".join(shown)
-    assert "2 of 3 selected" in text and "approved  every proposed article" in text
+    assert "2 of 2 selected" in text and "approved  every proposed article" in text
     assert not pick.search(text), pick.findall(text)
 
 

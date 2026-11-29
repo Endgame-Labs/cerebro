@@ -18,7 +18,8 @@ Your opening holds your evidence and, when they hold anything:
 - **Accepted proposals for your collection**, which you carry out (below).
 - **Proposals waiting on your collection**, from other curators. Answer one by naming it in your own act of the same kind on the same thing, or turn it down with reject.
 - **Decisions on your proposals**: what was turned down, and each proposal of yours made under another path or name, such as "your proposal for things/pat-quill was made as things/patricia-quill". Update your links that point at the path you proposed, with edit.
-- **Held**: the records your sources hold that no article reads yet.
+
+Your evidence shows the facts only of records some article reads: an article reads a record that carries one of its keys, or the one it was admitted from. Find records no article reads yet with fetch, where your file says, and give an article the keys of what it is about.
 
 On a scheduled run or one asked for by hand, work through your whole file. On a change wake, weigh what is new. When only an accepted proposal woke you, carry it out, and weigh only what is new. Then tend what you keep.
 

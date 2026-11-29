@@ -20,14 +20,14 @@ from cerebro.records import proposals
 from cerebro.secrets import Secrets
 
 NOW = datetime(2026, 11, 18, 9, tzinfo=UTC)
-THINGS = "---\nevidence:\n  - held: {}\nheartbeat: [daily]\n---\n\nKeep the things.\n"
-PARTS = "---\nevidence:\n  - held: {}\nheartbeat: [daily]\n---\n\nKeep the parts.\n"
+THINGS = "---\nevidence:\n  - query: { from: facts }\nheartbeat: [daily]\n---\n\nKeep the things.\n"
+PARTS = "---\nevidence:\n  - query: { from: facts }\nheartbeat: [daily]\n---\n\nKeep the parts.\n"
 
 
 def thing(id: str, name: str, code: str, domain: str = "") -> Record:
     keys = {"code": [code], "name": [name]} | ({"domain": [domain]} if domain else {})
     return Record(id=id, source="src", revision="1", at="2026-11-10T09:00:00Z", keys=keys, fields={"name": name},
-                  body=f"{name}.", into="things")
+                  body=f"{name}.")
 
 
 def part(id: str, name: str, parent: str = "", email: str = "") -> Record:
@@ -36,7 +36,7 @@ def part(id: str, name: str, parent: str = "", email: str = "") -> Record:
     keys = {"code": [id.lower()], "name": [name]} | ({"email": [email]} if email else {})
     return Record(id=id, source="src", revision="1", at="2026-11-10T09:00:00Z", keys=keys,
                   links=[parent] if parent else [], fields={"name": name, "parent": parent},
-                  body=f"{name}, part of {parent or 'nothing'}.", into="parts")
+                  body=f"{name}, part of {parent or 'nothing'}.")
 
 
 RECORDS = [thing("T1", "Alder Works", "t-alder", "alder.example"), thing("T2", "Birch Hall", "t-birch"),
@@ -54,9 +54,10 @@ def lay_out_workspace(root: Path) -> Path:
 Source = FakeConnector  # the source of these tests
 
 
-def open_it(root: Path, script: Script, records: list[Record] | None = None, secrets: Secrets | None = None) -> Cerebro:
+def open_it(root: Path, script: Script, records: list[Record] | None = None, secrets: Secrets | None = None,
+            source: type[FakeConnector] = Source) -> Cerebro:
     workspace = Cerebro(root, agent_run=script, extraction=FakeExtraction(), clock=lambda: NOW,
-                        connectors=[Source("src", list(RECORDS if records is None else records))], secrets=secrets)
+                        connectors=[source("src", list(RECORDS if records is None else records))], secrets=secrets)
     script.store = workspace.store
     return workspace
 
@@ -113,7 +114,7 @@ def test_a_curator_proposing_the_parent_of_what_it_found_files_a_row_of_that_col
         assert filed.payload["frontmatter"]["identity"]["code"] == ["t-alder"]
         pile = LocalApproval(workspace).pile()
         things = next(listed for listed in pile.lists if listed.collection == "things")
-        assert [row.agent for row in things.proposed()] == ["things/curator", "parts/curator"]  # the person sees both
+        assert [row.agent for row in things.rows] == ["things/curator", "parts/curator"]  # the person sees both
         assert script.ran.count("things/curator") == 1  # one round: the row aimed at it is the person's to tick
 
 
@@ -122,7 +123,7 @@ def test_an_admit_one_curator_filed_into_another_collection_and_the_person_left_
     script = Seen({"parts/curator": [by_record("P1"), parent_of("T1")], "things/curator": [by_record("T2")]})
 
     def own_only(pile: Any) -> Choices:  # the person takes what each collection's own curator proposed
-        rows = [row for row in pile.rows() if not row.left_out]
+        rows = pile.rows()
         return Choices(accept=[[row.id] for row in rows if row.agent.split("/")[0] == row.collection],
                        leave=[row.id for row in rows if row.agent.split("/")[0] != row.collection])
 
@@ -134,7 +135,7 @@ def test_an_admit_one_curator_filed_into_another_collection_and_the_person_left_
         assert left.id not in script.read["things/curator"][-1]  # its keeper does not take it up
 
 
-def test_the_same_curator_does_not_file_one_parent_twice_and_a_record_not_held_there_is_refused(tmp_path: Path) -> None:
+def test_the_same_curator_does_not_file_one_parent_twice(tmp_path: Path) -> None:
     script = Script({"parts/curator": [], "things/curator": []})
     with open_it(lay_out_workspace(tmp_path), script) as workspace:
         run(workspace, choose=None)  # discovery read the sources and holds them; the curators filed nothing
@@ -146,74 +147,7 @@ def test_the_same_curator_does_not_file_one_parent_twice_and_a_record_not_held_t
         assert "waits already" in said[1] and "with nothing new" in said[1]
 
 
-# -- held lines on a first run -------------------------------------------------------------------------------------
-
-
-def held_lines(workspace: Cerebro, collection: str, ours: Any = None) -> dict[str, dict[str, Any]]:
-    from cerebro.connector import NOBODY
-    from cerebro.held import _data, held_for
-
-    found = held_for(workspace.store, collection, ["src"], ours=ours or NOBODY)
-    return {item.id: _data(item) for item in found.items}
-
-
-def test_a_held_line_names_the_articles_it_would_hang_off_marks_the_proposed_ones_and_says_when_it_is_proposed(
-        tmp_path: Path) -> None:
-    from cerebro.article import Identity
-    from cerebro.connector import Ours
-
-    records = [*RECORDS, part("P3", "Birch Hinge", "t-birch"), part("P4", "Note from Alder", email="sam@alder.example"),
-               ]
-    with open_it(lay_out_workspace(tmp_path), Script({"things/curator": [by_record("T1")], "parts/curator": []}),
-                 records) as workspace:
-        run(workspace, choose=None)
-        workspace.store.create(Identity("things/birch-hall", "things", "Birch Hall", {"code": ["t-birch"]}, "active"))
-        parts = held_lines(workspace, "parts", Ours(domains=("ours.example",)))
-        assert parts["P1"]["links_to"] == [{"id": "things/alder-works", "proposed_by": "agents/things/curator.md"}]
-        assert parts["P3"]["links_to"] == [{"id": "things/birch-hall"}]  # in the working set: no proposer
-        assert parts["P4"]["links_to"] == [  # an outside party's address meets the domain the proposal holds
-            {"id": "things/alder-works", "proposed_by": "agents/things/curator.md"}]
-        assert "links_to" not in parts["P2"]  # it links only to an article nobody made or proposed: shown all the same
-        things = held_lines(workspace, "things")
-        assert things["T1"]["proposed"] == {"id": "things/alder-works", "by": "agents/things/curator.md"}
-        assert "T2" not in things  # things/birch-hall, in the working set, binds it: in scope, so not held
-
-
-def test_a_held_line_carries_no_first_run_marks_once_the_list_is_decided(tmp_path: Path) -> None:
-    with open_it(lay_out_workspace(tmp_path), Script({"things/curator": [], "parts/curator": []})) as workspace:
-        run(workspace, choose=Choices.starter)  # nothing proposed: decided at once
-        parts = held_lines(workspace, "parts")
-        assert set(parts) == {"P1", "P2"}  # the first run is over: nothing waits for a proposal
-        assert all("links_to" not in line and "proposed" not in line for line in parts.values())
-
-
-def test_what_a_record_links_to_is_its_links_under_its_keys_and_the_domains_of_its_outside_parties_never_yours() -> None:
-    from cerebro.connector import Ours
-    from cerebro.held import linked
-
-    note = part("P9", "Mixed note", "t-alder", email="kim@ours.example")
-    note.keys["email"].append("lee@mail.cedar.example")
-    assert linked(note, Ours(domains=("ours.example",))) == {("code", "t-alder"), ("name", "t-alder"),
-                                                             ("email", "t-alder"), ("domain", "cedar.example")}
-
-
-# -- what a held line shows beyond keys -----------------------------------------------------------------------------
-
-
-def test_a_held_line_shows_the_outside_domains_of_its_parties_and_the_names_of_yours(tmp_path: Path) -> None:
-    from cerebro.connector import Ours
-
-    talk = part("P7", "Planning talk", "t-alder", email="lee@mail.cedar.example")
-    talk.keys["email"].append("ana-example@gmail.com")  # a public mail service is no organisation
-    talk.fields["ours"] = ["Kim Vale"]
-    with open_it(lay_out_workspace(tmp_path), Script({"things/curator": [by_record("T1")], "parts/curator": []}),
-                 [*RECORDS, talk]) as workspace:
-        run(workspace, choose=None)
-        line = held_lines(workspace, "parts", Ours(domains=("ours.example",)))["P7"]
-        assert line["outside"] == ["cedar.example"] and line["of_this_workspaces_own_side"] == ["Kim Vale"]
-        assert "ours" not in line  # a bare "ours" beside the record's other names read as all of them being ours
-        assert "outside" not in held_lines(workspace, "parts")["P1"]  # a record that names no party by address
-
+# -- what a curator reads on a first run ----------------------------------------------------------------------------
 
 
 class Seen(Script):
@@ -228,56 +162,20 @@ class Seen(Script):
         return super().run(agent, evidence, tools, budget)
 
 
-def test_the_first_run_and_its_build_list_the_held_records_of_the_last_two_weeks_and_a_later_run_the_older(
-        tmp_path: Path) -> None:
-    from cerebro.first_run import OLDER
-
-    old = Record(id="T9", source="src", revision="1", at="2026-10-01T09:00:00Z",
-                 keys={"code": ["t-oak"], "name": ["Old Oak"]}, fields={"name": "Old Oak"}, body="Old Oak.",
-                 into="things")
-    script = Seen({"things/curator": [by_record("T1")], "parts/curator": []})
-    piles: list[Any] = []
-    with open_it(lay_out_workspace(tmp_path), script, [*RECORDS, old]) as workspace:
-        run(workspace, choose=lambda pile: piles.append(pile) or Choices.starter(pile))
-        [first] = script.read["things/curator"]  # discovery: the yes makes what was approved
-        assert "Birch Hall" in first and "Old Oak" not in first
-        assert "2026-11-04" in first  # the older one is counted, from the day the window opens
-        things = next(listed for listed in piles[0].lists if listed.collection == "things")
-        assert ("Old Oak", OLDER) in [(row.name, row.reason) for row in things.left()]
-        workspace.curate(next(agent for agent in workspace.agents if agent.id == "things/curator"))
-        assert "Old Oak" in script.read["things/curator"][-1]  # a later run lists it
-
-
-# -- every curator reads the queue as discovery began -----------------------------------------------------------
-
-
 def loose_and_its_holder() -> list[Record]:
     """A part with no parent, and a thing that links to that part's code."""
     holder = Record(id="T3", source="src", revision="1", at="2026-11-10T09:00:00Z",
                     keys={"code": ["t-cedar"], "name": ["Cedar Rack"]}, links=["p5"], fields={"name": "Cedar Rack"},
-                    body="Cedar Rack, which holds the free bolt.", into="things")
+                    body="Cedar Rack, which holds the free bolt.")
     return [*RECORDS, part("P5", "Free Bolt"), holder]
-
-
-def test_a_curator_does_not_weigh_what_another_proposes_beside_it(tmp_path: Path) -> None:
-    script = Seen({"parts/curator": [by_record("P5")], "things/curator": [by_record("T1")]})
-    with open_it(lay_out_workspace(tmp_path), script, loose_and_its_holder()) as workspace:
-        run(workspace, choose=None)
-        # parts proposes parts/free-bolt; things reads the queue as discovery began, so the thing that links to it
-        # is shown linked to nothing
-        assert sorted(script.ran) == ["parts/curator", "things/curator"]
-        [first] = script.read["things/curator"]
-        assert "Cedar Rack" in first and "parts/free-bolt" not in first
-        assert sorted(p.by.name for p in proposals(workspace.store, "waiting")) == ["parts/curator", "things/curator"]
-        assert workspace.store.state(KEY)["pinned"] is None
 
 
 def test_discovery_keeps_the_curators_in_the_order_of_their_ids_whatever_one_reads_of_another(tmp_path: Path,
                                                                                                monkeypatch: Any) -> None:
     monkeypatch.setattr(Cerebro, "weighs_nothing", lambda self, agent: False)
     root = lay_out_workspace(tmp_path)
-    (root / "agents" / "parts" / "curator.md").write_text(PARTS.replace("  - held: {}\n",
-                                                                        "  - held: {}\n  - query: {from: things}\n"))
+    (root / "agents" / "parts" / "curator.md").write_text(PARTS.replace("  - query: { from: facts }\n",
+                                                                        "  - query: { from: facts }\n  - query: {from: things}\n"))
     script = Script({"parts/curator": [], "things/curator": []})
     with open_it(root, script) as workspace:
         from cerebro.curate import curator_order
@@ -336,17 +234,6 @@ class Fails(Script):
             self.ran.append(agent.id)
             raise RuntimeError("the model did not answer")
         return super().run(agent, evidence, tools, budget)
-
-
-def test_after_the_build_a_curator_that_took_part_in_discovery_is_not_asked_late(tmp_path: Path) -> None:
-    script = Script({"things/curator": [by_record("T1")], "parts/curator": []})
-    with open_it(lay_out_workspace(tmp_path), script) as workspace:
-        out = run(workspace, choose=Choices.starter)
-        assert workspace.store.state(KEY)["lists"]["parts/curator"]["state"] == "nothing"  # it read held parts
-        assert script.ran.count("parts/curator") == 1 and out is not None and out.late is None
-
-
-# -- a query of a collection on a first run gives its proposed articles, marked -------------------------------------
 
 
 def test_a_query_of_a_collection_on_a_first_run_gives_its_pending_admits_as_marked_stand_ins(tmp_path: Path) -> None:

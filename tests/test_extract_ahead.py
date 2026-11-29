@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 import pytest
 import slow_models
+from conftest import DESK, desk
 
 from cerebro.app import Cerebro
 from cerebro.article import Identity
@@ -158,7 +159,7 @@ def test_no_call_is_asked_ahead_once_the_cap_is_met(tmp_path: Path) -> None:
 
 
 def _sized(n: int, lines: int, at: str) -> Record:
-    return Record(id=f"r{n:03d}", source="notes", revision="1", at=at, keys={}, fields={},
+    return Record(id=f"r{n:03d}", source="notes", revision="1", at=at, keys=DESK, fields={},
                   body="\n\n".join(f"{NAMES[j % 6]} holds {j * 7 + n} units of part {j} of thing {n}."
                                     for j in range(lines)) + "\n")
 
@@ -171,6 +172,7 @@ def _billed(root: Path, width: int, records: list[Record], extra: str = "",
     handler = FactoidExtraction(root, ModelSpec("fireworks", "glm-5p3-flash", "low"), store=MemoryStore())
     OPEN.append(handler)
     with Cerebro(root, connectors=[FakeConnector("notes", records)], trusted=True, extraction=handler) as workspace:
+        desk(workspace.store)
         calls = slow_models.install(workspace, delay)
         run_pass(workspace, agents=False)
         return (sorted({f.record for f in workspace.extraction.facts()}),

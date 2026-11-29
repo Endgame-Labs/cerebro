@@ -31,6 +31,7 @@ from cerebro.app import Cerebro
 from cerebro.article import MARK, cut, passages
 from cerebro.evidence import CITE
 from cerebro.ground import unmarked
+from cerebro.lookup import reads
 from cerebro.runner import PassResult
 
 NOTES = {
@@ -75,7 +76,7 @@ HEADER = re.compile(r"^(Project|Date):", re.MULTILINE)
 
 def show(n: int, result: PassResult) -> None:
     print(f"pass {n}: listed {result.listed}, {result.read} records read, {result.extracted} facts extracted, "
-          f"{result.linked} linked, compiled {result.compiled}, {len(result.runs)} runs")
+          f"compiled {result.compiled}, {len(result.runs)} runs")
     for run in result.runs:
         print(f"  run {run.agent}: {run.status}{': ' + run.note if run.note else ''}, wrote {([h for h, _ in cut(run.result.text)] if run.result else [])}, "
               f"{spent_line(run)}")
@@ -127,8 +128,8 @@ def main() -> int:
                     reasons.append(f"{fact.id} names an internal address: {fact.text!r}")
             held = {f.id for f in facts}
             article = workspace.store.article(ARTICLE)
-            linked = workspace.store.facts_of(ARTICLE)
-            print(f"linked to {ARTICLE}: {len(linked)} facts")
+            linked = [f.id for f in reads(workspace.store, workspace.extraction, ARTICLE)]
+            print(f"read by {ARTICLE}: {len(linked)} facts")
             if article is None or not article.compilations:
                 reasons.append(f"{ARTICLE} has no part")
             for part in (passages(article) if article else []):

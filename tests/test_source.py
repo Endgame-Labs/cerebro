@@ -19,7 +19,7 @@ select:
   - glob: "local/**/*.md"
     extract: facts
 """
-CRM = "kind: salesforce\norg: work\nwindow: { behind: 30d }\nobjects:\n  Account: { into: accounts }\n"
+CRM = "kind: salesforce\norg: work\nwindow: { behind: 30d }\nobjects:\n  Account: { identity: { salesforce_id: Id } }\n"
 
 
 def workspace(tmp_path: Path, files: dict[str, str]) -> Path:
@@ -88,7 +88,8 @@ def test_a_built_kind_keeps_the_lines_of_its_own(tmp_path: Path) -> None:
     (tmp_path / "work.yaml").write_text("kind: linear\nteams: [ENG]\n")
     (tmp_path / "crm.yaml").write_text(CRM)
     assert read_source(tmp_path / "work.yaml").settings == {"teams": ["ENG"]}
-    assert read_source(tmp_path / "crm.yaml").settings == {"org": "work", "objects": {"Account": {"into": "accounts"}}}
+    assert read_source(tmp_path / "crm.yaml").settings == {
+        "org": "work", "objects": {"Account": {"identity": {"salesforce_id": "Id"}}}}
 
 
 def test_the_calendar_alone_reads_ahead(tmp_path: Path) -> None:
@@ -102,12 +103,12 @@ def test_every_line_of_a_source_file_reads_into_its_record(tmp_path: Path) -> No
     path = tmp_path / "shared.yaml"
     path.write_text("kind: files\nextract: records\nfreshness: 1d\n"
                     "select:\n  - glob: \"~/shared/*.md\"\n    extract: facts\n    id: \"shared:{path}\"\n"
-                    "    url: \"https://files.example/{path}\"\n    into: notes\n    at: \"2026-11-01\"\n"
+                    "    url: \"https://files.example/{path}\"\n    at: \"2026-11-01\"\n"
                     "    identity: { origin: \"{path}\" }\n    fields: { kind: shared, size: 3 }\n")
     source = read_source(path)
-    assert (source.name, source.extract, source.into, source.freshness) == ("shared", "records", "", "1d")
+    assert (source.name, source.extract, source.freshness) == ("shared", "records", "1d")
     assert source.select == [Select(glob="~/shared/*.md", extract="facts", id="shared:{path}",
-                                    url="https://files.example/{path}", into="notes", at="2026-11-01",
+                                    url="https://files.example/{path}", at="2026-11-01",
                                     identity={"origin": "{path}"}, fields={"kind": "shared", "size": "3"})]
     assert source.behind() is None and source.settings == {} and source.path == path
     mcp = tmp_path / "wiki.yaml"
@@ -123,3 +124,15 @@ def test_a_span_reads_hours_as_hours() -> None:
     from cerebro.source import span
 
     assert span("36h") == timedelta(hours=36) and span("90d") == timedelta(days=90)
+
+
+@pytest.mark.parametrize(("text", "said"), [
+    ('kind: files\nselect:\n  - glob: "notes/*.md"\n    into: things\n', r"line 4: select\[0\]\.into"),
+    ('kind: files\ninto: things\nselect:\n  - glob: "notes/*.md"\n', r"line 2: into")])
+def test_a_source_file_that_sends_records_into_a_collection_is_refused_with_its_line(
+        tmp_path: Path, text: str, said: str) -> None:
+    path = tmp_path / "notes.yaml"
+    path.write_text(text)
+    with pytest.raises(SourceError, match=rf"^sources/notes.yaml {said}: a record lands in no collection, and an "
+                                          r"article reads the records that carry its keys: delete into"):
+        read_source(path)

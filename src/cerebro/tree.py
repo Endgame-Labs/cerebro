@@ -1,8 +1,8 @@
 """A list of proposed articles as a person decides it: a tree that one model call arranges.
 
-The rows are the proposals that wait, and the candidates a curator left out. Proposals that share a path are one
-item. One call to the writing model, on the bundled `first-list` prompt, puts together the items of one collection
-that are the same thing, orders the groups and says which to tick. Code checks only each group's shape: none
+The rows are the proposals that wait. Proposals that share a path are one item. One call to the writing model, on
+the bundled `first-list` prompt, puts together the items of one collection that are the same thing, orders the
+groups and says which to tick. Code checks only each group's shape: none
 across collections, and none that repeats an item. A group that fails stays separate items where it stood, no two of
 them ticked, and one line says so when its items may be other things. An id no item has is dropped, and an
 item the order leaves out comes last, unticked. A reply that is not the JSON asked for or orders no item, or no
@@ -38,16 +38,14 @@ KEPT_GROUPS = "Kept apart: {n} groups that may not be the same thing, so each it
 
 @dataclass
 class Row:
-    """One proposal that waits, by its id, or a candidate a curator left out, by `left-out:<seq>` or
-    `not-weighed:<source>:<id>`. `agent` filed it, `path` is the article it would make, and `linked` the paths it
-    belongs under."""
+    """One proposal that waits, by its id. `agent` filed it, `path` is the article it would make, and `linked` the
+    paths it belongs under."""
 
     id: str
     agent: str
     collection: str
     name: str
     reason: str = ""
-    left_out: bool = False
     keys: dict[str, list[str]] = field(default_factory=dict)
     record: dict[str, str] | None = None
     path: str = ""
@@ -55,8 +53,6 @@ class Row:
     offered: bool = False  # left unticked on an earlier list, so it starts unticked
     own: bool = False  # of the workspace's own side, which the row says
     kind: str = "article.admit"
-    unweighed: bool = False  # Cerebro's own row for a held record its curator never weighed
-    binds: list[tuple[str, str]] = field(default_factory=list)  # the held records its admit binds alone, by source and id
 
 
 @dataclass
@@ -192,8 +188,8 @@ def arrange(workspace: Cerebro, rows: list[Row],
     """The groups of `rows` as the model arranges them, or the plain ones and why; `asking`
     runs just before the model is asked. Only proposals that make an article go to the model: any other row keeps
     its place after them, a bind ticked as what it binds is."""
-    found = items([row for row in rows if row.kind == "article.admit" and row.path and not row.left_out])
-    rest = plain([row for row in rows if not (row.kind == "article.admit" and row.path) and not row.left_out])
+    found = items([row for row in rows if row.kind == "article.admit" and row.path])
+    rest = plain([row for row in rows if not (row.kind == "article.admit" and row.path)])
     if not found:
         return rest, ""
     request = json.dumps({"items": _data(found)}, ensure_ascii=False)

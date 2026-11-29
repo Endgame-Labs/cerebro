@@ -25,15 +25,16 @@ from cerebro.store import SQLiteStore, Store
 AGENT = Caller("knowledge/article", "agent")
 YOU = Caller("you", "person")
 DOC = "local/knowledge/discounts.md"
+TOPIC = {"topic": ["Discounts"]}  # the key the document carries, and its article has
 V1 = Record(id=DOC, source="local", revision="sha256:aaa1", at="2026-09-01",
             body="The discount limit without approval is 10%.\n\nA deal over the limit needs the sales lead.",
-            fields={"subject": "Discounts"})
+            fields={"subject": "Discounts"}, keys=TOPIC)
 V2 = Record(id=DOC, source="local", revision="sha256:bbb2", at="2026-11-10",
             body="The discount limit without approval is 15%.\n\nA deal over the limit needs the sales lead.",
-            fields={"subject": "Discounts"})
+            fields={"subject": "Discounts"}, keys=TOPIC)
 V3 = Record(id=DOC, source="local", revision="sha256:ccc3", at="2026-11-12",
             body="The discount limit without approval is 20%.\n\nA deal over the limit needs the sales lead.",
-            fields={"subject": "Discounts"})
+            fields={"subject": "Discounts"}, keys=TOPIC)
 NOW = datetime(2026, 11, 18, 9, tzinfo=UTC)
 
 
@@ -78,9 +79,8 @@ def test_latest_false_adds_the_earlier_saves_each_marked_with_when_it_was_replac
 
 def test_every_read_but_one_that_asks_leaves_a_replaced_fact_out(store: Store) -> None:
     layer = facts_layer(store)
-    store.create(Identity("knowledge/discounts", "knowledge", "Discounts"))
+    store.create(Identity("knowledge/discounts", "knowledge", "Discounts", keys=TOPIC))
     first = layer.extract(V1).facts
-    store.link(first[0].id, ["knowledge/discounts"])
     layer.extract(V2)
     lookup = StoreLookup(store, layer)
     old = first[0].id
@@ -91,7 +91,7 @@ def test_every_read_but_one_that_asks_leaves_a_replaced_fact_out(store: Store) -
     assert old not in {f.id for f in lookup.query(AGENT, "facts", {"articles": "knowledge/discounts"}).items}
     assert lookup.query(AGENT, "facts", {}).count == 2
     linked = lookup.query(AGENT, "facts", {"articles": "knowledge/discounts", "latest": False})
-    assert [f.id for f in linked.items] == [old]  # its link stays, for a query that asks
+    assert old in [f.id for f in linked.items]  # a query that asks reads it
     by_id = lookup.read(AGENT, [old]).facts
     assert [(f.id, f.status) for f in by_id] == [(old, "replaced")]
 
@@ -113,10 +113,12 @@ def workspace_with_a_note(root: Path, run: ScriptedRun | None = None) -> tuple[C
     (root / "agents" / "knowledge").mkdir(parents=True, exist_ok=True)
     (root / "settings.yaml").write_text("schedule: { articles: 0 }\n")  # a changed article is rewritten at once
     (root / "agents" / "knowledge" / "discounts.md").write_text(
-        "---\nevidence:\n  - facts: { mentions: true }\n  - facts: { mentions: true, latest: false }\n"
+        "---\nevidence:\n  - facts: {}\n  - facts: { latest: false }\n"
         "heartbeat: [change]\n---\n\n# Output\n\n## Current\n\n## Versions\n")
     notes = FakeConnector("local", [V1])
-    workspace = Cerebro(root, store=MemoryStore(), extraction=FakeExtraction(), connectors=[notes], clock=lambda: NOW,
+    store = MemoryStore()
+    store.create(Identity("knowledge/discounts", "knowledge", "Discounts", keys=TOPIC))
+    workspace = Cerebro(root, store=store, extraction=FakeExtraction(), connectors=[notes], clock=lambda: NOW,
                     agent_run=run or ScriptedRun(lambda prompt: {}, clock=lambda: NOW))
     return workspace, notes
 
@@ -167,7 +169,7 @@ def test_a_writer_reads_an_earlier_save_beside_the_later_one_marked_as_replaced(
     workspace.run_once()
     notes.add(V2)
     workspace.run_once()
-    assert "Facts, mentions True, every revision of each record" in seen[-1]
+    assert "Facts, every revision of each record" in seen[-1]
     assert "an earlier save, stated on Sep 1, 2026, replaced on Nov 10, 2026 by a later save of " + DOC in seen[-1]
 
 

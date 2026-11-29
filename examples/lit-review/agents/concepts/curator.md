@@ -16,9 +16,12 @@ her advisor see, in one place, the papers that support the idea and the
 ones that contest it.
 
 The reading notes name the ideas each paper bears on in their Concepts:
-line, and the notes' text says which way it cuts. Admit each idea by the
-name the notes use for it, such as Sleep replay. A paper, a method, a lab
-chore or a deadline is not an idea.
+line, and the notes' text says which way it cuts: ask the reading source for
+header_values with word set to concepts, one row for each Concepts: line,
+which may name several ideas. Admit each idea by the name the notes use for
+it, such as Sleep replay, with no key, and give as aliases the other words
+the notes use for it: its writer finds its facts by searching for them. A
+paper, a method, a lab chore or a deadline is not an idea.
 
 Link each idea to every paper article that supports, extends or contests
 it, by setting linked to a list of their ids, such as

@@ -19,6 +19,8 @@ from cmarkgfm.cmark import Options
 from markdown_it import MarkdownIt
 from mdit_py_plugins.footnote import footnote_plugin
 
+from cerebro.article import READ_ONLY
+
 UNSAFE = Options.CMARK_OPT_UNSAFE
 LIBERAL = Options.CMARK_OPT_LIBERAL_HTML_TAG
 FOOTNOTES = Options.CMARK_OPT_FOOTNOTES
@@ -121,7 +123,8 @@ def found_in(rendered: str) -> list[str]:
 def live(text: str) -> dict[str, list[str]]:
     """Each setup that shows something live in `text`, with what: an element or attribute beyond plain formatting,
     an image, a style, a comment, a declaration or a processing instruction, or a link to a scheme other than http,
-    https or mailto."""
+    https or mailto. The read-only note is the one comment Cerebro writes itself."""
+    text = text.replace(READ_ONLY, "", 1)
     out = {}
     for name, render in RENDERERS.items():
         if found := found_in(render(text)):

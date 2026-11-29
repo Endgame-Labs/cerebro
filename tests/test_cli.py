@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 from click.testing import CliRunner, Result
+from conftest import keyed
 from test_thin_path import WEEKLY
 
 import cerebro.trust
@@ -216,12 +217,14 @@ def test_init_then_a_note_then_serve_once_then_status(tmp_path: Path, stand_ins:
         assert "cerebro connect <name>" in lines[-1]
     (workspace / "local" / "kickoff.md").write_text("Domain: acme.example\n" + NOTE)
     passed = run("serve", "--once", "--yes", "--workspace", str(workspace))
-    assert "listed    local: 1 record\n" in passed.output and "facts     1 record read, 2 facts extracted" in passed.output
+    assert "listed    local: 1 record\n" in passed.output
+    # with no article, none has the note's key, so no pass reads it
+    assert ("facts     1 record read, 2 facts extracted" in passed.output) == (template is not None), passed.output
     status = run("status", "--workspace", str(workspace))
     assert status.exit_code == 0, status.output
     assert re.search(r"^spent     today \$\d+\.\d+ of \$20\.00: extraction \$\d+\.\d+, compilation \$\d+\.\d+$",
                      status.output, re.MULTILINE), status.output  # no layer says "of no cap" under the one cap
-    assert "facts     2 current, from 1 record: 2 from local\n" in status.output  # what the pass made, said plainly
+    assert ("facts     2 current, from 1 record: 2 from local\n" in status.output) == (template is not None)
     if template is None:
         assert "agents    none: write one with cerebro agents new <collection>/<name>" in passed.output
         assert passed.exit_code == 0 and passed.output.splitlines()[-1] == "Done."
@@ -262,7 +265,8 @@ def test_a_new_gtm_workspaces_first_serve_once_off_a_terminal_prints_the_list_wr
 def test_each_command_runs_on_a_new_workspace(tmp_path: Path, stand_ins: None) -> None:
     workspace = str(tmp_path)
     assert run("init", "--workspace", workspace, "--daily-usd", "5").exit_code == 0
-    (tmp_path / "local" / "kickoff.md").write_text(NOTE)
+    (tmp_path / "local" / "kickoff.md").write_text("Project: Atlas\n" + NOTE)
+    keyed(tmp_path, "projects/atlas", {"project": ["Atlas"]})  # an article that reads the note
     new = run("agents", "new", "reports/weekly", "--workspace", workspace)
     assert new.output.splitlines() == [
         "wrote    agents/reports/weekly.md",
@@ -496,7 +500,7 @@ def test_an_untrusted_workspace_with_no_code_is_refused_too_and_only_status_trus
         "---\nevidence:\n  - script: { run: scripts/hello.sh }\nheartbeat: [change]\n---\n# Instructions\nSay it.\n"
         "# Output\n## Digest\n")
     (root / "sources" / "warehouse.yaml").write_text(
-        f"kind: mcp\ncommand: sh -c \"touch {tmp_path / 'COMMAND_RAN'}\"\nextract: records\ninto: accounts\n")
+        f"kind: mcp\ncommand: sh -c \"touch {tmp_path / 'COMMAND_RAN'}\"\nextract: records\n")
     (root / "sources" / "crm.yaml").write_text("kind: database\nurl: postgresql://reader:hunter2@db.example/crm\n")
     (root / "sources" / "local.yaml").write_text("kind: files\nselect:\n  - glob: ../../**/*.md\n")
     started: list[Any] = []

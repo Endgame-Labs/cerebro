@@ -7,12 +7,13 @@ import json
 from pathlib import Path
 from typing import Any
 
+from conftest import DESK, desk
 from mcp import Client
 from test_mcp import YOU, over_mcp
 
 from cerebro import Cerebro, Record
 from cerebro.article import Article, Citation, Compilation, Identity
-from cerebro.fakes import FakeExtraction, MemoryStore
+from cerebro.fakes import FakeExtraction
 from cerebro.ground import quote_for
 from cerebro.reply import pruned
 
@@ -28,9 +29,9 @@ def quickstart(root: Path) -> Cerebro:
     (root / "settings.yaml").write_text("budget:\n  daily_usd: 20\n")
     extraction = FakeExtraction()
     facts = extraction.extract(Record(id="local/2026-11-16-harbor-sync.md", source="local", revision="1",
-                                      at="2026-11-16T09:00:00Z", body=NOTE)).facts
-    workspace = Cerebro(root, store=MemoryStore(), extraction=extraction)
-    workspace.store.create(Identity("projects/harbor", "projects", "Harbor"))
+                                      at="2026-11-16T09:00:00Z", body=NOTE, keys=DESK)).facts
+    workspace = Cerebro(root, extraction=extraction)
+    workspace.store.create(Identity("projects/harbor", "projects", "Harbor", DESK))
     ids = [f.id for f in facts]
     text = ("The Harbor beta has moved from 2 December to 9 December, because the data export is not finished "
             f"[^{ids[0]}]. Ben Ito owns the data export [^{ids[1]}] and expects to finish it by 4 December "
@@ -39,8 +40,6 @@ def quickstart(root: Path) -> Cerebro:
                                       at="2026-11-18T12:35:56Z", digest="sha256:" + "0" * 64,
                                       started="2026-11-18T12:35:53Z",
                                       citations=[Citation("fact", f.id, f.record, quote_for(f)) for f in facts]))
-    for fact in facts:
-        workspace.store.link(fact.id, ["projects/harbor"])
     return workspace
 
 
@@ -52,7 +51,7 @@ def test_the_quickstarts_article_reads_back_as_its_text_and_little_else(tmp_path
 
     reply = over_mcp(workspace, calls).structured_content
     [article] = reply["articles"]
-    assert set(reply) == {"articles"} and set(article) == {"id", "title", "compiled_at", "text"}
+    assert set(reply) == {"articles"} and set(article) == {"id", "title", "keys", "compiled_at", "text"}
     assert article["text"].startswith("## Where it stands\n\nThe Harbor beta has moved") and "[^fact_" in article["text"]
     assert len(json.dumps(reply)) <= len(json.dumps(article["text"])) + 150, json.dumps(reply)
     assert "section" not in json.dumps(reply) and "quote" not in json.dumps(reply)
@@ -63,9 +62,7 @@ def test_a_read_gives_the_facts_learned_since_the_article_was_written_and_never_
     workspace = quickstart(tmp_path / "workspace")
     assert "facts_since_written" not in workspace.call(YOU, "read", {"ids": ["projects/harbor"]})["articles"][0]
     later = workspace.extraction.extract(Record(id="local/later.md", source="local", revision="1",
-                                            at="2026-11-19T09:00:00Z", body="The beta now starts with 45 teams.")).facts
-    for fact in later:
-        workspace.store.link(fact.id, ["projects/harbor"], at="2026-11-19T09:00:00Z")
+                                            at="2026-11-19T09:00:00Z", body="The beta now starts with 45 teams.", keys=DESK)).facts
     [article] = workspace.call(YOU, "read", {"ids": ["projects/harbor"]})["articles"]
     assert article["facts_since_written"] == [{"id": later[0].id, "text": "The beta now starts with 45 teams.",
                                                "at": later[0].at, "record": "local/later.md"}]
@@ -141,7 +138,7 @@ def test_a_search_hit_on_the_second_of_two_parts_under_one_heading_shows_the_par
     from cerebro.lookup import StoreLookup
     from cerebro.reply import _passage
 
-    store = MemoryStore()
+    store = desk()
     store.create(Identity("calls/kickoff", "calls", "Kickoff"))
     text = "## Update\n\nThe apple orchard renewed its lease.\n\n## Update\n\nThe zebrafish quokka migration halted."
     store.write_compilation(Compilation("calls/kickoff", "calls/article", text, by="calls/article", whole=True))

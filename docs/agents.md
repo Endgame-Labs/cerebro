@@ -26,7 +26,7 @@ you cannot cite.
 ## Where it stands
 ```
 
-- **`evidence`** is what Cerebro gathers before the model starts. Here, the facts linked to Atlas from the last 90 days.
+- **`evidence`** is what Cerebro gathers before the model starts. Here, the facts Atlas reads from the last 90 days.
 - **`heartbeat`** says when it runs. `change` runs it when its evidence changes.
 - **`# Instructions`** is the prompt. Write it as you'd brief a colleague.
 - **`# Output`** lists the headings you'd like, in order. The model may add others.
@@ -69,20 +69,14 @@ Each line under `evidence:` gathers one thing, in order. The agent cites what it
 
 | Line | What it gathers |
 |---|---|
-| `- facts: { window: last_90_days }` | The facts linked to the article being written |
+| `- facts: { window: last_90_days }` | The facts the article being written reads: those that carry one of its keys, those of the record it was admitted from, and those told to it |
 | `- query: { from: facts, articles: this, window: last_30_days }` | What a `query` returns, as [MCP](mcp.md#query) describes it |
 | `- articles: [projects/atlas]` | Other articles, whole. A collection's name reads all of it. |
 | `- files: [workspace.md]` | Files from the workspace, whole |
 | `- sql: { source: warehouse, query: "select kind, count(*) as total from things group by kind" }` | Rows from a [database source](sources.md#query-a-database) |
 | `- script: { run: scripts/usage.py }` | What a script in the workspace prints, in at most 60 seconds. Give it a `#!` first line and run `chmod +x` on it. |
-| `- held: {}` | On a curator, the records your sources hold for its collection, each by its name and keys, never its text. A record's fields show only when the line names them, as `- held: { fields: [status, due] }`. A text field you name, such as a calendar's `description`, shows the record's text to the curator. |
 
-A record a source sends `into:` a collection is read once it shares a key with an article in any collection that is not archived, even a key it only carries, such as a party's domain. It stays held for its own collection until an article there takes it. Its curator is shown such records only through a `held` line, as `cerebro agents new` writes it:
-
-```yaml
-evidence:
-  - held: {}
-```
+A record is read into facts once an article that is not archived has one of its keys, even one it only carries, such as a header line or a party's domain, or was admitted from it. Until then it is listed and kept unread. A curator finds such records with `fetch`, where its file says, and gives an article the keys of what it is about.
 
 An `articles` line can take these options, each on a line under it:
 
@@ -109,7 +103,7 @@ rendered:
 
 `style: headings` gives each collection a heading of its own, `show: [count, description]` adds the line `settings.yaml` gives a collection, and `place: after` puts the part after the agent's own text. It goes on a file that writes its article alone, not on one built from subagents.
 
-In a value, `this` means the article being written. So `articles: this` keeps the facts linked to it. `this.<field>` means the articles a field of it names, such as `this.linked`.
+In a value, `this` means the article being written. So `articles: this` keeps the facts it reads. `this.<field>` means the articles a field of it names, such as `this.linked`.
 
 A time range such as `last_30_days`, `next_14_days` or `this_quarter` works in `window:` on facts, and on any date field your articles have.
 
@@ -169,7 +163,6 @@ model: { provider: fireworks, model: glm-5p3, retries: 5 }   # in place of setti
 authority: { admit: false, archive: false, merge: false, split: false }   # what this curator does on its own; a kind set false, or left out, waits for you in cerebro review
 evidence:
   - query: { from: facts, window: last_90_days }   # what the sources say, to admit from
-  - held: {}   # the records your sources hold for projects, newest first
 heartbeat: [manual]   # try it with agents run, then set [change, daily] once it reads well
 ---
 

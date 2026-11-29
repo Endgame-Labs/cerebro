@@ -30,10 +30,12 @@ people on your side said the same thing about it on two or more calls. Name
 it briefly by what it covers, such as Pilot playbook or Discounts,
 and give as aliases the other names the documents and facts use for it,
 among them the subjects of its facts and the words your side says for it
-on calls, such as security package for a topic on security reviews. The
-article reads every fact that names the topic or an alias, whatever its
-subject, so a rep's line on a call about an account reaches it through
-them.
+on calls, such as security package for a topic on security reviews. Admit a
+topic a document states by that document's record, so its article reads the
+document, one topic for each document. Its writer searches the facts for the
+topic's name and each alias, so a rep's line on a call about an account
+reaches it when the line uses one of them. A topic from calls alone has no
+document: admit it by name, and its writer finds its facts by search.
 
 One topic, one article. The versions of one document are one topic, and so
 are two documents that answer the same question, even when they disagree:

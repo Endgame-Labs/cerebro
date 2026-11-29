@@ -24,7 +24,6 @@ from cerebro.connectors.questions import machine_address
 from cerebro.curate import in_scope
 from cerebro.fakes import MemoryStore
 from cerebro.fetch import fetch_tool
-from cerebro.identity import bound_to, reached
 from cerebro.source import SourceError, SourceFile, Window
 
 DATA = Path(__file__).parent / "data" / "calendar"
@@ -35,7 +34,7 @@ JANE = f"ORGANIZER;CN=Jane Doe:mailto:{ME}\nATTENDEE;CN=Jane Doe;PARTSTAT=ACCEPT
 
 
 def calendar_source(behind: str = "", ahead: str = "", **settings: object) -> SourceFile:
-    return SourceFile(name="calendar", kind="calendar", window=Window(behind, ahead), into="meetings",
+    return SourceFile(name="calendar", kind="calendar", window=Window(behind, ahead),
                       settings=dict(settings))
 
 
@@ -52,7 +51,7 @@ def make(feed: Callable[[], str] | str, source: SourceFile | None = None, now: d
 
 
 def revision(record: Record) -> str:
-    whole = [record.at, record.keys, record.fields, record.body, record.extract, record.into]
+    whole = [record.at, record.keys, record.fields, record.body, record.extract]
     return hashlib.sha256(json.dumps(whole, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -61,8 +60,7 @@ def meeting(id: str, at: str, keys: dict[str, list[str]], body: str, **fields: o
     when = datetime.fromisoformat(at)
     keys = keys | {"calendar_event_id": list(dict.fromkeys([event_key(id, when), event_key(id.partition("#")[0], when)]))}
     record = Record(id=id, source="calendar", revision="", at=at, keys=keys, body=body, extract="none",
-                    carried=[k for k in ("email", "domain") if k in keys],
-                    into="meetings", fields={"title": "Meeting", "all_day": False, "timezone": "UTC",
+                    carried=[k for k in ("email", "domain") if k in keys], fields={"title": "Meeting", "all_day": False, "timezone": "UTC",
                                              "status": "upcoming", "attendees": [], "organizer": None,
                                              "location": None, "conferencing_url": None,
                                              "description": body or None, "source": "calendar"} | fields)
@@ -174,10 +172,7 @@ def test_the_recorded_feed_is_synthetic() -> None:
     assert "fix-ture" in text and "000000001" in text  # the links lead nowhere
 
 
-def test_a_calendar_source_that_names_no_collection_lands_its_meetings_with_the_calls_they_belong_to() -> None:
-    source = SourceFile(name="calendar", kind="calendar", window=Window("90d", "14d"))
-    records = every_page(make((DATA / "feed.ics").read_text(), source, now=FEED_CLOCK)).records
-    assert records and {r.into for r in records} == {"calls"}  # the gtm template keeps a meeting on its call's article
+
 
 
 def test_the_recorded_feed_gives_its_expected_meetings() -> None:
@@ -477,7 +472,7 @@ def test_a_curator_asks_for_meetings_admits_a_domain_and_the_meetings_of_that_do
         events: dict[str, str], tmp_path: Path) -> None:
     connector, store = make(Feed(*events.values())), MemoryStore()
     qbr, offsite = connector.get("acme-qbr@fixture.example"), connector.get("acme-offsite@fixture.example")
-    assert reached(store, qbr) == [] and not in_scope(store, qbr, curated={"meetings"})
+    assert not in_scope(store, qbr)
     asked: list[dict] = []
 
     def script(tools: dict[str, Callable[..., object]]) -> None:
@@ -486,19 +481,16 @@ def test_a_curator_asks_for_meetings_admits_a_domain_and_the_meetings_of_that_do
 
     done = curate(store, Asking(script), {"calendar": connector}, tmp_path)
     assert asked[0]["rows"] == [
-        {"id": "acme.example", "keys": {"domain": ["acme.example"]}, "into": "",
+        {"id": "acme.example", "keys": {"domain": ["acme.example"]},
          "fields": {"records": 2, "noun": "meetings", "took_part": 1, "how": ["accepted", "organized"],
                     "directions": "one", "first": "2026-11-18", "last": "2026-11-20", "sender": "person"}},
-        {"id": "northwind.example", "keys": {"domain": ["northwind.example"]},
-         "into": "", "fields": {"records": 2, "noun": "meetings", "took_part": 0, "first": "2026-11-10",
+        {"id": "northwind.example", "keys": {"domain": ["northwind.example"]}, "fields": {"records": 2, "noun": "meetings", "took_part": 0, "first": "2026-11-10",
                                 "last": "2026-11-17"}}]
     assert done.admitted == ["accounts/acme"]
-    # its people's domain puts a meeting in scope with the account, and binds it to nothing: it only carries it
-    assert reached(store, qbr) == reached(store, offsite) == ["accounts/acme"]
-    assert bound_to(store, qbr) == bound_to(store, offsite) == []
-    assert in_scope(store, qbr, curated={"meetings"}) and in_scope(store, offsite, curated={"meetings"})
+    # its people's domain, a key it only carries, puts a meeting in scope with the account
+    assert in_scope(store, qbr) and in_scope(store, offsite)
     sync = connector.get("northwind-sync@fixture.example#20261117T140000Z")
-    assert reached(store, sync) == [] and not in_scope(store, sync, curated={"meetings"})
+    assert not in_scope(store, sync)
 
 
 def test_a_row_tells_how_you_took_part_whether_invites_went_both_ways_and_whether_a_machine_sent_them() -> None:
@@ -579,7 +571,7 @@ def test_a_question_reads_the_feed_once_and_nothing_else_and_a_row_carries_no_ti
         answer = connector.ask(question, {"days": 30})
         assert feed.reads == before + 1 and answer.records
         assert all(r.body is None and r.source == "calendar" for r in answer.records)
-        text = json.dumps([[r.id, r.keys, r.fields, r.url, r.links, r.into] for r in answer.records])
+        text = json.dumps([[r.id, r.keys, r.fields, r.url, r.links] for r in answer.records])
         for said in ("Secret plans", "Never in a row", "Acme QBR", "Agenda", "Video call", "meet.google", "@"):
             assert said not in text
     assert feed.events == [*INVITES, QBR]  # what the feed holds, as a read leaves it
@@ -604,7 +596,7 @@ def test_a_question_with_params_it_does_not_take_is_refused_before_the_feed_is_r
 
 def test_a_colleagues_calendar_answers_no_question_and_is_not_read() -> None:
     feed = Feed(*INVITES)
-    source = SourceFile(name="calendar", kind="calendar", into="meetings", owner="casey@vandelay.example")
+    source = SourceFile(name="calendar", kind="calendar", owner="casey@vandelay.example")
     answer = make(feed, source).ask("meetings")
     assert answer.records == [] and feed.reads == 0 and (answer.removed, answer.more) == ([], False)
     assert answer.notices == [("calendar is casey@vandelay.example's calendar, and only your own answers a curator: "

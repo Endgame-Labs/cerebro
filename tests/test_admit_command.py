@@ -14,7 +14,7 @@ from cerebro import Cerebro, cli
 from cerebro.article import Identity
 from cerebro.caller import Caller
 from cerebro.cli import main
-from cerebro.fakes import FakeConnector, FakeExtraction
+from cerebro.fakes import FakeExtraction
 
 CURATOR = "---\nevidence:\n  - query: { from: facts }\nheartbeat: [manual]\n---\n\nKeep {0}.\n"
 
@@ -31,7 +31,7 @@ class Workspace:
         monkeypatch.setattr(cli, "open_workspace", lambda folder: self.open())
 
     def open(self) -> Cerebro:
-        return Cerebro(self.root, extraction=self.extraction, connectors=[FakeConnector("src", [])])
+        return Cerebro(self.root, extraction=self.extraction)
 
     def run(self, *args: str) -> Result:
         return CliRunner().invoke(main, ["admit", *args, "--workspace", str(self.root)])

@@ -1,8 +1,7 @@
 """The list of proposed articles at a terminal: one tree, as `tree` arranges it.
 
 One line per top-level group, under it each collection of what sits under it with a count and a checkbox, single
-articles when a line is opened, then "Not grouped (n)" and the candidates the curators left out, "Left out (n)",
-unticked, each with its curator's reason. Ticking a line ticks everything under it, and unticking it unticks everything
+articles when a line is opened, then "Not grouped (n)". Ticking a line ticks everything under it, and unticking it unticks everything
 under it. It draws what the pile says and decides nothing: Escape gives None, and records nothing. Every string from
 a workspace's files or a model passes through `shown`. The command line imports this module only to draw it, so
 Textual loads only then.
@@ -45,15 +44,12 @@ def _label(g: Group) -> str:
 
 def _lines(g: Group) -> list[str]:
     """The lines under a group's name: its lead's reason, that a tick leaves it to its collection's curator when
-    another curator filed it, who proposed it when more than one proposal did, and how many held records its admit
-    binds if it lands alone, when more than one."""
+    another curator filed it, and who proposed it when more than one proposal did."""
     out = _reason(g.lead.reason) if g.lead else []
     if g.lead and g.lead.agent != f"{g.collection}/curator":  # an ask: a yes leaves it to that curator
         out.append("its curator carries it out on its next run")
     if len(g.rows) > 1:
         out.append(f"{len(g.rows)} proposals, by {', '.join(sorted({_one(r.agent, NAME_CAP) for r in g.rows}))}")
-    if (binds := len({held for row in g.rows for held in row.binds})) > 1:
-        out.append(f"{binds} records")
     return out
 
 
@@ -71,7 +67,7 @@ def _top_line(top: Group) -> str:
 
 def _state(listed: Listed) -> str:
     """What a curator's part says of itself, or "" for one that proposed rows."""
-    count = len(listed.proposed())
+    count = len(listed.rows)
     state = {"failed": "did not finish", "budget": "budget reached"}.get(listed.state, "")
     if not state and count and not listed.note:
         return ""
@@ -81,10 +77,9 @@ def _state(listed: Listed) -> str:
 
 
 def notes(pile: Pile) -> list[str]:
-    """The lines under the tree: why it is plain, why discovery stopped, each curator that did not finish, and what
-    of the workspace's own side is not listed."""
-    return [_one(text, NOTE_CAP * 2) for text in (pile.note, pile.stopped, *(_state(listed) for listed in pile.lists),
-                                                 *(listed.unlisted for listed in pile.lists)) if text]
+    """The lines under the tree: why it is plain, why discovery stopped, and each curator that did not finish."""
+    return [_one(text, NOTE_CAP * 2) for text in (pile.note, pile.stopped, *(_state(listed) for listed in pile.lists))
+            if text]
 
 
 def _parts(pile: Pile) -> tuple[list[Group], list[Group]]:
@@ -101,7 +96,7 @@ def selected(groups: list[Group], on: set[int]) -> str:
 
 def _every(pile: Pile) -> list[Group]:
     """Every group that makes an article, in the order the screen shows it."""
-    return [g for top in [*pile.groups, *pile.left()] for g in (top, *top.under) if g.rows]
+    return [g for top in pile.groups for g in (top, *top.under) if g.rows]
 
 
 def checklist(pile: Pile, reject: Callable[[int], None] | None = None) -> tuple[Checklist, list[Group]]:
@@ -131,8 +126,6 @@ def checklist(pile: Pile, reject: Callable[[int], None] | None = None) -> tuple[
                                  [add(g) for g in under], heading=heading, closed=True))
     if loose:
         heads.append(Heading(f"Not grouped ({len(loose)})", [add(g) for g in loose], closed=True))
-    if left := pile.left():
-        heads.append(Heading(f"Left out ({len(left)})", [add(g) for g in left], closed=True))
 
     place = {id(g): n for n, g in enumerate(of)}
     over = {n: place[id(g.over)] for n, g in enumerate(of) if g.over is not None and id(g.over) in place}
@@ -220,9 +213,6 @@ def plain(pile: Pile) -> list[str]:
     if loose:
         out.append(f"{box(loose)} Not grouped ({len(loose)})")
         out += rows(loose, "    ", collection=True)
-    if left := pile.left():
-        out.append(f"[ ] Left out ({len(left)})")
-        out += rows(left, "    ", collection=True)
     if said := notes(pile):
         out += ["", *said]
     out += ["", selected(_every(pile), on)]

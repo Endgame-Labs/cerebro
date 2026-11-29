@@ -157,25 +157,6 @@ def test_an_agent_never_reads_text_it_or_the_other_writers_of_its_run_wrote(tmp_
     assert "Birch Yard has a sponsor." in text and "Birch Yard is mine." not in text
 
 
-def test_a_fact_of_a_query_on_several_linked_articles_is_labelled_by_the_one_it_is_tied_to(tmp_path: Path) -> None:
-    from cerebro.connector import Record
-    from cerebro.fakes import FakeExtraction, MemoryStore
-    from cerebro.identity import RECORD, SUBJECT
-    from cerebro.lookup import StoreLookup
-
-    store, extraction = MemoryStore(), FakeExtraction(names=["Ann Lee"])
-    for id, title in (("things/alder", "Alder"), ("things/birch", "Birch"), ("people/ann", "Ann Lee")):
-        store.create(Identity(id, id.split("/")[0], title))
-    store.create(Identity("parts/one", "parts", "One"))
-    store.set_field("parts/one", "linked", Property(["things/alder", "things/birch"], Caller("t", "person"), "2026-11-01T00:00:00Z"))
-    [fact] = extraction.extract(Record(id="local/a.md", source="local", revision="1", body="Ann Lee signs.")).facts
-    store.link(fact.id, ["things/alder"], how=RECORD)
-    store.link(fact.id, ["people/ann"], how=SUBJECT)
-    reader = agent(tmp_path, "parts/article.md", "evidence:\n  - query: { from: facts, articles: this.linked }\n")
-    [entry] = gather(reader, StoreLookup(store, extraction), {}, this="parts/one")
-    assert entry.items[0].text.endswith(' [from a record of "Alder"; subject: "Ann Lee"]'), entry.items[0].text
-
-
 def test_a_query_line_on_facts_takes_a_list_of_classes_or_kinds_as_a_facts_line_does(tmp_path: Path) -> None:
     from cerebro.connector import Record
     from cerebro.fakes import FakeExtraction, MemoryStore
@@ -349,21 +330,24 @@ def test_real_gtm_template_agent_files_gather_through_the_real_lookup_and_store(
 
     from cerebro.connector import Record
     from cerebro.fakes import FakeExtraction
+    from cerebro.identity import ADMITTED_FROM
     from cerebro.lookup import StoreLookup
     from cerebro.store import SQLiteStore
 
     recent = "2026-11-06T09:00:00Z"
+    acme = {"domain": ["acme.example"]}  # the key the account's article has, so it reads both calls
     notes = [Record(id="calls/1", source="local", revision="1", at=recent, fields={"kind": "risk_objection"},
-                    body="Acme worries about the security review."),
-             Record(id="calls/2", source="local", revision="1", at="2024-01-01T09:00:00Z", body="Acme was a lead."),
+                    body="Acme worries about the security review.", keys=acme),
+             Record(id="calls/2", source="local", revision="1", at="2024-01-01T09:00:00Z", body="Acme was a lead.",
+                    keys=acme),
              Record(id="docs/3", source="local", revision="1", at=recent, body="The pilot playbook says start small.")]
     extraction = FakeExtraction()
     with SQLiteStore(tmp_path / "cerebro.sqlite") as store:
-        store.create(Identity("accounts/acme", "accounts", "Acme"))
+        store.create(Identity("accounts/acme", "accounts", "Acme", acme))
         store.create(Identity("knowledge/pilot-playbook", "knowledge", "Pilot playbook"))
-        for record in notes[:2]:
-            store.link(extraction.extract(record).facts[0].id, ["accounts/acme"], at=recent)
-        extraction.extract(notes[2])
+        store.set_state(ADMITTED_FROM, {"local:docs/3": ["knowledge/pilot-playbook"]})  # the document it was admitted from
+        for record in notes:
+            extraction.extract(record)
         lookup = StoreLookup(store, extraction, clock=lambda: NOW)
         overview = load_agent(GTM / "accounts" / "subagents" / "overview.md", GTM)
         concerns, recent_facts, deals = gather(overview, lookup, {}, this="accounts/acme", root=tmp_path, now=NOW)[-3:]

@@ -1314,8 +1314,7 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
             raise click.ClickException(f"{agent.target} holds no article yet for {id} to write: its curator admits "
                                        "them, or run cerebro agents run on that curator")
         with workspace.hold(lists):
-            for line in workspace.ready_by_hand(lists, articles):
-                _echo(f"warning  {line}")
+            workspace.ready_by_hand(lists, articles)
             from .app import MissingModelKey
             from .budget import BudgetSpent, HeldForRoom, UnpricedModel
 
@@ -1775,8 +1774,7 @@ def compile(article: str | None, root: Path | None, dry_run: bool) -> None:
             with contextlib.ExitStack() as held:
                 try:
                     held.enter_context(workspace.hold(agent))
-                    for line in workspace.ready_by_hand(agent, articles):
-                        _echo(f"warning  {line}")
+                    workspace.ready_by_hand(agent, articles)
                 except Exception as error:  # noqa: BLE001 - each of its articles is a failed line, and the rest go on
                     for article_id in articles:
                         counts[_by_hand_failed(workspace, agent, article_id, error)] += 1
@@ -3476,11 +3474,10 @@ def _screen(yes: bool, plain: bool) -> Callable[[Any], Any] | None:
             choices = Choices.starter(pile)
             for line in lines(pile):
                 _echo(line)
-            if choices.accept and len(choices.leave) > sum(1 for row in pile.rows() if row.left_out):
-                _echo(f"approved  {len(choices.accept)} ticked, and none left out, with --yes: the rest wait for "
-                      "cerebro review")
+            if choices.accept and choices.leave:
+                _echo(f"approved  {len(choices.accept)} ticked, with --yes: the rest wait for cerebro review")
             elif choices.accept:
-                _echo("approved  every proposed article, and none left out, with --yes")
+                _echo("approved  every proposed article, with --yes")
             else:
                 _echo("approved  nothing with --yes: nothing was ticked: the rest wait for cerebro review")
             return choices
@@ -3661,7 +3658,7 @@ def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[
 @main.command()
 @_root_option
 @click.option("--once", is_flag=True, help="Run one pass, then exit.")
-@click.option("--yes", is_flag=True, help="On a first run, approve what its list ticks, and none left out, and ask "
+@click.option("--yes", is_flag=True, help="On a first run, approve what its list ticks, and ask "
               "nothing: the rest wait for cerebro review.")
 @click.option("--plain", is_flag=True, help="Print plain lines with no redraw: a pass's progress as a line per step, "
               "and a first run's list as plain lines that ask to accept or quit.")
@@ -3683,7 +3680,7 @@ def serve(root: Path | None, once: bool, port: int | None, host: str | None, all
 
     A new workspace's first pass proposes what the wiki should hold and writes nothing until you decide: with --once
     at a terminal or with --plain it shows the list and asks, with --yes it approves what the list ticks,
-    and none left out, and off a terminal the list waits for cerebro review. With --once, the exit status is 1 when a source could not be read,
+    and off a terminal the list waits for cerebro review. With --once, the exit status is 1 when a source could not be read,
     or when something else failed and nothing landed: no article written, no run that ran, no fact stored or
     retracted, and no article the first run's approval admitted; it is 2 when the first run's list waits.
     """

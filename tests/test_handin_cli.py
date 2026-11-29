@@ -11,6 +11,7 @@ from typing import Any, Self
 
 import pytest
 from click.testing import CliRunner
+from conftest import desk
 
 from cerebro import Caller, Cerebro, Record, cli
 from cerebro.agent import Agent
@@ -24,7 +25,9 @@ from cerebro.runner import PassResult
 
 WRITER = ("---\nevidence:\n  - query: { from: facts, source: notes }\nheartbeat: [change]\n---\n\n"
           "# Output\n\n## Summary\n")
-NOTES = [Record(id=f"n{n}", source="notes", revision="1", at="2026-11-10T09:00:00Z", body=f"Note {n} on the yard.")
+KEYS = {"desk": ["all", "alpha", "beta", "gamma"]}  # every note carries the key of each article, so each reads them
+NOTES = [Record(id=f"n{n}", source="notes", revision="1", at="2026-11-10T09:00:00Z", body=f"Note {n} on the yard.",
+                keys=KEYS)
          for n in range(2)]
 CITES = "## Summary\n\nThe yard holds a note.[^{0}]\n"
 
@@ -74,6 +77,7 @@ class Workspace:
         self.notes, self.extraction = FakeConnector("notes", list(NOTES)), FakeExtraction()
         monkeypatch.setattr(cli, "open_workspace", lambda folder: self.open())
         with self.open() as opened:
+            desk(opened.store)
             opened.run_once(agents=False)  # the notes become facts, and no agent runs
 
     def open(self) -> Cerebro:
@@ -106,7 +110,7 @@ def test_a_run_by_hand_that_wrote_nothing_once_its_evidence_moved_says_what_of_i
     w = Workspace(tmp_path / "w", monkeypatch)
     assert w.cli("agents", "run", "reports/weekly").exit_code == 0
     w.notes.add(Record(id="n9", source="notes", revision="1", at="2026-11-12T09:00:00Z",
-                               body="A crane moved to the east quay."))
+                               body="A crane moved to the east quay.", keys=KEYS))
     with w.open() as opened:
         for fact in opened.extraction.facts(source="notes"):  # a person takes back what the notes said
             opened.retract(Caller("you", "person"), fact.id, "taken back")
@@ -215,7 +219,8 @@ def test_agents_run_runs_every_article_names_each_that_failed_and_counts_them(
         assert w.cli("admit", f"things/{name}").exit_code == 0
     with w.open() as opened:  # the curator carries out each ask
         opened.agent_run.calls = [("admit", {"article": f"things/{_slug(p.target.split("/")[1])}",
-                                             "frontmatter": {"title": p.target.split("/")[1]},
+                                             "frontmatter": {"title": (name := p.target.split("/")[1]),
+                                                             "identity": {"desk": [name]}},
                                              "reason": "Asked for.",
                                              "proposals": [p.id]}) for p in proposals(opened.store, "accepted")]
         opened.curate(next(agent for agent in opened.agents if agent.id == "things/curator"))

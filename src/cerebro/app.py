@@ -54,7 +54,6 @@ from .curate import (
     may_answer,
     nothing_to_weigh,
     run_curator,
-    unbuilt,
     working_set,
 )
 from .errors import CerebroError
@@ -139,7 +138,7 @@ class TokenIsLogin(SecretsError):
 class MaskedDecider(Decider):
     """The decision model as every caller of it gets it: each string of what it is sent, the state and each
     question's words, masked first of every value the workspace's secrets store holds, by the mask `masks` gives. So
-    grounding's judge, the keep judge, the near-match judge, the tell sort, the eval judge and the re-rank all send
+    grounding's judge, the keep judge, the tell sort, the eval judge and the re-rank all send
     masked text, however each builds its request."""
 
     def __init__(self, inner: Decider, masks: Callable[[], Callable[[str], str]]):
@@ -504,7 +503,6 @@ class Cerebro:
                 refused += not_loaded
                 notices += agent_notices(loaded)
         _refuse_duplicates(agents)
-        notices += unbuilt(agents)
         kinds = {**dict.fromkeys(BUILTIN), **exposed.evidence}
         agents, unknown, notices = refuse_unknown_kinds(agents, kinds, notices)
         agents, untooled, notices = refuse_unknown_tools(agents, exposed.agent_tools, notices)
@@ -724,10 +722,9 @@ class Cerebro:
         back after. Refused in one line when another process runs that agent."""
         return runner.hold(self, agent)
 
-    def ready_by_hand(self, agent: Agent, articles: list[str]) -> list[str]:
-        """Before a run by hand, birth a fixed agent's article and link to it the facts the wiki holds, as a pass
-        does before a due run. Gives a line for each fact that failed to link."""
-        return [self.mask_every()(line) for line in runner.ready_by_hand(self, agent, articles)]
+    def ready_by_hand(self, agent: Agent, articles: list[str]) -> None:
+        """Before a run by hand, birth a fixed agent's article, as a pass does before a due run."""
+        runner.ready_by_hand(self, agent, articles)
 
     def compile(self, agent: Agent, this: str | None = None, scheduled: bool = False, only: str = "",
                 hold: Callable[[list[str]], str] | None = None, by_hand: bool = False,
@@ -869,8 +866,7 @@ class Cerebro:
                    "not set")
         else:
             why = "settings.yaml names no decision model with a decision API"
-        self.notices.append(f"{why}, so grounding scores no sentence and the near-match judge runs on the words "
-                            "alone: set the key, or name a decision model")
+        self.notices.append(f"{why}, so grounding scores no sentence: set the key, or name a decision model")
         return None
 
     def _reranker(self, extraction: Extraction | None) -> DecisionReranker | None:

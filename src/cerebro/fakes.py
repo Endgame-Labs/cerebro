@@ -12,20 +12,34 @@ import inspect
 import json
 import re
 import threading
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from .agent import Agent, Budget
 from .apps import App, ToolError, evidence, mcp_tool
 from .article import Article, Compilation, Identity, Property, fields
 from .caller import Caller
-from .connector import Connector, CursorError, Listing, Record, RecordNotFound, gone
+from .connector import Connector, CursorError, Listing, QuestionError, Record, RecordNotFound, gone
+from .connectors.files import QUESTIONS as FILES_QUESTIONS
+from .connectors.files import RECORD_IDS
 from .evidence import Evidence
-from .facts import LIVE, REPLACED, Extracted, Extraction, Fact, FactNotFound, Mention, NoBody, Quote, said_last
+from .facts import (
+    LIVE,
+    REPLACED,
+    Extracted,
+    Extraction,
+    Fact,
+    FactNotFound,
+    Mention,
+    NoBody,
+    Quote,
+    said_last,
+    statuses,
+)
 from .models import Answer, Choice, Decider, Decision, DecisionError, Question, Score, TokenCount, YesNo
 from .run import RUN_ID, AgentRun, Entry, Rewriter, Run, Usage
 from .search import Hit, Index
@@ -102,6 +116,26 @@ class FakeConnector(Connector):
         if id not in self.records:
             raise RecordNotFound(f"{self.name} has no record {id}: list the source for the ids it holds")
         return deepcopy(self.records[id])
+
+    questions: ClassVar[Mapping[str, str]] = {"header_values": FILES_QUESTIONS["header_values"]}
+
+    def ask(self, question: str, params: Mapping[str, Any] | None = None, *, limit: int = 25) -> Listing:
+        """The files source's `header_values`, over every key of the records it holds: one row for each value of
+        the key `word`, with how many records carry it, the ids of the newest under `record_ids`, and their first and last
+        date."""
+        word = str((params or {}).get("word") or "")
+        if question not in self.questions or not word or set(params or {}) != {"word"}:
+            raise QuestionError(f"source {self.name} answers header_values, whose one param is word")
+        found: dict[str, tuple[str, dict[str, str]]] = {}
+        for record in self.records.values():
+            for value in record.keys.get(word, []):
+                found.setdefault(_folded(value), (str(value), {}))[1][record.id] = record.at or ""
+        rows = [Record(id=name, source=self.name, revision="", keys={word: [name]}, fields={
+            "name": name, "files": len(ids), "record_ids": sorted(ids, key=ids.get, reverse=True)[:RECORD_IDS],
+            "first": min((at[:10] for at in ids.values() if at), default=""),
+            "last": max((at[:10] for at in ids.values() if at), default="")})
+                for name, ids in sorted(found.values(), key=lambda row: max(row[1].values()), reverse=True)]
+        return Listing(rows[:limit], None, [], len(rows) > limit)
 
 
 class FakeChanges(Connector):
@@ -479,6 +513,11 @@ CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz"
 HEADER = re.compile(r"(?:[A-Za-z][\w-]*: [^\n]*\n?)+")
 
 
+def _folded(value: object) -> str:
+    """A key's value as Factoid folds it: lower case, its runs of white space one space."""
+    return " ".join(str(value).lower().split())
+
+
 def fact_id(seed: str) -> str:
     """An id in the shape Factoid gives a fact, `fact_` then 18 characters of Crockford base32, here from a hash of
     `seed` so it holds from run to run. A stand-in whose ids look like no real one's hides a change of shape."""
@@ -504,13 +543,18 @@ class FakeExtraction(Extraction):
     a caller must leave it out.
 
     With `names`, it gives mentions as Factoid does instead: each of those names a paragraph holds, the one it holds
-    first as the fact's `subject` and each other as `about`, and no subject when the paragraph holds none of them."""
+    first as the fact's `subject` and each other as `about`, and no subject when the paragraph holds none of them.
+
+    A fact carries its record's keys, every one, and the ids it links under the keys that hold its own id, and those
+    of its mentions, as Factoid's context entities give them, so a read by `keys` finds it by any of them, folded as
+    Factoid folds a key's value."""
 
     def __init__(self, kinds: list[str] | None = None, *, searches_retracted: bool = False,
                  names: list[str] | None = None) -> None:
         self.searches_retracted = searches_retracted  # as an index that still holds a retracted fact's words
         self.by_record: dict[str, list[Fact]] = {}
         self.field_of: dict[str, str] = {}  # the field each fact of a record's fields says
+        self.carried: dict[str, set[tuple[str, str]]] = {}  # the keys each record's facts carry, by its id
         self._kinds = list(kinds or [])
         self._names = list(names or [])
 
@@ -533,6 +577,16 @@ class FakeExtraction(Extraction):
     def kinds(self) -> list[str]:
         return list(self._kinds)
 
+    def _carry(self, record: Record) -> None:
+        own = [key for key, values in record.keys.items() if record.id in values]
+        self.carried[record.id] = {(k, _folded(v)) for k, vs in record.keys.items() for v in vs} | {
+            (k, _folded(link)) for k in own for link in record.links}
+
+    def _carries(self, fact: Fact, wanted: set[tuple[str, str]]) -> bool:
+        held = self.carried.get(fact.record, set()) | {
+            (k, _folded(v)) for m in fact.mentions for k, vs in m.keys.items() for v in vs}
+        return bool(held & wanted)
+
     def extract(self, record: Record) -> Extracted:
         if record.body is None:
             raise NoBody(f"record {record.id} has no body: fetch it whole with the connector's get")
@@ -549,6 +603,7 @@ class FakeExtraction(Extraction):
                 fact.status = REPLACED
                 fact.replaced_at = record.at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.by_record[record.id] = facts + earlier
+        self._carry(record)
         return Extracted(deepcopy(facts), input_tokens=len(record.body) // 4, output_tokens=len(facts) * 20)
 
     def extract_fields(self, record: Record) -> Extracted:
@@ -558,6 +613,7 @@ class FakeExtraction(Extraction):
         from .facts import FIELD_KIND, field_rows, field_sentence
 
         held = self.by_record.setdefault(f"{record.id}#fields", [])
+        self._carry(record)
         made, rows = [], field_rows(record)
         learned = record.at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")  # with no time of its own, when learned
         for old in [f for f in held if f.status == "current" and self.field_of.get(f.id) not in {r["key"] for r in rows}]:
@@ -579,13 +635,15 @@ class FakeExtraction(Extraction):
 
     def facts(self, *, ids: list[str] | None = None, source: str | None = None, record: str | None = None,
               since: str | None = None, kinds: list[str] | None = None, limit: int | None = None,
-              latest: bool = True) -> list[Fact]:
-        statuses = LIVE if latest else (*LIVE, REPLACED)
+              latest: bool | None = True, keys: Mapping[str, Iterable[str]] | None = None) -> list[Fact]:
+        kept = statuses(latest)
+        wanted = {(k, _folded(v)) for k, vs in (keys or {}).items() for v in vs}
         found = [f for facts in self.by_record.values() for f in facts
-                 if (f.id in ids if ids is not None else f.status in statuses) and (source is None or f.source == source)
+                 if (f.id in ids if ids is not None else kept is None or f.status in kept)
+                 and (source is None or f.source == source)
                  and (record is None or f.record == record) and (since is None or said_last(f) >= since)
-                 and (kinds is None or f.kind in kinds)]
-        found = sorted(found, key=lambda f: f.at, reverse=True)
+                 and (kinds is None or f.kind in kinds) and (keys is None or self._carries(f, wanted))]
+        found = sorted(found, key=said_last, reverse=True)
         return deepcopy(found if limit is None else found[:limit])
 
     def retract(self, fact_id: str) -> None:
