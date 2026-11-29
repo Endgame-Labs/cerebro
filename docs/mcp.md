@@ -138,8 +138,10 @@ Read a fact's id to see where it came from and the exact words behind it:
       "text": "Sam Reyes owns the Atlas security review and expects to finish it by 4 December.",
       "kind": "note",
       "at": "2026-11-16",
+      "source": "local",
       "record": "local/2026-11-16-atlas-sync.md",
-      "quote": "Sam Reyes owns the Atlas security review and expects to finish it by 4 December."
+      "quote": "Sam Reyes owns the Atlas security review and expects to finish it by 4 December.",
+      "status": "current"
     }
   ]
 }

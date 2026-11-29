@@ -164,7 +164,7 @@ READ = (f"What's in these articles? For up to 20 ids: article ids or paths, fact
         f"lists them. It "
         f"also gives the facts the wiki learned since the article was last written, newest first, at most "
         f"{SINCE_WRITTEN}, as facts_since_written, and never the rest of its facts. A fact comes as its id, text, "
-        f"date, record and the words of the source that hold it. about gives instead an article's facts whose "
+        f"date, source, record, status and the words of the source that hold it. about gives instead an article's facts whose "
         f"text, subject, quotes or quotes' speakers hold one of its words, in any "
         f"case: a word of three letters whole, so sso does not match ssot, a longer one the words it starts, so "
         f"renew matches renewal, and one of five letters or more first drops an ending of s, es, ed or ing, so "

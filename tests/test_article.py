@@ -35,12 +35,12 @@ def fact(n: int, source: str, at: str) -> Fact:
 def test_an_article_reads_as_front_matter_a_read_only_note_parts_and_a_footnote_per_citation_in_a_read_only_copy(
         tmp_path: Path) -> None:
     cited = Citation("fact", "f_1", "local/kickoff.md", "The review moved to April.")
-    article = Article(Identity("projects/apollo", "projects", "Apollo", status="archived"),
+    article = Article(Identity("projects/apollo", "projects", "Apollo"),
                       [Compilation("projects/apollo", "Overview", "It moved [^f_1].", "projects/article",
                                at="2026-11-02T09:00:00Z", citations=[cited, cited])],
                       {"stage": Property("open", YOU, "2026-11-01T09:00:00Z")})
     assert markdown(article) == (
-        "---\nid: projects/apollo\ntitle: Apollo\nstatus: archived\nstage: open\ncompiled_at: '2026-11-02T09:00:00Z'"
+        "---\nid: projects/apollo\ntitle: Apollo\nstage: open\ncompiled_at: '2026-11-02T09:00:00Z'"
         "\n---\n\n<!-- This is a read-only copy, rewritten after each run. Edits are handled via tell commands. "
         "Learn more at docs/tell.md. -->\n\n## Overview\n\nIt moved [^f_1].\n\n"
         '[^f_1]: local/kickoff.md "The review moved to April."\n')

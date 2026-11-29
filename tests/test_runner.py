@@ -1563,3 +1563,63 @@ def test_a_pass_reads_the_record_an_article_was_admitted_from_whatever_keys_it_c
     cerebro.store.create(Identity("projects/atlas", "projects", "Atlas"))
     cerebro.store.set_state(ADMITTED_FROM, {"notes:n11": ["projects/atlas"]})
     assert cerebro.run_once().extracted == 1
+
+
+@pytest.mark.parametrize("status", ["archived", "merged"])
+def test_an_article_out_of_the_working_set_keeps_no_copy_in_articles(tmp_path: Path, status: str) -> None:
+    from cerebro.compile import unmirrored
+
+    cerebro = workspace(tmp_path, extraction=FakeExtraction())
+    for id in ("projects/atlas", "projects/vega"):
+        cerebro.store.create(Identity(id, "projects", id.split("/")[1].title()))
+        unmirrored(cerebro.store, id, True)  # as an admit leaves it, for the pass to write
+    cerebro.run_once(agents=False)
+    copy = tmp_path / "articles" / "projects" / "atlas.md"
+    assert copy.is_file() and (tmp_path / "articles" / "projects" / "vega.md").is_file()
+    for id in ("projects/atlas", "projects/vega"):  # one gone after its copy was written, one before it is
+        found = cerebro.store.article(id)
+        found.identity.status = status
+        cerebro.store.set_identity(found.identity)
+    unmirrored(cerebro.store, "projects/vega", True)
+    cerebro.run_once(agents=False)
+    assert not copy.exists() and not (tmp_path / "articles" / "projects" / "vega.md").exists()
+
+
+@pytest.mark.parametrize("when", ["listed before", "listed now"])
+def test_a_record_an_article_a_curator_admits_mid_pass_has_a_key_of_is_read_before_its_writer_runs(
+        tmp_path: Path, when: str) -> None:
+    from test_held import ALL, CURATOR, NOW, PerAgent
+
+    from cerebro.first_run import KEY
+    from cerebro.records import Proposal, propose
+
+    written: list[str] = []
+
+    class Both(PerAgent):  # the curator's scripted calls, and a writer that cites what it reads
+        def run(self, agent: Any, evidence: Any, tools: Any, budget: Any) -> Any:
+            if agent.role == "curator":
+                return super().run(agent, evidence, tools, budget)
+            return ScriptedRun(lambda prompt: written.append(prompt) or cited(prompt)).run(agent, evidence, tools, budget)
+
+    (tmp_path / "agents" / "people").mkdir(parents=True)
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    (tmp_path / "agents" / "people" / "curator.md").write_text(
+        CURATOR.format(authority=ALL, extra="", prompt="Keep the people.").replace("[change]", "[daily]"))
+    (tmp_path / "agents" / "people" / "article.md").write_text(
+        "---\nevidence:\n  - facts: {}\nheartbeat: [change]\n---\n\nWrite it.\n\n# Output\n\n## Summary\n")
+    note = Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z", keys={"email": ["kim@vale.example"]},
+                  carried=["email"], body="Kim Vale sends the plan.")
+    notes, run = FakeConnector("notes", [note] if when == "listed before" else []), Both()
+    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), connectors=[notes],
+                      agent_run=run, clock=lambda: NOW)
+    cerebro.store.set_state(KEY, {"status": "done", "at": "2026-11-01T09:00:00Z"})  # past its first run, and the
+    propose(cerebro.store, Proposal("p_1", "article.admit", "people/ann-ross", Caller("people/curator", "agent"),
+                                    "2026-11-01T09:00:00Z", status="rejected", decided_by=Caller("you", "person"),
+                                    decided_at="2026-11-02T09:00:00Z"))  # curator's own, which a person decided
+    cerebro.run_once(agents=False)  # what the source lists stays unread: no article has its key
+    if when == "listed now":
+        notes.add(note)
+    run.calls["people/curator"] = [("admit", {"article": "people/kim-vale", "reason": "She sends the plan.", "frontmatter": {
+        "title": "Kim Vale", "identity": {"email": ["kim@vale.example"]}}})]
+    result = cerebro.run_once()
+    assert "people/kim-vale" in result.compiled and "Kim Vale sends the plan." in written[-1], (result.skipped, result.warnings, result.notices, result.failed)
