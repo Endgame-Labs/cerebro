@@ -127,13 +127,6 @@ reason. When no source returns a
 record for the name, admit nothing and let the miss stand: a thin article needs
 at least one source that mentions it.
 
-A name under Names with no article that facts from two or more records name is
-an admit signal: a name that keeps coming up in calls, mail or articles with no
-article of its own. Look it up in each connected source that can look up a name
-and admit it by the record that matches, with the facts as the reason. When
-none does, admit it by name. A
-competitor, a product, a team or a person is not an account, so leave such a
-name alone.
 
 Propose an archive of an account nobody has read in 45 days that has no open
 deal and no upcoming meeting.

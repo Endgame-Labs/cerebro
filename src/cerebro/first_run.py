@@ -57,7 +57,6 @@ from .clock import stamp
 from .compile import FAILED_WAIT, FAILED_WAIT_MOST
 from .curate import (
     FIRST_RUN_KEY,
-    LEFT_OUT,
     curator_order,
     proposing,
     working_set,
@@ -66,7 +65,6 @@ from .errors import CerebroError
 from .evidence import IN_FIRST_BUILD, RECENT_DAYS
 from .held import (
     Held,
-    _name,
     before_cut,
     first_run_since,
     held_for,
@@ -303,11 +301,9 @@ class LocalApproval(Approval):
 
     def pile(self) -> Pile:
         """The list as it stands, with its plain tree: every proposal that waits a row of the curator of its
-        collection, in the order filed, and each curator asked with the candidates it left out and the held records
-        it never weighed, those of the workspace's own side last and at most `OWN_LISTED`, with a line that counts the
+        collection, in the order filed, and each curator asked with the held records it never weighed, those of the workspace's own side last and at most `OWN_LISTED`, with a line that counts the
         rest. Each row of the workspace's own side says so."""
         session = _state(self.workspace) or {}
-        since = str(session.get("at") or "")
         states = session.get("lists") or {}
         cut = set(session.get("cut") or [])
         offered = set(session.get("offered") or [])
@@ -331,10 +327,8 @@ class LocalApproval(Approval):
             state = states.get(agent.id) or {}
             if not rows and state.get("state") == "empty" and not state.get("passes"):
                 continue  # never asked, as it had nothing to weigh: off the list
-            names = {row.name.lower() for row in rows}
             completed: list[Row] = []
             if agent.id in asked:
-                rows += [row for row in self._left_out(agent, since) if row.name.lower() not in names]
                 rows += (completed := self._unweighed(agent, rows, declined))
             for row in rows:  # a row is of the workspace's own side by its record, else by its keys or its name
                 row.own = (row.record["source"], row.record["id"]) in held if row.record else \
@@ -385,30 +379,6 @@ class LocalApproval(Approval):
                 out.append(_admit_of(item))
         return out
 
-    def _left_out(self, agent: Agent, since: str) -> list[Row]:
-        """The candidates the curator left out in this first run, each once, at its latest reason."""
-        rows, seen = [], set()
-        held: dict[str, dict[str, Any]] = {}  # each source's held rows by id, read once for the whole list
-        for item in self._query({"from": LEFT_OUT, "agent": agent.id}):  # newest first
-            if since and str(item.get("at") or "") < since:
-                continue
-            key = (str(item.get("name", "")).lower(), item.get("source", ""), item.get("id", ""))
-            if key in seen:
-                continue
-            seen.add(key)
-            keys = _held_keys(self.workspace, str(item.get("source") or ""), str(item.get("id") or ""), held)
-            if not keys and isinstance(item.get("keys"), dict):
-                keys = {str(k): [str(v) for v in vs] for k, vs in item["keys"].items()}
-            id = str(item.get("id") or "")
-            name = " ".join(str(item.get("name") or "").split()) or _held_name(
-                self.workspace, str(item.get("source") or ""), id, held) or id.rpartition("/")[2].rpartition(".")[0] or id
-            if not name:
-                continue  # nothing names it: no row a person could tell apart
-            ref = {"source": str(item["source"]), "id": id} if item.get("source") and id else None
-            rows.append(Row(f"left-out:{item.get('seq', len(seen))}", agent.id, agent.target, name,
-                            str(item.get("reason") or ""), True, keys, record=ref))
-        return list(reversed(rows))
-
     def _unweighed(self, agent: Agent, rows: list[Row], declined: list[Admit]) -> list[Row]:
         """The records held for the curator's collection that it neither proposed nor left out, each a left-out row,
         so no record it holds is on no list: under the reason an earlier run of the curator gave
@@ -420,10 +390,6 @@ class LocalApproval(Approval):
         whatever name or address it shares, since past what an admit binds the engine cannot tell one thing's records
         from another's. A row is named by its record's name, else by its file's name with no folder and no extension,
         never by its path."""
-        prior: dict[tuple[str, str], str] = {}
-        for item in self._query({"from": LEFT_OUT, "agent": agent.id})[::-1]:  # oldest first: the latest stands
-            if item.get("source") and item.get("id") and str(item.get("reason") or "").strip():
-                prior[(str(item["source"]), str(item["id"]))] = str(item["reason"])
         own = f"agents/{agent.id}.md"  # a proposal of this curator's is a row here, and its rows say what it is for
         every = held_for(self.workspace.store, agent.target, sorted(self.workspace.connectors), limit=10**6,
                          ours=self.workspace.ours).items
@@ -463,8 +429,8 @@ class LocalApproval(Approval):
         since = first_run_since(self.workspace.store)
         return [Row(f"not-weighed:{h.source}:{h.id}", agent.id, agent.target,
                     h.name or (base := h.id.rpartition("/")[2]).rpartition(".")[0] or base,
-                    prior.get((h.source, h.id), OLDER if before_cut(h.at, since) else NOT_WEIGHED), True, dict(h.keys),
-                    record={"source": h.source, "id": h.id}, unweighed=(h.source, h.id) not in prior)
+                    OLDER if before_cut(h.at, since) else NOT_WEIGHED, True, dict(h.keys),
+                    record={"source": h.source, "id": h.id}, unweighed=True)
                 for h in held if (h.source, h.id) not in taken]
 
     def apply(self, choices: Choices) -> Applied:
@@ -654,20 +620,6 @@ def _held_row(workspace: Cerebro, source: str, id: str, seen: dict[str, dict[str
         for row in workspace.store.state(f"held:{source}") or []:
             seen[source].setdefault(row.get("id"), row)
     return seen[source].get(id) or {}
-
-
-def _held_name(workspace: Cerebro, source: str, id: str, seen: dict[str, dict[str, Any]]) -> str:
-    """The name a held record goes by, by its source and id, as its held line names it, or ""."""
-    if row := _held_row(workspace, source, id, seen):
-        record = record_from(row)
-        return " ".join(_name(record.keys, record.fields).split())
-    return ""
-
-
-def _held_keys(workspace: Cerebro, source: str, id: str, seen: dict[str, dict[str, Any]]) -> dict[str, list[str]]:
-    """The keys of a record a source holds, by its source and id, or none."""
-    row = _held_row(workspace, source, id, seen)
-    return {str(k): [str(v) for v in vs] for k, vs in (row.get("keys") or {}).items()}
 
 
 def _bound_alone(store: Store, rows: list[Row], held: list[Record]) -> set[tuple[str, str]]:
@@ -1121,11 +1073,10 @@ def _pending(workspace: Cerebro) -> int:
 
 @dataclass
 class _Turn:
-    """One curator's turn in a round: what it had filed and weighed before, and what its run did."""
+    """One curator's turn in a round: what it had filed before, and what its run did."""
 
     agent: Agent
     before: set[str]
-    weighed: int
     result: PassResult
     capped: bool = False  # the round's cap cut its run
     stops: str = ""  # what stopped its run that would meet every curator of the round
@@ -1136,7 +1087,6 @@ def _turn(workspace: Cerebro, agent: Agent, meter: Meter, ended: list[str]) -> _
     """Ask one curator, in proposal mode, beside the others of its round, under the round's meter: it changes nothing
     of the session, which `_landed` keeps in the round's order."""
     before = set(first_list(workspace, agent.id))
-    weighed = len(workspace.store.rows(LEFT_OUT, {"agent": agent.id}))
     result = PassResult()
     turn = meter.turn(agent.id)
     held = METER.set(turn)
@@ -1153,7 +1103,7 @@ def _turn(workspace: Cerebro, agent: Agent, meter: Meter, ended: list[str]) -> _
     stops = (failed if failed.startswith(f"{BudgetSpent.__name__}:") else "") or (
         f"{BudgetSpent.__name__}: {paused}" if paused else "") or next(
         (f"{run.note or 'the provider refused the key'}" for run in result.runs if run.status == "refused"), "")
-    return _Turn(agent, before, weighed, result, capped=turn.cut, stops=stops,
+    return _Turn(agent, before, result, capped=turn.cut, stops=stops,
                  held="" if paused else result.held.get(agent.id, ""))
 
 
@@ -1167,17 +1117,16 @@ def _failure(result: PassResult, agent: str) -> str:
 
 def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Callable[[str], None]) -> None:
     """Say what one curator's turn did, and keep what became of it."""
-    agent, result, weighed, before = turn.agent, turn.result, turn.weighed, turn.before
+    agent, result, before = turn.agent, turn.result, turn.before
     session["runs"] = [*session.get("runs", []), *(run.id for run in result.runs if run.id)]
     new = [id for id in first_list(workspace, agent.id) if id not in before]
     session["order"] = [*(session.get("order") or []), *new]  # the curators' order, whichever finished first
     filed = len(new)
-    left = len(workspace.store.rows(LEFT_OUT, {"agent": agent.id})) - weighed  # it weighed someone: it read something
     state = session.setdefault("lists", {}).setdefault(agent.id, {"state": "nothing", "note": ""})
     state["passes"] = int(state.get("passes") or 0) + 1
     _keep_said(workspace, state, agent.id, result)
     what = _into(workspace, new, agent.target) if filed > 0 else f"nothing to {agent.target} collection"
-    said = f"proposed  {what}" + (f" and left out {left}" if left > 0 else "") + f", by agents/{agent.id}.md"
+    said = f"proposed  {what}, by agents/{agent.id}.md"
     if why := _failure(result, agent.id):
         note = workspace.mask_every()(f"discovery for {agent.target} collection did not finish: {why}")
         state.update(state="failed", note=note)
@@ -1190,7 +1139,7 @@ def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Call
         _emit(workspace, "discover", "end", agent.id, mark="done" if filed > 0 else "nothing", text=what)
     else:
         _emit(workspace, "discover", "end", agent.id, mark="nothing")  # it ran and proposed none: it says why in its own words, its last line, when it gave one
-        empty = agent.id in result.empty and left <= 0  # it read nothing yet: it runs once more after the build
+        empty = agent.id in result.empty  # it read nothing yet: it runs once more after the build
         state.update(state="empty" if empty else "nothing", note="")
         own = str(state.get("said") or "")
         tell(f"{said}: {_show(own, NOTE_CAP)}" if own else said)

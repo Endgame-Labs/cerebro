@@ -3,24 +3,21 @@
 from __future__ import annotations
 
 import json
-import sys
 from dataclasses import asdict, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 from conftest import refusal
 
-from cerebro import Cerebro, Record, cli, preview, scaffold
+from cerebro import Cerebro, Record, cli, scaffold
 from cerebro.agent import Agent, AgentFileError, Budget, load_agent
 from cerebro.article import Identity, Property
 from cerebro.caller import Caller
 from cerebro.curate import Curated, run_curator
 from cerebro.evidence import Evidence, EvidenceError, digest, gather
-from cerebro.fakes import FakeConnector, FakeExtraction, FakeRewriter, MemoryStore, ScriptedRun, every_item_ticked
-from cerebro.first_run import Choices
-from cerebro.first_run import run as first_run
+from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore, ScriptedRun
 from cerebro.held import LIST_MAX, held_for
 from cerebro.held import entry as held_entry
 from cerebro.lookup import StoreLookup
@@ -109,13 +106,13 @@ class Carries(PerAgent):
 
 
 def curate(store: MemoryStore, agent: Agent, calls: list[tuple[str, dict[str, Any]]],
-           sources: tuple[str, ...] = ("crm",)) -> tuple[Curated, list[str]]:
+           sources: tuple[str, ...] = ("crm",), at: datetime = NOW) -> tuple[Curated, list[str]]:
     prompts: list[str] = []
     run = ScriptedRun(lambda prompt: prompts.append(prompt) or {}, calls)
     root = agent.path.parent.parent.parent
-    done = run_curator(agent, lookup=StoreLookup(store, FakeExtraction(), clock=lambda: NOW, root=root), store=store,
+    done = run_curator(agent, lookup=StoreLookup(store, FakeExtraction(), clock=lambda: at, root=root), store=store,
                        agent_run=run, root=root, functions={}, agent_tools={},
-                       clock=lambda: NOW, sources={name: FakeConnector(name, []) for name in sources})
+                       clock=lambda: at, sources={name: FakeConnector(name, []) for name in sources})
     return done, prompts
 
 
@@ -170,7 +167,7 @@ def test_a_held_line_names_its_record_first_and_gives_the_fields_it_names_last_w
     entry = gather(curator(agents, "things"), StoreLookup(store, clock=lambda: NOW), {},
                    sources={"files": FakeConnector("files", [])}, now=NOW)
     cut, short, fields_cut = next(e for e in entry if e.spelled == "held for things").items
-    assert cut.text.endswith("characters)")  # cut, and what admit and leave_out name it by is still there
+    assert cut.text.endswith("characters)")  # cut, and what admit names it by is still there
     assert all(said in cut.text for said in ('"source": "files"', '"id": "t1"', '"name": "Thing one"'))
     assert json.loads(short.text.removeprefix("- "))["fields"] == {"status": "deferred"}
     assert fields_cut.text.endswith("characters)") and '"keys": {"name": ["Thing three"]}' in fields_cut.text
@@ -340,54 +337,6 @@ def acted(root: Path, file: str, crm: FakeConnector, *ids: str, run: PerAgent | 
     return workspace, run
 
 
-@pytest.mark.parametrize(("landing", "wakes"), [(None, False), ("late", False), ("reword", True), ("take back", True),
-                                                (a_part("p1-note", "Alder note", key="p1"), True),
-                                                (a_part("p3", "Cedar"), True)])
-def test_what_a_curators_own_admit_sets_in_motion_never_wakes_it_and_a_record_landing_beside_it_does(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, landing: Record | str | None, wakes: bool) -> None:
-    agents = write_workspace(tmp_path)
-    (agents / "things" / "curator.md").write_text(FACTS_AND_HELD.format(authority=ALL))
-    note = Record(id="n1", source="crm", revision="1", at="2026-11-09T09:00:00Z", keys={}, fields={"subject": "Alder"},
-                  body="Alder shipped on time.")  # a name no article claims until the admit
-    crm, run, extraction = FakeConnector("crm", [a_part("p1", "Alder"), a_part("p2", "Birch"), note]), PerAgent(), \
-        FakeExtraction()
-    workspace = Cerebro(tmp_path, store=MemoryStore(), extraction=extraction, clock=lambda: NOW, connectors=[crm],
-                        agent_run=run)
-    workspace.run_once(agents=False)  # lists and holds both parts, and reads the note
-    if isinstance(landing, Record):  # listed in the same pass as the curator's admit
-        crm.add(landing)
-    extract = extraction.extract
-
-    def behind(record: Record, *args: Any, **kwargs: Any) -> Any:  # Alder's record waits until its next run is over
-        if record.id == "p1":
-            raise RuntimeError("extraction is behind")
-        return extract(record, *args, **kwargs)
-
-    if landing == "late":
-        monkeypatch.setattr(extraction, "extract", behind)
-    run.calls["things/curator"] = [from_record("p1", "a part to keep")]
-    workspace.run_once()
-    if landing == "late":
-        crm.add(a_part("p3", "Cedar"))
-        workspace.run_once()
-        workspace.run_once()  # its run on Cedar
-        monkeypatch.undo()
-        workspace.run_once(agents=False)
-    assert [a.identity.id for a in workspace.store.query("things")] == ["things/alder"]
-    assert any(f.record == "p1" for f in extraction.facts())  # its fields and text, now in its window
-    ran, alder = len(run.prompts["things/curator"]), next(f for f in extraction.facts() if f.record == "p1")
-    if landing == "reword":
-        extraction.by_record = {k: [replace(f, text="Alder is red now.") if f.id == alder.id else f for f in found]
-                                for k, found in extraction.by_record.items()}
-    elif landing == "take back":
-        extraction.retract(alder.id)
-    after = workspace.run_once()
-    assert len(run.prompts["things/curator"]) == ran + wakes
-    if not wakes:
-        assert after.skipped["things/curator"] == QUIET == workspace.run_once().skipped["things/curator"]
-        assert not [r for r in preview.stale(workspace).rows if r.agent == "things/curator"]  # the dry run agrees
-
-
 MERGES = ("---\n" + ALL + "evidence:\n  - articles: [things]\n  - held: {}\nheartbeat: [change]\n"
           "---\n\nKeep things.\n")
 KEYS_AND_FACTS = ("---\n" + ALL + "evidence:\n  - query: { from: facts, window: last_90_days }\n"
@@ -396,23 +345,13 @@ OPS = Record(id="n2", source="crm", revision="1", at="2026-11-10T09:00:00Z", key
              body="Ops at Alder asked for a quote.")  # read with no article, until a link gives Alder its address
 
 
-@pytest.mark.parametrize(("file", "records", "then"), [
-    (FACTS_AND_HELD.format(authority=ALL), [a_part("p1", "Alder")], None),
-    (OWN.format(authority=ALL), [a_part("p1", "Alder"), a_part("p2", "B")], None),
-    (MERGES, [a_part("p1", "Alder"), a_part("p2", "Birch")],  # its facts are tied to the article that survives
-     ("merge", {"article": "things/alder", "other": "things/birch", "reason": "one part"})),
-    (KEYS_AND_FACTS, [a_part("p1", "Alder"), OPS],  # its key shows, and brings n2's fact to Alder on the next pass
-     ("edit", {"article": "things/alder", "reason": "its ops address",
-               "frontmatter": {"identity": {"email": ["ops@alder.example"]}}}))])
-def test_a_curators_own_act_never_wakes_it(tmp_path: Path, file: str, records: list[Record],
-                                           then: tuple[str, dict[str, Any]] | None) -> None:
-    workspace, run = acted(tmp_path, file, FakeConnector("crm", records), *(r.id for r in records if r.into))
-    if then is not None:
-        assert workspace.run_once().skipped["things/curator"] == QUIET
-        run.calls["things/curator"] = [then]
-        workspace.curate(next(a for a in workspace.agents if a.id == "things/curator"))
-        assert "refused" not in run.replies["things/curator"][-1], run.replies["things/curator"][-1]
-    assert [workspace.run_once().skipped.get("things/curator") for _ in range(2)] == [QUIET, QUIET]
+def test_a_curators_own_admit_wakes_it_once_on_the_next_pass_and_its_opening_marks_nothing_it_read(
+        tmp_path: Path) -> None:
+    workspace, run = acted(tmp_path, OWN.format(authority=ALL), FakeConnector("crm", [a_part("p1", "Alder")]), "p1")
+    ran = len(run.prompts["things/curator"])
+    assert "things/curator" in workspace.run_once().due  # its admit moved what it reads
+    assert len(run.prompts["things/curator"]) == ran + 1 and "[new]" not in run.prompts["things/curator"][-1]
+    assert workspace.run_once().skipped["things/curator"] == QUIET
 
 
 def test_a_callers_no_on_a_curators_proposal_never_wakes_it(tmp_path: Path) -> None:
@@ -445,112 +384,10 @@ def test_a_decision_not_all_one_curators_own_is_news_to_each_curator(tmp_path: P
     assert "people/curator" in workspace.run_once().due
 
 
-def test_a_first_runs_approval_of_a_curators_last_held_record_never_wakes_it(tmp_path: Path) -> None:
-    write_workspace(tmp_path)
-    store = MemoryStore()
-    run = Carries(store)
-    workspace = Cerebro(tmp_path, store=store, extraction=FakeExtraction(), clock=lambda: NOW, agent_run=run,
-                        connectors=[FakeConnector("crm", [a_part("p1", "Alder")])])
-    workspace.asker = FakeRewriter(lambda data: every_item_ticked(json.dumps(data)))
-    run.calls["things/curator"] = [from_record("p1", "a part")]
-    first_run(workspace, choose=Choices.starter, say=lambda line: None)
-    assert [a.identity.id for a in workspace.store.query("things")] == ["things/alder"]
-    assert [workspace.run_once().skipped.get("things/curator") for _ in range(2)] == [QUIET, QUIET]
-
-
-@pytest.mark.parametrize("how", ["new fact", "fact gone", "fact gone in a merge", "fact's words", "words in a merge",
-                                 "words between acts", "name", "file", "agent file"])
-def test_what_changes_outside_the_store_during_a_curators_act_still_wakes_it(tmp_path: Path,
-                                                                           monkeypatch: pytest.MonkeyPatch,
-                                                                           how: str) -> None:
-    facts = "{ from: facts, record: p1 }" if how == "name" else "{ from: facts }"  # the name alone shows its fact
-    merging = how in ("fact gone in a merge", "words in a merge", "words between acts")
-    file = ("---\n" + ALL + f"evidence:\n  - files: [notes/plan.md]\n  - query: {facts}\n  - held: {{}}\n"
-            "heartbeat: [change]\n---\n\nKeep things.\n")
-    agents = write_workspace(tmp_path)
-    (agents / "things" / "curator.md").write_text(file)
-    (tmp_path / "notes").mkdir()
-    (tmp_path / "notes" / "plan.md").write_text("Keep every blue part.\n")
-    note = Record(id="n1", source="crm", revision="1", at="2026-11-09T09:00:00Z", keys={}, fields={"subject": "Birch"},
-                  body="Birch shipped on time.")
-    extraction, run = FakeExtraction(), PerAgent()
-    workspace = Cerebro(tmp_path, store=MemoryStore(), extraction=extraction, clock=lambda: NOW, agent_run=run,
-                        connectors=[FakeConnector("crm", [a_part("p1", "Alder"), a_part("p2", "Birch"),
-                                                                  a_part("p3", "Cedar"), note])])
-    workspace.run_once(agents=False)
-    module = sys.modules["cerebro.curate"]  # the package's `curate` names a function
-    admits = [from_record(id, "a part") for id in ("p1", "p2", "p3")]
-    target, act, calls = module, "apply", admits[:1]
-    if merging:  # the merge ties Birch's facts to Alder too, so their store side moves
-        run.calls["things/curator"] = admits[:2]
-        workspace.run_once()
-        act, calls = "_merge", [("merge", {"article": "things/alder", "other": "things/birch", "reason": "one part"})]
-    if how == "words between acts":  # after the admit's write, before the merge's
-        target, act, calls = module._Measure, "__call__", admits[2:] + calls
-    changes = {"new fact": lambda: extraction.extract(replace(note, id="n2", fields={"subject": "Cedar"}, body="Cedar.")),
-               "fact gone": lambda: extraction.retract(extraction.facts(record="n1")[0].id),
-               "fact's words": lambda: extraction.by_record.update(
-                   {key: [replace(f, text="Birch shipped late.") for f in found]
-                    for key, found in extraction.by_record.items() if any(f.record == "n1" for f in found)}),
-               "file": lambda: (tmp_path / "notes" / "plan.md").write_text("Keep every red part.\n"),
-               "agent file": lambda: (agents / "things" / "curator.md").write_text(file.replace("Keep things.", "Keep."))}
-    changes["name"] = changes["fact gone in a merge"] = changes["fact gone"]
-    changes["words in a merge"] = changes["words between acts"] = changes["fact's words"]
-    land = getattr(target, act)
-
-    def meanwhile(*args: Any, **kwargs: Any) -> Any:  # a change outside the store's write, during the act
-        out = land(*args, **kwargs)
-        changes[how]()
-        return out
-
-    monkeypatch.setattr(target, act, meanwhile)
-    run.calls["things/curator"] = calls
-    if act == "apply":
-        workspace.run_once()
-    else:
-        workspace.curate(next(a for a in workspace.agents if a.id == "things/curator"))
-    monkeypatch.undo()
-    workspace.agents_read()  # as serve does before its next pass
-    assert "things/curator" in workspace.run_once().due
-
-
 def a_writer_sets(workspace: Cerebro, article: str, value: str) -> None:
     """A field set on an article in one write, as a writer in another process sets it."""
     with workspace.store.exclusive():
         workspace.store.set_field(article, "stage", Property(value, Caller("things/article", "agent"), "2026-11-17T09:00:00Z"))
-
-
-def test_a_writers_change_while_a_curator_runs_still_wakes_it(tmp_path: Path) -> None:
-    run = Meanwhile()
-    workspace, _ = acted(tmp_path, OWN.format(authority=ALL), FakeConnector("crm", [a_part("p1", "Alder"), a_part("p2", "Birch")]),
-                         "p1", run=run)
-    run.during = lambda: a_writer_sets(workspace, "things/alder", "Won")
-    run.calls["things/curator"] = [from_record("p2", "a part")]
-    workspace.connectors["crm"].add(a_part("p3", "Cedar"))  # news, so the curator runs again
-    workspace.run_once()
-    workspace.run_once()
-    assert "things/curator" in workspace.run_once().due
-
-
-@pytest.mark.parametrize("answer", ["reject", "own act"])
-def test_a_curators_answers_wake_neither_it_nor_the_proposer(tmp_path: Path, answer: str) -> None:
-    write_workspace(tmp_path)
-    (tmp_path / "agents" / "people" / "curator.md").write_text(CURATOR.format(  # it reads no things: no news there
-        authority=ALL, extra="", prompt="Keep the people."))
-    run = PerAgent()
-    workspace = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=lambda: NOW, agent_run=run,
-                        connectors=[FakeConnector("crm", [a_part("p1", "Alder"), contact("c1", "Pat", "pat@q.example")])])
-    workspace.run_once(agents=False)
-    run.calls["people/curator"] = [from_record("p1", "a thing")]
-    workspace.run_once()
-    [asked] = proposals(workspace.store, "waiting")
-    run.calls["things/curator"] = [("reject", {"proposals": [{"id": asked.id, "reason": "not a thing we keep"}]})
-                                   if answer == "reject" else
-                                   from_record("p1", "a thing we keep", proposals=[asked.id])]
-    workspace.curate(workspace.agent("things/curator"))
-    assert next(p for p in proposals(workspace.store) if p.id == asked.id).status in ("rejected", "accepted")
-    skipped = workspace.run_once().skipped
-    assert (skipped["things/curator"], skipped["people/curator"]) == (QUIET, QUIET)
 
 
 class Meanwhile(PerAgent):
@@ -916,12 +753,12 @@ def test_a_curators_act_takes_the_proposals_it_names_accepted_with_it_or_waiting
 @pytest.mark.parametrize("lands", [True, False])
 def test_a_proposer_reads_its_named_proposal_as_its_decider_decided_it(tmp_path: Path, lands: bool) -> None:
     agents, store = write_workspace(tmp_path, people=lands), MemoryStore()
-    id = admit_elsewhere(store, agents)
-    curate(store, curator(agents, "people"), [("admit", {**NAMED, "proposals": [id]})])
+    id, later = admit_elsewhere(store, agents), NOW + timedelta(hours=1)  # decided after its run began
+    curate(store, curator(agents, "people"), [("admit", {**NAMED, "proposals": [id]})], at=later)
     if not lands:
         act = next(p.id for p in proposals(store, "waiting") if p.by.name == "people/curator")
-        decide(store, YOU, reject=[Decision(act, "not one of ours")], clock=lambda: NOW)
-    _, told = curate(store, curator(agents, "things"), [])
+        decide(store, YOU, reject=[Decision(act, "not one of ours")], clock=lambda: later)
+    _, told = curate(store, curator(agents, "things"), [], at=later)
     said = "- your proposal for people/pat-quill was made as people/patricia-quill" if lands else \
         f"- {id}, admit of people/pat-quill: rejected by a caller: not one of ours"
     assert said in told[0]

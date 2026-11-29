@@ -32,14 +32,13 @@ it would admit is one list a caller decides.
 
 from __future__ import annotations
 
-import functools
 import json
 import re
 import uuid
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from .agent import Agent, AgentFileError, Authority, load_agent
 from .apps import bind
@@ -48,22 +47,20 @@ from .budget import Ledger
 from .caller import Caller
 from .clock import Clock, stamp, system_clock
 from .compile import agent_surface, drop_material, keep_judge, run_agent, unmirrored
-from .connector import NOBODY, Connector, Ours, Record, masking
+from .connector import NOBODY, Connector, Ours, Record
 from .errors import CerebroError
-from .evidence import Evidence, EvidenceError, Item, KeepJudge, Starter, _item, fingerprint, gather
-from .expiry import KIND as EXPIRE
+from .evidence import Evidence, Item, KeepJudge, Starter, digest, gather
 from .facts import SAVED, Extraction, record_name
 from .fetch import askable, fetch_tool
 from .held import (
     FIRST_RUN_KEY,
-    OWN_SIDE,
     held_for,
     own_names,
     passed_first_run,
     pinned_waiting,
 )
-from .identity import ADMITTED_FROM, follow, naming_keys, reached, redirects, working, would_bind
-from .lookup import LINKED, Lookup, OperationError
+from .identity import ADMITTED_FROM, follow, naming_keys, reached, redirects, working
+from .lookup import LINKED, Lookup
 from .models import Decider, ModelSpec
 from .project import read_ours
 from .records import (
@@ -81,10 +78,6 @@ from .run import WROTE_NOTHING, AgentRun, Run
 from .store import Store, record_from, scrubbed, update_state
 from .workspace import Workspace
 
-if TYPE_CHECKING:
-    from .app import Cerebro
-    from .records import DecideResult
-
 __all__ = [
     "APPLIES",
     "CurateError",
@@ -100,8 +93,6 @@ __all__ = [
 
 
 COLLECTION = re.compile(r"[a-z0-9][a-z0-9-]*")  # a folder under articles/, as an admit's collection names it
-MAX_PER_CALL = 500  # records one call admits or leaves out
-LEFT_OUT = "left-out"  # the log of the candidates a curator weighed and did not admit, each with its reason
 
 
 class CurateError(CerebroError, ValueError):
@@ -269,21 +260,6 @@ def left_first_run(store: Store) -> bool:
                     or p.kind in ("article.archive", "article.merge")) for p in proposals(store))
 
 
-def renewed(store: Store, sources: Collection[str], article: str, payload: Mapping[str, Any], since: str) -> bool:
-    """Whether something new names what a deferred admit of `article` named: a record one of `sources` holds, dated
-    after `since`, that the admit's keys or name would bind. A deferral holds until then."""
-    front = dict(payload.get("frontmatter") or payload)
-    keys = {str(k): list(v) for k, v in dict(front.get("identity") or front.get("keys") or {}).items()
-            if isinstance(v, list)}
-    name = str(front.get("title") or front.get("name") or "")
-    for source in sources:
-        for row in store.state(f"held:{source}") or []:
-            record = record_from(row)
-            if record.at and since and record.at > since and would_bind(store, article, keys, name, record):
-                return True
-    return False
-
-
 OPPOSITE = {"article.admit": "article.archive", "article.archive": "article.admit",
             "article.merge": "article.split", "article.split": "article.merge"}
 KEEP = "article.keep"  # a merge that keeps its two articles apart, told from a merge
@@ -331,18 +307,10 @@ def record_at(store: Store, source: str, id: str) -> str:
 def _news(store: Store, extraction: Extraction | None, sources: Collection[str], articles: Iterable[str],
           payload: Mapping[str, Any], since: str) -> bool:
     """Whether something new arrived about these articles after `since`: a fact tied to one whose record's own time
-    is later, or a record held for its collection, dated later, that its keys or name would bind. A fact's tie time
-    is no measure: a pass ties old facts again, and an admit brings old held records in."""
+    is later. A fact's tie time is no measure: a pass ties old facts again."""
     ids = [f for a in articles for f in store.facts_of(a)]
-    for fact in extraction.facts(ids=ids) if extraction is not None and ids else []:
-        if (at := record_at(store, fact.source, fact.record)) and at > since:
-            return True
-    for a in articles:
-        found = store.article(a)
-        named = {"keys": found.identity.keys, "name": found.identity.title} if found is not None else payload
-        if renewed(store, sources, a, named, since):
-            return True
-    return False
+    return any((at := record_at(store, fact.source, fact.record)) and at > since
+               for fact in (extraction.facts(ids=ids) if extraction is not None and ids else []))
 
 
 def _undoes(act: str, p: Proposal) -> bool:
@@ -469,11 +437,10 @@ def yes_left(store: Store, collection: str) -> list[str]:
 
 
 def new_yes(store: Store, agent: Agent) -> bool:
-    """Whether a proposal of the curator's collection was accepted since its last run, and waits to be carried
-    out: a new yes is new work, whatever the curator's heartbeat."""
-    since, left = store.state(f"told:{agent.id}") or 0, set(yes_left(store, agent.target))
-    return any(row.seq > since and row.data.get("id") in left and row.data.get("status") == "accepted"
-               for row in store.rows("proposals"))
+    """Whether a proposal of the curator's collection was accepted after its last run that finished began, and waits
+    to be carried out: a new yes is new work, whatever the curator's heartbeat."""
+    since, left = last_began(store, agent.id), set(yes_left(store, agent.target))
+    return any(p.id in left and p.decided_at > since for p in proposals(store, "accepted"))
 
 
 def close_moot(store: Store, collections: Collection[str]) -> list[str]:
@@ -631,6 +598,26 @@ def _restate(store: Store, article: Identity, front: Mapping[str, Any], by: Call
         set_.append("instructions")
     return set_
 
+
+
+def _with_asked(stated: dict[str, Any], payload: dict[str, Any],
+                asked: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """What an admit that carries out a caller's yes states: every part the ask stated, its title, each value of its
+    keys, its aliases, links and record, with the act's own added. A caller's word outranks an agent's."""
+    theirs = dict(asked.get("frontmatter") or ({"title": asked["title"]} if asked.get("title") else {}))
+    out = stated | {k: v for k, v in theirs.items() if k in ("title", "instructions")}
+    keys = dict(stated.get("identity") or {})
+    for key, values in dict(theirs.get("identity") or {}).items():
+        keys[key] = list(dict.fromkeys([*values, *keys.get(key, [])]))
+    out |= {"identity": keys} if keys else {}
+    for name in ("aliases", "linked"):
+        if name in theirs:
+            out[name] = list(dict.fromkeys([*theirs[name], *(stated.get(name) or [])]))
+    refs = [r for r in [payload.get("record"), *(payload.get("records") or []), asked.get("record"),
+                        *(asked.get("records") or [])] if isinstance(r, dict)]
+    refs = [r for n, r in enumerate(refs) if r not in refs[:n]]
+    return out, {k: v for k, v in payload.items() if k not in ("record", "records")} | (
+        {"record": refs[0]} if refs else {}) | ({"records": refs[1:]} if refs[1:] else {})
 
 def _free(store: Store, path: str) -> Article | None:
     """The article an admit's path holds, or the one a merge folded it into, refused when it is in the working set:
@@ -817,10 +804,6 @@ def _split(store: Store, p: Proposal, at: str) -> tuple[dict[str, Any], str]:
     return applied, f"{article.id} is split, into {_either(made, 'and')}. {line}"
 
 
-def _lower(values: list[str]) -> set[str]:
-    return {str(v).lower() for v in values}
-
-
 def _article_of(store: Store, id: str) -> Identity:
     found = store.article(id.strip().removeprefix("articles/").removesuffix(".md"))
     if found is None:
@@ -869,7 +852,6 @@ class _Curation:
         self.sources: list[str] = []  # the workspace's sources by name, whose listed records an admit names
         self.wake = "hand"  # first, a schedule word, change, or hand: what woke this run
         self.own: set[str] = set()  # the folded names of the people on that side, as `own_names` gives them
-        self.measure: _Measure | None = None  # how each act of a run is measured as it lands
         self.lookup: Lookup | None = None  # what `reject` decides through
         self.answers: list[str] = []  # the proposals the act under way answers, which each row it files cites
         self.taken: list[str] = []  # those its act took
@@ -1056,6 +1038,8 @@ class _Curation:
             stated = {"title": record_name(found), "identity": naming_keys(found)} | stated
         if not self.yes():  # an admit that carries out a caller's ask of an article there closes the ask
             _free(self.store, path)
+        for ask in (p for p in self.yes() if p.kind == "article.admit"):
+            stated, payload = _with_asked(stated, payload, ask.payload)
         return self.act("article.admit", path, {"frontmatter": stated} | payload, reason)
 
     def listed(self, ref: Any) -> Record:
@@ -1098,47 +1082,6 @@ class _Curation:
                  "frontmatter": frontmatter(new.get("frontmatter"), self.spellings(who))} for new in into]
         stated = frontmatter(front, self.spellings(who))
         return self.act("article.split", who.id, {"into": made} | ({"frontmatter": stated} if stated else {}), reason)
-
-    # -- leave_out: a candidate weighed and not admitted, with its reason
-
-    def leave_out(self, reason: str, name: str, keys: dict[str, list[str]], record: Any,
-                  records: list[Any]) -> dict[str, Any]:
-        """Keep a row of the `left-out` log for each candidate this run weighed and did not admit, with its reason,
-        so a caller sees why and the curator's later runs show it again. It admits and defers nothing."""
-        reason = " ".join(reason.split())
-        if not reason:
-            raise CurateError("leave_out: give a short reason, such as named once in one record")
-        if records and (record or name.strip() or keys):
-            raise CurateError("leave_out: give records alone, or one record or a name")
-        if len(records) > MAX_PER_CALL:
-            raise CurateError(f"leave_out: at most {MAX_PER_CALL} records in one call")
-        refs = records or ([record] if record else [])
-        rows, refused = [], {}
-        for ref in refs:
-            try:
-                found = self.listed(ref)
-            except CurateError as error:
-                refused[":".join(_ref(ref))] = str(error).replace("admit:", "leave_out:", 1)
-                continue
-            rows.append({"name": record_name(found), "source": found.source, "id": found.id})
-        if not refs:
-            if not name.strip():
-                raise CurateError("leave_out: name the candidate, or give a record your evidence shows")
-            rows.append({"name": name.strip(), "keys": keys})
-        at = self.now()
-        for row in rows:
-            said = [r.data for r in self.store.rows(LEFT_OUT, {"agent": self.caller.name, "name": row["name"]})
-                    if r.data.get("source") == row.get("source") and r.data.get("id") == row.get("id")]
-            if said and said[-1].get("reason") == reason:
-                continue  # the reason it stands with already: a repeat writes no row
-            self.store.append(LEFT_OUT, {"at": at, "agent": self.caller.name, "collection": self.collection, **row,
-                                         "reason": reason})
-        out: dict[str, Any] = {"left_out": [row["name"] for row in rows] if records else
-                               (rows[0]["name"] if rows else ""),
-                               "note": "done: listed again with its reason on your later runs"}
-        if refused:
-            out["refused"] = refused
-        return out
 
     # -- reject: a curator's no to a proposal on its collection
 
@@ -1217,32 +1160,15 @@ class _Curation:
         return out
 
     def tools(self) -> dict[str, Callable[..., Any]]:
-        def leave_out(reason: str, name: str = "", keys: dict[str, list[str]] | None = None,
-                      record: dict[str, str] | None = None,
-                      records: list[dict[str, str]] | None = None) -> dict[str, Any]:
-            """List a candidate you weighed and did not admit, with a short reason such as named once in one record.
-            Name a record your held list shows, by its source and id, or several in records, or give a name with its
-            keys. Your later runs list it again with its reason."""
-            return _refusing(lambda: self.leave_out(reason, name, dict(keys or {}), record, list(records or [])))
-
         def reject(proposals: list[dict[str, str]]) -> dict[str, Any]:
             """Turn down proposals waiting on your collection, by the ids your opening lists, each with a reason its
             proposer reads: [{"id": ..., "reason": ...}]."""
             return _refusing(lambda: self.reject(list(proposals or [])))
 
-        out: dict[str, Callable[..., Any]] = {**self.acts(), "leave_out": leave_out, "reject": reject}
+        out: dict[str, Callable[..., Any]] = {**self.acts(), "reject": reject}
         for tool in out.values():  # the decisions: each runs whatever room or calls the run has left
             tool.decides = True  # type: ignore[attr-defined]
-        if self.measure is None:
-            return out
-
-        def measured(tool: Callable[..., Any], measure: _Measure = self.measure) -> Callable[..., Any]:
-            @functools.wraps(tool)
-            def act(*args: Any, **kwargs: Any) -> Any:
-                return measure(lambda: tool(*args, **kwargs))
-            return act
-
-        return {name: measured(tool) for name, tool in out.items()}
+        return out
 
 
 def _either(keys: list[str], conj: str = "or") -> str:
@@ -1254,9 +1180,9 @@ def _either(keys: list[str], conj: str = "or") -> str:
 WOKE = "What woke this run"
 
 
-def _woke(wake: str, accepted: Collection[str] = (), news: bool = True) -> list[Evidence]:
+def _woke(wake: str, accepted: Collection[str] = ()) -> list[Evidence]:
     """What woke a curator's run, the first lines of its opening: the accepted proposals that woke it, if any, then
-    the schedule, the change or the hand that ran it, unless the accepted ones alone woke it."""
+    the schedule, the change or the hand that ran it, unless the accepted ones woke it on a change."""
     line = {"first": "What woke this run: the first run. Propose what clearly matters, then stop: the runs after "
                      "this one fill in the rest.",
             "hand": "What woke this run: a run you asked for with agents run.",
@@ -1265,96 +1191,18 @@ def _woke(wake: str, accepted: Collection[str] = (), news: bool = True) -> list[
         wake, f"What woke this run: the {wake} schedule.")
     lines = [f"What woke this run: a proposal was accepted for your collection: {', '.join(accepted)}"] if accepted \
         else []
-    if not accepted or wake != "change" or news:
+    if not accepted or wake != "change":
         lines.append(line)
     return [Evidence(WOKE, lines, spelled="woke")]
 
 
 ON_YOURS = "Proposals waiting on your collection"
 ACCEPTED = "Accepted proposals for your collection"
-LEFT_BY_NAME = "Candidates you left out"
-DEFERRED = "Your deferred list"
 DECISIONS = "Decisions on your proposals"
-UNLINKED = "Names with no article"
-MAX_UNLINKED = 25  # names with no article a run is shown
 WAITING_LIST = "Waiting for a caller"
 ALSO_WAITING_LIST = "Also waiting for a caller"
 MAX_WAITING = 50  # rows of each waiting list a run is shown
 NOTE_CAP = 300  # characters of a told proposal's words a list shows
-
-
-def _unlinked(store: Store, extraction: Extraction | None, own: set[str]) -> list[Evidence]:
-    """The subjects of current facts that no article claims, by its title or an alias, each once whatever its case
-    and spacing, with how many facts and records name it and the day of the latest: the most facts first, then the
-    latest. A name on the workspace's own side, folded in `own`, is marked so."""
-    tally: dict[str, dict[str, Any]] = {}
-    for fact in extraction.facts() if extraction is not None else []:
-        key = " ".join(fact.subject.casefold().split())
-        if not key or store.named(fact.subject.strip()):
-            continue
-        seen = tally.setdefault(key, {"name": "", "facts": 0, "records": set(), "last": "", "own": key in own})
-        seen["facts"] += 1
-        seen["records"].add((fact.source, fact.record))
-        if fact.at >= seen["last"]:
-            seen["name"], seen["last"] = " ".join(fact.subject.split()), fact.at
-    ranked = sorted(tally.values(), key=lambda t: (-t["facts"], _negated(t["last"]), t["name"].lower()))
-    items = []
-    for t in ranked[:MAX_UNLINKED]:
-        facts, records = t["facts"], len(t["records"])
-        line = (f"- {t['name']}{f' ({OWN_SIDE})' if t['own'] else ''}: {facts} fact{'' if facts == 1 else 's'} from "
-                f"{records} record"
-                f"{'' if records == 1 else 's'}" + (f", latest {t['last'][:10]}" if t["last"] else ""))
-        items.append(Item(f"unlinked:{t['name']}", line))
-    if not items:
-        return []
-    intro = ("The subjects of facts that no article claims, each with how many facts and records name it and the day "
-             "of the latest. Your instructions say when one is an admit signal.")
-    return [Evidence(UNLINKED, [intro, *(item.text for item in items)], items=items, spelled="names with no article")]
-
-
-def _negated(at: str) -> tuple[int, ...]:
-    """A time as a key that sorts the latest first."""
-    return tuple(-ord(c) for c in at)
-
-
-def _deferred(store: Store, agent: Agent, extraction: Extraction | None, sources: Collection[str]) -> list[Evidence]:
-    """The admits of this curator's collection a caller rejected that an admit would still be refused, as one
-    evidence entry, each with when and why."""
-    mine = agent.target + "/"
-    items = []
-    for p in proposals(store, "rejected"):
-        if p.kind != "article.admit" or not p.target.startswith(mine) or p.decided_by is None or \
-                p.decided_by.kind != "person" or not turned_down(store, extraction, sources, p.kind, p.target,
-                                                                   p.payload):
-            continue
-        name = str((p.payload.get("frontmatter") or {}).get("title") or p.payload.get("title")
-                   or p.target.rpartition("/")[2])
-        why = f": {p.decision_reason}" if p.decision_reason.strip() else ""
-        items.append(Item(f"deferred:{p.id}", f"- {name} ({p.target}), deferred by {p.decided_by.name} on "
-                                              f"{p.decided_at[:10]}{why}"))
-    if not items:
-        return []
-    return [Evidence(DEFERRED, [item.text for item in items], items=items, spelled="deferred")]
-
-
-def _left_by_name(store: Store, agent: Agent) -> list[Evidence]:
-    """The candidates this collection's curator left out by name, with no record, newest first, each once at its
-    latest reason."""
-    latest: dict[str, dict[str, Any]] = {}
-    for row in reversed(store.rows(LEFT_OUT, {"collection": agent.target})):
-        if not row.data.get("id") and (name := " ".join(str(row.data.get("name") or "").split())):
-            latest.setdefault(name.casefold(), row.data | {"name": name})
-    rows = list(latest.values())
-    if not rows:
-        return []
-    lines = ["Candidates you left out by name, newest first, each with its keys, your reason and the day.", ""]
-    for d in rows[:MAX_WAITING]:
-        keys = d.get("keys") if isinstance(d.get("keys"), dict) else {}
-        said = "".join(f", {k} {' '.join(map(str, v))}" for k, v in sorted(keys.items()) if v)
-        lines.append(f"- {d['name']}{said}: {d.get('reason', '')}, {str(d.get('at', ''))[:10]}")
-    if len(rows) > MAX_WAITING:
-        lines.append(f"(and {len(rows) - MAX_WAITING} more left out, not listed)")
-    return [Evidence(LEFT_BY_NAME, lines, spelled="left out by name", counted=[])]
 
 
 def waiting_rows(store: Store, agent: Agent) -> tuple[list[Proposal], list[Proposal]]:
@@ -1466,24 +1314,14 @@ def _why(store: Store, p: Proposal) -> str:
     return " ".join(scrubbed(p.reason or told, store.scrubbing()).split())[:NOTE_CAP]
 
 
-def _decisions(store: Store, agent: Agent) -> tuple[list[Evidence], int]:
-    """What another decided of this curator's proposals since its last run that finished began: each rejection with
+def _decisions(store: Store, agent: Agent) -> list[Evidence]:
+    """What another decided of this curator's proposals after its last run that finished began: each rejection with
     the reason its decider gave, one with no reason not told, and each proposal of its own, on any collection, made
-    under another path than it asked. A decision is told once, though its row is written again. Gives too where the
-    proposals log stands now, which the run keeps as where its next run starts once it finishes."""
-    since = store.state(f"told:{agent.id}")
-    if since is None:
-        runs = store.rows("agent-runs", {"agent": agent.id, "status": "done"})
-        since = runs[-1].seq if runs else 0
-    first: dict[tuple[Any, ...], int] = {}
-    top = 0
-    for row in store.rows("proposals"):
-        top = row.seq
-        made = (row.data.get("applied") or {}).get("article") if isinstance(row.data.get("applied"), dict) else None
-        first.setdefault((row.data.get("id"), row.data.get("status"), row.data.get("decided_at"), made), row.seq)
+    under another path than it asked."""
+    since = last_began(store, agent.id)
     items = []
     for p in proposals(store):
-        if p.by.name != agent.id or first.get((p.id, p.status, p.decided_at, p.applied.get("article")), 0) <= since:
+        if p.by.name != agent.id or not p.decided_at or p.decided_at <= since:
             continue
         if p.status == "accepted" and p.applied.get("article") not in (None, p.target):
             items.append(Item(f"decision:{p.id}", f"- your proposal for {p.target} was made as "
@@ -1493,11 +1331,11 @@ def _decisions(store: Store, agent: Agent) -> tuple[list[Evidence], int]:
             items.append(Item(f"decision:{p.id}", f"- {p.id}, {p.kind.partition('.')[2]} of {p.target}: "
                                                   f"{_decided(p)}"))
     if not items:
-        return [], top
+        return []
     return [Evidence(DECISIONS, [("These were decided since your last run. Weigh a rejection's reason before you "
                                   "propose the same again, and when a proposal of yours was made under another path, "
                                   "update your links that point at the path you proposed, with edit."), "",
-                                 *(item.text for item in items)], items=items, spelled="decisions")], top
+                                 *(item.text for item in items)], items=items, spelled="decisions")]
 
 
 def _decided(p: Proposal) -> str:
@@ -1509,12 +1347,7 @@ def _decided(p: Proposal) -> str:
 def _beside(curation: _Curation) -> list[Evidence]:
     """What a curator reads beside its file's evidence lines, from the store. It is in the digest a run by change
     compares, as far as each entry counts."""
-    agent, store, extraction = curation.agent, curation.store, curation.extraction
-    evidence = _accepted(store, agent) + _on_yours(store, agent)
-    if any(line.kind == "query" and isinstance(line.args, dict) and line.args.get("from") == "facts"
-           for line in agent.evidence):  # a curator that reads no fact is not woken by one
-        evidence += _unlinked(store, extraction, curation.own)
-    return evidence
+    return _accepted(curation.store, curation.agent) + _on_yours(curation.store, curation.agent)
 
 
 # -- running a curator -------------------------------------------------------------------------------------------------
@@ -1529,8 +1362,6 @@ def _curator_tools(curation: _Curation, lookup: Lookup, agent_tools: dict[str, C
     return tools + [bind(tool, curation.caller, workspace) for tool in agent_tools.values()]
 
 
-# -- what a curator has seen: carrying out a decision is never news to the curator that weighed it ---------------
-
 def _view(curation: _Curation, agent: Agent, lookup: Lookup, functions: dict[str, Callable[..., Any]],
           workspace: Workspace | None, root: Path, starter: Starter | None, sources: Mapping[str, Connector] | None,
           judge: KeepJudge | None) -> list[Evidence]:
@@ -1538,187 +1369,11 @@ def _view(curation: _Curation, agent: Agent, lookup: Lookup, functions: dict[str
                   starter=starter, sources=sources, judge=judge) + _beside(curation)
 
 
-UNSEEN = " unseen"  # on an item stored as read that the budget cut before the run saw it, so it reads new when shown
-NEW = "[new] "  # what marks an item added or changed since the curator last read it
-
-
-def has_news(store: Store, agent: Agent, view: list[Evidence], but: str = "") -> bool:
-    """Whether a curator woken by change has news: its view, but the entry spelled `but`, is not the one stored as
-    seen."""
-    stored, printed = store.state(f"curated:{agent.id}"), fingerprint(agent, view)
-    if not isinstance(stored, dict):
-        return True
-    def kept(view: dict[str, Any]) -> dict[str, str]:
-        return {key: str(value).removesuffix(UNSEEN) for key, value in view.items()
-                if not but or key.partition("\0")[0] != but}
-    return kept(stored) != kept(printed)
-
-
-def _counted_items(evidence: list[Evidence]) -> Iterable[tuple[str, Item]]:
-    for entry in evidence:
-        for item in entry.items if entry.counted is None else entry.counted:
-            yield f"{entry.spelled or entry.heading}\0{item.key}", item
-
-
-def seen(agent: Agent, evidence: list[Evidence]) -> dict[str, str]:
-    """The view as a run stores it read: its fingerprint, with each item the budget cut marked unseen."""
-    printed, shown = fingerprint(agent, evidence), {line for entry in evidence for line in entry.lines}
-    for key, item in _counted_items(evidence):
-        if key in printed and item.text not in shown:
-            printed[key] += UNSEEN
-    return printed
-
-
-def mark_new(agent: Agent, evidence: list[Evidence], stored: Any) -> None:
-    """Mark each item shown that is new since the view `stored` as read, or none on a curator's first run."""
-    if not isinstance(stored, dict):
-        return
-    printed = fingerprint(agent, evidence)
-    new = {item.text for key, item in _counted_items(evidence) if stored.get(key) != printed.get(key)}
-    for entry in evidence:
-        entry.lines = [(f"- {NEW}{line[2:]}" if line.startswith("- ") else NEW + line) if line in new else line
-                       for line in entry.lines]
-
-
-class _Measure:
-    """A curator's acts, each landed in one write with the curator's view read just before and just after it. An
-    item that changed is taken in as seen only when the act's own store write explains it. A view that cannot be
-    read leaves the act unmeasured: the curator's next run reads the same line, and says why it cannot."""
-
-    def __init__(self, store: Store, agent: Agent, read: Callable[[], list[Evidence]],
-                 facts: Extraction | None) -> None:
-        self.store, self.agent, self.read, self.facts = store, agent, read, facts
-        self.stored: dict[str, str] = {}  # the view stored as seen, with each act's own change taken in as it lands
-        self.held: list[str] = []  # the held records its acts took off the list
-
-    def _read(self) -> _Read | None:
-        """The view, and the store's side of each fact in it by item key, its ties and the expires of its record, with
-        the fact's text as the view read it."""
-        try:
-            view = self.read()
-        except (OperationError, EvidenceError):
-            return None
-        expires: dict[str, list[tuple[str, str]]] = {}
-        for p in proposals(self.store):
-            if p.kind == EXPIRE:
-                expires.setdefault(p.target, []).append((p.id, p.status))
-        side = {i.key: (repr((self.store.ties_of(i.key.removeprefix("fact:")), sorted(expires.get(i.left, [])))),
-                        i.text)
-                for e in view for i in (e.items if e.counted is None else e.counted) if i.key.startswith("fact:")}
-        return _Read(fingerprint(self.agent, view), side)
-
-    def __call__(self, act: Callable[[], Any]) -> Any:
-        with self.store.exclusive():
-            start = self.store.cursor()
-            before = self._read()
-            out = act()
-            after = self._read() if before is not None else None
-            if before is not None and after is not None:
-                wrote = {id for kind, id in self.store.changed_since(start)[0] if kind == "article"}
-                for key in before.view.keys() | after.view.keys():
-                    if before.view.get(key) == after.view.get(key) or self.stored.get(key) != before.view.get(key) or \
-                            not self._explained(key, before, after, wrote):
-                        continue  # unchanged, already news, or not the act's own
-                    if key in after.view:
-                        self.stored[key] = after.view[key]
-                    else:
-                        del self.stored[key]
-                        self.held += [item] if (item := key.partition("\0")[2]).startswith("held:") else []
-        return out
-
-    def _explained(self, key: str, before: _Read, after: _Read, wrote: set[str]) -> bool:
-        """Whether the act's own store write explains a change of one item, the one rule of what is taken in. An item
-        read from the store alone always is, as nothing else writes the store inside the act. An item that also reads
-        what lies outside it is only by its store side: a fact when its ties or the expires of its record moved and
-        the facts layer says the same of it, and a name with no article when it left as an article the act wrote came
-        to claim it. The agent's own file is never, nor any line a measure does not read."""
-        item = key.partition("\0")[2]
-        if not key:
-            return False
-        if item.startswith("fact:"):
-            if key not in before.view or key not in after.view or before.side[item][0] == after.side[item][0]:
-                return False
-            with masking(self.store.scrubbing() or (lambda text: text)):  # as `gather` holds it for the view's line
-                said = [_item(f).text for f in self.facts.facts(ids=[item.removeprefix("fact:")])] if self.facts else []
-            return bool(said) and (before.side[item][1] + "\n").startswith((said[0] + "\n", said[0] + " ["))
-        if item.startswith("unlinked:"):
-            return key not in after.view and bool(set(self.store.named(item.removeprefix("unlinked:"))) & wrote)
-        return True
-
-    def keep(self, own: list[str]) -> None:
-        """Store the view as seen, and add the held records its acts took off the list to `own`, so their facts are
-        taken in as seen when they land."""
-        self.store.set_state(f"own:{self.agent.id}", [*own, *self.held] or None)
-        self.store.set_state(f"curated:{self.agent.id}", self.stored)
-
-
-@dataclass
-class _Read:
-    """One measured read of a curator's view: the view as `fingerprint` gives it, and by each fact's item key the store's
-    side of the fact and its text."""
-
-    view: dict[str, str]
-    side: dict[str, tuple[str, str]]
-
-
-STORE_ONLY = ("query", "facts", "articles", "left", "held")  # the lines a measure reads: what reads the store alone
-
-
-def store_lines(agent: Agent, functions: Mapping[str, Any]) -> Agent:
-    """The agent with only the lines a measure reads: those that read the store alone, and no app's function."""
-    return replace(agent, evidence=[line for line in agent.evidence
-                                    if line.kind in STORE_ONLY and line.kind not in functions])
-
-
-def _measure(curation: _Curation, lookup: Lookup, functions: dict[str, Callable[..., Any]],
-             workspace: Workspace | None, root: Path, starter: Starter | None,
-             sources: Mapping[str, Connector] | None) -> _Measure:
-    """A measure of a curator's acts. Its reads ask no keep judge and read no line outside the store, so nothing but
-    the store is read inside a write."""
-    agent, inside = curation.agent, store_lines(curation.agent, functions)
-    return _Measure(curation.store, agent,
-                    lambda: _view(curation, inside, lookup, {}, workspace, root, starter, sources, None),
-                    curation.extraction)
-
-
-def _measure_of(agent: Agent, workspace: Cerebro) -> _Measure:
-    """A measure of a curator's view outside its run."""
-    curation = _Curation(agent, workspace.store, workspace.clock, Curated(), workspace.lookup.extraction)
-    curation.own = own_names(workspace.store, workspace.connectors, read_ours(workspace.root))
-    return _measure(curation, workspace.lookup, workspace.exposed.evidence, workspace.handle, workspace.root,
-                    workspace.start_script, workspace.connectors)
-
-
-def own_facts(workspace: Cerebro, landed: list[tuple[Any, Record]]) -> None:
-    """Take the facts that landed from a record a curator's acts took off its held list, at the revision it was held
-    at, into the view that curator has seen, once, with each entry they came into, and let the record go at any
-    revision: their landing is no news to it. Anything else that moved, and any change of them after, is."""
-    records = {f"held:{record.source}:{record.id}" for _, record in landed}
-    for agent in workspace.agents:
-        own = workspace.store.state(f"own:{agent.id}") or [] if agent.role == "curator" else []
-        mine = {f"fact:{fact.id}": key for fact, record in landed
-                if (key := f"held:{record.source}:{record.id}:{record.revision}") in own}
-        if (left := [h for h in own if not any(h.startswith(r + ":") for r in records)]) == own:
-            continue
-        with workspace.store.exclusive():
-            if mine and (read := _measure_of(agent, workspace)._read()) and isinstance(
-                    stored := workspace.store.state(f"curated:{agent.id}"), dict):
-                into = {k.partition("\0")[0] for k in read.view if k.partition("\0")[2] in mine}
-                workspace.store.set_state(f"curated:{agent.id}", stored | {
-                    k: v for k, v in read.view.items() if (k.partition("\0")[2] in mine and k not in stored) or k in into})
-            workspace.store.set_state(f"own:{agent.id}", left or None)
-
-
-def decided(agent: Agent, workspace: Cerebro, caller: Caller, accept: list[str | Decision] | None,
-            reject: list[str | Decision] | None) -> DecideResult:
-    """Land a decision on proposals that `agent` alone filed, as one act of that curator's, measured as it lands."""
-    measure = _measure_of(agent, workspace)
-    if not isinstance(stored := workspace.store.state(f"curated:{agent.id}"), dict):  # one that never ran is due anyway
-        return workspace.lookup.decide(caller, accept, reject)
-    measure.stored = stored
-    out = workspace.lookup.decide(caller, accept, reject, measure=measure)
-    measure.keep(workspace.store.state(f"own:{agent.id}") or [])
-    return out
+def last_began(store: Store, agent: str) -> str:
+    """When the curator `agent`'s last run that finished began, or "" when none did: what was decided after it is
+    news to its next run."""
+    runs = store.rows("agent-runs", {"agent": agent, "status": "done"})
+    return str(runs[-1].data.get("started_at") or "") if runs else ""
 
 
 def run_curator(agent: Agent, *, lookup: Lookup, store: Store, agent_run: AgentRun, root: Path,
@@ -1746,31 +1401,24 @@ def run_curator(agent: Agent, *, lookup: Lookup, store: Store, agent_run: AgentR
     first = not store.rows("agent-runs", {"agent": agent.id, "status": "done"})
     curation.wake = "first" if first else wake
     curation.own = own_names(store, sources or {}, curation.ours)
-    curation.measure = _measure(curation, lookup, functions, workspace, root, starter, sources)
     curation.lookup = lookup
     tools = _curator_tools(curation, lookup, agent_tools, workspace, sources or {})
     judge = keep_judge(decider, store, clock, ledger, decision, root)
     evidence = _view(curation, agent, lookup, functions, workspace, root, starter, sources, judge)
-    curation.measure.stored = seen(agent, evidence)  # as it read it: its file is read now, not at the end
+    read = digest(agent, evidence)  # what it reads, and nothing it decided
     done.read = sum(len(entry.items) for entry in evidence)
-    if changed_only and not has_news(store, agent, evidence):
+    if changed_only and store.state(f"curated:{agent.id}") == read:
         return Curated(skipped=True)
-    mark_new(agent, evidence, store.state(f"curated:{agent.id}"))
-    # after the digest: what woke a run, what was decided since the last, the admits a caller turned down, what it
-    # left out by name and what it filed that waits, is no change of what it reads
-    decided, told = _decisions(store, agent)
+    # after the digest: what woke a run, what was decided since the last and what it filed that waits are no change
+    # of what it reads
     waiting: list[Evidence] = []
     if not proposing(store, agent.id):  # a curator in its own first run is shown nothing waiting
         waiting = _waiting(*waiting_rows(store, agent))
-    news = has_news(store, agent, evidence, but=ACCEPTED.lower())
-    evidence = (_woke(curation.wake, accepted, news) + decided
-                + _deferred(store, agent, curation.extraction, curation.sources) + evidence
-                + _left_by_name(store, agent) + waiting)
+    evidence = _woke(curation.wake, accepted) + _decisions(store, agent) + evidence + waiting
     done.run = run_agent(agent, evidence, tools, agent_run=agent_run, store=store, ledger=ledger, model=model,
                          clock=clock)
     # a run that ended, normally or spent or cut, is fresh until an input moves: what it decided landed as it decided,
     # and an empty verdict is no failure
     if done.run.status in ("done", WROTE_NOTHING, "budget spent"):
-        curation.measure.keep(store.state(f"own:{agent.id}") or [])
-        store.set_state(f"told:{agent.id}", told)
+        store.set_state(f"curated:{agent.id}", read)
     return done

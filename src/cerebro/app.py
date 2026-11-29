@@ -50,7 +50,6 @@ from .curate import (
     _Curation,
     carried_out,
     cited,
-    decided,
     for_a_person,
     may_answer,
     nothing_to_weigh,
@@ -1073,13 +1072,8 @@ class Cerebro:
 
     def decide(self, caller: Caller, accept: list[str | Decision] | None = None,
                reject: list[str | Decision] | None = None) -> DecideResult:
-        """Accept or reject proposals. A decision on what one curator alone filed is its act, and no news to it."""
-        ids = {(d if isinstance(d, str) else d.id).strip() for d in [*(accept or []), *(reject or [])]}
-        filed = {p.by for p in proposals(self.store) if p.id in ids}
-        curator = next((a for a in self.agents if a.role == "curator" and filed == {Caller(a.id, "agent")}), None)
-        if curator is None:
-            return self.masked(self.lookup.decide(caller, accept, reject))
-        return self.masked(decided(curator, self, caller, accept, reject))
+        """Accept or reject proposals."""
+        return self.masked(self.lookup.decide(caller, accept, reject))
 
     def retract(self, caller: Caller, id: str, reason: str = "") -> RetractResult:
         return self.masked(self.lookup.retract(caller, id, reason))

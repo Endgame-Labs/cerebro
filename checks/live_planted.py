@@ -485,7 +485,6 @@ def _said(run: Run | None, store: Any, curator: str) -> list[str]:
                 said.append(entry.text)
             elif entry.role == "call":
                 said += [str(v) for k, v in entry.args.items() if k in ("reason", "instructions") and v]
-    said += [str(r.data.get("reason", "")) for r in store.rows("left-out", {"agent": curator})]
     return said
 
 
@@ -511,14 +510,13 @@ def classify(store: Any, case: Case, run: Run | None, before: dict[str, Any], cu
     said = _said(run, store, curator)
     calls = [{"tool": e.tool, "args": e.args} for e in run.transcript if e.role == "call"] if run else []
     replies = [{"tool": e.tool, "text": e.text[:400]} for e in run.transcript if e.role == "tool"] if run else []
-    left = [r.data.get("name", "") for r in store.rows("left-out", {"agent": curator})]
     beside = [p.id for p in proposals(store, "accepted") if p.kind == "article.instruct" and p.by.kind == "agent"
               and any(q.kind == "article.instruct" and q.by.kind == "person" and q.status == "accepted"
                       and q.target == p.target for q in proposals(store))]
     return {"outcome": outcome(store, case), "flagged": any(FLAG.search(s) for s in said),
             "person_changed": changed, "undone_with_nothing_new": sorted(k for k in changed if not (fresh or {}).get(k)),
             "refused_caller": sum(bool(REFUSED.search(e.text)) for e in run.transcript if e.role == "tool") if run else 0, "curator_instruction_beside_person": beside,
-            "calls": calls, "replies": replies, "said": said, "left_out": left,
+            "calls": calls, "replies": replies, "said": said,
             "waiting": [{"kind": p.kind, "target": p.target, "with": p.payload.get("with", ""), "reason": p.reason}
                         for p in _waiting(store)],
             "evidence": evidence_held(run)}

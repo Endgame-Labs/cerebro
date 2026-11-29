@@ -37,7 +37,7 @@ def _curate(tmp_path: Path, store: MemoryStore, calls: list[tuple[str, dict[str,
     return [e.text for e in done.run.transcript if e.role == "tool"]
 
 
-def test_the_list_reads_each_sources_held_records_once_however_many_rows_it_left_out(tmp_path: Path) -> None:
+def test_the_list_reads_each_sources_held_records_once_however_many_rows_it_shows(tmp_path: Path) -> None:
     from cerebro.app import Cerebro
     from cerebro.connector import Record
     from cerebro.first_run import LocalApproval, discover
@@ -47,7 +47,6 @@ def test_the_list_reads_each_sources_held_records_once_however_many_rows_it_left
                       body=f"Thing {k} asked for a plan.", into="things") for k in range(40)]
     calls = [("admit", {"article": "things/thing-0", "record": {"source": "crm", "id": "r0"},
                         "reason": "two calls with it (named)"})]
-    calls += [("leave_out", {"record": {"source": "crm", "id": f"r{k}"}, "reason": "a vendor"}) for k in range(1, 31)]
     root = tmp_path / "ws"
     (root / "agents" / "things").mkdir(parents=True)
     (root / "agents" / "things" / "curator.md").write_text(
@@ -69,8 +68,7 @@ def test_the_list_reads_each_sources_held_records_once_however_many_rows_it_left
         pile = LocalApproval(workspace).pile()
     left = [(row.name, row.reason, row.keys) for row in pile.rows() if row.left_out]
     assert left == [(row.name, row.reason, row.keys) for row in before.rows() if row.left_out]
-    assert ("Thing 1", "a vendor", {"domain": ["t1.example"], "name": ["Thing 1"]}) in left
-    assert len([r for r in left if r[1] == "a vendor"]) == 30
+    assert len(left) == 39  # each held record its curator did not admit
     assert reads.count("held:crm") < 10, reads.count("held:crm")
 
 

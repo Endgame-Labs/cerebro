@@ -90,31 +90,6 @@ def test_each_admit_counts_the_held_records_it_binds_when_it_alone_is_accepted(t
     assert shown == {title: n for title, n in landed.items() if n > 1} and landed["Unit 9"] == 1, (shown, landed)
 
 
-# -- a row by name stands for one held record of that name
-
-def test_a_left_out_row_by_name_stands_for_one_namesake_and_the_other_is_on_the_list(tmp_path: Path) -> None:
-    records = [*RECORDS, rec("P7", "Kim Vale", "parts", email=["kim@vale.example"]),
-               rec("P9", "Kim Vale", "parts", email=["kim@other.example"])]
-    script = Script({"things/curator": [], "parts/curator": [by_record("P1"), ("leave_out", {
-        "name": "Kim Vale", "reason": "Named once."})]})
-    with open_it(lay_out_workspace(tmp_path), script, records) as workspace:
-        run(workspace, choose=None, say=lambda line: None)
-        assert _names(listed(workspace, "parts")).count("Kim Vale") == 2
-
-
-@pytest.mark.parametrize("keys", [{"domain": ["other.example"]}, {"email": ["kim@other.example"]}])
-def test_a_row_by_name_takes_the_namesake_its_keys_give(tmp_path: Path, keys: dict[str, list[str]]) -> None:
-    records = [*RECORDS, rec("P7", "Kim Vale", "parts", email=["kim@vale.example"], domain=["vale.example"]),
-               rec("P9", "Kim Vale", "parts", email=["kim@other.example"], domain=["other.example"])]
-    call = ("leave_out", {"name": "Kim Vale", "reason": "Named once.", "keys": keys})
-    script = Script({"things/curator": [], "parts/curator": [call]})
-    with open_it(lay_out_workspace(tmp_path), script, records) as workspace:
-        run(workspace, choose=None, say=lambda line: None)
-        rows = [(r.name, r.reason, (r.record or {}).get("id")) for r in listed(workspace, "parts").rows]
-        assert ("Kim Vale", "Named once.", "P9") in rows  # the row takes the record of whom it is for
-        assert ("Kim Vale", "not weighed", "P7") in rows
-
-
 # -- held records no admit takes are a row each, whatever name and address they share
 
 def test_two_records_of_one_name_and_one_address_are_two_rows(tmp_path: Path) -> None:

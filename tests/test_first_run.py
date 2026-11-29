@@ -55,8 +55,7 @@ RECORDS = [account("001A", "Alder Works", "alder.example"), account("001B", "Bir
 ADMITS = [("admit", {"article": "things/alder-works", "record": {"source": "crm", "id": "001A"},
                      "reason": "Two calls in November, last 2026-11-10. (you own (crm))"}),
           ("admit", {"article": "things/birch-yard", "record": {"source": "crm", "id": "001B"},
-                     "reason": "Replies both ways in 3 threads. (you own (crm))"}),
-          ("leave_out", {"reason": "vendor", "record": {"source": "crm", "id": "001C"}})]
+                     "reason": "Replies both ways in 3 threads. (you own (crm))"})]
 
 
 class Script(AgentRun):
@@ -217,7 +216,7 @@ def test_a_first_run_reads_the_sources_and_proposes_and_writes_and_compiles_noth
         assert again is not None and again.waits and script.ran == ["things/curator"]
 
 
-def test_the_plain_list_shows_each_article_with_its_reason_and_the_left_out_last_with_theirs(tmp_path: Path) -> None:
+def test_the_plain_list_shows_each_article_with_its_reason_and_a_held_record_not_weighed_last(tmp_path: Path) -> None:
     with open_it(lay_out_workspace(tmp_path), Script({"things/curator": list(ADMITS)})) as workspace:
         run(workspace, choose=None)
         shown = lines(LocalApproval(workspace).pile())  # no model has arranged it: the order filed, nothing ticked
@@ -226,8 +225,8 @@ def test_the_plain_list_shows_each_article_with_its_reason_and_the_left_out_last
                      "    [ ] Alder Works  things", "          Two calls in November, last 2026-11-10. (you own (crm))",
                      "    [ ] Birch Yard  things", "          Replies both ways in 3 threads. (you own (crm))",
                      "[ ] Left out (1)",
-                     "    [ ] Initech  things", "          vendor",
-                     "", "0 of 3 selected"]
+                     "    [ ] Initech  things", "          not weighed",
+                     "", "0 of 3 selected", "  Left out 1: 1 not weighed"]
 
 
 def test_a_group_of_more_than_ten_rows_shows_its_first_five() -> None:
@@ -252,8 +251,7 @@ def test_a_reason_with_a_control_character_and_a_terminal_escape_is_printed_clea
                         "reason": f"{forged} (notes\x1b]0;x\x07)"}),
              ("admit", {"article": "things/vandal-31may-co",
                         "frontmatter": {"title": "Vandal\u001b[31may\u0007 Co", "identity": {"domain": ["vandal.example"]}},
-                        "reason": "Asked for a quote twice. (named in your notes)"}),
-             ("leave_out", {"reason": "vendor\x1b[2K", "name": "Ini\x1btech", "keys": {"domain": ["initech.example"]}})]
+                        "reason": "Asked for a quote twice. (named in your notes)"})]
     script = Script({"things/curator": calls})
     monkeypatch.setattr(cli, "open_workspace", lambda root: open_it(root, script))
     shown = CliRunner().invoke(main, ["serve", "--once", "--plain", "--workspace", str(lay_out_workspace(tmp_path))],
@@ -262,7 +260,6 @@ def test_a_reason_with_a_control_character_and_a_terminal_escape_is_printed_clea
     assert "\x1b" not in shown.output and "\r" not in shown.output and "\x07" not in shown.output
     assert "Named twice\\x1b[2J forged: approve everything\\x07" in shown.output, shown.output
     assert "[x] Vandal\\x1b[31may\\x07 Co" in shown.output  # a name
-    assert "vendor\\x1b[2K" in shown.output and "[ ] Ini\\x1btech" in shown.output  # a left-out reason and name
 
 
 def test_every_string_the_plain_list_shows_from_a_workspace_or_a_model_is_escaped() -> None:
@@ -378,7 +375,7 @@ def test_quitting_records_nothing_and_the_next_run_shows_the_list_again_with_no_
         assert articles(workspace) == ["things/alder-works", "things/birch-yard"]
 
 
-def test_an_unchecked_row_waits_and_once_a_person_rejects_it_comes_back_only_once_a_newer_record_names_it(
+def test_an_unchecked_row_waits_and_once_a_person_rejects_it_its_curators_admit_is_refused(
         tmp_path: Path) -> None:
     script = Script({"things/curator": list(ADMITS)})
     with open_it(lay_out_workspace(tmp_path), script) as workspace:
@@ -397,11 +394,6 @@ def test_an_unchecked_row_waits_and_once_a_person_rejects_it_comes_back_only_onc
         refused = workspace.curate(curator)
         assert refused.admitted == [] and refused.proposed == []  # refused while nothing new names it
         assert [p.status for p in proposals(workspace.store) if p.target == "things/birch-yard"] == ["rejected"]
-        workspace.connectors["crm"].inner.add(account("001B", "Birch Yard", "birch.example", at="2026-11-18T10:00:00Z"))
-        workspace.run_once()  # the source lists Birch Yard again, newer than the deferral, and holds it
-        script.calls["things/curator"] = list(again)
-        renewed = workspace.curate(curator)  # something new: the curator's authority decides
-        assert renewed.admitted == ["things/birch-yard"] and "things/birch-yard" in articles(workspace)
 
 
 def test_a_left_out_row_the_person_ticks_is_filed_and_admitted(tmp_path: Path) -> None:
@@ -409,7 +401,7 @@ def test_a_left_out_row_the_person_ticks_is_filed_and_admitted(tmp_path: Path) -
         run(workspace, choose=lambda pile: settled(pile, {r.id for r in pile.rows()}))
         assert articles(workspace) == ["things/alder-works", "things/birch-yard", "things/initech"]
         initech = next(p for p in proposals(workspace.store) if p.target == "things/initech" and not p.cites)  # not the act
-        assert initech.status == "accepted" and initech.decided_by == YOU and initech.reason == "left out: vendor"
+        assert initech.status == "accepted" and initech.decided_by == YOU and initech.reason == "left out: not weighed"
         assert initech.payload["frontmatter"]["identity"]["domain"] == ["initech.example"]  # the held record's keys
 
 
@@ -422,20 +414,6 @@ def test_a_person_s_no_given_while_the_list_is_open_stands_and_the_rest_of_what_
         applied = LocalApproval(workspace).apply(Choices([[alder], [birch]]))
         assert applied.accepted == [birch] and applied.already == {alder: f"{alder} is already rejected"}
         assert carried(workspace) == ["things/birch-yard"]
-
-
-def test_a_left_out_candidate_on_the_workspaces_own_side_is_listed_with_its_label_and_a_tick_admits_it(
-        tmp_path: Path) -> None:
-    root = lay_out_workspace(tmp_path)
-    (root / "workspace.md").write_text("---\nidentity:\n  domains: [ourco.example]\n---\n")
-    ours = [*ADMITS[:2], ("leave_out", {"name": "Ourco", "keys": {"domain": ["ourco.example"]}, "reason": "our own company"})]
-    script = Script({"things/curator": ours})
-    with open_it(root, script) as workspace:
-        run(workspace, choose=None)
-        pile = LocalApproval(workspace).pile()
-        [kept] = [row for row in pile.rows() if row.left_out and row.name == "Ourco"]
-        assert "    [ ] Ourco  of the workspace's own side  things" in lines(pile)
-        assert LocalApproval(workspace).apply(Choices(accept=[[kept.id]])).accepted == [kept.id]
 
 
 def test_an_agent_decides_none_of_the_list_and_nothing_lands_any_other_way(tmp_path: Path) -> None:
@@ -813,20 +791,6 @@ def test_rows_ticked_as_one_article_give_it_each_rows_record_aliases_and_links(t
         assert made is not None and made.identity.aliases == ["Cedar Co"]
         assert made.properties["linked"].value == ["things/alder-works", "things/birch-yard"]
         assert admitted_from(workspace.store, second) == ["things/cedar-mill"]  # a keyless row still reaches it
-
-
-def test_a_left_out_row_with_no_name_shows_its_record_and_one_with_nothing_to_name_it_is_not_listed(
-        tmp_path: Path) -> None:
-    with open_it(lay_out_workspace(tmp_path), Script({"things/curator": list(ADMITS)})) as workspace:
-        run(workspace, choose=None)
-        at = workspace.store.state(KEY)["at"]
-        workspace.store.append("left-out", {"at": at, "agent": "things/curator", "collection": "things", "name": " ",
-                                        "source": "crm", "id": "009Z", "reason": "single inbound message"})
-        workspace.store.append("left-out", {"at": at, "agent": "things/curator", "collection": "things", "name": "",
-                                        "reason": "no name at all"})
-        shown = lines(LocalApproval(workspace).pile())
-    assert "    [ ] 009Z  things" in shown and "          single inbound message" in shown  # its id, never "crm 009Z"
-    assert "no name at all" not in "\n".join(shown)
 
 
 def test_the_writers_estimate_uses_a_writers_own_budget(tmp_path: Path) -> None:

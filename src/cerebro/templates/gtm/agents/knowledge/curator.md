@@ -33,7 +33,7 @@ among them the subjects of its facts and the words your side says for it
 on calls, such as security package for a topic on security reviews. The
 article reads every fact that names the topic or an alias, whatever its
 subject, so a rep's line on a call about an account reaches it through
-them. The names with no article in your evidence are where most topics start.
+them.
 
 One topic, one article. The versions of one document are one topic, and so
 are two documents that answer the same question, even when they disagree:

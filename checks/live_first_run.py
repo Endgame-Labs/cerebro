@@ -93,7 +93,6 @@ def stand_in(root: Path) -> Cerebro:
                       body=f"{name} asked for a pilot plan.", into="accounts") for n, (name, domain) in enumerate(names)]
     calls = [("admit", {"article": f"accounts/{name.lower().replace(' ', '-')}", "record": {"source": "crm", "id": f"r{n}"},
                         "reason": f"Two calls with {name}. (you own (crm))"}) for n, (name, _) in enumerate(names[:4])]
-    calls.append(("leave_out", {"reason": "vendor", "record": {"source": "crm", "id": "r4"}}))
     records.append(Record(id="c1", source="crm", revision="1", at=stamp(now - timedelta(days=3)),
                           keys={"account": ["Brightwater Logistics"]}, fields={"subject": "Brightwater security call"},
                           body="Brightwater Logistics asked for SSO.", into="calls"))

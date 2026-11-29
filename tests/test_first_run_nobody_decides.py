@@ -6,7 +6,7 @@ and `parts`. Fakes and stand-in models only."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +14,7 @@ import pytest
 from click.testing import CliRunner
 from test_first_run import Script, every_curator_weighs, review_rest  # noqa: F401  (a fixture)
 from test_first_run_failed import NO_KEY, Failing
-from test_first_run_structure import NOW, RECORDS, by_record, lay_out_workspace, open_it, thing
+from test_first_run_structure import NOW, RECORDS, by_record, lay_out_workspace, open_it
 
 from cerebro import Cerebro
 from cerebro.curate import proposing
@@ -236,42 +236,6 @@ def test_a_first_run_held_for_room_by_other_work_stays_a_first_run_and_asks_agai
         out = run(workspace, choose=lambda pile: shown.append(pile) or None)
         assert out is not None and shown[0].waiting() == 1 and set(script.ran) == {"parts/curator", "things/curator"}
         assert _landed_alone(workspace) == [] and _articles(workspace) == []
-
-
-# -- a row a person left unchecked comes back as a proposal, and lands only when a person approves it
-
-
-def test_a_row_declined_twice_is_not_raised_again_by_a_record_older_than_the_last_no(tmp_path: Path) -> None:
-    from cerebro.lookup import Caller
-    from cerebro.records import decide
-
-    script = Script({"things/curator": [by_record("T1"), by_record("T2")], "parts/curator": []})
-    again = [("admit", {"article": "things/birch-hall",
-                        "frontmatter": {"title": "Birch Hall", "identity": {"code": ["t-birch"]}},
-                        "reason": "Asked again today."})]
-    ticks = iter(range(10_000))
-    with Cerebro(lay_out_workspace(tmp_path), agent_run=script, extraction=FakeExtraction(),
-                 clock=lambda: datetime(2026, 11, 18, 9, tzinfo=UTC) + timedelta(hours=next(ticks)),
-                 connectors=[FakeConnector("src", list(RECORDS))]) as workspace:
-        run(workspace, choose=review_rest(workspace, lambda r: r.name == "Alder Works"))
-        newer = thing("T2", "Birch Hall", "t-birch")
-        newer.at, newer.revision = stamp_of(workspace), "2"
-        workspace.connectors["src"].inner.add(newer)
-        workspace.run_once()
-        curator = workspace.agent("things/curator")
-        script.calls["things/curator"] = list(again)
-        [id] = workspace.curate(curator).proposed  # a newer record: with no authority to admit, it waits
-        decide(workspace.store, Caller("you", "person"), reject=[id], clock=workspace.clock)
-        script.calls["things/curator"] = list(again)
-        after = workspace.curate(curator)
-        assert after.admitted == [] and after.proposed == []  # the record is older than the last no
-        assert f"a caller rejected admit of things/birch-hall in {id}" in after.run.transcript[-1].text
-
-
-def stamp_of(workspace: Cerebro) -> str:
-    from cerebro.clock import stamp
-
-    return stamp(workspace.clock())
 
 
 # -- under serve, a failed first run says so, names what mends it, and waits before it is paid for again

@@ -1601,10 +1601,9 @@ def _sunk(store: Store, result: DecideResult, entries: list[tuple[Decision, bool
 
 
 def _land(store: Store, extraction: Extraction | None, caller: Caller, entries: list[tuple[Decision, bool]],
-          clock: Clock, curators: Path | None,
-          measure: Callable[[Callable[[], None]], None] | None = None) -> DecideResult:
-    """Decide `entries` in one write that lands whole or not at all, run by `measure` when given, then withdraw the
-    facts its retracts took back."""
+          clock: Clock, curators: Path | None) -> DecideResult:
+    """Decide `entries` in one write that lands whole or not at all, then withdraw the facts its retracts took
+    back."""
     at = stamp(clock())
     held = _HeldFacts(extraction) if extraction is not None else None
     result = DecideResult()
@@ -1617,7 +1616,7 @@ def _land(store: Store, extraction: Extraction | None, caller: Caller, entries: 
                 raise _Refused(", ".join(sunk))
 
     try:
-        write() if measure is None else measure(write)
+        write()
     except _Refused as refused:
         for id, said in result.answers.items():
             if said == "decided":
@@ -1644,15 +1643,14 @@ def _land(store: Store, extraction: Extraction | None, caller: Caller, entries: 
 
 def decide(store: Store, caller: Caller, accept: list[str | Decision] | None = None,
            reject: list[str | Decision] | None = None, *, extraction: Extraction | None = None,
-           clock: Clock = system_clock, root: Path | None = None, curators: Path | None = None,
-           measure: Callable[[Callable[[], None]], None] | None = None) -> DecideResult:
+           clock: Clock = system_clock, root: Path | None = None, curators: Path | None = None) -> DecideResult:
     """Accept or reject proposals, each by its id or by a `Decision` with a reason, in one write that lands whole or
     not at all: when one id cannot be decided as asked, none is, and the answers say which and why. An id that
     stands already as asked changes nothing and sinks nothing. Each decision is a new row of the `proposals` log for
     that id. An accepted admit, edit, archive, merge or split that asks for judgment is carried out by its
     collection's curator on its next run, and any other is applied now. An id in both lists, or more than 500 ids, refuses the whole call before
     anything is written. Which rows a curator decides is read from the curator files under `curators`, the
-    workspace's root, or `root` when it is not given, as `_may_decide` reads them. `measure` runs the write."""
+    workspace's root, or `root` when it is not given, as `_may_decide` reads them."""
     check_caller(caller)
     entries = [(d if isinstance(d, Decision) else Decision(str(d)), True) for d in accept or []]
     entries += [(d if isinstance(d, Decision) else Decision(str(d)), False) for d in reject or []]
@@ -1667,7 +1665,7 @@ def decide(store: Store, caller: Caller, accept: list[str | Decision] | None = N
     if both:
         raise InputError(f"decide: {', '.join(both)} is in both accept and reject, so nothing was decided: put each "
                          "id in one list")
-    return _land(store, extraction, caller, entries, clock, curators or root, measure=measure)
+    return _land(store, extraction, caller, entries, clock, curators or root)
 
 
 # -- review ---------------------------------------------------------------------------------------------------------

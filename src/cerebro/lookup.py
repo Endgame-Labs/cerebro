@@ -211,9 +211,8 @@ class Lookup:
         raise NotImplementedError
 
     def decide(self, caller: Caller, accept: list[str | Decision] | None = None,
-               reject: list[str | Decision] | None = None,
-               measure: Callable[[Callable[[], None]], None] | None = None) -> DecideResult:
-        """Accept or reject proposals, each by its id or by a `Decision` with a reason. `measure` runs the write."""
+               reject: list[str | Decision] | None = None) -> DecideResult:
+        """Accept or reject proposals, each by its id or by a `Decision` with a reason."""
         raise NotImplementedError
 
     def retract(self, caller: Caller, id: str, reason: str = "") -> RetractResult:
@@ -1286,8 +1285,7 @@ class StoreLookup(Lookup):
         return told
 
     def decide(self, caller: Caller, accept: list[str | Decision] | None = None,
-               reject: list[str | Decision] | None = None,
-               measure: Callable[[Callable[[], None]], None] | None = None) -> DecideResult:
+               reject: list[str | Decision] | None = None) -> DecideResult:
         hidden: dict[str, list[str]] = {}
 
         def kept(entries: list[str | Decision] | None) -> list[str | Decision] | None:
@@ -1304,7 +1302,7 @@ class StoreLookup(Lookup):
             return out
 
         decided = decide_proposals(self.store, caller, kept(accept), kept(reject), extraction=self.extraction,
-                                   clock=self.clock, root=self.root, measure=measure)
+                                   clock=self.clock, root=self.root)
         for id, notes in hidden.items():
             said = ". ".join(notes)
             decided.notes[id] = f"{decided.notes[id]} {said}." if decided.notes.get(id) else said

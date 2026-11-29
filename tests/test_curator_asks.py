@@ -174,31 +174,6 @@ def test_admit_instructions_wait_with_an_admit_a_caller_decides(store: Store, tm
     assert line.endswith("Weigh the open security review first.")
 
 
-def test_a_curator_reads_its_deferred_list_the_admits_of_its_collection_a_person_rejected(store: Store,
-                                                                                       tmp_path: Path) -> None:
-    from cerebro.records import Proposal, propose
-    curator = Caller("accounts/curator", "agent")
-    for id, target, name in (("p_1", "accounts/pied-piper", "Pied Piper"), ("p_2", "people/jane", "Jane")):
-        propose(store, Proposal(id, "article.admit", target, curator, "2026-11-01T09:00:00Z",
-                                {"frontmatter": {"title": name}},
-                                reason="one inbound message", status="rejected", decided_by=YOU,
-                                decided_at="2026-11-02T09:00:00Z", decision_reason="a vendor"))
-    prompts: list[str] = []
-    _, replies = curate(store, agent("accounts"), [("admit", {"article": "accounts/pied-piper",
-                                                              "reason": "asked again"})], tmp_path, prompts)
-    deferred = prompts[0].split("## Your deferred list")[1]
-    assert "- Pied Piper (accounts/pied-piper), deferred by you on 2026-11-02: a vendor" in deferred
-    assert "Jane" not in deferred  # another collection's admit is not this curator's
-    assert "a caller rejected admit of accounts/pied-piper in p_1: a vendor" in replies[0]["refused"]
-    hold(store, ("001P", {"name": ["Pied Piper"]}), into="accounts", at="2026-11-10T09:00:00Z")  # newer than the no
-    prompts.clear()
-    _, replies = curate(store, agent("accounts"), [("admit", {"article": "accounts/pied-piper",
-                                                              "reason": "asked again", "frontmatter": {"title": "Pied Piper"}})], tmp_path, prompts,
-                        sources=("crm",))
-    assert "## Your deferred list" not in prompts[0]
-    assert replies[0].get("article") == "accounts/pied-piper", replies  # renewed, it lands under the curator's authority
-
-
 # -- admit by a held record, or several ------------------------------------------------------------------------------
 
 def hold(store: Store, *records: Any, into: str = "people", at: str = "", carried: tuple[str, ...] = ()) -> None:
@@ -220,61 +195,6 @@ def test_an_admit_by_record_takes_its_name_and_the_keys_that_name_it_never_one_i
     assert replies[0]["article"] == "people/nessa", replies
     nessa = store.article("people/nessa").identity
     assert (nessa.title, nessa.keys) == ("Nessa Torvik", {"name": ["Nessa Torvik"], "email": ["nessa@acme.example"]})
-
-
-# -- leave_out -------------------------------------------------------------------------------------------------------
-
-def test_leave_out_keeps_a_row_for_each_candidate_and_the_held_list_shows_its_reason(store: Store,
-                                                                                   tmp_path: Path) -> None:
-    from cerebro.lookup import StoreLookup
-    hold(store, ("003A", {"name": ["Nessa Torvik"], "email": ["nessa@acme.example"]}),
-         ("003B", {"name": ["Sam Okoye"], "email": ["sam@acme.example"]}))
-    _, replies = curate(store, agent("people"), [
-        ("leave_out", {"record": {"source": "crm", "id": "003A"}, "reason": "copied once on one thread"}),
-        ("leave_out", {"records": [{"source": "crm", "id": "003B"}, {"source": "crm", "id": "003Z"}],
-                       "reason": "a name in a signature"}),
-        ("leave_out", {"name": "Lee Park", "keys": {"domain": ["www.acme.example"]}, "reason": "not weighed"})],
-        tmp_path, sources=("crm",))
-    assert replies[0]["left_out"] == "Nessa Torvik" and replies[1]["left_out"] == ["Sam Okoye"]
-    assert "no record of crm with id 003Z is listed" in replies[1]["refused"]["crm:003Z"]
-    rows = [r.data for r in store.rows("left-out")]
-    assert [(r["name"], r["reason"]) for r in rows] == [("Nessa Torvik", "copied once on one thread"),
-                                                       ("Sam Okoye", "a name in a signature"),
-                                                       ("Lee Park", "not weighed")]
-    assert rows[2]["keys"] == {"domain": ["www.acme.example"]}
-    assert StoreLookup(store, clock=lambda: NOW).query(YOU, "left-out").count == 3  # a caller reads them
-    prompts: list[str] = []
-    curate(store, agent("people"), [], tmp_path, prompts, sources=("crm",))
-    assert '"left_out": "copied once on one thread"' in prompts[0] and '"name": "Nessa Torvik"' in prompts[0]
-    assert store.article("people/nessa-torvik") is None  # nothing is admitted or deferred
-
-
-# -- names with no article -------------------------------------------------------------------------------------------
-
-def test_a_curator_that_reads_facts_sees_the_names_facts_give_that_no_article_claims(store: Store,
-                                                                                  tmp_path: Path) -> None:
-    from cerebro.connector import Record
-    accounts(store, "Acme")
-    extraction = FakeExtraction()
-    for id, subject, body, at in (("n1", "Tidewater Freight", "Tidewater matches invoices by hand.", "2026-11-10"),
-                                  ("n2", "tidewater  freight", "Tidewater wants a demo.\n\nRavi leads it.",
-                                   "2026-11-12"),
-                                  ("n3", "Acme", "Acme renewed.", "2026-11-11")):
-        extraction.extract(Record(id=id, source="local", revision="1", at=f"{at}T09:00:00Z", body=body,
-                                  fields={"subject": subject}))
-    prompts: list[str] = []
-
-    def run(name: str) -> str:
-        run = ScriptedRun(lambda prompt: prompts.append(prompt) or {}, [])
-        run_curator(agent(name), lookup=StoreLookup(store, extraction, clock=lambda: NOW), store=store, agent_run=run,
-                    root=tmp_path, functions={}, agent_tools={}, clock=lambda: NOW)
-        return prompts[-1]
-
-    seen = run("accounts").split("## Names with no article")[1]
-    assert "- tidewater  freight: 3 facts from 2 records, latest 2026-11-12" not in seen
-    assert "- tidewater freight: 3 facts from 2 records, latest 2026-11-12" in seen
-    assert "Acme:" not in seen  # an article claims it
-    assert "## Names with no article" not in run("calls")  # a curator that reads no fact is not shown them
 
 
 # -- what woke the run ----------------------------------------------------------------------------------------------
@@ -314,18 +234,6 @@ def changed_pass_skips(store: Store, tmp_path: Path, calls: list[tuple[str, dict
     return run(True, []).skipped
 
 
-def test_a_left_out_reason_wakes_no_run_of_the_curator_that_wrote_it(store: Store, tmp_path: Path) -> None:
-    hold(store, ("003A", {"name": ["Nessa Torvik"], "email": ["nessa@acme.example"]}))
-    assert changed_pass_skips(store, tmp_path, [])
-    assert changed_pass_skips(store, tmp_path, [("leave_out", {"record": {"source": "crm", "id": "003A"},
-                                                                "reason": "copied once on one thread"})])
-    assert changed_pass_skips(store, tmp_path, [("leave_out", {"record": {"source": "crm", "id": "003A"},
-                                                                "reason": "copied once on one thread, again"})])
-    assert not changed_pass_skips(store, tmp_path, [], lambda: hold(  # a new held record still wakes it
-        store, ("003A", {"name": ["Nessa Torvik"], "email": ["nessa@acme.example"]}),
-        ("003B", {"name": ["Lee Park"], "email": ["lee@acme.example"]})))
-
-
 def test_one_held_record_takes_a_bounded_line(store: Store, tmp_path: Path) -> None:
     from cerebro.held import MAX_LINE
     hold(store, ("003A", {"name": ["Nessa Torvik"], "note": ["x" * 50_000]}))
@@ -360,8 +268,3 @@ def test_status_names_each_instruction_that_stands_for_the_writers_a_persons_fir
          "the\\x1b[2J open review first.")]
 
 
-def test_a_left_out_reason_given_again_word_for_word_writes_no_row(store: Store, tmp_path: Path) -> None:
-    calls = [("leave_out", {"name": "Lee Park", "reason": "one meeting, no role there"})] * 5
-    curate(store, agent("people"), calls + [("leave_out", {"name": "Lee Park", "reason": "two meetings, no role"})],
-           tmp_path)
-    assert [r.data["reason"] for r in store.rows("left-out")] == ["one meeting, no role there", "two meetings, no role"]

@@ -48,7 +48,7 @@ from collections.abc import Iterable, Mapping
 from .article import Identity, fields
 from .budget import BudgetSpent
 from .connector import Ours, Record
-from .facts import Fact, field_name
+from .facts import Fact
 from .models import Decider, YesNo
 from .store import MENTIONS, RECORD, SUBJECT, Store, own_key
 
@@ -244,15 +244,6 @@ def ties(store: Store, fact: Fact, record: Record | None = None, judge: Judge | 
     if judge is not None and fact.subject and not exact:
         tie(_near(fact, judge, near_pool(store) if among is None else among), _subject_how(fact), fact.subject)
     return made
-
-
-def _record_names(record: Record | None) -> list[list[str]]:
-    """A record's own names, as words: each value of a `name` key it does not only carry, and the name a field of it
-    gives, as `field_name` reads it."""
-    if record is None:
-        return []
-    return [_tokens(str(name)) for name in [*naming_keys(record).get("name", []), field_name(record)]
-            if _tokens(str(name))]
 
 
 def tied(store: Store, fact_id: str, articles: list[str]) -> str:

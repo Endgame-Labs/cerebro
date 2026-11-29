@@ -557,7 +557,7 @@ def test_every_curator_is_given_one_set_of_tools_and_preview_shows_it_and_a_tool
     file = "---\nevidence:\n  - query: { from: facts }\n  - held: {}\nheartbeat: [manual]\n---\n\nKeep the things.\n"
     (tmp_path / "agents" / "things" / "curator.md").write_text(file)
     shown_ = curator_matches(w, tmp_path, "things/curator")
-    assert blocks(shown_)["=== tools"] == ("query, read, admit, edit, archive, merge, split, leave_out, reject, "
+    assert blocks(shown_)["=== tools"] == ("query, read, admit, edit, archive, merge, split, reject, "
                                            "lookup_thing")
     (tmp_path / "agents" / "things" / "curator.md").write_text(file.replace("---\n", "---\ntools: [admit]\n", 1))
     refused = w.run("agents", "run", "things/curator", "--show-prompt")
@@ -578,18 +578,6 @@ def test_a_curator_in_the_first_run_is_shown_as_its_run_by_hand_sends_it(tmp_pat
     assert "note     the workspace's first run has not read its sources yet, and a run by hand reads them first" \
         in shown_.output
     curator_matches(w, tmp_path, "projects/curator")
-
-
-def test_a_curator_still_proposing_after_its_first_run_is_offered_leave_out(tmp_path: Path,
-                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
-    from cerebro.held import FIRST_RUN_KEY
-
-    w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."))
-    with w.open() as workspace:
-        workspace.store.set_state(FIRST_RUN_KEY, {"status": "done"})
-        workspace.store.append("agent-runs", {"run": "run_0", "agent": "things/curator", "status": "done"})
-    output = curator_matches(w, tmp_path, "things/curator")
-    assert "leave_out" in blocks(output)["=== tools"]
 
 
 def test_the_workspaces_cooldown_holds_no_dry_run_and_a_failed_run_waits(tmp_path: Path,

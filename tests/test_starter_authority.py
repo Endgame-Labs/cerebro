@@ -202,6 +202,7 @@ def test_a_rejected_archive_or_merge_is_in_its_curators_next_evidence(
     admitted(space, "Alder", "Alder Works", "Birch")
     space.curate(act)
     (row,) = space.waiting()
+    space.later()  # decided after its run began, to the second
     walked = space.run("review", input="r: still in use this quarter\n")
     assert "Your reason is on the row, for the proposer to read on its next run." in walked.output
     space.curate()  # its next run, which files nothing
@@ -372,7 +373,8 @@ def test_a_decision_made_while_its_curator_runs_is_told_on_the_next_run(tmp_path
     real = space.model.run
 
     def deciding(agent: Agent, evidence: list[Evidence], tools: list[Any], budget: Budget) -> Run:
-        with Cerebro(space.root, extraction=FakeExtraction()) as opened:
+        space.later()  # decided after the run began, to the second
+        with Cerebro(space.root, extraction=FakeExtraction(), clock=space.clock) as opened:
             opened.decide(Caller("you", "person"), reject=[Decision(row["id"], "still in use this quarter")])
         return real(agent, evidence, tools, budget)
 
@@ -390,6 +392,7 @@ def test_a_decision_is_told_once_though_its_row_is_written_again(tmp_path: Path,
     space = held(tmp_path, monkeypatch)
     space.curate(ARCHIVE)
     (row,) = space.waiting()
+    space.later()  # decided after its run began, to the second
     space.run("review", input="r: still in use this quarter\n")
     space.curate()
     assert row["id"] in space.model.prompts[-1]

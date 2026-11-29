@@ -85,7 +85,7 @@ by agents/projects/curator.md, agents/notes/curator.md
           named once
 [ ] Left out (1)
     [ ] Cygnus  projects
-          a vendor, not a project
+          not weighed
 
 3 of 5 selected
 ```
@@ -98,7 +98,7 @@ One model call arranges the tree and says what to tick. When the checks refuse o
 
 If a curator fails, the run ends with a line that says so, and that curator runs again on a later pass. A curator with nothing to read yet, such as one that reads only facts, proposes nothing at first. It runs once more once the sources are read, and you decide what it proposes then as a late list, the same way.
 
-Tick a line, and everything under it is ticked too. Untick it, and everything under it goes. A line you tick again on its own lands on its own, even when what it sits under stays unticked. Tick one under "Left out" to admit what a curator left out.
+Tick a line, and everything under it is ticked too. Untick it, and everything under it goes. A line you tick again on its own lands on its own, even when what it sits under stays unticked. Tick one under "Left out" to admit a record no curator proposed.
 
 Change what is ticked, then approve, or quit to keep nothing. What you leave unticked waits for you. `--yes` takes what the tree ticks, and the run ends by saying what waits:
 

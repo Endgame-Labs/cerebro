@@ -73,5 +73,5 @@ Archive a call whose accounts are all gone from the working set.
 
 Your last line counts what you left out, by reason, then what each line of
 your mandate found and left out, such as: Left out 3: 2 already found by an
-earlier line, 1 deferred. By line: calls you took part in 4 found, 0 left
+earlier line, 1 a vendor. By line: calls you took part in 4 found, 0 left
 out; calls of accounts with an open deal 6 found, 2 left out.

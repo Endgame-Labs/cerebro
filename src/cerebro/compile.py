@@ -70,6 +70,7 @@ from .evidence import (
     SUMMARY_NOTE,
     DecisionKeepJudge,
     Evidence,
+    EvidenceError,
     Item,
     LastSets,
     Starter,
@@ -82,7 +83,7 @@ from .evidence import (
 from .facts import Fact
 from .ground import FLOOR, Editor, Judge, Verdict, citation_of, fields_of, own_sides, quote_line, tallied, unmarked
 from .identity import in_working_set
-from .lookup import LINKED, MAX_READ, Lookup
+from .lookup import LINKED, MAX_READ, Lookup, OperationError
 from .models import Decider, ModelSpec, TokenCount, cost, price_of, read_model
 from .records import RETRACTS, decided_by_caller, proposals, retracted_records, was_retracted
 from .reply import outside
@@ -945,18 +946,37 @@ def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], ow
 def _land_own(c: _Compile, article: str, writers: list[str], agent: Agent, evidence: list[Evidence], writes: _Writes,
               at: str) -> str | None:
     """Land the fields one agent's run set, at when it ended, and give the digest of what it has read: what it read,
-    with what its own writes alone moved in it taken in, measured as a curator's acts are. None when it set none."""
-    from .curate import _Measure, store_lines  # curate runs its agents through this module
-
+    with each item its own writes moved taken in. An item of a line that reads the store alone moves only by the
+    write, inside the one store write, but a fact, which the facts layer gives. None when it set none."""
     if not writes.sets:
         return None
-    measure = _Measure(c.store, agent, partial(gather, store_lines(agent, c.functions), c.lookup, {}, c.workspace,
-                                               this=article, writers=writers, root=c.root, now=c.clock(), zone=c.zone,
-                                               last=_last_sets(c.store, agent, article)),
-                       getattr(c.lookup, "extraction", None))
-    measure.stored = fingerprint(agent, evidence)
-    measure(partial(writes.land, at))
-    return digest_of(measure.stored)
+    alone = replace(agent, evidence=[line for line in agent.evidence
+                                     if line.kind in OWN_LINES and line.kind not in c.functions])
+
+    def read() -> dict[str, str] | None:
+        try:
+            return fingerprint(agent, gather(alone, c.lookup, {}, c.workspace, this=article, writers=writers,
+                                             root=c.root, now=c.clock(), zone=c.zone,
+                                             last=_last_sets(c.store, agent, article)))
+        except (OperationError, EvidenceError):  # a line it cannot read leaves the write unmeasured
+            return None
+
+    stored = fingerprint(agent, evidence)
+    with c.store.exclusive():
+        before = read()
+        writes.land(at)
+        after = read() if before is not None else None
+    for key in (before.keys() | after.keys()) if before is not None and after is not None else ():
+        if before.get(key) != after.get(key) and stored.get(key) == before.get(key) and \
+                not key.partition("\0")[2].startswith("fact:"):
+            if key in after:
+                stored[key] = after[key]
+            else:
+                del stored[key]
+    return digest_of(stored)
+
+
+OWN_LINES = ("query", "articles", "left", "held")  # the lines a writer's own writes can move: those of the store
 
 
 FAILED_WAIT = 30  # seconds after a first failed run, one pass under serve's default: each failure on the same
@@ -1728,6 +1748,7 @@ def run_agent(agent: Agent, evidence: list[Evidence], tools: list[Callable[..., 
     ticket = ledger.reserve("compilation", clock(), model, agent.budget.tokens_per_run,
                             usd=_estimate(store, agent, evidence, model)) if ledger is not None else None
     run: Run | None = None
+    began = stamp(clock())  # by the workspace's clock, which a curator's next run reads decisions after
     interrupted = False  # an interrupt goes on up as itself, not as a stop of serve
     try:
         try:
@@ -1755,7 +1776,7 @@ def run_agent(agent: Agent, evidence: list[Evidence], tools: list[Callable[..., 
             "status": run.status if run else "failed", "provider": model.provider if model else "",
             "model": model.model if model else spent.model, "requests": spent.requests,
             "tool_calls": spent.tool_calls, "input_tokens": spent.input_tokens, "output_tokens": spent.output_tokens,
-            "ended_at": run.ended_at if run else stamp(clock()),
+            "started_at": began, "ended_at": run.ended_at if run else stamp(clock()),
             **({"note": _kept_note(store, run.note)} if run and run.note else {}),
             **({"refused": len(run.refused), "refused_tools": run.refused} if run and run.refused else {})})
         if run is not None and run.status == STOPPED and not interrupted:

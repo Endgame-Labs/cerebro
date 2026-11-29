@@ -291,7 +291,7 @@ def test_discovery_keeps_the_curators_in_the_order_of_their_ids_whatever_one_rea
             "parts/curator", "things/curator"]  # said and kept by id, whichever finished first
 
 
-# -- a curator run by hand, a left-out record, a run's guess -------------------------------------------------------
+# -- a curator run by hand, a run's guess -------------------------------------------------------------------
 
 
 def test_a_curator_run_by_hand_on_a_new_workspace_reads_the_sources_first_and_discovery_reads_them_once(
@@ -310,19 +310,6 @@ def test_a_curator_run_by_hand_on_a_new_workspace_reads_the_sources_first_and_di
         told: list[str] = []
         run(workspace, choose=None, say=told.append)
         assert not any(line.startswith(("listed", "read ")) for line in told)  # read once, by the run by hand
-
-
-def test_a_left_out_record_with_no_name_is_listed_by_its_file_name(tmp_path: Path) -> None:
-    from cerebro.first_run import LocalApproval
-
-    nameless = Record(id="notes/standup.md", source="src", revision="1", at="2026-11-10T09:00:00Z",
-                      keys={"code": ["t-standup"]}, body="A standup.", into="things")
-    leave = ("leave_out", {"record": {"source": "src", "id": "notes/standup.md"}, "reason": "Only a standup."})
-    with open_it(lay_out_workspace(tmp_path), Script({"things/curator": [leave], "parts/curator": []}),
-                 [*RECORDS, nameless]) as workspace:
-        run(workspace, choose=None)
-        things = next(listed for listed in LocalApproval(workspace).pile().lists if listed.collection == "things")
-        assert [row.name for row in things.left() if row.reason != "not weighed"] == ["standup"]
 
 
 def test_an_own_budget_lowers_the_guess_of_a_run_and_never_raises_it() -> None:

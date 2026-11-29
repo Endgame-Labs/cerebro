@@ -53,7 +53,7 @@ def refusals(runs: list[Run]) -> Counter[str]:
         said[f"{e.tool}: called with articles"] += 1  # an argument admit does not take, which the model loop drops
     for e in (e for run in runs for e in run.transcript if e.role == "tool"):
         for line in re.findall(r"""['"]refused['"]: ['"]([^'"]+)""", e.text) + re.findall(
-                r"""['"][^'"]+:[^'"]+['"]: ['"]((?:admit|edit|archive|merge|split|leave_out): [^'"]+)""", e.text):
+                r"""['"][^'"]+:[^'"]+['"]: ['"]((?:admit|edit|archive|merge|split): [^'"]+)""", e.text):
             words = re.sub(r"\b[\w.-]+/[\w./-]+", "<path>", line).split()
             said[" ".join(words[:8])] += 1
         for name in re.findall(r"(?:unexpected_keyword_argument|extra_forbidden)['\"][^)]*?['\"]loc['\"]: \(['\"](\w+)",

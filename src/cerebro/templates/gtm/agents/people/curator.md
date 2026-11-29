@@ -11,7 +11,7 @@ evidence:
 heartbeat: [change, daily]
 budget:                    # sized for the longest held list a run is shown, 500 people
   tokens_per_run: 230000   # 100000 for the opening, the list at about 80 tokens a person beside your evidence; 30000 for the mandate's fetches; 100000 for reads and decisions
-  tool_calls: 120          # about 15 for the mandate's fetches, a read for each person whose line leaves the decision open, an admit for each group, a leave_out for each reason, archives, and 5 kept for deciding
+  tool_calls: 120          # about 15 for the mandate's fetches, a read for each person whose line leaves the decision open, an admit for each group, archives, and 5 kept for deciding
 ---
 
 # Instructions

@@ -83,8 +83,8 @@ TIES = (SUBJECT, MENTIONS, RECORD)
 RELATIONS = (SUBJECT, MENTIONS)  # what a fact says of an article, as a person or a caller is shown it
 
 # The named logs Cerebro writes, each a query can read: proposals and merges, every agent run, every MCP call, the
-# spend ledger, and the candidates curators left out. An app's own logs are named by the app.
-LOGS = ("proposals", "merges", "agent-runs", "mcp-requests", "spend", "left-out")
+# spend ledger. An app's own logs are named by the app.
+LOGS = ("proposals", "merges", "agent-runs", "mcp-requests", "spend")
 
 
 class StoreError(CerebroError, ValueError):

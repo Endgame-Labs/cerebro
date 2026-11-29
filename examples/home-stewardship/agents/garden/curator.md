@@ -17,6 +17,6 @@ Beds), giving it a `garden` key matching its `Garden:` header line so seasonal
 notes bind to it.
 
 Leave out indoor house mechanical systems (those belong in `systems`),
-contractors (`contractors`), routine errands, and irrelevant referrals. Record
-excluded candidates with `leave_out` and a one-line reason. Admit at most 10
+contractors (`contractors`), routine errands, and irrelevant referrals, and count
+what you left out, by reason, in your last line. Admit at most 10
 garden articles per run.

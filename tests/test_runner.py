@@ -1215,7 +1215,7 @@ def test_a_revision_a_caller_keeps_while_a_retract_takes_back_the_last_one_keeps
 
 @pytest.mark.parametrize("taker", ["person", "app"])
 def test_a_retract_takes_back_what_an_apps_later_save_gave_though_a_pass_read_it_before_the_retract_landed(
-        tmp_path: Path, taker: str) -> None:
+        tmp_path: Path, taker: str, monkeypatch: pytest.MonkeyPatch) -> None:
     from cerebro.caller import Caller
 
     you, app, held = Caller("you", "person"), Caller("notes", "app"), {}
@@ -1237,7 +1237,16 @@ def test_a_retract_takes_back_what_an_apps_later_save_gave_though_a_pass_read_it
     asked = cerebro.tell(app, "take it back", target=kept.id, as_="proposal", kind="record.retract").proposals
     cerebro.run_once()
     if taker == "person":
-        cerebro.lookup.decide(you, accept=asked, measure=lambda write: (saved_again(), write()))
+        held_open, first = type(cerebro.store).exclusive, [True]
+
+        def saves_first(store: Any) -> Any:  # the decide's write waits for the app's save and the pass, once dated
+            if first.pop() if first else False:
+                saved_again()
+            return held_open(store)
+
+        monkeypatch.setattr(type(cerebro.store), "exclusive", saves_first)
+        cerebro.lookup.decide(you, accept=asked)
+        monkeypatch.undo()
     else:  # an app's own retract takes back only what was kept up to it
         held.update(id=kept.id, sweeping=True)
         cerebro.retract(app, kept.id, "its own")
@@ -1560,6 +1569,3 @@ def test_a_decision_or_a_rejected_admit_does_not_wake_its_curator(tmp_path: Path
         # a caller's decision on proposals of several curators is not measured as one curator's act
         cerebro.lookup.decide(Caller("you", "person"), reject=[Decision(asked.id, "not one of ours")])
         assert "things/curator" not in cerebro.run_once().due
-        run.calls["things/curator"] = []
-        cerebro.curate(cerebro.agent("things/curator"))
-        assert "Your deferred list" in run.prompts["things/curator"][-1]

@@ -430,8 +430,9 @@ def test_a_curator_does_not_undo_what_a_caller_decided_until_something_new_arriv
     mine = told(store, "article.archive", "things/alder", "archive it after all", hour(4), by=other)  # never refused
     assert "archived" in run(store, (ARCHIVE[0], {**ARCHIVE[1], "proposals": [mine]}), at=hour(4))[0]
 
-    # a rejected merge, asked again in the other order, until a newer held record binds one of the pair
+    # a rejected merge, asked again in the other order, until a newer fact of one of the pair
     store = MemoryStore()
+    layer = FakeExtraction()
     run(store, *TWO, at=hour(0))
     run(store, ("merge", {"article": "things/alder", "other": "things/alder-works", "reason": "one maker"}), at=hour(1),
         by=replace(agent, authority=Authority()))
@@ -440,10 +441,10 @@ def test_a_curator_does_not_undo_what_a_caller_decided_until_something_new_arriv
     again = ("merge", {"article": "things/alder-works", "other": "things/alder", "reason": "one maker"})
     assert f"a caller rejected merge of things/alder and things/alder-works in {no.id}: two makers" in run(
         store, again, at=hour(3))[0]
-    held(store, "w-1", hour(1))  # dated before the no: nothing new
-    assert "refused" in run(store, again, at=hour(4))[0]
-    held(store, "w-1", hour(5))
-    assert "merged" in run(store, again, at=hour(6))[0]
+    dated(store, layer, "things/alder-works", hour(1))  # dated before the no: nothing new
+    assert "refused" in run(store, again, at=hour(4), layer=layer)[0]
+    dated(store, layer, "things/alder-works", hour(5))
+    assert "merged" in run(store, again, at=hour(6), layer=layer)[0]
 
     # a caller's admit, carried out: neither the old records it brings in, read late, nor the curator's own re-key is
     # anything new
@@ -651,6 +652,7 @@ def test_an_accepted_proposal_whose_target_is_gone_or_done_closes_with_no_model(
             ("archive", {"article": "things/dune", "reason": "quiet", "proposals": ["p_theirs"]})], tmp_path)
         [act] = [p.id for p in proposals(store, "waiting") if p.by.name == "things/curator"]
         decide(store, YOU, accept=[act], clock=lambda: NOW)
+        workspace.run_once()  # the yes on its own act moved what it reads: it runs once on that
         rows = [told(store, "article.admit", "things/alder", "keep Alder", NOW),
                 told(store, "article.archive", "things/birch", "archive it", NOW), act, "p_theirs"]
         for id in ("things/birch", "things/dune"):  # taken out by another road since
@@ -689,7 +691,7 @@ def test_a_reply_says_done_waits_or_refused_and_which_proposals_it_carried_out(t
     assert carried["carried_out"] == [yes] and "answers" not in carried
 
 
-def test_the_opening_marks_what_is_new_since_the_last_run_and_names_an_accepted_wake(tmp_path: Path) -> None:
+def test_the_opening_names_an_accepted_wake_and_a_bare_names_ask_with_no_path(tmp_path: Path) -> None:
     (tmp_path / "agents" / "things").mkdir(parents=True)
     (tmp_path / "settings.yaml").write_text("{}\n")
     (tmp_path / "agents" / "things" / "curator.md").write_text(
@@ -699,8 +701,7 @@ def test_the_opening_marks_what_is_new_since_the_last_run_and_names_an_accepted_
         run.calls["things/curator"] = [("admit", {"article": "things/alder", "frontmatter": {"title": "Alder"},
                                                   "reason": "a maker"})]
         ws.curate(ws.agent("things/curator"))
-        assert "[new]" not in run.prompts["things/curator"][-1]  # a first run marks nothing
-        yes = told(ws.store, "article.admit", "things/birch", "keep Birch", NOW)
+        yes = told(ws.store, "article.admit", "things/birch", "keep Birch", NOW + timedelta(minutes=1))
         run.calls["things/curator"] = [("admit", {"article": "things/birch", "frontmatter": {"title": "Birch"},
                                                   "reason": "asked",
                                                   "proposals": [yes]})]
@@ -709,25 +710,12 @@ def test_the_opening_marks_what_is_new_since_the_last_run_and_names_an_accepted_
         assert f"What woke this run: a proposal was accepted for your collection: {yes}" in woken
         assert "What woke this run: a change wake" not in woken  # the accepted proposal alone woke it
         assert "## Accepted proposals for your collection" in woken
-        ws.store.create(Identity("things/cedar", "things", "Cedar"))
-        ws.curate(ws.agent("things/curator"))
-        marked = [line for line in run.prompts["things/curator"][-1].splitlines() if "[new]" in line]
-        assert len(marked) == 1 and "Cedar" in marked[0]  # what its own acts made is not news to it
         tell(ws.store, None, YOU, "admit it", target="things/Fir Group", kind="article.admit",
              clock=lambda: NOW)  # a bare name: no path to make it at is shown
         run.calls["things/curator"] = []
         ws.curate(ws.agent("things/curator"))
         assert "admit what a caller named Fir Group," in run.prompts["things/curator"][-1]
         assert "at things/fir-group" not in run.prompts["things/curator"][-1]
-
-
-def test_a_curator_left_out_by_name_is_shown_again(tmp_path: Path) -> None:
-    store, agent, prompts = MemoryStore(), things(tmp_path), []
-    curate(store, agent, [("leave_out", {"name": "Cedar", "keys": {"domain": ["cedar.example"]},
-                                         "reason": "named once"})], tmp_path, at=hour(0))
-    curate(store, agent, [], tmp_path, prompts, at=hour(1))
-    assert "## Candidates you left out" in prompts[0]
-    assert "- Cedar, domain cedar.example: named once, 2026-11-17" in prompts[0]
 
 
 def test_a_merged_path_is_followed_by_every_reader_and_a_proposer_is_shown_where_its_proposal_was_made(
@@ -789,28 +777,3 @@ def test_a_merged_path_is_followed_by_every_reader_and_a_proposer_is_shown_where
     prompts: list[str] = []
     curate(store, proposer, [], tmp_path, prompts, at=hour(7))
     assert "- your proposal for things/pat-quill was made as things/patricia-quill" in prompts[0]
-
-
-def test_an_item_the_budget_cut_wakes_no_quiet_pass_and_reads_new_when_first_shown(tmp_path: Path) -> None:
-    store = MemoryStore()
-    for n in range(40):
-        store.create(Identity(f"things/t{n:02d}", "things", f"Thing {n:02d} " + "word " * 40))
-    (tmp_path / "agents" / "things").mkdir(parents=True)
-    file = tmp_path / "agents" / "things" / "curator.md"
-
-    def agent(tokens: int) -> Agent:
-        file.write_text(f"---\nevidence:\n  - query: {{ from: things }}\nbudget: {{ tokens_per_run: {tokens} }}\n"
-                        "heartbeat: [change]\n---\n\nKeep things.\n")
-        return load_agent(file, tmp_path / "agents")
-
-    small, prompts = agent(3000), []
-    curate(store, small, [], tmp_path, prompts)
-    shown = {line for line in prompts[0].splitlines() if line.startswith("- [^things/")}
-    assert 0 < len(shown) < 40  # the budget cut some
-    quiet = run_curator(small, lookup=StoreLookup(store, FakeExtraction(), clock=lambda: NOW), store=store,
-                        agent_run=ScriptedRun(lambda p: {}, []), root=tmp_path, functions={}, agent_tools={},
-                        clock=lambda: NOW, changed_only=True)
-    assert quiet.skipped  # what was cut is no news
-    curate(store, agent(400000), [], tmp_path, prompts)
-    marked = [line for line in prompts[1].splitlines() if line.startswith("- [new] [^things/")]
-    assert len(marked) == 40 - len(shown)  # each cut item reads new once shown, and nothing read before does

@@ -117,9 +117,9 @@ def trial(root: Path, n: int, since: str) -> dict[str, Any]:
             run = done.run
             print(f"  trial {n} {id}: {run.status if run else 'skipped'}, ${dollars(run) if run else 0:.4f}")
             for entry in run.transcript if run else []:
-                if entry.role == "call" and entry.tool in ("admit", "leave_out"):
+                if entry.role == "call" and entry.tool == "admit":
                     print(f"    {entry.tool} {json.dumps(entry.args)[:220]}")
-                elif entry.role == "tool" and entry.tool in ("admit", "leave_out"):
+                elif entry.role == "tool" and entry.tool == "admit":
                     print(f"      -> {entry.text[:180]}")
         landed = [p for p in proposals(workspace.store, "accepted") if p.kind == "article.admit" and p.at >= since
                   and p.decided_by is not None and p.decided_by.kind == "agent"

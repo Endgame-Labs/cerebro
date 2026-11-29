@@ -107,7 +107,6 @@ from .curate import (
     in_scope,
     left_first_run,
     new_yes,
-    own_facts,
     proposing,
     yes_left,
 )
@@ -1335,7 +1334,7 @@ def _curate_due(workspace: Cerebro, due: list[tuple[Agent, str | None]], result:
         try:
             yes = _beat(workspace, agent).again or new_yes(workspace.store, agent)
             woken = word is None and yes
-            # a yes to carry out runs it, though a decide measured as the curator's own left its view as seen
+            # a yes to carry out runs it, though its evidence has not moved
             curated = workspace.curate(agent, changed_only=word is None and not woken if changed_only is None
                                        else changed_only,
                                        wake=word or "change",
@@ -2012,7 +2011,6 @@ def _link(workspace: Cerebro, landed: list[tuple[Fact, Record]], result: PassRes
     if missed:
         count = "1 fact" if len(missed) == 1 else f"{len(missed)} facts"
         result.failed["facts"] = f"linking {count} by a near match failed: {missed[0]}"
-    own_facts(workspace, landed)
 
 
 def _link_born(workspace: Cerebro, result: PassResult) -> None:
@@ -3010,7 +3008,7 @@ def _read_caps(workspace: Cerebro, kept: dict[str, Any], say: Callable[[str], No
 
 
 KNOWN = own_key("known")  # the agents and sources the last pass knew, so the state of one that went is let go
-AGENT_STATE = ("heartbeat:", "curated:", "own:", WAITS, "told:")
+AGENT_STATE = ("heartbeat:", "curated:", WAITS)
 SOURCE_STATE = ("held:", "failed:")  # its cursor and its records' keys stay: its facts do, and it may come back
 
 

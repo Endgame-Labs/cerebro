@@ -59,7 +59,6 @@ from .curate import (
     _Curation,
     _curator_tools,
     _woke,
-    has_news,
     proposing,
 )
 from .errors import CerebroError
@@ -881,7 +880,7 @@ def _curator_stale(reading: _Reading, agent: Agent, woke: str) -> Row:
     _, view = _curator_view(reading.workspace, reading, agent)
     if (unknown := _unknown(reading, agent.target, [agent.id])) is not None:
         return unknown[0]
-    if not has_news(reading.store, agent, view):
+    if reading.store.state(f"curated:{agent.id}") == digest(agent, view):
         return Row(agent.target, "fresh", agent.id)
     never = reading.store.state(f"curated:{agent.id}") is None
     return Row(agent.target, "stale", agent.id, "it never finished a run" if never else "its evidence moved")

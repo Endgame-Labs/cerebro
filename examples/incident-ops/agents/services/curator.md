@@ -25,4 +25,4 @@ Leave out anything that is not a production Kestrel Pay service: staging-only
 test harnesses (such as `sandbox-echo`), external merchants (such as Northstar
 Retail), internal infrastructure hostnames (such as `redis-east-2` or
 `pg-read-replica-pool`), team lunches, and corporate IT notices. Give a short
-one-line reason for every admit and every leave_out.
+one-line reason for every admit, and count what you left out in your last line.

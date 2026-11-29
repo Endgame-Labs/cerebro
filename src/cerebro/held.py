@@ -22,8 +22,6 @@ A record on the workspace's own side, one whose keys hold one of your addresses 
 workspace's own domains, as `profile.md` and `workspace.md` give them, or that marks its own name as yours, is listed
 after the others, its name under `of_this_workspaces_own_side` with the names it marks as yours. It is labelled, never
 left off: the curator decides what it gets.
-
-A held record a curator left out with `leave_out` shows the reason it gave, under `left_out`, the latest one.
 """
 
 from __future__ import annotations
@@ -547,9 +545,8 @@ def check_line(args: Any, curator: bool, fail: Callable[[str], Exception]) -> di
     return args
 
 
-MAX_REASON = 200  # characters of a left-out reason, as leave_out bounds it
 MAX_LINE = 2000  # characters one held record takes of the list, whatever its keys and fields hold
-FIRST = ("source", "id", "name")  # what admit and leave_out name a held record by, first on its line
+FIRST = ("source", "id", "name")  # what admit names a held record by, first on its line
 
 
 def _capped(text: str, cap: int, mask: Callable[[str], str]) -> str:
@@ -608,17 +605,11 @@ def entry(agent: Agent, store: Store | None, sources: Iterable[str], n: int, lin
     args = line.args if isinstance(line.args, dict) else {}
     found = held_for(store, agent.target, sources, limit=int(args.get("limit", LIST_MAX)), ours=ours,
                      fields=args.get("fields", ()))
-    left = {(row.data.get("source"), row.data.get("id")): str(row.data.get("reason", ""))
-            for row in store.rows("left-out", {"collection": agent.target}) if row.data.get("id")}
     out = Evidence(f"Held for {agent.target}: records your sources hold that no article in the working set binds, "
                    "newest first", spelled=f"held for {agent.target}")
     mask = store.scrubbing() or (lambda text: text)  # as the store masks what it keeps now, for every reader
     for held in found.items:
-        shown = _line(_data(held), mask)
-        counted = _line(_counted(held, agent.id), mask)
-        reason = left.get((held.source, held.id))
-        text = _line(_data(held) | {"left_out": _capped(reason, MAX_REASON, mask)}, mask) if reason else shown
-        # the reason is the curator's own words, so it is shown and never counted: a reworded one wakes no run
+        text, counted = _line(_data(held), mask), _line(_counted(held, agent.id), mask)
         out.items.append(Item(f"held:{held.source}:{held.id}:{held.revision}", text, at=held.at,
                               left=f"{held.source}:{held.id}", counts=counted if text != counted else None))
     if first_run_open(store):
@@ -627,7 +618,7 @@ def entry(agent: Agent, store: Store | None, sources: Iterable[str], n: int, lin
                          "the person approves the list. proposed says the record itself is on the list already.")
     if found.total > len(found.items):
         out.notes.append(f"{found.total - len(found.items)} more held records are not listed here, the oldest: "
-                         "admit or leave out these, and a later run lists the rest")
+                         "admit these, and a later run lists the rest")
     if not out.items:
         out.notes.append(f"no record is held for {agent.target}")
         out.counted = []  # an empty list is counted by its items alone, whatever its notes say of the first run
