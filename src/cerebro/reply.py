@@ -48,8 +48,8 @@ def article_text(article: Article) -> str:
 
 def _fact(fact: Fact, stale: dict[str, str], quote: bool = True, own: dict[str, str] | None = None) -> dict[str, Any]:
     return {"id": fact.id, "text": fact.text, "kind": fact.kind if fact.kind != PLAIN_KIND else None,
-            OWN_SIDE: (own or {}).get(fact.id), "at": fact.at, "record": fact.record, "quote": quote_named(fact) if quote else None,
-            "status": fact.status if fact.status != "current" else None, "out_of_date": stale.get(fact.id),
+            OWN_SIDE: (own or {}).get(fact.id), "at": fact.at, "source": fact.source, "record": fact.record,
+            "quote": quote_named(fact) if quote else None, "status": fact.status, "out_of_date": stale.get(fact.id),
             **({"replaced_at": fact.replaced_at} if fact.status == REPLACED else {})}
 
 
@@ -66,7 +66,7 @@ def _article(article: Article, result: ReadResult | None = None) -> dict[str, An
     out["text"] = article_text(article)
     if result is not None and (since := result.since_written.get(who.id)):
         out["facts_since_written"] = [{k: v for k, v in _fact(f, result.stale, False, result.own_side).items()
-                                       if k in ("id", "text", OWN_SIDE, "at", "record", "out_of_date")}
+                                       if k in ("id", "text", OWN_SIDE, "at", "source", "record", "status", "out_of_date")}
                                       for f in since[:SINCE_WRITTEN]]
         out["more_facts_since_written"] = max(0, len(since) - SINCE_WRITTEN) or None
     return out

@@ -174,7 +174,7 @@ def test_a_merged_articles_path_names_the_article_it_was_merged_into(
     assert w.status("things/blue-widgets") == "archived" and w.status("things/blue-widget") == "merged"
 
 
-def test_its_file_parts_facts_claims_keys_and_runs_stay(
+def test_its_parts_facts_claims_keys_and_runs_stay_and_its_copy_goes(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     w = Workspace(tmp_path / "w", monkeypatch, "things")
     w.make("things/blue-widget", "Blue Widget", {"code": ["bw-1"]}, written=False)
@@ -190,8 +190,8 @@ def test_its_file_parts_facts_claims_keys_and_runs_stay(
     w.archive("things/blue-widget")
     copy = w.root / "articles" / "things" / "blue-widget.md"
     with w.open() as workspace:
-        workspace.run_once(agents=False)  # the pass after the curator's archive writes its copy
-    assert copy.is_file() and "\nstatus: archived\n" in copy.read_text()
+        workspace.run_once(agents=False)  # the pass after the curator's archive takes its copy away
+    assert not copy.exists()
     with w.open() as workspace:
         article = workspace.store.article("things/blue-widget")
         assert article.identity.status == "archived" and [s.by for s in article.compilations] == ["things/article"]

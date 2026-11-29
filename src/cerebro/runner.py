@@ -128,7 +128,7 @@ from .held import (
     reweigh_own,
     weighed,
 )
-from .identity import follow, redirects
+from .identity import follow, in_working_set, redirects
 from .lookup import OperationError
 from .models import ModelSpec, cost
 from .private import make_file, make_folder
@@ -2592,6 +2592,11 @@ def _render(workspace: Cerebro, result: PassResult) -> None:
         _copy(workspace, article, result)
     for article in workspace.store.state(UNMIRRORED) or []:  # a copy that did not write before, due or not, with no model
         _copy(workspace, article, result)
+    folder = workspace.root / "articles"
+    for path in sorted(folder.rglob("*.md")) if folder.is_dir() else []:  # the copy of one archived or merged since goes
+        found = workspace.store.article(path.relative_to(folder).with_suffix("").as_posix())
+        if found is not None and not in_working_set(found.identity):
+            mirror(found, workspace.root)
 
 
 def _copy(workspace: Cerebro, article_id: str, result: PassResult) -> None:
