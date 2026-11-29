@@ -743,9 +743,9 @@ def aimed_first_run(tmp_path: Path) -> tuple[Cerebro, Any]:
 
 
 @pytest.mark.usefixtures("every_curator_weighs")  # the visits curator holds no record of its own
-def test_an_admit_into_another_collection_is_a_row_of_that_collections_list_and_is_built_once_ticked(
+def test_an_admit_into_another_collection_is_a_row_of_that_collections_list_and_once_ticked_waits_for_its_curator(
         tmp_path: Path) -> None:
-    from cerebro.curate import working_set
+    from cerebro.curate import carried_out, working_set
 
     workspace, out = aimed_first_run(tmp_path)
     with workspace:
@@ -753,7 +753,9 @@ def test_an_admit_into_another_collection_is_a_row_of_that_collections_list_and_
         assert ("Hooli", "visits/curator") in [(row.name, row.agent) for row in things.proposed()]
         assert out is not None and not any("waits with its collection's curator" in line for line in out.lines)
         run(workspace, choose=lambda pile: Choices(accept=[[row.id] for row in pile.rows() if not row.left_out]))
-        assert "things/hooli" in [identity.id for identity in working_set(workspace.store)]
+        [hooli] = [p for p in proposals(workspace.store) if p.target == "things/hooli"]
+        assert hooli.status == "accepted" and not carried_out(hooli)  # an ask: the curator of things carries it out
+        assert "things/hooli" not in [identity.id for identity in working_set(workspace.store)]
 
 
 def test_the_path_of_a_proposal_folded_into_an_accepted_row_under_another_name_leads_to_the_article_it_made(
@@ -783,6 +785,30 @@ def test_the_path_of_a_proposal_folded_into_an_accepted_row_under_another_name_l
                                                                                  "linked": "things/cedar-mill"}}]
         workspace.act(YOU, "admit", {"article": "things/cedar", "reason": "its own"})
         assert [a.identity.id for a in workspace.query(YOU, "visits", {"linked": "things/cedar-mill"}).items] == []
+
+
+def test_rows_ticked_as_one_article_give_it_each_rows_record_aliases_and_links(tmp_path: Path) -> None:
+    from cerebro.identity import admitted_from
+
+    cedar = [("admit", {"article": "things/cedar-mill", "record": {"source": "crm", "id": "001D"},
+                        "frontmatter": {"linked": ["things/alder-works"]}, "reason": "One call. (you own (crm))"}),
+             ("admit", {"article": "things/cedar", "record": {"source": "crm", "id": "001E"},
+                        "frontmatter": {"aliases": ["Cedar Co"], "linked": ["things/birch-yard"]},
+                        "reason": "On one call. (calls in your notes)"})]
+    second = account("001E", "Cedar", "cedarco.example")
+
+    def choose(pile: Pile) -> Choices:  # one article, as a model groups two names of one thing
+        rows = {row.name: row.id for row in pile.rows()}
+        return Choices(accept=[[rows["Cedar Mill"], rows["Cedar"]]],
+                       leave=[id for name, id in rows.items() if name not in ("Cedar Mill", "Cedar")])
+
+    with open_it(lay_out_workspace(tmp_path), Script({"things/curator": [*ADMITS, *cedar]}),
+                 [*RECORDS, account("001D", "Cedar Mill", "cedar.example"), second]) as workspace:
+        run(workspace, choose=choose)
+        made = workspace.store.article("things/cedar-mill")
+        assert made is not None and made.identity.aliases == ["Cedar Co"]
+        assert made.properties["linked"].value == ["things/alder-works", "things/birch-yard"]
+        assert admitted_from(workspace.store, second) == ["things/cedar-mill"]  # a keyless row still reaches it
 
 
 def test_a_left_out_row_with_no_name_shows_its_record_and_one_with_nothing_to_name_it_is_not_listed(

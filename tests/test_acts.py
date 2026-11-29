@@ -135,6 +135,30 @@ def test_a_merge_keeps_only_what_it_states_of_the_other_and_names_the_rest(tmp_p
         assert keys(w, "things/alder") == {"code": ["a1", "b1"]}
         assert w.store.article("things/alder").identity.aliases == ["Alder Co"]  # a part it leaves out stays
         assert merged["gone"] == ["site s1"]
+        act(w, "admit", article="things/cedar", frontmatter={"identity": {"code": ["c1"]}})
+        bare = act(w, "merge", article="things/alder", other="things/cedar")  # states nothing: the first stays its own
+        assert keys(w, "things/alder") == {"code": ["a1", "b1"]} and bare["gone"] == ["code c1"]
+
+
+def test_an_admit_of_a_path_a_merge_led_away_is_refused_naming_the_article_it_leads_to(tmp_path: Path) -> None:
+    with workspace(tmp_path) as w:
+        act(w, "admit", article="things/alder")
+        act(w, "admit", article="things/birch")
+        act(w, "merge", article="things/alder", other="things/birch")
+        with pytest.raises(CerebroError, match="admit: things/alder is in the working set already: edit changes it"):
+            act(w, "admit", article="things/birch")
+        assert w.store.article("things/birch").identity.status == "merged"
+
+
+def test_an_admit_that_carries_out_a_callers_ask_of_an_article_there_closes_the_ask_and_names_it(
+        tmp_path: Path) -> None:
+    with workspace(tmp_path) as w:
+        act(w, "admit", article="things/patricia-quill", frontmatter={"title": "Pat Quill"})
+        [asked] = w.tell(YOU, "Admit Pat Quill.", target="things/Pat Quill", kind="article.admit").proposals
+        [reply] = curated(w, ("admit", {"article": "things/patricia-quill", "reason": "Pat is Patricia",
+                                        "proposals": [asked]}))
+        assert "things/patricia-quill is in the working set already: the ask is answered" in reply, reply
+        assert f"'carried_out': ['{asked}']" in reply, reply
 
 
 def test_a_split_leaves_each_article_with_what_it_states(tmp_path: Path) -> None:
@@ -152,10 +176,10 @@ def test_an_edit_gives_a_new_title_and_the_path_stays(tmp_path: Path) -> None:
     from cerebro.article import markdown
 
     with workspace(tmp_path) as w:
-        act(w, "admit", article="accounts/apple-inc", frontmatter={"title": "Aple Inc."})
-        act(w, "edit", article="accounts/apple-inc", frontmatter={"title": "Apple Inc."})
-        copy = markdown(w.store.article("accounts/apple-inc"))  # type: ignore[arg-type]
-        assert "id: accounts/apple-inc\ntitle: Apple Inc.\n" in copy
+        act(w, "admit", article="things/alder-works", frontmatter={"title": "Alder Wroks"})
+        act(w, "edit", article="things/alder-works", frontmatter={"title": "Alder Works"})
+        copy = markdown(w.store.article("things/alder-works"))  # type: ignore[arg-type]
+        assert "id: things/alder-works\ntitle: Alder Works\n" in copy
 
 
 def test_an_acts_linked_replaces_the_articles_links_and_empty_takes_them_off(tmp_path: Path) -> None:
@@ -203,6 +227,17 @@ def test_a_split_of_the_article_a_merged_away_path_leads_to_answers_a_tells_spli
                                         "reason": "two things", "proposals": [asked]}))
         assert f"'carried_out': ['{asked}']" in reply, reply
         assert w.store.article("things/birch").identity.status == "active"
+
+
+def test_a_new_article_a_split_makes_shows_who_set_its_title_and_keys(tmp_path: Path) -> None:
+    from cerebro.records import set_by
+
+    with workspace(tmp_path) as w:
+        act(w, "admit", article="things/alder", frontmatter={"identity": {"code": ["a1"]}})
+        act(w, "split", article="things/alder", into=[
+            {"article": "things/birch", "frontmatter": {"title": "Birch", "identity": {"code": ["b1"]}}}])
+        labels = set_by(w.store, "things/birch")
+        assert [label.partition(",")[0] for label in labels] == ["title set by you", "key code set by you"], labels
 
 
 def test_a_curator_sees_who_set_each_part_of_an_article_and_when(tmp_path: Path) -> None:

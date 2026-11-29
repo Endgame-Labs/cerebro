@@ -723,6 +723,11 @@ def _free(store: Store, path: str) -> Article | None:
 def _admit(store: Store, p: Proposal, at: str) -> tuple[dict[str, Any], str]:
     """Make the article an admit names, or bring an archived one back, as its frontmatter states it, and keep the
     record it was made of, if any."""
+    held = store.article(follow(p.target, redirects(store)))
+    if held is not None and held.identity.status == "active" and any(
+            not carried_out(q) for q in proposals(store, "accepted") if q.id in p.cites):
+        return {"at": at, "article": held.identity.id}, (f"{held.identity.id} is in the working set already: the "
+                                                         "ask is answered, and nothing is admitted.")
     front, found = dict(p.payload.get("frontmatter") or {}), _free(store, p.target)
     if found is None:
         collection, _, slug = p.target.rpartition("/")
@@ -740,8 +745,10 @@ def _admit(store: Store, p: Proposal, at: str) -> tuple[dict[str, Any], str]:
         line = f"{article.id} joins the working set again."
     set_ = _restate(store, article, front, p.by, at)
     unmirrored(store, article.id, True)  # its copy is written as the pass ends
-    if isinstance(ref := p.payload.get("record"), dict):
-        update_state(store, ADMITTED_FROM, lambda kept: {**(kept or {}), f"{ref['source']}:{ref['id']}": article.id})
+    refs = [ref for ref in [p.payload.get("record"), *(p.payload.get("records") or [])] if isinstance(ref, dict)]
+    if refs:  # `records` is the first run's: the records of the rows folded into this one
+        update_state(store, ADMITTED_FROM, lambda kept: {**(kept or {}), **{
+            f"{ref['source']}:{ref['id']}": article.id for ref in refs}})
     made = {"created": True} if found is None else {"back": True}
     return {"at": at, "article": article.id, **made} | ({"set": set_} if set_ else {}), line
 
@@ -866,7 +873,7 @@ def _split(store: Store, p: Proposal, at: str) -> tuple[dict[str, Any], str]:
     article = _article_of(store, follow(p.target, redirects(store)))
     if article.status == "merged":
         raise Gone(f"{article.id} was merged away already, so nothing is left to apply")
-    before, made = _parts(store, article.id), []
+    before, made, sets = _parts(store, article.id), [], {}
     set_ = _restate(store, article, _whole(article, p.payload.get("frontmatter") or {}), p.by, at)
     for new in p.payload.get("into") or []:
         path, found = str(new["article"]), store.article(str(new["article"]))
@@ -877,11 +884,13 @@ def _split(store: Store, p: Proposal, at: str) -> tuple[dict[str, Any], str]:
         store.set_identity(one) if found is not None else store.create(one)
         if found is not None or path in redirects(store):  # a path a merge led elsewhere is this article's again
             store.append("merges", {"at": at, "redirect": path, "path": path})
-        _restate(store, one, dict(new.get("frontmatter") or {}), p.by, at)
+        if parts := _restate(store, one, dict(new.get("frontmatter") or {}), p.by, at):
+            sets[path] = parts
         unmirrored(store, path, True)
         made.append(path)
     drop_material(store, article.id)
-    applied, line = _changed(store, article.id, at, set_, before, [article.id, *made], {"into": made})
+    applied, line = _changed(store, article.id, at, set_, before, [article.id, *made],
+                             {"into": made} | ({"set_into": sets} if sets else {}))
     return applied, f"{article.id} is split, into {_either(made, 'and')}. {line}"
 
 
@@ -1071,7 +1080,7 @@ class _Curation:
         done = {"article.admit": self.done.admitted, "article.edit": self.done.edited,
                 "article.archive": self.done.archived, "article.merge": self.done.merged,
                 "article.split": self.done.split}[kind]
-        if not applied.get("distinct"):
+        if not applied.get("distinct") and (kind != "article.admit" or len(applied) > 2):  # not a closed ask
             done.append(str(applied.get("merged") or applied["article"]))
         return {"article": applied["article"], **{k: applied[k] for k in ("into", "merged", "gone") if k in applied},
                 "note": note}
@@ -1122,7 +1131,8 @@ class _Curation:
             found = self.listed(record)
             payload["record"] = {"source": found.source, "id": found.id}
             stated = {"title": record_name(found), "identity": naming_keys(found)} | stated
-        _free(self.store, path)
+        if not self.yes():  # an admit that carries out a caller's ask of an article there closes the ask
+            _free(self.store, path)
         return self.act("article.admit", path, {"frontmatter": stated} | payload, reason)
 
     def listed(self, ref: Any) -> Record:

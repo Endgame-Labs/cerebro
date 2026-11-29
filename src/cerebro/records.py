@@ -410,10 +410,12 @@ def set_by(store: Store, article: str) -> list[str]:
     rows = proposals(store, ACCEPTED)
     by_id, said = {p.id: p for p in rows}, {}
     for p in rows:
-        if p.kind in APPLIES and p.applied.get("article") == article:
+        parts = p.applied.get("set") if p.applied.get("article") == article else (
+            p.applied.get("set_into") or {}).get(article)
+        if p.kind in APPLIES and parts:
             who = p.by if p.by.kind == "person" else next(
                 (q.by for id in p.cites if (q := by_id.get(id)) is not None and q.by.kind == "person"), p.by)
-            for part in p.applied.get("set") or []:
+            for part in parts:
                 if part != "instructions":
                     said[part] = f"{who.name}, {str(p.applied.get('at') or p.decided_at)[:10]}"
     lines = [f"{part.replace('identity:', 'key ')} set by {who}" for part, who in said.items()]
@@ -1490,15 +1492,10 @@ def _fault(store: Store, caller: Caller, id: str, row: Proposal | None, root: Pa
 
 def stated(store: Store, row: Proposal) -> bool:
     """Whether a row states its act in full, so a yes applies it as it stands: one of a curator's acts, never a tell,
-    which is words and cites its record, filed by its own collection's curator, or as an admit in proposal mode, as
-    every admit of the first run is. Any other admit, edit, archive, merge or split asks for judgment, which the
-    collection's curator gives."""
-    from .curate import proposing  # imported here, as in `_apply`
-
-    return row.by.kind == "agent" and row.by.name.endswith("/curator") and not any(
-        store.record(id) is not None for id in row.cites) and (
-        row.by.name == f"{row.target.rpartition('/')[0]}/curator"
-        or row.kind == "article.admit" and proposing(store, row.by.name))
+    which is words and cites its record, filed by its own collection's curator. Any other admit, edit, archive,
+    merge or split asks for judgment, which the collection's curator gives."""
+    return row.by.name == f"{row.target.rpartition('/')[0]}/curator" and row.by.kind == "agent" and not any(
+        store.record(id) is not None for id in row.cites)
 
 
 def _accept(store: Store, extraction: Extraction | None, caller: Caller, decision: Decision, row: Proposal,
