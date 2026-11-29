@@ -51,6 +51,25 @@ def test_facts_filter_by_source_and_by_record(extraction: Extraction) -> None:
     assert extraction.facts(kinds=[one.kind]) and extraction.facts(kinds=["no-such-kind"]) == []
 
 
+KEYED = Record(id="memo-3", source="notes", revision="1", at="2026-11-02T09:00:00Z", keys={"project": ["Atlas"]},
+               fields={"phase": "draft"}, body="Rook ships the valve.\n\nVega signs off.")
+
+
+def test_a_read_by_keys_gives_the_text_and_field_facts_of_a_record_that_carries_one(extraction: Extraction) -> None:
+    extraction.extract(MEMO)
+    made = [*extraction.extract(KEYED).facts, *extraction.extract_fields(KEYED).facts]
+    assert {f.id for f in extraction.facts(keys={"project": ["ATLAS"]})} == {f.id for f in made}
+    assert extraction.facts(keys={"project": ["Borealis"]}) == [] and extraction.facts(keys={}) == []
+
+
+def test_a_read_by_keys_with_latest_false_adds_their_replaced_facts_and_no_other_status(extraction: Extraction) -> None:
+    first = extraction.extract(KEYED).facts
+    extraction.retract(next(f.id for f in first if "Vega" in f.text))
+    extraction.extract(Record(**{**vars(KEYED), "revision": "2", "body": "The valve is late."}))
+    every = {f.text: f.status for f in extraction.facts(keys={"project": ["Atlas"]}, latest=False)}
+    assert every == {"The valve is late.": "current", "Rook ships the valve.": "replaced"}
+
+
 def test_the_facts_of_two_records_never_share_an_id(extraction: Extraction) -> None:
     first = {f.id for f in extraction.extract(MEMO).facts}
     second = {f.id for f in extraction.extract(OTHER).facts}

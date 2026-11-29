@@ -1241,7 +1241,7 @@ class _Gatherer:
         entry = Evidence(heading, spelled=spelled)
         items = list(result.items)
         if all(isinstance(item, Fact) for item in items):
-            items.sort(key=lambda fact: fact.at, reverse=True)
+            items.sort(key=said_last, reverse=True)
         of = resolved.get("articles") if source == "facts" else None
         entry.items = [self.fact(thing, of, result) if isinstance(thing, Fact) else
                        self.admitted(self.counted(_item(thing), thing), thing) for thing in items]
@@ -1322,7 +1322,7 @@ class _Gatherer:
                 if not text_only:
                     facts = self.lookup.query(self.caller, "facts", {"articles": id})
                     entry.items += [self.fact(f, id, facts)
-                                    for f in sorted(facts.items, key=lambda f: f.at, reverse=True)]
+                                    for f in sorted(facts.items, key=said_last, reverse=True)]
         return self.keep(n, line, entry, articles) if "keep" in line.options else entry
 
     def keep(self, n: int, line: EvidenceLine, entry: Evidence, articles: list[Article]) -> Evidence:

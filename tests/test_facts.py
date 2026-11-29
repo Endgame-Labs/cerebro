@@ -217,7 +217,7 @@ def test_a_fact_shows_factoids_status_and_a_contradicted_one_names_the_fact_it_d
     handler.close()
 
 
-def test_a_fact_said_again_is_in_a_window_and_since_by_when_it_was_last_said_and_its_evidence_shows_that_day(
+def test_a_fact_said_again_is_in_a_window_and_since_and_first_by_when_it_was_last_said_and_its_evidence_shows_that_day(
         tmp_path: Path) -> None:
     from datetime import UTC, datetime
 
@@ -227,14 +227,17 @@ def test_a_fact_said_again_is_in_a_window_and_since_by_when_it_was_last_said_and
     from cerebro.lookup import StoreLookup
 
     handler, models = on_factoid(tmp_path)
-    models.pairs = "duplicate"  # the second record states the first one's fact again
     handler.extract(Record(id="a", source="notes", revision="1", at="2026-09-01T09:00:00Z", body="Vega leads the review."))
+    handler.extract(Record(id="c", source="notes", revision="1", at="2026-10-15T09:00:00Z", body="Rook ships the valve."))
+    models.pairs = "duplicate"  # the last record states the first one's fact again
     handler.extract(Record(id="b", source="notes", revision="1", at="2026-11-20T09:00:00Z",
                            body="Vega leads the review, as agreed."))
     lookup = StoreLookup(MemoryStore(), handler, clock=lambda: datetime(2026, 11, 25, 9, tzinfo=UTC))
-    [fact] = lookup.query(Caller("you", "person"), "facts", {"window": "last_30_days"}).items
+    you = Caller("you", "person")
+    [fact] = lookup.query(you, "facts", {"window": "last_30_days"}).items
     assert fact.at == "2026-09-01T09:00:00Z" and _item(fact).text.endswith(" [last said Nov 20, 2026]")
     assert [f.id for f in handler.facts(since="2026-11-01T00:00:00Z")] == [fact.id]
+    assert lookup.query(you, "facts", {}, limit=1).items == [fact]  # said again after the valve, so it comes first
     handler.close()
 
 
