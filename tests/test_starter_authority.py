@@ -317,7 +317,7 @@ def test_a_waiting_merge_that_would_bring_back_a_thing_a_person_archived_since_s
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     space = held(tmp_path, monkeypatch)
     space.curate(MERGE)
-    (row,) = space.waiting()
+    assert len(space.waiting()) == 1
     space.curate(carried(("archive", {"article": "things/alder-works", "reason": "done with it"}),
                          person_tells(space, "archive", "things/alder-works", "done with it")))
     (shown,) = space.waiting()

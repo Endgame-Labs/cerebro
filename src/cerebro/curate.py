@@ -1007,10 +1007,11 @@ class _Curation:
 
     def spellings(self, *articles: Identity) -> list[str]:
         """The key names a key given in another case or spacing is read as, each once, in the order that decides
-        between two that fold alike: those of `articles`, then those of the records its sources listed."""
+        between two that fold alike: those of the records its sources listed, as a fact carries them, then those of
+        `articles`."""
         listed = (key for source in self.sources for row in self.store.state(f"held:{source}") or []
                   for key in row.get("keys") or {})
-        return list(dict.fromkeys([*(key for who in articles for key in who.keys), *listed]))
+        return list(dict.fromkeys([*listed, *(key for who in articles for key in who.keys)]))
 
     def answering(self, ids: list[str] | None, kind: str, act: Callable[[], dict[str, Any]],
                   distinct: bool = False) -> dict[str, Any]:
