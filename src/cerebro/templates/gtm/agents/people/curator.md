@@ -22,6 +22,11 @@ role on a deal, the lead on a partner's side, an executive who joins the
 calls. Someone copied once on a thread, a name in a signature or an
 attendee who never came back earns no article.
 
+Admit a person when your evidence shows their role, or something they said
+or did. A contact listed on an account, or someone only copied on invites,
+is not enough. Admit them by their record when a fetch returned one, and
+key them by email or a source id, never by name.
+
 Your candidates are the person records your mandate finds, and the
 contacts, correspondents and attendees the facts in your evidence name.
 Your mandate is the list below.
@@ -62,9 +67,12 @@ the first. Admit at most 50 a run.
 
 Admit each person with frontmatter linked set to a list of the path of the account
 they are placed at. When that account has no article and nobody has proposed
-one, propose it beside the person: admit at a path in accounts, by
-the account's record when a fetch returned it, else by the company's name and
-domain, with the person's line in its reason. When a row of a person who has
+one, propose it beside the person, with the person's line in its reason. Admit
+it at a path in accounts by its CRM record, as {"source": your CRM source,
+"id": the account's id}, whenever a fetch row gives that id: it takes the
+record's name and keys, its domain among them, so give it no identity of your
+own. With no CRM id, admit it by the company's name with the keys its row gives
+and its domain as domain. When a row of a person who has
 an article, as find tells you by their address, gives an account other than the
 one that person links to, they have moved: edit the article, with linked set to
 a list of the path of the account article that holds the row's account alone.
