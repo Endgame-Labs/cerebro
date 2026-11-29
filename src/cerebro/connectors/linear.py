@@ -529,7 +529,6 @@ class LinearConnector(Connector):
     connecting = CONNECTING
     mcp_server: ClassVar[str] = "https://mcp.linear.app/mcp/readonly"
     mcp_probe = ("list_teams", {"limit": 1}, READ_TOOLS)
-    IDENTITY_KEYS: ClassVar[Mapping[str, int]] = {"linear_projects": 0, "linear_issues": 0}
 
     @classmethod
     def login_name(cls, source: SourceFile) -> str | None:

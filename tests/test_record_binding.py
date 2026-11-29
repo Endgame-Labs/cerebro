@@ -6,12 +6,12 @@ key never binds the record, an admit of the record does not take it, and the rec
 record is matched within its own collection, so it stays held for that
 collection's curator while another collection's article holds a key it carries. The article an admit makes of a
 record binds that record, whatever keys it holds. A name binds a record of that name, and a key a record that holds
-it, only while no key that names one thing tells the two apart: the strongest such key on both holds other values.
+it.
 """
 
 from __future__ import annotations
 
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -24,7 +24,7 @@ from cerebro.connector import Record, event_key
 from cerebro.connectors.files import FilesConnector
 from cerebro.curate import in_scope, run_curator
 from cerebro.facts import Fact, Mention
-from cerebro.fakes import FakeConnector, FakeDecider, FakeExtraction, MemoryStore, ScriptedRun
+from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore, ScriptedRun
 from cerebro.held import held_for, waits_for_own
 from cerebro.identity import bound_to, link, reached, ties
 from cerebro.lookup import StoreLookup
@@ -58,23 +58,6 @@ def _part(id: str, *addresses: str, **keys: list[str]) -> Record:
                   fields={"title": f"Part {id}"}, into="parts", carried=["email", "domain"])
 
 
-@pytest.mark.parametrize("names, title", [(["Ann Lee"], "Ann Lee"), (None, "Ann Lee"), (["Ann Lee"], "Ann Lee Park")],
-                         ids=["by its name", "by the record's keys", "by a judge's near match"])
-def test_a_fact_whose_subject_is_its_records_own_name_ties_to_no_article_the_record_is_told_apart_from(
-        tmp_path: Path, names: list[str] | None, title: str) -> None:
-    (tmp_path / "settings.yaml").write_text("{}\n")
-    other = Record(id="2", source="src", revision="1", at="2026-11-10", body="Ann Lee moved to Birch.",
-                   keys={"name": ["Ann Lee"], "email": ["ann@birch.example"]}, fields={"subject": "Ann Lee"})
-    workspace = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(names=names),
-                        connectors=[FakeConnector("src", [other])])  # no curator: every record is read
-    workspace.decider = FakeDecider()  # a judge that says yes to every near match it is asked about
-    workspace.store.create(Identity("things/ann-lee", "things", title,
-                                    {"name": ["Ann Lee"], "email": ["ann@alder.example"]}, "active"))
-    workspace.run_once(agents=False)
-    assert [f.subject for f in workspace.extraction.facts(record="2")] == ["Ann Lee"]
-    assert workspace.store.facts_of("things/ann-lee") == []
-
-
 @pytest.mark.parametrize("role, how", [("subject", "subject"), ("about", "mentions")])
 def test_a_mention_whose_own_key_names_an_article_ties_it_whatever_the_record_it_came_from(role: str, how: str) -> None:
     store = MemoryStore()
@@ -84,74 +67,6 @@ def test_a_mention_whose_own_key_names_an_article_ties_it_whatever_the_record_it
     said = Fact("f2", "Ann Lee moved to Birch.", "Ann Lee", "fact", "", "src", "2",
                 mentions=[Mention("Ann Lee", role, {"email": ["ann@alder.example"]})])  # what the fact says decides
     assert ("things/ann-lee", how) in ties(store, said, other)
-
-
-def test_a_fact_that_mentions_its_records_own_name_ties_to_no_article_the_record_is_told_apart_from() -> None:
-    store = MemoryStore()
-    store.create(Identity("things/ann-lee", "things", "Ann Lee", {"name": ["Ann Lee"], "email": ["ann@alder.example"]},
-                          "active"))
-    other = Record(id="2", source="src", revision="1", keys={"name": ["Ann Lee"], "email": ["ann@birch.example"]})
-    said = Fact("f3", "Birch thanked Ann Lee.", "Birch", "fact", "", "src", "2",
-                mentions=[Mention("Birch", "subject"), Mention("Ann Lee")])
-    assert ties(store, said, other) == []
-    assert ties(store, said, replace(other, carried=["name"])) == [("things/ann-lee", "mentions")]  # not its own
-
-
-@pytest.mark.parametrize("body, names, title", [("Ann Lee moved to Birch.", ["Ann Lee"], "Ann Lee"),
-                                                ("Birch thanked Ann Lee.", ["Birch", "Ann Lee"], "Ann Lee"),
-                                                ("Ann Lee moved to Birch.", ["Ann Lee"], "Ann Lee Hall")],
-                         ids=["subject", "mention", "near match"])
-def test_a_fact_tied_by_its_records_own_name_comes_off_an_article_once_a_key_tells_the_two_apart(
-        tmp_path: Path, body: str, names: list[str], title: str) -> None:
-    (tmp_path / "settings.yaml").write_text("{}\n")
-    other = Record(id="2", source="src", revision="1", at="2026-11-10", body=body,
-                   keys={"name": ["Ann Lee"], "email": ["ann@birch.example"]})
-    workspace = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(names=names),
-                        connectors=[FakeConnector("src", [other])])
-    workspace.decider = FakeDecider()  # a judge that says yes to every near match it is asked about
-    workspace.store.create(Identity("things/ann-lee", "things", title, {"name": ["Ann Lee"]}, "active"))
-    workspace.run_once(agents=False)  # nothing tells the two apart yet: the record binds it by its name
-    facts = [f.id for f in workspace.extraction.facts(record="2")]
-    assert facts and workspace.store.facts_of("things/ann-lee") == facts
-    workspace.store.create(Identity("things/yard", "things", "Ann Lee Yard", {}, "active"))  # a second near match
-    ann = workspace.store.article("things/ann-lee").identity
-    ann.keys = {**ann.keys, "email": ["ann@alder.example"]}  # as a link adds a key: now they are two things
-    workspace.store.set_identity(ann)
-    workspace.run_once(agents=False)
-    assert workspace.store.facts_of("things/ann-lee") == []
-
-
-def test_a_judges_tie_by_a_subject_that_is_not_its_records_own_name_outlives_a_key_change(tmp_path: Path) -> None:
-    (tmp_path / "settings.yaml").write_text("{}\n")
-    north = Record(id="7", source="src", revision="1", at="2026-11-10", body="Rack holds what Rack North sent.",
-                   keys={"name": ["Rack North"], "email": ["desk@birch.example"]})
-    workspace = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(names=["Rack", "Rack North"]),
-                        connectors=[FakeConnector("src", [north])])
-    workspace.decider = FakeDecider()  # a judge that says yes to every near match it is asked about
-    workspace.store.create(Identity("things/rack-north", "things", "Rack North", {"email": ["desk@alder.example"]},
-                                    "active"))
-    workspace.run_once(agents=False)
-    fact = workspace.extraction.facts(record="7")[0]
-    assert workspace.store.ties_of(fact.id).get("things/rack-north") == ["subject"]  # by "Rack", not its mention
-    rack = workspace.store.article("things/rack-north").identity
-    rack.keys = {**rack.keys, "alias": ["North"]}
-    workspace.store.set_identity(rack)
-    workspace.run_once(agents=False)  # linked again with no judge: what landing tied stays
-    assert workspace.store.ties_of(fact.id).get("things/rack-north") == ["subject"]
-
-
-def test_a_fact_named_as_its_record_is_by_a_field_ties_to_no_article_it_is_told_apart_from_when_linked_again(
-        tmp_path: Path) -> None:
-    (tmp_path / "settings.yaml").write_text("{}\n")
-    other = Record(id="2", source="src", revision="1", at="2026-11-10", body="Unit 7 moved to the north bay.",
-                   keys={"email": ["desk@birch.example"]}, fields={"subject": "Unit 7"})  # its name is no key
-    workspace = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(names=["Unit 7"]),
-                        connectors=[FakeConnector("src", [other])])
-    workspace.store.create(Identity("things/unit-7", "things", "Unit 7", {"email": ["desk@alder.example"]}, "active"))
-    workspace.run_once(agents=False)
-    workspace.store.create(Identity("things/bay", "things", "Bay", {}, "active"))  # every fact is linked again
-    workspace.run_once(agents=False)
-    assert workspace.store.facts_of("things/unit-7") == []
 
 
 def test_a_record_is_held_for_its_own_collection_while_another_collections_article_holds_a_key_it_carries() -> None:

@@ -13,11 +13,11 @@ import ipaddress
 import json
 import math
 import re
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -292,29 +292,6 @@ def event_key(id: str, start: datetime | None) -> str:
     return f"{uid}#{when}" if uid and hash else ""
 
 
-def same_event(one: Collection[str], other: Collection[str]) -> bool:
-    """Whether two sets of event keys, as `event_key` writes them, may name one occurrence: by the keys at a time,
-    when both hold one, else by the event and its day, a day apart at most, since a key that takes its day from a
-    record's own start in UTC, as a recording that names no date, can fall on the day before or after its event's."""
-    def timed(keys: Collection[str]) -> set[str]:
-        return {k for k in keys if "t" in k.partition("#")[2]}
-
-    if timed(one) and timed(other):
-        return bool(timed(one) & timed(other))
-
-    def days(keys: Collection[str]) -> set[tuple[str, date]]:
-        out = set()
-        for key in keys:
-            uid, _, when = key.partition("#")
-            try:
-                out.add((uid, datetime.strptime(when[:8], "%Y%m%d").date()))
-            except ValueError:
-                continue
-        return out
-
-    return any(a == b and abs((d - e).days) <= 1 for a, d in days(one) for b, e in days(other))
-
-
 def outside_domain(email: str, ours: Ours) -> str:
     """The domain of an organization outside that an address names, as the part the organization registers, or "":
     none for one of yours, a public mail service, a bare suffix or a host's address, or one at the workspace's own domains."""
@@ -531,9 +508,6 @@ class Connector:
     # then hands each cursor through `cursor_for` before it lists, lists the source in full every `full_every:` of its
     # file, 24 hours by default, and at once when the source refuses its cursor.
     lists_changes: ClassVar[bool] = False
-    # The keys a curator may give by hand through admit, and any key that weighs when two articles fold or merge, each
-    # with that weight; at 0, one value may bind to several articles. A key that only comes with a record needs none.
-    IDENTITY_KEYS: ClassVar[Mapping[str, int]] = {}
     # A regular expression that matches the label at the start of a line of a record's body that says who speaks, with
     # the name in a group named `speaker`; empty for a source whose lines mark no speaker.
     speaker_pattern: ClassVar[str] = ""

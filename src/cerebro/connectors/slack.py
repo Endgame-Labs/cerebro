@@ -47,7 +47,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -558,7 +558,6 @@ class SlackConnector(Connector):
     channel is."""
 
     connecting = CONNECTING
-    IDENTITY_KEYS: ClassVar[Mapping[str, int]] = {"slack_channels": 0}
 
     @classmethod
     def login_name(cls, source: SourceFile) -> str | None:

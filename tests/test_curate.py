@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any
 
 import pytest
 from conftest import GTM, refusal
@@ -198,11 +198,6 @@ def test_the_working_set_a_connector_is_bounded_by_is_the_one_a_pass_extracts_by
     store.create(Identity("things/alder", "things", "Alder", {"domain": ["alder.example"]}))
     store.create(Identity("things/birch-yard", "things", "Birch Yard", {"domain": ["birch.example"]}, "archived"))
     store.create(Identity("people/ann", "people", "Ann", {"domain": ["ann.example"]}, "merged"))
-    from cerebro.connector import NOBODY, address_keys
-    from cerebro.curate import address_form
-
-    said = address_keys(["Ada@Mail.Alder.example"], NOBODY)  # what a connector lists, and what an admit keeps
-    assert address_form({"email": ["Ada@Mail.Alder.example"], "domain": ["www.Alder.example"]}) == said
     bounds = {value for who in working_set(store) for value in who.keys.get("domain", [])}
     assert bounds == {"alder.example"}
     for value in ("alder.example", "birch.example", "ann.example"):
@@ -389,7 +384,6 @@ def test_an_accepted_admit_takes_its_given_title_over_its_slug() -> None:
 
 
 def test_merging_an_article_already_merged_away_is_refused() -> None:
-    import pytest
 
     from cerebro.curate import Gone, apply
 
@@ -401,60 +395,6 @@ def test_merging_an_article_already_merged_away_is_refused() -> None:
                   if store.article(id).identity.status == "merged")
     with pytest.raises(Gone, match=f"{merged} was merged away already"):
         apply(store, _accepted("article.merge", merged, {"with": "things/vega"}), "2026-11-18T09:01:00Z")
-
-
-def test_each_key_weighs_what_the_connector_that_issues_it_declares() -> None:
-    from cerebro.connectors.salesforce import SalesforceConnector
-    from cerebro.curate import ADDRESS_WEIGHTS, key_weights
-
-    weights = key_weights()
-    assert weights["salesforce_id"] == 1000 and SalesforceConnector.IDENTITY_KEYS == {"salesforce_id": 1000}
-    assert weights["email"] == 100 and weights["domain"] == 10 and ADDRESS_WEIGHTS == {"email": 100, "domain": 10}
-
-
-def test_a_key_no_connector_declares_weighs_the_default_and_one_a_listed_connector_declares_counts() -> None:
-    from cerebro.connector import Connector
-    from cerebro.connectors import CONNECTORS
-    from cerebro.curate import key_weights
-
-    assert "part_code" not in key_weights()
-
-    class PartsConnector(Connector):
-        IDENTITY_KEYS: ClassVar[dict[str, int]] = {"part_code": 500}
-
-    assert "part_code" not in key_weights()  # defined, and so loaded, but no kind builds it: it counts nothing
-    assert key_weights({**CONNECTORS, "parts": PartsConnector})["part_code"] == 500
-    assert "salesforce_id" not in key_weights({"files": CONNECTORS["files"]})  # the table, not what is imported
-
-
-def test_two_connectors_that_weigh_one_key_differently_are_refused_with_both_named() -> None:
-    from cerebro.connector import Connector
-    from cerebro.curate import KeyWeightError, key_weights
-
-    class FirstConnector(Connector):
-        IDENTITY_KEYS: ClassVar[dict[str, int]] = {"part_code": 500}
-
-    class SecondConnector(Connector):
-        IDENTITY_KEYS: ClassVar[dict[str, int]] = {"part_code": 50}
-
-    with pytest.raises(KeyWeightError) as refused:
-        key_weights({"first": FirstConnector, "second": SecondConnector})
-    assert str(refused.value) == ("the key part_code weighs 500 by FirstConnector (kind first) and 50 by "
-                                  "SecondConnector (kind second): declare one weight for it, on the connector that "
-                                  "issues it")
-    FirstConnector.IDENTITY_KEYS = {"email": 1}  # nor may a connector weigh an address key otherwise than the engine
-    with pytest.raises(KeyWeightError, match="weighs 100 by the engine's address keys and 1 by FirstConnector"):
-        key_weights({"first": FirstConnector})
-
-
-def test_a_fresh_process_weighs_a_source_key_from_the_connectors_table_with_nothing_imported_before() -> None:
-    import subprocess
-    import sys
-
-    code = "from cerebro.curate import key_weights\nprint(key_weights()['salesforce_id'])\n"
-    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, check=False)
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.split() == ["1000"]
 
 
 ARCHIVE = ("archive", {"article": "things/alder", "reason": "no longer bought from"})

@@ -39,7 +39,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
@@ -144,7 +144,6 @@ class CalendarConnector(Connector):
     by, `zone` the workspace's time zone, and `ours` your own addresses and your company's domains, which are never
     keys."""
 
-    IDENTITY_KEYS: ClassVar[Mapping[str, int]] = {"calendar_event_id": 500}  # one meeting, by its event: what its calendar entry, recording and notes share
 
     connecting = CONNECTING
 

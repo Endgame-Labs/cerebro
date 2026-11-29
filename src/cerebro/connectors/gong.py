@@ -365,7 +365,6 @@ class GongConnector(Connector):
     when a request needs it, and `ours` says who is on our side. `now` is the clock the window and a wait are read
     by, and `throttle` holds requests to Gong's rate."""
 
-    IDENTITY_KEYS: ClassVar[Mapping[str, int]] = {"calendar_event_id": 500}  # one meeting, by its event: what its calendar entry, recording and notes share
     # A turn as `render_call` writes it, the name alone in `speaker`: `[1:02:05] Name <address> (their side): `.
     speaker_pattern: ClassVar[str] = r"\[\d+(?::\d\d){1,2}\] (?P<speaker>[^<>\n]+?)(?: <[^<>\n]*>)?(?: \((?:our|their) side\))?: "
 

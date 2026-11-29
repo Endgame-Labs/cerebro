@@ -345,9 +345,7 @@ def test_a_stop_while_a_list_is_decided_leaves_nothing_filed_or_decided(tmp_path
         assert sorted((p.id, p.status) for p in proposals(workspace.store)) == before
 
 
-# -- `claimed` is fed the keys that identify a thing, which
-#    are the keys a connector declares a weight for and the engine's address keys (`curate.key_weights`), and the
-#    record. A header value two records share, such as a parent they name, makes them no same thing
+# -- a header value two records share, such as a parent they name, makes them no same thing
 
 
 def test_a_held_record_sharing_a_header_value_with_a_proposed_one_is_still_on_a_list(tmp_path: Path) -> None:

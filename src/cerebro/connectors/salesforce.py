@@ -43,7 +43,7 @@ from decimal import Decimal
 from email.charset import QP, Charset
 from email.header import Header
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any
 from urllib.parse import quote, urlsplit
 
 import httpx
@@ -847,8 +847,7 @@ def _short(revision: str) -> str:
 class SalesforceConnector(Connector):
     """A `kind: salesforce` source. `http` is the client every request goes through, and `login` gives the current
     access token and instance URL. `admitted` gives the ids to read, and none are read without it.
-    `now` is the clock the window and the request limit's pause are read by, and `ours` says who is on our side.
-    `IDENTITY_KEYS` declares the key it issues and how strong that key is as an identity, which a merge weighs."""
+    `now` is the clock the window and the request limit's pause are read by, and `ours` says who is on our side."""
 
     title = "Salesforce"  # its name in connect's lobby
     @classmethod
@@ -922,7 +921,6 @@ class SalesforceConnector(Connector):
         connected="Connected to Salesforce{as_who}, in the org {org}, on the Salesforce CLI's login. No token is kept: "
                   "the CLI holds it.")
 
-    IDENTITY_KEYS: ClassVar[Mapping[str, int]] = {"salesforce_id": 1000}  # one record of the source, issued once: stronger than any address
 
     @classmethod
     def needs(cls, source: SourceFile, item: str) -> Need | None:

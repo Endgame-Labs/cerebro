@@ -37,7 +37,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any
 from urllib.parse import quote
 
 import httpx
@@ -427,7 +427,6 @@ class GithubConnector(Connector):
     rate limit. `page_size` sets how many records a GitHub page holds, for tests."""
 
     connecting = CONNECTING
-    IDENTITY_KEYS: ClassVar[Mapping[str, int]] = {KEY: 0}
 
     @staticmethod
     def find_you(source: SourceFile, value: str, *, who: str = "", **_: Any) -> tuple[str, str] | None:

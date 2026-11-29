@@ -48,8 +48,7 @@ from .budget import Ledger
 from .caller import Caller
 from .clock import Clock, stamp, system_clock
 from .compile import agent_surface, drop_material, keep_judge, run_agent, unmirrored
-from .connector import NOBODY, Connector, Ours, Record, masking, registrable, same_event
-from .connectors import CONNECTORS
+from .connector import NOBODY, Connector, Ours, Record, masking
 from .errors import CerebroError
 from .evidence import Evidence, EvidenceError, Item, KeepJudge, Starter, _item, fingerprint, gather
 from .expiry import KIND as EXPIRE
@@ -90,7 +89,6 @@ __all__ = [
     "APPLIES",
     "CurateError",
     "Curated",
-    "address_form",
     "apply",
     "curator_order",
     "in_scope",
@@ -501,81 +499,6 @@ def brought_back(store: Store, a: str, b: str) -> str:
                None)
     by = f", archived in {row.id} by {row.decided_by.name if row.decided_by else row.by.name}" if row else ""
     return f"{gone} is archived{by}, and it comes back into the working set in the merged article"
-
-
-# -- key weights, which the record binding of `identity` reads ----------------------------------------------
-
-# How strong a key is as an identity, which tells two asks for an article apart: the engine's address keys here, and a key a source issues
-# as its connector's `IDENTITY_KEYS`. A key nobody declares weighs 0.
-ADDRESS_WEIGHTS = {"email": 100, "domain": 10}
-
-
-class KeyWeightError(CerebroError):
-    """Two connectors declare different weights for one key, so a merge could not tell which holds."""
-
-
-def key_weights(connectors: Mapping[str, type[Connector]] | None = None) -> dict[str, int]:
-    """The weight of each key: the engine's address keys, and each key a connector of `connectors` declares, by
-    default every kind the app builds, whether or not a workspace has a source of it, since a key can arrive through
-    another source. Two connectors that declare one key at different weights are refused."""
-    connectors = CONNECTORS if connectors is None else connectors
-    table = dict(ADDRESS_WEIGHTS)
-    said: dict[str, str] = {key: "the engine's address keys" for key in table}
-    for kind, built in sorted(connectors.items()):
-        for key, weight in dict(getattr(built, "IDENTITY_KEYS", {}) or {}).items():
-            key, weight, who = str(key), int(weight), f"{built.__name__} (kind {kind})"
-            if key in table and table[key] != weight:
-                raise KeyWeightError(f"the key {key} weighs {table[key]} by {said[key]} and {weight} by {who}: "
-                                     "declare one weight for it, on the connector that issues it")
-            table[key], said[key] = weight, said.get(key, who)
-    return table
-
-
-def workspace_weights(connectors: Iterable[Connector]) -> dict[str, int]:
-    """The built-in table, and each key only a workspace's own connectors declare, at the weight they agree on. A
-    built-in weight stands whatever a workspace's connector says of the key, so no source's name decides it."""
-    built, said = key_weights(), dict[str, set[int]]()
-    for connector in connectors:
-        for key, weight in connector.IDENTITY_KEYS.items():
-            said.setdefault(str(key), set()).add(int(weight))
-    return {**{key: weights.pop() for key, weights in said.items() if len(weights) == 1}, **built}
-
-
-def weights_of(store: Store) -> Mapping[str, int]:
-    """How strong each key is as an identity in a workspace: as the app set it on the store from its sources, else
-    the table every kind of source declares."""
-    return store.weights if store.weights is not None else key_weights()
-
-
-def address_form(keys: dict[str, list[Any]]) -> dict[str, list[str]]:
-    """Keys as a connector's `address_keys` writes them, so an admit binds what a source lists: an `email` in lower
-    case, and a `domain` as the part an organization registers, so `www.Alder.example` is `alder.example`."""
-    out: dict[str, list[str]] = {}
-    for key, values in keys.items():
-        written = [str(v).strip() for v in values if str(v).strip()]
-        if key == "email":
-            written = [v.lower() for v in written]
-        elif key == "domain":
-            written = [registrable(v) for v in written]
-        if written:
-            out[str(key)] = list(dict.fromkeys(written))
-    return out
-
-
-def same_thing(one: Mapping[str, Iterable[Any]], other: Mapping[str, Iterable[Any]],
-               weights: Mapping[str, int]) -> bool | None:
-    """Whether two sets of keys name one thing, by the strongest key that names one thing, one `weights` puts above 0,
-    which both carry: one when they share a value of it, as an event and its recording do, and two when they share
-    none. None when they carry no such key in common. A weaker key shared, as a domain, makes no two things one.
-    Values are read as an admit writes them, so `www.alder.example` is `alder.example`."""
-    mine, theirs = ({k: _lower(vs) for k, vs in address_form({k: list(vs) for k, vs in keys.items()}).items()
-                     if weights.get(k, 0) > 0} for keys in (one, other))
-    if not (both := [k for k in mine if k in theirs]):
-        return None
-    top = max(weights[k] for k in both)
-    return any(same_event(mine[k], theirs[k]) if k == "calendar_event_id" else bool(mine[k] & theirs[k])
-               for k in both if weights[k] == top)
-
 
 
 # -- keys and frontmatter, as an act gives them -----------------------------------------------------------------------

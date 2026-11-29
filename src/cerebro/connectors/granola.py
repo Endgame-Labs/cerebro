@@ -195,7 +195,6 @@ class GranolaConnector(Connector):
     the clock the window is read by. `ours` holds your company's email domains, which tell the attendees from
     outside apart; with none, every attendee counts as outside."""
 
-    IDENTITY_KEYS: ClassVar[Mapping[str, int]] = {"calendar_event_id": 500}  # one meeting, by its event: what its calendar entry, recording and notes share
 
     connecting = CONNECTING
     mcp_server: ClassVar[str] = "https://mcp.granola.ai/mcp"

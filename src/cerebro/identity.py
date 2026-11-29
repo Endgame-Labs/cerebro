@@ -26,10 +26,7 @@ A record binds the articles that hold a key that names it, and the article an ad
 connector says it only carries (`Record.carried`), such as its parties' addresses, binds nothing: `bound_to` skips
 it, and `reached` counts it, so it still puts the record in scope and links its facts, as step 1 does. A record that
 shares with an article its title, or a value of a key that names it, binds it, and links its facts to it by steps 1
-and 3, only while no key that names one thing tells the two apart, as `_apart` reads it, so two things of one name,
-or of one domain and two ids, stay two. A fact that gives one of its record's own names, as its subject or a
-mention, speaks of that record's thing, so the name links it by steps 1, 2 and 4 to no article the record is told
-apart from. A mention's key that names one thing still links it.
+and 3.
 
 A record's fields land on its own articles alone, as `own_articles` gives them: those of its own collection, `into`,
 that it is bound to, so a part's stage lands on the part and never on its parent, while its facts link to both.
@@ -55,7 +52,7 @@ from .facts import Fact, field_name
 from .models import Decider, YesNo
 from .store import MENTIONS, RECORD, SUBJECT, Store, own_key
 
-__all__ = ["ADMITTED_FROM", "MAX_CANDIDATES", "OWN_WEIGHED", "THRESHOLD", "DecisionJudge", "Judge", "admitted_from", "bound_to", "follow", "held_by", "in_working_set", "kept_off", "link", "link_to",
+__all__ = ["ADMITTED_FROM", "MAX_CANDIDATES", "OWN_WEIGHED", "THRESHOLD", "DecisionJudge", "Judge", "admitted_from", "bound_to", "follow", "held_by", "in_working_set", "link", "link_to",
            "linked_keys", "naming_keys", "own_articles", "reached", "redirects", "tied", "working", "would_bind"]
 
 THRESHOLD = 0.7  # the probability a judge must give a candidate
@@ -153,7 +150,7 @@ def naming_keys(record: Record) -> dict[str, list[str]]:
 
 def bound_to(store: Store, record: Record) -> list[str]:
     """The articles a record is bound to: by the keys that name it, then by a value one of them holds that is one
-    article's title, but none `_apart` tells it apart from. A key the record only carries binds it to nothing, though
+    article's title. A key the record only carries binds it to nothing, though
     its facts link by it. Merged articles are followed to their survivors."""
     return _bound(store, record, naming_keys(record))
 
@@ -177,63 +174,27 @@ def admitted_from(store: Store, record: Record) -> list[str]:
 
 
 def _bound(store: Store, record: Record, keys: dict[str, list[str]]) -> list[str]:
-    found = _keyed(store, record, keys)
+    found = _by_keys(store, keys)
     found += [id for id in admitted_from(store, record) if id not in found]
     for name in _header_names(record, keys):
         named = store.named(name)
-        if len(named) == 1 and named[0] not in found and not _namesake(store, record, name, named[0]) \
-                and not _apart(store, record, named[0]):
+        if len(named) == 1 and named[0] not in found and not _namesake(store, record, name, named[0]):
             found.append(named[0])
     moved = redirects(store) if found else {}
     return list(dict.fromkeys(follow(id, moved) for id in found))
 
 
-def _apart(store: Store, record: Record, article: str | Mapping[str, Iterable[object]]) -> bool:
-    """Whether `record` and `article`, an id or the keys of one, are two things whatever name they share, as
-    `curate.same_thing` reads the keys that name the record against the article's by the workspace's weights. A key
-    the record only carries, or one no source declares, tells nothing apart. Keys of each side that they do not share
-    do not either: a name binds a record that contradicts no key the article holds."""
-    from .curate import same_thing, weights_of  # curate reads this module
-
-    return _may_be_apart(store, record) and \
-        same_thing(naming_keys(record), _keys_of(store, article), weights_of(store)) is False
-
-
-def _may_be_apart(store: Store, record: Record) -> bool:
-    """Whether a key that names the record names one thing, one the workspace's weights put above 0: with none,
-    nothing tells the record apart from an article, so no article need be read."""
-    from .curate import weights_of  # curate reads this module
-
-    weights = weights_of(store)
-    return any(weights.get(k, 0) > 0 for k in naming_keys(record))
-
-
-def _keyed(store: Store, record: Record, keys: dict[str, list[str]]) -> list[str]:
-    """The articles `keys` bind, but one that `_apart` tells from the record, unless a key that names one thing binds
-    it by a value that does not name the record, one it only carries or an id it links to, as a part's parent."""
-    from .curate import weights_of  # curate reads this module
-
-    found, weights, naming = _by_keys(store, keys), weights_of(store), naming_keys(record)
-    if not found or not _may_be_apart(store, record):
-        return found
-    strong = set(_by_keys(store, {k: [v for v in vs if v not in naming.get(k, [])] for k, vs in keys.items()
-                                  if weights.get(k, 0) > 0}))
-    return [id for id in found if id in strong or not _apart(store, record, id)]
-
-
 def would_bind(store: Store, article: str, keys: dict[str, list[object]], title: str, record: Record) -> bool:
     """Whether `article`, once admitted with these keys and this title, binds `record`, by the rules `bound_to` reads
     the store by: a key value the record carries, matched without regard to case, or a name it carries that is the
-    title, unless `_apart` tells the two apart."""
-    from .curate import address_form  # curate reads this module
-
-    kept = address_form(keys)
+    title."""
+    kept = {str(k): [str(v) for v in vs] for k, vs in keys.items()}
     want = {(k, str(v).lower()) for k, values in kept.items() for v in values}
     naming = naming_keys(record)
     shared = want & {(k, str(v).lower()) for k, values in naming.items() for v in values}
-    return not _apart(store, record, kept) and (bool(shared) or bool(title) and any(
+    return bool(shared) or bool(title) and any(
         name.lower() == title.strip().lower() and not _namesake(store, record, name, kept)
-        for name in _header_names(record, naming)))
+        for name in _header_names(record, naming))
 
 
 def link(store: Store, fact: Fact, record: Record | None = None, at: str = "") -> list[str]:
@@ -251,36 +212,20 @@ def link_ties(store: Store, fact_id: str, made: list[tuple[str, str]], at: str =
 
 
 def ties(store: Store, fact: Fact, record: Record | None = None, judge: Judge | None = None, *,
-         among: list[tuple[Identity, list[str]]] | None = None,
-         dropped: list[tuple[str, str]] | None = None) -> list[tuple[str, str]]:
+         among: list[tuple[Identity, list[str]]] | None = None) -> list[tuple[str, str]]:
     """The articles a fact is tied to as the store stands, each with how, without linking. A judge, if given, is asked
     about a near match of the subject among `near_pool`, or `among` read from it before. A tie by a name, the
-    subject's, a mention's or a judge's near match of the subject, is not made to an article `_apart` tells the
-    record from when that name is one of the record's own, as `_record_names` gives them: the fact speaks of the
-    record's thing. A mention's key that names one thing still ties. `dropped`, when given, gathers each tie that
-    rule does not make."""
-    from .curate import weights_of  # curate reads this module
-
+    subject's, a mention's or a judge's near match of the subject."""
     made: list[tuple[str, str]] = []
-    mine, weights = _record_names(record), weights_of(store)
 
     def tie(ids: list[str], how: str, name: str = "") -> None:
-        own = record if record is not None and name and _tokens(name) in mine else None
-        for id in ids:
-            if own is not None and _apart(store, own, id):
-                if dropped is not None and (id, how) not in dropped:
-                    dropped.append((id, how))
-            elif (id, how) not in made:
-                made.append((id, how))
+        made.extend((id, how) for id in ids if (id, how) not in made)
 
     if record is not None:
-        tie(_keyed(store, record, linked_keys(record)), RECORD)  # by every key, those it only carries too
+        tie(_by_keys(store, linked_keys(record)), RECORD)  # by every key, those it only carries too
         tie(admitted_from(store, record), RECORD)
     for mention in fact.mentions:
-        how = SUBJECT if mention.role == SUBJECT else MENTIONS
-        strong = {k: vs for k, vs in mention.keys.items() if weights.get(k, 0) > 0}
-        tie(_by_keys(store, strong), how)  # a key that names one thing ties it
-        tie(_by_keys(store, mention.keys), how, mention.text)
+        tie(_by_keys(store, mention.keys), SUBJECT if mention.role == SUBJECT else MENTIONS, mention.text)
     exact = False
     for name, how in _names(fact):
         named = store.named(name) if name else []
@@ -293,31 +238,12 @@ def ties(store: Store, fact: Fact, record: Record | None = None, judge: Judge | 
         if name in listed and not _names_it(fact, name):
             continue
         named = store.named(name)
-        if len(named) == 1 and not _namesake(store, record, name, named[0]) and not _apart(store, record, named[0]):
+        if len(named) == 1 and not _namesake(store, record, name, named[0]):
             tie(named, RECORD if name not in listed else _subject_how(fact) if _tokens(name) == _tokens(fact.subject)
                 else MENTIONS)
     if judge is not None and fact.subject and not exact:
         tie(_near(fact, judge, near_pool(store) if among is None else among), _subject_how(fact), fact.subject)
     return made
-
-
-def kept_off(store: Store, fact: Fact, record: Record,
-             among: list[tuple[Identity, list[str]]]) -> list[tuple[str, str]]:
-    """The ties the rule in `ties` does not make for a fact as the store stands, each an article and how: each that one
-    of its record's own names finds, by a title, a mention's keys or a near match of the subject among `among`, to an
-    article `_apart` tells the record from. No judge is asked: each near match is read as found, alone."""
-    found: list[tuple[str, str]] = []
-    near = _close(fact, among) if _tokens(fact.subject) in _record_names(record) else []  # another name drops none
-    for pool in [[each] for each in near] or [[]]:
-        ties(store, fact, record, _Found(), among=pool, dropped=found)
-    return found
-
-
-class _Found(Judge):
-    """A near match as a name finds it, whatever a judge would say of it: every candidate passes."""
-
-    def judge(self, fact: Fact, candidates: list[Identity]) -> list[str]:
-        return [candidate.id for candidate in candidates]
 
 
 def _record_names(record: Record | None) -> list[list[str]]:

@@ -57,7 +57,6 @@ from .curate import (
     run_curator,
     unbuilt,
     working_set,
-    workspace_weights,
 )
 from .errors import CerebroError
 from .evidence import BUILTIN, STDERR_BYTES, Finished, Launch, start
@@ -173,7 +172,7 @@ class Masked(Connector):
     def __init__(self, inner: Connector, masks: Callable[[], Callable[[str], str]],
                  ready: Callable[[], None] | None = None):
         self.inner, self.name, self._masks = inner, inner.name, masks
-        self.lists_nothing, self.IDENTITY_KEYS = inner.lists_nothing, inner.IDENTITY_KEYS
+        self.lists_nothing = inner.lists_nothing
         self.speaker_pattern = inner.speaker_pattern
         self._next: object = _FRESH  # the cursor the next page of this listing is asked from
         self._named: dict[str, int] = {}  # how many records left out in this listing were named each way
@@ -543,7 +542,6 @@ class Cerebro:
             self.notices += tighten(self._private_paths(), self.root)
             store = open_store(self.root, self.settings)
         store.scrub, store.masks = self.mask, self._store_masks
-        store.weights = workspace_weights(self.connectors.values())
         return store
 
     def _private_paths(self) -> list[Path]:

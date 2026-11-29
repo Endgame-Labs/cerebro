@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any
 
 import pytest
 from test_first_run import Script, every_curator_weighs  # noqa: F401  (a fixture)
@@ -51,10 +51,7 @@ def lay_out_workspace(root: Path) -> Path:
     return root
 
 
-class Source(FakeConnector):
-    """The source of these tests, whose records bind by a key one value of which several things may share."""
-
-    IDENTITY_KEYS: ClassVar[dict[str, int]] = {"shelves": 0}
+Source = FakeConnector  # the source of these tests
 
 
 def open_it(root: Path, script: Script, records: list[Record] | None = None, secrets: Secrets | None = None) -> Cerebro:

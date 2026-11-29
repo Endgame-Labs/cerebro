@@ -287,13 +287,11 @@ class Store:
     A store is a context manager, and `close()` releases what it holds. `scrub`, which the app sets, masks secrets:
     every string in a log row, and a kept record's text and fields, goes through it before it is written. `masks`,
     which the app sets too, gives a mask of every value the secrets store holds, built anew for each write, in its
-    place: `scrubbing` gives the one a write uses. `weights`, which the app sets too, is how strong each key its
-    sources issue is, its own connectors' included.
+    place: `scrubbing` gives the one a write uses.
     """
 
     scrub: Callable[[str], str] | None = None
     masks: Callable[[], Callable[[str], str]] | None = None
-    weights: Mapping[str, int] | None = None
 
     def scrubbing(self) -> Callable[[str], str] | None:
         """The mask one write uses: of every value the secrets store holds when `masks` is set, else `scrub`."""

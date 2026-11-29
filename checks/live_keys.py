@@ -60,11 +60,10 @@ KEYS = ("slack_channels", "github_repos", "linear_projects", "linear_issues")
 WRONG = ("accounts/halvorsen-marine", "slack_channels", "C03RAND")  # the random channel, on an account from the start
 
 
-def standin(name: str, kind: Any, keys: Mapping[str, int], rows: dict[str, list[Record]]) -> FakeConnector:
-    """A source of `name` that answers the questions of `kind`'s module it has rows for, and issues `keys`."""
+def standin(name: str, kind: Any, rows: dict[str, list[Record]]) -> FakeConnector:
+    """A source of `name` that answers the questions of `kind`'s module it has rows for."""
 
     class Standin(FakeConnector):
-        IDENTITY_KEYS: ClassVar[Mapping[str, int]] = keys
         questions: ClassVar[Mapping[str, str]] = {q: kind.QUESTIONS[q] for q in rows}
 
         def ask(self, question: str, params: Mapping[str, Any] | None = None, *, limit: int = 25) -> Listing:
@@ -80,13 +79,13 @@ def sources() -> list[FakeConnector]:
         return Record(id=id, source="", revision="", keys={key: values}, fields=fields)
 
     return [
-        standin("slack", slack, slack.SlackConnector.IDENTITY_KEYS, {"channels": [
+        standin("slack", slack, {"channels": [
             row(id, "slack_channels", [id, name], name=name, topic=topic, purpose=purpose, shared=False)
             for id, name, topic, purpose, _ in CHANNELS]}),
-        standin("github", github, github.GithubConnector.IDENTITY_KEYS, {"repositories": [
+        standin("github", github, {"repositories": [
             row(repo, "github_repos", [repo], name=repo, description=text, archived=False)
             for repo, text, _ in REPOS]}),
-        standin("linear", linear, linear.LinearConnector.IDENTITY_KEYS, {"projects": [
+        standin("linear", linear, {"projects": [
             row(f"project:{name}", "linear_projects", [name], name=name, description=text, state="started")
             for name, text, _ in PROJECTS]}),
     ]
