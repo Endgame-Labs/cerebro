@@ -770,10 +770,6 @@ def _proposal_id() -> str:
     return f"p_{uuid.uuid4().hex[:12]}"
 
 
-SUPERSEDED = ("not written: a caller gave the article an instruction of their own in place of these words, and "
-              "theirs stands")
-
-
 def standing(store: Store, article: str) -> Proposal | None:
     """The curator's instruction that stands on an article: its newest from an agent that no person's instruction
     took the place of."""

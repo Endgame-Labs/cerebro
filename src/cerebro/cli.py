@@ -78,10 +78,6 @@ class _Whole(click.ClickException):
     """A refusal that names a folder, printed whole, any part from a workspace's files capped where it is put in."""
 
 
-class _Usage(CerebroError):
-    """A refusal a person answers by naming the thing again, more exactly: exit 2."""
-
-
 class _Waits(click.ClickException):
     """What waits on a person off a terminal, printed as a refusal is, and exit 2, as `serve --once` exits for its
     first run's list."""

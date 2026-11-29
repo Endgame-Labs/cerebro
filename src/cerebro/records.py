@@ -270,12 +270,6 @@ def _slug(name: str) -> str:
     return _form(name)[:SLUG_MOST].rstrip("-")
 
 
-def named_alike(one: str, two: str) -> bool:
-    """Whether two names are one name as a path is made from a name: alike in letter case, spacing and the
-    punctuation a path drops, whatever their length."""
-    return _form(one) == _form(two)
-
-
 def _form(name: str) -> str:
     out, dash = [], False
     for c in (letter.lower()[:1] for letter in name):
