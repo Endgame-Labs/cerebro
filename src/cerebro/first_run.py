@@ -22,11 +22,11 @@ library call (`Cerebro.run_once`) never begins one: `serve --once` and the loop 
 - **The decision.** A screen works through `Approval`, a seam with two jobs: give the list, and apply a person's
   choices. `LocalApproval` reads with the `query` operation and decides with `decide`, as the caller deciding. A
   decision is a new row of the `proposals` log.
-- **Build.** Once anything is approved, or nothing waits, each curator makes the accepted rows of its collection, then
-  a pass with no curator reads the records of the same last `RECENT_DAYS` days for the articles and compiles each
-  once. The older records stay held: a later pass, under `serve`, reads them and rebuilds what they change. A curator
-  still in its own first run after that, as one that reads facts and found none before they existed, runs once more
-  in proposal mode: its list is late, and waits alone.
+- **Build.** A yes makes its article at once. Once anything is approved, or nothing waits, a pass with no curator
+  reads the records of the same last `RECENT_DAYS` days for the articles and compiles each once. The older records
+  stay held: a later pass, under `serve`, reads them and rebuilds what they change. A curator still in its own first
+  run after that, as one that reads facts and found none before they existed, runs once more in proposal mode: its
+  list is late, and waits alone.
 - **The cap.** Discovery spends at most `budget.first_run_usd`, $10 when the key is left out, counted from the ledger
   by the curators' run ids, and every model call of discovery is metered against it: once it is reached the runs under
   way stop at their next call. A run's spend lands whole when it ends, so the cap is checked before each curator
@@ -1099,9 +1099,8 @@ def _apply(workspace: Cerebro, seam: Approval, pile: Pile, choices: Choices) -> 
 
 
 def _admitted(pile: Pile, choices: Choices, applied: Applied) -> dict[str, Any]:
-    """The end of an approval's step: over one collection the articles it accepted there, one for each line ticked,
-    which its curator makes as the build runs, over several the sum with a line for each collection in name order; no
-    mark when it accepted nothing."""
+    """The end of an approval's step: over one collection the articles its yes made there, one for each line ticked,
+    over several the sum with a line for each collection in name order; no mark when it made nothing."""
     of = {row.id: row.collection for row in pile.rows()}
     count = Counter(next((of[id] for id in ids if id in of), "") for ids in choices.accept
                     if any(id in applied.accepted for id in ids))
@@ -1109,10 +1108,8 @@ def _admitted(pile: Pile, choices: Choices, applied: Applied) -> dict[str, Any]:
         return {}
     if len(count) == 1:
         (coll, n), = count.items()
-        return {"mark": "done", "text": f"Accepted {_n(n, 'article')} for {coll} collection: its curator makes "
-                                        f"{'it' if n == 1 else 'them'} as the build runs"}
-    return {"mark": "done", "text": f"Accepted {_n(sum(count.values()), 'article')} for {len(count)} collections: "
-                                    "their curators make them as the build runs",
+        return {"mark": "done", "text": f"Made {_n(n, 'article')} for {coll} collection"}
+    return {"mark": "done", "text": f"Made {_n(sum(count.values()), 'article')} for {len(count)} collections",
             "why": "\n".join(f"{coll}: {_n(count[coll], 'article')}" for coll in sorted(count))}
 
 

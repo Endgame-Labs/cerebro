@@ -175,7 +175,7 @@ def test_a_first_runs_live_steps_and_its_region_say_no_section_brain_or_page() -
                         "finish: TimeoutError: no answer"),
                Progress("arrange", "start", total=2), Progress("arrange", "end", total=2),
                Progress("approve", "start", total=2),
-               Progress("approve", "end", mark="done", text="Admitted 2 articles to 2 collections", why="parts: 1 "
+               Progress("approve", "end", mark="done", text="Made 2 articles for 2 collections", why="parts: 1 "
                         "article\nthings: 1 article"),
                Progress("build", "start"), Progress("distill", "open", total=1), Progress("distill", "start", "notes"),
                Progress("distill", "count", "notes", total=3, done=1, text="2 facts")]
@@ -189,7 +189,7 @@ def test_a_first_runs_live_steps_and_its_region_say_no_section_brain_or_page() -
                  "Running discovery for kinds, parts, places and things collections.", "Queued for parts collection", "Reviewing sources for parts collection",
                  "Proposed 2 articles", "Nothing new for things collection",
                  "Budget reached for places collection", "Reviewed 2 proposals", "Recording 2 approvals",
-                 "Admitted 2 articles", "Distilling", "1 of 3 records • 2 facts"):
+                 "Made 2 articles for 2 collections", "Distilling", "1 of 3 records • 2 facts"):
         assert line in drawn, line
     assert not words.search(drawn) and not WORDS.search(drawn)
 
