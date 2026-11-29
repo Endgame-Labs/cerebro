@@ -25,7 +25,7 @@ import sys
 import threading
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping
-from dataclasses import fields, is_dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Self
 from urllib.parse import unquote, urlsplit
@@ -35,10 +35,10 @@ import httpx
 from . import prompts, runner
 from .agent import Agent, load_agents, refuse_unknown_kinds, refuse_unknown_tools
 from .apps import App, Exposed, bind, check_apps, collect
-from .article import pending
+from .article import Identity, made_by_its_agent, pending
 from .budget import Held, Ledger, Metered
 from .caller import Caller
-from .clock import Clock, system_clock
+from .clock import Clock, pinned, system_clock
 from .compile import Compiled, _workspace, compile_article
 from .connector import Ask, Connector, Listing, Offer, Ours, Record, RecordNotFound, masking, one_line
 from .connectors import CONNECTORS
@@ -47,6 +47,7 @@ from .connectors.mcp_source import McpSource
 from .connectors.mcp_source_client import Credentials, McpClient, reach
 from .curate import (
     Curated,
+    carried_out,
     cited,
     decided,
     for_a_person,
@@ -91,6 +92,7 @@ from .run import (
     RewriteFailed,
     Rewriter,
     Run,
+    ids_kept,
     masked,
     masked_error,
 )
@@ -395,6 +397,7 @@ class Cerebro:
                  trusted: bool | None = None):
         project = load(root, trusted=trusted)
         self.clock = clock or system_clock
+        pinned(self.clock())  # a CEREBRO_TODAY that is no date is refused as the workspace opens
         self.root = project.root
         self.settings = project.settings
         self.models = project.models
@@ -404,7 +407,7 @@ class Cerebro:
         self._own_extraction = extraction is None
         self.extraction = extraction or FactoidExtraction(self.root, self.models["extraction"],
                                                           key=self._compile_key, kinds=project.kinds,
-                                                          gateway=self.gateway, mask=lambda text: self.mask_every()(text),
+                                                          gateway=self.gateway, mask=self.mask_quoted,
                                                           speakers=lambda source: getattr(
                                                               self.connectors.get(source), "speaker_pattern", ""))
         own_id = self.settings.get("id")
@@ -443,7 +446,7 @@ class Cerebro:
                                 f"{self.secrets.where()}, which only your user can read")
         found = decider if decider is not None else self._decider()
         self.decider = MaskedDecider(found, self.mask_every) if found is not None else None
-        self.agents, self.exposed, refused, self.notices = self._agents_and_functions(project, self.notices)
+        self.exposed, self.agents, refused, self.notices = self._agents_and_functions(project, self.notices)
         self.refused += refused
         self._slugged: dict[Callable[[str], str], tuple[Any, Any, list[str]]] = {}  # by slug: the forms, slugged
         self.store = self._open_store(store)
@@ -474,21 +477,29 @@ class Cerebro:
         """What agents run on: the run handed in, as a test's is, else the compilation model of settings."""
         if handed is None:
             return PydanticRun.from_spec(self.models["compilation"], clock=self.clock, zone=self.zone, root=self.root,
-                                         key=self._compile_key, masks=self.mask_every, gateway=self.gateway)
+                                         key=self._compile_key, masks=self.mask_every, gateway=self.gateway,
+                                         quoted=self.mask_quoted)
         if isinstance(handed, PydanticRun) and handed.masks is None:
             handed.masks = self.mask_every
         return handed
 
     def _agents_and_functions(self, project: Project,
-                              notices: list[str]) -> tuple[list[Agent], Exposed, list[str], list[str]]:
-        """The workspace's agents and each app's, the functions the workspace and its apps expose, a line for each
-        agent file refused, and `notices` with what loading adds, less those of a refused agent. Two agents with one
-        id or one target, or an evidence function named for a built-in kind, are refused in one line; an agent whose
-        evidence reads a kind nothing gives, or that lists a tool nothing runs in its file, is refused alone."""
-        agents, functions, refused = list(project.agents), list(project.extensions), []
-        notices = list(notices)
+                              notices: list[str]) -> tuple[Exposed, list[Agent], list[str], list[str]]:
+        """The functions the workspace and its apps expose, then the agents, refused lines and notices `_agents` gives.
+        An evidence function named for a built-in kind is refused in one line."""
+        exposed = collect([*project.extensions, *(function for app in self.apps for function in app.functions)])
+        for name in exposed.evidence:
+            if name in BUILTIN:
+                raise WorkspaceError(f"evidence function {name} shadows the built-in kind {name}: rename it")
+        return exposed, *self._agents(exposed, project.agents, notices)
+
+    def _agents(self, exposed: Exposed, agents: list[Agent],
+                notices: list[str]) -> tuple[list[Agent], list[str], list[str]]:
+        """The workspace's `agents` and each app's, a line for each agent file refused, and `notices` with what loading
+        adds, less those of a refused agent. Two agents with one id or one target are refused in one line; an agent
+        whose evidence reads a kind nothing gives, or that lists a tool nothing runs in its file, is refused alone."""
+        agents, refused, notices = list(agents), [], list(notices)
         for app in self.apps:
-            functions += app.functions
             if app.agents is not None:
                 loaded, not_loaded = load_agents(Path(app.agents))
                 agents += loaded
@@ -496,14 +507,20 @@ class Cerebro:
                 notices += agent_notices(loaded)
         _refuse_duplicates(agents)
         notices += unbuilt(agents)
-        exposed = collect(functions)
-        for name in exposed.evidence:
-            if name in BUILTIN:
-                raise WorkspaceError(f"evidence function {name} shadows the built-in kind {name}: rename it")
         kinds = {**dict.fromkeys(BUILTIN), **exposed.evidence}
         agents, unknown, notices = refuse_unknown_kinds(agents, kinds, notices)
         agents, untooled, notices = refuse_unknown_tools(agents, exposed.agent_tools, notices)
-        return agents, exposed, refused + unknown + untooled, notices
+        return agents, refused + unknown + untooled, notices
+
+    def agents_read(self) -> None:
+        """Read every agent file again, as serve does before each pass, so the pass runs each agent on its file as it
+        stands. A file that no longer loads is refused in its line, as when the workspace was opened."""
+        agents, refused = load_agents(self.root / "agents")
+        agents, more, notices = self._agents(self.exposed, agents, agent_notices(agents))
+        # each line of an agent file opens with its name, agents/<id>.md, and no other line does
+        self.refused = [line for line in self.refused if not line.startswith("agents/")] + refused + more
+        self.notices = [line for line in self.notices if not line.startswith("agents/")] + notices
+        self.agents = agents
 
     def _lookup(self, kinds: list[str]) -> StoreLookup:
         """What the six operations read and write through: the store and its index, the facts layer metered against
@@ -515,7 +532,8 @@ class Cerebro:
                            decision_model=self.models["decision"], root=self.root, rerank=self._reranker(metered),
                            agent_text=[kind for app in self.apps for kind in app.text_for_agents],
                            masks=self.mask_every,
-                           collections=lambda: {a.target.partition("/")[0] for a in self.agents if a.target})
+                           collections=lambda: {a.target.partition("/")[0] for a in self.agents if a.target},
+                           leftover=self.leftover)
 
     def _open_store(self, handed: Store | None) -> Store:
         """The store handed in, else the workspace's own, opened once the private files are the owner's alone. Either
@@ -579,6 +597,11 @@ class Cerebro:
         every = self.every()
         return lambda text: self.mask(every(text))
 
+    def mask_quoted(self, text: str) -> str:
+        """A provider's reply that a failed model call quotes, masked of the values `mask_every` masks, whole and in
+        each run of six characters or more, as `Scrubber.quoted` masks it."""
+        return self.mask.quoted(self.every().quoted(text) if self.every is not None else text)
+
     def refresh_mask(self) -> None:
         """Read the secrets store again before the next masked write, to take a secret another process added. When
         the store cannot be read, this raises `SecretsError` with the line that says why and how to mend it, so no
@@ -615,17 +638,10 @@ class Cerebro:
         return mask
 
     def masked(self, value: Any) -> Any:
-        """A result with every string in it, in its records and lists too, masked of each value read from the
-        secrets store, as each surface shows it."""
-        if isinstance(value, str):
-            return self.mask(value)
-        if isinstance(value, list):
-            return [self.masked(item) for item in value]
-        if isinstance(value, dict):
-            return {key: self.masked(item) for key, item in value.items()}
-        if is_dataclass(value) and not isinstance(value, type):
-            return replace(value, **{f.name: self.masked(getattr(value, f.name)) for f in fields(value) if f.init})
-        return value
+        """A result with every string in it, at any depth, masked of every value the secrets store holds, read in this
+        process or not, as MCP masks a reply: a value saved after it was kept is masked too. The engine's own ids
+        are left as they are, as `ids_kept` says."""
+        return masked(value, ids_kept(value, self.mask_every()))
 
     def _mask_run(self, run: Run) -> None:
         """Mask every value the secrets store holds in a run's note and transcript, in place."""
@@ -717,13 +733,15 @@ class Cerebro:
         return [self.mask_every()(line) for line in runner.ready_by_hand(self, agent, articles)]
 
     def compile(self, agent: Agent, this: str | None = None, scheduled: bool = False, only: str = "",
-                hold: Callable[[list[str]], str] | None = None, by_hand: bool = False) -> Compiled:
+                hold: Callable[[list[str]], str] | None = None, by_hand: bool = False,
+                taken_back: bool = False) -> Compiled:
         """Run one agent on `this`, the article it writes, if anything it reads has moved or the run is scheduled.
         `by_hand` is a person's ask, as `compile --article`: it runs what moved, a failed run's wait or not.
         `compile.targets` lists the articles an agent writes. Its runs' transcripts and its lines come masked. With
-        no key for its model, it is refused in one line before anything runs. `hold` is the cooldown, as
-        `compile_article` takes it. A run that lands, or that ran and wrote nothing, moves the article's clock, by hand
-        or in a pass; one that fails does not. What grounding did on it is counted in its `grounding`."""
+        no key for its model, it is refused in one line before anything runs. `hold` is the cooldown, and `taken_back`
+        says the article cites what a caller took back, as `compile_article` takes them. A run that lands, or that ran
+        and wrote nothing, moves the article's clock, by hand or in a pass; one that fails does not. What grounding did
+        on it is counted in its `grounding`."""
         self.files_read()
         self.need_key(agent)
         self.refresh_mask()
@@ -739,7 +757,8 @@ class Cerebro:
                                            scheduled=scheduled, decider=self.decider, decision=self.models["decision"],
                                            zone=self.zone, starter=self.start_script, sources=self.connectors,
                                            descriptions=descriptions(self.settings), only=only, hold=hold,
-                                           by_hand=by_hand, min_grounding=min_grounding(self.settings))
+                                           by_hand=by_hand, min_grounding=min_grounding(self.settings),
+                                           taken_back=taken_back)
         finally:
             TALLY.reset(counting)
         compiled.grounding = dict(tally)
@@ -847,7 +866,8 @@ class Cerebro:
         if spec is not None and PROVIDERS[spec.provider].decision_url:
             key = self.model_key(spec)
             if key():
-                return HttpDecider(spec, key=key, route=self.gateway.route(spec.provider))
+                return HttpDecider(spec, key=key, route=self.gateway.route(spec.provider),
+                                   mask=self.mask_quoted)
             why = (f"models.decision has no key: {spec.key_name} is not in the secrets store and {spec.variable} is "
                    "not set")
         else:
@@ -901,7 +921,7 @@ class Cerebro:
                                   f"secrets set {spec.key_name}, or export {spec.variable}")
         # a list's arrangement names every item once, and a model that reasons thinks from the same room
         asker = self.asker or PydanticRewriter.from_spec(spec, key=self._compile_key, masks=self.mask_every,
-                                                         what=prompt, gateway=self.gateway,
+                                                         what=prompt, gateway=self.gateway, quoted=self.mask_quoted,
                                                          max_tokens=32_000 if job == "compilation" else None)
         return Held(asker, self.ledger, job, spec, self.clock, prompt).rewrite(system, request)[0]
 
@@ -1096,7 +1116,7 @@ class Cerebro:
         sends them: `query` takes `from` and field keys, and `tell` takes `as`. Gives the operation's data as an
         outside agent gets it, as `reply.outside` shapes it. An operation the workspace does not offer raises
         `NotImplementedError` with one line that says so."""
-        return outside(self._call(caller, name, args))
+        return outside(self.masked(self._call(caller, name, args)))
 
     def _call(self, caller: Caller, name: str, args: dict[str, Any]) -> Any:
         from pydantic import ValidationError  # pydantic and the MCP layer load only once a tool is called
@@ -1157,6 +1177,12 @@ class Cerebro:
         each = [a for a in self.agents if a.role in ("article", "composer", "query") and a.target == collection]
         return next(iter(alone + each), None)
 
+    def leftover(self, article: Identity) -> bool:
+        """Whether `article` is the one a one-article agent made, whose file `agents/<its id>.md` is gone, and no
+        agent writes it: a caller archives it at once where no curator keeps its collection."""
+        return made_by_its_agent(article) and self.writer_of(article.id) is None and \
+            not (self.root / "agents" / f"{article.id}.md").is_file()
+
     def agent_list(self) -> dict[str, Any]:
         """Each agent that loaded, with its role, target, heartbeat and the status of its last run, and a line for
         each file that did not load."""
@@ -1175,6 +1201,8 @@ class Cerebro:
         now = self.clock()
         caps = self.ledger.caps
         waits = [a.identity for c in self.store.collections() for a in self.store.query(c) if pending(a)]
+        working = working_set(self.store)
+        filed = {p.target for p in proposals(self.store, "accepted") if not carried_out(p)}  # for a curator to carry out
         counted = {c: self.lookup.query(you, c, limit=0).count for c in self.store.collections()}
         waiting = {c: sum(1 for who in waits if who.collection == c) for c in counted}
         articles = {c: n - waiting[c] for c, n in counted.items() if n - waiting[c]}  # the written: pending is apart
@@ -1204,7 +1232,8 @@ class Cerebro:
             "missing_logins": self._missing_logins(),
             "kinds": self.class_notices(),
             "checks": self.checks(),
-            "working_set": len(working_set(self.store)),
+            "working_set": len(working),
+            "leftover": [who.id for who in working if self.leftover(who) and who.id not in filed],
             "waiting": self.awaiting(),
             "tells_waiting": len(waiting := told_waiting(self.store)),
             "tells_waiting_ids": waiting,

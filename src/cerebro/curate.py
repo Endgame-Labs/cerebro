@@ -47,12 +47,12 @@ from typing import TYPE_CHECKING, Any
 
 from .agent import Agent, AgentFileError, Authority, load_agent
 from .apps import bind
-from .article import Identity, Property
+from .article import Identity, Property, made_by_its_agent
 from .budget import Ledger
 from .caller import Caller
 from .clock import Clock, stamp, system_clock
 from .compile import agent_surface, drop_material, field_refused, keep_judge, run_agent, unmirrored
-from .connector import NOBODY, Connector, Ours, Record, registrable, same_event
+from .connector import NOBODY, Connector, Ours, Record, masking, registrable, same_event
 from .connectors import CONNECTORS
 from .errors import CerebroError
 from .evidence import Evidence, EvidenceError, Item, KeepJudge, Starter, _item, fingerprint, gather
@@ -72,9 +72,22 @@ from .identity import ADMITTED_FROM, follow, reached, redirects, working, would_
 from .lookup import LINKED, Lookup, OperationError
 from .models import Decider, ModelSpec
 from .project import read_ours
-from .records import APPLIES, TOLD, Decision, Gone, Proposal, _proposal, _slug, named_alike, proposals, propose
+from .records import (
+    APPLIES,
+    TOLD,
+    Decision,
+    Gone,
+    Proposal,
+    _proposal,
+    _refuse_secret,
+    _refuse_secret_key,
+    _slug,
+    named_alike,
+    proposals,
+    propose,
+)
 from .run import WROTE_NOTHING, AgentRun, Run
-from .store import Store, record_from, update_state
+from .store import Store, record_from, scrubbed, update_state
 from .workspace import Workspace
 
 if TYPE_CHECKING:
@@ -267,15 +280,15 @@ def left_first_run(store: Store) -> bool:
                     or p.kind in ("article.archive", "article.merge")) for p in proposals(store))
 
 
-def renewed(store: Store, sources: Collection[str], payload: Mapping[str, Any], since: str) -> bool:
-    """Whether something new names what a deferred admit named: a record one of `sources` holds, dated after `since`,
-    that the admit's keys or name would bind. A deferral holds until then."""
+def renewed(store: Store, sources: Collection[str], article: str, payload: Mapping[str, Any], since: str) -> bool:
+    """Whether something new names what a deferred admit of `article` named: a record one of `sources` holds, dated
+    after `since`, that the admit's keys or name would bind. A deferral holds until then."""
     keys = {str(k): list(v) for k, v in dict(payload.get("keys") or {}).items() if isinstance(v, list)}
     name = str(payload.get("name") or payload.get("title") or "")
     for source in sources:
         for row in store.state(f"held:{source}") or []:
             record = record_from(row)
-            if record.at and since and record.at > since and would_bind(store, keys, name, record):
+            if record.at and since and record.at > since and would_bind(store, article, keys, name, record):
                 return True
     return False
 
@@ -329,7 +342,7 @@ def _news(store: Store, extraction: Extraction | None, sources: Collection[str],
     for a in articles:
         found = store.article(a)
         named = {"keys": found.identity.keys, "name": found.identity.title} if found is not None else payload
-        if renewed(store, sources, named, since):
+        if renewed(store, sources, a, named, since):
             return True
     return False
 
@@ -670,6 +683,14 @@ def holder(store: Store, collection: str, key: str, value: str, but: str = "") -
     return next((id for id in store.bound(key, value) if id != but and id.startswith(collection + "/")), None)
 
 
+def held_key(store: Store, article: Identity, keys: dict[str, list[str]]) -> str:
+    """The first of `keys` that binds `article`, as `holder` reads them, written as the article holds it, such as
+    `code T-1`: empty when none does."""
+    return next((f"{key} {held}" for key, values in keys.items() for value in values
+                 if holder(store, article.collection, key, value) == article.id
+                 for held in article.keys.get(key, []) if str(held).lower() == str(value).lower()), "")
+
+
 def address_form(keys: dict[str, list[Any]]) -> dict[str, list[str]]:
     """Keys as a connector's `address_keys` writes them, so an admit binds what a source lists: an `email` in lower
     case, and a `domain` as the part an organization registers, so `www.Alder.example` is `alder.example`."""
@@ -773,10 +794,10 @@ def _landed(store: Store, target: str, payload: dict[str, Any], by: Caller, at: 
     working set already, as one an ask by name finds, changes in nothing but what the admit adds."""
     found = store.article(target)
     keys, left = _held_elsewhere(store, target, address_form(dict(payload.get("keys") or {})))
+    collection, _, name = target.rpartition("/")
+    title = str(payload.get("name") or payload.get("title") or name.replace("-", " ").capitalize())
+    _refuse_secret(store, target, title, keys, CurateError)
     if found is None:
-        collection, _, name = target.rpartition("/")
-        _refuse_masked(store, target)
-        title = str(payload.get("name") or payload.get("title") or name.replace("-", " ").capitalize())
         store.create(Identity(target, collection, title.strip(), keys, "active", by, at, reason.strip()))
         if target in redirects(store):  # a path a fold led elsewhere names this article from now on
             store.append("merges", {"at": at, "redirect": target, "path": target})
@@ -797,7 +818,9 @@ def _landed(store: Store, target: str, payload: dict[str, Any], by: Caller, at: 
         article.keys[key] = article.keys.get(key, []) + values
     back = article.status != "active"
     if back:
-        article.status, article.admitted_by, article.admitted_at, article.admitted_reason = "active", by, at, reason.strip()
+        article.status = "active"
+        if not made_by_its_agent(article):  # one a one-article agent made stays its own, so a leftover is still named
+            article.admitted_by, article.admitted_at, article.admitted_reason = by, at, reason.strip()
     article.title = article.title or str(payload.get("name") or payload.get("title") or "")
     store.set_identity(article)
     if back:
@@ -831,14 +854,6 @@ def _lands_in(store: Store, ref: dict[str, Any], collection: str) -> bool:
     """Whether the held record `ref` names, by source and id, lands in `collection`, as its listing says."""
     return any(row.get("id") == ref.get("id") and row.get("into") == collection
                for row in store.state(f"held:{ref.get('source')}") or [])
-
-
-def _refuse_masked(store: Store, target: str) -> None:
-    """Refuse a new article whose path would hold a value the secrets store keeps."""
-    if store.masks is not None and store.masks(slug=_slug)(target) != target:
-        raise CurateError(f"admit into {target.rpartition('/')[0]}: its name holds a value the secrets store keeps, "
-                          "which its article's id would hold, so nothing is admitted: give a name without the value, "
-                          "or change the stored value")
 
 
 def _set_fields(store: Store, article: str, payload: dict[str, Any], by: Caller, at: str) -> dict[str, Any]:
@@ -1127,8 +1142,8 @@ class _Curation:
             raise CurateError(why)
         if not yes and (why := repeated(self.store, self.caller, kind, target, payload)):  # a yes is carried out
             raise CurateError(why)
-        if kind == "article.admit" and self.store.article(target) is None:
-            _refuse_masked(self.store, target)
+        if kind in ("article.admit", "article.link"):
+            _refuse_secret(self.store, target, str(payload.get("name") or ""), payload.get("keys"), CurateError)
         at = self.now()
         proposal = Proposal(id=_proposal_id(), kind=kind, target=target, by=self.caller, at=at, payload=payload,
                             reason=reason, cites=list(self.answers))
@@ -1262,19 +1277,17 @@ class _Curation:
 
     def _existing(self, name: str, keys: dict[str, list[str]], at_path: Identity | None = None,
                   record: tuple[str, str] | None = None) -> Identity | None:
-        """The article an admit names, archived or not: one a key that names the thing binds, under any name, but not
-        one it binds only by keys that name no one thing, as a name, that `same_thing` tells apart from it, as binding
-        does; else `at_path`, the one at the path it gave; else the one its name or an alias it gives finds, as
-        `_named` reads them, unless an admit by name alone is another thing by `one_thing`. So an admit finds an
-        archived article by every name it answers to."""
+        """The article an admit names, archived or not: one a key binds, under any name, but not one `same_thing`
+        tells apart from it, as binding does; else `at_path`, the one at the path it gave; else the one its name or an
+        alias it gives finds, as `_named` reads them, unless an admit by name alone is another thing by `one_thing`. So
+        an admit finds an archived article by every name it answers to."""
         moved, weights = redirects(self.store), weights_of(self.store)
         held = [(key, id) for key, values in keys.items() for value in values
                 if (id := holder(self.store, self.collection, key, value))]
-        strong = {id for key, id in held if weights.get(key, 0) > 0}
-        by_key = list(dict.fromkeys(id for _, id in held if id in strong
-                                    or same_thing(keys, self.find(id).keys, weights) is not False))
+        by_key = list(dict.fromkeys(id for _, id in held if same_thing(keys, self.find(id).keys, weights) is not False))
         if len(by_key) > 1:
-            raise CurateError(f"the keys of {name} bind {', '.join(by_key)}: admit one article, or merge them first")
+            bound = ", ".join(f"{id} ({held_key(self.store, self.find(id), keys)})" for id in by_key)
+            raise CurateError(f"the keys of {name} bind {bound}: admit one article, or merge them first")
         if by_key:
             return self.find(by_key[0])
         if at_path is not None:
@@ -1312,6 +1325,7 @@ class _Curation:
         if not name.strip():
             raise CurateError("admit names no article: give the name of the thing, as its records write it")
         keys = own_values(address_form(keys), name)
+        _refuse_secret_key(self.store, self.collection, keys, CurateError)
         # a name with no record may give a path or a collection, unless it is a value of a key the admit binds, such
         # as a name holding a slash: that one is only looked for at its exact path
         read = record is None and not any(v.strip().casefold() == name.strip().casefold()
@@ -1322,8 +1336,10 @@ class _Curation:
         existing = self._existing(name, keys, at_path, record)
         yes = self.yes()
         if existing is not None and existing.status == "active" and not yes:
-            raise CurateError(f"admit: {existing.id} is in the working set already: to change its keys or links, use "
-                              "link, and to change your note to its writers, use instruct")
+            held = held_key(self.store, existing, keys)
+            raise CurateError(f"admit: {existing.id} is in the working set already{held and f', and holds the key {held}'}"
+                              ": to change its keys or links, use link, and to change your note to its writers, use "
+                              "instruct")
         if existing is None and read and _lower_path(_link_path(name)):
             raise CurateError(f"admit: {name.strip()} reads as an article's path, and {self.collection} holds no such "
                               "article: give a name, with a space on each side of a slash in it, or name its record")
@@ -1510,13 +1526,15 @@ class _Curation:
             raise CurateError(f"admit: a proposal for {collection} gives no reason: say in one line why it belongs "
                               "there")
         keys = own_values(address_form(keys), name)
+        _refuse_secret_key(self.store, collection, keys, CurateError)
         target = _new_path(collection, name)
-        there = [id for id in dict.fromkeys([*self.store.named(name.strip()), *(
-            id for key, values in keys.items() for value in values for id in self.store.bound(key, value))])
-            if id.startswith(collection + "/") and working(self.store, id)]
+        by_key = (holder(self.store, collection, key, value) for key, values in keys.items() for value in values)
+        there = [id for id in dict.fromkeys([*self.store.named(name.strip()), *filter(None, by_key)])
+                 if id.startswith(collection + "/") and working(self.store, id)]
         if there:
-            raise CurateError(f"admit: {there[0]} is in the working set already: to change its keys or links, use link "
-                              f"with collection {collection}")
+            held = held_key(self.store, self.find(there[0], collection=collection), keys)
+            raise CurateError(f"admit: {there[0]} is in the working set already{held and f', and holds the key {held}'}"
+                              f": to change its keys or links, use link with collection {collection}")
         fields = {str(k).strip(): v for k, v in (fields or {}).items()}
         if refused := [why for k, v in fields.items() if (why := field_refused(name, k, v))]:
             raise CurateError(f"admit: {'; '.join(refused)}")
@@ -2093,7 +2111,8 @@ def _accepted(store: Store, agent: Agent) -> list[Evidence]:
     rows = [p for p in every if not carried_out(p) and may_answer(agent, p, named)]
     items = [Item(f"proposal:{p.id}", f"- {p.id} {_asks(p)}, filed by {p.by.name}, accepted by "
                   f"{p.decided_by.name if p.decided_by else 'a caller'}: "
-                  f"{' '.join(p.decision_reason.split())[:NOTE_CAP] or _why(store, p)}, {p.at[:10]}")
+                  f"{' '.join(scrubbed(p.decision_reason, store.scrubbing()).split())[:NOTE_CAP] or _why(store, p)}, "
+                  f"{p.at[:10]}")
              for p in rows[:MAX_WAITING]]
     if not items:
         return []
@@ -2106,9 +2125,10 @@ def _accepted(store: Store, agent: Agent) -> list[Evidence]:
 
 
 def _why(store: Store, p: Proposal) -> str:
-    """A proposal's reason, or the words of the tell it was filed from."""
+    """A proposal's reason, or the words of the tell it was filed from, masked as the store masks now before the cut:
+    a row kept before a secret was saved holds it in the clear."""
     told = next((r.body for id in p.cites if (r := store.record(id)) is not None), "")
-    return " ".join((p.reason or told).split())[:NOTE_CAP]
+    return " ".join(scrubbed(p.reason or told, store.scrubbing()).split())[:NOTE_CAP]
 
 
 def _decisions(store: Store, agent: Agent) -> tuple[list[Evidence], int]:
@@ -2283,7 +2303,8 @@ class _Measure:
         if item.startswith("fact:"):
             if key not in before.view or key not in after.view or before.side[item][0] == after.side[item][0]:
                 return False
-            said = [_item(f).text for f in self.facts.facts(ids=[item.removeprefix("fact:")])] if self.facts else []
+            with masking(self.store.scrubbing() or (lambda text: text)):  # as `gather` holds it for the view's line
+                said = [_item(f).text for f in self.facts.facts(ids=[item.removeprefix("fact:")])] if self.facts else []
             return bool(said) and (before.side[item][1] + "\n").startswith((said[0] + "\n", said[0] + " ["))
         if item.startswith("unlinked:"):
             return key not in after.view and bool(set(self.store.named(item.removeprefix("unlinked:"))) & wrote)

@@ -998,6 +998,7 @@ class Scrubber:
     _same: Mapping[int, int] = field(default_factory=dict, repr=False, compare=False)  # loose way: its value as it is
     _probe: list[re.Pattern[str]] = field(default_factory=list, repr=False, compare=False)
     _spaced: tuple[_Loose, ...] = field(default=(), repr=False, compare=False)  # each value as `_loosely` reads it
+    _values: tuple[str, ...] = field(default=(), repr=False, compare=False)  # each value trimmed, as `quoted` reads it
 
     @classmethod
     def of(cls, values: Iterable[str]) -> Scrubber:
@@ -1021,7 +1022,7 @@ class Scrubber:
         same = {len(ordered) + n: place[v] for n, v in enumerate(loose) if v in place}
         spaced = tuple(v for t in sorted(set(trimmed)) if (v := _Loose.of(t)) is not None)
         return cls(ordered, ways, tuple(map(tuple, starts.values())), finder, {k: tuple(v) for k, v in written.items()},
-                   tuple(wild), same, _spaced=spaced)
+                   tuple(wild), same, _spaced=spaced, _values=tuple(sorted(set(trimmed))))
 
     def _begun(self, text: str, at: int) -> list[int]:
         """The ways whose first stage matches at `at`, in order, found in one match of every start at once."""
@@ -1069,20 +1070,24 @@ class Scrubber:
         return _merged(out)
 
     def __call__(self, text: str) -> str:
+        return _marked(text, self._found(text))
+
+    def _found(self, text: str) -> list[tuple[int, int]]:
         if self._finder is None:
-            return text
+            return []
         spans = self._spans(text)
         if _HIDDEN.search(text):
             spans = _merged([*spans, *_unhidden(text, self._spans)])
-        spans = _merged([*spans, *_loosely(text, self._spaced)])
-        if not spans:
-            return text
-        out, at = [], 0
-        for begin, end in spans:
-            out += [text[at:begin], MARK]
-            at = end
-        out.append(text[at:])
-        return "".join(out)
+        return _merged([*spans, *_loosely(text, self._spaced)])
+
+    def quoted(self, text: str) -> str:
+        """A provider's reply that a failed call quotes, masked, and each run of six characters or more of a value in
+        it masked too, as a reply that echoes a key in part holds one. Only such a reply: in other text a short value's
+        runs are common words."""
+        size = MIN_SCRUB_LENGTH
+        runs = {value[n:n + size] for value in self._values for n in range(len(value) - size + 1)}
+        found = [(n, n + size) for n in range(len(text) - size + 1) if text[n:n + size] in runs]
+        return _marked(text, _merged([*self._found(text), *found]))
 
     @property
     def longest(self) -> int:
@@ -1115,6 +1120,16 @@ def _unhidden(text: str, spans: Callable[[str], list[tuple[int, int]]]) -> list[
     return [(place(begin), place(end - 1) + 1) for begin, end in spans("".join(kept))]
 
 
+def _marked(text: str, spans: list[tuple[int, int]]) -> str:
+    """The text with each of `spans`, in order and apart, written as `MARK`."""
+    out, at = [], 0
+    for begin, end in spans:
+        out += [text[at:begin], MARK]
+        at = end
+    out.append(text[at:])
+    return "".join(out)
+
+
 def _merged(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
     """The spans in order, those that overlap made one."""
     out: list[tuple[int, int]] = []
@@ -1143,6 +1158,10 @@ class Mask:
 
     def __call__(self, text: str) -> str:
         return self._scrubber(hide_tokens(text))
+
+    def quoted(self, text: str) -> str:
+        """A provider's reply that a failed call quotes, masked as `Scrubber.quoted` masks it."""
+        return self._scrubber.quoted(hide_tokens(text))
 
     @property
     def longest(self) -> int:

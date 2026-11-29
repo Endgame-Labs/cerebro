@@ -118,7 +118,7 @@ def binds(workspace: Cerebro, item: Review) -> list[dict[str, Any]]:
     for source in sorted(workspace.connectors):
         for row in workspace.store.state(f"held:{source}") or []:
             held = record_from({"source": source, "revision": "", **row})  # with the keys it only carries
-            if would_bind(workspace.store, keys, title, held):  # as the store binds: by keys, any case, or by title
+            if would_bind(workspace.store, item.proposal.target, keys, title, held):  # as the store binds it
                 found.append({"source": source, "id": row["id"], "fields": row.get("fields") or {}})
     return scrubbed(found, workspace.mask_every())  # every secret the store holds, read yet or not
 

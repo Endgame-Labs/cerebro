@@ -25,11 +25,11 @@ the closest tie of a fact to an article, and `held_by` the articles of a collect
 A record binds the articles that hold a key that names it, and the article an admit made of it. A key its
 connector says it only carries (`Record.carried`), such as its parties' addresses, binds nothing: `bound_to` skips
 it, and `reached` counts it, so it still puts the record in scope and links its facts, as step 1 does. A record that
-shares with an article only its title, or values of keys that name no one thing, as a name, binds it, and links its
-facts to it by steps 1 and 3, only while no key that names one thing tells the two apart, as `_apart` reads it, so
-two things of one name stay two. A fact that gives one of its record's own names, as its subject or a mention, speaks
-of that record's thing, so the name links it by steps 1, 2 and 4 to no article the record is told apart from. A
-mention's key that names one thing still links it.
+shares with an article its title, or a value of a key that names it, binds it, and links its facts to it by steps 1
+and 3, only while no key that names one thing tells the two apart, as `_apart` reads it, so two things of one name,
+or of one domain and two ids, stay two. A fact that gives one of its record's own names, as its subject or a
+mention, speaks of that record's thing, so the name links it by steps 1, 2 and 4 to no article the record is told
+apart from. A mention's key that names one thing still links it.
 
 A record's fields land on its own articles alone, as `own_articles` gives them: those of its own collection, `into`,
 that it is bound to, so a part's stage lands on the part and never on its parent, while its facts link to both.
@@ -38,7 +38,8 @@ An article merged into another is followed to its survivor, as the latest `redir
 A link is its own row, so links can be added later without extracting again. Linking never creates an article.
 
 `DecisionJudge` is the judge on a decision model: one request a fact, one yes or no a candidate. A caller holds its
-decider to a cap, and a call refused or failed links nothing by a near match.
+decider to a cap, and a call refused there links nothing by a near match. A call that fails raises its
+`DecisionError`.
 """
 
 from __future__ import annotations
@@ -51,7 +52,7 @@ from .article import Identity, fields
 from .budget import BudgetSpent
 from .connector import Ours, Record
 from .facts import Fact, field_name
-from .models import Decider, DecisionError, YesNo
+from .models import Decider, YesNo
 from .store import MENTIONS, RECORD, SUBJECT, Store, own_key
 
 __all__ = ["ADMITTED_FROM", "MAX_CANDIDATES", "OWN_WEIGHED", "THRESHOLD", "DecisionJudge", "Judge", "admitted_from", "bound_to", "follow", "held_by", "in_working_set", "kept_off", "link", "link_to",
@@ -152,9 +153,8 @@ def naming_keys(record: Record) -> dict[str, list[str]]:
 
 def bound_to(store: Store, record: Record) -> list[str]:
     """The articles a record is bound to: by the keys that name it, then by a value one of them holds that is one
-    article's title, unless it shares no value of a key that names one thing with the article and `_apart` tells the
-    two apart. A key the record only carries binds it to nothing, though its facts link by it. Merged articles are
-    followed to their survivors."""
+    article's title, but none `_apart` tells it apart from. A key the record only carries binds it to nothing, though
+    its facts link by it. Merged articles are followed to their survivors."""
     return _bound(store, record, naming_keys(record))
 
 
@@ -210,30 +210,31 @@ def _may_be_apart(store: Store, record: Record) -> bool:
 
 
 def _keyed(store: Store, record: Record, keys: dict[str, list[str]]) -> list[str]:
-    """The articles `keys` bind, but one they bind only by keys that name no one thing, as a name, that `_apart` tells
-    from the record: a record that shares only its name with an article binds it no more by a key than by its title."""
+    """The articles `keys` bind, but one that `_apart` tells from the record, unless a key that names one thing binds
+    it by a value that does not name the record, one it only carries or an id it links to, as a part's parent."""
     from .curate import weights_of  # curate reads this module
 
-    found, weights = _by_keys(store, keys), weights_of(store)
+    found, weights, naming = _by_keys(store, keys), weights_of(store), naming_keys(record)
     if not found or not _may_be_apart(store, record):
         return found
-    strong = set(_by_keys(store, {k: vs for k, vs in keys.items() if weights.get(k, 0) > 0}))
+    strong = set(_by_keys(store, {k: [v for v in vs if v not in naming.get(k, [])] for k, vs in keys.items()
+                                  if weights.get(k, 0) > 0}))
     return [id for id in found if id in strong or not _apart(store, record, id)]
 
 
-def would_bind(store: Store, keys: dict[str, list[object]], title: str, record: Record) -> bool:
-    """Whether an article with these keys and this title, once admitted, binds `record`, by the rules `bound_to` reads
+def would_bind(store: Store, article: str, keys: dict[str, list[object]], title: str, record: Record) -> bool:
+    """Whether `article`, once admitted with these keys and this title, binds `record`, by the rules `bound_to` reads
     the store by: a key value the record carries, matched without regard to case, or a name it carries that is the
-    title, unless it shares no value of a key that names one thing and `_apart` tells the two apart."""
-    from .curate import weights_of  # curate reads this module
+    title, unless `_apart` tells the two apart. A key another article of its collection holds stays there, as an
+    admit leaves it, so it binds nothing here."""
+    from .curate import _held_elsewhere, address_form  # curate reads this module
 
-    want = {(k, str(v).lower()) for k, values in keys.items() for v in values}
+    kept = _held_elsewhere(store, article, address_form(keys))[0]
+    want = {(k, str(v).lower()) for k, values in kept.items() for v in values}
     naming = naming_keys(record)
     shared = want & {(k, str(v).lower()) for k, values in naming.items() for v in values}
-    if any(weights_of(store).get(k, 0) > 0 for k, _ in shared):
-        return True
-    return not _apart(store, record, keys) and (bool(shared) or bool(title) and any(
-        name.lower() == title.strip().lower() and not _namesake(store, record, name, keys)
+    return not _apart(store, record, kept) and (bool(shared) or bool(title) and any(
+        name.lower() == title.strip().lower() and not _namesake(store, record, name, kept)
         for name in _header_names(record, naming)))
 
 
@@ -426,8 +427,8 @@ def _near(fact: Fact, judge: Judge, among: list[tuple[Identity, list[str]]]) -> 
         return []
     try:
         judged = judge.judge(fact, candidates)
-    except (BudgetSpent, DecisionError):
-        return []  # a judge refused at the cap or failed links nothing by a near match; the fact's other links stand
+    except BudgetSpent:
+        return []  # a judge refused at the cap links nothing by a near match; the fact's other links stand
     passed = [id for id in judged if id in {c.id for c in candidates}]
     return passed if len(passed) == 1 else []
 

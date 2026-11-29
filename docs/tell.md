@@ -122,7 +122,7 @@ $ cerebro tools retract --json '{"id": "r_f80dbd52d80e", "reason": "the date did
 }
 ```
 
-The words stay kept, marked as taken back. The article's agents drop the fact on their next run. Take back an instruction the same way, by the record that gave it.
+The words stay kept, marked as taken back, and a query of an app's records, such as notes, leaves the record out and counts it. The article's agents drop the fact on their next run. Take back an instruction the same way, by the record that gave it.
 
 ## Who may tell what
 
@@ -166,7 +166,7 @@ Every change needs a target. A sentence that asks for a change to another articl
 Handed back the change in "Archive Birch too.": it asks for a change to another article, so tell it again with that article as the target.
 ```
 
-An act into a collection with no curator is refused, since nothing would carry it out.
+An act into a collection with no curator is refused, since nothing would carry it out. The one exception is an article whose agent file you renamed or removed: an archive takes it out at once, and an admit brings it back at once.
 
 ## Good to know
 
