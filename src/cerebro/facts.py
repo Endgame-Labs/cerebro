@@ -279,12 +279,6 @@ def earlier_save(fact: Fact) -> str:
     return f"an earlier save{stated}, replaced on {stated_on(fact.replaced_at)} by a later save of {fact.record}"
 
 
-def shown_status(fact: Fact) -> str:
-    """A fact's status as a writer and the judge read it: Factoid's, but `current` for a contradicted fact no standing
-    fact disagrees with any longer, as once the other side is taken back, which Factoid leaves contradicted."""
-    return "current" if fact.status == "contradicted" and not fact.disputed_by else fact.status
-
-
 def stated_on(at: str) -> str:
     """The day `at` names, as Oct 8, 2026, or "" when it names none."""
     try:
@@ -1263,10 +1257,8 @@ class FactoidExtraction(Extraction):
             return [self._read(app, f) for f in loaded]
 
     def _read(self, app: Any, fact: Any) -> Fact:
-        """A Factoid fact as Cerebro's, and a replaced one with when the save of its record that replaced it was made:
-        that save's own time, or when it was taken in. The save is the version that stood when Factoid replaced the
-        fact: the first one Factoid kept aside after then, as its revisions table keeps each when the next arrives, or
-        else the document as it stands. A try that failed is a version too, so the next save is not always it."""
+        """A Factoid fact as Cerebro's, and a replaced one with when it was replaced, as Factoid's `fact.replaced`
+        event tells it: the replacing save's own time, or when its documents were withdrawn."""
         read = _fact(fact, self._origin, self._kind(app, fact))
         if fact.status == "contradicted":  # the other side of each contradiction Factoid paired it in
             pairs = [r["other_id"] if r["fact_id"] == fact.id else r["fact_id"] for r in app.store.relations(fact.id)
@@ -1276,11 +1268,8 @@ class FactoidExtraction(Extraction):
                                               if f is not None and f.status in LIVE])
         if fact.status != REPLACED:
             return read
-        row = app.store.fact_row(fact.id)
-        save = app.store.one("select source_datetime from revisions where document_id = ? and saved_at > ? order by n"
-                             " limit 1", (fact.document_id, row["updated_at"])) \
-            or app.store.document_row(fact.document_id)
-        return replace(read, replaced_at=_utc(save["source_datetime"]) or _utc(row["updated_at"]))
+        told = [json.loads(e["data"]) for e in app.store.events_for(fact.id) if e["type"] == "fact.replaced"]
+        return replace(read, replaced_at=_utc(told[-1].get("replaced_at") or "") if told else "")
 
     def _kind(self, app: Any, fact: Any) -> str:
         """A fact's kind, from its class. A field's fact, or one of a kind the workspace no longer defines, comes back as

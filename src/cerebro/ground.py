@@ -39,7 +39,7 @@ from .clean import PARSER, inert
 from .connector import masked_first
 from .errors import CerebroError
 from .evidence import CITE
-from .facts import REPLACED, Fact, earlier_save, shown_status, stated_on
+from .facts import REPLACED, Fact, earlier_save, stated_on
 from .models import Answer, Decider, DecisionError, DecisionTooLarge, Score
 
 __all__ = ["CONTRACT", "FLOOR", "MARK", "SCALE", "UNSUPPORTED", "Editor", "Judge", "Verdict", "bounded_quote",
@@ -294,8 +294,8 @@ def fields_of(id: str, citation: Citation | None, fact: Fact | None, text: str =
         fields: dict[str, Any] = {"text": fact.text}
         if fact.status == REPLACED:
             fields["earlier_save"] = earlier_save(fact)
-        elif (status := shown_status(fact)) != "current":
-            fields["status"] = status
+        elif fact.status != "current":
+            fields["status"] = fact.status
         if fact.disputed_by:
             fields["disputed_by"] = {other.id: other.text for other in fact.disputed_by}
         if stale:

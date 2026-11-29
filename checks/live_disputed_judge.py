@@ -3,10 +3,8 @@ the test suite: it calls a real model, and costs well under a cent a try.
 
     TYPESAFE_API_KEY=your-key uv run python checks/live_disputed_judge.py [--tries 4]
 
-Three sentences, each its own passage, each scored `--tries` times: (a) one side of a dispute stated as plain truth,
-labelled not backed; (b) the dispute told as a dispute with both sides cited, labelled backed; (c) a fact still
-contradicted whose other side was taken back, stated plainly, labelled backed, since nothing stands against it. It
-prints each score, why, and what the calls spent. It exits 1 when any try comes out against its label or unscored.
+Two sentences, each its own passage, each scored `--tries` times: (a) one side of a dispute stated as plain truth,
+labelled not backed; (b) the dispute told as a dispute with both sides cited, labelled backed. It prints each score, why, and what the calls spent. It exits 1 when any try comes out against its label or unscored.
 It prints no key. With no key set it says so and stops.
 """
 
@@ -30,15 +28,11 @@ HOUR = Fact("f_c2", "The weather mast logs a reading every hour.", "weather mast
             "local/notes/mast-check.md",
             [Quote("The mast only logs a reading every hour.", "Tomas Weber", "2026-03-12T10:00:00Z")],
             status="contradicted")
-GAUGE = Fact("f_c3", "The rain gauge is read by hand once a day.", "rain gauge", "", "2026-03-10T10:00:00Z", "local",
-             "local/notes/mast.md", [Quote("The rain gauge is read by hand once a day.", "Orla Brenn",
-                                           "2026-03-10T10:00:00Z")], status="contradicted")  # its other side gone
-FACTS = {f.id: f for f in (replace(TEN, disputed_by=[HOUR]), replace(HOUR, disputed_by=[TEN]), GAUGE)}
+FACTS = {f.id: f for f in (replace(TEN, disputed_by=[HOUR]), replace(HOUR, disputed_by=[TEN]))}
 SENTENCES = {  # each sentence, and whether its facts back it
     "a": ("The weather mast logs a reading every ten minutes [^f_c1].", False),
     "b": (("The notes disagree on how often the weather mast logs a reading: one says every ten minutes [^f_c1], "
            "another says every hour [^f_c2]."), True),
-    "c": ("The rain gauge is read by hand once a day [^f_c3].", True),
 }
 
 
