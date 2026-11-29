@@ -33,8 +33,8 @@ from cerebro.curate import proposing
 from cerebro.records import Proposal, proposals, propose
 
 CASES = Path(__file__).resolve().parent / "named_cases.json"
-CURATOR = ("---\nauthority: { admit: true, archive: false, merge: false, split: false }\nevidence:\n  - held: {}\n"
-           "heartbeat: [daily]\n---\n\n")
+CURATOR = ("---\nauthority: { admit: true, archive: false, merge: false, split: false }\nevidence:\n"
+           "  - query: { from: facts }\nheartbeat: [daily]\n---\n\n")
 
 
 def workspace(root: Path, case: dict[str, Any], fake: bool) -> Cerebro:

@@ -865,3 +865,11 @@ def test_a_person_named_in_a_header_line_keeps_the_address_written_beside_the_na
     assert rows["Lee Park, Kim Vale"].fields["written"] == [
         "Lee Park <lee@cedar.example>, Ada Vo, Kim Vale <kim@ours.example>"]  # the line as the file writes it
     assert "written" not in rows["Ada Vo"].fields  # a line of names alone is its key as written
+
+
+def test_a_note_headed_by_a_line_carries_its_key_and_is_not_named_by_it(root: Path) -> None:
+    from cerebro.facts import record_name
+
+    (root / "notes/atlas.md").write_text("Project: Atlas\n\nThe launch moved.\n")
+    record = make(root).get("notes/atlas.md")
+    assert record.keys["project"] == ["Atlas"] and "project" in record.carried and record_name(record) != "Atlas"

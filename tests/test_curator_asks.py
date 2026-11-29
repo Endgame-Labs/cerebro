@@ -257,6 +257,21 @@ def test_admit_by_one_held_record_takes_its_name_and_keys_and_refuses_records_wi
     assert "records takes a reason and a group alone" in replies[1]["refused"]
 
 
+
+def test_a_keyless_article_admitted_from_a_note_with_no_header_lines_reads_that_notes_facts_and_no_other(
+        store: Store, tmp_path: Path) -> None:
+    from cerebro.lookup import reads
+
+    listed(store, ("003A", {}), ("003B", {}))
+    _, replies = curate(store, agent("people"), [("admit", {"record": {"source": "crm", "id": "003A"},
+                                                              "name": "Kim Vale", "reason": "on three calls"})],
+                        tmp_path, sources=("crm",))
+    assert replies[0]["admitted"] == "people/kim-vale" and store.article("people/kim-vale").identity.keys == {}
+    extraction = FakeExtraction()
+    for id, body in (("003A", "Kim Vale moved the review."), ("003B", "Lee Park moved the launch.")):
+        extraction.extract(Record(id=id, source="crm", revision="1", body=body))
+    assert [f.text for f in reads(store, extraction, "people/kim-vale")] == ["Kim Vale moved the review."]
+
 # -- leave_out -------------------------------------------------------------------------------------------------------
 
 

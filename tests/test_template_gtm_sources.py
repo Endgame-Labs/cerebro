@@ -130,12 +130,11 @@ def test_a_file_with_its_kind_alone_reads_the_defaults_and_gives_no_account_a_su
     source = read_source(tmp_path / "sources" / "salesforce.yaml")
     assert source.settings == {} and source.behind().days == 90 and crm.org == ""
     assert crm.currency == "USD"
-    assert {name: (m.into, m.identity, m.fields) for name, m in crm.objects.items()} == {
-        "Account": ("accounts", {"salesforce_id": "Id", "name": "Name", "aliases": "Website"},
+    assert {name: (m.identity, m.fields) for name, m in crm.objects.items()} == {
+        "Account": ({"salesforce_id": "Id", "name": "Name", "aliases": "Website"},
                     {"owner": "OwnerId", "industry": "Industry", "website": "Website"}),
-        "Contact": ("people", {"salesforce_id": "Id", "name": "Name", "email": "Email"},
-                    {"account": "AccountId", "title": "Title"}),
-        "User": ("people", {"salesforce_id": "Id", "name": "Name", "email": "Email"}, {"title": "Title"})}
+        "Contact": ({"salesforce_id": "Id", "name": "Name", "email": "Email"}, {"account": "AccountId", "title": "Title"}),
+        "User": ({"salesforce_id": "Id", "name": "Name", "email": "Email"}, {"title": "Title"})}
     with workspace:
         assert workspace.run_once().failed == {}
         assert workspace.store.article("opportunities/acme-corp-renewal").properties == {}

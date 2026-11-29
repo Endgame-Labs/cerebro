@@ -53,6 +53,24 @@ def over_mcp(workspace: Cerebro, calls: Callable[[Client], Awaitable[Any]], **op
     return anyio.run(run)
 
 
+
+def test_a_fact_an_article_reads_by_key_whose_subject_is_of_the_own_side_says_so_over_mcp(tmp_path: Path) -> None:
+    from conftest import DESK, desk
+
+    from cerebro.fakes import FakeConnector
+
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    note = Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z", keys=DESK,
+                  fields={"subject": "Kim Vale", "ours": ["Kim Vale"]}, body="Kim Vale sends the plan.")
+    workspace = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), connectors=[FakeConnector("notes", [note])])
+    workspace.run_once(agents=False)
+
+    async def calls(client: Client) -> Any:
+        return await client.call_tool("query", {"from": "facts", "articles": "desks/all"})
+
+    [item] = over_mcp(workspace, calls).structured_content["items"]
+    assert item["of_this_workspaces_own_side"] == "Kim Vale"
+
 def test_an_outside_agent_sees_each_tool_with_the_arguments_and_wording_the_docs_give(tmp_path: Path) -> None:
     async def listed(client: Client) -> dict[str, Any]:
         return {tool.name: tool for tool in (await client.list_tools()).tools}

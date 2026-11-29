@@ -124,3 +124,11 @@ def test_a_span_reads_hours_as_hours() -> None:
     from cerebro.source import span
 
     assert span("36h") == timedelta(hours=36) and span("90d") == timedelta(days=90)
+
+
+def test_a_source_file_that_sends_records_into_a_collection_is_refused_with_its_line(tmp_path: Path) -> None:
+    path = tmp_path / "notes.yaml"
+    path.write_text('kind: files\nselect:\n  - glob: "notes/*.md"\n    into: things\n')
+    with pytest.raises(SourceError, match=r"^sources/notes.yaml line 4: select\[0\]\.into: a record lands in no "
+                                          r"collection, and an article reads the records that carry its keys: delete into"):
+        read_source(path)
