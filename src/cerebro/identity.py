@@ -11,7 +11,7 @@ from .article import Identity
 from .connector import Record
 from .store import Store, own_key
 
-__all__ = ["ADMITTED_FROM", "OWN_WEIGHED", "admitted_from", "follow", "in_working_set", "linked_keys",
+__all__ = ["ADMITTED_FROM", "OWN_WEIGHED", "admitted_from", "follow", "in_working_set",
            "naming_keys", "redirects", "working"]
 
 
@@ -44,13 +44,6 @@ def follow(id: str, moved: dict[str, str]) -> str:
         id = moved[id]
         seen.add(id)
     return id
-
-
-def linked_keys(record: Record) -> dict[str, list[str]]:
-    """The keys a record is kept under in `keys:<source>`: its own, and each id it links to under each key it
-    carries."""
-    return {key: [*values, *(id for id in record.links if id and id not in values)]
-            for key, values in record.keys.items()}
 
 
 def naming_keys(record: Record) -> dict[str, list[str]]:

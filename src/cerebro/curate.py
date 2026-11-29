@@ -46,21 +46,19 @@ from .budget import Ledger
 from .caller import Caller
 from .clock import Clock, stamp, system_clock
 from .compile import agent_surface, drop_material, keep_judge, run_agent, unmirrored
-from .connector import NOBODY, Connector, Ours, Record, one_line
+from .connector import Connector, Record, one_line
 from .errors import CerebroError
 from .evidence import Evidence, Item, KeepJudge, Starter, digest, gather
 from .facts import SAVED, Extraction, _utc, record_name
 from .fetch import askable, fetch_tool
 from .held import (
     FIRST_RUN_KEY,
-    own_names,
     passed_first_run,
     pinned_waiting,
 )
 from .identity import ADMITTED_FROM, admitted_from, follow, naming_keys, redirects, working
 from .lookup import LINKED, Lookup, reads
 from .models import Decider, ModelSpec
-from .project import read_ours
 from .records import (
     APPLIES,
     TOLD,
@@ -779,10 +777,8 @@ class _Curation:
         self.collection = agent.target if agent is not None else ""
         self.caller = Caller(agent.id, "agent") if agent is not None else caller or Caller("you", "person")
         self.authority = (agent.authority if agent is not None else None) or Authority()
-        self.ours: Ours = NOBODY  # who is on the workspace's own side
         self.sources: Mapping[str, Connector] = {}  # the workspace's sources by name, whose records an admit names
         self.wake = "hand"  # first, a schedule word, change, or hand: what woke this run
-        self.own: set[str] = set()  # the folded names of the people on that side, as `own_names` gives them
         self.lookup: Lookup | None = None  # what `reject` decides through
         self.answers: list[str] = []  # the proposals the act under way answers, which each row it files cites
         self.taken: list[str] = []  # those its act took
@@ -1328,11 +1324,9 @@ def run_curator(agent: Agent, *, lookup: Lookup, store: Store, agent_run: AgentR
         raise CurateError(f"agents/{agent.id}.md curates no collection: a curator is a collection's curator.md")
     done = Curated()
     curation = _Curation(agent, store, clock, done, getattr(lookup, "extraction", None))
-    curation.ours = read_ours(root)
     curation.sources = dict(sources or {})
     first = not store.rows("agent-runs", {"agent": agent.id, "status": "done"})
     curation.wake = "first" if first else wake
-    curation.own = own_names(store, sources or {}, curation.ours)
     curation.lookup = lookup
     tools = _curator_tools(curation, lookup, agent_tools, workspace, sources or {})
     judge = keep_judge(decider, store, clock, ledger, decision, root)

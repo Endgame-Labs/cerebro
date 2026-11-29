@@ -64,9 +64,7 @@ from .curate import (
 from .errors import CerebroError
 from .evidence import DecisionKeepJudge, Evidence, Finished, Item, KeepScores, Launch, digest, gather
 from .facts import Extracted
-from .held import own_names
 from .models import PROVIDERS, TokenCount, cost, price_of
-from .project import read_ours
 from .run import DECIDE_NOTE, NOTHING, _Room, hand_in, instructions, opening
 from .runner import (
     COOLING,
@@ -496,9 +494,7 @@ def _curator(workspace: Cerebro, reading: _Reading, agent: Agent) -> Shown:
 def _curator_view(workspace: Cerebro, reading: _Reading, agent: Agent) -> tuple[_Curation, list[Evidence]]:
     """A curator's view as its run would read it, and the curation it was read through."""
     curation = _Curation(agent, reading.store, workspace.clock, Curated(), reading.facts)  # type: ignore[arg-type]
-    curation.ours = read_ours(workspace.root)
     curation.sources = list(workspace.connectors)
-    curation.own = own_names(reading.store, workspace.connectors, curation.ours)
     return curation, reading.gather(agent, None, [agent.id]) + _beside(curation)
 
 

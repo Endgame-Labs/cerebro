@@ -1420,12 +1420,11 @@ class Decision:
 @dataclass(frozen=True)
 class Ahead:
     """What a pass reads of one source before it decides its records: the ids its listing says are gone, whether the
-    first run holds what was held before, the collections a curator keeps, the ids held before, and, while a first
-    run's build runs, the first day it reads and the records an admit a person accepted names, by source and id."""
+    first run holds what was held before, the ids held before, and, while a first run's build runs, the first day it
+    reads and the records an admit a person accepted names, by source and id."""
 
     gone: Collection[str]
     discovering: bool
-    curated: Collection[str]
     first: Collection[str] = ()
     since: str = ""
     asked: Collection[tuple[str, str]] = ()
@@ -1433,18 +1432,15 @@ class Ahead:
 
 def ahead_of(workspace: Cerebro) -> Ahead:
     """What a pass reads once before it decides any record: whether the first run holds what was held before, as it
-    does while a first-run session is stored and not done, the collections a curator keeps, and, while a first run's
-    build runs, the first day it reads and the records a person asked for."""
+    does while a first-run session is stored and not done, and, while a first run's build runs, the first day it reads
+    and the records a person asked for."""
     session = workspace.store.state(FIRST_RUN_KEY)
     since = first_run_since(workspace.store) if IN_FIRST_BUILD.get() else ""
     yes = [p for p in (proposals(workspace.store, ACCEPTED) if since else [])
            if p.kind == "article.admit" and p.decided_by is not None and p.decided_by.kind == "person"]
     asked = {(str(ref.get("source")), str(ref.get("id"))) for p in yes
              if isinstance(ref := p.payload.get("record"), dict)}
-    return Ahead((), isinstance(session, dict) and session.get("status") != "done",
-                 {agent.target for agent in workspace.agents if agent.role == "curator"} | {
-                     id.split("/")[0] for id in refused_ids(workspace.refused) if id.count("/") == 1 and id.endswith("/curator")},
-                 since=since, asked=asked)
+    return Ahead((), isinstance(session, dict) and session.get("status") != "done", since=since, asked=asked)
 
 
 def decide(workspace: Cerebro, record: Record | Any, ahead: Ahead | None = None) -> Decision:
