@@ -108,7 +108,7 @@ TAKES = {"header_values": {"word": Text("topic", required=True, what="the header
          "notes": {"each": Text("topic", what="the header line each row is a value of"),
                    "with": Text("owner", what="the header line whose values go with it")}}
 NOTES = ("each", "with")  # what a source file's `notes:` names, each a header word
-RECORD_IDS = 20  # the ids of the newest files a `header_values` row lists
+RECORD_IDS = 5  # the ids of the newest files a `header_values` row lists
 
 
 def _word(text: Any) -> str:
