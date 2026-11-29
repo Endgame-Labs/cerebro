@@ -7,7 +7,7 @@ license = "MIT"
 requires-python = ">=3.13"
 dependencies = [
     "click==8.5.1",
-    "factoid @ git+https://github.com/Endgame-Labs/factoid@aca182092755d659a34f3d81d92960e6583f192d",  # an integration commit, pinned exactly, until its release
+    "factoid @ git+https://github.com/Endgame-Labs/factoid@11f649d166cf0a9ab2a3f31a3a1c5655a27fe4c2",  # an integration commit, pinned exactly, until its release
     "httpx>=0.28.1",
     "keyring>=25.7.0",
     "markdown-it-py==4.3.0",
