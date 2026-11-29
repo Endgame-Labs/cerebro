@@ -15,7 +15,7 @@ from cerebro import Cerebro, cli
 from cerebro.caller import Caller
 from cerebro.cli import main
 from cerebro.fakes import FakeConnector, FakeExtraction, ScriptedRun
-from cerebro.records import DecideResult, Proposal, Review, proposals, propose
+from cerebro.records import DecideResult, Proposal, Review, _slug, proposals, propose
 from cerebro.review import Answer, binds, lines, parse, summary, walk
 
 CURATOR = """\
@@ -50,18 +50,11 @@ class Workspace:
 
     def curate(self, *names: str) -> list[str]:
         """Run the curator once on these names, and give the ids of the proposals it filed."""
-        self.calls[:] = [("admit", {"name": name, "reason": f"{name} came up in two notes"}) for name in names]
+        self.calls[:] = [("admit", {"article": f"projects/{_slug(name)}", "frontmatter": {"title": name},
+                                    "reason": f"{name} came up in two notes"}) for name in names]
         done = self.run("agents", "run", "projects/curator")
         assert done.exit_code == 0, done.output
         return [line.split()[1] for line in done.output.splitlines() if line.startswith("proposed")]
-
-    def carry(self) -> None:
-        """Run the curator once, carrying out each accepted admit of its collection by naming it."""
-        with Cerebro(self.root, extraction=FakeExtraction()) as opened:
-            yes = [p for p in proposals(opened.store, "accepted") if p.kind == "article.admit" and not p.applied]
-        self.calls[:] = [("admit", {"name": p.payload["name"], "reason": "Accepted.", "proposals": [p.id]}) for p in yes]
-        done = self.run("agents", "run", "projects/curator")
-        assert done.exit_code == 0, done.output
 
     def waiting(self) -> list[dict[str, Any]]:
         listed = self.run("review", "--json")
@@ -90,7 +83,7 @@ def test_a_person_accepts_rejects_and_skips_what_a_curator_filed_and_each_answer
     assert first["by"] == {"name": "projects/curator", "kind": "agent"} and first["at"]
     assert first["reason"] == "Lumen came up in two notes"
     assert first["change"] == "projects/lumen becomes a new article in the working set"
-    assert first["cites"] == [] and first["payload"]["name"] == "Lumen"
+    assert first["cites"] == [] and first["payload"]["frontmatter"]["title"] == "Lumen"
 
     workspace.at_a_terminal()
     walked = workspace.run("review", input="s\na\nr: kept already\n")
@@ -100,14 +93,12 @@ def test_a_person_accepts_rejects_and_skips_what_a_curator_filed_and_each_answer
     assert "  change   projects/lumen becomes a new article in the working set" in out
     assert "  filed    by projects/curator, a context agent, at " in out
     assert "  why      Lumen came up in two notes" in out
-    assert f"Accepted {harbor}: its curator carries it out on its next run." in out
+    assert f"Accepted {harbor}. projects/harbor is a new article in the working set." in out
     assert f"Rejected {quarry}. The proposer will not raise it again." in out and "Your reason is on the row" in out
     assert ("Done: 1 accepted, 1 rejected, 1 still awaiting review: run cerebro review again to decide it."
             in out.splitlines())
     assert not any(word in out.lower() for word in BANNED)
 
-    assert workspace.article("projects/harbor") is None  # accepted: its curator carries it out
-    workspace.carry()
     assert workspace.article("projects/harbor") is not None and workspace.article("projects/quarry") is None
     assert workspace.curate("Quarry") == []  # the rejected admit is not filed again
     assert [r["id"] for r in workspace.waiting()] == [lumen]  # and the skipped one still waits
@@ -116,7 +107,7 @@ def test_a_person_accepts_rejects_and_skips_what_a_curator_filed_and_each_answer
 def test_a_decision_on_a_proposal_already_decided_is_refused_in_one_line(workspace: Workspace) -> None:
     (lumen,) = workspace.curate("Lumen")
     first = workspace.run("review", "--accept", lumen)
-    assert first.exit_code == 0 and first.output.startswith(f"Accepted {lumen}: its curator carries it out")
+    assert first.exit_code == 0 and first.output.startswith(f"Accepted {lumen}. projects/lumen is a new article")
     again = workspace.run("review", "--reject", lumen)
     assert again.exit_code == 1
     (line,) = again.output.splitlines()  # one line, naming the id and its state
@@ -163,7 +154,6 @@ def test_the_flags_decide_many_ids_with_no_prompt_and_an_id_in_both_is_refused_b
     assert decided.exit_code == 0, decided.output
     assert json.loads(decided.output)["answers"] == {lumen: "decided", quarry: "decided", harbor: "decided"}
     assert workspace.waiting() == []
-    workspace.carry()
     assert workspace.article("projects/quarry") is not None and workspace.article("projects/harbor") is None
     unknown = workspace.run("review", "--accept", "p_nothing")
     assert unknown.exit_code == 1 and unknown.output.startswith("refused  there is no proposal 'p_nothing'")
@@ -174,7 +164,7 @@ def test_a_quit_leaves_the_rest_awaiting_review_and_a_bad_answer_is_asked_again(
     workspace.at_a_terminal()
     walked = workspace.run("review", input="maybe\naccept\nq\n")
     assert walked.exit_code == 0, walked.output
-    assert "answer accept, reject, skip or quit" in walked.output and f"Accepted {lumen}: its" in walked.output
+    assert "answer accept, reject, skip or quit" in walked.output and f"Accepted {lumen}. projects/lumen is" in walked.output
     assert ("Done: 1 accepted, 0 rejected, 2 still awaiting review: run cerebro review again to decide them."
             in walked.output.splitlines())
     assert [r["id"] for r in workspace.waiting()] == [harbor, quarry]
@@ -244,8 +234,8 @@ def test_a_walk_says_each_decision_as_the_caller_and_one_decided_meanwhile_is_re
 
 
 def test_an_admit_shows_its_name_its_keys_and_each_held_record_it_would_bring_in(workspace: Workspace) -> None:
-    workspace.calls[:] = [("admit", {"name": "Lumen renewal", "reason": "an open deal you own",
-                                 "keys": {"salesforce_id": ["006A"]}})]
+    workspace.calls[:] = [("admit", {"article": "projects/lumen-renewal", "reason": "an open deal you own",
+                                 "frontmatter": {"title": "Lumen renewal", "identity": {"salesforce_id": ["006A"]}}})]
     assert workspace.run("agents", "run", "projects/curator").exit_code == 0
     with Cerebro(workspace.root, extraction=FakeExtraction()) as opened:
         opened.store.set_state("held:crm", [{"id": "006A", "keys": {"salesforce_id": ["006A"]},
@@ -283,9 +273,9 @@ def test_binds_matches_an_admits_keys_as_the_store_does_without_regard_to_case_a
             FakeConnector("mail", [mail, note, party])], agent_run=ScriptedRun(lambda prompt: {})) as workspace:
         workspace.run_once()
         by_key = SimpleNamespace(proposal=SimpleNamespace(kind="article.admit", target="things/alder", payload={
-            "keys": {"domain": ["Alder.example"]}}))
+            "frontmatter": {"identity": {"domain": ["Alder.example"]}}}))
         by_title = SimpleNamespace(proposal=SimpleNamespace(kind="article.admit", target="things/birch-yard",
-                                                            payload={"name": "birch yard"}))
+                                                            payload={"frontmatter": {"title": "birch yard"}}))
         assert [row["id"] for row in binds(workspace, by_key)] == ["m1"]
         assert [row["id"] for row in binds(workspace, by_title)] == ["n1"]
 
@@ -293,8 +283,8 @@ def test_binds_matches_an_admits_keys_as_the_store_does_without_regard_to_case_a
 def test_review_json_shows_a_held_records_secret_masked_with_its_binds(workspace: Workspace) -> None:
     from cerebro.fakes import FakeSecrets
 
-    workspace.calls[:] = [("admit", {"name": "Lumen renewal", "reason": "an open deal you own",
-                                 "keys": {"salesforce_id": ["006A"]}})]
+    workspace.calls[:] = [("admit", {"article": "projects/lumen-renewal", "reason": "an open deal you own",
+                                 "frontmatter": {"title": "Lumen renewal", "identity": {"salesforce_id": ["006A"]}}})]
     assert workspace.run("agents", "run", "projects/curator").exit_code == 0
     secrets = FakeSecrets({"github": "ghp_kept_secret_123456"})
     workspace.monkeypatch.setattr(cli, "open_workspace", lambda folder: Cerebro(folder, extraction=FakeExtraction(),
@@ -326,7 +316,8 @@ def second_curator(workspace: Workspace, *names: str) -> list[str]:
     """A second held curator, places, run once on these names: the ids of what it filed."""
     (workspace.root / "agents" / "places").mkdir(parents=True, exist_ok=True)
     (workspace.root / "agents" / "places" / "curator.md").write_text(CURATOR.replace("projects", "places"))
-    workspace.calls[:] = [("admit", {"name": name, "reason": f"{name} came up in two notes"}) for name in names]
+    workspace.calls[:] = [("admit", {"article": f"places/{_slug(name)}", "frontmatter": {"title": name},
+                                     "reason": f"{name} came up in two notes"}) for name in names]
     done = workspace.run("agents", "run", "places/curator")
     assert done.exit_code == 0, done.output
     return [line.split()[1] for line in done.output.splitlines() if line.startswith("proposed")]
@@ -366,7 +357,8 @@ def test_accept_from_decides_each_curator_on_its_own_and_one_alone_with_nothing_
     mixed = workspace.run("review", "--accept-from", "agents/projects/curator.md", "--accept-from",
                           "agents/places/curator.md")
     assert mixed.exit_code == 0, mixed.output
-    assert mixed.output.splitlines() == [f"Accepted {east[0]}: its curator carries it out on its next run.", skipped]
+    assert mixed.output.splitlines() == [f"Accepted {east[0]}. places/east is a new article in the working set.",
+                                         skipped]
     assert workspace.waiting() == []
 
 
@@ -588,7 +580,6 @@ def test_a_mistyped_id_beside_reject_from_decides_nothing_and_the_curators_admit
     kept = workspace.run("review", "--reject-from", "agents/projects/curator.md", "--accept", lumen)
     assert kept.exit_code == 0, kept.output
     assert workspace.waiting() == []
-    workspace.carry()
     assert workspace.article("projects/lumen") is not None
 
 
@@ -731,7 +722,7 @@ def test_a_facts_layer_that_refuses_once_the_store_has_kept_the_line_is_named_wi
     done = workspace.run("review", "--accept", f"{lumen},p_retract00001,p_retract00002")
     assert done.exit_code == 1
     assert done.output.splitlines() == [
-        f"Accepted {lumen}: its curator carries it out on its next run.",
+        f"Accepted {lumen}. projects/lumen is a new article in the working set.",
         f"Accepted p_retract00001. Withdrew {one}.",
         (f"Accepted p_retract00002. The facts layer kept {two}: the facts layer is read only: {two} stays. So {two} "
          "still stands, though p_retract00002 is accepted: deciding p_retract00002 again changes nothing, and the "
@@ -778,8 +769,8 @@ def line_seed(workspace: Workspace) -> tuple[list[str], list[str]]:
     then proposals waiting whose landing hangs on each other: new admits, an admit of an article a merge would take,
     merges that chain or meet, an archive of an article not yet admitted, two withdrawals of one fact. Gives the ids
     a line picks from, and the ids already decided."""
-    workspace.calls[:] = [("admit", {"name": n, "keys": {"domain": [f"{n.lower()}.example"]} if n == "Harbor" else {},
-                                 "reason": f"{n} came up"}) for n in ("Lumen", "Harbor", "Quarry", "Delta", "Done",
+    workspace.calls[:] = [("admit", {"article": f"projects/{n.lower()}", "frontmatter": {"title": n, "identity": {
+        "domain": [f"{n.lower()}.example"]} if n == "Harbor" else {}}, "reason": f"{n} came up"}) for n in ("Lumen", "Harbor", "Quarry", "Delta", "Done",
                                                                       "Gone")]
     done = workspace.run("agents", "run", "projects/curator")
     ids = [line.split()[1] for line in done.output.splitlines() if line.startswith("proposed")]
@@ -789,7 +780,7 @@ def line_seed(workspace: Workspace) -> tuple[list[str], list[str]]:
 
     def admit(id: str, name: str, n: int, keys: dict[str, list[str]] | None = None) -> Proposal:
         return Proposal(id, "article.admit", f"projects/{name.lower()}", by, at.format(n),
-                        payload={"name": name, "keys": keys or {}}, reason="came up")
+                        payload={"frontmatter": {"title": name, "identity": keys or {}}}, reason="came up")
 
     def merge(id: str, a: str, b: str, n: int) -> Proposal:
         return Proposal(id, "article.merge", f"projects/{a}", by, at.format(n), payload={"with": f"projects/{b}"},
@@ -917,7 +908,7 @@ def test_a_proposal_an_earlier_one_of_the_line_withdraws_is_refused_as_failed_an
     filed(workspace, Proposal("p_rr0000000001", "record.retract", "r_note00000001", by, "2026-11-19T09:00:00Z",
                           cites=["r_note00000001"], reason="wrong"),
           Proposal("p_cites0000001", "article.admit", "projects/lumen", by, "2026-11-19T09:00:01Z",
-                   payload={"name": "Lumen", "keys": {}}, cites=["r_note00000001"], reason="the note"))
+                   payload={"frontmatter": {"title": "Lumen"}}, cites=["r_note00000001"], reason="the note"))
     before = state(workspace)
     said = workspace.run("review", "--accept", "p_rr0000000001,p_cites0000001", "--json")
     assert said.exit_code == 1 and json.loads(said.output)["answers"] == {"p_cites0000001": "failed"}
@@ -970,15 +961,15 @@ class Screen:
                     f"{target.partition('/')[0]}/curator", "agent"), at="2026-11-20T09:00:00Z", payload=payload,
                     reason="came up twice"))
 
-            file("p_birch", "article.admit", "things/birch", {"name": "Birch", "keys": {"code": ["bx1"]}})
+            file("p_birch", "article.admit", "things/birch", {"frontmatter": {"title": "Birch", "identity": {"code": ["bx1"]}}})
             workspace.decide(cli.YOU, accept=["p_birch"])
-            file("p_alder", "article.admit", "things/alder", {"name": "Alder"})
-            file("p_cog", "article.admit", "parts/alder-cog", {"name": "Alder cog",
-                                                               "fields": {"linked": ["things/alder"]}})
-            file("p_pin", "article.admit", "parts/birch-pin", {"name": "Birch pin",
-                                                               "fields": {"linked": ["things/birch"]}})
-            file("p_nut", "article.admit", "parts/birch-nut", {"name": "Birch nut",
-                                                               "fields": {"linked": ["things/birch"]}})
+            file("p_alder", "article.admit", "things/alder", {"frontmatter": {"title": "Alder"}})
+            file("p_cog", "article.admit", "parts/alder-cog", {"frontmatter": {"title": "Alder cog",
+                                                                               "linked": ["things/alder"]}})
+            file("p_pin", "article.admit", "parts/birch-pin", {"frontmatter": {"title": "Birch pin",
+                                                                               "linked": ["things/birch"]}})
+            file("p_nut", "article.admit", "parts/birch-nut", {"frontmatter": {"title": "Birch nut",
+                                                                               "linked": ["things/birch"]}})
             file("p_arch", "article.archive", "things/birch", {})
             # the first run's list left the nut waiting: linked or not, it is not selected by default again
             workspace.store.set_state("cerebro:first-run", {"status": "done", "offered": ["p_nut"]})
@@ -1036,10 +1027,8 @@ def test_approve_on_the_screen_takes_only_what_is_ticked_and_r_rejects_a_row_wit
     assert done.output.splitlines() == [
         ("Rejected p_pin. The proposer will not raise it again. Your reason is on the row, for the proposer to "
          "read on its next run."),
-        "Approved p_alder: its curator carries it out on its next run.",
-        "Done: 1 approved, 1 rejected. 3 are still waiting.", *(
-            f"waiting   {id} admit of things/{id[2:]}: accepted, not carried out yet: its curator carries it out on its "
-            "next run" for id in ("p_birch", "p_alder"))]
+        "Approved p_alder. things/alder is a new article in the working set.",
+        "Done: 1 approved, 1 rejected. 3 are still waiting."]
 
 
 def test_a_row_decided_while_the_screen_is_open_stands_and_approve_lands_the_rest_of_what_is_ticked(
@@ -1055,7 +1044,7 @@ def test_a_row_decided_while_the_screen_is_open_stands_and_approve_lands_the_res
     monkeypatch.setattr("cerebro.first_run_list.draw", meanwhile)
     done = screen.review(("enter",))
     assert done.exit_code == 0, done.output
-    assert done.output.splitlines()[:3] == ["Approved p_cog: its curator carries it out on its next run.",
+    assert done.output.splitlines()[:3] == ["Approved p_cog. parts/alder-cog is a new article in the working set.",
                                             "p_pin is already rejected",
                                             "Done: 1 approved, 0 rejected. 2 are still waiting."]
     assert {id: status for id, (status, _) in screen.status().items()} == {

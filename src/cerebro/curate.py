@@ -274,8 +274,10 @@ def left_first_run(store: Store) -> bool:
 def renewed(store: Store, sources: Collection[str], article: str, payload: Mapping[str, Any], since: str) -> bool:
     """Whether something new names what a deferred admit of `article` named: a record one of `sources` holds, dated
     after `since`, that the admit's keys or name would bind. A deferral holds until then."""
-    keys = {str(k): list(v) for k, v in dict(payload.get("keys") or {}).items() if isinstance(v, list)}
-    name = str(payload.get("name") or payload.get("title") or "")
+    front = dict(payload.get("frontmatter") or payload)
+    keys = {str(k): list(v) for k, v in dict(front.get("identity") or front.get("keys") or {}).items()
+            if isinstance(v, list)}
+    name = str(front.get("title") or front.get("name") or "")
     for source in sources:
         for row in store.state(f"held:{source}") or []:
             record = record_from(row)
@@ -708,8 +710,11 @@ def _restate(store: Store, article: Identity, front: Mapping[str, Any], by: Call
 
 
 def _free(store: Store, path: str) -> Article | None:
-    """The article an admit's path leads to, refused when it is in the working set: an admit of one makes nothing."""
-    found = store.article(follow(path, redirects(store)))
+    """The article an admit's path holds, or the one a merge folded it into, refused when it is in the working set:
+    an admit of one makes nothing."""
+    found = store.article(path)
+    if found is not None and found.identity.status == "merged":
+        found = store.article(follow(path, redirects(store)))
     if found is not None and found.identity.status == "active":
         raise CurateError(f"admit: {found.identity.id} is in the working set already: edit changes it")
     return found
@@ -1392,7 +1397,8 @@ def _deferred(store: Store, agent: Agent, extraction: Extraction | None, sources
                 p.decided_by.kind != "person" or not turned_down(store, extraction, sources, p.kind, p.target,
                                                                    p.payload):
             continue
-        name = str(p.payload.get("name") or p.payload.get("title") or p.target.rpartition("/")[2])
+        name = str((p.payload.get("frontmatter") or {}).get("title") or p.payload.get("title")
+                   or p.target.rpartition("/")[2])
         why = f": {p.decision_reason}" if p.decision_reason.strip() else ""
         items.append(Item(f"deferred:{p.id}", f"- {name} ({p.target}), deferred by {p.decided_by.name} on "
                                               f"{p.decided_at[:10]}{why}"))

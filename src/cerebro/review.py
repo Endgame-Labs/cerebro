@@ -109,9 +109,10 @@ def binds(workspace: Cerebro, item: Review) -> list[dict[str, Any]]:
     if item.proposal.kind != "article.admit":
         return []
     payload = item.proposal.payload
-    keys = payload.get("keys") if isinstance(payload.get("keys"), dict) else {}
+    front = payload.get("frontmatter") if isinstance(payload.get("frontmatter"), dict) else {}
+    keys = front.get("identity") if isinstance(front.get("identity"), dict) else {}
     keys = {str(k): v for k, v in keys.items() if isinstance(v, list)}
-    title = str(payload.get("name") or payload.get("title") or "")
+    title = str(front.get("title") or payload.get("title") or "")
     if not keys and not title:
         return []
     found = []

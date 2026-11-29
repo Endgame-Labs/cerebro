@@ -153,8 +153,8 @@ def carried(act: tuple[str, dict[str, Any]], id: str) -> tuple[str, dict[str, An
     return act[0], {**act[1], "proposals": [id]}
 
 
-ARCHIVE = ("archive", {"article": "Alder", "reason": "no activity since spring"})
-MERGE = ("merge", {"article": "Alder", "other": "Alder Works", "reason": "one thing under two names"})
+ARCHIVE = ("archive", {"article": "things/alder", "reason": "no activity since spring"})
+MERGE = ("merge", {"article": "things/alder", "other": "things/alder-works", "reason": "one thing under two names"})
 
 
 @pytest.mark.parametrize("act", [ARCHIVE, MERGE], ids=["archive", "merge"])
@@ -184,10 +184,8 @@ def test_a_starter_curators_act_waits_is_counted_shown_and_once_approved_lands_a
     assert f"{row['id']}  1 of 1, awaiting review" in walked.output
     assert f"  change   {row['change']}" in walked.output and row["change"]
     assert f"  why      {act[1]['reason']}" in walked.output
-    assert f"Accepted {row['id']}: its curator carries it out on its next run." in walked.output
-    assert space.state() == before and space.waiting() == []
-    space.curate(carried(act, row["id"]))
-    assert space.state() == landed and landed != before  # carried out, it lands as it would have on its own
+    assert f"Accepted {row['id']}. things/" in walked.output and space.waiting() == []
+    assert space.state() == landed and landed != before  # the yes lands it as stated, as it would have on its own
 
 
 def rejected(space: Workspace, act: tuple[str, dict[str, Any]]) -> dict[str, Any]:
@@ -225,8 +223,8 @@ def test_a_decision_with_no_reason_is_not_told(
 
 # -- one act on one article waits once, and a caller's decision of it holds for every proposer -----------------------
 
-ALDER_WITH_BIRCH = ("merge", {"article": "Alder", "other": "Birch", "reason": "one thing under two names"})
-WORKS_WITH_ALDER = ("merge", {"article": "Alder Works", "other": "Alder", "reason": "one thing under two names"})
+ALDER_WITH_BIRCH = ("merge", {"article": "things/alder", "other": "things/birch", "reason": "one thing under two names"})
+WORKS_WITH_ALDER = ("merge", {"article": "things/alder-works", "other": "things/alder", "reason": "one thing under two names"})
 
 
 def held(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Workspace:
@@ -290,17 +288,15 @@ def decided_row(space: Workspace, id: str) -> Any:
 def test_a_waiting_archive_of_a_thing_a_person_merged_away_since_is_closed_when_approved(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     space = held(tmp_path, monkeypatch)
-    space.curate(("archive", {"article": "Alder Works", "reason": "no activity since spring"}))
+    space.curate(("archive", {"article": "things/alder-works", "reason": "no activity since spring"}))
     (row,) = space.waiting()
     space.curate(carried(MERGE, person_tells(space, "merge", "things/alder", "merge this with things/alder-works")))
     assert redirects_of(space) == {"things/alder-works": "things/alder"}
     shown = [r for r in space.waiting() if r["id"] == row["id"]]
     assert not shown or "nothing" in shown[0]["change"], shown
-    assert space.run("review", "--accept", row["id"]).exit_code == 0
-    space.calls[:] = []
-    passed = space.run("serve", "--once")
-    assert f"{row['id']} archive of things/alder-works: withdrawn, as" in passed.output, passed.output
-    assert decided_row(space, row["id"]).status == "withdrawn"  # closed before its curator's run is paid for
+    closed = space.run("review", "--accept", row["id"])
+    assert closed.exit_code == 0 and f"Closed {row['id']}: things/alder-works was merged into" in closed.output
+    assert decided_row(space, row["id"]).status == "withdrawn"  # closed by the yes, with no curator run
     one_state(space)
     assert space.state()["articles"]["things/alder-works"][0] == "merged"
 
@@ -322,14 +318,13 @@ def test_a_waiting_merge_that_would_bring_back_a_thing_a_person_archived_since_s
     space = held(tmp_path, monkeypatch)
     space.curate(MERGE)
     (row,) = space.waiting()
-    space.curate(carried(("archive", {"article": "Alder Works", "reason": "done with it"}),
+    space.curate(carried(("archive", {"article": "things/alder-works", "reason": "done with it"}),
                          person_tells(space, "archive", "things/alder-works", "done with it")))
     (shown,) = space.waiting()
     assert "things/alder-works is archived" in shown["change"] and "back into the working set" in shown["change"], \
         shown["change"]
     walked = space.run("review", input="a\n")
     assert f"  change   {shown['change']}" in walked.output
-    space.curate(carried(MERGE, row["id"]))
     one_state(space)
     assert space.state()["articles"]["things/alder"][0] == "active"
 
@@ -353,18 +348,17 @@ def test_a_second_rejection_of_an_archive_holds_after_a_first_was_lifted(tmp_pat
     assert space.waiting() == []
 
 
-def test_a_link_that_adds_a_key_to_a_thing_in_the_working_set_does_not_close_its_waiting_archive(
+def test_an_edit_of_a_thing_in_the_working_set_does_not_close_its_waiting_archive(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     space = held(tmp_path, monkeypatch)
     space.curate(ARCHIVE)
     (row,) = space.waiting()
-    space.curate(("link", {"article": "Alder", "reason": "Alder came up in two notes",
-                           "keys": {"alias": ["Alder Co"]}}))
-    assert "alias Alder Co added" in space.replies("link")[0], space.replies("link")
+    space.curate(("edit", {"article": "things/alder", "reason": "Alder came up in two notes",
+                           "frontmatter": {"aliases": ["Alder Co"]}}))
+    assert "aliases set" in space.replies("edit")[0], space.replies("edit")
     (shown,) = space.waiting()
     assert shown["change"].startswith("things/alder leaves the working set"), shown["change"]
     assert space.run("review", "--accept", row["id"]).exit_code == 0
-    space.curate(carried(ARCHIVE, row["id"]))
     assert space.state()["articles"]["things/alder"][0] == "archived"
 
 
@@ -410,7 +404,7 @@ def test_a_decision_is_told_once_though_its_row_is_written_again(tmp_path: Path,
 def test_a_merge_of_a_thing_merged_away_since_says_on_its_change_line_that_it_changes_nothing(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     space = held(tmp_path, monkeypatch)
-    space.curate(MERGE, ("merge", {"article": "Alder Works", "other": "Birch", "reason": "one thing"}))
+    space.curate(MERGE, ("merge", {"article": "things/alder-works", "other": "things/birch", "reason": "one thing"}))
     first, _ = space.waiting()
     assert space.run("review", "--accept", first["id"]).exit_code == 0
     space.curate(carried(MERGE, first["id"]))

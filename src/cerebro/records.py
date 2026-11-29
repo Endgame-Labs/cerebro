@@ -1494,10 +1494,15 @@ def _fault(store: Store, caller: Caller, id: str, row: Proposal | None, root: Pa
     return None
 
 
-def stated(row: Proposal) -> bool:
-    """Whether a row states its act in full: its own collection's curator filed it, so a yes applies it as it stands.
-    Any other admit, edit, archive, merge or split asks for judgment, which the collection's curator gives."""
-    return row.by.kind == "agent" and row.by.name == f"{row.target.rpartition('/')[0]}/curator"
+def stated(store: Store, row: Proposal) -> bool:
+    """Whether a row states its act in full, so a yes applies it as it stands: its own collection's curator filed
+    it, or a curator filed it as an admit in proposal mode, as every admit of the first run is. Any other admit, edit,
+    archive, merge or split asks for judgment, which the collection's curator gives."""
+    from .curate import proposing  # imported here, as in `_apply`
+
+    return row.by.kind == "agent" and row.by.name.endswith("/curator") and (
+        row.by.name == f"{row.target.rpartition('/')[0]}/curator"
+        or row.kind == "article.admit" and proposing(store, row.by.name))
 
 
 def _accept(store: Store, extraction: Extraction | None, caller: Caller, decision: Decision, row: Proposal,
@@ -1507,9 +1512,12 @@ def _accept(store: Store, extraction: Extraction | None, caller: Caller, decisio
     anything else is applied now."""
     decided = replace(row, status=ACCEPTED, decided_by=caller, decided_at=at, decision_reason=decision.reason)
     note = "its curator carries it out on its next run."
-    if row.kind not in APPLIES or stated(row):
+    if row.kind not in APPLIES or stated(store, row):
         try:
             decided.applied, note = _apply(store, extraction, decided, at)
+        except Gone as error:  # what it names was archived, merged or taken out since: the yes closes it
+            propose(store, replace(decided, status=WITHDRAWN, decision_reason=str(error)))
+            return f"Closed {row.id}: {error}."
         except CerebroError as error:
             raise _NotApplied(str(error)) from error
     propose(store, _landing(extraction, decided))
@@ -1687,7 +1695,7 @@ def _change(store: Store, extraction: Extraction | None, p: Proposal) -> str:
                 f"so {into} becomes a new article in the working set")
         else:
             said = f"{id} joins the working set again" if found else f"{id} becomes a new article in the working set"
-        return said + _stated(p)
+        return said
     if p.kind == "article.archive":
         from .curate import moot_archive  # imported here, as in `_apply`
 

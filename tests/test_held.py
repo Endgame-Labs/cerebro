@@ -24,7 +24,7 @@ from cerebro.first_run import run as first_run
 from cerebro.held import LIST_MAX, held_for
 from cerebro.held import entry as held_entry
 from cerebro.lookup import StoreLookup
-from cerebro.records import Decision, decide, proposals
+from cerebro.records import Decision, _slug, decide, proposals
 from cerebro.run import AgentRun, Run
 
 NOW = datetime(2026, 11, 17, 9, tzinfo=UTC)
@@ -102,7 +102,7 @@ class Carries(PerAgent):
 
         if agent.id not in self.calls:
             self.calls[agent.id] = [
-                ("admit", {"name": p.payload.get("name") or p.payload.get("title"), "keys": p.payload.get("keys") or {},
+                ("admit", {"article": p.target, "frontmatter": {"title": p.payload.get("title") or p.target},
                            "reason": "accepted", "proposals": [p.id]}) for p in proposals(self.store, "accepted")
                 if p.kind == "article.admit" and not carried_out(p) and p.target.startswith(agent.target + "/")]
         return super().run(agent, evidence, tools, budget)
@@ -246,8 +246,9 @@ def test_a_held_record_leaves_the_list_the_moment_it_is_admitted(tmp_path: Path)
     hold(store, deal("006A", "Alder renewal", "2026-11-10T09:00:00Z"), deal("006B", "Initech expansion",
                                                                           "2026-11-12T09:00:00Z"))
     opportunities = curator(agents, "opportunities")
-    done, _ = curate(store, opportunities, [("admit", {"name": "Alder renewal", "reason": "an open deal you own",
-                                                       "keys": {"salesforce_id": ["006A"]}})])
+    done, _ = curate(store, opportunities, [("admit", {"article": "opportunities/alder-renewal", "reason": "an open deal you own",
+                                                       "frontmatter": {"title": "Alder renewal",
+                                                                       "identity": {"salesforce_id": ["006A"]}}})])
     assert done.admitted == ["opportunities/alder-renewal"]
     assert [i["id"] for i in listed(store, opportunities)] == ["006B"]  # before any pass prunes the state
 
@@ -309,6 +310,14 @@ FACTS_AND_HELD = ("---\n{authority}evidence:\n  - query: {{ from: facts, window:
                   "  - held: {{}}\nheartbeat: [change]\n---\n\nKeep things.\n")
 
 
+PATHS = {"p1": "things/alder", "p2": "things/birch", "p3": "things/cedar", "c1": "people/pat"}
+
+
+def from_record(id: str, reason: str = "a part", **more: Any) -> tuple[str, dict[str, Any]]:
+    """A curator's admit of the crm record `id` at its path."""
+    return ("admit", {"article": PATHS[id], "record": {"source": "crm", "id": id}, "reason": reason, **more})
+
+
 def a_part(id: str, name: str, key: str = "") -> Record:
     return Record(id=id, source="crm", revision="1", at="2026-11-10T09:00:00Z", keys={"part_id": [key or id]},
                   fields={"name": name, "colour": "blue"}, body=f"{name} is a part.", into="things")
@@ -326,7 +335,7 @@ def acted(root: Path, file: str, crm: FakeConnector, *ids: str, run: PerAgent | 
     workspace = Cerebro(root, store=MemoryStore(), extraction=FakeExtraction(), clock=lambda: NOW, connectors=[crm],
                         agent_run=run)
     workspace.run_once(agents=False)
-    run.calls["things/curator"] = [("admit", {"record": {"source": "crm", "id": id}, "reason": "a part"}) for id in ids]
+    run.calls["things/curator"] = [from_record(id, "a part") for id in ids]
     workspace.run_once()
     return workspace, run
 
@@ -356,7 +365,7 @@ def test_what_a_curators_own_admit_sets_in_motion_never_wakes_it_and_a_record_la
 
     if landing == "late":
         monkeypatch.setattr(extraction, "extract", behind)
-    run.calls["things/curator"] = [("admit", {"record": {"source": "crm", "id": "p1"}, "reason": "a part to keep"})]
+    run.calls["things/curator"] = [from_record("p1", "a part to keep")]
     workspace.run_once()
     if landing == "late":
         crm.add(a_part("p3", "Cedar"))
@@ -391,9 +400,10 @@ OPS = Record(id="n2", source="crm", revision="1", at="2026-11-10T09:00:00Z", key
     (FACTS_AND_HELD.format(authority=ALL), [a_part("p1", "Alder")], None),
     (OWN.format(authority=ALL), [a_part("p1", "Alder"), a_part("p2", "B")], None),
     (MERGES, [a_part("p1", "Alder"), a_part("p2", "Birch")],  # its facts are tied to the article that survives
-     ("merge", {"article": "Alder", "other": "Birch", "reason": "one part"})),
+     ("merge", {"article": "things/alder", "other": "things/birch", "reason": "one part"})),
     (KEYS_AND_FACTS, [a_part("p1", "Alder"), OPS],  # its key shows, and brings n2's fact to Alder on the next pass
-     ("link", {"article": "Alder", "reason": "its ops address", "keys": {"email": ["ops@alder.example"]}}))])
+     ("edit", {"article": "things/alder", "reason": "its ops address",
+               "frontmatter": {"identity": {"email": ["ops@alder.example"]}}}))])
 def test_a_curators_own_act_never_wakes_it(tmp_path: Path, file: str, records: list[Record],
                                            then: tuple[str, dict[str, Any]] | None) -> None:
     workspace, run = acted(tmp_path, file, FakeConnector("crm", records), *(r.id for r in records if r.into))
@@ -428,8 +438,8 @@ def test_a_decision_not_all_one_curators_own_is_news_to_each_curator(tmp_path: P
     workspace = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=lambda: NOW, agent_run=run,
                         connectors=[FakeConnector("crm", [a_part("p1", "Alder"), contact("c1", "Pat", "pat@q.example")])])
     workspace.run_once(agents=False)
-    run.calls = {"things/curator": [("admit", {"record": {"source": "crm", "id": "p1"}, "reason": "a part"})],
-                 "people/curator": [("admit", {"record": {"source": "crm", "id": "c1"}, "reason": "a person"})]}
+    run.calls = {"things/curator": [from_record("p1", "a part")],
+                 "people/curator": [from_record("c1", "a person")]}
     workspace.run_once()
     workspace.decide(Caller("me", "person"), accept=[p.id for p in proposals(workspace.store, "waiting")])
     assert "people/curator" in workspace.run_once().due
@@ -442,7 +452,7 @@ def test_a_first_runs_approval_of_a_curators_last_held_record_never_wakes_it(tmp
     workspace = Cerebro(tmp_path, store=store, extraction=FakeExtraction(), clock=lambda: NOW, agent_run=run,
                         connectors=[FakeConnector("crm", [a_part("p1", "Alder")])])
     workspace.asker = FakeRewriter(lambda data: every_item_ticked(json.dumps(data)))
-    run.calls["things/curator"] = [("admit", {"record": {"source": "crm", "id": "p1"}, "reason": "a part"})]
+    run.calls["things/curator"] = [from_record("p1", "a part")]
     first_run(workspace, choose=Choices.starter, say=lambda line: None)
     assert [a.identity.id for a in workspace.store.query("things")] == ["things/alder"]
     assert [workspace.run_once().skipped.get("things/curator") for _ in range(2)] == [QUIET, QUIET]
@@ -469,12 +479,12 @@ def test_what_changes_outside_the_store_during_a_curators_act_still_wakes_it(tmp
                                                                   a_part("p3", "Cedar"), note])])
     workspace.run_once(agents=False)
     module = sys.modules["cerebro.curate"]  # the package's `curate` names a function
-    admits = [("admit", {"record": {"source": "crm", "id": id}, "reason": "a part"}) for id in ("p1", "p2", "p3")]
+    admits = [from_record(id, "a part") for id in ("p1", "p2", "p3")]
     target, act, calls = module, "apply", admits[:1]
     if merging:  # the merge ties Birch's facts to Alder too, so their store side moves
         run.calls["things/curator"] = admits[:2]
         workspace.run_once()
-        act, calls = "_merge", [("merge", {"article": "Alder", "other": "Birch", "reason": "one part"})]
+        act, calls = "_merge", [("merge", {"article": "things/alder", "other": "things/birch", "reason": "one part"})]
     if how == "words between acts":  # after the admit's write, before the merge's
         target, act, calls = module._Measure, "__call__", admits[2:] + calls
     changes = {"new fact": lambda: extraction.extract(replace(note, id="n2", fields={"subject": "Cedar"}, body="Cedar.")),
@@ -512,11 +522,11 @@ def a_writer_sets(workspace: Cerebro, article: str, value: str) -> None:
 
 def test_a_writers_change_while_a_curator_runs_still_wakes_it(tmp_path: Path) -> None:
     run = Meanwhile()
-    workspace, _ = acted(tmp_path, OWN.format(authority=ALL), FakeConnector("crm", [a_part("p1", "A"), a_part("p2", "B")]),
+    workspace, _ = acted(tmp_path, OWN.format(authority=ALL), FakeConnector("crm", [a_part("p1", "Alder"), a_part("p2", "Birch")]),
                          "p1", run=run)
-    run.during = lambda: a_writer_sets(workspace, "things/a", "Won")
-    run.calls["things/curator"] = [("admit", {"record": {"source": "crm", "id": "p2"}, "reason": "a part"})]
-    workspace.connectors["crm"].add(a_part("p3", "C"))  # news, so the curator runs again
+    run.during = lambda: a_writer_sets(workspace, "things/alder", "Won")
+    run.calls["things/curator"] = [from_record("p2", "a part")]
+    workspace.connectors["crm"].add(a_part("p3", "Cedar"))  # news, so the curator runs again
     workspace.run_once()
     workspace.run_once()
     assert "things/curator" in workspace.run_once().due
@@ -531,14 +541,12 @@ def test_a_curators_answers_wake_neither_it_nor_the_proposer(tmp_path: Path, ans
     workspace = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=lambda: NOW, agent_run=run,
                         connectors=[FakeConnector("crm", [a_part("p1", "Alder"), contact("c1", "Pat", "pat@q.example")])])
     workspace.run_once(agents=False)
-    run.calls["people/curator"] = [("admit", {"name": "Alder", "collection": "things", "reason": "a thing",
-                                              "record": {"source": "crm", "id": "p1"}})]
+    run.calls["people/curator"] = [from_record("p1", "a thing")]
     workspace.run_once()
     [asked] = proposals(workspace.store, "waiting")
     run.calls["things/curator"] = [("reject", {"proposals": [{"id": asked.id, "reason": "not a thing we keep"}]})
                                    if answer == "reject" else
-                                   ("admit", {"record": {"source": "crm", "id": "p1"}, "reason": "a thing we keep",
-                                              "proposals": [asked.id]})]
+                                   from_record("p1", "a thing we keep", proposals=[asked.id])]
     workspace.curate(workspace.agent("things/curator"))
     assert next(p for p in proposals(workspace.store) if p.id == asked.id).status in ("rejected", "accepted")
     skipped = workspace.run_once().skipped
@@ -564,8 +572,8 @@ def test_a_callers_admit_during_a_curators_run_wakes_it_next_pass(tmp_path: Path
     workspace = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=lambda: NOW, agent_run=run,
                         connectors=[FakeConnector("crm", [a_part("p1", "Alder"), a_part("p3", "Cedar")])])
     workspace.run_once(agents=False)
-    run.during = lambda: list(cli._admit_one(workspace, "things/Cedar"))
-    run.calls["things/curator"] = [("admit", {"record": {"source": "crm", "id": "p1"}, "reason": "a part"})]
+    run.during = lambda: workspace.act(cli.YOU, "admit", {"article": "things/cedar", "reason": "by hand"})
+    run.calls["things/curator"] = [from_record("p1", "a part")]
     workspace.run_once()
     assert "things/curator" in workspace.run_once().due
 
@@ -581,7 +589,8 @@ def test_the_opportunities_curator_admits_two_of_three_held_deals_and_the_third_
                     agent_run=run)
     workspace.run_once(agents=False)  # lists and holds the deals; a pass in which the curator ran would make it late
     run.calls["opportunities/curator"] = [
-        ("admit", {"name": name, "reason": "an open deal closing in the next 90 days", "keys": {"salesforce_id": [id]}})
+        ("admit", {"article": f"opportunities/{_slug(name)}", "reason": "an open deal closing in the next 90 days",
+                   "frontmatter": {"title": name, "identity": {"salesforce_id": [id]}}})
         for id, name in (("006C", "Birch Yard pilot"), ("006A", "Alder renewal"))]
     admitted = workspace.run_once()
     shown = run.prompts["opportunities/curator"][-1]
@@ -634,32 +643,13 @@ def a_thing(store: MemoryStore) -> None:
     store.create(Identity("things/alder", "things", "Alder", {"domain": ["alder.example"]}, "active"))
 
 
-def test_a_record_admitted_under_an_articles_name_is_refused_unless_their_event_ids_differ(tmp_path: Path) -> None:
-    agents, store = write_workspace(tmp_path), MemoryStore()
-
-    def meeting(id: str, keys: dict[str, list[str]]) -> Record:
-        return Record(id=id, source="crm", revision="1", at="2026-11-03T09:00:00Z", keys=keys,
-                      fields={"name": "Weekly sync"}, into="things")
-
-    weeks = [meeting(f"evt-1#{day}", {"calendar_event_id": [f"evt-1#{day}"]}) for day in ("20261103", "20261110")]
-    early = meeting("rec-2", {"calendar_event_id": ["evt-1#20261102"]})  # its key took the day before, in UTC
-    hold(store, *weeks, meeting("rec-1", {}), early)
-    things = curator(agents, "things")
-    said = [replies(curate(store, things, [("admit", {"record": {"source": "crm", "id": id}, "name": "Weekly sync",
-                                                      "reason": "a meeting"})])[0])[0]
-            for id in ("evt-1#20261103", "rec-1", "rec-2", "evt-1#20261110")]
-    assert all("things/weekly-sync is in the working set already" in said[n] for n in (1, 2)), said
-    assert {a.identity.id: a.identity.keys.get("calendar_event_id") for a in store.query("things")} == {
-        "things/weekly-sync": ["evt-1#20261103"], "things/weekly-sync-2": ["evt-1#20261110"]}
-
-
 def test_the_people_curator_reading_an_account_admits_a_person_into_people(tmp_path: Path) -> None:
     agents, store = write_workspace(tmp_path), MemoryStore()
     a_thing(store)
     hold(store, contact("003P", "Pat Quill", "pat@alder.example"))
     people = curator(agents, "people")
     done, prompts = curate(store, people, [("admit", {
-        "name": "Pat Quill", "collection": "people", "keys": {"email": ["pat@alder.example"]},
+        "article": "people/pat-quill", "frontmatter": {"title": "Pat Quill", "identity": {"email": ["pat@alder.example"]}},
         "reason": "Director of Operations at Alder, the lead on its project"})])
     assert "Alder" in prompts[0] and "Pat Quill" in prompts[0]  # it read the thing and the held contact
     assert done.admitted == ["people/pat-quill"]
@@ -681,8 +671,10 @@ def test_a_curator_without_authority_may_reject_another_curators_proposal_and_wa
                                           NOW.isoformat(), status="rejected", decided_by=YOU, decided_at=NOW.isoformat()))
     workspace.run_once()
     run.calls["opportunities/curator"] = [
-        ("admit", {"name": "Alder", "collection": "things", "reason": "a thing", "keys": {"domain": ["alder.example"]}}),
-        ("admit", {"name": "Pat Quill", "collection": "people", "reason": "a lead", "keys": {"email": ["p@q.example"]}})]
+        ("admit", {"article": "things/alder", "reason": "a thing", "frontmatter": {"identity": {
+            "domain": ["alder.example"]}}}),
+        ("admit", {"article": "people/pat-quill", "reason": "a lead", "frontmatter": {"title": "Pat Quill", "identity": {
+            "email": ["p@q.example"]}}})]
     workspace.curate(workspace.agent("opportunities/curator"))
     passed = workspace.run_once()
     assert "things/curator" not in passed.skipped and "people/curator" not in passed.skipped  # people holds admit false
@@ -701,11 +693,13 @@ def test_a_keep_apart_is_filed_under_merge_authority_and_a_no_to_it_keeps_nothin
     for name in ("Bolt", "Nut", "Washer", "Pin"):
         store.create(Identity(f"things/{name.lower()}", "things", name, {}, "active"))
     things = curator(agents, "things")
-    curate(store, things, [("merge", {"article": "Bolt", "other": "Washer", "reason": "two parts", "distinct": True})])
+    curate(store, things, [("merge", {"article": "things/bolt", "other": "things/washer", "reason": "two parts",
+                                      "distinct": True})])
     assert [r.data["distinct_from"] for r in store.rows("merges") if "distinct_from" in r.data] == [
         ["things/bolt", "things/washer"]]
     asks = replace(things, authority=Authority(merge=False))
-    done, _ = curate(store, asks, [("merge", {"article": "Bolt", "other": "Nut", "reason": "two", "distinct": True})])
+    done, _ = curate(store, asks, [("merge", {"article": "things/bolt", "other": "things/nut", "reason": "two",
+                                              "distinct": True})])
     [row] = proposals(store, "waiting")
     assert "'note': 'waits for a caller, in p_" in replies(done)[0]
     assert row.payload == {"with": "things/nut", "distinct": True}
@@ -714,12 +708,12 @@ def test_a_keep_apart_is_filed_under_merge_authority_and_a_no_to_it_keeps_nothin
     assert "kept apart" in review(store, YOU)[0].change
     decide(store, YOU, reject=[Decision(row.id, "they are one part")], clock=lambda: NOW)
     assert len([r for r in store.rows("merges") if "distinct_from" in r.data]) == 1
-    merged, _ = curate(store, asks, [("merge", {"article": "Bolt", "other": "Nut", "reason": "one part"})])
+    merged, _ = curate(store, asks, [("merge", {"article": "things/bolt", "other": "things/nut", "reason": "one part"})])
     assert "'proposed'" in replies(merged)[0]  # the no to keeping them apart is no no to merging them
     decide(store, YOU, reject=[p.id for p in proposals(store, "waiting")], clock=lambda: NOW)
-    curate(store, asks, [("merge", {"article": "Bolt", "other": "Pin", "reason": "two", "distinct": True}),
-                         ("merge", {"article": "Bolt", "other": "Pin", "reason": "one part"}),
-                         ("merge", {"article": "Nut", "other": "Washer", "reason": "two", "distinct": True})])
+    curate(store, asks, [("merge", {"article": "things/bolt", "other": "things/pin", "reason": "two", "distinct": True}),
+                         ("merge", {"article": "things/bolt", "other": "things/pin", "reason": "one part"}),
+                         ("merge", {"article": "things/nut", "other": "things/washer", "reason": "two", "distinct": True})])
     accepted = proposals(store, "waiting")
     decide(store, YOU, accept=[p.id for p in accepted], clock=lambda: NOW)
     curate(store, asks, [("merge", {"article": p.target, "other": p.payload["with"], "reason": "asked",
@@ -727,30 +721,8 @@ def test_a_keep_apart_is_filed_under_merge_authority_and_a_no_to_it_keeps_nothin
     assert ["things/bolt", "things/pin"] in [r.data.get("distinct_from") for r in store.rows("merges")]
     assert "merged" in (store.article("things/pin").identity.status, store.article("things/bolt").identity.status)
     done, _ = curate(store, replace(things, authority=Authority(archive=True)), [
-        ("archive", {"article": "Nut", "reason": "gone"})])  # a person's keep-apart is no merge of theirs
-    assert "'archived'" in replies(done)[0]
-
-
-def test_a_persons_no_to_a_link_bars_that_change_alone_and_review_says_what_a_link_changes(tmp_path: Path) -> None:
-    from cerebro.records import review
-    from cerebro.review import lines
-
-    agents, store = write_workspace(tmp_path), MemoryStore()
-    store.create(Identity("people/pat", "people", "Pat", {"code": ["B7"]}, "active"))
-    things, people = curator(agents, "things"), curator(agents, "people")
-
-    def link(by: Agent, keys: dict[str, Any], collection: str = "people") -> str:
-        return replies(curate(store, by, [("link", {"article": "pat", "keys": keys, "reason": "its code",
-                                                    "collection": collection})])[0])[0]
-
-    link(things, {"code": None})
-    [row] = proposals(store, "waiting")
-    shown = lines(review(store, YOU)[0], 1, 1)
-    assert "  change   people/pat: code taken off" in shown, shown
-    decide(store, YOU, reject=[Decision(row.id, "B7 is its code")], clock=lambda: NOW)
-    assert "rejected link of people/pat" in link(things, {"code": None})  # the change the person said no to
-    assert "'proposed'" in link(things, {"code": ["B8"]})
-    assert "'linked'" in link(people, {"code": ["B9"]}, "")
+        ("archive", {"article": "things/nut", "reason": "gone"})])  # a person's keep-apart is no merge of theirs
+    assert "is archived" in replies(done)[0]
 
 
 def test_a_proposal_waiting_elsewhere_leaves_its_curator_awake_to_news_there(tmp_path: Path) -> None:
@@ -764,10 +736,10 @@ def test_a_proposal_waiting_elsewhere_leaves_its_curator_awake_to_news_there(tmp
     for curator_id in ("things/curator", "people/curator"):  # each out of its own first run
         propose(workspace.store, Proposal(f"p_{curator_id[:5]}", "article.archive", "x/y", Caller(curator_id, "agent"),
                                           NOW.isoformat(), status="rejected", decided_by=YOU, decided_at=NOW.isoformat()))
-    run.calls["people/curator"] = [("admit", {"name": "Alder", "collection": "things", "reason": "a thing"})]
+    run.calls["people/curator"] = [("admit", {"article": "things/alder", "reason": "a thing"})]
     workspace.run_once()
     workspace.run_once()
-    run.calls["things/curator"] = [("admit", {"name": "Birch", "reason": "a thing we keep"})]
+    run.calls["things/curator"] = [("admit", {"article": "things/birch", "reason": "a thing we keep"})]
     workspace.curate(workspace.agent("things/curator"))
     assert "people/curator" not in workspace.run_once().skipped  # a new thing is news to it
 
@@ -778,9 +750,9 @@ def test_another_curators_split_is_on_the_list_of_a_curator_without_authority(tm
 
     agents, store = write_workspace(tmp_path), MemoryStore()
     propose(store, Proposal("p_split", "article.split", "people/ann", Caller("things/curator", "agent"),
-                            NOW.isoformat(), payload={"from": "people/pat"}, reason="two people"))
+                            NOW.isoformat(), payload={"text": "two people"}, reason="two people"))
     _, prompts = curate(store, replace(curator(agents, "people"), authority=Authority()), [])
-    assert "- p_split split people/ann, by things/curator: two people" in prompts[0].split(
+    assert '- p_split split people/ann {"text": "two people"}, by things/curator: two people' in prompts[0].split(
         "## Proposals waiting on your collection")[1]
 
 
@@ -790,7 +762,7 @@ def test_a_person_is_not_asked_about_a_proposal_its_collections_curator_holds_an
     with Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=lambda: NOW,
                  agent_run=ScriptedRun(lambda p: {})) as workspace:
         done, _ = curate(workspace.store, workspace.agent("things/curator"), [("admit", {
-            "name": "Pat Quill", "collection": "people", "keys": {"email": ["pat@alder.example"]},
+            "article": "people/pat-quill", "frontmatter": {"identity": {"email": ["pat@alder.example"]}},
             "reason": "the lead on the Alder project"})])
         [asked] = proposals(workspace.store, "waiting")
         assert "'note': 'waits for the curator of people, in p_" in replies(done)[0]
@@ -801,8 +773,9 @@ def test_a_person_is_not_asked_about_a_proposal_its_collections_curator_holds_an
 
 
 @pytest.mark.parametrize("act", [
-    ("admit", {"name": "Weekly"}), ("archive", {"article": "weekly"}), ("link", {"article": "weekly", "keys": {}}),
-    ("merge", {"article": "weekly", "other": "daily"}), ("split", {"article": "weekly"})])
+    ("admit", {"article": "pat-quill"}), ("archive", {"article": "weekly"}), ("edit", {"article": "weekly"}),
+    ("merge", {"article": "weekly", "other": "daily"}),
+    ("split", {"article": "weekly", "into": [{"article": "things/monthly"}]})])
 def test_an_act_on_another_collection_waits_there_and_a_collection_with_no_curator_refuses_it(
         tmp_path: Path, act: tuple[str, dict[str, Any]]) -> None:
     agents, store = write_workspace(tmp_path), MemoryStore()
@@ -810,33 +783,27 @@ def test_an_act_on_another_collection_waits_there_and_a_collection_with_no_curat
         store.create(Identity(id, id.split("/")[0], id.split("/")[1].capitalize(), {}, "active"))
     store.append("merges", {"at": NOW.isoformat(), "redirect": "people/weekly", "to": "people/daily"})
     name, args = act
-    asked = {**args, "reason": "a report people read", "collection": "reports"}
-    refused, _ = curate(store, curator(agents, "things"), [(name, asked)])
+    asked = {**args, "reason": "a report people read"}
+    there = {"article": f"reports/{args['article']}"} | ({"other": f"reports/{args['other']}"} if "other" in args else {})
+    refused, _ = curate(store, curator(agents, "things"), [(name, asked | there)])
     assert replies(refused) == [refusal("articles/reports has no curator, so it takes no proposal: act in things, or "
                                         "name a collection a curator keeps")]
-    if name == "split":
-        store.set_identity(Identity("people/weekly", "people", "Weekly", {}, "merged"))
-    elif name == "admit":
-        asked = {**asked, "name": "Pat Quill"}
-    done, _ = curate(store, curator(agents, "things"), [(name, {**asked, "collection": "people"})])
+    there = {"article": f"people/{asked['article']}"} | ({"other": f"people/{args['other']}"} if "other" in args else {})
+    done, _ = curate(store, curator(agents, "things"), [(name, asked | there)])
     [row] = proposals(store, "waiting")
     assert (row.kind, row.target.split("/")[0], row.reason) == (f"article.{name}", "people", "a report people read")
     assert "'note': 'waits for the curator of people, in p_" in replies(done)[0]
-    noted, _ = curate(store, curator(agents, "things"), [("admit", {"name": "Ann", "collection": "people",
-                                                                    "instructions": "look", "reason": "x"})])
-    assert "a proposal for people takes none" in replies(noted)[0]
 
 
 def test_an_admit_into_a_collection_the_workspace_does_not_have_is_refused_in_one_line(tmp_path: Path) -> None:
     agents, store = write_workspace(tmp_path), MemoryStore()
     done, _ = curate(store, curator(agents, "things"), [
-        ("admit", {"name": "Pat Quill", "collection": "contacts", "reason": "the lead on a project"}),
-        ("admit", {"name": "Pat Quill", "collection": "../people", "reason": "the lead on a project"})])
+        ("admit", {"article": "contacts/pat-quill", "reason": "the lead on a project"}),
+        ("admit", {"article": "../people/pat-quill", "reason": "the lead on a project"})])
     assert replies(done) == [
-        refusal("articles/contacts is no collection of this workspace: name one it has, or leave collection out to act "
-                "in things"),
-        refusal("collection '../people' is not the name of a folder under articles/: give the name of another "
-                "collection's folder, or leave collection out to act in things")]
+        refusal("articles/contacts is no collection of this workspace: name one it has, or act in things"),
+        refusal("admit: ../people/pat-quill is not a path in slug form: give people/pat-quill, a name in frontmatter's "
+                "title")]
     assert proposals(store) == []
 
 
@@ -861,7 +828,8 @@ def test_a_held_record_shows_its_own_time_and_when_a_pass_first_held_it(tmp_path
 
 def admit_elsewhere(store: MemoryStore, agents: Path, name: str = "Pat Quill") -> str:
     curate(store, curator(agents, "things"), [("admit", {
-        "name": name, "collection": "people", "keys": {"email": [f"{name.split()[0].lower()}@alder.example"]},
+        "article": f"people/{_slug(name)}", "frontmatter": {"title": name, "identity": {
+            "email": [f"{name.split()[0].lower()}@alder.example"]}},
         "reason": "the lead on the Alder project"})])
     return proposals(store, "waiting")[-1].id
 
@@ -878,7 +846,7 @@ def test_a_late_curator_is_not_held_back_for_a_proposal_it_filed_for_another_col
                                               NOW.isoformat(), status="accepted", decided_by=YOU,
                                               decided_at=NOW.isoformat()))
         curate(workspace.store, curator(agents, "opportunities"), [
-            ("admit", {"name": "Alder", "collection": "things", "reason": "a thing"})])
+            ("admit", {"article": "things/alder", "reason": "a thing"})])
         result = PassResult()
         curators_due(workspace, result)
     assert "first list" not in result.skipped.get("opportunities/curator", "")
@@ -913,7 +881,8 @@ def test_a_first_run_round_shows_a_curator_only_the_proposals_waiting_when_the_r
     assert id not in prompts[0]
 
 
-NAMED = {"name": "Patricia Quill", "keys": {"email": ["pat@alder.example"]}, "reason": "a lead"}
+NAMED = {"article": "people/patricia-quill", "frontmatter": {"title": "Patricia Quill", "identity": {
+    "email": ["pat@alder.example"]}}, "reason": "a lead"}
 
 
 @pytest.mark.parametrize("lands", [True, False])
@@ -977,8 +946,8 @@ def test_a_curators_reject_of_an_act_leaves_the_proposals_it_names_waiting(tmp_p
 
     agents, store = write_workspace(tmp_path), MemoryStore()
     propose(store, Proposal("p_aimed", "article.admit", "things/alder", Caller("opportunities/curator", "agent"),
-                            NOW.isoformat(), payload={"name": "Alder"}))
-    curate(store, curator(agents, "things"), [("admit", {**NAMED, "collection": "people", "proposals": ["p_aimed"]})])
+                            NOW.isoformat(), payload={"frontmatter": {"title": "Alder"}}))
+    curate(store, curator(agents, "things"), [("admit", {**NAMED, "proposals": ["p_aimed"]})])
     act = next(p for p in proposals(store, "waiting") if p.by.name == "things/curator")
     curate(store, curator(agents, "people"), [("reject", {"proposals": [{"id": act.id, "reason": "not ours"}]})])
     assert next(p for p in proposals(store) if p.id == "p_aimed").status == "waiting"  # a person's no alone carries
@@ -987,8 +956,8 @@ def test_a_curators_reject_of_an_act_leaves_the_proposals_it_names_waiting(tmp_p
 def test_a_curators_act_closes_no_proposal_it_does_not_name(tmp_path: Path) -> None:
     agents, store = write_workspace(tmp_path), MemoryStore()
     id = admit_elsewhere(store, agents)
-    curate(store, curator(agents, "people"), [("admit", {"name": "Pat Quill", "keys": {"email": ["pat@alder.example"]},
-                                                         "reason": "a lead"})])
+    curate(store, curator(agents, "people"), [("admit", {"article": "people/pat-quill", "frontmatter": {
+        "identity": {"email": ["pat@alder.example"]}}, "reason": "a lead"})])
     assert store.article("people/pat-quill") is not None
     assert next(p for p in proposals(store) if p.id == id).status == "waiting"
 
@@ -1019,9 +988,9 @@ def test_an_act_that_names_a_proposal_of_another_kind_is_refused_whole(tmp_path:
     agents, store = write_workspace(tmp_path), MemoryStore()
     store.create(Identity("people/ann", "people", "Ann", {"email": ["ann@x.example"]}, "active"))
     id = admit_elsewhere(store, agents)
-    done, _ = curate(store, curator(agents, "people"), [("link", {
-        "article": "people/ann", "reason": "the same lead", "keys": {"alias": ["Pat"]}, "proposals": [id]})])
-    assert f"{id} asks for another act than link: turn it down with reject" in replies(done)[0]
+    done, _ = curate(store, curator(agents, "people"), [("edit", {
+        "article": "people/ann", "reason": "the same lead", "frontmatter": {"aliases": ["Pat"]}, "proposals": [id]})])
+    assert f"{id} asks for another act than edit: turn it down with a reason" in replies(done)[0]
     assert next(p for p in proposals(store) if p.id == id).status == "waiting"
     assert "alias" not in store.article("people/ann").identity.keys
     store.create(Identity("people/bo", "people", "Bo", {"email": ["bo@x.example"]}, "active"))
@@ -1033,10 +1002,10 @@ def test_an_act_that_names_a_proposal_of_another_kind_is_refused_whole(tmp_path:
     assert "p_merge asks for another act than keeping two apart" in replies(done)[0]
     yes = tell(store, None, YOU, "archive Bo", target="people/bo", kind="article.archive", clock=lambda: NOW).proposals[0]
     done, _ = curate(store, curator(agents, "people"), [  # a caller's yes is named only by its own act on its own article
-        ("link", {"article": "people/bo", "reason": "x", "keys": {"alias": ["B"]}, "proposals": [yes]}),
+        ("edit", {"article": "people/bo", "reason": "x", "frontmatter": {"aliases": ["B"]}, "proposals": [yes]}),
         ("archive", {"article": "people/ann", "reason": "gone quiet", "proposals": [yes]})])
     assert [line.split(": turn")[0] for line in replies(done)] == [
-        f"{{'refused': '{yes} asks for another act than link",
+        f"{{'refused': '{yes} asks for another act than edit",
         f"{{'refused': '{yes} asks about another article than people/ann"]
     assert next((p.status, p.applied) for p in proposals(store) if p.id == yes) == ("accepted", {})
     assert store.article("people/ann").identity.status == "active" and "alias" not in store.article(
@@ -1055,7 +1024,7 @@ def test_an_act_that_names_a_proposal_about_another_article_is_refused_whole(tmp
     done, _ = curate(store, curator(agents, "people"), [
         ("archive", {"article": "people/ann", "reason": "gone quiet", "proposals": ["p_bo"]}),
         ("merge", {"article": "people/ann", "other": "people/bo", "reason": "one person", "proposals": ["p_pair"]})])
-    assert "p_bo asks about another article than people/ann: turn it down with reject" in replies(done)[0]
+    assert "p_bo asks about another article than people/ann: turn it down with a reason" in replies(done)[0]
     assert store.article("people/ann").identity.status == "active"
     assert {p.id: p.status for p in proposals(store) if p.id in ("p_bo", "p_pair")} == {"p_bo": "waiting",
                                                                                         "p_pair": "accepted"}
@@ -1065,23 +1034,11 @@ def test_an_act_that_names_a_proposal_it_may_not_answer_files_nothing(tmp_path: 
     from cerebro.records import Proposal, propose
 
     agents, store = write_workspace(tmp_path), MemoryStore()
-    propose(store, Proposal("p_you", "article.admit", "people/ann", YOU, NOW.isoformat(), payload={"name": "Ann"}))
-    done, _ = curate(store, curator(agents, "people"), [("admit", {"name": "Bo", "reason": "a lead",
+    propose(store, Proposal("p_you", "article.admit", "people/ann", YOU, NOW.isoformat(), payload={"title": "Ann"}))
+    done, _ = curate(store, curator(agents, "people"), [("admit", {"article": "people/bo", "reason": "a lead",
                                                                     "proposals": ["p_you", "p_none"]})])
     assert "p_you and p_none are not ones you decide" in replies(done)[0]
     assert [(p.id, p.status) for p in proposals(store)] == [("p_you", "waiting")] and store.article("people/bo") is None
-
-
-def test_a_proposal_for_another_collection_carries_the_fields_an_admit_may_set(tmp_path: Path) -> None:
-    agents, store = write_workspace(tmp_path, people=False), MemoryStore()
-    a_thing(store)
-    asked = {"name": "Pat Quill", "collection": "people", "keys": {"email": ["pat@alder.example"]},
-             "reason": "the lead on the Alder project"}
-    refused, _ = curate(store, curator(agents, "things"), [("admit", {**asked, "fields": {"status": "archived"}})])
-    assert "refused" in replies(refused)[0] and proposals(store, "waiting") == []  # a protected field, as on any admit
-    curate(store, curator(agents, "things"), [("admit", {**asked, "fields": {"linked": ["things/alder"]}})])
-    [row] = proposals(store, "waiting")
-    assert row.payload["fields"] == {"linked": ["things/alder"]}
 
 
 def test_a_curator_rejects_only_another_curators_proposals_on_its_collection(tmp_path: Path) -> None:
@@ -1116,37 +1073,21 @@ def test_a_curator_rejects_only_another_curators_proposals_on_its_collection(tmp
     assert (row.status, row.decided_by, row.decision_reason) == ("rejected", Caller("people/curator", "agent"),
                                                                  "a supplier, not a maker")
     again, _ = curate(store, curator(agents, "things"), [("admit", {
-        "name": "Pat Quill", "collection": "people", "reason": "the lead on the Alder project, met twice"})])
+        "article": "people/pat-quill", "reason": "the lead on the Alder project, met twice"})])
     assert "proposed" in replies(again)[0]  # a curator's no bars nothing
 
 
-def test_a_group_given_as_a_key_binds_nothing_and_is_kept_with_the_reason(tmp_path: Path) -> None:
-    agents, store = write_workspace(tmp_path), MemoryStore()
-    done, _ = curate(store, curator(agents, "opportunities"), [
-        ("admit", {"name": "Alder renewal", "keys": {"salesforce_id": ["006A"], "group": ["closing soon"]},
-                   "reason": "an open deal"}),
-        ("admit", {"name": "Birch Yard pilot", "keys": {"salesforce_id": ["006G"]}, "group": "closing soon",
-                   "reason": "an open deal"})])
-    assert done.admitted == ["opportunities/alder-renewal", "opportunities/birch-yard-pilot"]  # two articles, not one
-    assert store.article("opportunities/alder-renewal").identity.keys == {"salesforce_id": ["006A"]}
-    assert [p.reason for p in proposals(store)] == ["an open deal (closing soon)"] * 2
-
-
-def test_a_proposal_of_an_article_the_other_collection_holds_already_is_refused_toward_link(tmp_path: Path) -> None:
+def test_a_proposal_of_an_article_the_other_collection_holds_already_is_refused_toward_edit(tmp_path: Path) -> None:
     agents, store = write_workspace(tmp_path), MemoryStore()
     store.create(Identity("people/pat-quill", "people", "Pat Quill", {"email": ["pat@alder.example"],
                                                                       "slack_channels": ["C1"]}, "active"))
     done, _ = curate(store, curator(agents, "things"), [
-        ("admit", {"name": "Pat Quill", "collection": "people", "reason": "the lead on the Alder project"}),
-        ("admit", {"name": "P. Quill", "collection": "people", "keys": {"email": ["pat@alder.example"]},
-                   "reason": "the lead on the Alder project"}),
-        ("admit", {"name": "Sam Reyes", "collection": "people", "keys": {"slack_channels": ["C1"]},
-                   "reason": "in the Alder channel"})])  # a key a source shares names no one article
-    by_name, by_key, shared = replies(done)
-    assert by_name == refusal("admit: people/pat-quill is in the working set already: to change its keys or links, use "
-                              "link with collection people")
-    assert "email pat@alder.example" in by_key and "use link" in by_key, by_key
-    assert "proposed" in shared and [p.target for p in proposals(store)] == ["people/sam-reyes"], shared
+        ("admit", {"article": "people/pat-quill", "reason": "the lead on the Alder project"}),
+        ("admit", {"article": "people/p-quill", "frontmatter": {"identity": {"email": ["pat@alder.example"]}},
+                   "reason": "the lead on the Alder project"})])  # a key another article has bars nothing
+    by_path, by_key = replies(done)
+    assert by_path == refusal("admit: people/pat-quill is in the working set already: edit changes it")
+    assert "proposed" in by_key and [p.target for p in proposals(store)] == ["people/p-quill"], by_key
 
 
 def test_a_held_list_and_a_proposal_survive_a_pass_that_lets_go_of_a_gone_source_and_agent(tmp_path: Path) -> None:
@@ -1210,8 +1151,7 @@ def test_what_a_held_record_hangs_off_is_listed_in_one_order_whichever_curator_p
         for n in order:
             id, target, by = proposed[n]
             propose(store, Proposal(id, "article.admit", target, Caller(by, "agent"), "2026-11-17T09:00:00Z",
-                                    {"name": target, "keys": {"domain": ["firm.example"]},
-                                     "collection": target.split("/")[0]}))
+                                    {"frontmatter": {"title": target, "identity": {"domain": ["firm.example"]}}}))
         store.set_state("held:crm", [{"id": "r1", "source": "crm", "revision": "1", "at": "2026-11-10T09:00:00Z",
                                       "keys": {"email": ["ann@firm.example"]}, "fields": {}, "body": None,
                                       "into": "parts"}])

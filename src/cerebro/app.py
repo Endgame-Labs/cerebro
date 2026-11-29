@@ -1093,7 +1093,8 @@ class Cerebro:
         acts.sources = list(self.connectors)
         reply = self.masked(acts.acts()[name](**args))
         if "refused" in reply:
-            raise OperationError(f"{name}: {str(reply['refused']).removeprefix(name + ': ')}")
+            line = str(reply["refused"])
+            raise OperationError(line if line.startswith(name) else f"{name}: {line}")
         return reply
 
     def review(self, caller: Caller | None = None) -> list[Review]:

@@ -449,7 +449,8 @@ class Curator(AgentRun):
         if self.fails if agent.role == "curator" else not self.writes:
             raise RuntimeError(f"the provider said: {self.said}")
         calls = [] if agent.role != "curator" or self.done else [
-            ("admit", {"record": {"source": "desk", "id": r.id}, "reason": "It moved.", "group": "desk"})
+            ("admit", {"article": f"things/{r.keys['name'][0].lower()}", "record": {"source": "desk", "id": r.id},
+                       "reason": "It moved. (desk)"})
             for r in ITEMS]
         self.done = self.done or agent.role == "curator"
         return ScriptedRun(lambda prompt: {} if agent.role == "curator" else "It moved.", calls,
@@ -989,7 +990,8 @@ def test_a_title_a_curators_model_writes_with_a_stored_value_in_it_is_refused_an
 
     def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         if not any(isinstance(m, ModelResponse) for m in messages):
-            return ModelResponse(parts=[ToolCallPart("admit", {"name": f"Juniper {secret}", "reason": "It moved."})])
+            return ModelResponse(parts=[ToolCallPart("admit", {"article": "things/juniper", "frontmatter": {
+                "title": f"Juniper {secret}"}, "reason": "It moved."})])
         said.append(str(messages[-1]))
         return ModelResponse(parts=[TextPart("Done.")])
 
@@ -1009,13 +1011,14 @@ HELD_IN_ID = [f"Juniper {SECRETS['spaced']}", "Juniper quarzite7_VELLUM9.drifted
 def test_an_admit_whose_id_would_hold_a_stored_value_however_slugged_is_refused_and_keeps_nothing(
         tmp_path: Path, typed: str) -> None:
     from cerebro.errors import CerebroError
-    from cerebro.records import admit_by_hand
+    from cerebro.records import _slug
 
     root = first_workspace(tmp_path / "ws")
     with Cerebro(root, trusted=True, extraction=FakeExtraction(), secrets=FakeSecrets(SECRETS),
                  decider=FakeDecider(), clock=lambda: DAY) as workspace:
         lines = []
-        for admit in (lambda: admit_by_hand(workspace.store, workspace.extraction, YOU, "things", typed),
+        for admit in (lambda: workspace.act(YOU, "admit", {"article": f"things/{_slug(typed)}", "reason": "by hand",
+                                                           "frontmatter": {"title": typed}}),
                       lambda: workspace.tell(YOU, "Admit it.", f"things/{typed}", kind="article.admit")):
             with pytest.raises(CerebroError) as refused:
                 admit()
@@ -1030,10 +1033,12 @@ def test_an_admit_whose_id_would_hold_a_stored_value_however_slugged_is_refused_
 
 
 @pytest.mark.parametrize(("tool", "asked", "refused"), [
-    ("admit", {"name": HELD_IN_ID[1]}, "its name holds"),
-    ("admit", {"name": "Birch", "keys": {"code": [SECRETS["plain"]]}}, "its code key holds"),
-    ("admit", {"name": "Birch", "collection": "parts", "keys": {"code": [SECRETS["plain"]]}}, "its code key holds"),
-    ("link", {"article": "things/juniper", "keys": {"code": [SECRETS["plain"]]}}, "its code key holds")])
+    ("admit", {"article": "things/juniper-quarzite7-vellum9-drifted", "frontmatter": {"title": HELD_IN_ID[1]}},
+     "its name holds"),
+    ("admit", {"article": "things/birch", "frontmatter": {"identity": {"code": [SECRETS["plain"]]}}}, "its code key holds"),
+    ("admit", {"article": "parts/birch", "frontmatter": {"identity": {"code": [SECRETS["plain"]]}}}, "its code key holds"),
+    ("edit", {"article": "things/juniper", "frontmatter": {"identity": {"code": [SECRETS["plain"]]}}},
+     "its code key holds")])
 def test_an_agents_admit_whose_id_would_hold_a_stored_value_the_mask_misses_or_whose_key_holds_one_is_refused(
         tmp_path: Path, tool: str, asked: dict[str, Any], refused: str) -> None:
     from pydantic_ai.messages import TextPart

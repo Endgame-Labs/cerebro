@@ -14,7 +14,6 @@ from __future__ import annotations
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -27,7 +26,7 @@ from cerebro.curate import in_scope, run_curator
 from cerebro.facts import Fact, Mention
 from cerebro.fakes import FakeConnector, FakeDecider, FakeExtraction, MemoryStore, ScriptedRun
 from cerebro.held import held_for, waits_for_own
-from cerebro.identity import bound_to, link, reached, ties, would_bind
+from cerebro.identity import bound_to, link, reached, ties
 from cerebro.lookup import StoreLookup
 from cerebro.source import Select, SourceFile
 
@@ -39,12 +38,12 @@ def _hold(store: MemoryStore, source: str, *records: Record) -> None:
     store.set_state(f"held:{source}", [asdict(r) | {"body": None, "by": None} for r in records])
 
 
-def _admit(store: MemoryStore, root: Path, record: Record | None, **more: Any) -> str:
+def _admit(store: MemoryStore, root: Path, record: Record, article: str) -> str:
     (root / "agents" / "parts").mkdir(parents=True, exist_ok=True)
     (root / "agents" / "parts" / "curator.md").write_text(CURATOR)
-    ref = {"record": {"source": record.source, "id": record.id}} if record else {}
-    run = ScriptedRun(lambda p: {}, [("admit", {**ref, "reason": "a part we keep", **more})])
-    source = record.source if record else "src"
+    run = ScriptedRun(lambda p: {}, [("admit", {"article": article, "record": {"source": record.source, "id": record.id},
+                                                "reason": "a part we keep"})])
+    source = record.source
     done = run_curator(load_agent(root / "agents" / "parts" / "curator.md", root / "agents"),
                        lookup=StoreLookup(store, FakeExtraction(), clock=lambda: NOW), store=store, agent_run=run,
                        root=root, functions={}, agent_tools={}, clock=lambda: NOW,
@@ -57,70 +56,6 @@ def _part(id: str, *addresses: str, **keys: list[str]) -> Record:
                   keys={"part_id": [id], "email": sorted(addresses),
                         "domain": sorted({a.rpartition("@")[2] for a in addresses}), **keys},
                   fields={"title": f"Part {id}"}, into="parts", carried=["email", "domain"])
-
-
-def test_an_admit_by_record_takes_the_keys_that_name_it_and_a_later_record_of_the_same_parties_stays_held(
-        tmp_path: Path) -> None:
-    store = MemoryStore()
-    first, other, same = _part("1", "ann@alder.example"), _part("2", "bo@alder.example"), _part("3", "ann@alder.example")
-    _hold(store, "src", first, other, same)
-    assert "'admitted': 'parts/part-1'" in _admit(store, tmp_path, first, keys=first.keys)  # as its held line shows
-    assert store.article("parts/part-1").identity.keys == {"part_id": ["1"]}  # nothing it only carries
-    assert bound_to(store, first) == ["parts/part-1"]
-    assert {h.id for h in held_for(store, "parts", ["src"]).items} == {"2", "3"}
-    fact = Fact("f3", "Ann said the order ships Friday.", "Ann", "fact", "", "src", same.id)
-    assert link(store, fact, same) == []  # a fact of a later record is not the first one's
-
-
-@pytest.mark.parametrize("by_record", [False, True])  # an admit by record takes the name as a key
-def test_a_record_that_shares_only_its_name_with_an_article_binds_it_only_when_no_key_that_names_one_thing_differs(
-        tmp_path: Path, by_record: bool) -> None:
-    store = MemoryStore()
-    store.weights = {"code": 100, "serial": 100}  # declared by a source to name one thing: never `tag`
-    one, other, bare = (Record(id=id, source="src", revision="1", keys={"name": ["Unit 7"], **keys}, into="parts")
-                        for id, keys in (("1", {"code": ["A1"]}), ("2", {"code": ["A2"]}),
-                                         ("3", {"serial": ["S9"], "tag": ["blue"]})))
-    carrier = replace(bare, id="4", keys={"name": ["Unit 7"], "serial": ["S4"], "code": ["A9"]}, carried=["code"])
-    _hold(store, "src", one, other, bare, carrier)  # a key the record only carries tells nothing apart
-    keys = one.keys if by_record else {"code": ["A1"], "tag": ["red"]}
-    assert [r.id for r in (one, other, bare, carrier) if would_bind(store, "parts/unit-7", keys, "Unit 7", r)] == ["1", "3", "4"]
-    admitted = _admit(store, tmp_path, one) if by_record else _admit(store, tmp_path, None, name="Unit 7", keys=keys)
-    assert "'admitted': 'parts/unit-7'" in admitted
-    assert [h.id for h in held_for(store, "parts", ["src"]).items] == ["2"]
-    assert link(store, Fact("f2", "It ships Friday.", "", "fact", "", "src", other.id), other) == []  # read all the same
-    assert "'admitted': 'parts/unit-7-2'" in _admit(store, tmp_path, other)  # a thing of its own
-    gone = store.article("parts/unit-7-2").identity
-    gone.status = "archived"
-    store.set_identity(gone)
-    _hold(store, "src", replace(other, revision="2"))
-    assert "'admitted': 'parts/unit-7-2'" in _admit(store, tmp_path, other)  # back by its own record: no merge asked
-
-
-def test_a_record_that_shares_a_key_with_an_article_is_another_thing_while_a_stronger_key_differs(
-        tmp_path: Path) -> None:
-    store = MemoryStore()
-    store.weights = {"code": 100, "domain": 10}  # two things may share a domain, never a code
-    held = {"code": ["A1"], "domain": ["alder.example"]}
-    store.create(Identity("parts/one", "parts", "One", held, "active"))
-    two = Record(id="2", source="src", revision="1", keys={"code": ["A2"], "domain": ["alder.example"]},
-                 fields={"title": "Two"}, into="parts")
-    _hold(store, "src", two)
-    assert bound_to(store, two) == [] and not would_bind(store, "parts/one", held, "One", two)
-    assert [h.id for h in held_for(store, "parts", ["src"]).items] == ["2"]
-    assert "'admitted': 'parts/two'" in _admit(store, tmp_path, two, keys=two.keys)  # its own article, as it is held
-    assert bound_to(store, two) == ["parts/two"]
-
-
-def test_an_admit_counts_no_record_by_a_key_it_leaves_on_the_article_that_holds_it(tmp_path: Path) -> None:
-    store = MemoryStore()
-    store.weights = {"code": 100, "domain": 10}
-    store.create(Identity("parts/one", "parts", "One", {"code": ["A1"], "domain": ["alder.example"]}, "archived"))
-    three = Record(id="3", source="src", revision="1", keys={"domain": ["alder.example"]}, into="parts")
-    _hold(store, "src", three)
-    keys = {"code": ["A2"], "domain": ["alder.example"]}
-    assert not would_bind(store, "parts/two", keys, "Two", three)
-    assert "'admitted': 'parts/two'" in _admit(store, tmp_path, None, name="Two", keys=keys)
-    assert bound_to(store, three) == ["parts/one"]  # the domain stays on parts/one
 
 
 @pytest.mark.parametrize("names, title", [(["Ann Lee"], "Ann Lee"), (None, "Ann Lee"), (["Ann Lee"], "Ann Lee Park")],
@@ -256,7 +191,7 @@ def test_a_note_filed_under_a_collection_binds_its_own_article_and_its_header_li
     store = MemoryStore()
     store.create(Identity("things/alder", "things", "Alder", {}, "active"))
     _hold(store, "notes", first, later)
-    assert "'admitted': 'parts/2026-11-03'" in _admit(store, tmp_path, first, name="2026-11-03")
+    assert "'article': 'parts/2026-11-03'" in _admit(store, tmp_path, first, "parts/2026-11-03")
     assert bound_to(store, first) == ["parts/2026-11-03"]
     assert [h.id for h in held_for(store, "parts", ["notes"]).items] == [later.id]
     own = Fact("f5", "Ann said something on the 3th.", "Ann", "fact", "", "notes", first.id)
