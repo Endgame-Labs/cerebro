@@ -563,12 +563,12 @@ def test_the_build_reads_the_first_runs_14_days_and_the_rows_a_person_ticks_howe
                                                      "record": {"source": "crm", "id": "001P"},
                                                      "reason": "Named in a fetched row."})]
         out = run(workspace, choose=lambda late: Choices([[row.id] for row in late.rows()]))
-        assert {f.record for f in extraction.facts()} == {"001A", "001B", "001E", "001K", "001O", "003K", "004K", "005K"}
-        assert out.result.notices[-1] == ("The wiki starts from the last 14 days. cerebro serve reads 1 older "
-                                          "record on its next pass and rewrites the articles it changes.")
+        assert {f.record for f in extraction.facts()} == {"001A", "001B", "001E"}  # older records wait
+        assert out.result.notices[-1] == ("The wiki starts from the last 14 days. cerebro serve reads 6 older "
+                                          "records on its next passes and rewrites the articles they change.")
         clock[0] += timedelta(hours=5)
         workspace.run_once(scheduled=True)  # a pass of serve once the source is due
-        assert {"001P", "002K"} <= {f.record for f in extraction.facts()}
+        assert {"001K", "001O", "001P", "002K", "003K", "004K", "005K"} <= {f.record for f in extraction.facts()}
 
 
 def test_off_a_terminal_a_late_list_waits_with_the_line_that_names_the_review_command(tmp_path: Path) -> None:
