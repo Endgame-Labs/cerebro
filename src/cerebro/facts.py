@@ -673,14 +673,6 @@ def _field_document() -> type:
     each document as its context entities, as on a record's text."""
     from factoid import Fact as FactoidFact
     from factoid import Ignore, StructuredDocument
-    from factoid.runtime import current
-
-    def row_facts(self: Any, row: Any) -> list[Any]:
-        made = StructuredDocument.row_facts(self, row)
-        context = current()._context_mentions(self)
-        for fact in made:
-            fact.mentions += [replace(m) for m in context]
-        return made
 
     field_value = type("FieldValue", (FactoidFact,), {
         "__module__": __name__, "__doc__": "One field a source gives one of its records, and its value."})
