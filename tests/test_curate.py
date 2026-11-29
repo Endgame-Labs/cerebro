@@ -516,6 +516,23 @@ def test_a_curator_does_not_undo_what_a_caller_decided_until_something_new_arriv
         assert "things/curator" not in workspace.run_once().due
 
 
+def test_an_admit_of_what_a_caller_archived_waits_for_a_fact_on_its_keys_said_after_the_archive(tmp_path: Path) -> None:
+    """A record read after the archive brings nothing new when it gives no time or an older one: when it was read
+    is never news."""
+    agent, store, layer = things(tmp_path, admit=True, archive=True), MemoryStore(), FakeExtraction()
+    curate(store, agent, [TWO[0]], tmp_path, at=hour(0))
+    gone = told(store, "article.archive", "things/alder", "we stopped buying", hour(1))
+    curate(store, agent, [(ARCHIVE[0], {**ARCHIVE[1], "proposals": [gone]})], tmp_path, at=hour(1))
+    for id, at in (("undated", ""), ("older", stamp(hour(-5)))):
+        layer.extract(Record(id=id, source="mail", revision="1", at=at, keys={"code": ["a-1"]}, body="Alder news."))
+    assert f"a caller archived things/alder in {gone}" in said(curate(store, agent, [TWO[0]], tmp_path, at=hour(3),
+                                                                      extraction=layer))[0]
+    layer.extract(Record(id="later", source="mail", revision="1", at=stamp(hour(4)), keys={"code": ["a-1"]},
+                         body="Alder is buying again."))
+    curate(store, agent, [TWO[0]], tmp_path, at=hour(5), extraction=layer)
+    assert store.article("things/alder").identity.status == "active"
+
+
 def test_a_yes_on_what_a_curator_stated_lands_at_once_and_on_an_ask_waits_for_its_curator(tmp_path: Path) -> None:
     store, agent = MemoryStore(), things(tmp_path)
     for id, name in (("things/alder", "Alder"), ("things/alder-works", "Alder Works"), ("things/cedar", "Cedar")):
