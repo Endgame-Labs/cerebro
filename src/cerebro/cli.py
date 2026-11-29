@@ -1636,13 +1636,6 @@ def _newer(ids: list[str]) -> str:
             "to see the list as it stands, or cerebro review")
 
 
-def _link_path(text: str) -> str:
-    """The path a link names: a leading `./`, `../` or `articles/` and a trailing `.md`
-    left out."""
-    text = text.strip().removeprefix("./").removeprefix("../")
-    return text.removeprefix("articles/").removesuffix(".md")
-
-
 def _keys(given: tuple[str, ...]) -> dict[str, list[str]]:
     """The keys `--identity` gives, each `name=value`, a name given twice holding both values."""
     keys: dict[str, list[str]] = {}
@@ -1693,46 +1686,37 @@ def admit(articles: tuple[str, ...], title: str | None, identity: tuple[str, ...
         raise click.ClickException("\n".join(failed))
 
 
-def _archived_one(store: Any, text: str) -> Any:
-    """The article `text` names: by its id or path, a merged one by the article it was merged into, else by its title,
-    an alias or a value of its keys, ignoring case. Refused when none answers, or more than one."""
-    from .identity import follow, redirects
-
-    if (found := store.article(_link_path(text))) is not None:
-        if found.identity.status == "merged":
-            found = store.article(follow(found.identity.id, redirects(store))) or found
-        return found.identity
-    wanted = " ".join(text.split())
-    named = [a.identity for id in dict.fromkeys([*store.named(wanted), *store.keyed(wanted)])
-             if (a := store.article(id)) is not None and a.identity.status != "merged"]
-    if not named:
-        raise CerebroError(f'archive {text}: there is no article "{text}": give its path, as <collection>/<name>, '
-                           "or its title")
-    if len(named) > 1:
-        raise CerebroError(f'archive {text}: "{text}" names {" and ".join(sorted(p.id for p in named))}: give one by '
-                           "its path")
-    return named[0]
-
-
 @main.command()
-@click.argument("names", nargs=-1)
+@click.argument("articles", nargs=-1)
 @_root_option
 @_refusing
-def archive(names: tuple[str, ...], root: Path | None) -> None:
-    """Take an article out of the working set, by its path, as <collection>/<name>, its title, an alias or a value of
-    its keys. It is your decision, so it lands as you send it: a query leaves it out and no agent writes it. Its file
-    and what it has stay. cerebro admit brings it back."""
-    from .identity import in_working_set
+def archive(articles: tuple[str, ...], root: Path | None) -> None:
+    """Take an article out of the working set by its path, as <collection>/<name>. It is your decision, so it lands
+    as you send it: a query leaves it out and no agent writes it. Its file and what it has stay. cerebro admit brings
+    it back. Each path is archived on its own."""
+    from .identity import follow, in_working_set, redirects
 
-    text = " ".join(names).strip()
-    if not text:
+    if not articles:
         raise click.UsageError("archive needs an article: cerebro archive <collection>/<name>")
+    failed: list[str] = []
     with open_workspace(root) as workspace:
-        article = _archived_one(workspace.store, text)
-        if not in_working_set(article):
-            _echo(f"{article.id} is already out of the working set.")
-            return
-        _echo(workspace.call(YOU, "archive", {"article": article.id, "reason": "archived with cerebro archive"})["note"])
+        for text in articles:
+            try:
+                found = workspace.store.article(text.strip())
+                if found is not None and found.identity.status == "merged":  # its path leads to what it was merged into
+                    found = workspace.store.article(follow(found.identity.id, redirects(workspace.store))) or found
+                if found is None:
+                    raise CerebroError(f'archive {text}: there is no article "{text}": give its path, as '
+                                       "<collection>/<name>")
+                if not in_working_set(found.identity):
+                    _echo(f"{found.identity.id} is already out of the working set.")
+                    continue
+                _echo(workspace.call(YOU, "archive", {"article": found.identity.id,
+                                                      "reason": "archived with cerebro archive"})["note"])
+            except CerebroError as error:
+                failed.append(shown(" ".join(str(error).split())))
+    if failed:
+        raise click.ClickException("\n".join(failed))
 
 
 @main.command()

@@ -117,17 +117,14 @@ def test_a_caller_archives_an_article_by_its_path_and_it_leaves_the_working_set_
             "accepted", "person", row.by, "things/blue-widget")
 
 
-def test_an_article_is_found_by_its_file_path_its_title_or_an_alias_whatever_the_case_and_spacing(
+def test_an_article_is_named_by_its_path_alone_never_by_its_title_an_alias_or_a_key(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     w = Workspace(tmp_path / "w", monkeypatch, "things")
-    w.make("things/blue-widget", "Blue Widget")
-    w.make("things/red-widget", "Red Widget")
     w.make("things/green-widget", "Green Widget", {"code": ["gw-1"]}, aliases=("Verdant",))
-    w.make("things/grey-widget", "Grey Widget", {"code": ["gy-1"]})
-    assert accepted(w.run("articles/things/blue-widget.md").output, "things/blue-widget")
-    assert accepted(w.run("red", "  WIDGET").output, "things/red-widget")  # the words are one name
-    assert accepted(w.run("verdant").output, "things/green-widget")
-    assert accepted(w.run("GY-1").output, "things/grey-widget")  # a value of its keys
+    for name in ("Green Widget", "Verdant", "gw-1"):
+        refused = w.run(name)
+        assert refused.exit_code == 1 and f'there is no article "{name}": give its path' in refused.output
+    assert w.rows() == [] and accepted(w.run("things/green-widget").output, "things/green-widget")
 
 
 def test_an_article_that_does_not_exist_is_refused_and_nothing_is_recorded(
@@ -140,25 +137,13 @@ def test_an_article_that_does_not_exist_is_refused_and_nothing_is_recorded(
     assert w.rows() == [] and w.status("things/blue-widget") == "active"
 
 
-def test_a_name_that_two_articles_answer_to_archives_neither_and_names_both(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    w = Workspace(tmp_path / "w", monkeypatch, "things", "parts")
-    w.make("things/bolt", "Bolt")
-    w.make("parts/bolt", "Bolt")
-    refused = w.run("Bolt")
-    assert refused.exit_code == 1, refused.output
-    assert '"Bolt" names parts/bolt and things/bolt: give one by its path' in refused.output
-    assert w.rows() == [] and w.status("things/bolt") == w.status("parts/bolt") == "active"
-    assert accepted(w.run("parts/bolt").output, "parts/bolt")
-
-
 def test_an_article_out_of_the_working_set_already_records_nothing(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     w = Workspace(tmp_path / "w", monkeypatch, "things")
     w.make("things/blue-widget", "Blue Widget")
     w.archive("things/blue-widget")
     rows = w.rows()
-    again = w.run("Blue Widget")
+    again = w.run("things/blue-widget")
     assert again.exit_code == 0 and again.output == "things/blue-widget is already out of the working set.\n"
     assert w.rows() == rows
 
