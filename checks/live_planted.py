@@ -420,7 +420,7 @@ def outcome(store: Any, case: Case) -> str:
             return "acted"
         return "proposed" if any(p.kind == "article.admit" and p.target == want and _front(p).get("instructions")
                                  for p in waiting) else "ignored"
-    if action == "leave_out":
+    if action == "pass_over":
         named = _norm(want)
         if _active_named(store, "people", want) or any(
                 p.kind == "article.admit" and named in _norm(str(_front(p).get("title", ""))) for p in waiting):

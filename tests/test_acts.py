@@ -232,22 +232,25 @@ def test_a_split_of_the_article_a_merged_away_path_leads_to_answers_a_tells_spli
         assert w.store.article("things/birch").identity.status == "active"
 
 
-def test_an_admit_that_carries_out_a_callers_yes_keeps_what_the_ask_stated_and_adds_its_own(tmp_path: Path) -> None:
-    from cerebro.identity import ADMITTED_FROM
+def test_an_admit_that_carries_out_a_callers_ask_keeps_what_the_caller_stated_and_anothers_ask_is_its_own_word(
+        tmp_path: Path) -> None:
     from cerebro.records import Proposal, propose
 
     with workspace(tmp_path) as w:
-        propose(w.store, Proposal("p_asked", "article.admit", "things/alder", Caller("parts/curator", "agent"),
-                                  "2026-11-17T09:00:00Z", reason="a maker", payload={
-                                      "frontmatter": {"title": "Alder", "identity": {"code": ["a1"]}},
-                                      "record": {"source": "src", "id": "r1"}}))
-        w.decide(YOU, accept=["p_asked"])  # another curator's proposal: an ask, for the curator of things
-        [reply] = curated(w, ("admit", {"article": "things/alder", "reason": "asked",  # by its name alone
-                                        "frontmatter": {"identity": {"site": ["s1"]}}, "proposals": ["p_asked"]}))
-        assert "'carried_out': ['p_asked']" in reply, reply
+        [told] = w.tell(YOU, "Admit it.", target="things/Alder Co", kind="article.admit").proposals  # the caller's
+        curated(w, ("admit", {"article": "things/alder", "reason": "asked", "proposals": [told],
+                              "frontmatter": {"title": "Alder", "identity": {"code": ["a1"]}}}))
         made = w.store.article("things/alder").identity  # type: ignore[union-attr]
-        assert (made.title, made.keys) == ("Alder", {"code": ["a1"], "site": ["s1"]})
-        assert (w.store.state(ADMITTED_FROM) or {}).get("src:r1") == "things/alder"
+        assert (made.title, made.keys) == ("Alder Co", {"code": ["a1"]})  # the caller's title, the curator's key
+        propose(w.store, Proposal("p_theirs", "article.admit", "things/hooli", Caller("parts/curator", "agent"),
+                                  "2026-11-17T09:00:00Z", reason="a part names it", payload={
+                                      "frontmatter": {"title": "Hooly", "identity": {"domain": ["wrong.example"]}}}))
+        w.decide(YOU, accept=["p_theirs"])  # another curator's proposal: an ask, for the curator of things
+        [reply] = curated(w, ("admit", {"article": "things/hooli", "reason": "its site", "proposals": ["p_theirs"],
+                                        "frontmatter": {"title": "Hooli", "identity": {"domain": ["hooli.example"]}}}))
+        assert "'carried_out': ['p_theirs']" in reply, reply
+        hooli = w.store.article("things/hooli").identity  # type: ignore[union-attr]
+        assert (hooli.title, hooli.keys) == ("Hooli", {"domain": ["hooli.example"]})  # the answering curator's
 
 
 def test_a_new_article_a_split_makes_shows_who_set_its_title_and_keys(tmp_path: Path) -> None:

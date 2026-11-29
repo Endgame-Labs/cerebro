@@ -602,8 +602,8 @@ def _restate(store: Store, article: Identity, front: Mapping[str, Any], by: Call
 
 def _with_asked(stated: dict[str, Any], payload: dict[str, Any],
                 asked: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
-    """What an admit that carries out a caller's yes states: every part the ask stated, its title, each value of its
-    keys, its aliases, links and record, with the act's own added. A caller's word outranks an agent's."""
+    """What an admit that carries out a caller's own ask states: every part the ask stated, its title, each value of
+    its keys, its aliases, links and record, with the act's own added. A caller's word outranks an agent's."""
     theirs = dict(asked.get("frontmatter") or ({"title": asked["title"]} if asked.get("title") else {}))
     out = stated | {k: v for k, v in theirs.items() if k in ("title", "instructions")}
     keys = dict(stated.get("identity") or {})
@@ -1038,7 +1038,7 @@ class _Curation:
             stated = {"title": record_name(found), "identity": naming_keys(found)} | stated
         if not self.yes():  # an admit that carries out a caller's ask of an article there closes the ask
             _free(self.store, path)
-        for ask in (p for p in self.yes() if p.kind == "article.admit"):
+        for ask in (p for p in self.yes() if p.kind == "article.admit" and p.by.kind == "person"):
             stated, payload = _with_asked(stated, payload, ask.payload)
         return self.act("article.admit", path, {"frontmatter": stated} | payload, reason)
 
