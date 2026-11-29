@@ -687,7 +687,7 @@ class StoreLookup(Lookup):
         if LINKED in filters and (source == "facts" or source in LOGS or app_kind):
             raise OperationError(f"query: linked keeps the articles of a collection that point at an article, and "
                                  f"{source} is no collection: query from a collection, or from facts with articles: "
-                                 "<id> for the facts tied to an article")
+                                 "<id> for the facts an article reads")
         if not source and matching is not None:
             result = self._everything(matching, filters, where, order_by)
         elif matching is not None:

@@ -14,8 +14,8 @@ or FAIL with every reason. It never prints a key. It passes only when, on each r
 - before the decision, no article exists, no writer ran, every admit the curators filed waits, and every dollar
   spent was a curator's or the call that arranged the list;
 - the list ticks something: a list that ticks nothing fails in one line, which says where people and calls sit;
-- after the decision, each ticked row reads accepted, or withdrawn when its article was there already, and the
-  curators carry it out as the build runs: its article exists once they have run, and at least one was written;
+- after the decision, each ticked row reads accepted, or withdrawn when its article was there already, its article
+  exists, and at least one was written;
 - on the second run, what the two unticked lines held waits, undecided;
 - no article exists for someone on the workspace's own side, each such article a line of its own;
 - no source failed, and no pass asked to start the Salesforce CLI, which no workspace here reads through.
@@ -247,7 +247,7 @@ def one(workspace: Cerebro, decline: int, reasons: list[str], label: str,
             elif g.tick and row.id not in unticked and (p is None or p.status not in ("accepted", "withdrawn")):
                 reasons.append(f"{label}: {row.name}, ticked, is {p.status if p else 'gone'}")
             elif g.tick and row.id not in unticked and p.status == "accepted" and p.applied.get("article") not in now:
-                reasons.append(f"{label}: {row.name}, ticked and accepted, has no article once the curators ran: "
+                reasons.append(f"{label}: {row.name}, ticked and accepted, has no article: "
                                f"applied {p.applied}")
     if own:  # one line for each article someone on the workspace's own side holds, however it was admitted
         from live_gtm import own_side_articles
