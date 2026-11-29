@@ -665,7 +665,8 @@ def field_sentence(row: dict[str, str]) -> str:
 @functools.cache
 def _field_document() -> type:
     """The one structured document class a record's fields go to Factoid as, with its one kind of fact, made once
-    for the process: Factoid reads a class by its name."""
+    for the process: Factoid reads a class by its name. What the record carries, as `_carried` gives it, is set on
+    each document as its context entities, as on a record's text."""
     from factoid import Fact as FactoidFact
     from factoid import Ignore, StructuredDocument
 
@@ -674,7 +675,8 @@ def _field_document() -> type:
     return type("RecordFields", (StructuredDocument,), {
         "__module__": __name__, "__doc__": "The fields a source gives one of its records, one row a field.",
         "columns": {"key": Ignore(), "name": Ignore(), "field": Ignore(), "value": FIELD_TEMPLATE},
-        "key": "key", "fact_classes": [field_value]})
+        "key": "key", "fact_classes": [field_value], "carried": [],
+        "context_entities": lambda self: self.carried})
 
 
 # -- Factoid's models, with their keys and hosts --------------------------------------------------------------------
@@ -1078,11 +1080,16 @@ class FactoidExtraction(Extraction):
         return replace(spent, facts=facts)
 
     def extract_fields(self, record: Record) -> Extracted:
-        rows = field_rows(record)
+        from factoid import Entity
+
+        rows, carried = field_rows(record), _carried(record)
         # a row ahead, such as a meeting to come, is dated now: Factoid ranks a fact low until its time comes
-        metadata = {"source_datetime": min(at, stamp(system_clock()))} if (at := _utc(record.at)) else {}
+        metadata: dict[str, Any] = {"source_datetime": min(at, stamp(system_clock()))} if (at := _utc(record.at)) else {}
+        if keys := sorted({(k, v) for m in carried for k, v in m.keys.items()}):
+            metadata["keys"] = [list(pair) for pair in keys]
         document = _field_document().from_records(rows, metadata=metadata, uri=_uri(record.source, record.id) + FIELDS,
                                                   title=f"{record_name(record)}, its fields")
+        document.carried = carried
 
         def failed(error: Exception) -> str:
             why = "" if _factoids_own(error) else ": " + type(error).__name__
@@ -1090,21 +1097,25 @@ class FactoidExtraction(Extraction):
 
         with _active(self.app) as app:
             if not rows:  # every field gone from the record: none of its field facts holds now
-                self._retire_fields(app, document.id, set())
+                self._retire_fields(app, document.id, set(), metadata.get("source_datetime") or stamp(system_clock()))
                 return Extracted([])
+            if (own := _own(record)) is not None:  # before Factoid reads it, as for its text
+                app.upsert_entity(Entity, own.text, keys=own.keys)
             ingested, spent = _spending(app, lambda: app.ingest(document), failed)
             # the same fields again are the document Factoid holds: it gives back what it holds, which is not new
             facts = [] if ingested.unchanged else self._load([fact.id for fact in ingested.facts])
-            self._retire_fields(app, document.id, {row["key"] for row in rows})
+            self._retire_fields(app, document.id, {row["key"] for row in rows},
+                                metadata.get("source_datetime") or stamp(system_clock()))
         return replace(spent, facts=facts)
 
     @staticmethod
-    def _retire_fields(app: Any, document_id: str, kept: set[str]) -> None:
-        """Retract each current fact of a fields document whose field the record no longer gives: Factoid leaves a
-        row missing from a re-import as it was, and a field gone at the source no longer holds."""
+    def _retire_fields(app: Any, document_id: str, kept: set[str], at: str) -> None:
+        """Mark `replaced` at `at` each current fact of a fields document whose field the record no longer gives,
+        restoring nothing it replaced: Factoid updates a keyed table's rows in place, and leaves a row missing from a
+        re-import as it was."""
         for fact in app.list_facts(document_id=document_id, status="current"):
             if str((fact.scores.get("cell") or {}).get("key")) not in kept:
-                fact.retract("its field is gone from its record")
+                app.store.replace_fact(fact.id, None, "its field is gone from its record", at)
 
     # -- calls asked ahead of a record's turn
 
