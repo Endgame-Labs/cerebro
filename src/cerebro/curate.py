@@ -34,7 +34,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -452,32 +452,12 @@ def brought_back(store: Store, a: str, b: str) -> str:
 
 # -- keys and frontmatter, as an act gives them -----------------------------------------------------------------------
 
-def word(name: str) -> str:
-    """A key name folded for case and spacing, so `Thing Code` and `thing_code` read alike."""
-    return "_".join(name.casefold().replace("_", " ").split())
-
-
-def read_keys(given: Iterable[tuple[Any, list[Any]]], spellings: Sequence[str]) -> dict[str, list[Any]]:
-    """Keys as a sender gives them, read as it means them. A name that is one of `spellings` is itself. Any other is
-    read as the first of them that spells it in another case or spacing, so `Thing Code` is a source's `thing_code`,
-    else as it was first given, so two spellings of one name are one key."""
-    spelled: dict[str, str] = {}
-    for name in spellings:
-        spelled.setdefault(word(name), name)
-    out: dict[str, list[Any]] = {}
-    for name, values in given:
-        name = str(name).strip()
-        key = name if name in spellings else spelled.setdefault(word(name), name)
-        out[key] = list(dict.fromkeys([*out.get(key, []), *values]))
-    return out
-
-
 FRONTMATTER = ("title", "identity", "aliases", "instructions", "linked")  # what an act states of an article
 
 
-def frontmatter(given: Any, spellings: Sequence[str]) -> dict[str, Any]:
-    """An act's `frontmatter` as it lands: `title` and `instructions` text, `identity` a map of each key to its
-    values, its names read as `read_keys` reads them, and `aliases` and `linked` lists. A part left out is not in it.
+def frontmatter(given: Any) -> dict[str, Any]:
+    """An act's `frontmatter` as it lands: `title` and `instructions` text, `identity` a map of each key, named as
+    given, to its values, and `aliases` and `linked` lists. A part left out is not in it.
     Refused, with the line that says what to give, for a part an act does not take, as an agent's field."""
     if given is None:
         return {}
@@ -495,8 +475,11 @@ def frontmatter(given: Any, spellings: Sequence[str]) -> dict[str, Any]:
     if "identity" in given:
         if not isinstance(given["identity"], dict):
             raise CurateError('frontmatter identity maps each key to its values, as {"domain": ["alder.example"]}')
-        out["identity"] = read_keys(((k, [str(v).strip() for v in _listed(vs) if str(v).strip()])
-                                     for k, vs in given["identity"].items()), spellings)
+        keys: dict[str, list[str]] = {}
+        for name, values in given["identity"].items():
+            held = keys.setdefault(str(name).strip(), [])
+            held += [v for v in (str(v).strip() for v in _listed(values)) if v and v not in held]
+        out["identity"] = keys
     for part in ("aliases", "linked"):
         if part in given:
             values = (" ".join(str(v).split()) for v in _listed(given[part]))
@@ -789,7 +772,8 @@ ANSWERS = ("Name in `proposals` the ids this act answers or carries out: a waiti
 ARTICLE = ("Name the article by its path, as things/alder-works. A path in another collection makes the act a "
            "proposal there, for its curator.")
 FRONT = ("frontmatter states the article: {title, identity, aliases, instructions, linked}. identity maps each key to "
-         "its values, such as {\"domain\": [\"alder.example\"]}: the article reads the facts that carry them. aliases "
+         "its values, such as {\"domain\": [\"alder.example\"]}: the article reads the facts that carry them. Spell "
+         "each key as fetch shows it. aliases "
          "are its other names. instructions are your note to its writers: what to look for or weigh. linked lists the "
          "articles it goes with, by path.")
 
@@ -870,14 +854,6 @@ class _Curation:
     def yes(self) -> list[Proposal]:
         """The proposals a caller accepted that the act under way names, and so carries out."""
         return [p for p in proposals(self.store, "accepted") if p.id in self.answers]
-
-    def spellings(self, *articles: Identity) -> list[str]:
-        """The key names a key given in another case or spacing is read as, each once, in the order that decides
-        between two that fold alike: those of the records its sources listed, as a fact carries them, then those of
-        `articles`."""
-        listed = (key for source in self.sources for row in self.store.state(f"held:{source}") or []
-                  for key in row.get("keys") or {})
-        return list(dict.fromkeys([*listed, *(key for who in articles for key in who.keys)]))
 
     def answering(self, ids: list[str] | None, kind: str, act: Callable[[], dict[str, Any]],
                   distinct: bool = False) -> dict[str, Any]:
@@ -986,7 +962,7 @@ class _Curation:
         a record its source listed, the title is the record's name and the identity the keys that name it, unless
         the frontmatter gives them."""
         path = slug_path(article, "admit")
-        stated = frontmatter(front, self.spellings())
+        stated = frontmatter(front)
         payload: dict[str, Any] = {}
         if record is not None:
             found = self.listed(record)
@@ -1024,7 +1000,7 @@ class _Curation:
 
     def edit(self, article: str, front: Any, reason: str) -> dict[str, Any]:
         who = self.at(article, "edit")
-        return self.act("article.edit", who.id, {"frontmatter": frontmatter(front, self.spellings(who))}, reason)
+        return self.act("article.edit", who.id, {"frontmatter": frontmatter(front)}, reason)
 
     def archive(self, article: str, reason: str) -> dict[str, Any]:
         who = self.at(article, "archive")
@@ -1038,7 +1014,7 @@ class _Curation:
             raise CurateError(f"{article} and {other} are one article, {a.id}: name two articles")
         if kept := next((p for p in self.yes() if {p.target, p.payload.get("with")} == {a.id, b.id}), None):
             a, b = (a, b) if kept.target == a.id else (b, a)  # the article the caller named first stays
-        stated = frontmatter(front, self.spellings(a, b))
+        stated = frontmatter(front)
         payload = {"with": b.id} | ({"frontmatter": stated} if stated else {}) | ({"distinct": True} if distinct else {})
         return self.act("article.merge", a.id, payload, reason)
 
@@ -1048,8 +1024,8 @@ class _Curation:
             raise CurateError('split: into lists each new article, as [{"article": "things/part", "frontmatter": '
                               '{...}}]')
         made = [{"article": slug_path(str(new.get("article") or ""), "split"),
-                 "frontmatter": frontmatter(new.get("frontmatter"), self.spellings(who))} for new in into]
-        stated = frontmatter(front, self.spellings(who))
+                 "frontmatter": frontmatter(new.get("frontmatter"))} for new in into]
+        stated = frontmatter(front)
         return self.act("article.split", who.id, {"into": made} | ({"frontmatter": stated} if stated else {}), reason)
 
     # -- reject: a curator's no to a proposal on its collection

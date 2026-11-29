@@ -194,45 +194,13 @@ def test_the_working_set_a_connector_is_bounded_by_is_the_one_a_pass_extracts_by
         assert in_scope(store, record("mail:1", domain=[value])) == (value in bounds)
 
 
-def test_a_key_named_in_another_case_or_spacing_is_read_as_the_name_its_source_writes(tmp_path: Path) -> None:
+def test_a_key_lands_named_as_given_whatever_a_listing_spells(tmp_path: Path) -> None:
     store, agent = MemoryStore(), things(tmp_path, admit=True)
-    listed = Record(id="h-1", source="src", revision="1", keys={"thing_code": ["T-1"]})
-    store.set_state("held:src", [asdict(listed)])
+    store.set_state("held:src", [asdict(Record(id="h-1", source="src", revision="1", keys={"thing_code": ["T-1"]}))])
     curate(store, agent, [("admit", {"article": "things/alder",
-                                     "frontmatter": {"title": "Alder", "identity": {"Thing Code": ["T-1"]}},
+                                     "frontmatter": {"title": "Alder", "identity": {"Thing Code ": ["T-1"]}},
                                      "reason": "a maker"})], tmp_path)
-    assert store.article("things/alder").identity.keys == {"thing_code": ["T-1"]}
-    assert in_scope(store, listed)
-    curate(store, agent, [("edit", {"article": "things/alder", "frontmatter": {"identity": {"THING_CODE": []}},
-                                    "reason": "not it"})], tmp_path)
-    assert store.article("things/alder").identity.keys == {}
-
-
-def test_a_key_named_exactly_is_itself_and_one_a_link_adds_in_another_spelling_is_the_sources_name(
-        tmp_path: Path) -> None:
-    store, agent = MemoryStore(), things(tmp_path, admit=True)
-    curate(store, agent, [("admit", {"article": "things/alder",
-                                     "frontmatter": {"title": "Alder", "identity": {"Thing Code": ["T-1"]}},
-                                     "reason": "a maker"})], tmp_path)
-    store.set_state("held:src", [asdict(Record(id=f"h-{n}", source="src", revision="1", keys=keys))
-                                 for n, keys in enumerate([{"Code": ["X"]}, {"code": ["Y"]}, {"thing_code": ["T-2"]}])])
-    curate(store, agent, [("admit", {"article": "things/birch",
-                                     "frontmatter": {"title": "Birch", "identity": {"code": ["Y"]}},
-                                     "reason": "a maker"}),
-                          ("edit", {"article": "things/alder", "frontmatter": {"identity": {"THING CODE": ["T-2"]}},
-                                    "reason": "its code"})],
-           tmp_path)
-    assert store.article("things/birch").identity.keys == {"code": ["Y"]}
-    assert store.article("things/alder").identity.keys == {"Thing Code": ["T-1"], "thing_code": ["T-2"]}
-
-
-def test_one_key_given_in_two_spellings_lands_as_one_key_with_the_values_of_both(tmp_path: Path) -> None:
-    store, agent = MemoryStore(), things(tmp_path, admit=True)
-    curate(store, agent, [("admit", {"article": "things/cedar",
-                                     "frontmatter": {"title": "Cedar", "identity": {"tag": ["c-1"], "Tag ": ["c-2"]}},
-                                     "reason": "a maker"})],
-           tmp_path)
-    assert store.article("things/cedar").identity.keys == {"tag": ["c-1", "c-2"]}
+    assert store.article("things/alder").identity.keys == {"Thing Code": ["T-1"]}
 
 
 def test_two_alike_proposals_filed_at_one_instant_keep_two_ids_and_a_second_ask_is_filed_beside_the_first(
