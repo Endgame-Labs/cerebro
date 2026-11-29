@@ -121,7 +121,7 @@ class FakeConnector(Connector):
 
     def ask(self, question: str, params: Mapping[str, Any] | None = None, *, limit: int = 25) -> Listing:
         """The files source's `header_values`, over every key of the records it holds: one row for each value of
-        the key `word`, with how many records carry it, the ids of the newest under `records`, and their first and last
+        the key `word`, with how many records carry it, the ids of the newest under `record_ids`, and their first and last
         date."""
         word = str((params or {}).get("word") or "")
         if question not in self.questions or not word or set(params or {}) != {"word"}:
@@ -131,7 +131,7 @@ class FakeConnector(Connector):
             for value in record.keys.get(word, []):
                 found.setdefault(_folded(value), (str(value), {}))[1][record.id] = record.at or ""
         rows = [Record(id=name, source=self.name, revision="", keys={word: [name]}, fields={
-            "name": name, "files": len(ids), "records": sorted(ids, key=ids.get, reverse=True)[:RECORD_IDS],
+            "name": name, "files": len(ids), "record_ids": sorted(ids, key=ids.get, reverse=True)[:RECORD_IDS],
             "first": min((at[:10] for at in ids.values() if at), default=""),
             "last": max((at[:10] for at in ids.values() if at), default="")})
                 for name, ids in sorted(found.values(), key=lambda row: max(row[1].values()), reverse=True)]

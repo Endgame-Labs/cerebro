@@ -97,7 +97,7 @@ _PATH_SAFE = "$&+:=@"  # what a path segment of a url keeps unescaped, past lett
 QUESTIONS = {
     "header_values": "one row for each value of the header line `word`, such as topic, in the files the source "
                      "reads, the same in any case, with how many files carry it, the ids of the newest of them under "
-                     "records, which an admit by record takes, and their first and last date, the value of the "
+                     "record_ids, which an admit by record takes, and their first and last date, the value of the "
                      "newest file first; params: word (required)",
     "notes": "one row for each value of the header line `each` in the files the source reads, the same in any case, "
              "with the values of the header line `with` in the files that carry it, the line as written when it "
@@ -1247,7 +1247,7 @@ class FilesConnector(Connector):
                       key=lambda r: max(r["files"].values()), reverse=True)
         answer = [Record(id=row["name"], source=self.name, revision="", keys={word: [row["name"]]},
                          fields={"name": row["name"], "files": len(row["files"]),
-                                 "records": sorted(row["files"], key=row["files"].get, reverse=True)[:RECORD_IDS],
+                                 "record_ids": sorted(row["files"], key=row["files"].get, reverse=True)[:RECORD_IDS],
                                  "first": min(row["dates"], default=""), "last": max(row["dates"], default="")})
                   for row in rows[:limit]]
         return Listing(answer, None, [], len(rows) > limit, [])

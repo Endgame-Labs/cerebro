@@ -121,8 +121,8 @@ def test_a_curator_finds_one_note_with_fetch_and_its_admit_by_that_record_reads_
     files, store = notes(tmp_path, NOTES), MemoryStore()
     answer = fetch_tool({"notes": files})(source="notes", question="header_values", params={"word": "topic"})
     apollo = answer["rows"][0]
-    assert apollo["name"] == "Apollo" and apollo["fields"]["records"] == ["notes/review.md", "notes/kickoff.md"]
-    run = Asking(lambda tools: tools["admit"](record={"source": "notes", "id": apollo["fields"]["records"][1]},
+    assert apollo["name"] == "Apollo" and apollo["fields"]["record_ids"] == ["notes/review.md", "notes/kickoff.md"]
+    run = Asking(lambda tools: tools["admit"](record={"source": "notes", "id": apollo["fields"]["record_ids"][1]},
                                               name="Apollo kickoff", reason="the kickoff call"))
     assert curate(store, run, {"notes": files}, tmp_path).admitted == ["accounts/apollo-kickoff"]
     assert admitted_from(store, files.get("notes/kickoff.md")) == ["accounts/apollo-kickoff"]
@@ -134,14 +134,14 @@ def test_header_values_gives_the_value_of_the_newest_file_first_whatever_how_man
     files = notes(tmp_path, {**{f"notes/weekly-{n}.md": f"Date: 2026-10-0{n}\nTopic: Weekly\n\nSynced.\n"
                                 for n in range(1, 4)}, "notes/intro.md": "Date: 2026-11-20\nTopic: Intro\n\nWe met.\n"})
     answer = fetch_tool({"notes": files})(source="notes", question="header_values", params={"word": "topic"}, limit=1)
-    assert [(r["name"], r["fields"]["records"]) for r in answer["rows"]] == [("Intro", ["notes/intro.md"])]
+    assert [(r["name"], r["fields"]["record_ids"]) for r in answer["rows"]] == [("Intro", ["notes/intro.md"])]
 
 
 def test_a_rows_record_ids_go_whole_however_long_since_an_admit_takes_them(tmp_path: Path) -> None:
     deep = "notes/" + "/".join(["a-folder-of-calls-kept-for-a-long-while"] * 5) + "/2026-11-20-one-off-intro.md"
     files = notes(tmp_path, {deep: "Date: 2026-11-20\nTopic: Intro\n\nWe met.\n"})
     answer = fetch_tool({"notes": files})(source="notes", question="header_values", params={"word": "topic"})
-    assert len(deep) > MAX_TEXT and answer["rows"][0]["fields"]["records"] == [deep]
+    assert len(deep) > MAX_TEXT and answer["rows"][0]["fields"]["record_ids"] == [deep]
 
 def test_a_curator_finds_notes_no_article_reads_with_fetch_and_an_admit_by_a_header_line_reads_every_note_with_it(
         tmp_path: Path) -> None:
@@ -150,7 +150,7 @@ def test_a_curator_finds_notes_no_article_reads_with_fetch_and_an_admit_by_a_hea
     answer = fetch_tool({"notes": files})(source="notes", question="header_values", params={"word": "Topic"})
     assert [(r["name"], r["keys"], r["fields"]["files"]) for r in answer["rows"]] == [
         ("Apollo", {"topic": ["Apollo"]}, 2), ("Borealis", {"topic": ["Borealis"]}, 1)]
-    assert answer["rows"][0]["fields"] == {"files": 2, "records": ["notes/review.md", "notes/kickoff.md"],
+    assert answer["rows"][0]["fields"] == {"files": 2, "record_ids": ["notes/review.md", "notes/kickoff.md"],
                                            "first": "2026-11-01", "last": "2026-11-09"}
     run = Asking(lambda tools: tools["admit"](name="Apollo", keys=answer["rows"][0]["keys"], reason="two notes"))
     assert curate(store, run, {"notes": files}, tmp_path).admitted == ["accounts/apollo"]
