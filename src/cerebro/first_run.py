@@ -70,7 +70,7 @@ from .held import (
     same_name,
 )
 from .identity import redirects
-from .records import ACCEPTED, MAX_DECIDE, WAITING, NotAllowed, proposals
+from .records import ACCEPTED, WAITING, NotAllowed, proposals, propose
 from .records import _slug as record_slug
 from .review import held_lines
 from .run import Run
@@ -325,10 +325,11 @@ class LocalApproval(Approval):
 
 
     def apply(self, choices: Choices) -> Applied:
-        """Decide the list as `choices` say, in `decide` calls as the person, each row landing or failing on its own:
-        one whose act is refused says so with the act's own line. A yes makes each article its lead row states, and the path of each other row of it leads there:
-        those rows wait, and their curator edits in what they add. What is left alone is marked as offered,
-        never rejected. Refused for an agent, an app or a source, none of which is a caller."""
+        """Decide the list as `choices` say, in `decide` calls as the person, each article's lead row landing or
+        failing on its own: one whose act is refused says so with the act's own line. A yes makes the article its
+        lead row states and closes the article's other rows, whose paths then lead there, and carries nothing of
+        them across. What is left alone is marked as offered, never rejected. Refused for an agent, an app or a
+        source, none of which is a caller."""
         if self.caller.kind != "person":
             raise NotAllowed(f"the first run's list: {self.caller.name} is not a caller, and only a caller decides it")
         rows = {row.id: row for row in self.pile().rows()}
@@ -342,16 +343,16 @@ class LocalApproval(Approval):
         answers: dict[str, str] = {}
         with self.workspace.store.exclusive():
             self._not_compiling([rows[ids[0]] for ids in articles if ids])
-            for ids in articles:
-                if ids:
-                    _lead_to(self.workspace, rows[ids[0]].path, [rows[id].path for id in ids[1:]])
-            calls: list[list[str]] = []
-            for ids in articles:  # the lead of each article
-                if not calls or len(calls[-1]) >= MAX_DECIDE:
-                    calls.append([])
-                calls[-1] += ids[:1]
-            for accept in (call for call in calls if call):
-                said = self.workspace.decide(self.caller, list(accept))
+            for ids in (ids for ids in articles if ids):
+                lead, rest = rows[ids[0]], [rows[id] for id in ids[1:]]
+                try:  # the lead's own write: what makes the rest one article with it is kept only once it lands
+                    with self.workspace.store.exclusive():
+                        _lead_to(self.workspace, lead, rest)
+                        said = self.workspace.decide(self.caller, [lead.id])
+                        if said.answers.get(lead.id) != "decided":
+                            raise _Unmade
+                except _Unmade:
+                    pass
                 answers |= said.answers
                 applied.notes |= said.notes
             offer(self.workspace, [rows[id] for id in choices.leave if id in rows])
@@ -404,12 +405,20 @@ def offer(workspace: Cerebro, rows: list[Row]) -> None:
     _save(workspace, session)
 
 
-def _lead_to(workspace: Cerebro, lead: str, paths: list[str]) -> None:
-    """Lead each path of `paths` to `lead`, as a merge leads a merged-away id, so the decide makes one article of
-    them and a link to a path a curator was given reaches it."""
-    for gone in dict.fromkeys(paths):
-        if gone not in ("", lead) and workspace.store.article(gone) is None:
-            workspace.store.append("merges", {"at": stamp(workspace.clock()), "redirect": gone, "to": lead, "path": gone})
+class _Unmade(Exception):
+    """An article's lead row did not land: its write is undone."""
+
+
+def _lead_to(workspace: Cerebro, lead: Row, rest: list[Row]) -> None:
+    """Make the rows of `rest` one article with `lead`: each of their paths leads to its path, as a merge leads a
+    merged-away id, so a link to a path a curator was given reaches it, and it cites them, so its yes closes them."""
+    for gone in dict.fromkeys(row.path for row in rest):
+        if gone not in ("", lead.path) and workspace.store.article(gone) is None:
+            workspace.store.append("merges", {"at": stamp(workspace.clock()), "redirect": gone, "to": lead.path,
+                                              "path": gone})
+    if rest:
+        row = next(p for p in proposals(workspace.store) if p.id == lead.id)
+        propose(workspace.store, replace(row, cites=[*row.cites, *(r.id for r in rest)]))
 
 
 def _slug(name: str) -> str:

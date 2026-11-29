@@ -327,25 +327,6 @@ def test_off_a_terminal_nothing_is_approved_and_the_pass_says_how_many_wait_and_
         assert spent == {row.data["run"] for row in workspace.store.rows("agent-runs")}  # the curator's run alone
 
 
-def test_a_list_with_more_rows_than_one_decide_takes_lands_them_all(tmp_path: Path,
-                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
-    from cerebro import first_run, records
-    from cerebro.records import Proposal, propose
-    from cerebro.review_list import ReviewApproval
-
-    monkeypatch.setattr(records, "MAX_DECIDE", 2)
-    monkeypatch.setattr(first_run, "MAX_DECIDE", 2)
-    with open_it(lay_out_workspace(tmp_path), Script({})) as workspace:
-        for n in range(3):
-            propose(workspace.store, Proposal(f"p_thing{n}", "article.admit", f"things/thing-{n}",
-                                          Caller("things/curator", "agent"), "2026-11-10T09:00:00Z",
-                                          payload={"frontmatter": {"title": f"Thing {n}"}}, reason="seen"))
-        approval = ReviewApproval(workspace, YOU)
-        approval.apply(Choices(accept=[[row.id] for row in approval.pile().rows()]))
-        assert {p.status for p in proposals(workspace.store)} == {"accepted"}
-        assert articles(workspace) == ["things/thing-0", "things/thing-1", "things/thing-2"]  # made by the yes
-
-
 def test_a_list_approved_with_nothing_picked_writes_nothing_rejects_nothing_and_waits(tmp_path: Path) -> None:
     """The first run's list only approves, so a list approved with nothing
     selected decides nothing, and the whole list waits for a person, in cerebro review or the next run's list."""
@@ -754,31 +735,46 @@ def test_the_path_of_a_proposal_folded_into_an_accepted_row_under_another_name_l
         assert [a.identity.id for a in workspace.query(YOU, "visits", {"linked": "things/cedar-mill"}).items] == []
 
 
-def test_rows_ticked_as_one_article_make_it_as_the_lead_row_states_and_the_others_wait(
-        tmp_path: Path) -> None:
+CEDAR = [("admit", {"article": "things/cedar-mill", "record": {"source": "crm", "id": "001D"},
+                    "frontmatter": {"linked": ["things/alder-works"]}, "reason": "One call. (you own (crm))"}),
+         ("admit", {"article": "things/cedar", "record": {"source": "crm", "id": "001E"},
+                    "frontmatter": {"aliases": ["Cedar Co"], "linked": ["things/birch-yard"]},
+                    "reason": "On one call. (calls in your notes)"})]
+CEDARS = [*RECORDS, account("001D", "Cedar Mill", "cedar.example"), account("001E", "Cedar", "cedarco.example")]
+
+
+def cedar_as_one(pile: Pile) -> Choices:
+    """One article of the two Cedar rows, as a model groups two names of one thing."""
+    rows = {row.name: row.id for row in pile.rows()}
+    return Choices(accept=[[rows["Cedar Mill"], rows["Cedar"]]],
+                   leave=[id for name, id in rows.items() if name not in ("Cedar Mill", "Cedar")])
+
+
+def test_rows_ticked_as_one_article_make_it_as_the_lead_row_states_and_close_with_its_yes(tmp_path: Path) -> None:
     from cerebro.identity import admitted_from, redirects
 
-    cedar = [("admit", {"article": "things/cedar-mill", "record": {"source": "crm", "id": "001D"},
-                        "frontmatter": {"linked": ["things/alder-works"]}, "reason": "One call. (you own (crm))"}),
-             ("admit", {"article": "things/cedar", "record": {"source": "crm", "id": "001E"},
-                        "frontmatter": {"aliases": ["Cedar Co"], "linked": ["things/birch-yard"]},
-                        "reason": "On one call. (calls in your notes)"})]
-
-    def choose(pile: Pile) -> Choices:  # one article, as a model groups two names of one thing
-        rows = {row.name: row.id for row in pile.rows()}
-        return Choices(accept=[[rows["Cedar Mill"], rows["Cedar"]]],
-                       leave=[id for name, id in rows.items() if name not in ("Cedar Mill", "Cedar")])
-
-    with open_it(lay_out_workspace(tmp_path), Script({"things/curator": [*ADMITS, *cedar]}),
-                 [*RECORDS, account("001D", "Cedar Mill", "cedar.example"), account("001E", "Cedar", "cedarco.example")]
-                 ) as workspace:
-        run(workspace, choose=choose)
+    with open_it(lay_out_workspace(tmp_path), Script({"things/curator": [*ADMITS, *CEDAR]}), CEDARS) as workspace:
+        run(workspace, choose=cedar_as_one)
         made = workspace.store.article("things/cedar-mill")
         assert made is not None and made.identity.aliases == []  # as the lead row states it, and no more
         assert made.properties["linked"].value == ["things/alder-works"]
         assert admitted_from(workspace.store, account("001D", "Cedar Mill", "cedar.example")) == ["things/cedar-mill"]
         assert redirects(workspace.store)["things/cedar"] == "things/cedar-mill"
-        assert [p.status for p in proposals(workspace.store) if p.target == "things/cedar"] == ["waiting"]
+        assert [p.status for p in proposals(workspace.store) if p.target == "things/cedar"] == ["accepted"]
+        assert workspace.store.article("things/cedar") is None
+
+
+def test_rows_ticked_as_one_article_whose_lead_row_fails_leave_no_path_leading_to_it(tmp_path: Path) -> None:
+    from cerebro.identity import redirects
+
+    def choose(pile: Pile) -> Choices:
+        workspace.store.create(Identity("things/cedar-mill", "things", "Cedar Mill"))  # made meanwhile
+        return cedar_as_one(pile)
+
+    with open_it(lay_out_workspace(tmp_path), Script({"things/curator": [*ADMITS, *CEDAR]}), CEDARS) as workspace:
+        run(workspace, choose=choose)
+        assert "things/cedar" not in redirects(workspace.store)
+        assert [p.status for p in proposals(workspace.store) if p.target.startswith("things/cedar")] == ["waiting"] * 2
 
 
 def test_the_writers_estimate_uses_a_writers_own_budget(tmp_path: Path) -> None:
