@@ -466,23 +466,24 @@ def _carried(record: Record) -> list[Any]:
     value of each other key it holds, as its text, and each id it links, once, under the key names that hold its own
     id, so a record with no own id carries no link. Each text is one line that spells no tag. A value the secrets
     mask holds is left out, since Factoid's extractor reads each name, and so is a key whose name the mask holds,
-    since every such name masks alike. A text two of them give alike, as a name key and the own id may, is given once,
-    with the keys of both."""
+    since every such name masks alike. A `name` key's value that names the record as its own id does is given once,
+    with the own id; every other key is a mention of its own, which links by its own key."""
     from factoid import Mention as FactoidMention
 
     from .secrets import MARK  # the secrets module reads agent files, which read this one
 
-    keys = {key: values for key, values in record.keys.items() if MARK not in key}
-    out = [own] if (own := _own(record)) is not None else []
-    for key, values in keys.items():
-        out += [FactoidMention(_line(str(v)), keys={key: str(v)}) for v in values if str(v) != record.id]
+    own, out = _own(record), []
+    named = dict(own.keys) if own is not None else {}
+    for key, values in record.keys.items():
+        for value in (str(v) for v in values if str(v) != record.id and MARK not in key):
+            if own is not None and key == "name" and _line(value) == own.text and MARK not in value:
+                named[key] = value
+            else:
+                out.append(FactoidMention(_line(value), keys={key: value}))
     if own is not None:
-        out += [FactoidMention(_line(link), keys=dict.fromkeys(own.keys, link)) for link in record.links]
-    keys_of: dict[str, dict[str, str]] = {}
-    for mention in out:
-        if not any(MARK in value for value in mention.keys.values()):
-            keys_of[mention.text] = {**keys_of.get(mention.text, {}), **mention.keys}
-    return [FactoidMention(text, keys=keys) for text, keys in keys_of.items()]
+        out = [FactoidMention(own.text, keys=named), *out,
+               *(FactoidMention(_line(link), keys=dict.fromkeys(own.keys, link)) for link in record.links)]
+    return [m for m in out if not any(MARK in v for v in m.keys.values())]
 
 
 def title(record: Record) -> str:

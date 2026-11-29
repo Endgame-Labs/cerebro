@@ -18,6 +18,7 @@ What changed in each release, newest first.
 - Starting anew loses what people told Cerebro, their decisions on proposals, and app records such as notes. Every record is extracted again. On the default models that cost about 3 cents for each 1,000 words of a record's text, so a 300-word email cost under a cent. The figure comes from one run of three made-up records, of 47, 284 and 1,138 words, on an empty workspace, which cost $0.0395 in all.
 - Delete `facts: revisions_kept:` from `settings.yaml` if you set it.
 - An app or an agent of your own that read a fact's `superseded_at` or `revision` reads `replaced_at` now. No reply numbers the saves.
+- A `Store` of your own needs `states_ending(suffix)`, which gives the keys of the state kept whose name ends with `suffix`.
 
 ## 0.1.4
 

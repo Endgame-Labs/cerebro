@@ -169,8 +169,8 @@ def test_each_fact_carries_every_key_its_record_holds_and_its_own_id_is_an_entit
     from factoid import Entity
 
     record = Record(id="acme-1", source="crm", revision="1", body="Vega signs the plan.\n\nOrion leads the review.",
-                    keys={"crm_id": ["acme-1"], "domain": ["acme.example"], "email": ["ada@acme.example"]},
-                    links=["opp-7"], carried=["email"], fields={"name": "Acme"})
+                    keys={"crm_id": ["acme-1"], "domain": ["acme.example"], "email": ["ada@acme.example"],
+                          "name": ["Acme"]}, links=["opp-7"], carried=["email"])
     layer = handler(tmp_path, ScriptedModels())
     with layer.app.active():
         namesake = Entity.create("Acme")  # another thing of that name, with no key
@@ -180,7 +180,7 @@ def test_each_fact_carries_every_key_its_record_holds_and_its_own_id_is_an_entit
             ("crm_id", "acme-1"), ("domain", "acme.example"), ("email", "ada@acme.example"), ("crm_id", "opp-7"))]
         assert None not in found and namesake.id not in found and app.load_entity(found[0]).name == "Acme"
         assert app.store.entity_by_key("domain", "acme-1") is None  # its own id, under the key that holds it alone
-        assert app.store.entity_by_key("domain", "opp-7") is None  # and a link, under that key alone
+        assert {app.store.entity_by_key(key, "opp-7") for key in ("domain", "name")} == {None}  # a link, under it alone
         assert all({f.id for f in app.entity_facts(app.load_entity(id))} == facts for id in found)
     assert {m.text for f in layer.facts(record="acme-1") for m in f.mentions} == {"Vega", "Orion"}  # what they name
     layer.extract(Record(id="n-9", source="notes", revision="1", body="Vega ships the parts.",
@@ -199,8 +199,19 @@ def test_a_record_whose_keys_changed_with_the_same_body_is_read_again_and_its_fa
     with layer.app.active() as app:
         entity = app.load_entity(app.store.entity_by_key("email", "ben@harbor.example"))
         assert {f.id for f in app.entity_facts(entity)} == {f.id for f in layer.facts(record=THING.id)}
-    named = {**THING.keys, "email": ["ben@harbor.example"], "alias": ["Harbor"]}  # a key that gives a text already given
-    assert layer.extract(Record(**{**vars(THING), "revision": "3", "keys": named})).input_tokens
+    layer.close()
+
+
+def test_a_record_named_as_its_parent_still_reaches_the_parents_thing_by_its_parent_key(tmp_path: Path) -> None:
+    layer = handler(tmp_path, ScriptedModels())
+    layer.extract(Record(id="n-1", source="notes", revision="1", at="2026-11-01T09:00:00Z", body="Orion runs the yard.",
+                         keys={"parent": ["Harbor"]}))  # the parent's thing, under its parent key
+    [fact] = layer.extract(Record(id="m-7", source="meetings", revision="1", at="2026-11-02T09:00:00Z",
+                                  body="Vega opens the review.", keys={"meeting_id": ["m-7"], "parent": ["Harbor"]},
+                                  fields={"title": "Harbor"})).facts
+    with layer.app.active() as app:
+        parent = app.load_entity(app.store.entity_by_key("parent", "Harbor"))
+        assert fact.id in {f.id for f in app.entity_facts(parent)}
     layer.close()
 
 
