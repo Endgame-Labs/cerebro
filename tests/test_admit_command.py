@@ -76,7 +76,7 @@ def asked_as(done: Result) -> str:
 def test_a_person_admits_by_collection_and_name_and_its_curator_makes_it_as_their_decision(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     w = Workspace(tmp_path / "w", monkeypatch, "projects", "places")
-    held = Record(id="r-77", source="src", revision="1", at="2026-11-18T09:00:00Z", into="projects",
+    held = Record(id="r-77", source="src", revision="1", at="2026-11-18T09:00:00Z",
                   keys={"project_id": ["PRJ-77"]}, fields={"name": "Apollo Launch"})
     with w.open() as workspace:
         workspace.store.set_state("held:src", [asdict(held)])

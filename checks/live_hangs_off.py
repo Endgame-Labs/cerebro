@@ -49,7 +49,6 @@ window: { behind: all }
 select:
   - glob: "local/calls/**/*.md"
     extract: facts
-    into: calls
   - glob: "local/email/**/*.md"
     extract: facts
 """

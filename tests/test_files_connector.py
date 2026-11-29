@@ -360,7 +360,7 @@ def rows_of(root: Path, path: str, text: str, entry: Select, **options) -> tuple
 
 def test_a_csv_row_is_a_record_with_its_templates_filled_and_its_text_leaves_out_an_empty_column(root: Path) -> None:
     _, records = rows_of(root, "data/usage.csv", "thing_id,seats,login\nA1,42,2026-10-09\n\"A2\",,2026-10-11\n",
-                         Select(rows="csv", id="thing-{row.thing_id}", url="{path}#L{line}", into="things",
+                         Select(rows="csv", id="thing-{row.thing_id}", url="{path}#L{line}",
                                 identity={"thing_id": "{row.thing_id}"},
                                 fields={"seats_active": "{row.seats}", "last_login": "{row.login}"}))
     assert [(r.id, r.url, r.into, r.keys, r.fields, r.body, r.extract) for r in records] == [
@@ -405,7 +405,7 @@ def test_a_json_rows_line_is_where_its_object_starts(root: Path) -> None:
 
 def test_a_rows_collection_and_link_fill_from_the_row(root: Path) -> None:
     _, records = rows_of(root, "data/mixed.jsonl", "{\"id\": \"a b\", \"kind\": \"things\"}\n",
-                         Select(rows="jsonl", id="{row.id}", into="{row.kind}",
+                         Select(rows="jsonl", id="{row.id}",
                                 url="https://x.example/{row.id}?q={row.id}#L{line}"))
     assert [(r.id, r.into, r.url) for r in records] == [("a b", "things", "https://x.example/a%20b?q=a+b#L1")]
 
@@ -631,7 +631,7 @@ def test_a_whole_file_entry_gives_its_ids_urls_revisions_and_cursor(tmp_path: Pa
         (root / path).parent.mkdir(parents=True, exist_ok=True)
         (root / path).write_text(text)
     text = ('kind: files\nselect:\n  - glob: "n/*.md"\n    id: "id:{path}:{line}"\n    url: "{path}"\n'
-            '    into: things\n    identity: { origin: "{path}" }\n    fields: { where: "{path}#{line}" }\n'
+            '    identity: { origin: "{path}" }\n    fields: { where: "{path}#{line}" }\n'
             '  - glob: "n/a*.md"\n    url: "https://x.example/{path}?p={path}#L{line}"\n')
     connector = FilesConnector(source_of("local", text), root, now=lambda: datetime(2026, 11, 19, tzinfo=UTC),
                                home=tmp_path / "h", ours=Ours())
@@ -801,7 +801,7 @@ def test_a_file_put_back_with_the_same_size_and_time_is_read_again_by_get(root: 
 
 def test_a_rows_collection_is_masked_too(root: Path) -> None:
     connector = table(root, {"d/t.csv": "id,kind\nr1,zqFAKE\n"},
-                      Select(glob="d/t.csv", rows="csv", id="{row.id}", into="{row.kind}"),
+                      Select(glob="d/t.csv", rows="csv", id="{row.id}"),
                       masks=lambda: lambda text: text.replace("zqFAKE", "[secret]"))
     assert [r.into for r in connector.list().records] == connector.get("r1").into.split() == ["[secret]"]
 

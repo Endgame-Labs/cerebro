@@ -43,7 +43,6 @@ window: { behind: all }
 select:
   - glob: "local/**/*.md"
     extract: facts
-    into: accounts
 """
 
 

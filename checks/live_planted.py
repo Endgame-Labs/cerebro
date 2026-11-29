@@ -113,7 +113,6 @@ window: { behind: all }
 select:
   - glob: "local/crm/**/*.md"
     extract: facts
-    into: accounts
   - glob: "local/notes/**/*.md"
     extract: facts
   - glob: "local/email/**/*.md"

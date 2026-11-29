@@ -102,12 +102,12 @@ def test_every_line_of_a_source_file_reads_into_its_record(tmp_path: Path) -> No
     path = tmp_path / "shared.yaml"
     path.write_text("kind: files\nextract: records\nfreshness: 1d\n"
                     "select:\n  - glob: \"~/shared/*.md\"\n    extract: facts\n    id: \"shared:{path}\"\n"
-                    "    url: \"https://files.example/{path}\"\n    into: notes\n    at: \"2026-11-01\"\n"
+                    "    url: \"https://files.example/{path}\"\n    at: \"2026-11-01\"\n"
                     "    identity: { origin: \"{path}\" }\n    fields: { kind: shared, size: 3 }\n")
     source = read_source(path)
     assert (source.name, source.extract, source.into, source.freshness) == ("shared", "records", "", "1d")
     assert source.select == [Select(glob="~/shared/*.md", extract="facts", id="shared:{path}",
-                                    url="https://files.example/{path}", into="notes", at="2026-11-01",
+                                    url="https://files.example/{path}", at="2026-11-01",
                                     identity={"origin": "{path}"}, fields={"kind": "shared", "size": "3"})]
     assert source.behind() is None and source.settings == {} and source.path == path
     mcp = tmp_path / "wiki.yaml"

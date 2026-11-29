@@ -467,7 +467,7 @@ def test_a_curators_refused_file_keeps_what_is_held_for_it(tmp_path: Path) -> No
     root = lay_out_workspace(tmp_path, {"things/curator.md": (
         "---\nevidence:\n  - held: {}\n  - fcats: {}\nheartbeat: [change]\n---\nAdmit things.\n")})
     record = Record(id="r1", source="crm", revision="1", at="2026-11-12T09:00:00Z", keys={"name": ["Alder"]},
-                    fields={}, into="things")
+                    fields={})
     store = MemoryStore()
     with Cerebro(root, store=store, extraction=FakeExtraction(), connectors=[FakeConnector("crm", [record])],
                  agent_run=ScriptedRun(lambda _: ""), trusted=True) as workspace:

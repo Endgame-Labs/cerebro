@@ -11,7 +11,7 @@ from cerebro.fakes import FakeExtraction, MemoryStore
 from cerebro.runner import PassResult, _extract_all, _forget_gone, _list
 
 SOURCE = ('kind: files\nwindow: { behind: all }\nselect:\n  - glob: "notes/*.md"\n    extract: facts\n'
-          '  - glob: "held/*.md"\n    extract: facts\n    into: things\n')
+          '  - glob: "held/*.md"\n    extract: facts\n')
 
 
 class Failing(FakeExtraction):

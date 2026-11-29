@@ -138,7 +138,7 @@ def expected(style: str, row: dict[str, Any]) -> Record:
     if style == "warehouse":
         return Record(id=row["id"], source="warehouse", revision=row["revision"], at=at, keys=keys, fields=fields,
                       url=f"https://warehouse.example/rows/{quote(row['id'], safe='')}", body=row["notes"],
-                      extract="records", into="accounts")
+                      extract="records")
     return Record(id=row["id"], source="notes", revision=row["revision"], at=at, keys=keys, fields=fields,
                   url=f"https://notes.example/{row['id']}", body=row["notes"], extract="facts")
 
@@ -276,12 +276,12 @@ def test_a_source_file_that_asks_what_its_binding_cannot_do_is_refused_with_one_
     assert "\n" not in str(refused.value)
 
 
-def test_select_reads_the_ids_its_globs_match_and_a_later_entry_sets_extract_and_into(warehouse: Warehouse) -> None:
-    source = source_file("warehouse", select=[Select(glob="acct-*", into="customers"),
+def test_select_reads_the_ids_its_globs_match_and_a_later_entry_sets_extract(warehouse: Warehouse) -> None:
+    source = source_file("warehouse", select=[Select(glob="acct-*"),
                                               Select(glob="acct-2", extract="facts")])
     connector = make(warehouse, source)
-    listed = {r.id: (r.extract, r.into) for r in every_page(connector).records}
-    assert listed == {"acct-1": ("records", "customers"), "acct-2": ("facts", "accounts")}
+    listed = {r.id: r.extract for r in every_page(connector).records}
+    assert listed == {"acct-1": "records", "acct-2": "facts"}
     with pytest.raises(RecordNotFound):
         connector.get("acct 3/x")
 
@@ -489,12 +489,12 @@ def test_with_no_revision_path_a_record_goes_by_a_hash_of_its_reply_and_lands_as
         warehouse: Warehouse) -> None:
     binding = source_file("changes").settings["binding"]
     get = {k: v for k, v in binding["get"].items() if k != "revision"}
-    source = source_file("changes", into="accounts", window=Window(behind="all"),
+    source = source_file("changes", extract="records", window=Window(behind="all"),
                          settings={"read_only": ["execute_sql"], "binding": {**binding, "get": get}})
     record = make(warehouse, source).get("acct-1")
     text = as_text({"rows": [warehouse.rows["acct-1"]]})
     assert record.revision == "sha256:" + hashlib.sha256(text.encode()).hexdigest()
-    assert (record.extract, record.into, record.body) == ("records", "accounts", text)
+    assert (record.extract, record.body) == ("records", text)
     make(warehouse, source).list()
     assert "updated >= '1970-01-01T00:00:00Z'" in warehouse.calls[-4][1]["query"]
     contract = make(warehouse, source_file("notes"))
@@ -505,12 +505,12 @@ def test_with_no_revision_path_a_record_goes_by_a_hash_of_its_reply_and_lands_as
 def test_a_get_binding_fills_templates_with_the_id_and_reads_paths_into_the_reply(warehouse: Warehouse) -> None:
     binding = source_file("warehouse").settings["binding"]
     get = {"tool": "execute_sql", "args": binding["get"]["args"], "revision": "$.rows[*].revision",
-           "url": "$.rows[0].title", "into": "team-{id}", "identity": {"row": "{id}", "email": "$.rows[*].email"},
+           "url": "$.rows[0].title", "identity": {"row": "{id}", "email": "$.rows[*].email"},
            "fields": {"origin": "db/{id}", "ids": "$.rows[*].id", "all": "$.rows[0].*", "gone": "$.rows[0].nope"}}
-    source = source_file("warehouse", into="", extract="", settings={"read_only": ["execute_sql"], "binding": {**binding, "get": get}})
+    source = source_file("warehouse", extract="", settings={"read_only": ["execute_sql"], "binding": {**binding, "get": get}})
     connector = make(warehouse, source)
     record = connector.get("acct-1")
-    assert (record.revision, record.url, record.into, record.extract) == ("r1", "Acme", "team-acct-1", "records")
+    assert (record.revision, record.url, record.extract) == ("r1", "Acme", "facts")
     assert record.keys == {"row": ["acct-1"], "email": ["ada@acme.example"]}
     assert record.fields["origin"] == "db/acct-1" and record.fields["ids"] == ["acct-1"]
     assert record.fields["all"][:2] == ["2026-11-01T09:00:00Z", "ada@acme.example"] and "gone" not in record.fields
@@ -522,7 +522,7 @@ def test_a_get_binding_fills_templates_with_the_id_and_reads_paths_into_the_repl
 def test_a_changed_binding_on_an_incremental_source_reads_its_whole_window_again(warehouse: Warehouse) -> None:
     cursor = every_page(make(warehouse, source_file("changes"))).cursor
     warehouse.rows.pop("acct-2")
-    again = every_page(make(warehouse, source_file("changes", into="accounts")), cursor)
+    again = every_page(make(warehouse, source_file("changes", extract="records")), cursor)
     assert sorted(r.id for r in again.records) == ["acct 3/x", "acct-1"] and again.removed == ["acct-2"]
     sent = [re.search("'(.*)'", q).group(1) for tool, args in warehouse.calls if "updated" in (q := args["query"])]
     assert sent[-1] < stamp(NOW - timedelta(days=29))

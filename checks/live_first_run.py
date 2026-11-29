@@ -90,13 +90,13 @@ def stand_in(root: Path) -> Cerebro:
     now = datetime.now(UTC)  # the records of the last days, which a first run reads
     records = [Record(id=f"r{n}", source="crm", revision="1", at=stamp(now - timedelta(days=7)),
                       keys={"domain": [domain], "name": [name]}, fields={"name": name, "subject": name},
-                      body=f"{name} asked for a pilot plan.", into="accounts") for n, (name, domain) in enumerate(names)]
+                      body=f"{name} asked for a pilot plan.") for n, (name, domain) in enumerate(names)]
     calls = [("admit", {"record": {"source": "crm", "id": f"r{n}"}, "reason": f"Two calls with {name}.",
                         "group": "you own (crm)"}) for n, (name, _) in enumerate(names[:4])]
     calls.append(("leave_out", {"reason": "vendor", "record": {"source": "crm", "id": "r4"}}))
     records.append(Record(id="c1", source="crm", revision="1", at=stamp(now - timedelta(days=3)),
                           keys={"account": ["Brightwater Logistics"]}, fields={"subject": "Brightwater security call"},
-                          body="Brightwater Logistics asked for SSO.", into="calls"))
+                          body="Brightwater Logistics asked for SSO."))
     call = [("admit", {"record": {"source": "crm", "id": "c1"}, "name": "Brightwater security call",
                        "reason": "a call in your notes", "group": "calls in your notes",
                        "fields": {"linked": ["accounts/brightwater-logistics"]}})]

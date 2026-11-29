@@ -18,10 +18,10 @@ from cerebro.first_run import Choices, LocalApproval, lines, run
 from cerebro.identity import bound_to
 
 
-def rec(id: str, name: str, into: str, **keys: list[str]) -> Record:
+def rec(id: str, name: str, **keys: list[str]) -> Record:
     return Record(id=id, source="src", revision="1", at="2026-11-10T09:00:00Z",
                   keys={"name": [name], **{k: list(v) for k, v in keys.items()}}, fields={"name": name},
-                  body=f"{name}.", into=into)
+                  body=f"{name}.")
 
 
 def listed(workspace: Any, collection: str) -> Any:
@@ -362,7 +362,7 @@ def test_a_declined_list_then_nothing_to_propose_leaves_each_curator_proposing(t
 
 def test_a_held_record_with_no_extension_is_named_by_its_file_name(tmp_path: Path) -> None:
     note = Record(id="local/calls/cedar-check-in", source="src", revision="1", at="2026-11-10T09:00:00Z", keys={},
-                  body="A check-in.", into="things")
+                  body="A check-in.")
     script = Script({"things/curator": [], "parts/curator": []})
     with open_it(lay_out_workspace(tmp_path), script, [*RECORDS, note]) as workspace:
         run(workspace, choose=None, say=lambda line: None)

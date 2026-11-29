@@ -83,7 +83,7 @@ class Facts(FakeExtraction):
 
 def _record(id: str, extract: str, topic: str | None = None, fields: dict[str, Any] | None = None) -> Record:
     return Record(id=id, source=NAME, revision="1", at="2026-11-01T09:00:00+00:00",
-                  body=f"Date: 2026-11-01\n\nRecord {id} says something.\n", extract=extract, into=NAME,
+                  body=f"Date: 2026-11-01\n\nRecord {id} says something.\n", extract=extract,
                   keys={"topic": [topic]} if topic else {}, fields=dict(fields or {}))
 
 

@@ -35,7 +35,6 @@ window: { behind: all }
 select:
   - glob: "local/**/*.md"
     extract: facts
-    into: accounts
 """
 ACME = "Domain: acme.example\nDate: 2026-11-10\n\nAcme Corp renewed for two years.\n"
 GLOBEX = "Domain: globex.example\nDate: 2026-11-11\n\nGlobex asked for a price list.\n"
@@ -89,7 +88,7 @@ def test_a_pass_on_a_gtm_template_workspace_compiles_a_real_article_from_a_folde
     root = gtm_workspace(tmp_path / "workspace")
     crm = FakeConnector("crm", [Record(id="crm:acme", source="crm", revision="1", at="2026-11-12T00:00:00Z",
                                        keys={"domain": ["acme.example"]}, fields={"stage": "Negotiation"},
-                                       extract="records", into="accounts")])
+                                       extract="records")])
     facts, decider = FakeExtraction(), ReadsFacts()
     admit = ScriptedRun(lambda prompt: {}, clock=lambda: NOW, calls=[(
         "admit", {"name": "Acme Corp", "keys": {"domain": ["acme.example"]}, "reason": "a renewal in local notes"})])
@@ -167,8 +166,7 @@ def test_a_pass_on_a_gtm_template_workspace_compiles_a_real_article_from_a_folde
         told = workspace.tell(YOU, "stage: Closed Won\n\nThe deal closed on the call.", "accounts/acme-corp", as_="fact")
         assert told.facts and told.record is not None and not hasattr(told, "claims")
         crm.add(Record(id="crm:acme", source="crm", revision="2", at="2026-11-17T08:00:00Z",
-                       keys={"domain": ["acme.example"]}, fields={"stage": "Negotiation"}, extract="records",
-                       into="accounts"))
+                       keys={"domain": ["acme.example"]}, fields={"stage": "Negotiation"}, extract="records"))
         third = workspace.run_once()
         assert third.listed["crm"] == 1
         assert "stage" not in workspace.store.article("accounts/acme-corp").properties

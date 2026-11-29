@@ -715,8 +715,8 @@ def test_a_postgres_source_lists_no_records_with_one_notice_finds_none_and_answe
 
 
 def test_a_postgres_source_is_refused_as_a_sqlite_one_would_be_when_handed_more_than_it_reads() -> None:
-    with pytest.raises(SourceError, match="line 4: into belongs to a source of kind"):
-        source_of("warehouse", "kind: database\nurl: postgres\nauth: { keychain: warehouse-dsn }\ninto: deals\n")
+    with pytest.raises(SourceError, match="line 4: owner belongs to a source of kind"):
+        source_of("warehouse", "kind: database\nurl: postgres\nauth: { keychain: warehouse-dsn }\nowner: me\n")
 
 
 def test_a_workspace_hands_a_postgres_source_its_login_and_masks_it_and_its_password_once_read_but_not_its_host(

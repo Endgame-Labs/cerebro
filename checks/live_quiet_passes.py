@@ -63,7 +63,6 @@ select:
     rows: csv
     id: "{row.contact_id}"
     at: "{row.last_activity}"
-    into: people
     identity: { email: "{row.email}" }
     fields: { name: "{row.name}", title: "{row.title}", account: "{row.account}", phone: "{row.phone}" }
 """

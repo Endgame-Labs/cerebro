@@ -36,8 +36,7 @@
     ]
    },
    "body": "Globex security review\nStarted: 2026-11-15T11:00:00Z\nAttendees: Tomas Alvarez <tomas.alvarez@globex.example>, Sam Rivera <sam.rivera@quillmoor.example>\n\nSummary:\nGlobex wants a review.",
-   "extract": "facts",
-   "into": "calls"
+   "extract": "facts"
   },
   {
    "id": "notes:11111111-1111-4111-8111-111111111111",
@@ -78,8 +77,7 @@
     "calendar_event_id": "cal-acme-1"
    },
    "body": "Acme renewal\nStarted: 2026-11-12T15:00:00Z\nAttendees: Sam Rivera <sam.rivera@quillmoor.example>, Jane Doe <jane.doe@acme.example>\n\nSummary:\nAcme will renew in November.\n\nYour notes:\nSend the order form.",
-   "extract": "facts",
-   "into": "calls"
+   "extract": "facts"
   },
   {
    "id": "transcript:11111111-1111-4111-8111-111111111111",
@@ -122,8 +120,7 @@
     "calendar_event_id": "cal-acme-1"
    },
    "body": "Acme renewal\nStarted: 2026-11-12T15:00:00Z\nAttendees: Sam Rivera <sam.rivera@quillmoor.example>, Jane Doe <jane.doe@acme.example>\n\n[0:05] Jane Doe: We will renew the contract in November.\n\n[1:10] Sam Rivera: I will send the order form on Friday.",
-   "extract": "facts",
-   "into": "calls"
+   "extract": "facts"
   }
  ]
 }

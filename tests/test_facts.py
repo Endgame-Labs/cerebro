@@ -152,9 +152,9 @@ def test_a_record_read_by_its_id_alone_is_found_by_each_source_a_pass_took_its_t
     handler = FactoidExtraction(tmp_path, ModelSpec("fireworks", "glm-5p3-flash", "low"), store=store,
                                 client=ScriptedModels())
     part = Record(id="P1", source="crm", revision="1", at="2026-11-10T09:00:00Z", body=None, keys={"part_id": ["P1"]},
-                  fields={"name": "Alder valve", "phase": "draft"}, extract="records", into="things")  # fields alone
+                  fields={"name": "Alder valve", "phase": "draft"}, extract="records")  # fields alone
     note = Record(id="P1", source="notes", revision="1", at="2026-11-11T09:00:00Z", body="Vega ships the valve.",
-                  keys={"part_id": ["P1"]}, into="things")  # another source's record of the same id
+                  keys={"part_id": ["P1"]})  # another source's record of the same id
     with Cerebro(tmp_path, store=store, extraction=handler, agent_run=ScriptedRun(lambda prompt: {}),
                  connectors=[FakeConnector("crm", [part]), FakeConnector("notes", [note])]) as workspace:
         workspace.store.create(Identity("things/alder", "things", "Alder", {"part_id": ["P1"]}))

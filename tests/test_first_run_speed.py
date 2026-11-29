@@ -21,7 +21,7 @@ NOW = datetime(2026, 11, 17, 9, tzinfo=UTC)
 def _held_things(store: MemoryStore, n: int) -> None:
     store.set_state("held:crm", [{"id": f"r{k}", "source": "crm", "revision": "1", "at": "2026-11-10T09:00:00Z",
                                   "keys": {"name": [f"Thing {k}"], "domain": [f"t{k}.example"]}, "fields": {},
-                                  "body": None, "into": "things"} for k in range(n)])
+                                  "body": None} for k in range(n)])
 
 
 def _curate(tmp_path: Path, store: MemoryStore, calls: list[tuple[str, dict[str, Any]]]) -> list[str]:
@@ -66,7 +66,7 @@ def test_the_list_reads_each_sources_held_records_once_however_many_rows_it_left
 
     records = [Record(id=f"r{k}", source="crm", revision="1", at="2026-11-10T09:00:00Z",
                       keys={"domain": [f"t{k}.example"], "name": [f"Thing {k}"]}, fields={"name": f"Thing {k}"},
-                      body=f"Thing {k} asked for a plan.", into="things") for k in range(40)]
+                      body=f"Thing {k} asked for a plan.") for k in range(40)]
     calls = [("admit", {"record": {"source": "crm", "id": "r0"}, "reason": "two calls with it", "group": "named"})]
     calls += [("leave_out", {"record": {"source": "crm", "id": f"r{k}"}, "reason": "a vendor"}) for k in range(1, 31)]
     root = tmp_path / "ws"
@@ -109,7 +109,7 @@ def test_a_held_list_finds_the_proposals_a_record_links_to_without_asking_each_o
                                                        "collection": "parents"}))
         store.set_state("held:crm", [{"id": f"r{k}", "source": "crm", "revision": "1", "at": "2026-11-10T09:00:00Z",
                                       "keys": {"name": [f"Part {k}"], "email": [f"ann{k}@p{k % 3}.example"]},
-                                      "fields": {}, "body": None, "into": "parts"} for k in range(30)])
+                                      "fields": {}, "body": None} for k in range(30)])
         expected = {h.id: h.links_to for h in held.held_for(store, "parts", ["crm"], limit=None).items}
 
         def asked(*_: Any) -> bool:

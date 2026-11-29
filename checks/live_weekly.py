@@ -89,8 +89,7 @@ def recording(id: str, meeting: datetime, minutes: int, event: str, said: str) -
     if event:
         fields["calendar_event_id"] = event
         keys["calendar_event_id"] = [event_key(event, started)]
-    record = Record(id=id, source="gong", revision="1", at=stamp(started), keys=keys, fields=fields, body=said,
-                    into="calls", extract="facts")
+    record = Record(id=id, source="gong", revision="1", at=stamp(started), keys=keys, fields=fields, body=said, extract="facts")
     record.carried = ["email", "domain"]
     return meeting, record
 

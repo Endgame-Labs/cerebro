@@ -89,11 +89,11 @@ def dated(store: MemoryStore, layer: FakeExtraction, article: str, at: datetime,
 def held(store: MemoryStore, code: str, at: datetime) -> None:
     """A record of `src`, dated `at`, held for things, that the key code `code` binds."""
     store.set_state("held:src", [*(store.state("held:src") or []), asdict(Record(
-        id=f"h-{code}-{stamp(at)}", source="src", revision="1", at=stamp(at), keys={"code": [code]}, into="things"))])
+        id=f"h-{code}-{stamp(at)}", source="src", revision="1", at=stamp(at), keys={"code": [code]}))])
 
 
 def record(id: str, **keys: list[str]) -> Record:
-    return Record(id=id, source="mail", revision="1", keys=dict(keys), into="accounts")
+    return Record(id=id, source="mail", revision="1", keys=dict(keys))
 
 
 def test_a_curator_admits_an_article_and_a_record_with_its_key_is_in_scope_and_its_facts_link_to_it(
@@ -237,7 +237,7 @@ def test_a_key_named_in_another_case_or_spacing_is_read_as_the_name_its_source_w
     from cerebro.identity import bound_to
 
     store, agent = MemoryStore(), things(tmp_path, admit=True)
-    listed = Record(id="h-1", source="src", revision="1", keys={"thing_code": ["T-1"]}, into="things")
+    listed = Record(id="h-1", source="src", revision="1", keys={"thing_code": ["T-1"]})
     store.set_state("held:src", [asdict(listed)])
     curate(store, agent, [("admit", {"name": "Alder", "keys": {"Thing Code": ["T-1"]}, "reason": "a maker"})], tmp_path)
     assert store.article("things/alder").identity.keys == {"thing_code": ["T-1"]}
@@ -251,7 +251,7 @@ def test_a_key_named_exactly_is_itself_and_one_a_link_adds_in_another_spelling_i
         tmp_path: Path) -> None:
     store, agent = MemoryStore(), things(tmp_path, admit=True)
     curate(store, agent, [("admit", {"name": "Alder", "keys": {"Thing Code": ["T-1"]}, "reason": "a maker"})], tmp_path)
-    store.set_state("held:src", [asdict(Record(id=f"h-{n}", source="src", revision="1", keys=keys, into="things"))
+    store.set_state("held:src", [asdict(Record(id=f"h-{n}", source="src", revision="1", keys=keys))
                                  for n, keys in enumerate([{"Code": ["X"]}, {"code": ["Y"]}, {"thing_code": ["T-2"]}])])
     curate(store, agent, [("admit", {"name": "Birch", "keys": {"code": ["Y"]}, "reason": "a maker"}),
                           ("link", {"article": "Alder", "keys": {"THING CODE": ["T-2"]}, "reason": "its code"})],
@@ -405,9 +405,9 @@ def test_the_engine_neither_refuses_nor_hides_the_workspaces_own_side(tmp_path: 
         CURATOR.format(authority=ALL, extra="", prompt="Keep the workspace's own members."))
     (tmp_path / "workspace.md").write_text("---\nidentity: { domains: [ourco.example] }\n---\n\nWho we are.\n")
     (tmp_path / "settings.yaml").write_text("{}\n")
-    user = Record(id="u1", source="notes", revision="1", at="2026-11-15T09:00:00Z", into="members",
+    user = Record(id="u1", source="notes", revision="1", at="2026-11-15T09:00:00Z",
                   keys={"email": ["bo@ourco.example"]}, fields={"name": "Bo Lin"})
-    note = Record(id="n1", source="notes", revision="1", at="2026-11-16T09:00:00Z", into="calls",
+    note = Record(id="n1", source="notes", revision="1", at="2026-11-16T09:00:00Z",
                   keys={"attendees": ["Ann Ross, Kim Vale"]}, fields={"ours": ["Kim Vale"]},
                   body="Kim Vale will send Ann Ross the plan.")
     run = PerAgent()
@@ -688,7 +688,7 @@ def test_a_curator_does_not_undo_what_a_caller_decided_until_something_new_arriv
                             payload={"keys": {"Thing Code": ["T-2"]}}))
     decide(store, YOU, reject=[Decision("p_t2", "not its code")], clock=lambda: hour(1))
     store.set_state("held:src", [asdict(Record(id="h-1", source="src", revision="1", at=stamp(hour(-1)),
-                                               keys={"thing_code": ["T-1"]}, into="things"))])
+                                               keys={"thing_code": ["T-1"]}))])
     no = told(store, "article.link", "things/alder", "T-1 is not its code", hour(1))
     run(store, ("link", {"article": "Alder", "wrong": {"Thing Code": ["T-1"]}, "reason": "asked", "proposals": [no]}),
         at=hour(1))
@@ -908,7 +908,7 @@ def test_an_admit_by_name_is_made_from_its_told_record_and_a_dropped_record_keep
     agent = things(tmp_path)
     (tmp_path / "settings.yaml").write_text("{}\n")
     src = FakeConnector("src", [Record(id=id, source="src", revision="1", at=stamp(NOW), keys={"code": [id]},
-                                       fields={"name": name}, body=f"{name} is listed.", into="things")
+                                       fields={"name": name}, body=f"{name} is listed.")
                                 for id, name in (("P1", "Alder"), ("P2", "Birch"))])
     run = PerAgent()
     with Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=lambda: NOW, agent_run=run,

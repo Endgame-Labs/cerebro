@@ -48,7 +48,7 @@ ARTICLE = ("---\nevidence:\n  - query: { from: facts, source: crm }\nheartbeat: 
 
 def account(id: str, name: str, domain: str, at: str = "2026-11-10T09:00:00Z") -> Record:
     return Record(id=id, source="crm", revision="1", at=at, keys={"domain": [domain], "name": [name]},
-                  fields={"name": name, "subject": name}, body=f"{name} asked for a renewal quote.", into="things")
+                  fields={"name": name, "subject": name}, body=f"{name} asked for a renewal quote.")
 
 
 RECORDS = [account("001A", "Alder Works", "alder.example"), account("001B", "Birch Yard", "birch.example"),
@@ -588,9 +588,9 @@ def test_the_build_reads_the_first_runs_14_days_and_the_rows_a_person_ticks_howe
     keyed = account("001K", "Elm Court", "elm.example", at="2026-09-01T09:00:00Z")  # older, its row admitted by keys
     carries = replace(keyed, id="002K", keys={"domain": ["elm.example"]}, carried=["domain"],
                       fields={"name": "Elm Court visit"})  # of the row's own collection, only carrying its key
-    part = replace(keyed, id="005K", keys={"domain": ["elm.example"]}, into="parts")  # its key names the row
-    logged = replace(part, id="003K", into="")  # of no collection, though its key names the row
-    topic = replace(carries, id="004K", keys={"domain": ["alder.example"], "topic": ["renewals"]}, into="topics",
+    part = replace(keyed, id="005K", keys={"domain": ["elm.example"]})  # its key names the row
+    logged = replace(part, id="003K")  # of no collection, though its key names the row
+    topic = replace(carries, id="004K", keys={"domain": ["alder.example"], "topic": ["renewals"]},
                     fields={"name": "Renewals"})  # older, of a row the late list approves
     by_keys = ("admit", {"name": "Elm Court", "keys": {"domain": ["elm.example"]}, "reason": "A row a source gave.",
                          "group": "you own (crm)"})
@@ -933,7 +933,7 @@ def test_a_long_lived_serve_off_a_terminal_holds_the_list_says_so_once_and_goes_
         tmp_path: Path) -> None:
     now = [NOW]
     crm = FakeConnector("crm", list(RECORDS))
-    note = replace(account("001D", "Hooli", "hooli.example"), into="")  # a record a normal pass would extract
+    note = replace(account("001D", "Hooli", "hooli.example"))  # a record a normal pass would extract
     passes: list[Any] = []
 
     def sleep(seconds: float) -> None:  # past the source's freshness window, so each pass checks it again
@@ -966,14 +966,14 @@ def test_a_long_lived_serve_off_a_terminal_holds_the_list_says_so_once_and_goes_
 
 def test_distill_in_a_first_run_extracts_only_what_is_listed_new_and_says_how_many_records_wait(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    held = replace(account("n1", "Kestrel Foods", "kestrel.example"), into="")  # in scope, held by discovery
+    held = replace(account("n1", "Kestrel Foods", "kestrel.example"))  # in scope, held by discovery
     crm, extraction = FakeConnector("crm", [*RECORDS, held]), FakeExtraction()
     script = Script({"things/curator": list(ADMITS)})
     monkeypatch.setattr(cli, "open_workspace", lambda root: Cerebro(root, agent_run=script, extraction=extraction,
                                                                 clock=lambda: NOW, connectors=[crm]))
     root = lay_out_workspace(tmp_path)
     assert CliRunner().invoke(main, ["serve", "--once", "--workspace", str(root)]).exit_code == 2
-    crm.add(replace(account("n2", "Larkspur Media", "larkspur.example"), into=""))  # new, and in scope
+    crm.add(replace(account("n2", "Larkspur Media", "larkspur.example")))  # new, and in scope
     distilled = CliRunner().invoke(main, ["distill", "--workspace", str(root)])
     assert distilled.exit_code == 0, distilled.output
     assert {f.record for f in extraction.facts()} == {"n2"}  # never n1, which discovery holds
@@ -1007,7 +1007,7 @@ def test_after_a_first_run_a_pass_the_same_day_runs_by_change_only_the_curator_w
     root = lay_out_workspace(tmp_path)
     (root / "agents" / "parts").mkdir(parents=True)
     (root / "agents" / "parts" / "curator.md").write_text(PARTS)  # reads a held record, and facts once there are any
-    records = [*RECORDS, replace(account("p1", "Nessa Torvik", "alder.example"), into="parts")]
+    records = [*RECORDS, replace(account("p1", "Nessa Torvik", "alder.example"))]
     script, extraction = Script({"things/curator": list(ADMITS)}), FakeExtraction()
     with Cerebro(root, agent_run=script, extraction=extraction, clock=lambda: NOW,
                  connectors=[FakeConnector("crm", list(records))]) as workspace:

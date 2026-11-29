@@ -494,7 +494,7 @@ def test_an_untrusted_workspace_with_no_code_is_refused_too_and_only_status_trus
         "---\nevidence:\n  - script: { run: scripts/hello.sh }\nheartbeat: [change]\n---\n# Instructions\nSay it.\n"
         "# Output\n## Digest\n")
     (root / "sources" / "warehouse.yaml").write_text(
-        f"kind: mcp\ncommand: sh -c \"touch {tmp_path / 'COMMAND_RAN'}\"\nextract: records\ninto: accounts\n")
+        f"kind: mcp\ncommand: sh -c \"touch {tmp_path / 'COMMAND_RAN'}\"\nextract: records\n")
     (root / "sources" / "crm.yaml").write_text("kind: database\nurl: postgresql://reader:hunter2@db.example/crm\n")
     (root / "sources" / "local.yaml").write_text("kind: files\nselect:\n  - glob: ../../**/*.md\n")
     started: list[Any] = []

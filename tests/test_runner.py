@@ -406,7 +406,7 @@ def test_a_curator_runs_before_extraction_and_only_what_it_admits_is_extracted(t
     (tmp_path / "agents" / "notes").mkdir(parents=True)
     (tmp_path / "agents" / "notes" / "curator.md").write_text("---\nauthority: { admit: true, archive: true, merge: true, split: true }\n---\nKeep notes.\n")
     notes = FakeConnector("notes", [Record(id=f"n{n}", source="notes", revision="1", at="2026-11-10T09:00:00Z",
-                                           body=f"Note {n}.", keys={"topic": [topic]}, into="notes")
+                                           body=f"Note {n}.", keys={"topic": [topic]})
                                     for n, topic in enumerate(["alpha", "beta"])])
     admits = ScriptedRun(lambda prompt: cited(prompt),
                          calls=[("admit", {"name": "Alpha", "keys": {"topic": ["alpha"]}, "reason": "asked for"})])
@@ -454,7 +454,7 @@ def test_a_held_record_is_extracted_once_its_article_is_admitted(tmp_path: Path)
     (tmp_path / "agents" / "notes").mkdir(parents=True)
     (tmp_path / "agents" / "notes" / "curator.md").write_text("---\nauthority: { admit: true, archive: true, merge: true, split: true }\n---\nKeep notes.\n")
     notes = FakeConnector("notes", [Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z",
-                                           body="Beta shipped.", keys={"topic": ["beta"]}, into="notes")])
+                                           body="Beta shipped.", keys={"topic": ["beta"]})])
     cerebro = workspace(tmp_path, extraction=FakeExtraction(), notes=notes)
     assert cerebro.run_once().extracted == 0 and [r["id"] for r in cerebro.store.state("held:notes")] == ["n1"]
     cerebro.store.create(Identity("notes/beta", "notes", "Beta", {"topic": ["beta"]}))
@@ -505,7 +505,7 @@ def curated_notes(tmp_path: Path, records: list[Record], **options: Any) -> Cere
 
 def note(id: str, topic: str, body: str = "A note.", **fields: Any) -> Record:
     return Record(id=id, source="notes", revision="1", at="2026-11-10T09:00:00Z", body=body,
-                  keys={"topic": [topic]}, into="notes", fields=dict(fields))
+                  keys={"topic": [topic]}, fields=dict(fields))
 
 
 def test_a_record_held_ahead_of_a_bound_one_holds_back_nothing_of_its_source(tmp_path: Path) -> None:
@@ -895,7 +895,7 @@ def test_a_thing_a_person_admitted_or_instructed_stays_when_its_source_removes_i
 
     (tmp_path / "settings.yaml").write_text("{}\n")
     part = Record(id="P1", source="parts", revision="1", at="2026-11-10T09:00:00Z", body="Alder part.",
-                  keys={"part_id": ["P1"]}, into="things")
+                  keys={"part_id": ["P1"]})
     source = FakeConnector("parts", [part])
     cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), connectors=[source],
                       agent_run=ScriptedRun(lambda prompt: {}))
@@ -1343,7 +1343,7 @@ def test_extraction_keeps_the_names_of_a_records_own_parties_and_its_removal_dro
 def test_a_pass_hands_a_records_fields_to_the_facts_layer_as_its_source_gave_them(tmp_path: Path) -> None:
     (tmp_path / "settings.yaml").write_text("{}\n")
     part = Record(id="P1", source="parts", revision="1", at="2026-11-10T09:00:00Z", body=None,
-                  keys={"part_id": ["P1"]}, fields={"phase": "draft", "parent": "G9"}, extract="records", into="things")
+                  keys={"part_id": ["P1"]}, fields={"phase": "draft", "parent": "G9"}, extract="records")
     source = FakeConnector("parts", [part])
     facts = FakeExtraction()
     cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=facts, connectors=[source],
@@ -1374,7 +1374,7 @@ def test_a_records_fields_that_fail_once_wait_with_its_text_and_come_in_on_a_lat
 
     (tmp_path / "settings.yaml").write_text("{}\n")
     part = Record(id="P1", source="parts", revision="1", at="2026-11-10T09:00:00Z", body="Alder moved along.",
-                  keys={"part_id": ["P1"]}, fields={"phase": "draft"}, into="things")
+                  keys={"part_id": ["P1"]}, fields={"phase": "draft"})
     facts = FailsOnce()
     cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=facts, connectors=[FakeConnector("parts", [part])],
                       agent_run=ScriptedRun(lambda prompt: {}))
@@ -1410,8 +1410,7 @@ def test_a_field_its_record_no_longer_gives_is_shown_retired_to_the_articles_wri
     (tmp_path / "agents" / "things").mkdir(parents=True)
     (tmp_path / "agents" / "things" / "article.md").write_text("---\nevidence:\n  - facts: {}\n---\n\nWrite it.\n")
     part = Record(id="P1", source="parts", revision="1", at="2026-11-10T09:00:00Z", body=None,
-                  keys={"part_id": ["P1"]}, fields={"phase": "draft", "owner": "Ada"}, extract="records",
-                  into="things")
+                  keys={"part_id": ["P1"]}, fields={"phase": "draft", "owner": "Ada"}, extract="records")
     source = FakeConnector("parts", [part])
     cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), connectors=[source],
                       agent_run=ScriptedRun(lambda prompt: {}))
@@ -1421,7 +1420,7 @@ def test_a_field_its_record_no_longer_gives_is_shown_retired_to_the_articles_wri
         cerebro.store.set_field("things/alder", name, Property(value, Caller("things/article", "agent"),
                                                                "2026-11-10T10:00:00Z"))
     source.add(Record(id="P1", source="parts", revision="2", at="2026-11-11T09:00:00Z", body=None,
-                      keys={"part_id": ["P1"]}, fields={"phase": "done"}, extract="records", into="things"))
+                      keys={"part_id": ["P1"]}, fields={"phase": "done"}, extract="records"))
     cerebro.run_once(agents=False)
     for fact in cerebro.extraction.by_record["P1#fields"]:
         if fact.text == "The phase of Alder is done.":

@@ -65,8 +65,7 @@ def handler(root: Path, models: ScriptedModels, store: Store | None = None) -> F
 THING = Record(id="parts/2026-11-17-harbor.md", source="local", revision="1", at="2026-11-17",
                keys={"parent": ["Harbor"], "attendees": ["Ada Park, Ben Ode"], "email": ["ada@harbor.example"]},
                fields={"ours": ["Ben Ode"], "title": "Harbor review", "turns": [{"ours": 1}], "count": 3},
-               body="Ada Park said the first part is done.\n\nAda Park said the second part slips to January.",
-               into="parts")
+               body="Ada Park said the first part is done.\n\nAda Park said the second part slips to January.")
 
 
 def test_a_records_context_is_what_it_carries_as_it_gives_it() -> None:

@@ -58,12 +58,12 @@ def curator(agents: Path, collection: str) -> Agent:
 
 def deal(id: str, name: str, at: str, **fields: Any) -> Record:
     return Record(id=id, source="crm", revision="1", at=at, keys={"salesforce_id": [id], "name": [name]},
-                  fields={"stage": "Proposal", **fields}, body=SECRET, into="opportunities")
+                  fields={"stage": "Proposal", **fields}, body=SECRET)
 
 
 def contact(id: str, name: str, email: str, at: str = "2026-11-12T09:00:00Z") -> Record:
     return Record(id=id, source="crm", revision="1", at=at, keys={"salesforce_id": [id], "email": [email]},
-                  fields={"name": name, "title": "Director of Operations"}, body=SECRET, into="people")
+                  fields={"name": name, "title": "Director of Operations"}, body=SECRET)
 
 
 def hold(store: MemoryStore, *records: Record, source: str = "crm") -> None:
@@ -159,13 +159,12 @@ def test_a_held_line_names_its_record_first_and_gives_the_fields_it_names_last_w
     agents, store = write_workspace(tmp_path), MemoryStore()
     (agents / "things" / "curator.md").write_text(CURATOR.format(authority=ALL, extra="", prompt="Keep things.").replace(
         "held: {}", "held: { fields: [status, due, owner, parts, more, notes] }"))
-    wide = Record(id="t1", source="files", revision="1", at="2026-11-12T09:00:00Z", into="things",
+    wide = Record(id="t1", source="files", revision="1", at="2026-11-12T09:00:00Z",
                   keys={"name": ["Thing one"], "email": [f"part{n:02d}@things.example" for n in range(80)]})
     named = Record(id="t2", source="files", revision="1", at="2026-11-11T09:00:00Z", keys={"name": ["Thing two"]},
-                    fields={"status": "deferred", "due": "", "owner": None, "parts": [], "more": {}, "stage": "open"},
-                    into="things")
+                    fields={"status": "deferred", "due": "", "owner": None, "parts": [], "more": {}, "stage": "open"})
     long = Record(id="t3", source="files", revision="1", at="2026-11-10T09:00:00Z", keys={"name": ["Thing three"]},
-                  fields={"notes": "a word " * 400}, into="things")
+                  fields={"notes": "a word " * 400})
     hold(store, wide, named, long, source="files")
     entry = gather(curator(agents, "things"), StoreLookup(store, clock=lambda: NOW), {},
                    sources={"files": FakeConnector("files", [])}, now=NOW)
@@ -202,8 +201,7 @@ def test_a_short_list_says_nothing_of_more_and_an_empty_one_says_it_is_empty(tmp
                  if e.spelled.startswith("held"))
     assert empty.items == [] and empty.notes == ["no record is held for people"]
     hold(store, Record(id="006N", source="crm", revision="1", at="2026-11-11T09:00:00Z", keys={"salesforce_id":
-                                                                                              ["006N"]},
-                       into="opportunities"))
+                                                                                              ["006N"]}))
     short = next(e for e in gather(curator(agents, "opportunities"), lookup, {}, sources=crm, now=NOW)
                  if e.spelled.startswith("held"))
     assert short.notes == [] and json.loads(short.items[0].text[2:])["name"] == ""  # a record with no name gives none
@@ -223,7 +221,7 @@ def test_the_curator_agents_new_writes_reads_the_records_held_for_its_collection
     (tmp_path / "settings.yaml").write_text("{}\n")
     made = scaffold.new_agent(tmp_path, "things/curator")
     store = MemoryStore()
-    hold(store, Record(id="T1", source="crm", revision="1", keys={"name": ["Thing one"]}, into="things"))
+    hold(store, Record(id="T1", source="crm", revision="1", keys={"name": ["Thing one"]}))
     entry = gather(load_agent(tmp_path / made.path, tmp_path / "agents"), StoreLookup(store, FakeExtraction()), {},
                    sources={"crm": FakeConnector("crm", [])}, now=NOW)
     shown = [json.loads(item.text.removeprefix("- ")) for e in entry for item in e.items]  # each line as it reads
@@ -311,7 +309,7 @@ FACTS_AND_HELD = ("---\n{authority}evidence:\n  - query: {{ from: facts, window:
 
 def a_part(id: str, name: str, key: str = "") -> Record:
     return Record(id=id, source="crm", revision="1", at="2026-11-10T09:00:00Z", keys={"part_id": [key or id]},
-                  fields={"name": name, "colour": "blue"}, body=f"{name} is a part.", into="things")
+                  fields={"name": name, "colour": "blue"}, body=f"{name} is a part.")
 
 
 QUIET = "nothing it reads has moved since its last run"
@@ -639,7 +637,7 @@ def test_a_record_admitted_under_an_articles_name_is_refused_unless_their_event_
 
     def meeting(id: str, keys: dict[str, list[str]]) -> Record:
         return Record(id=id, source="crm", revision="1", at="2026-11-03T09:00:00Z", keys=keys,
-                      fields={"name": "Weekly sync"}, into="things")
+                      fields={"name": "Weekly sync"})
 
     weeks = [meeting(f"evt-1#{day}", {"calendar_event_id": [f"evt-1#{day}"]}) for day in ("20261103", "20261110")]
     early = meeting("rec-2", {"calendar_event_id": ["evt-1#20261102"]})  # its key took the day before, in UTC
@@ -1168,8 +1166,7 @@ def test_someone_on_the_workspaces_own_side_is_held_after_the_others_with_the_ma
     agents, store = write_workspace(tmp_path), MemoryStore()
     (tmp_path / "workspace.md").write_text("---\nidentity: { domains: [ourco.example] }\n---\n\nWho we are.\n")
     colleague = Record(id="005U", source="crm", revision="1", at="2026-11-14T09:00:00Z",  # a CRM user: our own,
-                       keys={"salesforce_id": ["005U"], "name": ["Sam Okoye"], "email": ["Sam@OurCo.example"]},
-                       into="people")  # and the newest
+                       keys={"salesforce_id": ["005U"], "name": ["Sam Okoye"], "email": ["Sam@OurCo.example"]})  # and the newest
     namesake = replace(contact("003S", "Sam Okoye", "sam.okoye@home.example"), keys={"name": ["Sam Okoye"]})
     hold(store, colleague, namesake, contact("003P", "Pat Quill", "pat@alder.example"))
     shown = gather(curator(agents, "people"), StoreLookup(store, clock=lambda: NOW), {}, root=tmp_path, now=NOW,
@@ -1187,9 +1184,9 @@ def test_only_a_record_about_one_of_our_people_lends_a_name_and_a_name_alone_mar
 
     ours, store = Ours(addresses=("me@ourco.example",), domains=("ourco.example",)), MemoryStore()
     dana = contact("003D", "Dana Lee", "dana@alder.example")
-    meeting = Record(id="evt9", source="calendar", revision="1", at="2026-11-11T00:00:00Z", into="meetings",
+    meeting = Record(id="evt9", source="calendar", revision="1", at="2026-11-11T00:00:00Z",
                      keys={"email": ["me@ourco.example", "dana@alder.example"]}, fields={"title": "Dana Lee"})
-    user = Record(id="005U", source="crm", revision="1", at="2026-11-12T09:00:00Z", into="people",
+    user = Record(id="005U", source="crm", revision="1", at="2026-11-12T09:00:00Z",
                   keys={"name": ["Sam Okoye"], "email": ["sam@ourco.example"]})
     bare = replace(contact("003S", "Sam Okoye", "x@x.example"), keys={"name": ["Sam Okoye"]})
     outside = contact("003T", "Sam Okoye", "sam.okoye@birch.example")
@@ -1213,7 +1210,6 @@ def test_what_a_held_record_hangs_off_is_listed_in_one_order_whichever_curator_p
                                     {"name": target, "keys": {"domain": ["firm.example"]},
                                      "collection": target.split("/")[0]}))
         store.set_state("held:crm", [{"id": "r1", "source": "crm", "revision": "1", "at": "2026-11-10T09:00:00Z",
-                                      "keys": {"email": ["ann@firm.example"]}, "fields": {}, "body": None,
-                                      "into": "parts"}])
+                                      "keys": {"email": ["ann@firm.example"]}, "fields": {}, "body": None}])
         [found] = held_for(store, "parts", ["crm"]).items
     assert [link["id"] for link in found.links_to] == ["alpha/the-firm", "beta/firm-group"]

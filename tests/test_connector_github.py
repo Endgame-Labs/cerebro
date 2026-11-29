@@ -41,7 +41,6 @@ from cerebro.connectors.github_render import clean
 from cerebro.curate import in_scope
 from cerebro.fakes import MemoryStore
 from cerebro.fetch import fetch_tool
-from cerebro.identity import bound_to
 from cerebro.source import SourceError, SourceFile, Window
 
 DATA = Path(__file__).parent / "data" / "github"
@@ -781,11 +780,11 @@ def test_the_next_page_is_read_from_a_link_header_in_one_pass() -> None:
 
 
 # -- a curator's questions
-def test_a_curator_asks_for_repositories_admits_the_account_one_names_and_its_records_are_then_bound(
+def test_a_curator_asks_for_repositories_admits_the_account_one_names_and_its_records_are_then_read(
         stand_in: StandIn, tmp_path: Path) -> None:
     github, store = make(stand_in, github_source(SAMPLE_REPOS)), MemoryStore()
     pull = github.get("quillmoor/initech-connector#12")
-    assert bound_to(store, pull) == []
+    assert not in_scope(store, pull)
     asked: list[dict[str, Any]] = []
 
     def script(tools: dict[str, Callable[..., Any]]) -> None:
@@ -798,16 +797,14 @@ def test_a_curator_asks_for_repositories_admits_the_account_one_names_and_its_re
     assert "fetch" in run.offered and done.run is not None and done.run.status == "done"
     assert [r["id"] for r in asked[0]["rows"]] == SAMPLE_REPOS
     assert asked[0]["rows"][0] == {"id": "quillmoor/initech-connector", "name": "quillmoor/initech-connector",
-                                   "keys": {"github_repos": ["quillmoor/initech-connector"]}, "into": "",
+                                   "keys": {"github_repos": ["quillmoor/initech-connector"]},
                                    "fields": {"description": "Syncs routes between Initech's dispatch system and ours",
                                               "topics": ["integration", "initech"], "archived": False,
                                               "default_branch": "main", "open_issues": 0, "open_pull_requests": 1}}
     assert done.admitted == ["accounts/initech"]
     for record in every_page(github).records:
-        bound = record.fields["repo"] == "quillmoor/initech-connector"
-        assert bound_to(store, record) == (["accounts/initech"] if bound else [])
-        assert in_scope(store, record, curated={"accounts"})
-    assert bound_to(store, pull) == ["accounts/initech"]
+        assert in_scope(store, record) == (record.fields["repo"] == "quillmoor/initech-connector")
+    assert in_scope(store, pull)
 
 
 def test_repositories_names_one_renamed_as_the_file_writes_it_and_one_the_token_cannot_read_gives_no_row(

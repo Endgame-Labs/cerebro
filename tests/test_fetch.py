@@ -16,8 +16,6 @@ from test_connector_salesforce import ACME, INITECH, ME, FakeOrg, make, seed, sf
 
 from cerebro.agent import Agent, Authority, Budget, load_agent
 from cerebro.app import Cerebro, Masked
-from cerebro.article import Identity
-from cerebro.caller import Caller
 from cerebro.connector import Connector, Listing, QuestionError, Record, one_line
 from cerebro.connectors.files import FilesConnector
 from cerebro.connectors.salesforce import QUESTIONS
@@ -25,7 +23,6 @@ from cerebro.curate import Curated, in_scope, run_curator, working_set
 from cerebro.evidence import Evidence
 from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore
 from cerebro.fetch import MAX_BYTES, MAX_KEY, MAX_ROWS, NOTE, fetch_tool
-from cerebro.identity import bound_to
 from cerebro.lookup import StoreLookup
 from cerebro.run import AgentRun, Entry, Run, Usage
 from cerebro.secrets import Mask
@@ -72,7 +69,7 @@ def notes(root: Path, files: dict[str, str]) -> FilesConnector:
     for path, text in files.items():
         (root / path).parent.mkdir(parents=True, exist_ok=True)
         (root / path).write_text(text)
-    return FilesConnector(SourceFile(name="notes", kind="files", select=[Select(glob="notes/**/*", into="accounts")]),
+    return FilesConnector(SourceFile(name="notes", kind="files", select=[Select(glob="notes/**/*")]),
                           root, home=root / "home")
 
 
@@ -91,7 +88,7 @@ def test_a_curator_asks_the_salesforce_stand_in_admits_two_accounts_and_their_re
     crm = make(org)
     crm.admitted = lambda: [v for who in working_set(store) for v in who.keys.get("salesforce_id", [])]
     acme, globex, task = crm.get(ACME), crm.get(GLOBEX), crm.get(sf_id("00T", 1))
-    assert not in_scope(store, acme, curated={"accounts"}) and bound_to(store, task) == []
+    assert not in_scope(store, acme) and not in_scope(store, task)
     asked: list[dict[str, Any]] = []
 
     def script(tools: dict[str, Callable[..., Any]]) -> None:
@@ -104,52 +101,31 @@ def test_a_curator_asks_the_salesforce_stand_in_admits_two_accounts_and_their_re
     done = curate(store, run, {"crm": crm}, tmp_path)
     assert "fetch" in run.offered and done.run is not None and done.run.status == "done"
     assert [r["id"] for r in asked[0]["rows"]] == [ACME, NORTHWIND]  # Globex is owned but quiet, Initech is John's
-    assert asked[0]["rows"][0] == {"id": ACME, "name": "Acme Corp", "keys": {"salesforce_id": [ACME]},
-                                   "into": "accounts", "fields": {
+    assert asked[0]["rows"][0] == {"id": ACME, "name": "Acme Corp", "keys": {"salesforce_id": [ACME]}, "fields": {
                                        "owner": "me", "industry": "Manufacturing", "website": "https://www.acme.example/",
                                        "domain": "acme.example", "last_activity": "2026-10-01",
                                        "open_opportunities": 2}}
     assert asked[0]["note"] == NOTE and asked[0]["count"] == 2
     assert done.admitted == ["accounts/acme-corp", "accounts/northwind-traders"]
 
-    assert in_scope(store, acme, curated={"accounts"}) and bound_to(store, task) == ["accounts/acme-corp"]
-    assert not in_scope(store, globex, curated={"accounts"})
-    listed = {r.id for r in crm.list().records}  # the next pass reads what the admits bound, and nothing else
+    assert in_scope(store, acme) and in_scope(store, task) and not in_scope(store, globex)
+    listed = {r.id for r in crm.list().records}  # the next pass reads what the admits' keys reach, and nothing else
     assert {ACME, NORTHWIND, task.id} <= listed and GLOBEX not in listed and INITECH not in listed
     assert not any("fetch" in note for note in done.notes)
 
 
-def test_a_curator_asks_the_files_stand_in_and_an_admit_by_a_header_line_binds_every_note_that_carries_it(
+def test_a_curator_finds_notes_no_article_reads_with_fetch_and_an_admit_by_a_header_line_reads_every_note_with_it(
         tmp_path: Path) -> None:
     files, store = notes(tmp_path, NOTES), MemoryStore()
+    assert not any(in_scope(store, files.get(id)) for id in NOTES)
     answer = fetch_tool({"notes": files})(source="notes", question="header_values", params={"word": "Topic"})
     assert [(r["name"], r["keys"], r["fields"]["files"]) for r in answer["rows"]] == [
         ("Apollo", {"topic": ["Apollo"]}, 2), ("Borealis", {"topic": ["Borealis"]}, 1)]
-    assert answer["rows"][0]["fields"] | {"into": answer["rows"][0]["into"]} == {
-        "files": 2, "first": "2026-11-01", "last": "2026-11-09", "into": "accounts"}
+    assert answer["rows"][0]["fields"] == {"files": 2, "first": "2026-11-01", "last": "2026-11-09"}
     run = Asking(lambda tools: tools["admit"](name="Apollo", keys=answer["rows"][0]["keys"], reason="two notes"))
     assert curate(store, run, {"notes": files}, tmp_path).admitted == ["accounts/apollo"]
-    assert all(in_scope(store, files.get(id), curated={"accounts"}) for id in ("notes/kickoff.md", "notes/review.md"))
-    assert not in_scope(store, files.get("notes/plain.md"), curated={"accounts"})
-
-
-def test_a_row_an_article_binds_already_names_it_under_bound(
-        tmp_path: Path) -> None:
-    files, store = notes(tmp_path, NOTES), MemoryStore()
-    store.create(Identity("things/apollo", "things", "Apollo", keys={"topic": ["Apollo"]},
-                          admitted_by=Caller("ada", "person")))
-    store.create(Identity("things/zephyr", "things", "Zephyr", status="archived", keys={"topic": ["Borealis"]}))
-    store.create(Identity("things/vega", "things", "Vega", keys={"domain": ["vega.example"]},
-                          admitted_by=Caller("things/curator", "agent")))
-    reply = fetch_tool({"notes": files}, store)(source="notes", question="header_values", params={"word": "topic"})
-    assert [(r["name"], r.get("bound"), r.get("archived")) for r in reply["rows"]] == [
-        ("Apollo", ["things/apollo"], None), ("Borealis", None, ["things/zephyr"])]  # bring it back, not again
-    assert "bound" not in fetch_tool({"notes": files})(source="notes", question="header_values",
-                                                       params={"word": "topic"})["rows"][0]
-    card = Record(id="c1", source="board", revision="", keys={"parent": ["Vega"], "domain": ["birch.example"]},
-                  carried=["domain"])  # a party's domain: it tells the card apart from nothing, as landing reads it
-    assert fetch_tool({"board": Answering([card])}, store)(source="board", question="cards")["rows"][0].get(
-        "bound") == ["things/vega"]
+    assert all(in_scope(store, files.get(id)) for id in ("notes/kickoff.md", "notes/review.md"))
+    assert not in_scope(store, files.get("notes/plain.md"))
 
 
 def test_search_accounts_finds_an_account_by_name_whoever_owns_it() -> None:
@@ -358,9 +334,9 @@ def test_a_reply_names_its_source_and_question_and_carries_rows_notices_and_plai
     assert board.limits == [25]
     assert reply == {"source": "board", "question": "cards", "note": NOTE, "count": 2,
                      "notices": ["two cards were archived and left out"],
-                     "rows": [{"id": "c1", "keys": {"card": ["c1"]}, "into": "",
+                     "rows": [{"id": "c1", "keys": {"card": ["c1"]},
                                "fields": {"due": None, "done": False, "points": 3}},
-                              {"id": "c2", "name": "Second card", "keys": {}, "into": "", "fields": {}}]}
+                              {"id": "c2", "name": "Second card", "keys": {}, "fields": {}}]}
     full = Answering([Record(id=f"c{n}", source="board", revision="") for n in range(MAX_ROWS)])
     assert "more" not in fetch_tool({"board": full})(source="board", question="cards", limit=MAX_ROWS)
     held = fetch_tool({"board": Answering(full.rows, more=True)})(source="board", question="cards", limit=7)

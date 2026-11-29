@@ -421,7 +421,7 @@ CURATES = "---\nevidence:\n  - held: {}\nheartbeat: [daily]\n---\n\nKeep the thi
 WRITES = ("---\nevidence:\n  - query: { from: facts, source: desk }\nheartbeat: [change]\n---\n\nWrite the thing.\n\n"
           "# Output\n\n## Summary\n")
 ITEMS = [Record(id=f"d{n}", source="desk", revision="1", at="2026-11-10T09:00:00Z", keys={"name": [name]},
-                fields={"name": name}, body=f"{name} moved to the new rack.", into="things")
+                fields={"name": name}, body=f"{name} moved to the new rack.")
          for n, name in enumerate(["Juniper", "Maple"])]
 
 
@@ -520,8 +520,7 @@ def test_what_was_kept_before_its_secret_was_saved_reaches_a_curator_masked_acro
         return ModelResponse(parts=[TextPart("Done.")])
 
     def row(id: str, value: str) -> dict[str, Any]:
-        return dataclasses.asdict(Record(id=id, source="desk", revision="1", at=at, keys={"ref": [value]},
-                                         into="things"))
+        return dataclasses.asdict(Record(id=id, source="desk", revision="1", at=at, keys={"ref": [value]}))
 
     def line(agent: Agent, value: str) -> str:  # the held line of a record whose ref is `value`
         store = MemoryStore()
@@ -1256,7 +1255,7 @@ def test_a_store_that_cannot_be_read_stops_the_pass_says_why_in_one_line_and_is_
         return nothing()
 
     record = Record(id="d1", source="desk", revision="1", at="2026-11-10T09:00:00Z", keys={"name": ["Juniper"]},
-                    fields={"name": "Juniper"}, body=f"Juniper pasted the key {secret} into the note.", into="things")
+                    fields={"name": "Juniper"}, body=f"Juniper pasted the key {secret} into the note.")
     with Cerebro(root, trusted=True, extraction=FakeExtraction(), secrets=store, decider=FakeDecider(),
                  connectors=[FakeConnector("desk", [record])], agent_run=PydanticRun(FunctionModel(model)),
                  clock=lambda: DAY) as workspace:
@@ -1761,7 +1760,7 @@ def _record_with(values: dict[str, str]) -> Record:
                   keys={"name": ["Juniper"], f"badge {v['key_name']}": ["b1"], "email": [f"{v['keys']}@desk.example"]},
                   links=[f"d-{v['links']}"], fields={"name": "Juniper", f"note {v['field_name']}": "yes",
                                                      "owner": {"said": f"key {v['field_value']}", "n": [1, 2.5, None]}},
-                  body=f"Juniper moved. The key is {v['body']}.", into="things")
+                  body=f"Juniper moved. The key is {v['body']}.")
 
 
 def test_every_part_of_a_record_but_its_id_is_masked_and_one_without_a_stored_value_is_as_it_was() -> None:

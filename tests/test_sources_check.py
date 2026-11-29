@@ -418,7 +418,7 @@ def test_a_retried_record_the_source_says_is_gone_is_dropped_as_the_pass_drops_i
 
 
 # a note is named by its path, as the entry's identity says: its header lines only name what it hangs off
-HELD = {"notes": 'kind: files\nselect:\n  - glob: "notes/**/*.md"\n    extract: facts\n    into: things\n'
+HELD = {"notes": 'kind: files\nselect:\n  - glob: "notes/**/*.md"\n    extract: facts\n'
                  '    identity: { file: "{path}" }\n'}
 CURATOR = {"agents/things/curator.md": "---\nauthority: { admit: true, archive: true, merge: true, split: true }\n---\nKeep things.\n"}
 
@@ -508,7 +508,7 @@ def test_in_a_first_run_not_begun_the_check_says_serve_once_takes_records_in_onl
         proposes: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from cerebro.fakes import ScriptedRun
 
-    things = {"things": 'kind: files\nselect:\n  - glob: "things/*.md"\n    extract: facts\n    into: things\n'}
+    things = {"things": 'kind: files\nselect:\n  - glob: "things/*.md"\n    extract: facts\n'}
     root = _workspace(tmp_path / "w", {**NOTES, **things}, {**FILES, **CURATOR,
                                                            "things/alder.md": "Date: 2026-11-02\n\nAlder.\n"})
     admit = [("admit", {"record": {"source": "things", "id": "things/alder.md"}, "name": "Alder",
@@ -594,7 +594,7 @@ def _curated(root: Path, monkeypatch: pytest.MonkeyPatch, *, beat: str = "", set
     (root / "agents" / "things").mkdir(parents=True)
     (root / "agents" / "things" / "curator.md").write_text(BEATING.format(beat=beat))
     record = Record(id="r1", source="things", revision="1", at="2026-11-01T09:00:00+00:00",
-                    body="Date: 2026-11-01\n\nAlpha shipped.\n", extract="facts", into="things",
+                    body="Date: 2026-11-01\n\nAlpha shipped.\n", extract="facts",
                     keys={"topic": ["alpha"]})
     source, facts = FakeConnector("things", [record]), FakeExtraction()
     with Cerebro(root, connectors=[source]) as workspace:

@@ -44,7 +44,7 @@ def test_a_call_holds_the_prep_until_the_calendar_says_it_happened_then_only_the
 
     def event(status: str, start: str) -> None:  # the calendar's record as its connector lists it, a fact a field
         store.set_field(ARTICLE, "start", Property(start, Caller("calls/curator", "agent"), "2026-11-01T00:00:00Z"))
-        _facts(extraction, store, Record(id="evt-qbr", source="calendar", revision=status, at=start, into="calls",
+        _facts(extraction, store, Record(id="evt-qbr", source="calendar", revision=status, at=start,
                                          fields={"title": "Acme QBR", "start": start, "status": status}), fields=True)
 
     def run() -> None:

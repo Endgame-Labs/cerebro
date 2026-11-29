@@ -55,10 +55,8 @@ window: { behind: all }
 select:
   - glob: "local/crm/**/*.md"
     extract: facts
-    into: accounts
   - glob: "local/contacts/**/*.md"
     extract: facts
-    into: people
 """
 HELD = {
     "local/crm/juniper.md": "Account: Juniper Mills Inc.\nWebsite: www.junipermills.example\nOwner: Sam Okoye\n",

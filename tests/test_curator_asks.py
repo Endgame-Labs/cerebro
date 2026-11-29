@@ -199,7 +199,7 @@ def test_a_curator_reads_its_deferred_list_the_admits_of_its_collection_a_person
     assert "- Pied Piper (accounts/pied-piper), deferred by you on 2026-11-02: a vendor" in deferred
     assert "Jane" not in deferred  # another collection's admit is not this curator's
     assert "a caller rejected admit of accounts/pied-piper in p_1: a vendor" in replies[0]["refused"]
-    hold(store, ("001P", {"name": ["Pied Piper"]}), into="accounts", at="2026-11-10T09:00:00Z")  # newer than the no
+    hold(store, ("001P", {"name": ["Pied Piper"]}), at="2026-11-10T09:00:00Z")  # newer than the no
     prompts.clear()
     _, replies = curate(store, agent("accounts"), [("admit", {"name": "Pied Piper", "reason": "asked again"})],
                         tmp_path, prompts, sources=("crm",))
@@ -213,7 +213,7 @@ def hold(store: Store, *records: Any, into: str = "people", at: str = "") -> Non
     from dataclasses import asdict
 
     from cerebro.connector import Record
-    store.set_state("held:crm", [asdict(Record(id=id, source="crm", revision="1", keys=keys, into=into, at=at))
+    store.set_state("held:crm", [asdict(Record(id=id, source="crm", revision="1", keys=keys, at=at))
                                  for id, keys in records])
 
 

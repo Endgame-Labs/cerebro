@@ -81,10 +81,8 @@ window: { behind: all }
 select:
   - glob: "local/calls/**/*.md"
     extract: facts
-    into: calls
   - glob: "local/meetings/**/*.md"
     extract: facts
-    into: calls
     fields: { status: past }
   - glob: "local/email/**/*.md"
     extract: facts

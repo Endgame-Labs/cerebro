@@ -51,7 +51,7 @@ from .budget import Ledger
 from .caller import Caller
 from .clock import Clock, stamp, system_clock
 from .compile import agent_surface, drop_material, field_refused, keep_judge, run_agent, unmirrored
-from .connector import NOBODY, Connector, Ours, Record, masking, registrable, same_event
+from .connector import NOBODY, Connector, Ours, Record, masking, one_line, registrable, same_event
 from .connectors import CONNECTORS
 from .errors import CerebroError
 from .evidence import Evidence, EvidenceError, Item, KeepJudge, Starter, _item, fingerprint, gather
@@ -1077,7 +1077,7 @@ class _Curation:
         self.caller = Caller(agent.id, "agent")
         self.authority = agent.authority or Authority()
         self.ours: Ours = NOBODY  # who is on the workspace's own side
-        self.sources: list[str] = []  # the workspace's sources by name, whose held records an admit names
+        self.sources: Mapping[str, Connector] = {}  # the workspace's sources by name, whose records an admit names
         self.shared: list[str] = []  # the keys its sources issue at weight 0, which the admit tool names
         self.wake = "hand"  # first, a schedule word, change, or hand: what woke this run
         self.own: set[str] = set()  # the folded names of the people on that side, as `own_names` gives them
@@ -1355,23 +1355,21 @@ class _Curation:
 
     # -- admit by a held record, or several
 
-    def held_map(self, refs: list[Any]) -> dict[tuple[str, str], Record]:
-        """The unread records the listings of this workspace's sources keep that `refs` name, by source and id, read
-        once for a call however many it names."""
-        named = {_ref(ref) for ref in refs}
-        return {(r.source, r.id): r for source in dict.fromkeys(s for s, _ in named) if source in self.sources
-                for r in map(record_from, self.store.state(f"held:{source}") or []) if (r.source, r.id) in named}
-
-    def held(self, ref: Any, held: dict[tuple[str, str], Record] | None = None) -> Record:
-        """The unread record an admit names by its source and id, from `held` when given."""
+    def held(self, ref: Any) -> Record:
+        """The record an admit names by its source and id: a told record an accepted admit cites, or the one its
+        source gives by that id."""
         source, id = _ref(ref)
         if not source or not id:
             raise CurateError("admit: a record names its source and its id, as fetch gives them")
-        found = (self.held_map([ref]) if held is None else held).get((source, id)) or self.told(source, id)
-        if found is None:
-            raise CurateError(f"admit: no unread record of {source or 'a source'} has the id {id}: admit it by name "
+        if (found := self.told(source, id)) is not None:
+            return found
+        if source not in self.sources:
+            raise CurateError(f"admit: this workspace has no source named {one_line(source, 60)}: admit it by name "
                               "and keys")
-        return found
+        try:
+            return self.sources[source].get(id)
+        except CerebroError as error:
+            raise CurateError(f"admit: {one_line(error, 300)}: admit it by name and keys") from None
 
     def told(self, source: str, id: str) -> Record | None:
         """The told record an accepted admit of this collection cites, named as that admit names it, as an unread
@@ -1390,13 +1388,12 @@ class _Curation:
         if len(records) > MAX_PER_CALL:
             raise CurateError(f"admit: at most {MAX_PER_CALL} records in one call")
         out: dict[str, Any] = {"admitted": [], "proposed": [], "refused": {}}
-        held = self.held_map(records)
         for ref in records:
             own = str(ref.get("reason") or "").strip() if isinstance(ref, dict) else ""
             said = own or reason
             label = _label(ref)
             try:
-                found = self.held(ref, held)
+                found = self.held(ref)
                 if not said.strip():
                     raise CurateError("admit: give a one-line reason, for the call or for this record")
                 done = self.admit(record_name(found), naming_keys(found), f"{said} ({group})" if group else said, group=group,
@@ -1427,10 +1424,9 @@ class _Curation:
             raise CurateError(f"leave_out: at most {MAX_PER_CALL} records in one call")
         refs = records or ([record] if record else [])
         rows, refused = [], {}
-        held = self.held_map(refs) if refs else {}
         for ref in refs:
             try:
-                found = self.held(ref, held)
+                found = self.held(ref)
             except CurateError as error:
                 refused[_label(ref)] = str(error).replace("admit:", "leave_out:", 1)
                 continue
@@ -2367,7 +2363,7 @@ def run_curator(agent: Agent, *, lookup: Lookup, store: Store, agent_run: AgentR
     done = Curated()
     curation = _Curation(agent, store, clock, done, getattr(lookup, "extraction", None))
     curation.ours = read_ours(root)
-    curation.sources = list(sources or {})
+    curation.sources = dict(sources or {})
     curation.shared = sorted({key for source in (sources or {}).values() for key, weight in source.IDENTITY_KEYS.items()
                               if not weight})
     first = not store.rows("agent-runs", {"agent": agent.id, "status": "done"})

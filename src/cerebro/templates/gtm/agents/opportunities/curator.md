@@ -3,10 +3,9 @@ authority: { admit: false, archive: false, merge: false, split: false }   # what
 evidence:
   - query: { from: accounts }   # the accounts kept, so a deal is linked to its account
   - query: { from: opportunities }   # the deals kept, each with the account it links to
-  - held: {}               # the records your sources hold for this collection, newest first
 heartbeat: [change, daily]
-budget:                    # sized for the longest held list a run is shown, 500 records, and the mandate's fetches
-  tokens_per_run: 100000   # 30000 for the opening, the held list at about 50 tokens a record; 30000 for the mandate's fetches; the rest for the replies
+budget:                    # sized for the mandate's fetches
+  tokens_per_run: 100000   # 30000 for the opening; 30000 for the mandate's fetches; the rest for the replies
   tool_calls: 150          # about 15 for the mandate's own fetches and 3 for each account of the working set, about 30 accounts; about 40 for the admits, proposals and archives, and 5 kept for deciding
 ---
 
@@ -28,10 +27,11 @@ opportunities_of_account, its open deals, opportunities_past_due, its open
 deals past their close date, and opportunities_closed, its deals closed in
 the last days, all in Salesforce. Each gives one row for each deal, with
 its stage, amount, close date, owner, and its account's id, name and domain.
-A row with articles under bound is on
-those articles already. When that deal links to another account than the one
-whose salesforce_id is the row's account id, the deal has moved: link it to
-that account, and take the old one off with unlinked. Admit any other row by
+A row whose deal has an article already, as
+find tells you by its salesforce_id, is on that article. When that deal links
+to another account than the one whose salesforce_id is the row's account id,
+the deal has moved: link it to that account, and take the old one off with
+unlinked. Admit any other row by
 its keys as given, with fields: its stage, amount, close_date, owner and
 is_closed as the row gives them, and linked set to a list of its account's
 path. When its account has no article and nobody has proposed one,

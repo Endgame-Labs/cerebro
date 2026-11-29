@@ -189,10 +189,9 @@ def test_a_module_no_kind_owns_reads_nothing_of_a_source() -> None:
      "sources/s.yaml line 2: full_every belongs to a source of kind github, gmail, linear or salesforce: delete it"),
     ("kind: github\nselect:\n  - glob: a/*.md\n",
      "sources/s.yaml line 2: select belongs to a source of kind files, granola or mcp: delete it"),
-    ("kind: files\ninto: things\nselect:\n  - glob: a/*.md\n",
-     ("line 2: into: a files record lands by its select entry's into, never by a top-level one: "
-      "move it onto each entry, as select: [{ glob: \"notes/*.md\", into: things }]")),
-    ("kind: github\ninto: issues\n", "sources/s.yaml line 2: into: a github record names no collection"),
+    ("kind: files\ninto: things\nselect:\n  - glob: a/*.md\n", "sources/s.yaml line 2: into: a record lands in no collection, and an article reads the records that carry its keys: delete into"),
+    ("kind: files\nselect:\n  - glob: a/*.md\n    into: things\n", "sources/s.yaml line 4: select[0].into: a record lands in no collection, and an article reads the records that carry its keys: delete into"),
+    ("kind: salesforce\nobjects:\n  Account:\n    into: accounts\n", "sources/s.yaml line 4: objects.Account.into: a record lands in no collection, and an article reads the records that carry its keys: delete into"),
     ("kind: calendar\nwindow: { behind: 30d }\nselect: { folders: [x] }\n",
      "line 3: select: a calendar reads its whole feed"),
     ("kind: database\nurl: sqlite:a.sqlite\nwindow: { behind: 30d }\n", "sources/s.yaml line 3: window belongs to"),
@@ -200,20 +199,16 @@ def test_a_module_no_kind_owns_reads_nothing_of_a_source() -> None:
      "sources/s.yaml line 5: select[0].globb is not a key a select entry of a source of kind files reads"),
     ("kind: mcp\ncommand: run\nbinding: contract\nselect:\n  - glob: \"a-*\"\n    rows: csv\n",
      ("sources/s.yaml line 6: select[0].rows is not a key a select entry of a source of kind mcp reads: delete it, "
-      "or fix its spelling (glob, extract, into)")),
+      "or fix its spelling (glob, extract)")),
     ("kind: granola\nselect:\n  - glob: a\n",
      "sources/s.yaml line 2: select: a granola source reads folders alone, never a glob"),
     ("kind: files\nselect: { folders: [x] }\n", "sources/s.yaml line 2: select: a source of kind files takes select:"),
     ("kind: files\nwindow: { behind: 30d, after: 2d }\n", "sources/s.yaml line 2: window.after is not a key"),
     ("kind: github\nrepos: [things-org/parts]\nteams: [ENG]\n", "line 3: teams belongs to a source of kind linear"),
-    ("kind: gmail\ninto: people\n", "line 2: into: a message is a record and never an article"),
     ("kind: gong\nchannels: [x]\n", "line 2: channels belongs to a source of kind slack"),
-    ("kind: linear\nteams: [ENG]\ninto: things\n", "line 3: into: a linear record names no collection"),
     ("kind: linear\ncommand: run\n", "line 2: command: a linear source reads linear's own server: delete command"),
-    ("kind: slack\ninto: things\n", "line 2: into: a slack message is a record and never an article"),
     ("kind: slack\nrepos: [a/b]\n", "line 2: repos belongs to a source of kind github"),
     ("kind: salesforce\nchannels: [x]\n", "line 2: channels belongs to a source of kind slack"),
-    ("kind: salesforce\ninto: things\n", "line 2: into: a salesforce source lands each object where objects: says"),
     ("kind: salesforce\nauth: oauth\n", "line 2: auth belongs to a source of kind calendar"),
     ("kind: calendar\nchannels: [x]\n", "line 2: channels belongs to a source of kind slack"),
     ("kind: files\nyes: 1\n", "sources/s.yaml line 2: yes is not a key a source file reads: a key is a word"),
@@ -230,10 +225,10 @@ def test_a_key_a_kind_does_not_read_is_refused_with_the_file_the_line_and_the_ke
     ("github", "owner: pat@colleague.example\nrepos: [octo-org/api]\nbots: include\nfull_every: 6h\n"),
     ("linear", "owner: me\nteams: [ENG]\nurl: https://mcp.linear.app/mcp\nauth: oauth\nfull_every: always\n"),
     ("slack", "owner: me\nchannels: [general]\nbots: exclude\nauth: { keychain: team }\n"),
-    ("granola", "owner: me\nselect: { folders: [Projects] }\ninto: meetings\n"),
+    ("granola", "owner: me\nselect: { folders: [Projects] }\n"),
     ("files", "select:\n  - glob: a/*.csv\n    rows: csv\n    id: \"{row.id}\"\nnotes: { each: Project, with: Crew }\n"),
     ("mcp", ("command: run\nenv: [RUN_TOKEN]\nbinding: contract\ncapabilities: [fetch_by_id]\nread_only: [x]\n"
-             "select:\n  - glob: \"a-*\"\n    into: things\n")),
+             "select:\n  - glob: \"a-*\"\n")),
     ("database", "url: sqlite:a.sqlite\n"),
 ])
 def test_a_key_a_kind_reads_still_loads(kind: str, text: str) -> None:
@@ -309,7 +304,7 @@ def test_every_key_fault_of_a_file_is_named_in_one_line() -> None:
     "kind: github\nrepos: [a/b]\nghp_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE1234: 1\n",
     "kind: files\n\"postgresql://reader:hunter2@db.example/sales\": 1\n",
     "kind: files\nselect:\n  - glob: a\n    \"postgresql://reader:hunter2@db.example/sales\": 1\n",
-    "kind: salesforce\nobjects:\n  Account:\n    into: a\n    \"https://u:hunter2@x.example\": 1\n",
+    "kind: salesforce\nobjects:\n  Account:\n    \"https://u:hunter2@x.example\": 1\n",
 ])
 def test_a_key_that_is_not_a_short_word_is_named_by_its_line_and_never_printed(text: str) -> None:
     with pytest.raises(SourceError) as refused:

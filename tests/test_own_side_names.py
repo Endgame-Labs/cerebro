@@ -23,7 +23,7 @@ AT = "2026-11-16T09:00:00Z"
 
 def marked(store: MemoryStore, *names: str, more: tuple[Record, ...] = ()) -> None:
     """A note held as a files source holds it: who on it is the workspace's own, under `ours`."""
-    hold(store, Record(id="notes/kickoff.md", source="notes", revision="1", at=AT, into="things",
+    hold(store, Record(id="notes/kickoff.md", source="notes", revision="1", at=AT,
                        keys={"attendees": [", ".join(["Ann Ross", *names])]}, fields={"ours": list(names)}),
          *more, source="notes")
 
@@ -78,13 +78,13 @@ def test_an_own_persons_note_and_its_fact_never_bind_to_an_outside_namesakes_art
     from cerebro.identity import link
 
     agents, store = lay_out_workspace(tmp_path), MemoryStore()
-    outside = Record(id="p7", source="notes", revision="1", at=AT, into="things",
+    outside = Record(id="p7", source="notes", revision="1", at=AT,
                      keys={"email": ["kim@birch.example"]}, fields={"name": "Kim Vale"})
     marked(store, "Kim Vale", more=(outside,))
     done = curate(store, load_agent(agents / "things" / "curator.md", agents), [
         ("admit", {"record": {"source": "notes", "id": "p7"}, "reason": "Someone at Birch, by her own record."})])
     assert done.admitted == ["things/kim-vale"], told(done)
-    ours = Record(id="notes/kickoff.md", source="notes", revision="1", at=AT, into="things",
+    ours = Record(id="notes/kickoff.md", source="notes", revision="1", at=AT,
                   keys={"attendees": ["Ann Ross, Kim Vale"]}, fields={"ours": ["Kim Vale"]})
     fact = Fact(id="f1", text="Kim Vale sent Ann Ross the plan.", subject="Kim Vale", kind="event",
                 source="notes", record=ours.id, at=AT)
@@ -100,7 +100,7 @@ def test_a_fact_linked_again_when_an_article_is_born_never_links_to_an_outside_n
     from cerebro.runner import PassResult, _link_born
 
     agents, store = lay_out_workspace(tmp_path), MemoryStore()
-    outside = Record(id="p7", source="notes", revision="1", at=AT, into="things",
+    outside = Record(id="p7", source="notes", revision="1", at=AT,
                      keys={"email": ["kim@birch.example"]}, fields={"name": "Kim Vale"})
     marked(store, "Kim Vale", more=(outside,))
     done = curate(store, load_agent(agents / "things" / "curator.md", agents), [

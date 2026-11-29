@@ -45,10 +45,8 @@ window: { behind: all }
 select:
   - glob: "local/calls/**/*.md"
     extract: facts
-    into: calls
   - glob: "local/studies/**/*.md"
     extract: facts
-    into: studies
 """
 
 # Each note: its path, its text, the words that name its subject, and each body sentence by words only it holds.

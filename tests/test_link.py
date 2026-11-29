@@ -53,8 +53,7 @@ def things(store: MemoryStore, **keys: dict[str, list[str]]) -> None:
 
 
 def thing(id: str, name: str, at: str = "2026-11-20T09:00:00Z", **keys: list[str]) -> Record:
-    return Record(id=id, source="src", revision="1", at=at, keys=keys, fields={"name": name}, body=f"{name} news.",
-                  into="things")
+    return Record(id=id, source="src", revision="1", at=at, keys=keys, fields={"name": name}, body=f"{name} news.")
 
 
 def workspace(root: Path, *records: Record, clock: list[datetime] | None = None,
@@ -300,7 +299,7 @@ def test_a_recording_joins_its_meetings_article_by_a_link_of_its_own_id(tmp_path
     meeting = thing("E1", "Weekly sync", calendar_event_id=["evt-1#20261120"])
     recording = Record(id="G1", source="src", revision="1", at="2026-11-20T09:02:00Z",
                        keys={"gong_call_id": ["g-1"], "email": ["dana@alder.example"]}, carried=["email"],
-                       fields={"name": "Weekly sync"}, body="Dana asked for the price list.", into="things")
+                       fields={"name": "Weekly sync"}, body="Dana asked for the price list.")
     ws, run = workspace(tmp_path, meeting, recording)
     ws.run_once(agents=False)
     run.calls["things/curator"] = [("admit", {"record": {"source": "src", "id": "E1"}, "reason": "a weekly meeting"})]

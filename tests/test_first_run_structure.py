@@ -27,7 +27,7 @@ PARTS = "---\nevidence:\n  - held: {}\nheartbeat: [daily]\n---\n\nKeep the parts
 def thing(id: str, name: str, code: str, domain: str = "") -> Record:
     keys = {"code": [code], "name": [name]} | ({"domain": [domain]} if domain else {})
     return Record(id=id, source="src", revision="1", at="2026-11-10T09:00:00Z", keys=keys, fields={"name": name},
-                  body=f"{name}.", into="things")
+                  body=f"{name}.")
 
 
 def part(id: str, name: str, parent: str = "", email: str = "") -> Record:
@@ -36,7 +36,7 @@ def part(id: str, name: str, parent: str = "", email: str = "") -> Record:
     keys = {"code": [id.lower()], "name": [name]} | ({"email": [email]} if email else {})
     return Record(id=id, source="src", revision="1", at="2026-11-10T09:00:00Z", keys=keys,
                   links=[parent] if parent else [], fields={"name": name, "parent": parent},
-                  body=f"{name}, part of {parent or 'nothing'}.", into="parts")
+                  body=f"{name}, part of {parent or 'nothing'}.")
 
 
 RECORDS = [thing("T1", "Alder Works", "t-alder", "alder.example"), thing("T2", "Birch Hall", "t-birch"),
@@ -233,8 +233,7 @@ def test_the_first_run_and_its_build_list_the_held_records_of_the_last_two_weeks
     from cerebro.first_run import OLDER
 
     old = Record(id="T9", source="src", revision="1", at="2026-10-01T09:00:00Z",
-                 keys={"code": ["t-oak"], "name": ["Old Oak"]}, fields={"name": "Old Oak"}, body="Old Oak.",
-                 into="things")
+                 keys={"code": ["t-oak"], "name": ["Old Oak"]}, fields={"name": "Old Oak"}, body="Old Oak.")
     script = Seen({"things/curator": [by_record("T1")], "parts/curator": []})
     piles: list[Any] = []
     with open_it(lay_out_workspace(tmp_path), script, [*RECORDS, old]) as workspace:
@@ -255,7 +254,7 @@ def loose_and_its_holder() -> list[Record]:
     """A part with no parent, and a thing that links to that part's code."""
     holder = Record(id="T3", source="src", revision="1", at="2026-11-10T09:00:00Z",
                     keys={"code": ["t-cedar"], "name": ["Cedar Rack"]}, links=["p5"], fields={"name": "Cedar Rack"},
-                    body="Cedar Rack, which holds the free bolt.", into="things")
+                    body="Cedar Rack, which holds the free bolt.")
     return [*RECORDS, part("P5", "Free Bolt"), holder]
 
 
@@ -316,7 +315,7 @@ def test_a_left_out_record_with_no_name_is_listed_by_its_file_name(tmp_path: Pat
     from cerebro.first_run import LocalApproval
 
     nameless = Record(id="notes/standup.md", source="src", revision="1", at="2026-11-10T09:00:00Z",
-                      keys={"code": ["t-standup"]}, body="A standup.", into="things")
+                      keys={"code": ["t-standup"]}, body="A standup.")
     leave = ("leave_out", {"record": {"source": "src", "id": "notes/standup.md"}, "reason": "Only a standup."})
     with open_it(lay_out_workspace(tmp_path), Script({"things/curator": [leave], "parts/curator": []}),
                  [*RECORDS, nameless]) as workspace:
