@@ -513,13 +513,13 @@ def _take_back(store: Store, extraction: Extraction | None, proposal: Proposal) 
     if first_by_caller or not was_retracted(kept, taken):  # type: ignore[arg-type]
         propose(store, proposal)  # filed before its facts are read: a pass that saves them later sees it as it checks
         withdrew.append(id)
-    if kept.source == TOLD and extraction is not None:  # type: ignore[union-attr]
+    if extraction is not None and kept.source == TOLD:  # type: ignore[union-attr]
         withdrew += _revoke(extraction, id)
-    for fact in extraction.facts(source=kept.source, record=id, latest=False) \
-            if extraction is not None and kept.source != TOLD else []:  # type: ignore[union-attr]
-        if _taken_back(by, fact.at, at, at if decided_by_caller(proposal) else ""):  # type: ignore[arg-type]
-            extraction.retract(fact.id)  # type: ignore[union-attr]
-            withdrew.append(fact.id)
+    elif extraction is not None:
+        for fact in extraction.facts(source=kept.source, record=id, latest=False):  # type: ignore[union-attr]
+            if _taken_back(by, fact.at, at, at if decided_by_caller(proposal) else ""):  # type: ignore[arg-type]
+                extraction.retract(fact.id)
+                withdrew.append(fact.id)
     stands: list[str] = []
     for row in proposals(store):
         if id not in row.cites or row.status in (REJECTED, WITHDRAWN) or row.kind in RETRACTS:

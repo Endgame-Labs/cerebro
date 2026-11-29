@@ -1078,7 +1078,8 @@ class FactoidExtraction(Extraction):
 
         rows, carried = field_rows(record), _carried(record)
         # a row ahead, such as a meeting to come, is dated now: Factoid ranks a fact low until its time comes
-        metadata: dict[str, Any] = {"source_datetime": min(at, stamp(system_clock()))} if (at := _utc(record.at)) else {}
+        now = stamp(system_clock())
+        metadata: dict[str, Any] = {"source_datetime": min(at, now)} if (at := _utc(record.at)) else {}
         if keys := sorted({(k, v) for m in carried for k, v in m.keys.items()}):
             metadata["keys"] = [list(pair) for pair in keys]
         document = _field_document().from_records(rows, metadata=metadata, uri=_uri(record.source, record.id) + FIELDS,
@@ -1091,15 +1092,14 @@ class FactoidExtraction(Extraction):
 
         with _active(self.app) as app:
             if not rows:  # every field gone from the record: none of its field facts holds now
-                self._retire_fields(app, document.id, set(), metadata.get("source_datetime") or stamp(system_clock()))
+                self._retire_fields(app, document.id, set(), metadata.get("source_datetime", now))
                 return Extracted([])
             if (own := _own(record)) is not None:  # before Factoid reads it, as for its text
                 app.upsert_entity(Entity, own.text, keys=own.keys)
             ingested, spent = _spending(app, lambda: app.ingest(document), failed)
             # the same fields again are the document Factoid holds: it gives back what it holds, which is not new
             facts = [] if ingested.unchanged else self._load([fact.id for fact in ingested.facts])
-            self._retire_fields(app, document.id, {row["key"] for row in rows},
-                                metadata.get("source_datetime") or stamp(system_clock()))
+            self._retire_fields(app, document.id, {row["key"] for row in rows}, metadata.get("source_datetime", now))
         return replace(spent, facts=facts)
 
     @staticmethod
