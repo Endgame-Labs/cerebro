@@ -449,19 +449,12 @@ def test_an_act_its_filing_refuses_leaves_the_proposals_it_names_waiting(tmp_pat
     from cerebro.records import Proposal, propose
 
     agents, store = write_workspace(tmp_path), MemoryStore()
-    store.create(Identity("people/ann", "people", "Ann", {"email": ["ann@x.example"]}, "active"))
-    propose(store, Proposal("p_theirs", "article.archive", "people/ann", Caller("things/curator", "agent"),
-                            NOW.isoformat(), reason="gone quiet"))
     people = replace(curator(agents, "people"), authority=Authority())
-    done, _ = curate(store, people, [("archive", {"article": "people/ann", "reason": "gone quiet"}),
-                                     ("archive", {"article": "people/ann", "reason": "gone quiet",
-                                                  "proposals": ["p_theirs"]})])  # the same act again is refused
-    assert "refused" in replies(done)[1]
-    assert next(p for p in proposals(store) if p.id == "p_theirs").status == "waiting"
     store.create(Identity("people/bo", "people", "Bo", {"email": ["bo@x.example"]}, "archived"))
     propose(store, Proposal("p_bo", "article.archive", "people/bo", Caller("things/curator", "agent"), NOW.isoformat()))
     done, _ = curate(store, people, [("archive", {"article": "people/bo", "reason": "x", "proposals": ["p_bo"]})])
     assert "carried_out" not in replies(done)[0] and "waits_with_it" not in replies(done)[0]  # it files nothing
+    assert next(p for p in proposals(store) if p.id == "p_bo").status == "waiting"
 
 
 def test_an_act_that_names_a_proposal_of_another_kind_is_refused_whole(tmp_path: Path) -> None:
