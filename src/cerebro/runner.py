@@ -1929,16 +1929,14 @@ def _retry_told(workspace: Cerebro, result: PassResult) -> None:
 
 
 def _retract(workspace: Cerebro, name: str, id: str, result: PassResult) -> None:
-    """Retract the facts of a record its source removed: its current ones, and those its earlier saves gave. A record
-    whose id holds a stored value is named without it."""
+    """Withdraw a record its source removed: each fact no other record states is replaced, and one another record
+    states stands. A record whose id holds a stored value is named without it."""
     mask = workspace.mask_every()
     hidden = mask(str(id)) != str(id)
     _gone_at_source(workspace, name, id, result, hidden)
     _keep_keys(workspace, name, id)
     try:
-        for fact in workspace.extraction.facts(source=name, record=id, latest=False):  # type: ignore[union-attr]
-            workspace.extraction.retract(fact.id)  # type: ignore[union-attr]
-            result.retracted += 1
+        result.retracted += len(workspace.extraction.withdraw(name, id))  # type: ignore[union-attr]
     except Exception as error:  # noqa: BLE001 - one record's failure is reported, and the rest go on
         if hidden:
             result.failed[f"sources/{name}: a removed record whose id holds a value the secrets store keeps"] = \

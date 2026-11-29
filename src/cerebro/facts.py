@@ -217,6 +217,11 @@ class Extraction:
         """Retract one fact: it stays readable by its id, with status `retracted`, and leaves every other read."""
         raise NotImplementedError
 
+    def withdraw(self, source: str, record: str) -> list[str]:
+        """Take back what one record states, its text and its fields: a fact no other record states is `replaced`,
+        unless a person retracted it, and one another record states stands. Gives the ids of the facts replaced."""
+        raise NotImplementedError
+
     def search(self, text: str, top_k: int = 10, *, source: str | None = None) -> list[Hit]:
         """The facts that stand whose words match `text`, best first, as hits by fact id."""
         raise NotImplementedError
@@ -1211,6 +1216,12 @@ class FactoidExtraction(Extraction):
                                    " limit 1", (fact.document_id, *LIVE))
             if not left:  # a record with no fact left, as one taken out at its source, counts no drops
                 self._keep_dropped(fact.document_id, None, [])
+
+    def withdraw(self, source: str, record: str) -> list[str]:
+        with _active(self.app) as app:
+            return [id for document in (_document_id(_uri(source, record) + end) for end in ("", FIELDS))
+                    if app.store.document_row(document) is not None
+                    for id in app.withdraw_document(document, "its record was taken back")]
 
     def search(self, text: str, top_k: int = 10, *, source: str | None = None) -> list[Hit]:
         return self.search_spent(text, top_k, source=source)[0]

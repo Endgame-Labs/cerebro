@@ -513,7 +513,10 @@ def _take_back(store: Store, extraction: Extraction | None, proposal: Proposal) 
     if first_by_caller or not was_retracted(kept, taken):  # type: ignore[arg-type]
         propose(store, proposal)  # filed before its facts are read: a pass that saves them later sees it as it checks
         withdrew.append(id)
-    for fact in extraction.facts(source=kept.source, record=id, latest=False) if extraction is not None else []:
+    if kept.source == TOLD and extraction is not None:  # type: ignore[union-attr]
+        withdrew += _revoke(extraction, id)
+    for fact in extraction.facts(source=kept.source, record=id, latest=False) \
+            if extraction is not None and kept.source != TOLD else []:  # type: ignore[union-attr]
         if _taken_back(by, fact.at, at, at if decided_by_caller(proposal) else ""):  # type: ignore[arg-type]
             extraction.retract(fact.id)  # type: ignore[union-attr]
             withdrew.append(fact.id)
@@ -957,12 +960,15 @@ def _holds(store: Store, id: str, token: str) -> None:
         raise Claimed(f"{id} was taken over by another process, as this one's claim lapsed while it extracted")
 
 
-def _withdraw(extraction: Extraction, id: str, facts: list[Fact]) -> None:
-    """Retract every fact of a told record taken back that still stands: those its extraction gave, and any the layer
-    holds of it. A retract of a fact already retracted changes nothing."""
-    for fact in [*facts, *extraction.facts(source=TOLD, record=id, latest=False)]:
-        if fact.status != "retracted":
-            extraction.retract(fact.id)
+def _revoke(extraction: Extraction, id: str) -> list[str]:
+    """Take back a told record: withdraw it, so a fact another record also states stands, then retract each fact only
+    it stated, as a caller took it back, which a take-back cut partway left replaced and not yet retracted. Gives
+    their ids."""
+    extraction.withdraw(TOLD, id)
+    taken = [f.id for f in extraction.facts(source=TOLD, record=id, latest=False) if f.status != "retracted"]
+    for fact_id in taken:
+        extraction.retract(fact_id)
+    return taken
 
 
 def _drop_own(store: Store, extraction: Extraction, facts: list[Fact]) -> None:
@@ -1012,7 +1018,7 @@ def extract_told(store: Store, extraction: Extraction, record: Record, at: str, 
             raise Claimed(f"{record.id} was taken over by another process, as this one's claim lapsed while it "
                           "extracted")
         if taken_back:
-            _withdraw(extraction, record.id, facts)
+            _revoke(extraction, record.id)
             _let_go(store, record.id, token)
             settled = True
     finally:
@@ -1034,7 +1040,7 @@ def settle_told(store: Store, extraction: Extraction, now: datetime) -> dict[str
         if id in (store.state(RETRY) or []) or _lives(claim, now):
             continue
         try:
-            _withdraw(extraction, id, [])
+            _revoke(extraction, id)
             with store.exclusive():
                 claims = store.state(CLAIMED) or {}
                 if claims.get(id) == claim:
