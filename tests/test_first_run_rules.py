@@ -101,22 +101,33 @@ def test_a_list_declined_whole_builds_nothing_and_the_next_run_asks_the_curators
         assert not in_first_run(workspace)
 
 
-def test_a_first_run_that_proposes_nothing_says_so_names_the_hand_admit_and_no_older_records(tmp_path: Path) -> None:
+def test_a_first_run_that_proposes_nothing_says_what_comes_next_unlabelled_and_each_curators_line_once(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     from dataclasses import replace
 
     from test_first_run_structure import RECORDS, thing
 
+    from cerebro import cli
+    from cerebro.run import Entry
+
+    class Says(Script):  # each curator's run ends with its own line
+        def run(self, agent, evidence, tools, budget):  # type: ignore[no-untyped-def]
+            done = super().run(agent, evidence, tools, budget)
+            return replace(done, transcript=[*done.transcript, Entry("model", f"Left out 1: {agent.target} named once.")])
+
     root = lay_out_workspace(tmp_path)
-    script = Script({"things/curator": [], "parts/curator": []})
+    script = Says({"things/curator": [], "parts/curator": []})
     older = replace(thing("N1", "Old Note", "t-old"), at="2026-10-01T09:00:00Z")  # bound to no collection
+    said: list[str] = []
     with open_it(root, script, [*RECORDS, older]) as workspace:
-        out = run(workspace, choose=Choices.starter, say=lambda line: None)
-    assert out is not None
-    assert out.lines[0] == ("Nothing to propose from the last 14 days. The next pass reads everything else, and your "
-                            "curators propose from it: run cerebro serve, then cerebro review.")
-    assert out.built == ""  # nothing was built
-    assert not any(line.startswith("Nothing approved") for line in out.lines)
-    assert not any("older record" in line for line in out.result.notices)  # no article to rewrite
+        out = run(workspace, choose=Choices.starter, say=said.append)
+        cli._print_first_run(out, workspace)
+    printed = [*said, *capsys.readouterr().out.splitlines()]  # as --plain says it
+    assert ("Nothing to propose from the last 14 days. The next pass reads everything else, and your curators propose "
+            "from it: run cerebro serve, then cerebro review.") in printed  # no warning: it says what comes next
+    assert [sum(f"Left out 1: {of} named once." in line for line in printed) for of in ("things", "parts")] == [1, 1]
+    assert not any(line.startswith(("Built", "Nothing approved")) for line in printed)  # nothing was built
+    assert out is not None and not any("older record" in line for line in out.result.notices)  # no article to rewrite
 
 
 # -- the curators of a round are asked side by side

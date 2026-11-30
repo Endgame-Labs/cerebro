@@ -510,7 +510,7 @@ def test_the_first_run_builds_from_its_preview_and_the_next_pass_reads_the_rest(
         built = run(workspace, choose=None)  # the build, once nothing waits, reads nothing past the preview
         assert built is not None and built.result is not None and built.result.compiled == ["things/alder-works"]
         assert {f.record for f in workspace.extraction.facts()} == {"001A"} and not in_first_run(workspace)
-        assert built.built == ("Built 1 article from the preview. The next pass reads the rest: run cerebro serve.")
+        assert built.ending == ["Built 1 article from the preview. The next pass reads the rest: run cerebro serve."]
         workspace.run_once()  # the next pass reads the rest
         assert {f.record for f in workspace.extraction.facts()} == {"001A", "001O"}
 

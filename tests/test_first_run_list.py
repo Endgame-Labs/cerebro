@@ -208,6 +208,6 @@ def test_a_declined_list_then_nothing_to_propose_leaves_each_curator_proposing(t
         assert workspace.store.state(KEY)["status"] == "declined"
         script.calls = {"things/curator": [], "parts/curator": []}
         out = run(workspace, choose=Choices.starter, say=lambda line: None)  # afresh: nothing
-        assert out is not None and any(line.startswith("Nothing to propose") for line in out.lines)
+        assert out is not None and any(line.startswith("Nothing to propose") for line in out.ending)
         assert workspace.store.state(KEY)["status"] == "done"
         assert proposing(workspace.store, "things/curator") and proposing(workspace.store, "parts/curator")
