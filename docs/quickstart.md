@@ -87,7 +87,7 @@ This writes `agents/projects/atlas.md`. The folder, `projects`, is the collectio
 ```markdown
 ---
 evidence:
-  - facts: { window: last_90_days }
+  - facts: { about: this, window: last_90_days }
 heartbeat: [change]
 ---
 

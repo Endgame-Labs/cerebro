@@ -2,7 +2,7 @@
 authority: { admit: false, archive: false, merge: false, split: false }
 evidence:
   - query: { from: services }
-  - query: { from: facts, window: last_365_days }
+  - query: { from: facts, source: [local, ops-log], window: last_365_days }
 heartbeat: [change, daily]
 ---
 

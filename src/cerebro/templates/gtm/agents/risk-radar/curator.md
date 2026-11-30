@@ -3,7 +3,7 @@ authority: { admit: false, archive: false, merge: false, split: false }   # what
 evidence:
   - query: { from: accounts, close_date: next_60_days, order_by: close_date }                    # each account whose next close falls in the next 60 days
   - query: { from: opportunities, is_closed: false, close_date: next_60_days, order_by: close_date } # the open deals that close in those 60 days
-  - query: { from: facts, classes: risk_objection, window: last_90_days }  # the risk facts, newest first, each with its subject
+  - query: { from: facts, source: [local, gong, granola, salesforce], classes: risk_objection, window: last_30_days }  # the risk facts of the last 30 days, newest first, each with its subject
   - query: { from: risk-radar }                                            # the briefs you keep, each with the account it is about
   - query: { from: risk-radar, status: archived }                          # the briefs archived, each with its admit reason
 heartbeat: [change, daily]

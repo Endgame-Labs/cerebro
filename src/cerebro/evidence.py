@@ -63,7 +63,7 @@ from .errors import CerebroError
 from .facts import FIELD_KIND, LIVE, REPLACED, Fact, earlier_save, said_last, stated_on
 from .file import File
 from .identity import follow, redirects
-from .lookup import Lookup, QueryResult, links, named, own_label, reads
+from .lookup import Lookup, QueryResult, links, own_label, reads
 from .models import Decider, DecisionError, DecisionTooLarge, ModelSpec, YesNo, wire_id
 from .records import WAITING, proposal_from, set_by
 from .rendered import MARK
@@ -168,7 +168,8 @@ def gather(agent: Agent, lookup: Lookup, functions: dict[str, Callable[..., Any]
     """
     if this is None and (agent.role == "writer" or (agent.role == "composer" and "/" in agent.target)):
         this = agent.target
-    gatherer = _Gatherer(agent, lookup, this, writers or [], root, now, last, starter, zone, fiscal_start, judge)
+    gatherer = _Gatherer(agent, lookup, this, writers or [], root, now, last, starter, zone, fiscal_start, judge,
+                         sources or {})
     store = getattr(lookup, "store", None)  # what it kept before a secret was saved is masked before a line is cut
     with masking((store.scrubbing() if store is not None else None) or (lambda text: text)):
         out = []
@@ -191,7 +192,7 @@ def gather(agent: Agent, lookup: Lookup, functions: dict[str, Callable[..., Any]
             elif line.kind == "script":
                 out.append(gatherer.script(n, line))
             elif line.kind == "sql":
-                out.append(gatherer.sql(n, line, sources or {}))
+                out.append(gatherer.sql(n, line))
             else:
                 raise EvidenceError(f"{gatherer.name}: evidence kind {line.kind!r} is not one Cerebro or an app "
                                     f"gives: use one of {', '.join(BUILTIN)}, or an @evidence name")
@@ -1006,8 +1007,10 @@ class _Gatherer:
 
     def __init__(self, agent: Agent, lookup: Lookup, this: str | None, writers: list[str], root: Path | None,
                  now: datetime | None, last: LastSets | None = None, starter: Starter | None = None,
-                 zone: tzinfo | None = None, fiscal_start: int | None = None, judge: KeepJudge | None = None):
+                 zone: tzinfo | None = None, fiscal_start: int | None = None, judge: KeepJudge | None = None,
+                 sources: Mapping[str, Connector] | None = None):
         self.agent, self.lookup, self.this, self.root, self.now = agent, lookup, this, root, now
+        self.sources = sources or {}
         self.last, self.starter, self.judge = last, starter, judge
         self.zone: tzinfo = zone or getattr(lookup, "zone", None) or UTC
         self.fiscal = (lambda: (fiscal_start, None)) if fiscal_start is not None else getattr(
@@ -1156,26 +1159,27 @@ class _Gatherer:
             if str(key).lower() == "limit":
                 limit = value
                 continue
-            if source == "facts" and key == "about":  # keys go to the lookup as they are: they name no article
-                own = [a] if self.this is not None and (a := self.this_article(n, line)) is not None else []
-                store = self.lookup.store  # type: ignore[attr-defined]
-                ids = None if isinstance(value, dict) else named(store, value, own).articles
-            else:
-                ids = self.anchor(n, line, value) if isinstance(value, str) else None
+            ids = None if source == "facts" and key == "about" else \
+                self.anchor(n, line, value) if isinstance(value, str) else None  # the lookup reads what about names
             if ids is None:
                 resolved[key] = value
             elif not ids:
                 entry = Evidence(spelled[:1].upper() + spelled[1:], spelled=spelled)
-                shown = ", ".join(map(str, value)) if isinstance(value, list) else value
-                entry.notes.append(f"{key} {shown} names no article, so the query matches nothing")
+                entry.notes.append(f"{key} {value} names no article, so the query matches nothing")
                 return entry
             else:
-                resolved[key] = ids if source == "facts" and key == "about" else ids[0] if len(ids) == 1 else ids
+                resolved[key] = ids[0] if len(ids) == 1 else ids
         windowed = any(is_window(v) for v in filters.values())
         on = f", as of {_day(pinned(self.now))}" if windowed and self.now else ""
         heading = spelled[:1].upper() + spelled[1:] + on
+        reads: dict[str, Any] = {}
+        if source == "facts":  # a line with no window reaches each source's default_window:, as a pass reads it
+            from .reach import source_of  # reach reads compile, which reads this module
+
+            reads = {"this": self.this, "default_window": None if "window" in filters else {
+                name: source_of(connector).default() for name, connector in self.sources.items()}}
         result = self.lookup.query(self.caller, source, resolved, matching=None if matching is None else str(matching),
-                                   order_by=order_by, descending=order_by is not None, limit=limit)
+                                   order_by=order_by, descending=order_by is not None, limit=limit, **reads)
         entry = Evidence(heading, spelled=spelled)
         items = list(result.items)
         entry.items = [self.fact(thing, result) if isinstance(thing, Fact) else
@@ -1549,13 +1553,13 @@ class _Gatherer:
 
     # -- sql: what one read-only query of a database source gives
 
-    def sql(self, n: int, line: EvidenceLine, sources: Mapping[str, Connector]) -> Evidence:
+    def sql(self, n: int, line: EvidenceLine) -> Evidence:
         args = line.args if isinstance(line.args, dict) else {}
         name, query = args.get("source"), args.get("query")
         if set(args) != {"source", "query"} or not isinstance(name, str) or not isinstance(query, str):
             raise self.fail(n, line, "it takes source and query alone: write - sql: { source: warehouse, query: "
                                      '"select kind, count(*) from things group by kind" }')
-        source = sources.get(name)
+        source = self.sources.get(name)
         if source is None:
             raise SqlError(f"{self.name}: evidence {n}, sql: the workspace has no source {name}: add sources/{name}.yaml "
                            "with kind: database, or name a source it has")

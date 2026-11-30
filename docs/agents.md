@@ -11,7 +11,7 @@ cerebro agents new projects/atlas
 ```markdown
 ---
 evidence:
-  - facts: { window: last_90_days }
+  - facts: { about: this, window: last_90_days }
 heartbeat: [change]
 ---
 
@@ -26,7 +26,7 @@ you cannot cite.
 ## Where it stands
 ```
 
-- **`evidence`** is what Cerebro gathers before the model starts. Here, the facts Atlas reads from the last 90 days.
+- **`evidence`** is what Cerebro gathers before the model starts. Here, the facts about Atlas from the last 90 days.
 - **`heartbeat`** says when it runs. `change` runs it when its evidence changes.
 - **`# Instructions`** is the prompt. Write it as you'd brief a colleague.
 - **`# Output`** lists the headings you'd like, in order. The model may add others.
@@ -69,14 +69,14 @@ Each line under `evidence:` gathers one thing, in order. The agent cites what it
 
 | Line | What it gathers |
 |---|---|
-| `- facts: { window: last_90_days }` | The facts the article being written reads: those that carry one of its keys, those of the record it was admitted from, and those told to it |
+| `- facts: { about: this, window: last_90_days }` | Facts. `about` says what they are about, `source` which sources they come from, `window` how far back they reach, `matching` ranks them by what they discuss, `classes` keeps some kinds, and `latest: false` adds what a record's earlier saves gave |
 | `- query: { from: facts, about: this, window: last_30_days }` | What a `query` returns, as [MCP](mcp.md#query) describes it |
 | `- articles: [projects/atlas]` | Other articles, whole. A collection's name reads all of it. |
 | `- files: [workspace.md]` | Files from the workspace, whole |
 | `- sql: { source: warehouse, query: "select kind, count(*) as total from things group by kind" }` | Rows from a [database source](sources.md#query-a-database) |
 | `- script: { run: scripts/usage.py }` | What a script in the workspace prints, in at most 60 seconds. Give it a `#!` first line and run `chmod +x` on it. |
 
-A record is read into facts once an article that is not archived has one of its keys, even one it only carries, such as a header line or a party's domain, or was admitted from it. Until then it is listed and kept unread. A curator finds such records with `fetch`, where its file says, and gives an article the keys of what it is about.
+Cerebro reads a record into facts when its source reads it unasked, by the source's `ingest:`, or when a facts line of any agent file reaches it, a curator's too. A line reaches the records of its `source:` in its `window:` that hold what its `about:` names. Until then a record waits unread, as [Sources](sources.md) says. A curator finds other records with `fetch`, where its file says, and gives an article the keys of what it is about.
 
 An `articles` line can take these options, each on a line under it:
 
@@ -103,9 +103,22 @@ rendered:
 
 `style: headings` gives each collection a heading of its own, `show: [count, description]` adds the line `settings.yaml` gives a collection, and `place: after` puts the part after the agent's own text. It goes on a file that writes its article alone, not on one built from subagents.
 
-In a value, `this` means the article being written. So `articles: this` keeps the facts it reads. `this.<field>` means the articles a field of it names, such as `this.linked`.
+`about:` says what a line on facts is about:
 
-A time range such as `last_30_days`, `next_14_days` or `this_quarter` works in `window:` on facts, and on any date field your articles have.
+| `about:` | The facts it reads |
+|---|---|
+| `this` | Those of the article being written: those that carry one of its keys, and those told to it |
+| `projects/atlas` | Those of one article, by its path, even an archived one |
+| `[projects/atlas, projects/vega]` | Those of each article in the list |
+| `projects/*` | Those of each article in the collection |
+| `this.linked` | Those of each article a field of this one links to |
+| `{ project: Atlas }` | Those that carry the key |
+
+With no `about:`, a line reads every fact of its sources. In any other value, `this` means the article being written, as in `linked: this`, and `this.<field>` the articles a field of it names.
+
+A time range such as `last_30_days`, `next_14_days` or `this_quarter` works in `window:` on facts, and on any date field your articles have. A facts line with no `window:` reaches each source's `default_window:`, the last 90 days unless its source file says otherwise. A line that names a window reads that far for itself alone, and `window: all` reads every fact.
+
+`matching:` ranks what a line gives by what it discusses, best match first, as `- facts: { about: this, matching: "pricing" }`. It drops nothing: what the search does not find comes after.
 
 A range counts from today. For a demo or a test, set `CEREBRO_TODAY` to count from another day, as in `CEREBRO_TODAY=2026-11-20 cerebro serve`.
 
@@ -162,7 +175,7 @@ model: { provider: fireworks, model: glm-5p3, retries: 5 }   # in place of setti
 ---
 authority: { admit: false, archive: false, merge: false, split: false }   # what this curator does on its own; a kind set false, or left out, waits for you in cerebro review
 evidence:
-  - query: { from: facts, window: last_90_days }   # what the sources say, to admit from
+  - query: { from: facts, source: [local], window: last_30_days }   # what your notes said lately, to admit from: name each source it should read
 heartbeat: [manual]   # try it with agents run, then set [change, daily] once it reads well
 ---
 
@@ -175,7 +188,7 @@ gives a clear winner, say so in your last line instead of guessing.
 ```
 
 - **Every curator** can add an article with `admit`, change it with `edit`, take one out with `archive`, say two are one thing with `merge`, and say one is several with `split`. It asks a source a question with `fetch` where one answers. Each act can name another collection: it waits there as a proposal, for that collection's curator or for you. `cerebro review` counts these in one line instead of listing them, and you can still decide one by its id.
-- **An admit gives a path in slug form and a title,** as `admit { "article": "projects/atlas", "reason": "the notes name it", "frontmatter": { "title": "Atlas", "identity": { "project": ["Atlas"] } } }`. It can name one record a fetch returned, and the article then takes that record's name and keys. An admit with no keys makes an article with none, and its curator gives it keys with `edit` once it can tell what the name refers to.
+- **An admit gives a path in slug form and a title,** as `admit { "article": "projects/atlas", "reason": "the notes name it", "frontmatter": { "title": "Atlas", "identity": { "project": ["Atlas"] } } }`. An admit with no keys makes an article with none, and its curator gives it keys with `edit` once it can tell what the name refers to.
 - **`edit` changes a title, each key, the aliases and the links.** A key it leaves out stays, and the path never changes.
 - **A merge or a split states its result.** Nothing of the other article carries over unless the act lists it, and the reply names each key, alias or link that is gone.
 - **Any number of articles may have a key.** A link relates articles, and queries and agent files can follow it, as [Links between articles](#links-between-articles) shows.
@@ -298,6 +311,6 @@ class Decision(Fact):
     """A choice a person or team made, and what it settles."""
 ```
 
-An agent then filters by kind with `classes:`, as `- facts: { classes: [decision] }`. The class `Decision` is the kind `decision`, and `NextStep` would be `next_step`.
+An agent then filters by kind with `classes:`, as `- facts: { about: this, classes: [decision] }`. The class `Decision` is the kind `decision`, and `NextStep` would be `next_step`.
 
 A `query` line on facts takes the same list, as `- query: { from: facts, classes: [decision, next_step] }`.

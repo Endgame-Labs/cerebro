@@ -1,7 +1,7 @@
 ---
 authority: { admit: true, archive: false, merge: false, split: false }   # admits questions on its own, and asks before it archives or merges
 evidence:
-  - query: { from: facts, window: last_365_days }   # what the reading notes and meetings say
+  - query: { from: facts, source: [meetings, reading-list, reading], window: last_365_days }   # what the reading notes and meetings say
   - query: { from: papers }                          # the papers kept, to link each question to them
   - query: { from: concepts }                        # the ideas kept, to link each question to them
   - query: { from: open-questions }                  # the questions kept already

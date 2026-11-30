@@ -1,8 +1,8 @@
 ---
 authority: { admit: false, archive: false, merge: false, split: false }   # what this curator does on its own; a kind set false, or left out, waits for you in cerebro review
 evidence:
-  - query: { from: facts, record: document }                      # your documents: the facts of each file you dropped in that is no call's notes or email, whatever its date, as its latest revision gives them, loaded first
-  - query: { from: facts, window: last_730_days, speaker_side: yours, limit: 80 }   # what your side said on calls and emails, at most 80, the newest of each group with logged activities last, so the room stays for the turn that decides
+  - query: { from: facts, source: local, record: document, window: all }   # your documents: the facts of each file you dropped in that is no call's notes or email, whatever its date, as its latest revision gives them, loaded first
+  - query: { from: facts, source: [gong, granola, gmail, salesforce], window: last_90_days, speaker_side: yours, limit: 80 }   # what your side said on calls and emails in the last 90 days, at most 80, the newest of each group with logged activities last, so the room stays for the turn that decides
   - query: { from: knowledge }                                    # the topics kept already, each with its name and aliases
 heartbeat: [weekly]
 ---

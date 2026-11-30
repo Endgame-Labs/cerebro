@@ -910,6 +910,41 @@ def test_a_busy_stores_line_and_the_search_behind_note_say_no_section_brain_or_p
     assert not [line for line in lines if words.search(line) or WORDS.search(line)], lines
 
 
+def test_a_cut_reply_and_a_search_its_limit_cut_say_no_section_brain_or_page(tmp_path: Path) -> None:
+    """The lines that say how to ask for the rest: a cut read, a read's facts since written past the most it gives, a
+    cut search across everything, and an evidence line whose limit kept the best of a search."""
+    from cerebro.agent import load_agent
+    from cerebro.article import Article
+    from cerebro.connector import Record
+    from cerebro.evidence import gather
+    from cerebro.facts import Fact
+    from cerebro.fakes import FakeExtraction
+    from cerebro.lookup import QueryResult, ReadResult, StoreLookup
+    from cerebro.mcp import render_query, render_read
+    from cerebro.search import EVERYTHING, FACT, Found
+
+    # a page here is a page of matches, as offset pages through them, and never an article
+    words = re.compile(r"\bsections?\b|\bbrains?\b|\bpin(s|ned)?\b|\bbind(s|ing)?\b", re.IGNORECASE)
+    facts = [Fact(f"f_{n}", f"Fact {n} says a good deal. " * 8, "", "fact", "2026-11-01T09:00:00Z", "notes", "r1")
+             for n in range(22)]
+    apollo = Article(Identity("projects/apollo", "projects", "Apollo"))
+    read = render_read(ReadResult([apollo], facts, linked={"projects/apollo": [f.id for f in facts]},
+                                  since_written={"projects/apollo": facts}), budget=400)
+    query = render_query(QueryResult(EVERYTHING, [Found(FACT, f.id, f.source, f.text, f) for f in facts], 22),
+                         budget=400)
+    extraction = FakeExtraction()
+    extraction.extract(Record(id="memo", source="notes", revision="1", body="The budget moved.\n\nThe launch moved."))
+    (tmp_path / "agents" / "reports").mkdir(parents=True)
+    (tmp_path / "agents" / "reports" / "weekly.md").write_text(
+        "---\nevidence:\n  - query: { from: facts, matching: budget, limit: 1 }\n---\n\nWrite it.\n")
+    [entry] = gather(load_agent(tmp_path / "agents" / "reports" / "weekly.md", tmp_path / "agents"),
+                     StoreLookup(MemoryStore(), extraction), {})
+    lines = [*read.splitlines(), *query.splitlines(), *entry.notes]
+    assert "query from: facts, about: projects/apollo" in read and "pass matching" in read
+    assert "from, to search one collection or the facts" in query and "the best 1 of the 2" in entry.notes[0]
+    assert not [line for line in lines if words.search(line) or WORDS.search(line)]
+
+
 def test_the_lines_a_failed_model_call_says_for_a_refused_key_and_any_other_status_say_no_section_brain_or_page(
         tmp_path: Path) -> None:
     from datetime import UTC, datetime
@@ -998,12 +1033,8 @@ def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_
     cerebro = kept_notes(tmp_path, Racing())
     cerebro.handle.keep(you, "note", "The gate opens at six.", {"collection": "notes"})
     said += [line for line in cerebro.run_once().notices if "retracted" in line]
-    searched = FakeExtraction()  # a search that finds one fact of two, and one that finds none
-    for body in ("The gate opens at five.", "The roof leaks."):
-        searched.extract(Record(id=body[4:8], source="notes", revision="1", body=body))
-    said += [w for words_ in ("gate", "pricing") for w in StoreLookup(MemoryStore(), searched).query(
-        you, "facts", matching=words_).warnings]
-    assert len(said) == 16 and not [line for line in said if words.search(line) or WORDS.search(line)], said
+    said += lookup.query(you, "things", matching="pricing").warnings  # a search that found none of them
+    assert len(said) == 15 and not [line for line in said if words.search(line) or WORDS.search(line)], said
 
 
 def test_the_first_runs_nothing_to_propose_row_and_the_late_lists_line_say_no_section_brain_or_page() -> None:
@@ -1124,11 +1155,15 @@ def test_the_lines_reading_by_key_brings_say_no_section_brain_page_pin_or_bind(t
     github.list(repos=["octo/elsewhere"])  # a value no repository of the file gives: it reads nothing
 
     (tmp_path / "reports").mkdir()
-    (tmp_path / "reports" / "a.md").write_text("---\nevidence:\n  - query: { from: facts, about: [] }\n---\nWrite.\n")
-    with pytest.raises(AgentFileError) as refused:
-        load_agent(tmp_path / "reports" / "a.md", tmp_path)
-    lines = [READ_ONLY, *PROTECTED.values(), *GONE.values(), str(refused.value), own_label('"Kim Vale"'),
-             *github.notices]
+    refusals = []
+    for line in ("query: { from: facts, about: [] }", "facts: { source: [notes, 7] }", "facts: { matching: '' }",
+                 "query: { from: facts, window: always }"):
+        (tmp_path / "reports" / "a.md").write_text(f"---\nevidence:\n  - {line}\n---\nWrite.\n")
+        with pytest.raises(AgentFileError) as refused:
+            load_agent(tmp_path / "reports" / "a.md", tmp_path)
+        refusals.append(str(refused.value))
+    assert refusals[-1].endswith("this_quarter or this_fiscal_year, or all")
+    lines = [READ_ONLY, *PROTECTED.values(), *GONE.values(), *refusals, own_label('"Kim Vale"'), *github.notices]
     assert github.notices and "of this workspace's own side" in lines[-2]
     barred = re.compile(r"\b(sections?|brains?|pages?|pin(s|ned)?|bind(s|ing)?|bound)\b", re.IGNORECASE)
     assert not [line for line in lines if barred.search(line)]

@@ -1,7 +1,7 @@
 ---
 authority: { admit: true, archive: false, merge: false, split: false }   # admits papers on its own, and asks before it archives or merges
 evidence:
-  - query: { from: facts, window: last_365_days }   # what the reading notes, the meetings and the reading list say
+  - query: { from: facts, source: [meetings, reading-list, reading], window: last_365_days }   # what the reading notes, the meetings and the reading list say
   - query: { from: papers }                          # the papers kept already
 heartbeat: [change, daily]
 ---

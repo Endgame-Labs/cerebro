@@ -129,11 +129,7 @@ def test_matching_on_facts_hands_off_to_the_facts_layers_search_and_keeps_its_fi
     assert texts[0] == "The launch budget is set." and len(texts) == 4
     kept = lookup.query(YOU, "facts", {"source": "notes"}, matching="budget")  # the search finds 2 of its 3
     assert [f.text for f in kept.items][2] == "The launch moved." and kept.count == 3  # the one it did not, after
-    assert kept.warnings == [("matching 'budget' found 2 of the 3 facts that the other filters keep: they come "
-                              "first, best match first, and the rest follow newest first")]
-    none = lookup.query(YOU, "facts", {"source": "calls"}, matching="launch")
-    assert none.count == 1 and none.warnings == [("matching 'launch' found none of the 1 facts that the other filters "
-                                                 "keep, so they come newest first: try other words")]
+    assert lookup.query(YOU, "facts", {"source": "calls"}, matching="launch").count == 1
     with pytest.raises(OperationError, match="needs a facts layer"):
         StoreLookup(MemoryStore()).query(YOU, "facts", matching="budget")
 

@@ -31,7 +31,7 @@ __all__ = ["ALL", "NAMES", "Depth", "Span", "WindowError", "holds", "inside", "i
 
 NAMES = ("last_N_days, next_N_days or before_last_N_days for a whole N from 1 to 999999, this_quarter, last_quarter "
          "or next_quarter, or this_fiscal_quarter, last_fiscal_quarter, next_fiscal_quarter, this_fiscal_year, "
-         "last_fiscal_year or next_fiscal_year, or all under window")
+         "last_fiscal_year or next_fiscal_year")
 ALL = "all"
 DAYS = re.compile(r"(last|next|before_last)_([1-9][0-9]{0,5})_days")
 QUARTERS = {"this_quarter": 0, "last_quarter": -1, "next_quarter": 1}

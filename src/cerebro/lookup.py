@@ -35,7 +35,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, tzinfo
 from fnmatch import fnmatchcase
@@ -82,7 +82,7 @@ from .store import (
     scrubbed,
 )
 from .tokens import HIDDEN, hide_tokens
-from .window import Span, WindowError, holds, read_time, shaped, span
+from .window import Span, WindowError, holds, inside, is_window, ranges, read_time, shaped, span
 
 __all__ = [
     "ACTS", "CALLER_KINDS", "LOGS", "MAX_READ", "OPERATIONS", "ORDER_FIELDS", "REQUESTS", "Caller", "CallerError",
@@ -186,12 +186,15 @@ class Lookup:
 
     def query(self, caller: Caller, source: str, filters: dict[str, Any] | None = None, *,
               where: list[Where] | None = None, matching: str | None = None, order_by: str | None = None,
-              descending: bool = False, limit: int | None = None, offset: int = 0) -> QueryResult:
+              descending: bool = False, limit: int | None = None, offset: int = 0, this: str | None = None,
+              default_window: Mapping[str, Sequence[str]] | None = None) -> QueryResult:
         """What one source holds that meets every filter, with how many match in all, newest first unless ordered.
 
         `source` is a collection, `facts`, a log, or an app's kind. `filters` are fields and values that must be
         equal, or a window a date must fall in. `where` adds typed predicates. `matching` ranks by what the items
-        discuss.
+        discuss. For an agent file's line on facts, `this` is the article its run writes, which an `about:` of `this`
+        names, and `default_window` the ranges each source's facts fall in when the line names no `window`, by
+        source. A source it does not name, as of tells, has none, and with no `default_window` a query reads all time.
         """
         raise NotImplementedError
 
@@ -639,12 +642,14 @@ class StoreLookup(Lookup):
             try:
                 found[key] = span(str(value), now, self.zone, *fiscal)
             except WindowError as error:
-                raise OperationError(f"query: filter {key}: {error}") from None
+                also = ", or all" if key == "window" and not is_window(value) else ""  # all is a window there alone
+                raise OperationError(f"query: filter {key}: {error}{also}") from None
         return found
 
     def query(self, caller: Caller, source: str, filters: dict[str, Any] | None = None, *,
               where: list[Where] | None = None, matching: str | None = None, order_by: str | None = None,
-              descending: bool = False, limit: int | None = None, offset: int = 0) -> QueryResult:
+              descending: bool = False, limit: int | None = None, offset: int = 0, this: str | None = None,
+              default_window: Mapping[str, Sequence[str]] | None = None) -> QueryResult:
         check_caller(caller)
         if not source and matching is None:
             raise OperationError("query needs from or matching: name in from a collection, facts, a log such as "
@@ -658,6 +663,12 @@ class StoreLookup(Lookup):
             raise OperationError(f"query: filter {long} lists {len(filters[long])} values, and a filter takes at most "
                                  f"{MAX_LISTED}: narrow the list, or query it in parts")
         windows = {} if not source else self._windows(filters)
+        own = [a] if this is not None and (a := self.store.article(this)) is not None else []
+        try:  # each source's own ranges, read now, for a line that names no window: none for a source not named
+            spans = {name: ranges(names, self.clock(), self.zone, self.fiscal_start)
+                     for name, names in (default_window or {}).items()} if "window" not in filters else {}
+        except WindowError as error:
+            raise OperationError(f"query: a source's default_window: {error}") from None
         app_kind = source in self.kinds and source not in LOGS
         if LINKED in filters and (source == "facts" or source in LOGS or app_kind):
             raise OperationError(f"query: linked keeps the articles of a collection that point at an article, and "
@@ -666,9 +677,9 @@ class StoreLookup(Lookup):
         if not source and matching is not None:
             result = self._everything(matching, filters, where, order_by)
         elif matching is not None:
-            result = self._matching(source, matching, filters, windows, where, order_by, descending)
+            result = self._matching(source, matching, filters, windows, where, order_by, descending, own, spans)
         elif source == "facts":
-            items, warnings = self._facts(filters, windows)
+            items, warnings = self._facts(filters, windows, own, spans)
             items = _shape(items, where, order_by, descending, _fact_fields)
             result = QueryResult(source, items, len(items), warnings)
         elif source in LOGS or app_kind:
@@ -719,16 +730,18 @@ class StoreLookup(Lookup):
         return []
 
     def _matching(self, source: str, matching: str, filters: dict[str, Any], windows: dict[str, Span],
-                  where: list[Where] | None, order_by: str | None, descending: bool) -> QueryResult:
+                  where: list[Where] | None, order_by: str | None, descending: bool, own: list[Article],
+                  spans: dict[str, tuple[Span, ...] | None]) -> QueryResult:
         """Everything the filters keep, those the search finds for the words of `matching` first, best match first
-        unless `order_by` orders them, and the rest after in their own order."""
+        unless `order_by` orders them, and the rest after in their own order. On a collection, a line says how many
+        articles the search found when it found fewer: a facts layer's search, as Factoid's, ranks every fact."""
         words, said = self._searched(_search_words(matching))
         if source in LOGS or source in self.kinds:
             raise OperationError(f"query: matching searches a collection's articles or facts, and {source} is a "
                                  f"{'log' if source in LOGS else 'kind of record'}: filter it by its fields instead")
         notes: list[str] = []
         if source == "facts":
-            facts, warnings = self._facts(filters, windows)  # refuses a workspace with no facts layer
+            facts, warnings = self._facts(filters, windows, own, spans)  # refuses a workspace with no facts layer
             place = self._places(words, notes)
             found = QueryResult(source, _shape(facts, where, order_by, descending, _fact_fields), 0, warnings)
         else:
@@ -745,13 +758,13 @@ class StoreLookup(Lookup):
         hits = sum(1 for item in kept if key(item) in place)
         result = QueryResult(source, kept, len(kept), said + found.warnings + notes,
                              best_first=order_by is None and hits > 0)
-        what = ("facts" if source == "facts" else f"articles of {source}") + (
-            " that the other filters keep" if filters or where else "")
-        first = "best match first" if order_by is None else f"by {order_by}"
-        rest = f"by {order_by}" if order_by else "newest first" if source == "facts" else \
-            f"newest first by {found.ordered_by}" if found.ordered_by else "by id"
-        if found_line := _found(words, hits, len(kept), what, first, rest):
-            result.warnings.append(found_line)
+        if source != "facts":
+            what = f"articles of {source}" + (" that the other filters keep" if filters or where else "")
+            first = "best match first" if order_by is None else f"by {order_by}"
+            rest = f"by {order_by}" if order_by else f"newest first by {found.ordered_by}" if found.ordered_by \
+                else "by id"
+            if found_line := _found(words, hits, len(kept), what, first, rest):
+                result.warnings.append(found_line)
         return result
 
     def _everything(self, matching: str, filters: dict[str, Any], where: list[Where] | None,
@@ -1062,9 +1075,12 @@ class StoreLookup(Lookup):
                 [] if where else [_filters_left_none(f"line of {source}", filters)])
         return result
 
-    def _facts(self, filters: dict[str, Any], windows: dict[str, Span]) -> tuple[list[Fact], list[str]]:
-        """The facts the filters keep, and the warnings. With `about`, those of what it names, as `named` reads it:
-        the facts the articles it names read, as `reads` reads them, or those that carry one of the keys it gives."""
+    def _facts(self, filters: dict[str, Any], windows: dict[str, Span], own: list[Article],
+               spans: dict[str, tuple[Span, ...] | None]) -> tuple[list[Fact], list[str]]:
+        """The facts the filters keep, and the warnings. With `about`, those of what it names, as `named` reads it
+        with `own` as `this`: the facts the articles it names read, as `reads` reads them, or those that carry one of
+        the keys it gives. A fact of a source `spans` names falls in its ranges. A fact with no time of its own falls
+        in every range, as an undated record does."""
         if self.extraction is None:
             raise OperationError("query: from facts needs a facts layer, and this workspace has none: query a collection")
         rest = dict(filters)
@@ -1081,7 +1097,7 @@ class StoreLookup(Lookup):
                 "kinds": _listed(classes), "latest": not _false(latest)}
         if about is None:
             found = self.extraction.facts(**read)
-        elif (what := named(self.store, about)).articles:
+        elif (what := named(self.store, about, own)).articles:
             found = reads(self.store, self.extraction, what.articles, **read)
         elif isinstance(about, dict):
             found = self.extraction.facts(keys=what.keys, **read)
@@ -1095,8 +1111,10 @@ class StoreLookup(Lookup):
             told = Documents(self.root)
             found = [f for f in found if told.holds(f.source, f.record)]
         found = [f for f in found
-                 if all(holds(w, said_last(f) if k == "window" else _fact_fields(f).get(k), self.zone)
-                        for k, w in windows.items())
+                 if all(inside((w,), said_last(f), self.zone) if k == "window" else holds(w, _fact_fields(f).get(k),
+                                                                                           self.zone)
+                        for k, w in windows.items()) and (f.source not in spans or inside(spans[f.source], said_last(f),
+                                                                                           self.zone))
                  and all(compares(_fact_fields(f).get(k), "=", v) for k, v in rest.items() if k not in windows)]
         if speaker is not None:
             want = str(speaker).strip().lower()
@@ -1141,13 +1159,8 @@ class StoreLookup(Lookup):
             words, result.warnings = self._searched(_search_words(matching, "read"))
             place = self._places(words, result.warnings)
 
-        def ranked(facts: list[Fact], of: str) -> list[Fact]:
-            if place is None:
-                return facts
-            if found_line := _found(words, sum(1 for f in facts if f.id in place), len(facts), f"facts of {of}",
-                                    "best match first", "newest first"):
-                result.warnings.append(found_line)
-            return _found_first(facts, place, lambda f: f.id)
+        def ranked(facts: list[Fact]) -> list[Fact]:
+            return facts if place is None else _found_first(facts, place, lambda f: f.id)
 
         shown: set[str] = set()  # the ids of the facts the reply holds
         moved, taken = redirects(self.store), retracted_records(self.store)
@@ -1165,8 +1178,7 @@ class StoreLookup(Lookup):
                 result.articles.append(article)
                 mine = reads(self.store, self.extraction, article.identity.id) if self.extraction else []
                 if linked or place is not None:
-                    result.linked[article.identity.id] = [f.id for f in _show_once(result, ranked(
-                        mine, article.identity.id), shown)]
+                    result.linked[article.identity.id] = [f.id for f in _show_once(result, ranked(mine), shown)]
                 if compiled := compiled_at(article):
                     result.compiled_at[article.identity.id] = self._in_zone(compiled)
                     since = reads(self.store, self.extraction, article.identity.id,  # type: ignore[arg-type]
@@ -1182,7 +1194,7 @@ class StoreLookup(Lookup):
             if retracted := record is not None and was_retracted(record, taken):
                 result.warnings.append(f"record {record.id} was retracted")
             if facts:
-                _show_once(result, ranked(facts, id.strip()), shown)
+                _show_once(result, ranked(facts), shown)
             elif not retracted:
                 result.missing.append(id)
         every = result.facts + [f for fs in result.since_written.values() for f in fs]

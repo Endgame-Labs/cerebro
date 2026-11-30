@@ -91,6 +91,12 @@ authority: { admit: false, archive: false, merge: false, split: false }
 
 To let a curator do one of these on its own, set it to `true` in that curator's file. The pipeline report runs once a week, and every other agent runs when its evidence changes.
 
+Each curator reads the facts of the sources its line names, by their files under `sources/`: `local`, `salesforce`, `gong`, `granola`, `calendar` and, for the knowledge curator, `gmail`. Give a source another name, and add it to the `source:` of the curators that should read it:
+
+```yaml
+  - query: { from: facts, source: [local, salesforce, gong, granola, calendar], window: last_30_days }
+```
+
 ## Connect Salesforce
 
 The template's account and deal agents work best with your CRM. Cerebro reads Salesforce through the Salesforce CLI, `sf`, so install it first. If you have it already, run `sf update`. Then log in and connect:

@@ -1,7 +1,7 @@
 ---
 authority: { admit: true, archive: false, merge: false, split: false }   # admits ideas on its own, and asks before it archives or merges
 evidence:
-  - query: { from: facts, window: last_365_days }   # what the reading notes and meetings say
+  - query: { from: facts, source: [meetings, reading-list, reading], window: last_365_days }   # what the reading notes and meetings say
   - query: { from: papers }                          # the papers kept, to link each idea to the papers that bear on it
   - query: { from: concepts }                        # the ideas kept already, with the papers each links
 heartbeat: [change, daily]

@@ -62,7 +62,7 @@ def fact(id: str, at: str, record: str = "notes:1") -> Fact:
 class StandIn(Lookup):
     """A lookup over a few articles and facts. It records each call as the caller made it, and applies equal filters
     alone: a window word is recorded and matches everything, since the lookup resolves windows. Its store holds the
-    articles, for what an `about` names."""
+    articles, for what an `about` names, as `named` reads it with the article `this` gives."""
 
     def __init__(self, articles: list[Article], facts: dict[str, list[Fact]]):
         from cerebro.fakes import MemoryStore
@@ -78,12 +78,15 @@ class StandIn(Lookup):
         self.orders: list[tuple[str | None, bool]] = []
 
     def query(self, caller: Caller, source: str, filters: dict[str, Any] | None = None, *, limit: int | None = None,
-              order_by: str | None = None, descending: bool = False, **_: Any) -> QueryResult:
+              order_by: str | None = None, descending: bool = False, this: str | None = None, **_: Any) -> QueryResult:
+        from cerebro.lookup import named
+
         filters = dict(filters or {})
         self.calls.append(("query", caller, source, filters, limit))
         self.orders.append((order_by, descending))
         if source == "facts":
-            ids = filters.get("about")
+            own = [a for a in [self.store.article(this or "")] if a is not None]
+            ids = None if "about" not in filters else named(self.store, filters["about"], own).articles
             items: list[Any] = sorted({f.id: f for key, fs in self.facts.items() for f in fs
                                        if ids in (None, key) or (isinstance(ids, list) and key in ids)}.values(),
                                       key=lambda f: f.at, reverse=True)
@@ -207,7 +210,9 @@ def test_each_form_of_about_reads_the_facts_of_what_it_names_and_no_other(tmp_pa
                      ("parts/x", {"code": ["P1"]}), ("parts/x1", {"code": ["P2"]})):
         store.create(Identity(id, id.split("/")[0], id, keys))
     store.create(Identity("things/gone", "things", "Gone", {"project": ["Old"]}, status="archived"))
-    store.set_field("things/a", "linked", Property(["parts/x", "parts/x?"], Caller("you", "person"),
+    store.create(Identity("parts/old", "parts", "Old", status="merged"))
+    store.append("merges", {"redirect": "parts/old", "to": "parts/x"})
+    store.set_field("things/a", "linked", Property(["parts/old", "parts/x?"], Caller("you", "person"),
                                                    "2026-11-01T09:00:00Z"))  # a link is a path, never a glob
     for id, keys in (("atlas", {"project": ["Atlas"]}), ("vega", {"project": ["Vega"]}), ("p1", {"code": ["P1"]}),
                      ("p2", {"code": ["P2"]}), ("old", {"project": ["Old"]}), ("loose", {})):
@@ -226,12 +231,59 @@ def test_each_form_of_about_reads_the_facts_of_what_it_names_and_no_other(tmp_pa
     assert read("facts: { about: [things/b, parts/x] }")[0] == ["p1", "vega"]
     assert read("facts: { about: things/* }")[0] == ["atlas", "vega"]  # the working set's, so not the archived one
     assert read("facts: { about: things/gone }")[0] == ["old"]  # a path written out reads what it names
-    assert read("facts: { about: this.linked }")[0] == ["p1"]
+    assert read("facts: { about: parts/x* }")[0] == ["p1", "p2"]
+    assert read("facts: { about: this.linked }")[0] == ["p1"]  # its link to parts/old leads to what it was merged into
     assert read("facts: { about: { project: Vega } }")[0] == ["vega"]
+    assert read("facts: { about: { code: [P1, P2] } }")[0] == ["p1", "p2"]
     assert read("query: { from: facts, about: [this, this.linked] }")[0] == ["atlas", "p1"]
     assert read("articles: [things/b, things/gone]")[0] == ["old", "vega"]  # an articles line gives their facts
     nothing, said = read("facts: { about: things/none }")
     assert nothing == [] and said[-1].startswith("about things/none names no article")
+
+
+def test_a_line_with_no_window_reaches_each_sources_default_window_and_a_writers_own_query_all_time(
+        tmp_path: Path) -> None:
+    from cerebro.clock import stamp
+    from cerebro.compile import agent_surface
+    from cerebro.connector import Record
+    from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore
+    from cerebro.lookup import StoreLookup
+    from cerebro.records import TOLD
+    from cerebro.source import SourceFile
+
+    extraction = FakeExtraction()
+    for id, source, days in (("mail-60", "mail", 60), ("mail-120", "mail", 120), ("undated", "mail", None),
+                             ("note-300", "notes", 300), ("tell-200", TOLD, 200)):
+        extraction.extract(Record(id=id, source=source, revision="1", at=stamp(NOW - timedelta(days=days)) if days
+                                  else "", body=f"The {id} record."))
+    notes = FakeConnector("notes", [])
+    notes.source = SourceFile("notes", "files")  # a files source reaches all time by default
+    lookup = StoreLookup(MemoryStore(), extraction, clock=lambda: NOW)
+    reader = agent(tmp_path, "digests/index.md", "evidence:\n  - facts: {}\n  - facts: { window: all }\n")
+    windowless, every = gather(reader, lookup, {}, sources={"mail": FakeConnector("mail", []), "notes": notes})
+
+    def read(entry: Evidence) -> list[str]:
+        return sorted(c.source for item in entry.items for c in item.citations)
+
+    assert read(windowless) == ["mail-60", "note-300", "tell-200", "undated"]  # mail's last 90 days, and no tell's
+    assert read(every) == ["mail-120", "mail-60", "note-300", "tell-200", "undated"]
+    query, _ = agent_surface(lookup, Caller("digests/index", "agent"))
+    assert "mail-120" in {fact["record"] for fact in query("facts")["items"]}  # a live query reads all time
+
+
+def test_a_glob_over_more_than_a_thousand_articles_gathers(tmp_path: Path) -> None:
+    from cerebro.connector import Record
+    from cerebro.fakes import FakeExtraction, MemoryStore
+    from cerebro.lookup import StoreLookup
+
+    store, extraction = MemoryStore(), FakeExtraction()
+    for n in range(1001):
+        store.create(Identity(f"things/t{n}", "things", f"T{n}", {"code": [f"C{n}"]}))
+    extraction.extract(Record(id="r0", source="notes", revision="1", at="2026-11-01T09:00:00Z", body="T0 moved.",
+                              keys={"code": ["C0"]}))
+    reader = agent(tmp_path, "digests/index.md", "evidence:\n  - facts: { about: things/* }\n")
+    [entry] = gather(reader, StoreLookup(store, extraction, clock=lambda: NOW), {}, this="digests/index")
+    assert [c.source for c in entry.citations if c.kind == "fact"] == ["r0"], entry.lines
 
 
 def test_an_article_about_another_reads_it_its_fields_and_its_summary_and_a_limit_is_said(tmp_path: Path) -> None:
@@ -244,7 +296,7 @@ def test_an_article_about_another_reads_it_its_fields_and_its_summary_and_a_limi
                     "  - articles: [this.linked]\n    text_only: true\n")
     lookup = StandIn([ALDER, brief, deal], FACTS)
     evidence = gather(sponsor, lookup, {}, this="risk-radar/alder")
-    assert next(c for c in lookup.calls if c[0] == "query")[2:] == ("facts", {"about": ["things/alder"],
+    assert next(c for c in lookup.calls if c[0] == "query")[2:] == ("facts", {"about": "this.linked",
                                                                                "classes": "risk_objection"}, 2)
     assert evidence[0].lines[-1] == ("filtered by what this entry names and kept by its limit the newest 2 of the 3 "
                                      "it matched, so 1 were not read")

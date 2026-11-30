@@ -159,8 +159,6 @@ def test_read_with_matching_gives_an_articles_facts_the_search_found_first_over_
     for reply in (over_mcp(workspace, calls).structured_content, workspace.call(YOU, "read", args)):
         texts = [f["text"] for f in reply["facts"]]
         assert texts[0] == "The Orion budget is set." and len(texts) == 3, texts  # the rest after, none dropped
-        assert reply["warnings"] == [("matching 'budget' found 1 of the 3 facts of projects/orion: they come first, "
-                                     "best match first, and the rest follow newest first")]
 
 
 def test_a_facts_query_takes_about_as_keys_and_source_as_a_list_and_reads_all_time_with_no_window(

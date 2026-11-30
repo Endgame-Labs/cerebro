@@ -445,7 +445,8 @@ def _query(file: _File, n: int, kind: str, value: Any, curates: bool) -> None:
                 raise file.fail(f"{where} limit {filter_value!r} is not a whole number of at least 1: write limit: 30")
         if (key == "window" or shaped(filter_value)) and not (_window if key == "window" else is_window)(filter_value):
             raise file.fail(f"{where} {key} {filter_value!r} is no window: write one such as last_30_days, "
-                            "next_14_days, before_last_365_days, this_quarter or this_fiscal_year")
+                            "next_14_days, before_last_365_days, this_quarter or this_fiscal_year"
+                            + (", or all" if key == "window" else ""))
         if source == "facts" and str(key).lower() == "speaker_side":
             if str(filter_value).lower() not in ("yours", "theirs", "unknown"):
                 raise file.fail(f"{where} speaker_side {filter_value!r} is not yours, theirs or unknown: use one")

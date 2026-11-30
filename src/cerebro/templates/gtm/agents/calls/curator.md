@@ -3,7 +3,7 @@ authority: { admit: true, archive: false, merge: false, split: false }   # what 
 evidence:
   - query: { from: calls, start: last_14_days }   # the calls of the last two weeks, each with its start and keys, so a recording finds its meeting
   - query: { from: accounts }                     # the accounts kept, so a call is linked to its account
-  - query: { from: facts, window: last_14_days }   # what the sources say of the last two weeks, each fact with its record
+  - query: { from: facts, source: [gong, granola, calendar, local], window: last_14_days }   # what your recordings, calendar and notes say of the last two weeks, each fact with its record
 heartbeat: [change, daily]
 budget:                    # sized for two weeks of facts and the mandate's fetches
   tokens_per_run: 120000   # 30000 for the opening, the facts at about 50 tokens each; 20000 for the last two weeks' calls; 30000 for the mandate's fetches; the rest for the replies

@@ -1,7 +1,7 @@
 ---
 authority: { admit: true, archive: false, merge: false, split: false }
 evidence:
-  - query: { from: facts }
+  - query: { from: facts, source: [cues, local, props] }
   - files: [local/01-first-read.md, local/02-shop.md, local/03-cut.md, local/04-conflict.md, local/05-inventory.md, local/06-pause.md, local/07-call.md, local/08-bus.md, local/09-reset.md, local/10-noise.md, handoffs/props.jsonl]
 heartbeat: [change]
 ---

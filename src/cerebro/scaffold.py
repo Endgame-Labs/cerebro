@@ -594,7 +594,7 @@ SUBAGENTS_HINT = ("# subagents: [overview]   # files under subagents/ beside thi
 CURATOR = """---
 authority: {{ admit: false, archive: false, merge: false, split: false }}   # what this curator does on its own; a kind set false, or left out, waits for you in cerebro review
 evidence:
-  - query: {{ from: facts, window: last_90_days }}   # what the sources say, to admit from
+  - query: {{ from: facts, source: [local], window: last_30_days }}   # what your notes said lately, to admit from: name each source it should read
 heartbeat: [manual]   # try it with agents run, then set [change, daily] once it reads well
 ---
 

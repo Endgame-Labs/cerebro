@@ -238,8 +238,10 @@ def test_a_date_field_takes_a_window_and_a_collection_comes_newest_first_by_it(p
     assert lookup.query(YOU, "projects", {"due": "this_quarter"}).count == 1
     with pytest.raises(OperationError, match="give the window to a date field, due"):
         lookup.query(YOU, "projects", {"window": "last_30_days"})
-    with pytest.raises(OperationError, match="'last_month' is not a window: use last_N_days"):
-        lookup.query(YOU, "projects", {"due": "last_month"})
+    with pytest.raises(OperationError, match=r"'last_month' is not a window: use last_N_days.*next_fiscal_year$"):
+        lookup.query(YOU, "projects", {"due": "last_month"})  # a date field takes no all
+    with pytest.raises(OperationError, match=r"'last_month' is not a window: use last_N_days.*, or all$"):
+        lookup.query(YOU, "facts", {"window": "last_month"})
 
 
 def test_window_selects_facts_and_log_lines_by_when_they_happened(parts: tuple[Lookup, Store]) -> None:
