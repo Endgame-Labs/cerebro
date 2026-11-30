@@ -83,7 +83,7 @@ def test_each_line_reaches_the_records_of_its_source_inside_its_window_that_its_
     root = laid(tmp_path, {"notes": files("notes", "ingest: none\ndefault_window: last_30_days\n"),
                            "other": files("other", "ingest: none\n")},
                 {"notes/vega.md": note(5, "Project: Vega"), "notes/atlas.md": note(3, "Project: Atlas"),
-                 "notes/month.md": note(30), "notes/old.md": note(400), "other/near.md": note(5)},
+                 "notes/month.md": note(20), "notes/old.md": note(400), "other/near.md": note(5)},
                 {agent: WRITER.format(line=line) if agent.endswith("article") else f"---\nevidence:\n  - {line}\n---\n"
                                                                                    "Keep things.\n"})
     extraction = FakeExtraction()
