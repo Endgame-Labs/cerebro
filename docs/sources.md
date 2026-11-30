@@ -39,7 +39,7 @@ The lines at the top give the file a date and say what it's about. Cerebro reads
 
 ```text
 $ cerebro sources check meetings
-listed    meetings: 1 record from all of its history
+listed    meetings: 1 record from all of its history (ingest: all, default_window: all)
 record    meetings/2026-11-18-atlas-review.md  facts  for the next pass
 waiting   1 record waits for the next pass: cerebro serve --once or cerebro distill --source meetings takes it in
 ```
