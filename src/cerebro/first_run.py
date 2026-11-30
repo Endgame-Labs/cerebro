@@ -26,8 +26,9 @@ library call (`Cerebro.run_once`) never begins one: `serve --once` and the loop 
 - **Build.** A yes makes its article at once. Once anything is approved, or nothing waits, a pass with no curator
   compiles each article once from the facts the preview read, reading nothing past it, and the first run is done.
   The next pass reads everything the sources and lines declare, and the writers run again as their evidence changes,
-  as on any day. A curator still in its own first run runs on those passes in proposal mode: its list waits for
-  `cerebro review`.
+  as on any day. A curator still in its own first run runs on those passes in proposal mode, when its heartbeat makes
+  it due or a person runs it: at a terminal the next `serve --once` shows its list (`_late_waits`), and otherwise the
+  list waits for `cerebro review`.
 - **The cap.** Discovery spends at most `budget.first_run_usd`, $10 when the key is left out, counted from the ledger
   by the curators' run ids, and every model call of discovery is metered against it: once it is reached the runs under
   way stop at their next call. A run's spend lands whole when it ends, so the cap is checked before each curator

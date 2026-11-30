@@ -89,7 +89,7 @@ Every other curator proposes, and you decide in `cerebro review`, with its reaso
 authority: { admit: false, archive: false, merge: false, split: false }
 ```
 
-To let a curator do one of these on its own, set it to `true` in that curator's file. The pipeline report runs once a week, and every other agent runs when its evidence changes.
+To let a curator do one of these on its own, set it to `true` in that curator's file. The pipeline report and the knowledge curator run once a week, and every other agent runs when its evidence changes.
 
 Each curator reads the facts of the sources its line names, by their files under `sources/`: `local`, `salesforce`, `gong`, `granola`, `calendar`, for the accounts and people curators `slack`, and for the knowledge curator `gmail`. The knowledge curator's line names no `about:`, so once you connect Gmail, Cerebro reads all your mail of the last 90 days, even under `ingest: none`. Give a source another name, and add it to the `source:` of the curators that should read it:
 

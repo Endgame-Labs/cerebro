@@ -99,7 +99,9 @@ Each line is one article. What an article links to sits under it, by collection.
 
 One model call arranges the tree and says what to tick. When the checks refuse one of its joins, those lines stay apart, and a line says why. When it cannot arrange the tree at all, you see the order the curators filed them, with nothing ticked, and a line that says why.
 
-If a curator fails, the run ends with a line that says so, and that curator runs again on a later pass. A curator with nothing to read yet, such as one that reads only facts, proposes nothing at first. It proposes on a later pass, once the rest is read and its facts change, and what it proposes waits for `cerebro review`.
+If a curator fails, the run ends with a line that says so, and that curator runs again on a later pass. A curator with nothing to read yet, such as one that reads only facts, proposes nothing at first.
+
+A curator that proposed nothing proposes again when its [heartbeat](agents.md#when-it-runs) makes it due, or when you run it with `cerebro agents run`. A `manual` curator proposes only when you run it. At a terminal, the next `cerebro serve --once` shows what it proposes. Otherwise it waits for `cerebro review`.
 
 Tick a line, and everything under it is ticked too. Untick it, and everything under it goes. A line you tick again on its own lands on its own, even when what it sits under stays unticked.
 
