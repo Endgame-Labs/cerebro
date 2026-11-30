@@ -383,7 +383,7 @@ def test_a_fact_kept_before_its_secret_was_saved_reaches_an_agent_masked_across_
     store.masks = lambda: scrubber(FakeSecrets(SECRETS))  # saved after each was kept
     (tmp_path / "agents" / "parts").mkdir(parents=True)
     (tmp_path / "agents" / "parts" / "article.md").write_text(
-        "---\nevidence:\n  - query: { from: facts, articles: this.linked }\n---\n\nWrite it.\n")
+        "---\nevidence:\n  - query: { from: facts, about: this.linked }\n---\n\nWrite it.\n")
     reader = load_agent(tmp_path / "agents" / "parts" / "article.md", tmp_path / "agents")
     shown = render(gather(reader, StoreLookup(store, extraction), {}, this="parts/one"))
     text = scrubber(FakeSecrets(SECRETS))(shown)  # as a run masks what it sends

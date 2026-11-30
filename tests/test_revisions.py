@@ -88,9 +88,9 @@ def test_every_read_but_one_that_asks_leaves_a_replaced_fact_out(store: Store) -
     assert old not in {f.id for f in read.facts} and old not in read.linked["knowledge/discounts"]
     assert old not in {f.id for f in lookup.read(AGENT, [DOC]).facts}  # a record reads at its latest save
     assert old not in {f.id for f in layer.facts()} and old not in {h.id for h in layer.search("discount limit 10%")}
-    assert old not in {f.id for f in lookup.query(AGENT, "facts", {"articles": "knowledge/discounts"}).items}
+    assert old not in {f.id for f in lookup.query(AGENT, "facts", {"about": "knowledge/discounts"}).items}
     assert lookup.query(AGENT, "facts", {}).count == 2
-    linked = lookup.query(AGENT, "facts", {"articles": "knowledge/discounts", "latest": False})
+    linked = lookup.query(AGENT, "facts", {"about": "knowledge/discounts", "latest": False})
     assert old in [f.id for f in linked.items]  # a query that asks reads it
     by_id = lookup.read(AGENT, [old]).facts
     assert [(f.id, f.status) for f in by_id] == [(old, "replaced")]

@@ -709,7 +709,7 @@ def test_a_merged_path_is_followed_by_every_reader_and_a_proposer_is_shown_where
     shown = render(gather(load_agent(tmp_path / "agents" / "parts" / "article.md", tmp_path / "agents"), lookup, {},
                           this="parts/bolt", now=hour(2)))
     assert "articles/things/alder.md" in shown and "does not exist yet" not in shown
-    assert [f.text for f in lookup.query(writer, "facts", {"articles": "things/alder-works"}).items] == [
+    assert [f.text for f in lookup.query(writer, "facts", {"about": "things/alder-works"}).items] == [
         "things/alder news."]
     assert [a.identity.id for a in lookup.query(writer, "things", {"id": "things/alder-works"}).items] == [
         "things/alder"]

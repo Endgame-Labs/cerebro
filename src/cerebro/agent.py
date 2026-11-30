@@ -50,7 +50,7 @@ SCHEDULES = {"hourly": "1h", "daily": "1d", "weekly": "7d"}
 READ_TOOLS = ("query", "read")
 CURATOR_TOOLS = ("admit", "edit", "archive", "merge", "split", "fetch", "reject")
 EVIDENCE_OPTIONS = ("keep", "top", "keep_bar", "summary", "text_only")
-FACTS_KEYS = ("classes", "window", "latest")
+FACTS_KEYS = ("about", "source", "window", "matching", "classes", "latest")
 FILES = ("facts", *LOGS)  # what a query reads as lines, not articles
 SITE = ("collections",)
 AUTHORITY_KEYS = ("admit", "archive", "merge", "split")
@@ -386,10 +386,32 @@ def _anchored(value: Any) -> bool:
     return isinstance(value, str) and (value == "this" or value.startswith("this."))
 
 
-def _kinds(file: _File, where: str, key: str, value: Any) -> None:
-    """The kinds a line on facts keeps, under `key`: one kind's name, or a list of them."""
-    if not isinstance(value, (str, list)) or (isinstance(value, list) and not all(isinstance(c, str) for c in value)):
-        raise file.fail(f"{where} {key} is not a class or a list of them: write {key}: [timeline]")
+def _named(value: Any) -> bool:
+    """Whether a value names something: text that is not blank, or a whole number."""
+    return (isinstance(value, str) and bool(value.strip())) or (isinstance(value, int) and not isinstance(value, bool))
+
+
+def _on_facts(file: _File, where: str, key: str, value: Any) -> bool:
+    """Check a key of a line on facts that takes a list or a map, and say whether `key` is one: `about`, a path or a
+    glob, `this` or a field of it, a list of them, or keys, each a value or a list of them; `source`, one source or a
+    list; `classes`, one class or a list."""
+    if key == "about":
+        keys = isinstance(value, dict) and bool(value) and all(
+            _named(v) or (isinstance(v, list) and bool(v) and all(map(_named, v))) for v in value.values())
+        paths = isinstance(value, list) and bool(value) and all(isinstance(v, str) and v.strip() for v in value)
+        if not (keys or paths or (isinstance(value, str) and value.strip())):
+            raise file.fail(f"{where} about is not a path, a list of them or a map of keys: write about: this, "
+                            "about: [things/a, things/b] or about: { project: Atlas }")
+    elif key == "source":
+        if not (isinstance(value, str) and value.strip()) and not (
+                isinstance(value, list) and value and all(isinstance(v, str) and v.strip() for v in value)):
+            raise file.fail(f"{where} source is not a source or a list of them: write source: [notes, mail]")
+    elif key == "classes":
+        if not isinstance(value, (str, list)) or (isinstance(value, list) and not all(isinstance(c, str) for c in value)):
+            raise file.fail(f"{where} classes is not a class or a list of them: write classes: [timeline]")
+    else:
+        return False
+    return True
 
 
 def _query(file: _File, n: int, kind: str, value: Any, curates: bool) -> None:
@@ -401,8 +423,7 @@ def _query(file: _File, n: int, kind: str, value: Any, curates: bool) -> None:
         raise file.fail(f"{where} from collections takes no filter: it lists every collection the site shows")
     sided = False
     for key, filter_value in filters.items():
-        if source == "facts" and key in ("classes", "kind"):
-            _kinds(file, where, key, filter_value)
+        if source == "facts" and _on_facts(file, where, key, filter_value):
             continue
         if isinstance(filter_value, (dict, list)):
             raise file.fail(f"{where} filter {key} takes one value, not a list or a map: write {key}: <value>")
@@ -497,14 +518,18 @@ def _evidence(file: _File, value: Any, curates: bool) -> list[EvidenceLine]:
             extra = sorted(set(args) - set(FACTS_KEYS), key=str) if isinstance(args, dict) else []
             if extra:
                 raise file.fail(f"evidence {n}, facts takes {', '.join(FACTS_KEYS)}, not {extra[0]}: write - facts: "
-                                "{ window: last_90_days }", "evidence", n - 1, kind, extra[0])
+                                "{ about: this, window: last_90_days }", "evidence", n - 1, kind, extra[0])
             if not isinstance(args, dict):
                 raise file.fail(f"evidence {n}, facts takes {', '.join(FACTS_KEYS)}: write - facts: "
-                                "{ window: last_90_days }")
+                                "{ about: this, window: last_90_days }")
             if "window" in args and not is_window(args["window"]):
                 raise file.fail(f"evidence {n}, facts window {args['window']!r} is no window: write one such as "
-                                "last_30_days or this_quarter")
-            _kinds(file, f"evidence {n}, facts", "classes", args.get("classes", []))
+                                "last_30_days, this_quarter or all")
+            for key, held in args.items():
+                _on_facts(file, f"evidence {n}, facts", key, held)
+            if "matching" in args and not (isinstance(args["matching"], str) and args["matching"].strip()):
+                raise file.fail(f"evidence {n}, facts matching is the words to search by, and it is empty: write "
+                                "matching: <words>")
             if "latest" in args and not isinstance(args["latest"], bool):
                 raise file.fail(f"evidence {n}, facts latest is {args['latest']!r}: write true or false")
         elif kind in ("articles", "files"):

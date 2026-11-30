@@ -70,7 +70,7 @@ Each line under `evidence:` gathers one thing, in order. The agent cites what it
 | Line | What it gathers |
 |---|---|
 | `- facts: { window: last_90_days }` | The facts the article being written reads: those that carry one of its keys, those of the record it was admitted from, and those told to it |
-| `- query: { from: facts, articles: this, window: last_30_days }` | What a `query` returns, as [MCP](mcp.md#query) describes it |
+| `- query: { from: facts, about: this, window: last_30_days }` | What a `query` returns, as [MCP](mcp.md#query) describes it |
 | `- articles: [projects/atlas]` | Other articles, whole. A collection's name reads all of it. |
 | `- files: [workspace.md]` | Files from the workspace, whole |
 | `- sql: { source: warehouse, query: "select kind, count(*) as total from things group by kind" }` | Rows from a [database source](sources.md#query-a-database) |

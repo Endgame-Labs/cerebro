@@ -665,7 +665,7 @@ def _article_text(article: Article, result: ReadResult) -> str:
         lines += ["", "facts since written:"] + [_marked(f"- {f.id} [{f.at}, {f.record}] {f.text}", f, result.stale,
                                                         result.own_side) for f in since[:SINCE_WRITTEN]]
         if (more := len(since) - SINCE_WRITTEN) > 0:
-            lines.append(f"- {more} more facts since written: query from: facts, articles: {who.id}")
+            lines.append(f"- {more} more facts since written: query from: facts, about: {who.id}")
     return "\n".join(lines)
 
 
@@ -691,7 +691,7 @@ def render_read(result: ReadResult, budget: int = BUDGET) -> str:
             if part.text.startswith("- "):
                 counts[part.what] = counts.get(part.what, 0) + 1
         first = next(iter(counts), "")
-        by = f"articles: {first}" if first in result.linked else f"record: {first}"
+        by = f"about: {first}" if first in result.linked else f"record: {first}"
         each = "; ".join(f"{id}: {n} facts not loaded" for id, n in counts.items())
         return (f"cut to fit {budget} tokens: {each}. For more, read one id alone, pass about, or query from: facts, "
                 f"{by}, with an offset")

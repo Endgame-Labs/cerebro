@@ -411,7 +411,7 @@ def test_an_article_with_a_key_reads_the_facts_of_a_note_whose_header_carries_it
     cerebro = workspace(tmp_path, extraction=FakeExtraction(), notes=FakeConnector("notes", [headed]))
     cerebro.store.create(Identity("projects/atlas", "projects", "Atlas", {"project": ["atlas"]}))
     cerebro.run_once()
-    read = cerebro.lookup.query(Caller("you", "person"), "facts", {"articles": "projects/atlas"}).items
+    read = cerebro.lookup.query(Caller("you", "person"), "facts", {"about": "projects/atlas"}).items
     assert [f.text for f in read] == ["It moved."]
 
 
@@ -424,7 +424,7 @@ def test_nothing_reaches_an_article_by_its_name_and_no_model_is_asked_about_one(
     cerebro.decider = decider = FakeDecider()
     cerebro.store.create(Identity("projects/atlas", "projects", "Atlas", {"project": ["atlas"]}))
     assert cerebro.run_once().extracted == 1
-    assert cerebro.lookup.query(Caller("you", "person"), "facts", {"articles": "projects/atlas"}).items == []
+    assert cerebro.lookup.query(Caller("you", "person"), "facts", {"about": "projects/atlas"}).items == []
     assert [state for state, _ in decider.asked if "candidates" in state] == []  # no judge asks of a name
 
 
@@ -646,7 +646,7 @@ def test_a_note_no_article_has_a_key_of_stays_unread_with_no_curator_and_is_read
     assert cerebro.run_once().compiled == [] and len(seen) == 1  # nothing moved, so nothing runs
     cerebro.store.create(Identity("projects/orion", "projects", "Orion", keys={"project": ["Orion"]}))
     assert cerebro.run_once().extracted == 1  # its listing was kept, so it is read once an article has its key
-    read = cerebro.lookup.query(Caller("you", "person"), "facts", {"articles": "projects/orion"}).items
+    read = cerebro.lookup.query(Caller("you", "person"), "facts", {"about": "projects/orion"}).items
     assert [f.text for f in read] == ["Orion hired a designer."]
 
 
@@ -1357,7 +1357,7 @@ def test_a_pass_hands_a_records_fields_to_the_facts_layer_as_its_source_gave_the
     assert result.failed == {} and result.extracted == 2
     said = sorted(f.text for f in facts.facts(record="P1"))
     assert said == ["The parent of P1 is G9.", "The phase of P1 is draft."]  # named by the record itself
-    read = cerebro.lookup.query(Caller("you", "person"), "facts", {"articles": "things/alder"}).items
+    read = cerebro.lookup.query(Caller("you", "person"), "facts", {"about": "things/alder"}).items
     assert sorted(f.id for f in read) == sorted(f.id for f in facts.facts(record="P1"))
     assert cerebro.store.article("things/alder").properties == {}  # a pass writes no field
     again = cerebro.run_once()

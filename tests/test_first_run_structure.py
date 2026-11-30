@@ -191,8 +191,8 @@ def test_a_curator_run_by_hand_on_a_new_workspace_reads_the_sources_first_and_di
         agent = workspace.agent("things/curator")
         with by_hand(workspace, agent, said.append) as count, workspace.hold(agent):  # as cerebro agents run does
             count(workspace.curate(agent).run)
-        assert said == ["read      4 records from 1 source, of the last 14 days: the rest is read once you approve "
-                        "the list"]
+        assert said == [("read      4 records from 1 source, of the last 14 days: the rest is read once you approve "
+                         "the list")]
         assert [p.target for p in proposals(workspace.store, "waiting")] == ["things/alder-works"]  # it had the records
         assert workspace.store.state(KEY)["read"] is True
         told: list[str] = []
