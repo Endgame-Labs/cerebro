@@ -455,7 +455,7 @@ class Turns:
             time.sleep(0.005)
             made += 1
             if turn is not None:
-                turn.add(self.usd)
+                turn.add(self.usd, Usage("glm-5p3", 1, self.tokens))
         return Run(id=f"run_{uuid.uuid4().hex[:8]}", agent=agent.id, target=agent.target, status=status, note=note,
                    usage=Usage("glm-5p3", made, made * self.tokens, 0, 0, 0, 0))
 
@@ -474,7 +474,6 @@ def _eight(root: Path, cap: float) -> Path:
 @pytest.mark.usefixtures("every_curator_weighs")
 def test_eight_curators_at_once_are_held_to_the_cap_within_one_reply_each(tmp_path: Path) -> None:
     from cerebro import Cerebro
-    from cerebro.budget import spent_by_runs
     from cerebro.fakes import FakeConnector, FakeExtraction
     from cerebro.first_run import discover
     from cerebro.models import TokenCount, cost
@@ -492,7 +491,7 @@ def test_eight_curators_at_once_are_held_to_the_cap_within_one_reply_each(tmp_pa
                  connectors=[FakeConnector("src", [])]) as workspace:
         pile = discover(workspace, say=said.append)
         session = workspace.store.state(KEY)
-        spent = spent_by_runs(workspace.store, [row.data["run"] for row in workspace.store.rows("agent-runs")])
+        spent = workspace.ledger.spent_by_runs([row.data["run"] for row in workspace.store.rows("agent-runs")])
         assert spent >= cap and spent <= cap + 8 * usd + 1e-9, (spent / usd)  # cut the moment it is reached
         assert pile is not None and pile.stopped.startswith("Discovery stopped at its budget")
         assert session["status"] == "stopped" and session["unfinished"]  # the cut ones are asked again first

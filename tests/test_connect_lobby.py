@@ -27,7 +27,7 @@ from test_output import DATA, on_a_pty
 
 from cerebro import cli
 from cerebro.app import Cerebro
-from cerebro.budget import BudgetSpent, spent_by_runs
+from cerebro.budget import BudgetSpent
 from cerebro.connect import ConnectError, add_source, answers, need, places, write_source
 from cerebro.connect_screen import (
     ATTENTION,
@@ -791,7 +791,7 @@ def test_a_connectors_question_to_the_model_is_held_to_the_cap_and_its_spend_rec
         workspace.asker = model
         assert workspace.ask_model("slack-channel-grouping", json.dumps({"channels": []})) == "{}"
         assert workspace.ledger.spent(NOW, "extraction") > 0
-        assert spent_by_runs(workspace.store, ["slack-channel-grouping"]) > 0  # recorded under the prompt
+        assert workspace.ledger.spent_by_runs(["slack-channel-grouping"]) > 0  # recorded under the prompt
         workspace.ledger.record("extraction", NOW, workspace.models["extraction"], TokenCount(50_000_000, 0), "spent")
         with pytest.raises(BudgetSpent):
             workspace.ask_model("slack-channel-grouping", json.dumps({"channels": []}))
