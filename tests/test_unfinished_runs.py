@@ -252,7 +252,7 @@ def test_serve_takes_a_cap_out_only_once_two_wakes_read_it_gone_and_keeps_its_ca
         "settings: settings.yaml is not a map of settings, so serve keeps the caps it read before")
     assert said[2] == ('settings: settings.yaml: line 1: unknown key "daily_usd": delete it, or fix its spelling, so '
                        "serve keeps the caps it read before")
-    space.settings("timezone: UTC\n")  # a file with no budget: taken out once two wakes read it so
+    space.settings("{}\n")
     _read_caps(workspace, kept, said.append)
     assert workspace.ledger.caps.compilation == 50
     _read_caps(workspace, kept, said.append)
@@ -324,7 +324,7 @@ def test_a_cap_taken_out_needs_two_reads_in_a_row_with_no_error_between(tmp_path
 
     space = Workspace(tmp_path, "budget: { compilation_daily_usd: 50 }\n")
     workspace, kept = space.open(), {}
-    for text in ("timezone: UTC\n", "budget: { compilation_daily_usd: [\n", "timezone: UTC\n"):
+    for text in ("{}\n", "budget: { compilation_daily_usd: [\n", "{}\n"):
         space.settings(text)
         _read_caps(workspace, kept, lambda line: None)
     assert workspace.ledger.caps.compilation == 50

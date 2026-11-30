@@ -1702,10 +1702,12 @@ def run_agent(agent: Agent, evidence: list[Evidence], tools: list[Callable[..., 
         return run
     finally:
         spent = run.usage if run else Usage()
-        if ledger is not None and model is not None:
-            ledger.record("compilation", clock(), model, spent, run.id if run else "")
-        if spending is not None:
-            spending.close()  # its spend is recorded now
+        try:
+            if ledger is not None and model is not None:
+                ledger.record("compilation", clock(), model, spent, run.id if run else "")
+        finally:
+            if spending is not None:
+                spending.close()  # its spend is recorded now, or never will be
         store.append("agent-runs", {
             "run": run.id if run else "", "agent": agent.id, "target": agent.target,
             "status": run.status if run else "failed", "provider": model.provider if model else "",

@@ -771,14 +771,18 @@ def test_a_part_on_a_model_with_no_price_fails_with_its_reason_and_waits_for_no_
 def test_a_composer_on_a_model_with_no_price_is_never_told_its_budget_is_spent(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Under a compilation cap a composer on its own model with no price is refused before it starts, and each run
-    by hand says why, as a pass does: no line says its budget is spent."""
+    by hand fails it with why, as a pass does: no line says its budget is spent, or blames the cap."""
     space = composed(tmp_path)
     (space.root / "agents" / "things" / "article.md").write_text(COMPOSING.replace(
         "subagents: [risks, people]\n", "subagents: [risks, people]\nmodel: { provider: fireworks, model: made-up-7 }\n"))
     monkeypatch.setattr(space, "open", opener(space, ScriptedRun(cited)))
-    said = space.cli(monkeypatch, "compile", "--article", "things/a").output
-    said += space.cli(monkeypatch, "agents", "run", "things/article", "things/a").output
-    assert "made-up-7 has no known price" in said and "budget spent" not in said, said
+    compiled = space.cli(monkeypatch, "compile", "--article", "things/a")
+    ran = space.cli(monkeypatch, "agents", "run", "things/article", "things/a")
+    said = compiled.output + ran.output
+    assert compiled.exit_code == ran.exit_code == 1, said
+    assert "failed   things/a  things/article: did not run, since fireworks model made-up-7 has no known price" in said
+    assert "things/article: did not run, since fireworks model made-up-7 has no known price" in ran.output, said
+    assert "budget spent" not in said and "did not start under the cap" not in said, said
 
 
 def test_agents_run_at_the_cap_keeps_the_other_writers_waiting_runs(

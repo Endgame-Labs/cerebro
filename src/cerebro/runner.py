@@ -2760,10 +2760,9 @@ def _read_caps(workspace: Cerebro, kept: dict[str, Any], say: Callable[[str], No
     read it so, so a file caught half written lifts none. A file that does not read, is empty, or that the check every
     command runs refuses keeps the caps serve holds, said once until it changes. `kept` is the loop's."""
     try:
-        settings = checked_settings(workspace.root)
-        if not settings:  # an empty file, as a save leaves for a moment, takes no cap out
-            raise BudgetError("settings.yaml is not a map of settings")
-        caps = read_caps(settings)
+        if not (workspace.root / "settings.yaml").read_text(encoding="utf-8").strip("\ufeff \t\r\n"):
+            raise BudgetError("settings.yaml is not a map of settings")  # as a save leaves it for a moment
+        caps = read_caps(checked_settings(workspace.root))
     except Exception as error:  # noqa: BLE001 - a file that does not read keeps the caps, and the loop goes on
         line = f"settings: {' '.join(str(error).split())}, so serve keeps the caps it read before"
         if kept.get("error") != line and say is not None:

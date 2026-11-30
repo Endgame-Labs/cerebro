@@ -24,12 +24,12 @@ Spend is kept as rows of the store's `spend` log: when, which layer, dollars, pr
 are only appended, one per call or run, so runs that finish at once never lose one another's spend. A layer's spend
 for a day is the sum of that day's rows.
 
-Before a model call a caller asks `may_spend`; after it, `record`. An agent run is recorded once it ends, and each of
-its model calls is checked before it starts through its `Spending`, which counts its replies as they come. Past its
-cap a layer's calls stop until 00:00 UTC and the other layers carry on. A call that began finishes and counts, so a
-day can pass a cap by what was in flight. Reads never touch the ledger, so they keep working. A model with no known price is refused while its layer
-has a cap, since it would count $0; with no cap it runs and is kept at $0, marked unpriced. The time is always an
-argument: nothing here reads the clock.
+Before a model call a caller asks `check`, which refuses it past a cap; after it, `record`. An agent run is recorded
+once it ends, and each of its model calls is checked before it starts through its `Spending`, which counts its replies
+as they come. Past its cap a layer's calls stop until 00:00 UTC and the other layers carry on. A call that began
+finishes and counts, so a day can pass a cap by what was in flight. Reads never touch the ledger, so they keep working.
+A model with no known price is refused while its layer has a cap, since it would count $0; with no cap it runs and is
+kept at $0, marked unpriced. The time is always an argument: nothing here reads the clock.
 """
 
 from __future__ import annotations
