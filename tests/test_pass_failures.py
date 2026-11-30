@@ -342,7 +342,7 @@ def test_a_first_run_exits_by_how_its_run_settles(
 
     monkeypatch.setattr(cli, "failing", lambda workspace, what: still_fails)
     workspace = SimpleNamespace(root=tmp_path, agents=CURATORS)
-    out = SimpleNamespace(applied=[], quit=False, result=result, lines=[], built="")
+    out = SimpleNamespace(applied=[], quit=False, result=result, lines=[], ending=[])
     try:
         cli._print_first_run(out, workspace, kept)  # type: ignore[arg-type]
         code = 0

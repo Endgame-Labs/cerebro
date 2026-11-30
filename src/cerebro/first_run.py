@@ -928,11 +928,10 @@ def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Call
         tell(said)
         _emit(workspace, "discover", "end", agent.id, mark="done" if filed > 0 else "nothing", text=what)
     else:
-        _emit(workspace, "discover", "end", agent.id, mark="nothing")  # it ran and proposed none: it says why in its own words, its last line, when it gave one
+        _emit(workspace, "discover", "end", agent.id, mark="nothing")  # it ran and proposed none
         empty = agent.id in result.empty  # it read nothing yet: it runs once more after the build
         state.update(state="empty" if empty else "nothing", note="")
-        own = str(state.get("said") or "")
-        tell(f"{said}: {_show(own, NOTE_CAP)}" if own else said)
+        tell(said)  # its own line is said once, under the list or the line that says nothing was proposed
 
 
 def _keep_said(workspace: Cerebro, state: dict[str, Any], agent: str, result: PassResult) -> None:
@@ -987,7 +986,8 @@ class Outcome:
     waits: bool = False
     quit: bool = False
     applied: list[Applied] = field(default_factory=list)
-    built: str = ""  # said after the build: what it built from the preview, and that the next pass reads the rest
+    ending: list[str] = field(default_factory=list)  # said after the build in place of what to run next: that
+    # nothing was proposed, with each curator's own line, then what it built from the preview
     lines: list[str] = field(default_factory=list)
     next: str = ""  # what to run next, when the run ends with nothing built: the hand admit
     failed: list[str] = field(default_factory=list)  # each curator's failure, when the run failed for them
@@ -1058,13 +1058,13 @@ def _run(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None, sa
             return replace(out, lines=[*out.lines, f"{said}: the wiki starts empty; add with {form}.",
                                        *held_lines(workspace)], next=form)
         days = _state(workspace)["days"]
-        out.lines.append(f"Nothing to propose from the last {'day' if days == 1 else f'{days} days'}. The next pass "
-                         "reads everything else, and your curators propose from it: run cerebro serve, then cerebro "
-                         "review.")
-        out.lines += [f"  {line}" for line in said_lines(pile)]
+        out.ending = [(f"Nothing to propose from the last {'day' if days == 1 else f'{days} days'}. The next pass "
+                       "reads everything else, and your curators propose from it: run cerebro serve, then cerebro "
+                       "review."), *(f"  {line}" for line in said_lines(pile))]
     out.lines += failures  # a curator that failed beside a list that went on: each a line to check
     out.result = _build(workspace, say)
-    out.built = built_line(len(out.result.compiled)) if out.result.compiled else ""
+    if out.result.compiled:
+        out.ending.append(built_line(len(out.result.compiled)))
     out.lines += held_lines(workspace)
     out.after = rest_lines(workspace, rest)
     return out
