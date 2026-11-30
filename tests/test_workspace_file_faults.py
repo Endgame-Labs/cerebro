@@ -164,9 +164,9 @@ def test_no_profile_md_ends_a_command_or_who_is_ours_in_a_traceback(
 
 SHAPES = {  # front matter that does not read, each with the line that names the file and what to fix
     "never closes": ("---\nidentity:\n  {key}: [{value}]\n\nbody\n",
-                     "{name}: front matter has no closing --- line: end it with a line that is --- alone"),
+                     "{name}: frontmatter has no closing --- line: end it with a line that is --- alone"),
     "ends in ...": ("---\nidentity:\n  {key}: [{value}]\n...\n\nbody\n",
-                    "{name}: front matter has no closing --- line: end it with a line that is --- alone"),
+                    "{name}: frontmatter has no closing --- line: end it with a line that is --- alone"),
     "a list": ("---\n- {value}\n---\n\nbody\n", "{name}: line 2: expected a mapping: write key: value lines"),
     "a scalar": ("---\n{value}\n---\n\nbody\n", "{name}: line 2: expected a mapping: write key: value lines"),
 }

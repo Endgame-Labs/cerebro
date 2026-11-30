@@ -1262,7 +1262,7 @@ def agents_list(root: Path | None, as_json: bool) -> None:
 @_root_option
 @_refusing
 def agents_new(id: str, root: Path | None) -> None:
-    """Scaffold agents/ID.md: front matter and a prompt to fill in. The folder is the collection, and the name is
+    """Scaffold agents/ID.md: frontmatter and a prompt to fill in. The folder is the collection, and the name is
     the role: curator, article, subagents/<name>, or any other name for one article."""
     _checked_workspace(root)
     made = scaffold.new_agent(root or Path.cwd(), id)

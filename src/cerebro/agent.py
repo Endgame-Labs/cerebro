@@ -795,21 +795,21 @@ def load_agent(path: Path, agents_dir: Path) -> Agent:
         raise file.fail(f"cannot be read as UTF-8 text ({type(error).__name__}): save it as UTF-8")
     match = FRONT.match(text)
     if match is None:
-        raise file.fail("has no front matter: start the file with --- then its settings, then ---")
+        raise file.fail("has no frontmatter: start the file with --- then its settings, then ---")
     if not match.group(1).strip():
-        raise file.fail("front matter is empty: write its settings between the --- lines, such as heartbeat: "
+        raise file.fail("frontmatter is empty: write its settings between the --- lines, such as heartbeat: "
                         "[change]")
     front, file.node, problem = _parse(match.group(1), first=2, written=True)
     if problem is not None:
         fix = "" if problem.endswith(": delete it") else ": fix that line or quote its value"
         at = re.match(r"line (\d+): ", problem)
-        raise AgentFileError(f"{file.name}: front matter is not YAML at {problem}{fix}", int(at[1]) if at else 0)
+        raise AgentFileError(f"{file.name}: frontmatter is not YAML at {problem}{fix}", int(at[1]) if at else 0)
     if not isinstance(front, dict):
-        raise file.fail("front matter is not a map of settings: write key: value lines")
+        raise file.fail("frontmatter is not a map of settings: write key: value lines")
     front = {_key(key): value for key, value in front.items()}
     for key in front:
         if key not in KEYS:
-            raise file.fail(f"front matter key {key} is not one an agent file takes: use one of {', '.join(KEYS)}", key)
+            raise file.fail(f"frontmatter key {key} is not one an agent file takes: use one of {', '.join(KEYS)}", key)
     body = match.group(2).strip()
     parts, collection, last = file.parts, file.parts[0], file.parts[-1]
     is_subagent = len(parts) == 3
