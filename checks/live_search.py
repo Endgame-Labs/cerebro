@@ -40,7 +40,7 @@ from cerebro.budget import LOG
 from cerebro.lookup import reads
 from cerebro.search import TOP
 
-IN_ARTICLE = "Halcyon launch date"  # the article says when the launch is
+IN_ARTICLE = "Brindlewick launch date"  # the article says when the launch is
 IN_FACT = ("budget", "40,000")  # only a fact holds the launch budget: the agent is told to leave it out
 # live_pass.py's agent, told to leave the budget out, so that a fact holds something the article does not
 ONE_AGENT = AGENT.replace("cannot cite.", "cannot cite, and leave out the budget.")

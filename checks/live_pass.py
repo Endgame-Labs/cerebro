@@ -37,8 +37,8 @@ from cerebro.runner import PassResult
 NOTES = {
     "local/2026-11-12-launch-sync.md": (
         "Project: Launch\nDate: 2026-11-12\n\n"
-        "Priya Raman said the Halcyon launch moves from 1 December to 8 December, because the payments review is not "
-        "finished.\nTomas Weber owns the payments review and expects to sign it off by 3 December.\n"
+        "Priya Raman said the Brindlewick launch moves from 1 December to 8 December, because the payments review is "
+        "not finished.\nTomas Weber owns the payments review and expects to sign it off by 3 December.\n"
         "The launch budget stays at $40,000.\n"),
     "local/2026-11-16-launch-risks.md": (
         "Project: Launch\nDate: 2026-11-16\n\n"
@@ -57,7 +57,7 @@ heartbeat: [change]
 
 # Instructions
 
-Write where the Halcyon launch stands for someone joining the project today:
+Write where the Brindlewick launch stands for someone joining the project today:
 the date, what blocks it, who owns what, and what happens next. Every sentence
 cites a fact. If facts disagree, say so and cite both. Leave out anything you
 cannot cite.

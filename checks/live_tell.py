@@ -67,7 +67,7 @@ SAID = (
     "The top request was CSV export.", "CSV export is planned for January.",
     "The go or no-go call stays on 4 December.", "Priya Raman will chair it.",
     "Everyone should bring a one-line status.", "The next review is on 1 December.",
-    "Please lead the article with the go or no-go call.", "The launch channel is #halcyon-launch.",
+    "Please lead the article with the go or no-go call.", "The launch channel is #brindlewick-launch.",
     "Lena Park will post the daily summary there.",
 )
 LONG = " ".join(SAID)
