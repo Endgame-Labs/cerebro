@@ -24,7 +24,7 @@ Then where things stand: what the account is doing with us, the state of the
 deal, who drives it and who has gone quiet. Name the open deal that closes
 next, its stage and its close date, in a sentence of its own that says
 nothing else and cites the article of each open deal your evidence lists, such
-as [^opportunities/halcyon-mills-renewal], since their close dates are what make
+as [^opportunities/brindlewick-mills-renewal], since their close dates are what make
 it next. Copy both values as its frontmatter holds them, and set close_date with
 override to that close date. Name an amount only
 when it carries a judgment. A pilot under way or agreed is part of where

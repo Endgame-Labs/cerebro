@@ -156,7 +156,7 @@ The quotes behind each fact are cut here with `...`. `cerebro tools query --json
 
 ## One article it wrote
 
-`themes/who-approves-reports`, from a real run, with its 14 footnotes left out. Its file says only what the theme is about, as `matching: "who must approve or sign off a report before it counts"`. Its writer read every customer fact of the last 90 days, those closest to that first. Halcyon and Tamarack ask for opposite things, and the article gives both sides. Copperline's request reached it from a Slack post that carries no key.
+`themes/who-approves-reports`, from a real run, with its 14 footnotes left out. Its file says only what the theme is about, as `matching: "who must approve or sign off a report before it counts"`. Its writer read every customer fact of the last 90 days, those closest to that first. Brindlewick and Tamarack ask for opposite things, and the article gives both sides. Copperline's request reached it from a Slack post that carries no key.
 
 ```markdown
 ---
@@ -169,17 +169,17 @@ compiled_at: '2026-11-30T20:14:17Z'
 
 ## What customers ask
 
-Customers ask who must approve a report before it counts. Tamarack Health asks that each equipment report be signed off by two different people [^fact_01m8q123ph4sqgfntk], because last quarter the state surveyor found two reports that the inspector had signed off himself [^fact_01m8q12tkqw03zafc3]. Halcyon Property Group asks for a setting so their inspectors' reports go to the tenant without a manager's sign-off [^fact_01m8q12ee820vfyxee], and their director of operations says "Our inspectors are licensed" [^fact_01m8q12w6q94tc2d3a]. Copperline asked if a site lead could approve reports instead of only the account admin [^fact_01m8q1aczsb1a67va0].
+Customers ask who must approve a report before it counts. Tamarack Health asks that each equipment report be signed off by two different people [^fact_01m8q123ph4sqgfntk], because last quarter the state surveyor found two reports that the inspector had signed off himself [^fact_01m8q12tkqw03zafc3]. Brindlewick Property Group asks for a setting so their inspectors' reports go to the tenant without a manager's sign-off [^fact_01m8q12ee820vfyxee], and their director of operations says "Our inspectors are licensed" [^fact_01m8q12w6q94tc2d3a]. Copperline asked if a site lead could approve reports instead of only the account admin [^fact_01m8q1aczsb1a67va0].
 
 ## Who asks
 
 - Tamarack Health, in ticket T-1074 created 2026-11-23, asks that each equipment report be signed off by two different people [^fact_01m8q123ph4sqgfntk] [^fact_01m8q1254szpbba6tg]. As of that ticket, one manager can approve an equipment report alone [^fact_01m8q124xcrs733j2q]. Ruth Calloway, compliance manager at Tamarack Health, asked on a call on 2026-11-17 that every equipment report need a second sign-off by a different person, saying "One person should never inspect and approve the same report" [^fact_01m8q12tkq3f9b84xd] [^fact_01m8q12tkq6anec5k1]. Her reason: last quarter the state surveyor found two reports that the inspector had signed off himself, as the clinic's manager [^fact_01m8q12tkqw03zafc3].
-- Halcyon Property Group, in ticket T-1072 created 2026-11-20, asks for a setting so their inspectors' reports go to the tenant without a manager's sign-off [^fact_01m8q12ee820vfyxee]. Marcus Feld, director of operations at Halcyon Property Group, asked on a call on 2026-11-16 for a way to turn off report sign-off for his inspectors [^fact_01m8q12w6qtrpf6h1x] [^fact_01m8q12w6qmf5k89zv]. His reason: "Our inspectors are licensed" [^fact_01m8q12w6q94tc2d3a].
+- Brindlewick Property Group, in ticket T-1072 created 2026-11-20, asks for a setting so their inspectors' reports go to the tenant without a manager's sign-off [^fact_01m8q12ee820vfyxee]. Marcus Feld, director of operations at Brindlewick Property Group, asked on a call on 2026-11-16 for a way to turn off report sign-off for his inspectors [^fact_01m8q12w6qtrpf6h1x] [^fact_01m8q12w6qmf5k89zv]. His reason: "Our inspectors are licensed" [^fact_01m8q12w6q94tc2d3a].
 - Copperline, in the team's feedback channel on 2026-11-06, asked if a site lead could approve reports instead of only the account admin [^fact_01m8q1aczsb1a67va0]. Dev Anand noted in the same channel that Copperline's one admin signs off reports for all 40 Copperline sites [^fact_01m8q1aebsaa0kaffb].
 
 ## Where they disagree
 
-Ruth Calloway at Tamarack Health and Marcus Feld at Halcyon Property Group ask for opposite things, and the facts contradict each other on which way a report should go. Ruth said one person should never inspect and approve the same report, after a state surveyor found reports the inspector had signed off himself [^fact_01m8q12tkq6anec5k1] [^fact_01m8q12tkqw03zafc3]. Marcus said Halcyon Property Group's inspectors are licensed and asked to let them publish their own reports [^fact_01m8q12w6qx1ww49f4] [^fact_01m8q12w6q94tc2d3a]. Dev Anand noted that Halcyon and Tamarack are both big accounts [^fact_01m8q11ncrtbn5r80w].
+Ruth Calloway at Tamarack Health and Marcus Feld at Brindlewick Property Group ask for opposite things, and the facts contradict each other on which way a report should go. Ruth said one person should never inspect and approve the same report, after a state surveyor found reports the inspector had signed off himself [^fact_01m8q12tkq6anec5k1] [^fact_01m8q12tkqw03zafc3]. Marcus said Brindlewick Property Group's inspectors are licensed and asked to let them publish their own reports [^fact_01m8q12w6qx1ww49f4] [^fact_01m8q12w6q94tc2d3a]. Dev Anand noted that Brindlewick and Tamarack are both big accounts [^fact_01m8q11ncrtbn5r80w].
 ```
 
 ## A real run

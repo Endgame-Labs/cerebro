@@ -69,7 +69,7 @@ Each part is a table of its deals, soonest close first, under the columns
 Deal, Stage, Amount, Close date and Owner. The table under Needs attention
 this week adds a last column, Next step, which holds the deal's next_step as
 its frontmatter has it. The deal links to its article, such
-as [Halcyon Platform Expansion](../opportunities/halcyon-mills-platform-expansion.md).
+as [Brindlewick Platform Expansion](../opportunities/brindlewick-mills-platform-expansion.md).
 Copy each value as the deal's frontmatter holds it, and leave the cell empty
 for a null. Put the deal's currency after its amount when the deal names one.
 The owner is You when the frontmatter says me, a link to their article for a

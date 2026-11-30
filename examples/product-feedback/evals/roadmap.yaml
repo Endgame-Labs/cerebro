@@ -31,8 +31,8 @@ questions:
     find: Who approves reports
     expect:
       article: themes/who-approves-reports
-      holds: [Halcyon, Tamarack]
-      judge: The answer gives both sides without picking one, that Halcyon Property Group wants its inspectors to publish without a manager's sign-off because it holds move-out reports up, and Tamarack Health wants a second sign-off by a different person on every equipment report.
+      holds: [Brindlewick, Tamarack]
+      judge: The answer gives both sides without picking one, that Brindlewick Property Group wants its inspectors to publish without a manager's sign-off because it holds move-out reports up, and Tamarack Health wants a second sign-off by a different person on every equipment report.
   - id: no-signal-customers
     group: themes
     ask: Which customers lose work when they have no signal, and where?
@@ -63,4 +63,4 @@ questions:
     expect:
       article: features/photo-markup
       holds: [freehand]
-      judge: The answer says photo markup shipped in 4.8 with arrows, circles and text, that Halcyon Property Group still asks for freehand drawing, and may add that Copperline Facilities finds arrows hard to place on a phone.
+      judge: The answer says photo markup shipped in 4.8 with arrows, circles and text, that Brindlewick Property Group still asks for freehand drawing, and may add that Copperline Facilities finds arrows hard to place on a phone.
