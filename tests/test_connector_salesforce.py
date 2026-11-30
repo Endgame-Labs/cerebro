@@ -742,15 +742,16 @@ def _sf(args: list[str], **_: Any) -> Any:
 
 
 def _waiting(root: Path, org: FakeOrg, tasks: int, wide: bool = False, clock: list[datetime] | None = None) -> Any:
-    """A workspace with a salesforce source under an extraction cap, with `tasks` more logged on Acme, read narrow for
-    the article that keys Acme, or `wide`, every record."""
+    """A workspace with a salesforce source under an extraction cap, with `tasks` more logged on Acme, the newest
+    records, read narrow for the article that keys Acme, or `wide`, every record. Its handler asks records ahead of
+    their turns, as Factoid's does."""
     from cerebro import Cerebro
     from cerebro.article import Identity
     from cerebro.fakes import FakeExtraction, FakeSecrets
 
     for n in range(tasks):
         org.add("Task", {"Subject": f"Call {n}", "Status": "Completed", "AccountId": ACME, "OwnerId": ME,
-                         "ActivityDate": "2026-10-01", "Description": f"Note {n}."})
+                         "ActivityDate": "2026-10-11", "Description": f"Note {n}."})
     (root / "agents" / "accounts").mkdir(parents=True)
     (root / "sources").mkdir()
     (root / "sources" / "crm.yaml").write_text("kind: salesforce\norg: work\n")
@@ -759,7 +760,9 @@ def _waiting(root: Path, org: FakeOrg, tasks: int, wide: bool = False, clock: li
         f"---\nevidence:\n  - facts: {{ {'' if wide else 'about: this, '}window: all }}\n---\n\n# Output\n\n## Summary\n")
     store, clock = _Counted(), clock or [NOW]
     store.create(Identity("accounts/acme", "accounts", "Acme Corp", {"salesforce_id": [ACME]}))
-    workspace = Cerebro(root, store=store, extraction=FakeExtraction(), secrets=FakeSecrets(),
+    extraction = FakeExtraction()
+    extraction.prepare = lambda record, hooks: None  # type: ignore[attr-defined]
+    workspace = Cerebro(root, store=store, extraction=extraction, secrets=FakeSecrets(),
                         http=httpx.Client(transport=httpx.MockTransport(org)), clock=lambda: clock[0])
     workspace.sf_run = _sf
     return workspace
