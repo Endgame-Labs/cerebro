@@ -24,16 +24,16 @@ library call (`Cerebro.run_once`) never begins one: `serve --once` and the loop 
   choices. `LocalApproval` reads with the `query` operation and decides with `decide`, as the caller deciding. A
   decision is a new row of the `proposals` log.
 - **Build.** A yes makes its article at once. Once anything is approved, or nothing waits, a pass with no curator
-  reads everything the sources and lines declare, past the preview, and compiles each article once. A curator still
-  in its own first
-  run after that, as one that reads facts and found none before they existed, runs once more in proposal mode: its
-  list is late, and waits alone.
+  compiles each article once from the facts the preview read, reading nothing past it, and the first run is done.
+  The next pass reads everything the sources and lines declare, and the writers run again as their evidence changes,
+  as on any day. A curator still in its own first run runs on those passes in proposal mode: its list waits for
+  `cerebro review`.
 - **The cap.** Discovery spends at most `budget.first_run_usd`, $10 when the key is left out, counted from the ledger
   by the curators' run ids, and every model call of discovery is metered against it: once it is reached the runs under
   way stop at their next call. A run's spend lands whole when it ends, so the cap is checked before each curator
   starts. At a terminal the run asks whether to go on for about what the curators left would spend; otherwise it
-  stops with the line that says what to raise. The late round counts toward it too, and a curator
-  the cap cut runs only when a person asks, at that question or by `cerebro agents run`, which goes through `by_hand`.
+  stops with the line that says what to raise. A curator the cap cut runs only when a person asks, at that question
+  or by `cerebro agents run`, which goes through `by_hand`.
 
 Every string a list shows from a workspace's files or a model passes through `shown`.
 """
@@ -76,7 +76,7 @@ from .records import ACCEPTED, WAITING, NotAllowed, proposals, propose
 from .records import _slug as record_slug
 from .review import held_lines
 from .run import Run
-from .runner import PassResult, Progress, first_list, first_list_line, keep_stop, run_curators, run_pass
+from .runner import PassResult, Progress, first_list, run_curators, run_pass
 from .shown import shown
 from .tree import Group, Row, arrange, plain, tree
 
@@ -99,7 +99,6 @@ __all__ = [
     "discover",
     "distill_line",
     "in_first_run",
-    "late",
     "lines",
     "run",
     "served",
@@ -294,7 +293,7 @@ class LocalApproval(Approval):
                 continue  # never asked, as it had nothing to weigh: off the list
             for row in rows:  # a row is of the workspace's own side by its keys or its name
                 row.own = own_side(row.keys, ours) or same_name(row.name, own)
-            said = str(state.get("late_said" if self.late else "said") or "")  # a late list's own
+            said = "" if self.late else str(state.get("said") or "")
             if self.late and not rows:
                 continue
             pile.lists.append(Listed(agent.id, agent.target, rows,
@@ -655,7 +654,7 @@ def shown_at(workspace: Cerebro, agent: str) -> str:
 def _read_line(result: PassResult, session: dict[str, Any]) -> str:
     """What the first run's preview read before the curators run."""
     return (f"read      {_n(result.read, 'record')} from {_n(len(result.listed), 'source')}, of the last "
-            f"{_n(session['days'], 'day')}: the rest is read once you approve the list")
+            f"{_n(session['days'], 'day')}: the rest is read after you approve the list")
 
 
 def _decided_since(workspace: Cerebro, since: str) -> tuple[bool, list[str]]:
@@ -937,13 +936,13 @@ def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Call
         tell(f"{said}: {_show(own, NOTE_CAP)}" if own else said)
 
 
-def _keep_said(workspace: Cerebro, state: dict[str, Any], agent: str, result: PassResult, key: str = "said") -> None:
-    """Keep the curator's own last line from its run in `result`, masked, under `key`, so a list shown on a later
+def _keep_said(workspace: Cerebro, state: dict[str, Any], agent: str, result: PassResult) -> None:
+    """Keep the curator's own last line from its run in `result`, masked, under `said`, so a list shown on a later
     run shows it too; a run that said none leaves the line it said before. A run that failed, or that a cap cut or
     ran out of budget, gives none."""
     if said := next((line for run in reversed(result.runs) if run.agent == agent and run.status == "done"
                      if (line := left_out_line(run))), ""):
-        state[key] = workspace.mask(said)
+        state["said"] = workspace.mask(said)
 
 
 def _into(workspace: Cerebro, ids: list[str], home: str) -> str:
@@ -976,20 +975,20 @@ def _stopped(workspace: Cerebro, session: dict[str, Any], todo: list[str], curat
     _save(workspace, session)
 
 
-# -- the run: the decision, the build and the late list ---------------------------------------------------------------
+# -- the run: the decision and the build ------------------------------------------------------------------------------
 
 
 @dataclass
 class Outcome:
-    """What a first run did: the pass that built what was approved, when one ran; the pile, and whether it waits, the
-    person quit or it was applied; the late list; and the lines to end with."""
+    """What a first run did: the pass that built what was approved, when one ran, and the line said after it; the
+    pile, and whether it waits, the person quit or it was applied; and the lines to end with."""
 
     pile: Pile | None = None
     result: PassResult | None = None
     waits: bool = False
     quit: bool = False
     applied: list[Applied] = field(default_factory=list)
-    late: Pile | None = None
+    built: str = ""  # said after the build: what it built from the preview, and that the next pass reads the rest
     lines: list[str] = field(default_factory=list)
     next: str = ""  # what to run next, when the run ends with nothing built: the hand admit
     failed: list[str] = field(default_factory=list)  # each curator's failure, when the run failed for them
@@ -1004,9 +1003,9 @@ def run(workspace: Cerebro, *, choose: Callable[[Pile], Choices | None] | None,
     `_late_waits` says, or None when there is neither. `choose` is the screen: it
     is shown the pile and gives the person's choices, or None to quit and record nothing. With no `choose`, as off a
     terminal, nothing is decided and the list waits, with the line that says how to decide it. Once nothing of the
-    list waits, what was approved is built, then any late list is shown to `choose` the same way, and what it
-    approves is built in one more pass. `on` is handed each event of it as it happens, its words masked: the sources
-    read, each curator's start and end, the approval, and the build's pass with the late curators' runs."""
+    list waits, what was approved is built from the preview, and the next pass reads the rest. `on` is handed each
+    event of it as it happens, its words masked: the sources read, each curator's start and end, the approval, and the
+    build's pass."""
     hooked = _ON.set(on)
     try:
         return _run(workspace, choose, say, ask_more, approval)
@@ -1062,13 +1061,8 @@ def _run(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None, sa
         out.lines.append(f"Nothing to propose: the wiki starts empty; add with {form}.")
         out.lines += [f"  {line}" for line in said_lines(pile)]
     out.lines += failures  # a curator that failed beside a list that went on: each a line to check
-    lates: list[tuple[Pile | None, list[str]]] = []
-    out.result = _build(workspace, say, lambda built: lates.append(late(workspace, built, say=say, ask_more=ask_more)))
-    out.late, cut = lates[0]
-    out.lines += cut
-    if out.late is not None:
-        _decide_late(workspace, out, out.late, out.result, choose, say)
-        rest += [row.id for row in out.late.rows() if row.id not in rest]  # it waits too
+    out.result = _build(workspace, say)
+    out.built = built_line(len(out.result.compiled))
     out.lines += held_lines(workspace)
     out.after = rest_lines(workspace, rest)
     return out
@@ -1097,15 +1091,12 @@ def _admitted(pile: Pile, choices: Choices, applied: Applied) -> dict[str, Any]:
             "why": "\n".join(f"{coll}: {_n(count[coll], 'article')}" for coll in sorted(count))}
 
 
-def _build(workspace: Cerebro, say: Callable[[str], None] | None, then: Callable[[PassResult], Any] | None = None,
-           only: list[str] | None = None) -> PassResult:
-    """Build, and run `then` on the build's pass after it, inside the build's progress."""
+def _build(workspace: Cerebro, say: Callable[[str], None] | None) -> PassResult:
+    """Build, inside the build's progress."""
     _emit(workspace, "build", "start")
     result: PassResult | None = None
     try:
-        result = build(workspace, say=say, only=only)
-        if then is not None:
-            then(result)
+        result = build(workspace, say=say)
         return result
     finally:  # what this build warned of, for its own rows, before a later build's region takes the screen
         said = [] if result is None else [*result.warnings, *(f"{k}: {v}" for k, v in result.ran.items()),
@@ -1113,20 +1104,19 @@ def _build(workspace: Cerebro, say: Callable[[str], None] | None, then: Callable
         _emit(workspace, "build", "end", why="\n".join(said))
 
 
-def build(workspace: Cerebro, *, say: Callable[[str], None] | None = None, only: list[str] | None = None) -> PassResult:
-    """Build what the person approved, once nothing of the list waits: the yes made the articles, so a pass reads
-    the sources for them and compiles them, with no curator. The preview is over, so the pass reads everything the
-    sources and lines declare. With `only`, the ids of the proposals a
-    late list accepted, the pass compiles only the articles those made, so no article of the first build is built
-    twice."""
-    _done(workspace)
+def build(workspace: Cerebro, *, say: Callable[[str], None] | None = None) -> PassResult:
+    """Build what the person approved, once nothing of the list waits: the yes made the articles, so a pass with no
+    curator compiles them from the facts the preview read, while the preview still holds, so it reads nothing past it.
+    Then the first run is done, and the next pass reads everything the sources and lines declare."""
     told = None if say is None else (lambda line: say(workspace.mask_every()(line)))
-    made = PassResult(say=told, on=_heard(workspace))
-    made_by = None if only is None else {str(p.applied["article"]) for p in proposals(workspace.store, "accepted")
-                                         if p.id in only and p.applied.get("article")}
-    result = run_pass(workspace, say=told, curators=False, on=_heard(workspace), articles=made_by)
-    _merge(made, result)
-    return _masked(workspace, made)
+    result = run_pass(workspace, say=told, curators=False, on=_heard(workspace))
+    _done(workspace)
+    return _masked(workspace, result)
+
+
+def built_line(articles: int) -> str:
+    """The line said after the first run's build."""
+    return f"Built {_n(articles, 'article')} from the preview. The next pass reads the rest: run cerebro serve."
 
 
 def _masked(workspace: Cerebro, result: PassResult) -> PassResult:
@@ -1137,139 +1127,6 @@ def _masked(workspace: Cerebro, result: PassResult) -> PassResult:
     result.notices = [workspace.mask_every()(line) for line in result.notices]
     result.warnings = [workspace.mask_every()(line) for line in result.warnings]
     return result
-
-
-def _merge(into: PassResult, more: PassResult) -> None:
-    """Add a second build's pass to the first's, every field of it: counts add up, rows and lines join, and an agent
-    due in either pass is not said to be skipped. A run that ran again in the second pass is told as that pass tells
-    it: its first pass's wrote nothing, failure or hold goes. `token`, `say` and
-    `on` are the first pass's own."""
-    for name, count in more.listed.items():
-        into.listed[name] = into.listed.get(name, 0) + count
-    into.from_start |= more.from_start
-    into.read += more.read
-    into.extracted += more.extracted
-    into.retracted += more.retracted
-    into.compiled += [id for id in more.compiled if id not in into.compiled]
-    into.runs += more.runs
-    into.due |= more.due
-    into.skipped = {k: v for k, v in (into.skipped | more.skipped).items() if k not in into.due}
-    again = {*more.ran, *more.failed, *more.held, *(r.agent for r in more.runs),
-             *(f"{r.agent} on {r.target}" for r in more.runs)}
-    for rows in (into.ran, into.failed, into.held):
-        for key in [k for k in rows if k in again]:
-            del rows[key]
-    into.failed |= more.failed
-    into.ran |= more.ran
-    into.held |= more.held
-    for lines, extra in ((into.refused, more.refused), (into.notices, more.notices),
-                         (into.warnings, more.warnings), (into.empty, more.empty), (into.stops, more.stops),
-                         (into.waiting_runs, more.waiting_runs)):
-        lines += [line for line in extra if line not in lines]
-    into.stopped |= more.stopped
-    for name, ids in more.waiting.items():
-        into.waiting[name] = list(dict.fromkeys([*into.waiting.get(name, []), *ids]))
-    into.unread |= more.unread  # the later pass's count of a source stands
-    into.crossed = more.crossed | into.crossed  # the first refusal's crossing stands
-    into.tried = more.tried | into.tried  # each retry list as it stood when the first pass began
-    into.grounding |= more.grounding
-    into.cleaned |= more.cleaned
-    into.taken_back |= more.taken_back
-
-
-def late(workspace: Cerebro, built: PassResult, *, say: Callable[[str], None] | None = None,
-         ask_more: Callable[[float, float], bool] | None = None) -> tuple[Pile | None, list[str]]:
-    """Ask once more, in proposal mode, each curator that had nothing to read at discovery, as one that reads facts
-    and found none before they existed, and give the late list of those that proposed something, or None, with the
-    lines to end with. A curator that took part in discovery stays out: its list was decided. One that failed there
-    runs again on a later pass of `serve`, and a curator the cap cut runs when a person asks for it. The late runs count toward the first run's cap, checked before each: one the cap reaches runs only when
-    `ask_more` says to continue, and is otherwise cut, with the line that says how to ask it later. One a daily cap
-    holds waits for the next pass, and `built`, the build's pass, gives the stop line a pass gives."""
-    tell = say or (lambda line: None)
-    session = _state(workspace)
-    if session is None:
-        return None, []
-    left = set(session.get("cut") or [])
-    states = session.get("lists") or {}
-    asked = [a for a in _curators(workspace)
-             if str((states.get(a.id) or {}).get("state") or "") == "empty"
-             and proposing(workspace.store, a.id) and not first_list(workspace, a.id) and a.id not in left
-             and not workspace.weighs_nothing(a)]  # one with still nothing to weigh is not asked, nor named
-    if not asked:
-        return None, []
-    names = " and ".join(f"agents/{a.id}.md" for a in asked)
-    tell(f"stage     late: asking {names} again in proposal mode, now that the sources are read; what "
-         f"{'it proposes is' if len(asked) == 1 else 'they propose is'} a late list a person decides")
-    ran: list[Agent] = []
-    cut: list[str] = []
-    _emit(workspace, "agents", "open", total=len(asked))
-    for agent in asked:
-        if _spent(workspace, session) >= _cap(workspace, session):
-            more = _more(workspace, [a.id for a in asked if a not in ran and a.id not in cut])
-            if ask_more is None or not ask_more(_spent(workspace, session), more):
-                cut.append(agent.id)
-                tell(f"stopped   {agent.id}: budget reached for {agent.target} collection")
-                continue
-            _raise(workspace, session, more)
-        result = PassResult(on=_heard(workspace))
-        try:
-            run_curators(workspace, [agent], result)
-        finally:  # every run of a first run counts toward its cap
-            session["runs"] = [*session.get("runs", []), *(run.id for run in result.runs if run.id)]
-            _keep_said(workspace, session.setdefault("lists", {}).setdefault(agent.id, {}), agent.id, result, "late_said")
-            _save(workspace, session)
-        if why := _failure(result, agent.id):
-            tell(workspace.mask_every()(f"failed    {agent.id}: {why}"))
-        if agent.id in result.waiting_runs:
-            _merge(built, result)
-            keep_stop(workspace, built, runs=True)
-        ran.append(agent)
-    out = []
-    if cut:
-        session["cut"] = sorted(left | set(cut))
-        _save(workspace, session)
-        names = " and ".join(f"agents/{id}.md" for id in cut)
-        out.append(f"The late round stopped at the first run's budget before {names}: cerebro agents run "
-                   f"{cut[0]} asks {'it' if len(cut) == 1 else 'each'} by hand, and an ordinary pass leaves "
-                   f"{'it' if len(cut) == 1 else 'them'} alone")
-    pile = LocalApproval(workspace, agents=[a.id for a in ran if first_list(workspace, a.id)], late=True).pile()
-    return (pile if pile.lists else None), out
-
-
-def late_line(curators: int) -> str:
-    """The line above a late list that opens after the build, for one curator or more."""
-    if curators == 1:
-        return "One more list: a curator that could not propose before the build proposes now."
-    return "One more list: curators that could not propose before the build propose now."
-
-
-def _decide_late(workspace: Cerebro, out: Outcome, late: Pile, result: PassResult,
-                 choose: Callable[[Pile], Choices | None] | None, say: Callable[[str], None] | None) -> None:
-    """Show the late list that opened after the build to `choose`, apply what it gives, and build what it admitted
-    in one more pass, joined to `result`; off a terminal, say that it waits."""
-    stamp_shown(workspace)
-    if choose is None:
-        out.lines += [first_list_line(listed.agent, len(listed.rows)) for listed in late.lists]
-        return
-    tell = say or (lambda line: None)
-    # said above the late list, which nothing else announces after the build
-    _emit(workspace, "late", "open", total=len(late.lists))
-    tell(late_line(len(late.lists)))
-    choices = choose(arranged(workspace, late))
-    if choices is None:  # Escape: nothing recorded, and run again next
-        for line in quit_lines(workspace, late):
-            tell(line)
-        result.next = "cerebro serve --once"
-    else:
-        # decided by the curators it was asked of: a row of the first list that waits is not of it
-        asked = late.asked if late.asked is not None else [listed.agent for listed in late.lists]
-        applied = _apply(workspace, LocalApproval(workspace, agents=asked, late=True), late, choices)
-        out.applied.append(applied)
-        if applied.accepted:  # one more pass compiles what the late list admitted
-            _merge(result, _build(workspace, say, only=applied.accepted))
-    for listed in late.lists:
-        if waiting := first_list(workspace, listed.agent):
-            out.lines.append(first_list_line(listed.agent, len(waiting)))
 
 
 def _late_waits(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None,
@@ -1408,8 +1265,8 @@ def distill_line(workspace: Cerebro) -> str:
 
 def served(workspace: Cerebro, *, say: Callable[[str], None] | None = None) -> PassResult | None:
     """A pass of `serve` while the workspace is in its first run, or None when it is not: it discovers, approves
-    nothing, and says how many admits are awaiting review; once nothing waits, it builds what was decided, and a late
-    list waits alone. A list that waits is said once, on the pass that finds it so, and again only when what it says
+    nothing, and says how many admits are awaiting review; once nothing waits, it builds what was decided from the
+    preview. A list that waits is said once, on the pass that finds it so, and again only when what it says
     changes, as when some of it was decided: the lines said last are kept in the session under `said`. A first run
     that failed gives a pass that says so: each curator's failure, and under `next` the command that mends it. Its
     curators are not asked again on every wake: the passes after it skip them, saying until when, and ask them once

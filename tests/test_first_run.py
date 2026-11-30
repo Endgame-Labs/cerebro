@@ -472,7 +472,7 @@ def test_a_raised_cap_asks_the_stopped_curators_first_and_keeps_the_pile(tmp_pat
         assert LocalApproval(workspace).pile().waiting() == 2 and not LocalApproval(workspace).pile().stopped
 
 
-# -- a late curator ----------------------------------------------------------------------------------------------------
+# -- a curator that found nothing in the preview ----------------------------------------------------------------------------------------------------
 
 
 TOPIC = [("admit", {"article": "topics/renewals", "frontmatter": {"title": "Renewals"},
@@ -480,36 +480,21 @@ TOPIC = [("admit", {"article": "topics/renewals", "frontmatter": {"title": "Rene
 LATER = [replace(record, at="2026-10-01T09:00:00Z") for record in RECORDS]  # past the preview: no fact until the build
 
 
-def test_a_late_curator_finds_nothing_before_the_first_facts_then_its_list_waits_alone(tmp_path: Path) -> None:
+def test_a_curator_that_found_nothing_in_the_preview_proposes_once_the_rest_is_read_and_its_list_waits(
+        tmp_path: Path) -> None:
+    root = lay_out_workspace(tmp_path, knowledge=True)
+    (root / "agents" / "topics" / "curator.md").write_text(KNOWLEDGE.replace("[daily]", "[change, daily]"))
     script = Script({"things/curator": list(ADMITS), "topics/curator": list(TOPIC)})
-    with open_it(lay_out_workspace(tmp_path, knowledge=True), script, LATER) as workspace:
+    with open_it(root, script, LATER) as workspace:
         out = run(workspace, choose=Choices.starter)
-        assert out is not None and out.late is not None
-        assert [listed.agent for listed in out.late.lists] == ["topics/curator"]
-        assert out.lines == []  # the screen took the late list too
-        assert "topics/renewals" in articles(workspace)  # approved, and the one more pass ran
+        assert out is not None and out.result is not None and "topics/renewals" not in articles(workspace)
+        workspace.run_once()  # the next pass reads past the preview, after its curators' turn
+        workspace.run_once()  # on the one after, the curator's evidence has moved: it proposes
+        assert [p.target for p in proposals(workspace.store, "waiting")] == ["topics/renewals"]
+        assert "topics/renewals" not in articles(workspace)  # its list waits for a person
 
 
-def test_the_late_lists_build_compiles_only_the_articles_it_admitted(tmp_path: Path) -> None:
-    class Moves(Script):  # a record about Alder Works comes in while the late curator runs
-        crm: Any = None
-
-        def run(self, agent: Agent, evidence: list[Evidence], tools: list[Any], budget: Budget) -> Run:
-            if agent.id == "topics/curator" and self.calls.get(agent.id):
-                self.crm.add(account("001D", "Alder Works", "alder.example", at="2026-11-18T08:00:00Z"))
-            return super().run(agent, evidence, tools, budget)
-
-    script = Moves({"things/curator": list(ADMITS), "topics/curator": list(TOPIC)})
-    with open_it(lay_out_workspace(tmp_path, knowledge=True), script, LATER) as workspace:
-        script.crm = workspace.connectors["crm"]
-        out = run(workspace, choose=lambda pile: Choices(accept=[[row.id] for row in pile.rows()]))
-        assert out is not None and out.late is not None and "topics/renewals" in articles(workspace)
-        runs = {row.data["run"] for row in workspace.store.rows("agent-runs")
-                if row.data["agent"] == "things/article" and row.data["target"] == "things/alder-works"}
-        assert len(runs) == 1  # built once: its new record waits for a later pass
-
-
-def test_the_first_run_previews_its_days_and_reads_the_rest_once_its_list_is_approved(tmp_path: Path) -> None:
+def test_the_first_run_builds_from_its_preview_and_the_next_pass_reads_the_rest(tmp_path: Path) -> None:
     recent = account("001A", "Alder Works", "alder.example", at="2026-11-15T09:00:00Z")  # 3 days before NOW
     older = account("001O", "Alder Works", "alder.example", at="2026-10-19T09:00:00Z")  # 30 days before
     script = Script({"things/curator": ADMITS[:1]})
@@ -521,7 +506,11 @@ def test_the_first_run_previews_its_days_and_reads_the_rest_once_its_list_is_app
         workspace.run_once()  # a pass while the list waits reads the preview alone
         assert [r.id for r in workspace.store.unread("crm")] == ["001O"]
         LocalApproval(workspace).apply(Choices([[row.id] for row in LocalApproval(workspace).pile().rows()]))
-        run(workspace, choose=None)  # the build, once nothing waits
+        built = run(workspace, choose=None)  # the build, once nothing waits, reads nothing past the preview
+        assert built is not None and built.result is not None and built.result.compiled == ["things/alder-works"]
+        assert {f.record for f in workspace.extraction.facts()} == {"001A"} and not in_first_run(workspace)
+        assert built.built == ("Built 1 article from the preview. The next pass reads the rest: run cerebro serve.")
+        workspace.run_once()  # the next pass reads the rest
         assert {f.record for f in workspace.extraction.facts()} == {"001A", "001O"}
 
 
@@ -546,71 +535,6 @@ def test_a_first_run_begun_with_its_days_keeps_them_with_its_session(tmp_path: P
         begin(workspace, 7)  # as init begins it with the days it asked
         run(workspace, choose=None)
         assert workspace.store.state(KEY)["days"] == 7 and {f.record for f in workspace.extraction.facts()} == set()
-
-
-def test_off_a_terminal_a_late_list_waits_with_the_line_that_names_the_review_command(tmp_path: Path) -> None:
-    script = Script({"things/curator": list(ADMITS), "topics/curator": list(TOPIC)})
-    with open_it(lay_out_workspace(tmp_path, knowledge=True), script, LATER) as workspace:
-        workspace.call(YOU, "query", {"from": "proposals"})
-        run(workspace, choose=None)
-        ids = [p.id for p in proposals(workspace.store, "waiting")]
-        workspace.decide(YOU, accept=ids)
-        out = run(workspace, choose=None)
-        assert out is not None and out.result is not None
-        assert out.lines == [("the first list of topics/curator: 1 admit proposal awaiting review, and only its "
-                             "articles wait: decide with cerebro review --accept-from agents/topics/curator.md, or "
-                             "run cerebro serve --once at a terminal")]
-        assert "topics/renewals" not in articles(workspace)
-        later = workspace.run_once()  # a later pass leaves the curator alone while its first list waits
-        assert later.skipped["topics/curator"].startswith("its first list of topics/curator: 1 admit proposal")
-
-
-@pytest.mark.usefixtures("every_curator_weighs")
-def test_the_late_rounds_runs_count_toward_the_cap_and_a_curator_it_cuts_runs_only_when_a_person_asks(
-        tmp_path: Path) -> None:
-    from cerebro.first_run import by_hand
-
-    root = lay_out_workspace(tmp_path, budget="  first_run_usd: 0.001\n", knowledge=True)
-    script = Script({"things/curator": list(ADMITS), "topics/curator": list(TOPIC)}, spend=200_000)
-    answers = [True, False]  # continue at discovery, and not at the late round
-    asked: list[float] = []
-    with open_it(root, script, LATER) as workspace:
-        told, say = said()
-        out = run(workspace, choose=Choices.starter, say=say,
-                  ask_more=lambda spent, more: asked.append(spent) or answers.pop(0))
-        assert out is not None and len(asked) == 2 and out.late is None
-        assert script.ran.count("topics/curator") == 1  # discovery's run alone: the cap cut its late run
-        assert "stopped   topics/curator: budget reached for topics collection" in told
-        assert out.lines[-1] == ("The late round stopped at the first run's budget before agents/topics/curator.md: "
-                                 "cerebro agents run topics/curator asks it by hand, and an ordinary pass leaves it "
-                                 "alone")
-        later = workspace.run_once()
-        assert later.skipped["topics/curator"] == ("the first run's budget cut it before it ran: cerebro agents run "
-                                                      "topics/curator asks it now")
-        assert script.ran.count("topics/curator") == 1
-        agent = workspace.agent("topics/curator")
-        with by_hand(workspace, agent) as count, workspace.hold(agent):  # as cerebro agents run does: a person asked
-            count(workspace.curate(agent).run)
-        assert script.ran.count("topics/curator") == 2 and "topics/curator" not in workspace.store.state(KEY)["cut"]
-        assert [p.target for p in proposals(workspace.store, "waiting")] == ["topics/renewals"]  # its list waits
-
-
-@pytest.mark.usefixtures("every_curator_weighs")
-def test_at_a_terminal_continue_lets_the_late_round_past_the_cap_and_every_curator_run_is_counted(
-        tmp_path: Path) -> None:
-    from cerebro.budget import spent_by_runs
-
-    root = lay_out_workspace(tmp_path, budget="  first_run_usd: 0.001\n", knowledge=True)
-    script = Script({"things/curator": list(ADMITS), "topics/curator": list(TOPIC)}, spend=200_000)
-    with open_it(root, script, LATER) as workspace:
-        out = run(workspace, choose=Choices.starter, ask_more=lambda spent, more: True)
-        assert out is not None and out.late is not None and script.ran.count("topics/curator") == 2
-        session = workspace.store.state(KEY)
-        curators = [row.data["run"] for row in workspace.store.rows("agent-runs") if row.data["agent"].endswith("curator")]
-        # the rounds' four: discovery's two, the one the cap cut before its call, at no spend, and the late one
-        assert len(curators) == 4 and len(session["runs"]) == 4 and set(session["runs"]) == set(curators)
-        assert spent_by_runs(workspace.store, session["runs"]) == pytest.approx(
-            sum(workspace.store.total("spend", "usd", {"run": run}) for run in session["runs"]))
 
 
 def test_a_curator_the_cap_cut_at_discovery_is_not_asked_after_the_decision(tmp_path: Path) -> None:
@@ -640,7 +564,7 @@ def test_agents_run_on_a_curator_of_a_new_workspace_proposes_into_the_first_run_
     ran = CliRunner().invoke(main, ["agents", "run", "things/curator", "--workspace", str(root)])
     assert ran.exit_code == 0, ran.output
     said = ran.output.splitlines()
-    assert said[0] == "read      3 records from 1 source, of the last 14 days: the rest is read once you approve the list"
+    assert said[0] == "read      3 records from 1 source, of the last 14 days: the rest is read after you approve the list"
     assert said[-2].startswith("waiting   the workspace's first run is under way, so what a curator proposes is a row")
     assert said[-1].startswith("note     a run by hand is not held to the first run's budget.first_run_usd")
     with open_it(root, script) as workspace:

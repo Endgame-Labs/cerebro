@@ -1392,7 +1392,7 @@ def test_an_article_that_is_not_there_is_refused(tmp_path: Path, monkeypatch: py
     assert "agent run failed" not in dry.output
 
 
-SESSION = {"status": "waiting", "at": "2026-11-17T08:00:00+00:00", "read": True, "rounds": 1, "todo": [], "runs": [],
+SESSION = {"status": "waiting", "at": "2026-11-17T08:00:00+00:00", "days": 14, "read": True, "rounds": 1, "todo": [], "runs": [],
            "lists": {}, "unfinished": [], "raised": 0.0, "stopped": "", "cut": []}
 
 

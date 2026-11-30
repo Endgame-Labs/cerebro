@@ -140,31 +140,6 @@ INFRA = {"token", "say", "on", "_said"}  # whose leases, and where lines and eve
 INFRA |= {"next"}
 
 
-def test_the_first_runs_merge_keeps_every_field_of_both_passes() -> None:
-    from cerebro.first_run import _merge
-
-    into, more = _every(1), _every(2)
-    _merge(into, more)
-    for f in dataclasses.fields(PassResult):
-        if f.name in INFRA or not f.init:
-            continue
-        got = getattr(into, f.name)
-        if isinstance(got, int):
-            assert got == 3, f.name
-        elif f.name == "runs":
-            assert [r.agent for r in got] == ["runs-1", "runs-2"]
-        else:
-            assert f"{f.name}-1" in got and f"{f.name}-2" in got, (f.name, got)
-
-
-def test_an_agent_due_in_either_merged_pass_is_not_said_skipped() -> None:
-    from cerebro.first_run import _merge
-
-    into = PassResult(due={"things/article": "its evidence moved"})
-    _merge(into, PassResult(skipped={"things/article": "nothing it reads has moved", "parts/article": "manual"}))
-    assert into.due == {"things/article": "its evidence moved"} and into.skipped == {"parts/article": "manual"}
-
-
 def test_the_first_runs_build_masks_what_ran_and_wrote_nothing_as_it_masks_failures() -> None:
     from cerebro.first_run import _masked
 

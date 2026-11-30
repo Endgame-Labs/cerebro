@@ -1014,8 +1014,9 @@ class Walk:
                 self._ready()
             said = ask(self.screen, PREVIEW, _whole_days, str(PREVIEW_DAYS))
             self.first_run(int(said) if said else PREVIEW_DAYS)
-            # Done after discovery writes nothing: the first run waits, and serve --once comes back to it
-            self.next = "cerebro serve --once" if self._first_run_waits() else "cerebro serve"
+            # Done after discovery writes nothing: the first run waits, and serve --once comes back to it; once it
+            # built, its own last line says what runs next
+            self.next = "cerebro serve --once" if self._first_run_waits() else ""
             return
         self.screen.say("next      cerebro serve --once runs the first pass")
         self.next = "cerebro serve --once"

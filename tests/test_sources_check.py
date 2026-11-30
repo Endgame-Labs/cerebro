@@ -493,10 +493,10 @@ def test_in_a_first_run_not_begun_the_check_says_serve_once_takes_records_in_onl
          "until its list is decided")]
     once = CliRunner().invoke(main, ["serve", "--once", "--workspace", str(root)])
     read = {fact.record for fact in extraction.facts()} & {"notes/kickoff.md", "notes/sub/old.md"}
-    if proposes:  # the list waits for a person, and serve --once took in neither, both past the preview
-        assert once.exit_code == 2 and not read, once.output
-    else:  # a list with nothing to decide is decided at once, and the build reads what the source declares
-        assert once.exit_code == 0 and read == {"notes/kickoff.md", "notes/sub/old.md"}, once.output
+    assert once.exit_code == (2 if proposes else 0) and not read, once.output  # both past the preview
+    if not proposes:  # a list with nothing to decide is built at once, and the next pass reads what the source declares
+        assert CliRunner().invoke(main, ["serve", "--once", "--workspace", str(root)]).exit_code == 0
+        assert {fact.record for fact in extraction.facts()} >= {"notes/kickoff.md", "notes/sub/old.md"}
 
 
 def test_the_check_lists_a_calendars_meeting_ahead_of_now_as_its_window_line_says(

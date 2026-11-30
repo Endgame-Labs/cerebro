@@ -9,7 +9,7 @@ two of its top-level lines unticked. Not part of the test suite: it calls real m
 stand-ins, a small workspace with one scripted curator, one writer, a calls curator whose
 one call sits under an account, and one curator that proposes only once facts exist, as a smoke test of the check
 itself. It prints each run's discovery lines, the list as `--plain` shows it, how many people and calls sit under the
-right account, what was decided and written, then the late round's list, if one came, and what it spent, then PASS,
+right account, what was decided and written from the preview, and what it spent, then PASS,
 or FAIL with every reason. It never prints a key. It passes only when, on each run:
 - before the decision, no article exists, no writer ran, every admit the curators filed waits, and every dollar
   spent was a curator's, the call that arranged the list, or the extraction of the records the preview reads;
@@ -37,7 +37,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from _first_run import placed, whole
+from _first_run import placed
 from _no_sf import refuse_sf
 from _paths import Watching, paths, ran_lines
 
@@ -70,7 +70,7 @@ def gtm(root: Path) -> Cerebro:
 def stand_in(root: Path) -> Cerebro:
     """A small workspace on the stand-ins: one curator that admits four made-up accounts, one
     writer that cites every fact it reads, and a topics curator that reads facts, so it has nothing to read at
-    discovery and proposes one topic in the late round."""
+    discovery."""
     import re
     from datetime import UTC, datetime, timedelta
 
@@ -197,10 +197,6 @@ def one(workspace: Cerebro, decline: int, reasons: list[str], label: str,
     seen: dict[str, Any] = {}
 
     def choose(pile: Any) -> Any:
-        if pile.late:  # shown as the first list is, and approved as --yes approves it
-            choices = whole(pile)
-            print(f"decided   {label}: late list: {len(choices.accept)} ticked, as --yes decides")
-            return choices
         print("\n".join(lines(pile)))
         seen["pile"] = pile
         seen["articles"], seen["writers"] = articles(workspace), writers(workspace)

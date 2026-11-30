@@ -47,7 +47,7 @@ cerebro status --workspace ~/wikis/team-wiki
 | Command | What it does |
 |---|---|
 | `cerebro serve` | Keeps the wiki current and serves it over HTTP |
-| `cerebro serve --once` | Runs one pass, then stops |
+| `cerebro serve --once` | Runs one pass, then stops. On a first run, it writes what you approved from the preview, and the next pass reads the rest |
 | `cerebro mcp` | Serves the wiki to one MCP client that starts it |
 | `cerebro status` | Shows what the wiki holds, what each source reads, each agent's last run, and what today cost |
 
