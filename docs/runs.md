@@ -65,11 +65,13 @@ When two collections read each other, `cerebro status` shows `compile order: par
 
 ## The first run
 
-The first pass on a new workspace with curators writes nothing until you agree. It reads the records of the last 14 days, or the days you gave `init`, and each curator proposes from their facts what clearly matters to its collection:
+The first pass on a new workspace with curators writes nothing until you agree. It reads the records of the last 14 days, or the days you chose when `cerebro init` asked, and each curator proposes from their facts what clearly matters to its collection:
 
 ```text
 read      12 records from 2 sources, of the last 14 days: the rest is read once you approve the list
 ```
+
+`cerebro init` asks how many days only when you run it with no options at a terminal. On a workspace you made with options, run `cerebro init` there with no options in place of your first `cerebro serve --once`. Once your keys are set and there is something to read, it asks, then runs the first pass.
 
 You see the proposals as one tree:
 
