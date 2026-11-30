@@ -1,0 +1,8 @@
+# Campaign briefs, check-ins and wrap-ups, one file each. The Campaign:, Persona: and Content: lines at the top are
+# the keys an article reads them by.
+kind: files
+ingest: last_90_days           # read every brief of the last 90 days, asked or not
+default_window: last_90_days   # how far back a line with no window: reaches here
+select:
+  - glob: "briefs/*.md"
+    extract: facts

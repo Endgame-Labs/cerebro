@@ -1,0 +1,16 @@
+# The weekly analytics export, one CSV a week, one row per campaign. Each row is a record keyed by its campaign, and
+# each field below gives one fact, as "The trial signups of Peak Season Readiness, week of 2026-11-16 is 60."
+kind: files
+ingest: last_90_days
+default_window: last_90_days
+select:
+  - glob: "analytics/*.csv"
+    rows: csv
+    id: "{row.utm_campaign}/{row.week_start}"
+    at: "{row.week_start}"
+    identity: { campaign: "{row.campaign}" }
+    fields:
+      name: "{row.campaign}, week of {row.week_start}"   # names the row in its facts
+      site_visits: "{row.site_visits}"
+      trial_signups: "{row.trial_signups}"
+      ad_spend: "{row.ad_spend_usd} USD"
