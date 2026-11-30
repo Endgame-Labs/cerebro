@@ -12,7 +12,7 @@ itself. It prints each run's discovery lines, the list as `--plain` shows it, ho
 right account, what was decided and written, then the late round's list, if one came, and what it spent, then PASS,
 or FAIL with every reason. It never prints a key. It passes only when, on each run:
 - before the decision, no article exists, no writer ran, every admit the curators filed waits, and every dollar
-  spent was a curator's or the call that arranged the list;
+  spent was a curator's, the call that arranged the list, or the extraction of the records the preview reads;
 - the list ticks something: a list that ticks nothing fails in one line, which says where people and calls sit;
 - after the decision, each ticked row reads accepted, or withdrawn when its article was there already, its article
   exists, and at least one was written;
@@ -206,8 +206,8 @@ def one(workspace: Cerebro, decline: int, reasons: list[str], label: str,
         seen["articles"], seen["writers"] = articles(workspace), writers(workspace)
         seen["waiting"] = [p.status for p in proposals(workspace.store) if p.kind == "article.admit"]
         curators = {row.data["run"] for row in workspace.store.rows("agent-runs")}
-        seen["spent"] = {row.data["run"] for row in workspace.store.rows("spend") if row.data.get("usd")} - curators \
-            - {PROMPT}  # the call that arranged the list
+        seen["spent"] = {row.data["run"] for row in workspace.store.rows("spend") if row.data.get("usd")
+                         and row.data.get("layer") != "extraction"} - curators - {PROMPT}  # the call that arranged the list
         where = placed(pile, notes, "ourco.example") if notes else ""
         if where:
             print(f"placed    {label}: {where}")
