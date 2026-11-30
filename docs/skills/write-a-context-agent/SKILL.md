@@ -11,7 +11,7 @@ description: Add or change a context agent in this Cerebro workspace, then check
    - `<collection>/subagents/<name>` writes one heading of an article whose `article.md` lists it under
      `subagents:`.
    - Any other `<collection>/<name>` writes the one article at that path.
-2. Run `cerebro agents new <id>`. It writes the file with front matter and a prompt to fill in.
+2. Run `cerebro agents new <id>`. It writes the file with frontmatter and a prompt to fill in.
 3. Edit the file:
    - `evidence:` is what code gathers before the model starts, such as
      `- facts: { about: this, source: local }` for the facts of the article being written.

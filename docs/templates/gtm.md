@@ -141,7 +141,7 @@ objects:                  # what each record's keys and fields are; a file that 
     fields: { title: Title }
 ```
 
-Each mapped field becomes a fact, and the template's writers keep the front matter its lookups read: the opportunities curator gives a deal's stage, amount, close date and owner as it admits it, the opportunities agent keeps them current from the facts, and the account overview sets an account's close date from its next open deal. Then run `cerebro serve --once`. Until the CLI has a login, the source fails with a line that says what to run.
+Each mapped field becomes a fact, and the template's writers keep the frontmatter its lookups read: the opportunities curator gives a deal's stage, amount, close date and owner as it admits it, the opportunities agent keeps them current from the facts, and the account overview sets an account's close date from its next open deal. Then run `cerebro serve --once`. Until the CLI has a login, the source fails with a line that says what to run.
 
 Calendar, Gmail, Gong, Granola and Slack sources add meetings, email and calls. [Sources](../sources.md) shows how to connect each.
 

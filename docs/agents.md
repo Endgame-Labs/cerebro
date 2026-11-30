@@ -82,7 +82,7 @@ An `articles` line can take these options, each on a line under it:
 
 | Option | What it does |
 |---|---|
-| `text_only: true` | Loads each article's front matter and text, without its facts |
+| `text_only: true` | Loads each article's frontmatter and text, without its facts |
 | `keep: "..."` | Loads only the passages of each article that hold what you ask for, as the decision model judges them. It reads text, so put `text_only: true` beside it. |
 | `top: 80` | Loads at most this many of the passages `keep` chose. It needs `keep`. |
 
@@ -291,7 +291,7 @@ Atlas moves to spring because the audit runs late [^fact_01m7p4qga4pxpjkgvf].[^u
 
 When you take a fact back, at the command line or through a client over MCP or the JSON API, Cerebro takes out the lines whose every cited fact was taken back, from text its writer did not rewrite in that run. When a source removes a record, its facts that no other record states stop standing, and the agents that cite them write again.
 
-The floor is 0.6. Set `min_grounding` in an agent's front matter to change it for that agent, or in `settings.yaml` for every agent:
+The floor is 0.6. Set `min_grounding` in an agent's frontmatter to change it for that agent, or in `settings.yaml` for every agent:
 
 ```yaml
 min_grounding: 0.8   # this agent's sentences are marked under 0.8
