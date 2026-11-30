@@ -10,7 +10,7 @@ cerebro status --workspace ~/wikis/team-wiki
 
 | Command | What it does |
 |---|---|
-| `cerebro init [folder]` | Makes a workspace. It asks for a daily budget for fact extraction and one for article compilation, $25 each, or takes them from `--extraction-daily-usd` and `--compilation-daily-usd`. `--template gtm` starts from the [gtm template](templates/gtm.md). At a terminal, it asks last how many days the first run previews before you approve its list, 14 by default. |
+| `cerebro init [folder]` | Makes a workspace. It asks for a daily budget for fact extraction and one for article compilation, $25 each, or takes them from `--extraction-daily-usd` and `--compilation-daily-usd`. `--template gtm` starts from the [gtm template](templates/gtm.md). With no options at a terminal, once your keys are set and it has something to read, it asks last how many days the first run previews before you approve its list, 14 by default, then runs the first pass. With any option it does not ask, and the first run previews 14 days. To choose on such a workspace, run `cerebro init` there with no options in place of your first `cerebro serve --once`. |
 | `cerebro trust [folder]` | Trusts a workspace you cloned or copied, so Cerebro will run it |
 | `cerebro secrets set <name>` | Keeps a key, such as `fireworks`, asking for it without showing it |
 | `cerebro secrets list` | Lists the names of the keys kept, never the values |
