@@ -89,7 +89,7 @@ def test_a_pass_on_a_fresh_gtm_workspace_is_quiet_and_extracts_nothing(tmp_path:
 def test_the_documented_file_reads_as_the_file_the_template_laid_down_before(tmp_path: Path) -> None:
     (tmp_path / "salesforce.yaml").write_text(documented(), encoding="utf-8")
     source = read_source(tmp_path / "salesforce.yaml")
-    assert source.kind == "salesforce" and source.window.behind == "90d"
+    assert source.kind == "salesforce" and source.ingest == ("last_90_days",)
     assert source.settings["org"] == "work"
     assert source.settings["opportunities"] == {"default_currency": "USD"}
     assert sorted(source.settings["objects"]) == ["Account", "Contact", "User"]
@@ -128,7 +128,7 @@ def test_once_a_person_adds_the_documented_file_a_pass_is_clean_and_writes_no_so
 def test_a_file_with_its_kind_alone_reads_the_defaults_and_gives_no_account_a_summary(tmp_path: Path) -> None:
     workspace, crm = _workspace(tmp_path, "kind: salesforce\n", ScriptedRun(cited))
     source = read_source(tmp_path / "sources" / "salesforce.yaml")
-    assert source.settings == {} and source.behind().days == 90 and crm.org == ""
+    assert source.settings == {} and source.floor() == ("last_90_days",) and crm.org == ""
     assert crm.currency == "USD"
     assert {name: (m.identity, m.fields) for name, m in crm.objects.items()} == {
         "Account": ({"salesforce_id": "Id", "name": "Name", "domain": "Website"},

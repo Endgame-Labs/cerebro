@@ -19,6 +19,7 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
+from conftest import carries_key
 from suites.connector import *
 from suites.connector import every_page
 from test_fetch import Asking, curate
@@ -38,7 +39,6 @@ from cerebro.connectors.github import (
     parse_id,
 )
 from cerebro.connectors.github_render import clean
-from cerebro.curate import in_scope
 from cerebro.fakes import MemoryStore
 from cerebro.fetch import fetch_tool
 from cerebro.source import SourceError, SourceFile
@@ -239,9 +239,9 @@ class Clock:
 
 
 def github_source(repos: list[str], **settings: Any) -> SourceFile:
-    behind = settings.pop("behind", "")
-    return SourceFile(name="github", kind="github", ingest=(behind,) if behind else (), default_window=(behind,) if behind else (), settings={"repos": repos,
-                                                                                            **settings})
+    behind = (settings.pop("behind"),) if "behind" in settings else ()
+    return SourceFile(name="github", kind="github", ingest=behind, default_window=behind,
+                      settings={"repos": repos, **settings})
 
 
 def make(stand_in: StandIn, source: SourceFile, clock: Clock | None = None, sleeps: list[float] | None = None,
@@ -583,7 +583,6 @@ def test_the_window_counts_whole_days_in_the_callers_zone(stand_in: StandIn) -> 
                      zone=ZoneInfo("America/New_York"))
     connector.now = lambda: datetime(2026, 11, 2, 15, 0, tzinfo=UTC)  # 10:00 in New York, a day after the clocks go back
     assert connector._floor() == datetime(2026, 10, 31, 14, 0, tzinfo=UTC)
-    assert make(stand_in, github_source(["quillmoor/route-engine"], behind="36h"))._floor() == NOW - timedelta(hours=36)
 
 
 # -- read only, and nothing kept
@@ -784,7 +783,7 @@ def test_a_curator_asks_for_repositories_admits_the_account_one_names_and_its_re
         stand_in: StandIn, tmp_path: Path) -> None:
     github, store = make(stand_in, github_source(SAMPLE_REPOS)), MemoryStore()
     pull = github.get("quillmoor/initech-connector#12")
-    assert not in_scope(store, pull)
+    assert not carries_key(store, pull)
     asked: list[dict[str, Any]] = []
 
     def script(tools: dict[str, Callable[..., Any]]) -> None:
@@ -803,8 +802,8 @@ def test_a_curator_asks_for_repositories_admits_the_account_one_names_and_its_re
                                               "default_branch": "main", "open_issues": 0, "open_pull_requests": 1}}
     assert done.admitted == ["accounts/initech"]
     for record in every_page(github).records:
-        assert in_scope(store, record) == (record.fields["repo"] == "quillmoor/initech-connector")
-    assert in_scope(store, pull)
+        assert carries_key(store, record) == (record.fields["repo"] == "quillmoor/initech-connector")
+    assert carries_key(store, pull)
 
 
 def test_repositories_names_one_renamed_as_the_file_writes_it_and_one_the_token_cannot_read_gives_no_row(
@@ -998,7 +997,7 @@ def test_a_source_file_that_did_not_change_keeps_the_config_its_cursor_was_given
 
     text = "kind: github\nrepos: [octo-org/api]\ndefault_window: last_30_days\nextract: facts\n"
     connector = GithubConnector(source_of("code", text), client=httpx.Client(), token=lambda: "t")
-    assert connector._config == "118113723a966e09"
+    assert connector._config == "3a424ca82422801d"
 
 
 CUT_BODY = "the key is tok_qzvxmplrwbnhtk and more words follow here"  # each cut below, at a character

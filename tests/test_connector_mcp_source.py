@@ -201,7 +201,7 @@ def test_an_incremental_listing_sends_when_the_last_one_began_and_lists_only_wha
     assert [(r.id, r.revision, r.at) for r in later.records] == [("acct-2", "r2", "")]
     assert later.removed == []  # only a listing that reads the whole window can tell a record is gone
     sent = [re.search("'(.*)'", q).group(1) for tool, args in warehouse.calls if "updated" in (q := args["query"])]
-    assert stamp(NOW - timedelta(days=30)) < sent[0] < stamp(NOW - timedelta(days=29))  # the window's start
+    assert stamp(NOW - timedelta(days=90)) < sent[0] < stamp(NOW - timedelta(days=89))  # its depth starts
     assert stamp(NOW) < sent[1] < warehouse.rows["acct-2"]["updated"]  # when the first listing began
     assert later.records[0].body is None and later.records[0].extract == "facts"
     assert connector.get("acct-2").body == as_text({"rows": [warehouse.rows["acct-2"]]})
@@ -523,7 +523,7 @@ def test_a_changed_binding_on_an_incremental_source_reads_its_whole_window_again
     again = every_page(make(warehouse, source_file("changes", extract="records")), cursor)
     assert sorted(r.id for r in again.records) == ["acct 3/x", "acct-1"] and again.removed == ["acct-2"]
     sent = [re.search("'(.*)'", q).group(1) for tool, args in warehouse.calls if "updated" in (q := args["query"])]
-    assert sent[-1] < stamp(NOW - timedelta(days=29))
+    assert sent[-1] < stamp(NOW - timedelta(days=89))
 
 
 def test_a_command_servers_error_output_never_reaches_the_terminal_and_its_last_line_says_why(

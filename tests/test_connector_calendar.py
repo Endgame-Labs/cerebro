@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from conftest import carries_key
 from suites.connector import *
 from suites.connector import every_page
 from test_fetch import Asking, curate
@@ -21,7 +22,6 @@ from cerebro.connectors.calendar import CalendarConnector, CalendarError, Cursor
 from cerebro.connectors.calendar_ical import Span, read_feed
 from cerebro.connectors.calendar_rrule import RuleError, parse_rule
 from cerebro.connectors.questions import machine_address
-from cerebro.curate import in_scope
 from cerebro.fakes import MemoryStore
 from cerebro.fetch import fetch_tool
 from cerebro.source import SourceError, SourceFile
@@ -34,8 +34,8 @@ JANE = f"ORGANIZER;CN=Jane Doe:mailto:{ME}\nATTENDEE;CN=Jane Doe;PARTSTAT=ACCEPT
 
 
 def calendar_source(behind: str = "", ahead: str = "", **settings: object) -> SourceFile:
-    return SourceFile(name="calendar", kind="calendar", ingest=tuple(n for n in (behind, ahead) if n), default_window=tuple(n for n in (behind, ahead) if n),
-                      settings=dict(settings))
+    ranges = tuple(name for name in (behind, ahead) if name)
+    return SourceFile(name="calendar", kind="calendar", ingest=ranges, default_window=ranges, settings=dict(settings))
 
 
 def wrap(*events: str) -> str:
@@ -59,10 +59,10 @@ def meeting(id: str, at: str, keys: dict[str, list[str]], body: str, **fields: o
     """A meeting as the connector gives it: named by its event's id, lower case, and carrying its people's keys."""
     when = datetime.fromisoformat(at)
     keys = keys | {"calendar_event_id": list(dict.fromkeys([event_key(id, when), event_key(id.partition("#")[0], when)]))}
-    record = Record(id=id, source="calendar", revision="", at=at, keys=keys, body=body, extract="none", fields={"title": "Meeting", "all_day": False, "timezone": "UTC",
-                                             "status": "upcoming", "attendees": [], "organizer": None,
-                                             "location": None, "conferencing_url": None,
-                                             "description": body or None, "source": "calendar"} | fields)
+    record = Record(id=id, source="calendar", revision="", at=at, keys=keys, body=body, extract="records",
+                    fields={"title": "Meeting", "all_day": False, "timezone": "UTC", "status": "upcoming",
+                            "attendees": [], "organizer": None, "location": None, "conferencing_url": None,
+                            "description": body or None, "source": "calendar"} | fields)
     record.revision = revision(record)
     return record
 
@@ -175,7 +175,7 @@ def test_the_recorded_feed_is_synthetic() -> None:
 
 
 def test_the_recorded_feed_gives_its_expected_meetings() -> None:
-    connector = make((DATA / "feed.ics").read_text(), calendar_source("90d", "14d"), now=FEED_CLOCK)
+    connector = make((DATA / "feed.ics").read_text(), calendar_source("last_90_days", "next_14_days"), now=FEED_CLOCK)
     ids = [r.id for r in every_page(connector).records]
     assert "comp-review@fixture.example" not in ids and "dentist@fixture.example" not in ids
     assert "acme-cancelled@fixture.example" not in ids
@@ -295,13 +295,7 @@ def test_a_feed_that_does_not_read_fails_the_listing_and_takes_nothing_away(even
         connector.get("acme-qbr@fixture.example")
 
 
-def test_a_cursor_it_did_not_give_is_refused_and_a_changed_source_file_lists_everything_anew(events) -> None:
-    cursor = every_page(make(lambda: wrap(*events.values()))).cursor
-    again = every_page(make(lambda: wrap(*events.values()), calendar_source(ahead="next_2_days")), cursor)
-    assert [r.id for r in again.records] == ["acme-qbr@fixture.example",
-                                             "northwind-sync@fixture.example#20261110T140000Z",
-                                             "northwind-sync@fixture.example#20261117T140000Z"]
-    assert again.removed == []  # the offsite is past the shorter window ahead, not cancelled
+def test_a_cursor_it_did_not_give_is_refused() -> None:
     with pytest.raises(CursorError, match="list with no cursor to start over"):
         make("").list(since="files1.abc")
 
@@ -403,8 +397,6 @@ def test_an_all_day_meeting_keeps_the_days_of_its_own_zone_and_a_whole_day_steps
     connector = CalendarConnector(calendar_source(ahead="next_1_days"), lambda: edge, zone=ZoneInfo("America/New_York"),
                                   now=lambda: datetime(2026, 10, 31, 12, tzinfo=UTC))
     assert [r.id for r in connector.list().records] == ["in"]
-    hours = make(edge, calendar_source(ahead="36h"), now=datetime(2026, 10, 31, 1, tzinfo=UTC))
-    assert [r.id for r in hours.list().records] == ["in"]
 
 
 def test_an_until_in_utc_ends_a_zoned_series_and_an_override_takes_what_it_leaves_out_from_its_master() -> None:
@@ -470,7 +462,7 @@ def test_a_curator_asks_for_meetings_admits_a_domain_and_the_meetings_of_that_do
         events: dict[str, str], tmp_path: Path) -> None:
     connector, store = make(Feed(*events.values())), MemoryStore()
     qbr, offsite = connector.get("acme-qbr@fixture.example"), connector.get("acme-offsite@fixture.example")
-    assert not in_scope(store, qbr)
+    assert not carries_key(store, qbr)
     asked: list[dict] = []
 
     def script(tools: dict[str, Callable[..., object]]) -> None:
@@ -486,9 +478,9 @@ def test_a_curator_asks_for_meetings_admits_a_domain_and_the_meetings_of_that_do
                                 "last": "2026-11-17"}}]
     assert done.admitted == ["accounts/acme"]
     # its people's domain, a key it only carries, puts a meeting in scope with the account
-    assert in_scope(store, qbr) and in_scope(store, offsite)
+    assert carries_key(store, qbr) and carries_key(store, offsite)
     sync = connector.get("northwind-sync@fixture.example#20261117T140000Z")
-    assert not in_scope(store, sync)
+    assert not carries_key(store, sync)
 
 
 def test_a_row_tells_how_you_took_part_whether_invites_went_both_ways_and_whether_a_machine_sent_them() -> None:

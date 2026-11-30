@@ -68,7 +68,7 @@ PATHS = {"T1": "things/alder-works", "T2": "things/birch-hall", "T3": "things/t3
 
 def stated(id: str) -> dict[str, Any]:
     """The frontmatter an admit of a record's thing states: its name as the title, and its keys."""
-    found = next(r for r in RECORDS if r.id == id)
+    found = next(r for r in [*RECORDS, *loose_and_its_holder()] if r.id == id)
     return {"title": found.fields["name"], "identity": dict(found.keys)}
 
 

@@ -470,7 +470,8 @@ def walk(root: Path, home: Path, answers: list[Any], claude: Claude | None = Non
 
     screen, ran = Script(answers), []
     return guided.Walk(root, screen, Cerebro, lobby=lambda: ran.append("lobby"),
-                       first_run=lambda: ran.append("first run"), home=home, command="/opt/stand-in/bin/cerebro",
+                       first_run=lambda days: ran.append(f"first run of {days} days"), home=home,
+                       command="/opt/stand-in/bin/cerebro",
                        system="darwin", environ={}, run_tool=claude, prove=prove or Proofs()), screen, ran
 
 
@@ -488,12 +489,13 @@ def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the
         2, 0, 0, None,                                     # models: compilation, the first provider, its first model
         0, "stand-in-fireworks-key", 1, "stand-in-typesafe-key", None,  # keys: each proven, then kept; Done
         0, 0, 1, 1, None, None,                            # clients: Claude Desktop written; Claude Code shown
-    ]                                                      # the first run starts with no question
+        "7",                                               # the first run's preview days
+    ]
     proofs = Proofs()
     w, screen, ran = walk(root, home, answers, Claude(claude_file), proofs)
     checks, then = w.all()
     assert [prompt for prompt, _, _ in screen.asked] == ["Your work email [Enter to skip]", "Fireworks API key",
-                                                         "Typesafe API key"]
+                                                         "Typesafe API key", guided.PREVIEW]
     assert front(root / "profile.md")["identity"] == {"email": ["Rowan@quillmoor.example"]}
     assert "you       profile.md has no name: fill it in" in screen.said
     assert "domains   none in workspace.md: people at your own domains count as your side once its identity: " \
@@ -511,7 +513,7 @@ def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the
     assert mcp_clients.found(desktop(home), scaffold.mcp_entry(root, "x")["name"]) == {
         "command": "/opt/stand-in/bin/cerebro", "args": ["mcp", "--workspace", str(root)]}
     assert screen.read_lines and screen.read_lines[0][0] == "1. Run this command in a terminal"
-    assert ran == ["lobby", "first run"]
+    assert ran == ["lobby", "first run of 7 days"]
     # the stand-in first run writes nothing, as Done after discovery does, so serve --once comes back to it
     assert checks == ["profile.md has no name: fill it in"] and then == "cerebro serve --once"
 
@@ -945,7 +947,7 @@ def offered(root: Path, home: Path) -> tuple[bool, list[str], list[str]]:
     w, screen, ran = walk(root, home, [None])
     w.environ = KEYS
     w.run()
-    return "first run" in ran, screen.said, w.checks
+    return any(line.startswith("first run") for line in ran), screen.said, w.checks
 
 
 NOTHING = ("the first run would read nothing yet: local/ holds no Markdown file and no other source is connected: "
@@ -1191,11 +1193,11 @@ def test_the_walk_names_serve_once_while_the_first_run_waits_and_serve_once_an_a
     (root / "local").mkdir(exist_ok=True)
     (root / "local" / "notes.md").write_text("A note to read.\n")
 
-    def writes() -> None:
+    def writes(days: int) -> None:
         (root / "articles" / "notes").mkdir(parents=True, exist_ok=True)
         (root / "articles" / "notes" / "a.md").write_text("---\ntitle: A\n---\n\nText.\n")
 
-    for first_run, then in ((lambda: None, "cerebro serve --once"), (writes, "cerebro serve")):
+    for first_run, then in ((lambda days: None, "cerebro serve --once"), (writes, "cerebro serve")):
         w, _, _ = walk(root, tmp_path / "home", [])
         w.environ, w.first_run = KEYS, first_run
         w.run()

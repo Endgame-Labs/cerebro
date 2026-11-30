@@ -5,8 +5,8 @@ its id and url are its path, relative to the workspace's folder or `~/` under th
 to one machine lands in a fact. Its revision is a hash of its bytes, so it changes when the content does and not
 when a sync client touches the file. Its time is its `Date:` line, or the entry's `at:`, never the file's
 modification time. Its keys are its header lines, such as `Topic: Apollo` near the top, each under its own word,
-lower case, as written, which it only carries, and its entry's `identity:` keys, which name it: an article with one of
-them reads its facts. Its body is the file's text without those header lines, since they give its time and keys and say nothing of their own: a fact is never made of them. A record moves
+lower case, as written, its entry's `identity:` keys, and its `{path}` under `file`, a row's its file's: an article
+with one of them reads its facts. Its body is the file's text without those header lines, since they give its time and keys and say nothing of their own: a fact is never made of them. A record moves
 when its file moves.
 
 An entry with `rows: csv`, `jsonl` or `json` makes one record of each row of each file it matches:
@@ -959,6 +959,7 @@ class FilesConnector(Connector):
                                          if (read := parties(value, self.ours)) is not None and read[0]}
                                   for word, values in keys.items()}
         self._parties(keys, fields)
+        keys["file"] = [file.path]  # after the parties are read from the header lines: a path is no address
         _, at = self._time(written, file.path, None, said, mask, midnight=False)
         return Record(id=file.id, source=self.name, revision=revision, at=at, url=mask(url),
                       keys={k: [mask(v) for v in vs] for k, vs in keys.items()}, fields=_masked_fields(fields, mask),
@@ -997,7 +998,7 @@ class FilesConnector(Connector):
             if mask(id) != id:
                 said.bad(file.path, row.line, "its id holds a value the secrets store keeps, and the id is never shown")
                 return None
-            keys: dict[str, list[str]] = {}
+            keys: dict[str, list[str]] = {"file": [file.path]}
             fields: dict[str, Any] = {}
             for part, templates in (("identity", entry.identity), ("fields", entry.fields)) if full or fill else ():
                 for key, template in templates.items():

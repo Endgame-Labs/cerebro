@@ -393,7 +393,7 @@ def test_a_missing_locked_or_not_a_database_file_says_which_and_nothing_is_made(
     ("kind: database\nurl: \"sqlite:\"\n", "name a SQLite file to read"),
     ("kind: database\nurl: sqlite:.cerebro/cerebro.sqlite\n", "a hidden folder of the workspace"),
     ("kind: database\nurl: sqlite:data/warehouse.sqlite\nauth: { keychain: warehouse }\n", "takes no login"),
-    ("kind: database\nurl: sqlite:data/warehouse.sqlite\ndefault_window: last_30_days\n", "line 3: window belongs to a source of kind"),
+    ("kind: database\nurl: sqlite:data/warehouse.sqlite\ndefault_window: last_30_days\n", "line 3: default_window belongs to a source of kind"),
     ("kind: database\nurl: sqlite:data/warehouse.sqlite\nselect: [{ glob: \"*.csv\" }]\n", "select belongs to a source of kind"),
     ("kind: database\nurl: sqlite:data/warehouse.sqlite\nextract: facts\n", "extract belongs to a source of kind"),
     ("kind: database\nurl: sqlite:data/warehouse.sqlite\npassword: pw-hunter-two\n", "line 3: password is not a key a source"),

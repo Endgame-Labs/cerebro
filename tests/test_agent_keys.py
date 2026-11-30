@@ -467,22 +467,6 @@ def test_a_writers_refused_file_keeps_its_heartbeat_and_material_through_the_typ
     assert all(store.state(key) is not None for key in kept)
 
 
-def test_a_curators_refused_file_keeps_what_is_held_for_it(tmp_path: Path) -> None:
-    from cerebro import Record
-    from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore
-
-    root = lay_out_workspace(tmp_path, {"things/curator.md": (
-        "---\nevidence:\n  - query: { from: facts }\n  - fcats: {}\nheartbeat: [change]\n---\nAdmit things.\n")})
-    record = Record(id="r1", source="crm", revision="1", at="2026-11-12T09:00:00Z", keys={"name": ["Alder"]},
-                    fields={})
-    store = MemoryStore()
-    with Cerebro(root, store=store, extraction=FakeExtraction(), connectors=[FakeConnector("crm", [record])],
-                 agent_run=ScriptedRun(lambda _: ""), trusted=True) as workspace:
-        assert workspace.agents == []
-        workspace.run_once()
-    assert [row["id"] for row in store.state("held:crm") or []] == ["r1"]
-
-
 USAGE = ("from cerebro import evidence\n\n\n@evidence(\"usage\")\ndef usage(collection: str, since: str = \"\") -> "
          "list[dict[str, str]]:\n    \"\"\"Usage rows.\"\"\"\n    return []\n")
 

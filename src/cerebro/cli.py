@@ -48,6 +48,7 @@ from .errors import CerebroError
 from .forget import Outside, claims_file, left_behind, of_workspace, remove, there
 from .held import PREVIEW_DAYS
 from .models import PROVIDERS
+from .reach import reads_line
 from .run import WROTE_NOTHING
 from .runner import (
     _shown,
@@ -1059,6 +1060,8 @@ def status(root: Path | None, as_json: bool) -> None:
         _echo(f"checked   {name}: last at {check['at']}{stopped}, next due at {check['next']} under serve")
     for name, cursor in data["cursors"].items():
         _echo(f"cursor    {name}: {_cursor_line(cursor)}")
+    for name, reads in data["reads"].items():
+        _echo(f"reads     {reads_line(name, reads)}")
     if not data["facts_layer"]:
         _echo("facts     no facts layer is plugged in, so no source's records are read yet")
     else:

@@ -18,10 +18,6 @@
      "globex.example"
     ]
    },
-   "carried": [
-    "email",
-    "domain"
-   ],
    "links": [],
    "fields": {
     "title": "Globex security review",
@@ -58,10 +54,6 @@
      "cal-acme-1#20261112"
     ]
    },
-   "carried": [
-    "email",
-    "domain"
-   ],
    "links": [],
    "fields": {
     "title": "Acme renewal",
@@ -99,10 +91,6 @@
      "cal-acme-1#20261112"
     ]
    },
-   "carried": [
-    "email",
-    "domain"
-   ],
    "links": [
     "notes:11111111-1111-4111-8111-111111111111"
    ],

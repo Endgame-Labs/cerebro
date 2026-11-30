@@ -65,11 +65,11 @@ def test_an_admit_gives_its_aliases_as_a_field_of_their_own_and_a_find_reads_the
                                                                                     tmp_path: Path) -> None:
     _, replies = curate(store, agent("accounts"), [("admit", {
         "article": "accounts/acme", "reason": "its channel and repository name it", "frontmatter": {
-            "title": "Acme", "identity": {"slack_channels": ["acme-shared"], "github_repos": ["acme-corp/api"]},
+            "title": "Acme", "identity": {"slack_channel": ["acme-shared"], "github_repos": ["acme-corp/api"]},
             "aliases": ["Acme Corp"]}})], tmp_path)
     assert "refused" not in replies[0], replies
     acme = store.article("accounts/acme").identity
-    assert acme.keys == {"slack_channels": ["acme-shared"], "github_repos": ["acme-corp/api"]}
+    assert acme.keys == {"slack_channel": ["acme-shared"], "github_repos": ["acme-corp/api"]}
     assert acme.aliases == ["Acme Corp"]
     found = StoreLookup(store, FakeExtraction(), clock=lambda: NOW).find(YOU, "acme corp")
     assert found.matches == ["accounts/acme"] and found.matched_on == {"accounts/acme": "name"}

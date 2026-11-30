@@ -79,7 +79,7 @@ from .models import PROVIDERS, Decider, HttpDecider, ModelSpec, Question, YesNo,
 from .models import Decision as Decided
 from .private import SIDE_FILES, tighten
 from .project import Project, WorkspaceError, agent_notices, fiscal_now, load, min_grounding, read_fiscal, read_ours
-from .reach import depth_of
+from .reach import depth_of, keyed, reads_of, wide
 from .records import SLUG_MOST, TOLD, Proposal, Review, proposals, review, told_waiting
 from .rendered import descriptions
 from .reply import outside
@@ -1053,10 +1053,19 @@ class Cerebro:
         return own
 
     def admitted(self, key: str) -> list[str]:
-        """The values an identity key holds across the articles the store holds as admitted: every active article, in
-        any collection, read when a listing asks. The articles are `curate.working_set`, the set `curate.in_scope`
-        extracts by."""
+        """The values an identity key holds across the articles of the working set, in any collection, read when a
+        curator's question asks."""
         return sorted({value for who in working_set(self.store) for value in who.keys.get(key, [])})
+
+    def reads_wide(self, source: str) -> bool:
+        """Whether a source is read wide, so it lists everything in its depth, as `reach.wide` says. Read when a
+        listing asks."""
+        return wide(self, source)
+
+    def keyed(self, source: str, key: str) -> list[str]:
+        """The values of an identity key a source lists by, those of the working set and those its lines name, as
+        `reach.keyed` gives them. Read when a listing asks."""
+        return keyed(self, source, key)
 
     # -- the operations and acts ---------------------------------------------------------------------------------------
     def find(self, caller: Caller, name: str) -> FindResult:
@@ -1239,6 +1248,7 @@ class Cerebro:
             "missing_logins": self._missing_logins(),
             "kinds": self.class_notices(),
             "checks": self.checks(),
+            "reads": {name: reads_of(self, c) for name, c in sorted(self.connectors.items()) if not c.lists_nothing},
             "working_set": len(working),
             "leftover": [who.id for who in working if self.leftover(who) and who.id not in filed],
             "waiting": self.awaiting(),

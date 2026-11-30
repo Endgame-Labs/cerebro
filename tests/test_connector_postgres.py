@@ -566,7 +566,7 @@ def test_each_postgres_type_comes_back_as_the_sqlite_source_gives_a_value(root: 
     ("kind: database\nurl: postgres\nauth: { keychain: warehouse-dsn }\nserver: db.example\n",
      "line 4: server is not a key a source of kind database reads"),
     ("kind: database\nurl: postgres\nauth: { keychain: warehouse-dsn }\ndefault_window: last_30_days\n",
-     "line 4: window belongs to a source of kind"),
+     "line 4: default_window belongs to a source of kind"),
     ("kind: database\nurl: postgres\nauth: { keychain: warehouse-dsn }\nextract: facts\n", "extract belongs to a source of kind"),
 ])
 def test_a_source_file_that_holds_an_address_a_login_or_more_than_url_and_auth_is_refused_alone(

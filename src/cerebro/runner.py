@@ -1560,14 +1560,15 @@ def _read_one(workspace: Cerebro, record: Record, listed: _Listed, at: int, queu
 def _keep_extracted(workspace: Cerebro, listed: _Listed, handled: set[str], left: list[Record],
                     failed: list[str]) -> None:
     """Keep a source's cursor once its records were handed over, the records left unread, and those whose read
-    failed. What another pass added meanwhile stays: only what this one `handled` changes."""
-    name = listed.connector.name
+    failed, one whose last read failed and was left unread since included. What another pass added meanwhile stays:
+    only what this one `handled` changes."""
+    name, unread = listed.connector.name, {record.id for record in left}
     with workspace.store.exclusive():
         _keep_cursor(workspace, listed, name)
         if listed.full:  # only once its records were taken in, as the cursor is
             workspace.store.set_state(FULL + name, {"at": listed.full})
         update_state(workspace.store, f"failed:{name}", lambda now: list(dict.fromkeys(
-            [*(id for id in now or [] if id not in handled), *failed])))
+            [*(id for id in now or [] if id not in handled or id in unread), *failed])))
         workspace.store.keep_unread(name, left, handled - {record.id for record in left})
 
 

@@ -81,16 +81,17 @@ def stand_in(root: Path) -> Cerebro:
 
     names = [("Brightwater Logistics", "brightwater.example"), ("Kestrel Foods", "kestrel.example"),
              ("Tidewater Freight", "tidewater.example"), ("Larkspur Media", "larkspur.example")]
-    now = datetime.now(UTC)  # the records of the last days, which a first run reads
-    records = [Record(id=f"r{n}", source="crm", revision="1", at=stamp(now - timedelta(days=7)),
+    now = datetime.now(UTC)  # records past the first run's preview, so no fact exists until the build
+    records = [Record(id=f"r{n}", source="crm", revision="1", at=stamp(now - timedelta(days=20)),
                       keys={"domain": [domain], "name": [name]}, fields={"name": name, "subject": name},
                       body=f"{name} asked for a pilot plan.") for n, (name, domain) in enumerate(names)]
-    calls = [("admit", {"article": f"accounts/{name.lower().replace(' ', '-')}", "record": {"source": "crm", "id": f"r{n}"},
-                        "reason": f"Two calls with {name}. (you own (crm))"}) for n, (name, _) in enumerate(names)]
-    records.append(Record(id="c1", source="crm", revision="1", at=stamp(now - timedelta(days=3)),
+    calls = [("admit", {"article": f"accounts/{name.lower().replace(' ', '-')}",
+                        "frontmatter": {"title": name, "identity": {"domain": [domain], "name": [name]}},
+                        "reason": f"Two calls with {name}. (you own (crm))"}) for name, domain in names]
+    records.append(Record(id="c1", source="crm", revision="1", at=stamp(now - timedelta(days=18)),
                           keys={"account": ["Brightwater Logistics"]}, fields={"subject": "Brightwater security call"},
                           body="Brightwater Logistics asked for SSO."))
-    call = [("admit", {"article": "calls/brightwater-security-call", "record": {"source": "crm", "id": "c1"},
+    call = [("admit", {"article": "calls/brightwater-security-call",
                        "frontmatter": {"title": "Brightwater security call",
                                        "linked": ["accounts/brightwater-logistics"]},
                        "reason": "a call in your notes (calls in your notes)"})]

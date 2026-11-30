@@ -27,6 +27,7 @@ from .errors import CerebroError
 from .first_run import in_first_run
 from .reach import aged_out, reach_of
 from .runner import HOLD, NOTHING, REFUSE, Decision, PassResult, _Listed
+from .source import SourceFile
 from .store import LogRow
 from .window import ALL
 
@@ -47,7 +48,7 @@ TRIED = "for the next pass, which tries it again"
 UNHELD = "for the next pass, which left it unread until now"
 UNREAD = "for the next pass, which reads its fields alone, none of its text: "
 GOT_NOTHING = "for the next pass, which gets it and takes in its fields alone: "
-REFUSED = "for the next pass, which gets it and stops at the spending cap: it and every record after it wait unread"
+REFUSED = "for the next pass, which stops at the spending cap before it gets it: it and every record after it wait unread"
 
 
 @dataclass
@@ -120,7 +121,7 @@ class Checked:
         if self.unread:
             out.append(f"unread    {_count(len(self.unread), 'record')}: the next pass reads none of "
                        f"{'its' if len(self.unread) == 1 else 'their'} text, only {'its' if len(self.unread) == 1 else 'their'} "
-                       "fields, as its source extracts into records or none")
+                       "fields, as its source extracts into records")
         if self.refused:
             one = len(self.refused) == 1
             out.append(f"stopped   at the spending cap: the next pass reads sources/{self.name} no further from the "
@@ -149,11 +150,15 @@ def _count(n: int, noun: str) -> str:
 
 
 def _since(workspace: Cerebro, name: str, cursor: str | None) -> str:
-    """How far the listing reached: from the cursor, or, from none, the ranges of the source's depth."""
+    """How far the listing reached: from the cursor, or, from none, the ranges of the source's depth, or from the
+    start for a source handed in with no file."""
+    inner = getattr(workspace.connectors[name], "inner", workspace.connectors[name])
     if cursor is not None:
         return "new or changed since the cursor the last pass kept"
-    names = workspace.connectors[name].depth.names
-    return "from all of its history" if not names or ALL in names else f"from {' and '.join(names)}"
+    if not isinstance(getattr(inner, "source", None), SourceFile) or not inner.source.kind:
+        return "from the start"
+    names = inner.depth.names
+    return "from all of its history" if ALL in names else f"from {' and '.join(names)}"
 
 
 def refusal(workspace: Cerebro, name: str) -> str:

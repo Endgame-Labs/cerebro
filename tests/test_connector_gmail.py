@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from conftest import carries_key
 from gmail_standin import Mail, StandIn
 from suites.connector import *
 from suites.connector import every_page
@@ -81,7 +82,8 @@ def expected(standin: StandIn, msgid: int, keys: dict[str, list[str]], headers: 
     thread, mail = MAILS[msgid]
     return Record(id=str(msgid), source="gmail", revision=revision(standin, msgid),
                   at=mail.date.isoformat().replace("+00:00", "Z"), url=f"https://mail.google.com/mail/u/0/#all/{msgid:x}",
-                  keys=keys, links=[f"thread:{thread}"], body=f"{headers}\n{BODIES[msgid]}\n", extract="facts",
+                  keys=keys | {"gmail_thread": [str(thread)]}, links=[f"thread:{thread}"],
+                  body=f"{headers}\n{BODIES[msgid]}\n", extract="facts",
                   fields={"thread": str(thread), "from": re.search(r"<?([^<>\s]+@[^<>\s]+?)>?$", mail.sender).group(1),
                           "subject": mail.subject} | ({"ours": list(ours)} if ours else {}))
 
@@ -246,7 +248,8 @@ def test_your_own_address_at_a_public_service_and_a_colleague_at_a_subdomain_are
                          date=NOW, text="x"), 309)
     connector = GmailConnector(gmail_source(), lambda: standin, ours=Ours(("so-example@gmail.com",), (" @quillmoor.example ",)),
                                now=lambda: NOW)
-    assert connector.get("309").keys == {"email": ["raj@globex.example"], "domain": ["globex.example"]}
+    assert connector.get("309").keys == {"email": ["raj@globex.example"], "domain": ["globex.example"],
+                                         "gmail_thread": ["1000309"]}
 
 
 def test_get_reads_the_text_part_alone_and_never_fetches_an_attachment(standin: StandIn) -> None:
@@ -628,13 +631,12 @@ def test_a_curator_asks_threads_by_domain_admits_a_domain_and_its_mail_is_then_i
         mailbox: StandIn, tmp_path: Path) -> None:
     from test_fetch import Asking, curate
 
-    from cerebro.curate import in_scope
     from cerebro.fakes import MemoryStore
 
     store, connector = MemoryStore(), make(mailbox)
     listed = list(every_page(connector).records)
     acme = [r for r in listed if "acme.example" in r.keys.get("domain", [])]
-    assert acme and not any(in_scope(store, r) for r in listed)
+    assert acme and not any(carries_key(store, r) for r in listed)
     asked: list[dict] = []
 
     def script(tools: dict) -> None:
@@ -649,7 +651,7 @@ def test_a_curator_asks_threads_by_domain_admits_a_domain_and_its_mail_is_then_i
     assert "fetch" in run.offered and done.admitted == ["accounts/acme"]
     assert asked[0]["rows"][0]["id"] == "acme.example" and asked[0]["rows"][0]["keys"] == {"domain": ["acme.example"]}
     # its parties' domain, a key it only carries, puts the mail in scope with the account
-    assert all(in_scope(store, r) == (r in acme) for r in listed)
+    assert all(carries_key(store, r) == (r in acme) for r in listed)
 
 
 @pytest.mark.parametrize(("address", "machine"), [

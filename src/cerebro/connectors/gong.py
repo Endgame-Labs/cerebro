@@ -8,10 +8,12 @@ Salesforce accounts Gong links it to, and the calendar event it was booked from.
 your company's domains, is never a key, and a public mail service names no company, so it gives no domain. Its
 links are the CRM records Gong ties the call to.
 
-A listing asks Gong for the calls that started in the source file's window, 90 days when it names none, page by
-page, and gives only the calls whose revision moved since the cursor. The cursor carries what it needs, each
-call's id and a short hash of its revision, so a call deleted at Gong, or aged out of the window, is in `removed`
-once, and the cursor survives a restart because nothing else is kept. `get` asks for one call and its transcript
+A listing in full asks Gong for the calls that started as far back as the source's depth, 90 days by default,
+page by page, and gives only the calls whose revision moved since the cursor; the runner asks for one a day. A
+listing of changes asks only for the calls that started since the last listing began less `LOOKBACK`, so a call
+whose transcript comes late is still asked for. The cursor carries what it needs, each call's id and a short hash
+of its revision, and when the last listing began, so a call deleted at Gong, or aged out of the window, is in
+`removed` once, by a listing in full, and the cursor survives a restart because nothing else is kept. `get` asks for one call and its transcript
 and renders them for extraction: who spoke, on which side, and how far into the call. No transcript is kept.
 
 Every request is a read: a GET, or a POST to one of the two paths in `READS` that take a filter in their body.
@@ -320,12 +322,15 @@ _THROTTLES: WeakKeyDictionary[Any, Throttle] = WeakKeyDictionary()  # each works
 @dataclass
 class _Pass:
     """A listing under way across pages: Gong's cursor for the next page, the floor it lists from, the revisions
-    found so far, and whether every call is listed anew because the source file changed."""
+    found so far, whether every call is listed anew because the source file changed, when it began, and whether it
+    lists changes alone."""
 
     page: str = ""
     floor: str = ""
     found: dict[str, str] = field(default_factory=dict)
     anew: bool = False
+    began: str = ""
+    changes: bool = False
 
 
 # What connect says and asks, in the drawn view and on a plain line.
@@ -687,13 +692,26 @@ class GongConnector(Connector):
                       extract=self.source.extract or "facts")
 
     # -- the cursor
-    def _cursor(self, seen: dict[str, str], current: _Pass | None) -> str:
-        state = {"config": self._config, "seen": seen, "pass": asdict(current) if current else None}
+    lists_changes = True
+
+    def cursor_for(self, cursor: str | None, *, full: bool) -> str | None:
+        """The cursor set so the next listing asks for every call as far back as the depth, when `full`, or only for
+        those that started since the last listing began, less `LOOKBACK`, when not. A listing under way goes on as it
+        began."""
+        if cursor is None:
+            return None
+        seen, current, same, mark, _ = self._read_cursor(cursor)
+        return self._cursor(seen, current, mark, "full" if full else "changes") if same else cursor
+
+    def _cursor(self, seen: dict[str, str], current: _Pass | None, mark: str = "", ask: str = "") -> str:
+        state = {"config": self._config, "seen": seen, "pass": asdict(current) if current else None, "mark": mark,
+                 "ask": ask}
         data = json.dumps(state, sort_keys=True, separators=(",", ":")).encode()
         return _CURSOR + base64.urlsafe_b64encode(zlib.compress(data)).decode()
 
-    def _read_cursor(self, cursor: str) -> tuple[dict[str, str], _Pass | None, bool]:
-        """The revisions the last finished pass saw, the pass under way, and whether the source file read the same."""
+    def _read_cursor(self, cursor: str) -> tuple[dict[str, str], _Pass | None, bool, str, str]:
+        """The revisions the last finished pass saw, the pass under way, whether the source file read the same, when
+        the last listing began, and how the runner set the next: `full`, `changes`, or "" for in full."""
         try:
             if not cursor.startswith(_CURSOR):
                 raise ValueError
@@ -705,7 +723,8 @@ class GongConnector(Connector):
         except (ValueError, KeyError, TypeError, zlib.error, binascii.Error):
             raise GongCursorError(f"{self.name}: the cursor {cursor[:24]!r} is not one this source gave: list with "
                                   f"no cursor to start over") from None
-        return seen, current, state.get("config") == self._config
+        return seen, current, state.get("config") == self._config, str(state.get("mark") or ""), \
+            str(state.get("ask") or "")
 
     def _floor(self) -> str:
         floor = self.depth.reach(self.now())[0]
@@ -713,9 +732,12 @@ class GongConnector(Connector):
 
     # -- the contract
     def list(self, since: str | None = None) -> Listing:
-        seen, current, same = self._read_cursor(since) if since is not None else ({}, None, True)
+        seen, current, same, mark, ask = self._read_cursor(since) if since is not None else ({}, None, True, "", "")
         if current is None or not same:
-            current = _Pass(floor=self._floor(), anew=not same)
+            depth, changes = self._floor(), same and ask == "changes" and bool(mark)
+            floor = max(_stamp(_started(mark) - LOOKBACK), depth) if changes else depth  # type: ignore[operator]
+            current = _Pass(floor=floor, anew=not same, began=_stamp(self.now().astimezone(UTC).replace(microsecond=0)),
+                            changes=changes)
         notices: list[str] = []
         records: list[Record] = []
         asked: set[str] = set()
@@ -737,9 +759,12 @@ class GongConnector(Connector):
                 break
         self.notices = notices
         if current.page:
-            return Listing(records, self._cursor(seen, current), [], True, list(self.notices))
+            return Listing(records, self._cursor(seen, current, mark, ask), [], True, list(self.notices))
+        if current.changes:  # a listing of changes proves nothing by absence: what it did not find is kept
+            return Listing(records, self._cursor({**seen, **current.found}, None, current.began), [], False,
+                           list(self.notices))
         removed = gone([id for id in seen if id not in current.found], self._exists)
-        return Listing(records, self._cursor(current.found, None), removed, False, list(self.notices))
+        return Listing(records, self._cursor(current.found, None, current.began), removed, False, list(self.notices))
 
     def _page(self, calls: list[dict[str, Any]], seen: dict[str, str], current: _Pass, recent: datetime,
               notices: list[str]) -> list[Record]:

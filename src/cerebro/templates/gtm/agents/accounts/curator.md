@@ -83,7 +83,7 @@ with the meeting as the reason.
 
 Fetch channels from every Slack source each run. It returns the channels the
 source's file lists. When a listed channel belongs to one account, give that
-account the channel as a slack_channels key, so its article reads the whole
+account the channel as a slack_channel key, so its article reads the whole
 channel. A listed channel that no account has as a key, as find tells you by
 its id, and that belongs to one account is an admit signal: admit the account,
 the channel as the reason, under from your Slack channels (slack). Give no

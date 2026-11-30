@@ -1,7 +1,7 @@
 """Curation: which articles a collection holds.
 
-The working set is every article whose status is `active`. A record is in scope, and so extracted, when an article in
-the working set, in any collection, has one of its keys, as `in_scope` says.
+The working set is every article whose status is `active`. What a pass reads is the sources' floors and the agents'
+facts lines, as `reach` says: an article's keys reach a record only through a line that names them.
 
 A curator, `<collection>/curator.md`, runs on its collection through `compile.run_agent`, held to the compilation cap
 and recorded like any run. Its tools, on every run, are the five acts a caller has too, each naming its article by a
@@ -44,7 +44,7 @@ from .budget import Ledger
 from .caller import Caller
 from .clock import Clock, stamp, system_clock
 from .compile import agent_surface, drop_material, keep_judge, run_agent, unmirrored
-from .connector import Connector, Record
+from .connector import Connector
 from .errors import CerebroError
 from .evidence import Evidence, Item, KeepJudge, Starter, digest, gather
 from .facts import SAVED, Extraction, _utc
@@ -78,7 +78,6 @@ __all__ = [
     "Curated",
     "apply",
     "curator_order",
-    "in_scope",
     "proposing",
     "run_curator",
     "working_set",
@@ -114,16 +113,10 @@ class Curated:
 # -- the working set, and the order curators run in --------------------------------------------------------------------
 
 def working_set(store: Store) -> list[Identity]:
-    """Every article in the working set, in any collection: those `identity.working` holds, the same test `in_scope`
-    binds a record by, so what the app hands a connector as its bounds is what a pass extracts."""
+    """Every article in the working set, in any collection: those `identity.working` holds, whose keys bound what a
+    source read narrow lists."""
     return [article.identity for collection in store.collections() for article in store.query(collection)
             if working(store, article.identity.id)]
-
-
-def in_scope(store: Store, record: Record) -> bool:
-    """Whether some article in the working set, in any collection, has one of a listed record's keys."""
-    return any(working(store, id) for key, values in record.keys.items() for value in values
-               for id in store.bound(key, str(value)))
 
 
 def _reads(agent: Agent) -> set[str]:

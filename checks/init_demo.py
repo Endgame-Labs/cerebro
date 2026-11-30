@@ -64,7 +64,8 @@ ANSWERS = [
     row("Anthropic"), "ok-3333-4444-5555", None,                  # its second kept; Typesafe's is in the env
     row("Claude Desktop"), row("Install for me"),                      # clients: Claude Desktop written,
     row("Codex"), None, None,                                          # Codex, held for another folder, left
-]                                                                      # the first run starts with no question
+    "",                                                                # the first run's preview days by default
+]
 
 
 class Recording:
@@ -171,8 +172,8 @@ def frames(dark: bool | None) -> str:
             out += ["-- the steps it shows --", "", *what, ""]
         elif kind == "lobby":
             out += ["-- the sources: connect's own lobby, framed by checks/connect_demo.py --", ""]
-        elif kind == "first run":  # discovery starts with no question; the choice after it is the run's own screen
-            out += ["-- the first run: cerebro serve --once starts, with no question --", ""]
+        elif kind == "first run":  # discovery starts; the choice after it is the run's own screen
+            out += ["-- the first run: cerebro serve --once starts --", ""]
         elif len(out) > 1 and out[-2].endswith(": "):  # a line asked straight after another joins its group
             out[-1:] = [*hard_wrap(what, WIDTH - 1), ""]
         else:  # a line longer than the terminal wraps, as the terminal wraps it

@@ -95,12 +95,35 @@ A source is one file, `sources/<name>.yaml`. The file's name is the source's nam
 
 | Key | What it does | Taken by |
 |---|---|---|
-| `window:` | How far back to read, as `window: { behind: 30d }`. Most kinds read 90 days by default. | Every kind but `database` |
-| `freshness:` | How often `cerebro serve` checks the source, as `freshness: 1h`. 15 minutes by default. | Every kind but `database` |
-| `extract:` | `facts` turns each record into facts. `records` reads none of its text, only the fields a source maps. Either way each field becomes one fact, such as "The status of Atlas is In review.", dated by its record's time, or by when it is read if the record has none or its time is still ahead. The same value again adds no fact and keeps the date it had, for one small model call at most. A changed value replaces the old fact. No pass writes a field onto an article: its curator and its agents do, from those facts. | Every kind but `database` |
+| `ingest:` | Which records the source reads with no agent asking: `all`, a range such as `last_90_days`, a list of ranges, or `none`. `last_90_days` by default, `all` for `files`, and `[last_90_days, next_14_days]` for `calendar`. | Every kind but `database` |
+| `default_window:` | How far back a line of an agent file reaches on this source when the line names no `window:`: a range, a list of ranges, or `all`. `last_90_days` by default, `all` for `files`, and `[last_90_days, next_14_days]` for `calendar` and `salesforce`. | Every kind but `database` |
+| `refresh:` | How often `cerebro serve` checks the source, as `refresh: 1h`. 15 minutes by default. | Every kind but `database` |
+| `extract:` | `facts` or `records`. `facts` turns each record into facts. `records` reads none of its text, only the fields a source maps. Either way each field becomes one fact, such as "The status of Atlas is In review.", dated by its record's time, or by when it is read if the record has none or its time is still ahead. The same value again adds no fact and keeps the date it had, for one small model call at most. A changed value replaces the old fact. No pass writes a field onto an article: its curator and its agents do, from those facts. | Every kind but `database` |
 | `owner:` | Whose source it is: `me`, the default, or a colleague's email | `calendar`, `github`, `gmail`, `granola`, `linear` and `slack` |
 
-A record is read into facts once an article has one of its keys, or was admitted from it. A file's header lines, such as `Account: Acme`, are keys it carries, so an article with the key `account: Acme` reads it.
+A source reads two things: every record its `ingest:` holds, and the records the facts lines of your agent files reach. A record with no date of its own is inside every range. A file's header lines, such as `Account: Acme`, are keys it carries, so an article with the key `account: Acme` reads its facts through a line about it.
+
+```yaml
+# sources/gong.yaml
+ingest: last_90_days
+# sources/calendar.yaml
+ingest: [last_90_days, next_14_days]
+# sources/gmail.yaml
+ingest: none                  # only what agents' lines reach
+default_window: last_180_days # how far back a windowless agent line reaches
+```
+
+A source lists as far back as the longest of its `ingest:`, its `default_window:` and the window of each line that reaches it. `cerebro status` shows what each source reads.
+
+Each kind gives its records a key of their own, so a line can read one thing, as `about: { gmail_thread: "1800000000000000000" }` reads one email thread:
+
+| Kind | Its own key |
+|---|---|
+| `files` | `file`: the file's path, which each row of it carries too |
+| `gmail` | `gmail_thread`: the thread's id |
+| `slack` | `slack_channel`: the channel's id and name, and `slack_thread`: the channel and the thread's first message |
+| `salesforce` | `salesforce_id`: a record's own id, which a task, an event or an email carries beside what it is logged on |
+| `granola` | `granola_meeting_id`: the meeting's id |
 
 A key a kind doesn't take stops the file from loading, with a line that names it and says where it goes:
 
@@ -114,7 +137,7 @@ A `files` source can make one record from each row of a CSV, JSON Lines or JSON 
 
 ```yaml
 kind: files
-window: { behind: 90d }
+ingest: last_90_days
 select:
   - glob: "exports/usage/*.csv"
     rows: csv             # one record per row, and jsonl or json work the same way
@@ -199,7 +222,7 @@ grant select on reporting.things to cerebro_reader;
 
 ## Good to know
 
-- **Under `cerebro serve`, a source is checked every 15 minutes,** or as its `freshness:` says. `cerebro serve --once` and `cerebro distill` check every source now.
+- **Under `cerebro serve`, a source is checked every 15 minutes,** or as its `refresh:` says. `cerebro serve --once` and `cerebro distill` check every source now.
 - **Cerebro keeps no copy of a record's text** from a connected service. It asks the source again when it needs it.
 - **A call keeps who said each line.** Each quote from a `gong` call names its speaker, as `Jane Doe`, so a query's `speaker:` finds what one person said.
 - **Other kinds name no speaker.** A line such as `Account: Acme` in a file or a note is never read as someone speaking.

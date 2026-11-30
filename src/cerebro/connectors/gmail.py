@@ -7,8 +7,8 @@ record and never an article.
 A record's id is the message's X-GM-MSGID, which Gmail never changes, and its url opens it in Gmail. Its revision is
 a hash of its header block and its size, so it holds when Gmail renumbers the mailbox and moves when the message's
 bytes do. Its time is its Date line, else when it arrived. Its keys are the addresses of the people on it and their
-domains, never yours or your company's, which the caller hands in, and never a public mail service's domain. It links
-to its thread. Bulk mail, by its headers, is no record.
+domains, never yours or your company's, which the caller hands in, and never a public mail service's domain, and its
+thread's id under `gmail_thread`. It links to its thread. Bulk mail, by its headers, is no record.
 
 A listing reads headers alone, in pages, from a cursor that carries the mailbox's UIDVALIDITY and the UID and
 message id of each message seen, and no text. A pass searches the window, as far back as the source's depth, 90
@@ -270,7 +270,7 @@ class GmailConnector(Connector):
         block = self._block(item)
         headers = parse_headers(block)
         when = headers.date or item.arrived
-        keys = address_keys((a.email for a in headers.participants()), self.ours)
+        keys = address_keys((a.email for a in headers.participants()), self.ours) | {"gmail_thread": [str(item.thrid)]}
         lines = [f"{name}: {' '.join(value.split())}\n" for name, value in (
             ("From", ", ".join(a.format() for a in headers.from_)), ("To", ", ".join(a.format() for a in headers.to)),
             ("Cc", ", ".join(a.format() for a in headers.cc)),

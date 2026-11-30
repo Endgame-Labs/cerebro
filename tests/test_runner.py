@@ -26,11 +26,12 @@ NOTES = [Record(id=f"n{n}", source="notes", revision="1", at="2026-11-10T09:00:0
 
 def workspace(tmp_path: Path, heartbeat: str = "[change]", extraction: FakeExtraction | None = None,
           notes: FakeConnector | None = None, clock: Clock | None = None, settings: str = "{}\n",
-          run: AgentRun | None = None) -> Cerebro:
+          run: AgentRun | None = None, line: str = "query: { from: facts, source: notes }") -> Cerebro:
+    """A workspace whose weekly report reads its evidence `line`, by default every note."""
     (tmp_path / "agents" / "reports").mkdir(parents=True, exist_ok=True)
     (tmp_path / "settings.yaml").write_text(settings)
     (tmp_path / "agents" / "reports" / "weekly.md").write_text(
-        f"---\nevidence:\n  - query: {{ from: facts, source: notes }}\nheartbeat: {heartbeat}\n---\n\n# Output\n\n## Summary\n")
+        f"---\nevidence:\n  - {line}\nheartbeat: {heartbeat}\n---\n\n# Output\n\n## Summary\n")
     return Cerebro(tmp_path, store=desk(), extraction=extraction, clock=clock,
                    connectors=[notes or FakeConnector("notes", NOTES)],
                    agent_run=run or ScriptedRun(lambda prompt: cited(prompt), clock=clock))
@@ -454,7 +455,7 @@ def test_a_curator_runs_before_extraction_and_only_what_it_admits_is_extracted(t
                          calls=[("admit", {"article": "notes/alpha",
                                            "frontmatter": {"title": "Alpha", "identity": {"topic": ["alpha"]}},
                                            "reason": "asked for"})])
-    cerebro = workspace(tmp_path, extraction=FakeExtraction(), notes=notes, run=admits)
+    cerebro = workspace(tmp_path, extraction=FakeExtraction(), notes=notes, run=admits, line=ABOUT_NOTES)
     result = cerebro.run_once()
     assert result.due["notes/curator"] == "change" and "notes/curator" not in result.failed
     assert cerebro.store.article("notes/alpha").identity.keys == {"topic": ["alpha"]}
@@ -499,7 +500,7 @@ def test_a_held_record_is_extracted_once_its_article_is_admitted(tmp_path: Path)
     (tmp_path / "agents" / "notes" / "curator.md").write_text("---\nauthority: { admit: true, archive: true, merge: true, split: true }\n---\nKeep notes.\n")
     notes = FakeConnector("notes", [Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z",
                                            body="Beta shipped.", keys={"topic": ["beta"]})], ingest=("none",))
-    cerebro = workspace(tmp_path, extraction=FakeExtraction(), notes=notes)
+    cerebro = workspace(tmp_path, extraction=FakeExtraction(), notes=notes, line=ABOUT_NOTES)
     assert cerebro.run_once().extracted == 0 and [r.id for r in cerebro.store.unread("notes")] == ["n1"]
     cerebro.store.create(Identity("notes/beta", "notes", "Beta", {"topic": ["beta"]}))
     again = cerebro.run_once()
@@ -540,11 +541,15 @@ def test_an_agent_another_pass_holds_waits_and_a_lapsed_lease_lets_it_run(tmp_pa
     assert cerebro.store.state("lease:reports/weekly") is None
 
 
+ABOUT_NOTES = "facts: { about: notes/* }"  # reads only the notes that carry a key of an article of notes
+
+
 def curated_notes(tmp_path: Path, records: list[Record], **options: Any) -> Cerebro:
-    """A workspace whose notes curator keeps the notes collection, so a record bound to no article of it is held."""
+    """A workspace whose notes curator keeps the notes collection, and whose report reads only the notes that carry a
+    key of one of its articles."""
     (tmp_path / "agents" / "notes").mkdir(parents=True, exist_ok=True)
     (tmp_path / "agents" / "notes" / "curator.md").write_text("---\nauthority: { admit: true, archive: true, merge: true, split: true }\n---\nKeep notes.\n")
-    return workspace(tmp_path, notes=FakeConnector("notes", records, ingest=("none",)), **options)
+    return workspace(tmp_path, notes=FakeConnector("notes", records, ingest=("none",)), line=ABOUT_NOTES, **options)
 
 
 def note(id: str, topic: str, body: str = "A note.", **fields: Any) -> Record:
@@ -627,7 +632,8 @@ def test_a_note_no_article_has_a_key_of_stays_unread_with_no_curator_and_is_read
     (tmp_path / "agents" / "projects").mkdir(parents=True)
     (tmp_path / "settings.yaml").write_text("{}\n")
     (tmp_path / "agents" / "projects" / "launch.md").write_text(
-        "---\nevidence:\n  - facts: { window: last_90_days }\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n")
+        "---\nevidence:\n  - facts: { about: projects/*, window: last_90_days }\nheartbeat: [change]\n---\n\n"
+        "# Output\n\n## Summary\n")
     note = Record(id="local/sync.md", source="local", revision="1", at="2026-11-12", keys={"project": ["Launch"]},
                   body="Priya Raman moved the launch.")
     other = Record(id="local/other.md", source="local", revision="1", at="2026-11-12", keys={"project": ["Orion"]},
@@ -684,6 +690,7 @@ def test_read_counts_the_facts_last_said_after_the_articles_last_run_and_none_sa
     notes.add(Record(id="later", source="notes", revision="1", at="2026-11-18T10:00:00Z", body="Said later.", keys=WEEKLY))
     notes.add(Record(id="older", source="notes", revision="1", at="2026-11-01T09:00:00Z", body="Said before.",
                      keys=WEEKLY))  # extracted after the run, and said before it
+    hands.move(hours=2)
     cerebro.run_once(agents=False)
     read = cerebro.lookup.read(you, ["reports/weekly"])
     assert read.facts_since_compiled == {"reports/weekly": 1}

@@ -25,7 +25,7 @@ from cerebro.fakes import FakeChanges, FakeConnector, FakeExtraction
 
 NAME = "things"
 T0 = datetime(2026, 11, 2, 9, 0, tzinfo=UTC)
-CURATOR = "---\nheartbeat: [change]\n---\nKeep things.\n"
+READER = "---\nevidence:\n  - facts: { about: things/* }\n---\n\n# Output\n\n## Summary\n"  # what reaches the records
 
 
 @pytest.fixture(autouse=True)
@@ -56,13 +56,13 @@ class _Logged:
 
 class Plain(_Logged, FakeConnector):
     def __init__(self, records: list[Record]) -> None:
-        super().__init__(NAME, records)
+        super().__init__(NAME, records, ingest=("none",))
         self.down, self.gets = set(), []
 
 
 class Changes(_Logged, FakeChanges):
     def __init__(self, records: list[Record]) -> None:
-        super().__init__(NAME, records)
+        super().__init__(NAME, records, ingest=("none",))
         self.down, self.gets = set(), []
 
 
@@ -125,15 +125,15 @@ def _pass(setup: Setup, at: datetime) -> runner.PassResult:
 
 def _setup(root: Path, *, kind: str = "facts", was: str = "facts", lister: str = "plain", scope: bool = True,
            first_run: bool = False, cap: bool = False) -> Setup:
-    """A workspace whose source `things` holds a record in every state a pass knows: new, revised, unchanged, removed,
-    failed last time and still there, or since removed, or now out of scope, or now held for the first run, held and
-    still out of scope, held and in scope now, out of scope, bound only to an archived article, and one whose fields
-    the source maps. Its records were `was` and are `kind` now."""
+    """A workspace whose source `things` reads only what a line about its articles reaches, and holds a record in
+    every state a pass knows: new, revised, unchanged, removed, failed last time and still there, or since removed,
+    or now unreached, unread and still unreached, unread and reached now, unreached, carrying only an archived
+    article's key, and one whose fields the source maps. Its records were `was` and are `kind` now."""
     (root / "sources").mkdir(parents=True)
     (root / "settings.yaml").write_text("timezone: UTC\n")
-    curator = root / "agents" / NAME / "curator.md"
-    curator.parent.mkdir(parents=True)
-    curator.write_text(CURATOR)
+    reader = root / "agents" / NAME / "reader.md"
+    reader.parent.mkdir(parents=True)
+    reader.write_text(READER)
     records = [_record("unchanged", was, "alpha"), _record("revised", was, "alpha"), _record("removed", was, "alpha"),
                _record("failed-still", was, "alpha"), _record("failed-gone", was, "alpha"),
                _record("failed-out", was, "delta"), _record("failed-held", was, "gamma"),
@@ -163,12 +163,12 @@ def _setup(root: Path, *, kind: str = "facts", was: str = "facts", lister: str =
     for record in source.records.values():
         record.extract = kind
     if not scope:
-        curator.unlink()
+        reader.unlink()
     with Cerebro(root, connectors=[source]) as workspace:
         if first_run:
             workspace.store.set_state(FIRST_RUN_KEY, {"status": "proposing"})
         assert workspace.store.state(f"failed:{NAME}") or was != "facts", "a record waits to be tried again"
-        assert workspace.store.state(f"held:{NAME}"), "a record is held"
+        assert workspace.store.unread(NAME), "a record is unread"
     if cap:
         (root / "settings.yaml").write_text("timezone: UTC\nbudget:\n  extraction_daily_usd: 0.000000001\n")
         with Cerebro(root, connectors=[source]) as workspace:
@@ -177,7 +177,7 @@ def _setup(root: Path, *, kind: str = "facts", was: str = "facts", lister: str =
     setup.ids = sorted({*source.records, "removed", "failed-gone", "held-gone"})
     with Cerebro(root, connectors=[source]) as workspace:
         setup.failed = list(workspace.store.state(f"failed:{NAME}") or [])
-        setup.held = [row["id"] for row in workspace.store.state(f"held:{NAME}") or []]
+        setup.held = [record.id for record in workspace.store.unread(NAME) if record.id not in setup.failed]
     return setup
 
 
@@ -198,18 +198,16 @@ class Did:
     held: list[str]
     failed: list[str]
     refused: set[str]
-    let_go: int
 
 
 def _did(setup: Setup, monkeypatch: pytest.MonkeyPatch) -> Did:
     gets, reads = len(setup.source.gets), len(setup.facts.read)
     result = _pass(setup, setup.at)
     with Cerebro(setup.root, connectors=[setup.source]) as workspace:
-        held = [row["id"] for row in workspace.store.state(f"held:{NAME}") or []]
         failed = list(workspace.store.state(f"failed:{NAME}") or [])
-    let_go = sum(int(m.group(1)) for line in result.notices if (m := re.search(r"(\d+) unread records past", line)))
+        held = [record.id for record in workspace.store.unread(NAME) if record.id not in failed]
     return Did(set(setup.source.gets[gets:]), set(setup.facts.read[reads:]), held, failed,
-               {key.rsplit("/", 1)[-1] for key, why in result.failed.items() if "BudgetSpent" in why}, let_go)
+               {key.rsplit("/", 1)[-1] for key, why in result.failed.items() if "BudgetSpent" in why})
 
 
 def _count(output: str, pattern: str) -> int:
@@ -218,8 +216,8 @@ def _count(output: str, pattern: str) -> int:
 
 def _tie(setup: Setup, output: str, did: Did) -> list[str]:
     """Each place where what the check printed is not what the pass did, as a line; none when they agree."""
-    rows = {m.group(1): m.group(2) for m in re.finditer(r"^record    (\S+)\s+(?:\S+\s+)?(for the next pass.*|held: .*|"
-                                                         r"let go: .*)$", output, re.MULTILINE)}
+    rows = {m.group(1): m.group(2) for m in re.finditer(r"^record    (\S+)\s+(?:\S+\s+)?(for the next pass.*)$", output,
+                                                         re.MULTILINE)}
     off = [f"a row no line of this test reads: {line}" for line in output.splitlines()
            if line.startswith("record    ") and line.split()[1] not in rows]
     for id, said in rows.items():
@@ -235,11 +233,7 @@ def _tie(setup: Setup, output: str, did: Did) -> list[str]:
         elif said.startswith(sources_check.GOT_NOTHING):
             ok = got and not read
         elif said == sources_check.REFUSED:
-            ok = got and not read and id in did.failed and id not in did.refused
-        elif said.startswith("held: "):
             ok = not got and not read and id in did.held
-        elif said == sources_check.LET_GO:
-            ok = not got and id not in did.held
         else:
             ok = False
         if not ok:
@@ -251,12 +245,6 @@ def _tie(setup: Setup, output: str, did: Did) -> list[str]:
         off.append(f"the check says {waiting} wait to be taken in; the pass read {sorted(did.read)}")
     if re.search(r"takes (it|them) in", output) and not did.read:
         off.append("the check names a command that takes records in; the pass read none")
-    held = _count(output, r"^held      (\d+) records? stays? held")
-    first = [id for id in did.held if id in setup.held] if setup.first_run else []  # the rest no article reads
-    if held != len(first):
-        off.append(f"the check says {held} stay held for the first run; the pass holds {len(first)}")
-    if _count(output, r"^unread    (\d+) unread records? past the bound") != did.let_go:
-        off.append(f"the check's let go line is not the pass's {did.let_go}")
     if _count(output, r"^refused   (\d+) records?") != len(did.refused):
         off.append(f"the check refuses another number than the pass's {sorted(did.refused)}")
     only = {id for id, said in rows.items() if said.startswith(sources_check.UNREAD)}
@@ -267,9 +255,9 @@ def _tie(setup: Setup, output: str, did: Did) -> list[str]:
 
 SETUPS = {
     **{f"{kind}-{lister}-{'scope' if scope else 'noscope'}": {"kind": kind, "was": kind, "lister": lister, "scope": scope}
-       for kind in ("facts", "records", "none") for lister in ("plain", "changes", "full") for scope in (True, False)},
+       for kind in ("facts", "records") for lister in ("plain", "changes", "full") for scope in (True, False)},
     **{f"{kind}-after-facts-{lister}": {"kind": kind, "was": "facts", "lister": lister}
-       for kind in ("records", "none") for lister in ("plain", "full")},
+       for kind in ("records",) for lister in ("plain", "full")},
     **{f"{kind}-first-run-{lister}": {"kind": kind, "was": kind, "lister": lister, "first_run": True}
        for kind in ("facts", "records") for lister in ("plain", "full")},
     "facts-cap-spent-plain": {"cap": True},
@@ -287,22 +275,9 @@ def test_each_line_of_the_check_is_what_the_next_pass_does(name: str, tmp_path: 
     assert _tie(setup, output, _did(setup, monkeypatch)) == [], output
 
 
-def test_past_the_bound_the_check_lets_go_the_records_the_pass_lets_go(tmp_path: Path,
-                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(runner, "HELD_MAX", 3)
-    setup = _setup(tmp_path / "w")
-    for n in range(3):
-        setup.source.add(_record(f"z-out-{n}", "facts"))
-    output = _check(setup, monkeypatch)
-    did = _did(setup, monkeypatch)
-    assert did.let_go and len(did.held) == 3, did
-    assert "past the bound of 3 are let go" in output, output
-    assert _tie(setup, output, did) == [], output
-
-
-def _kind_before_scope(workspace: Any, record: Record | str, ahead: runner.Ahead | None = None) -> runner.Decision:
+def _kind_before_scope(workspace: Any, record: Record | str, ahead: Any = None) -> runner.Decision:
     """The pass's decision with its test of what a source extracts into moved ahead of its test of scope."""
-    if isinstance(record, Record) and ahead is not None and record.extract in ("records", "none"):
+    if isinstance(record, Record) and ahead is not None and record.extract == "records":
         return runner.Decision(runner.NOTHING, f"its source extracts it into {record.extract}")
     return REAL_DECIDE(workspace, record, ahead)
 
@@ -310,7 +285,7 @@ def _kind_before_scope(workspace: Any, record: Record | str, ahead: runner.Ahead
 REAL_DECIDE = runner.decide
 
 
-@pytest.mark.parametrize("name", ["records-plain-scope", "none-full-scope"])
+@pytest.mark.parametrize("name", ["records-plain-scope", "records-full-noscope"])
 def test_when_the_pass_decides_otherwise_the_check_says_so_too(name: str, tmp_path: Path,
                                                               monkeypatch: pytest.MonkeyPatch) -> None:
     before = _check(_setup(tmp_path / "a", **SETUPS[name]), monkeypatch)
@@ -322,10 +297,10 @@ def test_when_the_pass_decides_otherwise_the_check_says_so_too(name: str, tmp_pa
     assert _tie(setup, output, _did(setup, monkeypatch)) == [], output
 
 
-NAMES = {"in_scope", "bound_to", "working", "in_first_run", "proposing", "FIRST_RUN_KEY", "KEY", "HELD_MAX", "session"}
+NAMES = {"bound_to", "working", "in_first_run", "proposing", "FIRST_RUN_KEY", "KEY", "session"}
 ATTRIBUTES = NAMES | {"ledger", "may_spend", "extract", "kind", "status", "role", "into", "target", "keys", "agents",
                       "fields", "body", "revision", "lists_nothing"}
-ALLOWED = {("refusal", "lists_nothing"), ("check", "in_first_run"), ("_lines", "HELD_MAX"),
+ALLOWED = {("refusal", "lists_nothing"), ("check", "in_first_run"),
            ("_since", "kind"), ("_plan", "into"), ("curate", "ledger"),
            *(("_curators", name) for name in ("into", "agents", "role", "target", "proposing"))}
 # `_since` reads a source's kind to say its window; `_plan` keeps the collection a held record waits on; `_curators`
@@ -345,6 +320,8 @@ def test_an_id_left_to_try_again_that_is_not_text_is_tried_by_the_check_as_by_th
     (root / "settings.yaml").write_text("timezone: UTC\n")
     source = Plain([Record(id=5, source=NAME, revision="1", body="text", keys={"topic": ["alpha"]})])  # type: ignore[arg-type]
     source.down = {5}  # type: ignore[arg-type]
+    (root / "agents" / NAME).mkdir(parents=True)
+    (root / "agents" / NAME / "reader.md").write_text(READER)
     _article(root, source, "things/alpha", "alpha")
     setup = Setup(root, source, Facts(), T0 + timedelta(hours=1), "facts")
     _pass(setup, T0)
@@ -360,8 +337,8 @@ def test_with_all_the_ids_left_to_try_again_are_said_as_the_pass_tries_them(
     monkeypatch.setattr(cli, "open_workspace", lambda folder: Cerebro(setup.root, connectors=[setup.source],
                                                                   clock=lambda: setup.at))
     done = CliRunner().invoke(main, ["sources", "check", NAME, "--all", "--workspace", str(setup.root)])
-    assert re.search(r"^record    failed-out\s+facts  for the next pass, which tries it again$", done.output,
-                     re.MULTILINE), done.output
+    assert re.search(r"^record    failed-still\s+facts  for the next pass, which tries it again$", done.output,
+                     re.MULTILINE) and "failed-out" not in done.output, done.output  # nothing reaches it now
 
 
 class Breaking(FakeConnector):

@@ -12,7 +12,7 @@ from test_first_run_structure import by_record, lay_out_workspace, loose_and_its
 
 from cerebro.first_run import KEY, Choices, run
 
-MEMBERS = "---\nevidence:\n  - query: { from: facts }\nheartbeat: [daily]\n---\n\nKeep the members.\n"
+MEMBERS = "---\nevidence:\n  - facts: { about: members/* }\nheartbeat: [daily]\n---\n\nKeep the members.\n"
 
 
 # -- a curator with nothing to weigh, and no source that answers questions, is left out with no model call
@@ -24,7 +24,7 @@ def test_a_curator_that_fetches_nothing_and_has_nothing_to_weigh_is_not_asked_an
 
     root = lay_out_workspace(tmp_path)
     (root / "agents" / "members").mkdir()
-    (root / "agents" / "members" / "curator.md").write_text(MEMBERS)  # no record goes into members
+    (root / "agents" / "members" / "curator.md").write_text(MEMBERS)  # no fact is about a member
     said: list[str] = []
     script = Script({"things/curator": [], "parts/curator": []})
     with open_it(root, script, source=Mute) as workspace:
@@ -32,7 +32,7 @@ def test_a_curator_that_fetches_nothing_and_has_nothing_to_weigh_is_not_asked_an
         assert workspace.store.state(KEY)["lists"]["members/curator"]["state"] == "empty"
         shown = lines(LocalApproval(workspace).pile())
         run(workspace, choose=Choices.starter, say=said.append)
-    assert script.ran == []  # neither at discovery nor after the build
+    assert "members/curator" not in script.ran  # neither at discovery nor after the build
     assert not any("members" in line for line in [*said, *shown])  # never shown as reviewing, nor on the list
 
 

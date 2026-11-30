@@ -40,7 +40,7 @@ def files_source(*select: Select, behind: str = "") -> SourceFile:
 
 def expected(path: str, text: str, at: str = "", keys: dict[str, list[str]] | None = None) -> Record:
     return Record(id=path, source="local", revision="sha256:" + hashlib.sha256(text.encode()).hexdigest(), at=at,
-                  url=path, keys=keys or {}, body=content(text), extract="facts")
+                  url=path, keys=(keys or {}) | {"file": [path]}, body=content(text), extract="facts")
 
 
 @pytest.fixture
@@ -187,7 +187,8 @@ def test_ids_urls_and_keys_can_come_from_the_entrys_templates_and_a_later_entry_
     record = make(root, source).get("note:notes/review.txt")
     assert record.at == "2026-11-03"
     assert record.url == "https://files.example/notes/review.txt"
-    assert record.keys == {"origin": ["notes/review.txt"]} and record.fields == {"kind": "note"}
+    assert record.keys == {"file": ["notes/review.txt"], "origin": ["notes/review.txt"]}
+    assert record.fields == {"kind": "note"}
     listed = {r.id: r for r in every_page(make(root, source)).records}
     assert sorted(listed) == ["note:notes/review.txt", "notes/review.txt"]
     assert listed["notes/review.txt"].fields == {"kind": "later"}
@@ -210,7 +211,7 @@ def test_a_file_under_home_goes_by_a_path_from_home_and_a_glob_may_name_one_file
     listed = every_page(connector).records
     assert [(r.id, r.url) for r in listed] == [("notes/review.txt", "notes/review.txt"),
                                                ("~/notes/my plan.md", "~/notes/my%20plan.md")]
-    assert connector.get("~/notes/my plan.md").keys == {"topic": ["Vega"]}
+    assert connector.get("~/notes/my plan.md").keys == {"topic": ["Vega"], "file": ["~/notes/my plan.md"]}
 
 
 def test_a_link_is_judged_by_its_target_and_a_clashing_id_or_odd_name_reads_nothing(root: Path) -> None:
@@ -269,7 +270,8 @@ def test_a_line_of_one_outside_and_one_own_party_gives_one_key_one_outside_domai
 
     (root / "notes/sync.md").write_text("With: Lee Park <lee@cedar.example>, Kim Vale <kim@ours.example>\n\nSynced.\n")
     record = make(root, ours=Ours(domains=("ours.example",))).get("notes/sync.md")
-    assert record.keys == {"with": ["Lee Park, Kim Vale"], "email": ["lee@cedar.example"], "domain": ["cedar.example"]}
+    assert record.keys == {"with": ["Lee Park, Kim Vale"], "file": ["notes/sync.md"], "email": ["lee@cedar.example"],
+                           "domain": ["cedar.example"]}
     assert record.fields["ours"] == ["Kim Vale"]
 
 
@@ -278,7 +280,8 @@ def test_an_own_address_binds_nothing_and_a_bare_one_leaves_the_line(root: Path)
 
     (root / "notes/own.md").write_text("With: kim@ours.example, lee@cedar.example\n\nOurs.\n")
     record = make(root, ours=Ours(domains=("ours.example",))).get("notes/own.md")
-    assert record.keys == {"with": ["lee@cedar.example"], "email": ["lee@cedar.example"], "domain": ["cedar.example"]}
+    assert record.keys == {"with": ["lee@cedar.example"], "file": ["notes/own.md"], "email": ["lee@cedar.example"],
+                           "domain": ["cedar.example"]}
     assert not any("ours.example" in value for values in record.keys.values() for value in values)
     assert record.fields["ours"] == ["kim@ours.example"]  # no name given: the address, kept apart from every key
 
@@ -288,7 +291,7 @@ def test_a_line_of_names_alone_stays_as_written_and_names_no_own_party(root: Pat
 
     (root / "notes/names.md").write_text("With: Lee Park, Kim Vale\n\nNames only.\n")
     record = make(root, ours=Ours(domains=("ours.example",))).get("notes/names.md")
-    assert record.keys == {"with": ["Lee Park, Kim Vale"]} and "ours" not in record.fields
+    assert record.keys == {"with": ["Lee Park, Kim Vale"], "file": ["notes/names.md"]} and "ours" not in record.fields
 
 
 def test_the_connector_reads_your_domains_from_the_workspace_when_it_is_not_told_them(root: Path) -> None:
@@ -370,9 +373,9 @@ def test_a_csv_row_is_a_record_with_its_templates_filled_and_its_text_leaves_out
                                 identity={"thing_id": "{row.thing_id}"},
                                 fields={"seats_active": "{row.seats}", "last_login": "{row.login}"}))
     assert [(r.id, r.url, r.keys, r.fields, r.body, r.extract) for r in records] == [
-        ("thing-A1", "data/usage.csv#L2", {"thing_id": ["A1"]},
+        ("thing-A1", "data/usage.csv#L2", {"file": ["data/usage.csv"], "thing_id": ["A1"]},
          {"seats_active": "42", "last_login": "2026-10-09"}, "thing_id: A1\nseats: 42\nlogin: 2026-10-09\n", "records"),
-        ("thing-A2", "data/usage.csv#L3", {"thing_id": ["A2"]},
+        ("thing-A2", "data/usage.csv#L3", {"file": ["data/usage.csv"], "thing_id": ["A2"]},
          {"seats_active": "", "last_login": "2026-10-11"}, "thing_id: A2\nlogin: 2026-10-11\n", "records")]
     assert all(r.revision.startswith("sha256:") for r in records)
 
@@ -617,15 +620,14 @@ def test_a_rows_at_reads_each_date_form_it_takes(root: Path) -> None:
 WHOLE_RECORDS = [
     ["id:n/a b+c@d.md:1", "n/a%20b%2Bc%40d.md",
      "sha256:3592c1c834e26d11c62673972a8ca8f0e9e2ff47137c6aa7ed8bd79529066881", "2026-11-01",
-     {"topic": ["Apollo"], "origin": ["b+c@d.md"], "email": ["b+c@d.md"], "domain": ["d.md"]},
+     {"topic": ["Apollo"], "file": ["n/a b+c@d.md"], "origin": ["b+c@d.md"], "email": ["b+c@d.md"], "domain": ["d.md"]},
      {"where": "n/a b+c@d.md#1"}],
     ["id:n/x?y#z.md:1", "n/x%3Fy%23z.md", "sha256:a2c064616af4c66c576821616646bdfad5556a263b4b007847605118971f4389",
-     "", {"origin": ["n/x?y#z.md"]}, {"where": "n/x?y#z.md#1"}],
+     "", {"file": ["n/x?y#z.md"], "origin": ["n/x?y#z.md"]}, {"where": "n/x?y#z.md#1"}],
     ["n/a b+c@d.md", "https://x.example/n/a%20b%2Bc%40d.md?p=n/a%20b%2Bc%40d.md#L1",
-     "sha256:3592c1c834e26d11c62673972a8ca8f0e9e2ff47137c6aa7ed8bd79529066881", "2026-11-01", {"topic": ["Apollo"]},
-     {}]]
-WHOLE_CURSOR = ("files1.eJxtzDEOwjAMBdCrIDOCoHZSK81SrpJ-J6gDYWApVL07ERISA_vTWwn3WuYrRQo6FMeYECyJlJ6O9Mi5UlxptljPaTcdcLHTzSI"
-              "37vpBwAjOZ1FjbvzDlvG5f31REnTqlTUVD1U09Bv9a7btDSPdKLI=")
+     "sha256:3592c1c834e26d11c62673972a8ca8f0e9e2ff47137c6aa7ed8bd79529066881", "2026-11-01",
+     {"topic": ["Apollo"], "file": ["n/a b+c@d.md"]}, {}]]
+WHOLE_CURSOR = ("files1.eJxtzDsOgzAMANCrVO5YROMkWE2W9irBThADYWDhI-5OVAmJgf3pbcBjTn0HHlSbFLlkHDXRGglQwRRjBr9BLz6_w6N98U_qQTwWbhqnGfljbNQkiIX_2fxdnuuJgmZFlpBCskzEBV2ju2bfDwu7KII=")
 
 
 def test_a_whole_file_entry_gives_its_ids_urls_revisions_and_cursor(tmp_path: Path) -> None:
@@ -708,7 +710,8 @@ def test_a_secret_in_a_row_is_masked_everywhere_and_an_id_that_holds_one_refuses
     seen = repr([listing.records, listing.notices, listing.cursor, record])
     assert secret not in seen
     assert [r.id for r in listing.records] == ["r1"]
-    assert record.keys == {"thing": ["k-[secret]"]} and record.url == "https://x.example/r/r1?k=k-%5Bsecret%5D"
+    assert record.keys == {"file": ["d/t.csv"], "thing": ["k-[secret]"]}
+    assert record.url == "https://x.example/r/r1?k=k-%5Bsecret%5D"
     assert any(line.startswith("d/t.csv line 3: its id holds a value the secrets store keeps, and the id is never "
                                "shown, so the row is not read")
                for line in listing.notices)
@@ -744,7 +747,7 @@ def test_a_rows_keys_and_fields_are_kept_as_the_file_writes_them(root: Path) -> 
                                        "contact": "{row.contact}"}, fields={"owner": "{row.owner}"}),
                       ours=Ours(addresses=("me@ourco.example",), domains=("ourco.example",)))
     (record,) = every_page(connector).records
-    assert record.keys == {"email": ["ada@client.example"], "owner_email": ["me@ourco.example"],
+    assert record.keys == {"file": ["d/t.csv"], "email": ["ada@client.example"], "owner_email": ["me@ourco.example"],
                            "contact": ["Ada Park <ada@client.example>"]}
     assert record.fields == {"owner": "me@ourco.example"}
 
@@ -824,13 +827,13 @@ def test_a_stored_value_wrapped_in_a_header_or_written_as_its_word_is_masked_bef
     for value in (token, phrase):
         low = value.lower()
         assert not [low[i:i + 6] for i in range(len(low) - 5) if low[i:i + 6] in seen.lower().replace("_", " ")]
-    assert records["notes/a.md"].keys == {"title": ["Deploy key [secret]"]}
+    assert records["notes/a.md"].keys == {"title": ["Deploy key [secret]"], "file": ["notes/a.md"]}
     assert records["notes/a.md"].body == "---\n---\nThe deploy moved."
-    assert records["notes/b.md"].keys == {"title": ["Door"]}
+    assert records["notes/b.md"].keys == {"title": ["Door"], "file": ["notes/b.md"]}
     assert records["notes/b.md"].body == "---\nk [secret]: yes\n---\nThe door moved."
     # ordinary text beside them, which only shares a part of a stored value, is kept as it is written
     assert records["notes/c.md"].keys == {"title": ["Deploy key Hq7vXk2mZ"], "k_grxwnt_prkzvl": ["yes"],
-                                          "owner": ["Ada Park"]}
+                                          "owner": ["Ada Park"], "file": ["notes/c.md"]}
     assert records["notes/c.md"].body == "---\n---\nThe Hq7vXk2mZ part and t9pRw4sNj8L part stay."
 
 
@@ -848,9 +851,11 @@ def test_a_header_line_whose_word_holds_a_value_stays_in_the_text_and_the_header
     mask = Scrubber.of([phrase, joined])
     connector = make(root, masks=lambda: mask)
     a, b = connector.get("notes/a.md"), connector.get("notes/b.md")
-    assert (a.at, a.keys) == ("2026-11-01", {"title": ["Door"], "owner": ["Ada Park"], "topic": ["Apollo"]})
+    assert (a.at, a.keys) == ("2026-11-01", {"title": ["Door"], "owner": ["Ada Park"], "topic": ["Apollo"],
+                                             "file": ["notes/a.md"]})
     assert a.body == "K [secret]: yes\n\nThe door moved."
-    assert (b.at, b.keys, b.body) == ("2026-11-01", {"title": ["Door"], "owner": ["Ada Park"], "topic": ["Apollo"]},
+    assert (b.at, b.keys, b.body) == ("2026-11-01", {"title": ["Door"], "owner": ["Ada Park"], "topic": ["Apollo"],
+                                                     "file": ["notes/b.md"]},
                                       "The door moved.")
 
 

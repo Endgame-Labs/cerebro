@@ -101,17 +101,16 @@ def test_a_pass_on_a_gtm_template_workspace_compiles_a_real_article_from_a_folde
         assert not workspace.refused
         first = workspace.run_once()
 
-        # a curator admits; the record its key binds is in scope, and the one bound to nothing is held
+        # a curator admits, and the folder is read whole: the note with the article's key is the article's
         acme = workspace.store.article("accounts/acme-corp")
         assert acme is not None and acme.identity.keys == {"domain": ["acme.example"]}
-        assert first.listed == {"local": 2, "crm": 1} and first.extracted == 2  # a note's fact, the crm's stage; team failed
+        assert first.listed == {"local": 2, "crm": 1} and first.extracted == 3  # two notes' facts, the crm's stage; team failed
         line = first.failed["sources/team"]  # a source with no login says what to add, and the pass goes on
         assert "\n" not in line and line.endswith("run cerebro connect team")
         assert set(first.failed) == {"sources/team"}  # its stand-in writes no index: it ran and wrote nothing
         assert first.ran["digests/index"].startswith("it said there is nothing to write")
         # no deal yet: it is run all the same, told it has nothing to cite
         assert "reports/pipeline" in [run.agent for run in first.runs] and "reports/pipeline" not in first.failed
-        assert facts.facts(record="local/globex.md") == []
         renewal = facts.facts(record="local/acme.md")[0]
         [stage] = facts.facts(record="crm:acme")  # the crm record's field, as a fact of its own
         assert stage.text == "The stage of crm:acme is Negotiation."  # no name of its own: named by its id

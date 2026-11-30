@@ -134,9 +134,11 @@ def ranges(names: Iterable[str], now: datetime, zone: tzinfo, fiscal_start: int 
 
 
 def inside(spans: tuple[Span, ...] | None, value: object, zone: tzinfo) -> bool:
-    """Whether a time falls in one of `spans`, as `ranges` gives them: every time does in None, and so does a value
-    that is no date or time, since an undated record is inside every range."""
-    return spans is None or read_time(value, zone) is None or any(holds(one, value, zone) for one in spans)
+    """Whether a time falls in one of `spans`, as `ranges` gives them, or at the moment one ends, so a range that ends
+    now holds what is dated now: every time does in None, and so does a value that is no date or time, since an
+    undated record is inside every range."""
+    read = read_time(value, zone)
+    return spans is None or read is None or any(holds(one, value, zone) or read[0] == one.end for one in spans)
 
 
 @dataclass(frozen=True)
@@ -150,10 +152,9 @@ class Depth:
     def reach(self, now: datetime) -> tuple[datetime | None, datetime]:
         """How far back and how far ahead a listing reaches at `now`: the earliest start of its ranges, None for no
         start, and their latest end, now at the least."""
-        spans = ranges(self.names, now, self.zone, self.fiscal_start)
-        if spans is None:
-            return None, now
-        start = None if not spans or any(one.start is None for one in spans) else min(one.start for one in spans)
+        spans = ranges([name for name in self.names if name != ALL], now, self.zone, self.fiscal_start) or ()
+        start = None if ALL in self.names or not spans or any(one.start is None for one in spans) \
+            else min(one.start for one in spans)
         return start, max([now, *(one.end for one in spans)])
 
 

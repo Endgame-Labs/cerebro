@@ -74,7 +74,7 @@ from .records import ACCEPTED, WAITING, NotAllowed, proposals, propose
 from .records import _slug as record_slug
 from .review import held_lines
 from .run import Run
-from .runner import PassResult, Progress, first_list, first_list_line, run_curators, run_pass
+from .runner import PassResult, Progress, _keep_stop, first_list, first_list_line, run_curators, run_pass
 from .shown import shown
 from .tree import Group, Row, arrange, plain, tree
 
@@ -1079,7 +1079,7 @@ def _run(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None, sa
         out.lines += [f"  {line}" for line in said_lines(pile)]
     out.lines += failures  # a curator that failed beside a list that went on: each a line to check
     lates: list[tuple[Pile | None, list[str]]] = []
-    out.result = _build(workspace, say, lambda: lates.append(late(workspace, say=say, ask_more=ask_more)))
+    out.result = _build(workspace, say, lambda built: lates.append(late(workspace, built, say=say, ask_more=ask_more)))
     out.late, cut = lates[0]
     out.lines += cut
     if out.late is not None:
@@ -1113,15 +1113,15 @@ def _admitted(pile: Pile, choices: Choices, applied: Applied) -> dict[str, Any]:
             "why": "\n".join(f"{coll}: {_n(count[coll], 'article')}" for coll in sorted(count))}
 
 
-def _build(workspace: Cerebro, say: Callable[[str], None] | None, then: Callable[[], Any] | None = None,
+def _build(workspace: Cerebro, say: Callable[[str], None] | None, then: Callable[[PassResult], Any] | None = None,
            only: list[str] | None = None) -> PassResult:
-    """Build, and run `then` after it, inside the build's progress."""
+    """Build, and run `then` on the build's pass after it, inside the build's progress."""
     _emit(workspace, "build", "start")
     result: PassResult | None = None
     try:
         result = build(workspace, say=say, only=only)
         if then is not None:
-            then()
+            then(result)
         return result
     finally:  # what this build warned of, for its own rows, before a later build's region takes the screen
         said = [] if result is None else [*result.warnings, *(f"{k}: {v}" for k, v in result.ran.items()),
@@ -1192,13 +1192,14 @@ def _merge(into: PassResult, more: PassResult) -> None:
     into.taken_back |= more.taken_back
 
 
-def late(workspace: Cerebro, *, say: Callable[[str], None] | None = None,
+def late(workspace: Cerebro, built: PassResult, *, say: Callable[[str], None] | None = None,
          ask_more: Callable[[float, float], bool] | None = None) -> tuple[Pile | None, list[str]]:
     """Ask once more, in proposal mode, each curator that had nothing to read at discovery, as one that reads facts
     and found none before they existed, and give the late list of those that proposed something, or None, with the
     lines to end with. A curator that took part in discovery stays out: its list was decided. One that failed there
     runs again on a later pass of `serve`, and a curator the cap cut runs when a person asks for it. The late runs count toward the first run's cap, checked before each: one the cap reaches runs only when
-    `ask_more` says to continue, and is otherwise cut, with the line that says how to ask it later."""
+    `ask_more` says to continue, and is otherwise cut, with the line that says how to ask it later. One a daily cap
+    holds waits for the next pass, and `built`, the build's pass, gives the stop line a pass gives."""
     tell = say or (lambda line: None)
     session = _state(workspace)
     if session is None:
@@ -1234,6 +1235,9 @@ def late(workspace: Cerebro, *, say: Callable[[str], None] | None = None,
             _save(workspace, session)
         if why := _failure(result, agent.id):
             tell(workspace.mask_every()(f"failed    {agent.id}: {why}"))
+        if agent.id in result.waiting_runs:
+            _merge(built, result)
+            _keep_stop(workspace, built, runs=True)
         ran.append(agent)
     out = []
     if cut:
