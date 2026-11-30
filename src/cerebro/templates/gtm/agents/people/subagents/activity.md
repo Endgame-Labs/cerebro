@@ -1,7 +1,7 @@
 ---
 heading: Recent activity         # its name says activity, and the article says this
 evidence:
-  - facts: { about: this, window: last_90_days }   # every class, since an ask is often classed as commercial terms or timeline
+  - facts: { about: this, window: last_90_days }   # every class, since a request is often classed as commercial terms or timeline
 heartbeat: [change, manual]
 ---
 
