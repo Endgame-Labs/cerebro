@@ -1347,7 +1347,8 @@ class _Composing:
                                "curator admits it, so compile one of the articles targets lists")
         self.own_read = digest(composer, self.lead + _read_before(c.lookup, store, composer, article))
         own_stamp = _stamp_of(self.own_read, *_returned(subs, self.held))
-        stale = [n for n, sub in enumerate(subs) if (sub.id == self.only if self.only else c.scheduled or c.taken_back or
+        every = c.scheduled and (c.by_hand or not composer.heartbeat)  # its own schedule word runs it alone
+        stale = [n for n, sub in enumerate(subs) if (sub.id == self.only if self.only else every or c.taken_back or
                                                      self.held[n].get("digest") != self.stamps[n])]
         due = self.instructed and (c.scheduled and not self.only or store.state(_read(composer, article)) != own_stamp)
         waits = not c.scheduled and not c.by_hand

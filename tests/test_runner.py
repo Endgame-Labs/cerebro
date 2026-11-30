@@ -78,7 +78,7 @@ def test_a_weekly_agent_runs_once_a_week_in_the_workspaces_zone_and_not_on_chang
     assert cerebro.run_once().compiled == ["reports/weekly"]
 
 
-def test_an_article_agent_with_subagents_and_instructions_runs_on_its_own_heartbeat_in_place_of_theirs(
+def test_an_article_agent_runs_on_its_own_heartbeat_in_place_of_its_subagents_and_runs_one_only_when_it_moved(
         tmp_path: Path) -> None:
     hands, notes, store = Hands(datetime(2026, 11, 16, 9, tzinfo=UTC)), FakeConnector("notes", NOTES), desk()
     folder = tmp_path / "agents" / "things"
@@ -97,6 +97,10 @@ def test_an_article_agent_with_subagents_and_instructions_runs_on_its_own_heartb
     hands.move(days=1)  # its subagent's evidence moved, and the article waits for its week
     waits = cerebro.run_once()
     assert waits.compiled == [] and waits.skipped["things/article"].startswith("heartbeat is weekly: it ran this period")
+    hands.move(days=6)  # its week: its subagent's evidence moved, so the subagent runs before it
+    assert [run.agent for run in cerebro.run_once().runs] == ["things/subagents/early", "things/article"]
+    hands.move(days=7)  # its next week, with nothing new: it runs alone
+    assert [run.agent for run in cerebro.run_once().runs] == ["things/article"]
 
 
 def test_under_serve_an_edited_agent_file_runs_on_the_next_pass_on_each_article_whatever_its_schedule(

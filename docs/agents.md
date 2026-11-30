@@ -244,9 +244,9 @@ Write the briefing as one text from the drafts, the most serious risk first.
 Say each thing once, and leave out a draft that adds nothing.
 ```
 
-- **`evidence`, `model`, `budget`, `min_grounding` and `heartbeat`** work as on any writer. Its heartbeat says when the article runs, and with none, its subagents' heartbeats do.
-- **When it hands in nothing,** the drafts land as they are. When its budget runs out before it hands in, the text it wrote last stands, or the drafts land if it has none.
-- **It hands in the whole article,** so each run can change all of it. To keep the drafts as they are, tell it when to hand in nothing.
+- **`evidence`, `tools`, `model`, `budget`, `min_grounding` and `heartbeat`** work as on any writer. Its heartbeat says when the article runs, and with none, its subagents' heartbeats do.
+- **When it hands in nothing,** the drafts land as they are if one is new since its last text, and otherwise its last text stands. When its budget runs out before it hands in, its last text stands, or the drafts land if it has none.
+- **It hands in the whole article,** so each run can change all of it.
 
 ## Article fields
 

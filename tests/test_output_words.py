@@ -127,12 +127,13 @@ def test_what_a_person_reads_of_a_joined_article_a_wait_and_the_new_refusals_say
     seen.append(_backs_off(store, agents["briefs/subagents/risks"], "briefs/acme", "sha256:x", now))
     (folder / "subagents" / "people.md").write_text(part.replace("---\nevidence", "---\nheading: Risks\nevidence"))
     seen += load_agents(tmp_path / "agents")[1]
-    (folder / "article.md").write_text("---\nsubagents: [risks]\ntarget: { from: notes }\n---\n\nA brief.\n")
-    try:
-        load_agent(folder / "article.md", tmp_path / "agents")
-    except AgentFileError as error:
-        seen.append(str(error))
-    assert len(seen) == 5 and all(seen) and seen[0] == "joined" and "with no model call and no cost" in seen[1]
+    for front in ("target: { from: notes }", "heartbeat: [daily]"):
+        (folder / "article.md").write_text(f"---\nsubagents: [risks]\n{front}\n---\n\nA brief.\n")
+        try:
+            load_agent(folder / "article.md", tmp_path / "agents")
+        except AgentFileError as error:
+            seen.append(str(error))
+    assert len(seen) == 6 and all(seen) and seen[0] == "joined" and "with no model call and no cost" in seen[1]
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 
 

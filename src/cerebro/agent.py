@@ -864,6 +864,10 @@ def load_agent(path: Path, agents_dir: Path) -> Agent:
                     raise file.fail(f"it joins its subagents' content with no model, so nothing reads {key}: move it "
                                     "to the subagent that needs it, or write its own instructions after a level-one "
                                     "heading")
+            if heartbeat:
+                raise file.fail("it joins its subagents' content with no model, so their heartbeats wake it: move the "
+                                "heartbeat words to the subagent that needs them, or write its own instructions after "
+                                "a level-one heading", "heartbeat")
             if headings:
                 raise file.fail("# Output says what a model writes, and this file joins its subagents' content with "
                                 "no model: delete # Output, or write its own instructions after a level-one heading")
@@ -905,7 +909,7 @@ def load_agent(path: Path, agents_dir: Path) -> Agent:
               if option in ("keep", "top", "keep_bar") and line.kind not in KEEP_ACTED_ON}
     warnings = []
     schedules = [w for w in heartbeat if w in SCHEDULES]
-    if (role in ("writer", "article", "query") and schedules and "change" not in heartbeat
+    if (role in ("writer", "article", "composer", "query") and schedules and "change" not in heartbeat
             and not any(line.kind in ("query", "left") for line in evidence)):
         want = "change, manual" if "manual" in heartbeat else "change"
         warnings.append(f"{file.name}: heartbeat [{', '.join(heartbeat)}] rebuilds each article every "

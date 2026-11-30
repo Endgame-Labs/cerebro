@@ -167,8 +167,9 @@ def test_an_agent_with_subagents_resolves_them_and_runs_only_with_instructions_o
     (folder / "subagents" / "risks.md").write_text("---\nevidence:\n  - facts: {}\n---\nbody")
     (folder / "subagents" / "stray.md").write_text("---\nheading: Loose ends\n---\nbody")
     (tmp_path / "board" / "subagents").mkdir(parents=True)
-    (tmp_path / "board" / "deck.md").write_text("---\nsubagents: [risks]\nevidence:\n  - facts: {}\ntools: [query]\n---\n"
-                                                "Shared.\n\n# Composing\n\nWrite the deck.\n\n# Output\n\n## Lead\n")
+    (tmp_path / "board" / "deck.md").write_text("---\nsubagents: [risks]\nevidence:\n  - facts: {}\ntools: [query]\n"
+                                                "heartbeat: [weekly]\n---\nShared.\n\n# Composing\n\nWrite the deck."
+                                                "\n\n# Output\n\n## Lead\n")
     (tmp_path / "board" / "subagents" / "risks.md").write_text("---\nheartbeat: [change]\n---\nbody")
     agents, refused = load_agents(tmp_path)
     assert refused == []
@@ -182,6 +183,9 @@ def test_an_agent_with_subagents_resolves_them_and_runs_only_with_instructions_o
     assert (deck.role, deck.target, deck.subagent_ids) == ("composer", "board/deck", ["board/subagents/risks"])
     assert deck.own == "# Composing\n\nWrite the deck." and deck.output == ["Lead"] and deck.context == "Shared."
     assert deck.tools == ["query"]  # a writer of its own, it takes tools as any writer does
+    assert deck.warnings == [("agents/board/deck.md: heartbeat [weekly] rebuilds each article every week even when no "
+                              "new evidence came in: to rebuild only on new evidence, with a cooldown as long, write "
+                              "heartbeat: { on: [change], cooldown: 7d }")]
     assert next(a for a in agents if a.id == "briefs/subagents/risks").composers == ["briefs/article"]
 
 
@@ -228,6 +232,7 @@ def test_a_level_one_heading_is_seen_after_a_tab_and_one_with_nothing_under_it_i
     ("model: { provider: fireworks, model: glm-5p3 }\n", "", "so nothing reads model"),
     ("budget: { tool_calls: 4 }\n", "", "so nothing reads budget"),
     ("tools: [query]\n", "", "so nothing reads tools"),
+    ("heartbeat: [daily]\n", "", "so their heartbeats wake it: move the heartbeat words to the subagent"),
     ("min_grounding: 0.5\n", "", "so nothing reads min_grounding"),
     ("", "\n# Output\n\n## Lead\n", ("# Output says what a model writes, and this file joins its subagents' content "
                                      "with no model: delete # Output, or write its own instructions after a level-one "
@@ -261,6 +266,8 @@ BAD = [  # (path under agents/, text, words the refusal must hold)
     ("reports/bad.md", "---\non: [change]\n---\nbody", "key on"),
     ("reports/bad.md", "---\nheartbeat: [sometimes]\n---\nbody", "sometimes"),
     ("reports/bad.md", "---\nheartbeat: { on: [manual], cooldown: 3h }\n---\nbody", "add change"),
+    ("reports/article.md", "---\nsubagents: [x]\nheartbeat: { on: [weekly], cooldown: 3h }\n---\nShared.\n\n# Own\n\nWrite.\n",
+     "add change"),
     ("reports/bad.md", "---\nheartbeat: { cooldown: 3h }\n---\nbody", "on: is missing"),
     ("reports/bad.md", "---\nheartbeat: { on: [change], cooldown: 20s }\n---\nbody", "20s"),
     ("reports/bad.md", "---\nheartbeat: { on: [change], at_most: 3h }\n---\nbody", "at_most"),
