@@ -6,7 +6,7 @@ evidence:
   - query: { from: accounts }                           # the accounts kept, so a person is placed at one
   - query: { from: people }                             # the people kept, each with the account they link to
   - query: { from: mcp-requests, window: last_90_days } # what was asked for, so an article nobody reads shows
-  - query: { from: facts, source: [local, salesforce, gong, granola, calendar], window: last_30_days }   # who your notes, CRM, calls and calendar named in the last 30 days, so a run also admits from what was read
+  - query: { from: facts, source: [local, salesforce, gong, granola, calendar, slack], window: last_30_days }   # who your notes, CRM, calls, calendar and Slack named in the last 30 days, so a run also admits from what was read
 heartbeat: [change, daily]
 budget:                    # sized for your evidence and the mandate's fetches
   tokens_per_run: 230000   # 100000 for the opening; 30000 for the mandate's fetches; 100000 for reads and decisions
