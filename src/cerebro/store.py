@@ -64,6 +64,7 @@ from .connector import Record
 from .errors import CerebroError
 from .private import make_file, make_folder
 from .search import DurableIndex, Hit
+from .window import utc_text
 
 __all__ = [
     "DEFAULT_PATH", "LOGS", "OPS", "SCHEMA_VERSION", "SETTINGS_KEYS", "LogRow", "PropertyError", "SQLiteIndex", "SQLiteStore", "SchemaError", "Store",
@@ -437,8 +438,14 @@ class Store:
         in place of any row of its id, and drop the rows of the ids in `drop`, as one write."""
         raise NotImplementedError
 
-    def unread(self, source: str) -> list[Record]:
-        """The records of `source` kept as not read yet, each once."""
+    def unread(self, source: str, since: str = "") -> Iterator[Record]:
+        """The records of `source` kept as not read yet, each once, the newest first and an undated one last, read a
+        page at a time: those dated `since`, a time as `utc_text` gives it, or after, and every undated one."""
+        raise NotImplementedError
+
+    def age_unread(self, source: str, before: str) -> int:
+        """Drop the rows of `source` dated before `before`, a time as `utc_text` gives it, an undated one kept, and
+        give how many rows it keeps."""
         raise NotImplementedError
 
     # -- logs and state
@@ -588,7 +595,7 @@ def open_store(root: Path, settings: dict[str, Any] | None = None) -> Store:
 
 
 # -- The SQLite file: its schema, and the files it refuses
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 APPLICATION_ID = 0x43455242  # "CERB" in the file's header, so a SQLite file of another program is told apart
 
 # Every table, and an index for each way the store reads it. A property's values sit in `property_values`, one row
@@ -619,7 +626,9 @@ create index logs_log on logs (log, seq);
 create table state (key text primary key, value text not null);
 create table changes (seq integer primary key autoincrement, kind text not null, id text not null);
 create table drops (document text primary key, body text not null);
-create table unread (source text not null, id text not null, body text not null, primary key (source, id))
+create table unread (source text not null, id text not null, at text not null, body text not null,
+    primary key (source, id));
+create index unread_at on unread (source, at, id);
 """
 
 OPEN_WAIT = 2.0  # seconds an open that must write waits for another process's write before it says the store is busy
@@ -1255,15 +1264,24 @@ class SQLiteStore(Store):
 
     # -- records a source listed and a pass has not read yet
     def keep_unread(self, source: str, records: Sequence[Record], drop: Collection[str] = ()) -> None:
-        rows = [(source, record.id, json.dumps(asdict(self.masked(replace(record, body=None))), default=str))
-                for record in records]
+        rows = [(source, record.id, utc_text(record.at), json.dumps(asdict(self.masked(replace(record, body=None))),
+                                                                     default=str)) for record in records]
         with self._tx() as db:
             db.executemany("delete from unread where source = ? and id = ?", [(source, id) for id in drop])
-            db.executemany("insert or replace into unread values (?,?,?)", rows)
+            db.executemany("insert or replace into unread values (?,?,?,?)", rows)
 
-    def unread(self, source: str) -> list[Record]:
-        return [record_from(json.loads(body)) for (body,) in
-                self._all("select body from unread where source = ?", (source,))]
+    def unread(self, source: str, since: str = "") -> Iterator[Record]:
+        last = ("\uffff", "")  # past every time and id: the first page starts at the newest
+        while page := self._all("select at, id, body from unread where source = ? and (at < ? or at = ? and id < ?) "
+                                "and (? = '' or at = '' or at >= ?) order by at desc, id desc limit 500",
+                                (source, last[0], last[0], last[1], since, since)):
+            yield from (record_from(json.loads(body)) for _, _, body in page)
+            last = page[-1][:2]
+
+    def age_unread(self, source: str, before: str) -> int:
+        with self._tx() as db:
+            db.execute("delete from unread where source = ? and at != '' and at < ?", (source, before))
+            return db.execute("select count(*) from unread where source = ?", (source,)).fetchone()[0]
 
     # -- logs and state
     def append(self, log: str, data: dict[str, Any]) -> LogRow:

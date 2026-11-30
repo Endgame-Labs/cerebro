@@ -44,18 +44,21 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import heapq
 import logging
 import os
 import posixpath
 import threading
 import uuid
 import weakref
+from collections import deque
 from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta, tzinfo
 from functools import partial
+from itertools import islice
 from typing import TYPE_CHECKING, Any
 
 from . import rendered
@@ -129,7 +132,7 @@ from .lookup import OperationError
 from .models import ModelSpec, cost
 from .private import make_file, make_folder
 from .project import checked_settings, read_ours, read_schedule, zone_of
-from .reach import Reach, aged_out, reach_of
+from .reach import Reach, reach_of
 from .records import (
     ACCEPTED,
     RETRACTS,
@@ -147,7 +150,7 @@ from .rendered import descriptions
 from .run import WROTE_NOTHING, Run
 from .source import read_source, span
 from .store import Store, own_key, update_state
-from .window import read_time
+from .window import utc_text
 
 if TYPE_CHECKING:
     from .app import Cerebro
@@ -1406,20 +1409,15 @@ class _Early:
         self.lead = width if self.handler and width > 1 else 0
         self.pool = ThreadPoolExecutor(max_workers=self.lead) if self.lead else None
         self.started: dict[tuple[str, str], tuple[Record, Any]] = {}  # by source and id: the record, its calls ahead
-        self.order: dict[tuple[str, str], int] = {}  # each record's place in the pass
         self.tried: set[tuple[str, str]] = set()
         self.stopped = False  # the pass stops, or a cap is met: no call goes ahead
 
-    def ahead(self, going: list[tuple[Record, _Listed]], at: int, reach: Reach) -> None:
-        """At the turn of `going[at]`, ask the calls of the next records the pass will extract, up to the width, a
-        record whose calls are done counting until its turn takes it."""
+    def ahead(self, upcoming: Collection[tuple[Record, _Listed]], reach: Reach) -> None:
+        """Ask the calls of the `upcoming` records the pass will extract, up to the width, a record whose calls are
+        done counting until its turn takes it."""
         if self.pool is None:
             return
-        if not self.order:
-            self.order = {(listed.connector.name, record.id): n for n, (record, listed) in enumerate(going)}
-        for key in [key for key in self.started if self.order.get(key, -1) < at]:
-            self.started.pop(key)[1].exception()  # its turn passed without it
-        for record, listed in going[at + 1:]:
+        for record, listed in upcoming:
             if self.stopped or len(self.started) >= self.lead:
                 return
             key = (listed.connector.name, record.id)
@@ -1464,7 +1462,9 @@ class _Early:
         return found[0]
 
     def done(self, source: str, id: str) -> None:
-        self.started.pop((source, id), None)
+        """A record's turn passed: the calls asked ahead for it end first, each keeping what it billed."""
+        if (found := self.started.pop((source, id), None)) is not None:
+            found[1].exception()
 
     def close(self) -> None:
         """Stop asking ahead, and wait for the calls under way, each of which keeps what it billed."""
@@ -1475,26 +1475,26 @@ class _Early:
             self.pool = None
 
 
-def _queue(workspace: Cerebro, sources: list[_Listed],
-           zone: tzinfo) -> tuple[list[tuple[Record, _Listed]], dict[str, set[str]]]:
-    """Every source's records in one queue, newest first, an undated one last: those it listed and those kept unread
-    since, but for those its listing says are gone. With each source's name, the ids of its unread rows that go: gone,
-    or older than its depth."""
-    now, queue, going = workspace.clock(), [], {}
+def _queue(workspace: Cerebro, sources: list[_Listed]) -> tuple[Iterator[tuple[Record, _Listed]], dict[str, int]]:
+    """Every source's records as one stream, newest first, an undated one last: those it listed and those kept unread
+    since, but for those its listing says are gone, once each source's rows older than its depth are dropped. With
+    how many records of each source it holds."""
+    now, streams, totals = workspace.clock(), [], {}
     for listed in sources:
-        name, fresh = listed.connector.name, {record.id for record in listed.records}
-        kept = workspace.store.unread(name)
-        depth = getattr(listed.connector, "inner", listed.connector).depth
-        going[name] = set(listed.removed) | {r.id for r in kept if aged_out(r, depth, now, zone)}
-        queue += [(record, listed) for record in kept if record.id not in going[name] and record.id not in fresh]
-        queue += [(record, listed) for record in listed.records]
-    return sorted(queue, key=lambda pair: _newest(pair[0], zone)), going
+        name, fresh = listed.connector.name, {record.id for record in listed.records} | set(listed.removed)
+        start = getattr(listed.connector, "inner", listed.connector).depth.reach(now)[0]
+        kept = workspace.store.age_unread(name, utc_text(start) if start is not None else "")
+        totals[name] = kept + len(listed.records)
+        rows = workspace.store.unread(name)  # each stream holds its own source, read as the queue reaches it
+        streams += [((record, of) for of, skip, kept in [(listed, fresh, rows)] for record in kept
+                     if record.id not in skip),
+                    sorted(((record, listed) for record in listed.records), key=_newest, reverse=True)]
+    return heapq.merge(*streams, key=_newest, reverse=True), totals
 
 
-def _newest(record: Record, zone: tzinfo) -> tuple[bool, float]:
-    """Where a record stands in the queue: the newest first, by its own time, and an undated one last."""
-    read = read_time(record.at, zone)
-    return (False, -read[0].timestamp()) if read is not None else (True, 0.0)
+def _newest(pair: tuple[Record, _Listed]) -> str:
+    """Where a record stands in the queue: by its own time, the newest first, and an undated one last."""
+    return utc_text(pair[0].at)
 
 
 def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult) -> list[tuple[Fact, Record]]:
@@ -1507,28 +1507,31 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult)
         result.step("distill", "start", listed.connector.name)
         for id in dict.fromkeys(listed.removed):
             _retract(workspace, listed.connector.name, id, result)
-    queue, going = _queue(workspace, sources, reach.zone)
+    queue, totals = _queue(workspace, sources)
     names = [listed.connector.name for listed in sources]
-    left: dict[str, list[Record]] = {name: [] for name in names}
+    read: dict[str, set[str]] = {name: set() for name in names}
     failed: dict[str, list[str]] = {name: [] for name in names}
-    counts = {name: [0, sum(of is listed for _, of in queue), 0, 0] for name, listed in zip(names, sources, strict=True)}
+    counts = {name: [0, totals[name], 0, 0] for name in names}
     early = _Early(workspace)  # what is asked ahead is let go however the turns end
+    upcoming = deque(islice(queue, early.lead + 1))
     try:
-        for at, (record, listed) in enumerate(queue):
+        while upcoming:
+            record, listed = upcoming.popleft()
+            upcoming.extend(islice(queue, early.lead + 1 - len(upcoming)))
             name, before = listed.connector.name, (result.read, result.extracted)
             count = counts[name]  # done, total, read and facts of its source, for the row that turns while it runs
             if result.on is not None:
                 result.step("distill", "count", name, total=count[1], done=count[0], text=_n(count[3], "fact"))
             count[0] += 1
-            if (ended := _read_one(workspace, record, listed, at, queue, reach, early, result, landed)) != READ:
-                left[name].append(replace(record, body=None))
-                failed[name] += [record.id] if ended == NOT_READ else []
+            ended = _read_one(workspace, record, listed, upcoming, reach, early, result, landed)
+            early.done(name, record.id)
+            read[name] |= {record.id} if ended == READ else set()
+            failed[name] += [record.id] if ended == NOT_READ else []
             count[2], count[3] = count[2] + result.read - before[0], count[3] + result.extracted - before[1]
     finally:
         early.close()
     for name, listed in zip(names, sources, strict=True):
-        _keep_extracted(workspace, listed, going[name] | {r.id for r, of in queue if of is listed}, left[name],
-                        failed[name])
+        _keep_extracted(workspace, listed, read[name], failed[name])
         result.tried.setdefault(f"unread:{name}", [])
         waiting = len(result.waiting.get(f"unread:{name}", [])) + len(failed[name])
         result.step("distill", "end", name, mark="warning" if waiting else "done",
@@ -1537,7 +1540,7 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult)
     return landed
 
 
-def _read_one(workspace: Cerebro, record: Record, listed: _Listed, at: int, queue: list[tuple[Record, _Listed]],
+def _read_one(workspace: Cerebro, record: Record, listed: _Listed, upcoming: Collection[tuple[Record, _Listed]],
               reach: Reach, early: _Early, result: PassResult, landed: list[tuple[Fact, Record]]) -> str:
     """Read one record of the queue as `decide` says, adding its facts to `landed`: READ; LEFT when no floor or line
     reaches it, or it waits for the extraction cap, as every record after it does; or NOT_READ when its read failed."""
@@ -1552,24 +1555,24 @@ def _read_one(workspace: Cerebro, record: Record, listed: _Listed, at: int, queu
     if decision.act == NOTHING:  # its text is read for nothing: its fields, as listed, still go
         done = _extract_fields(workspace, name, record, result, landed)
     else:
-        early.ahead(queue, at, reach)  # the next records' calls that read them alone, beside this one
+        early.ahead(upcoming, reach)  # the next records' calls that read them alone, beside this one
         done = _extract(workspace, listed.connector, record.id, result, landed, early)
-    return READ if done else LEFT if record.id in result.waiting.get(f"unread:{name}", []) else NOT_READ
+    return READ if done else LEFT if "extraction" in result.stopped else NOT_READ
 
 
-def _keep_extracted(workspace: Cerebro, listed: _Listed, handled: set[str], left: list[Record],
-                    failed: list[str]) -> None:
-    """Keep a source's cursor once its records were handed over, the records left unread, and those whose read
-    failed, one whose last read failed and was left unread since included. What another pass added meanwhile stays:
-    only what this one `handled` changes."""
-    name, unread = listed.connector.name, {record.id for record in left}
+def _keep_extracted(workspace: Cerebro, listed: _Listed, read: set[str], failed: list[str]) -> None:
+    """Keep a source's cursor once its records were handed over, the records it listed and left unread, and those
+    whose read failed, one whose last read failed and was left unread since included. A row read or gone goes, and
+    what another pass added meanwhile stays."""
+    name, gone = listed.connector.name, read | set(listed.removed)
     with workspace.store.exclusive():
         _keep_cursor(workspace, listed, name)
         if listed.full:  # only once its records were taken in, as the cursor is
             workspace.store.set_state(FULL + name, {"at": listed.full})
         update_state(workspace.store, f"failed:{name}", lambda now: list(dict.fromkeys(
-            [*(id for id in now or [] if id not in handled or id in unread), *failed])))
-        workspace.store.keep_unread(name, left, handled - {record.id for record in left})
+            [*(id for id in now or [] if id not in gone), *failed])))
+        workspace.store.keep_unread(name, [replace(record, body=None) for record in listed.records
+                                           if record.id not in read], gone)
 
 
 def _extract(workspace: Cerebro, connector: Connector, id: str, result: PassResult,
@@ -1581,11 +1584,7 @@ def _extract(workspace: Cerebro, connector: Connector, id: str, result: PassResu
         return False
     try:
         record = (early.take(connector.name, id) if early is not None else None) or connector.get(id)
-        try:
-            return _extract_whole(workspace, record, result, landed, fields=True)
-        finally:
-            if early is not None:
-                early.done(connector.name, id)
+        return _extract_whole(workspace, record, result, landed, fields=True)
     except Stopped:
         return False
     except Exception as error:  # noqa: BLE001 - one record's failure is reported, and the rest go on
@@ -2607,9 +2606,7 @@ def _crossed(workspace: Cerebro, layer: str, result: PassResult) -> None:
 
 def _waits(result: PassResult, kept: str, id: str) -> None:
     """Keep a record that waits for a daily cap on the pass, by the state key of the list it waits on."""
-    ids = result.waiting.setdefault(kept, [])
-    if id not in ids:  # a record on its retry list that its source lists again is one record
-        ids.append(id)
+    result.waiting.setdefault(kept, []).append(id)  # each record comes once in a pass
 
 
 def keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: set[str] | None = None) -> None:

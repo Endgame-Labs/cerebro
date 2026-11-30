@@ -466,7 +466,7 @@ def _own(record: Record) -> Any:
     """The record's own id, the key value equal to its id, under each key that holds it but one whose name the secrets
     mask holds, as one Factoid mention named as the record is, in one line that spells no tag, since Factoid's models
     read the name. None when no key holds it, or the record has no name of its own, by a `name` key or `field_name`:
-    its own key is then in its details alone, so none of its facts is said to be about its id."""
+    its own key then goes as any other key's value does, as `_carried` gives it."""
     from factoid import Mention as FactoidMention
 
     from .secrets import MARK  # the secrets module reads agent files, which read this one
@@ -478,8 +478,8 @@ def _own(record: Record) -> Any:
 
 def _carried(record: Record) -> list[Any]:
     """What every fact of a record's text carries as Factoid's context entities: its own id, as `_own` gives it, each
-    value of each other key it holds, as its text, and each id it links, once, under the key names that hold its own
-    id, so a record with no own id carries no link. Each text is one line that spells no tag. A value the secrets
+    value of each other key it holds, its own id among them when `_own` gives none, as its text, and each id it links,
+    once, under the key names that hold its own id, so a record `_own` names nothing for carries no link. Each text is one line that spells no tag. A value the secrets
     mask holds is left out, since Factoid's extractor reads each name, and so is a key whose name the mask holds,
     since every such name masks alike. A `name` key's value that names the record as its own id does is given once,
     with the own id; every other key is a mention of its own, which links by its own key."""
@@ -490,7 +490,7 @@ def _carried(record: Record) -> list[Any]:
     own, out = _own(record), []
     named = dict(own.keys) if own is not None else {}
     for key, values in record.keys.items():
-        for value in (str(v) for v in values if str(v) != record.id and MARK not in key):
+        for value in (str(v) for v in values if (own is None or str(v) != record.id) and MARK not in key):
             if own is not None and key == "name" and _line(value) == own.text and MARK not in value:
                 named[key] = value
             else:

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -102,27 +103,47 @@ def test_an_articles_keys_reach_records_only_through_a_line_that_names_them(tmp_
         assert read(extraction) == {"notes/alpha.md"} and unread(workspace, "notes") == ["notes/beta.md"]
 
 
-def test_a_wider_window_lists_the_older_record_and_fetches_and_extracts_nothing_it_read(tmp_path: Path) -> None:
-    def writer(window: str) -> None:
-        (root / "agents" / "things" / "article.md").write_text(
-            WRITER.format(line=f"facts: {{ about: this, window: {window} }}"))
+class Deep(FakeConnector):
+    """A stand-in that lists from no cursor only what its depth reaches, as a source's own listing does."""
 
-    root = laid(tmp_path, {"notes": files("notes", "ingest: none\ndefault_window: last_30_days\n")},
-                {"notes/new.md": note(10, "Topic: alpha"), "notes/old.md": note(200, "Topic: alpha")}, {})
-    (root / "agents" / "things").mkdir(parents=True)
-    writer("last_30_days")
-    extraction, got = FakeExtraction(), []
-    with opened(root, extraction) as workspace:
+    def __init__(self, records: list[Record], now: Any) -> None:
+        super().__init__("notes", records, ingest=("none",))
+        self.now, self.got = now, []
+
+    def list(self, since: str | None = None) -> Any:
+        listing = super().list(since)
+        if since is None and (start := self.depth.reach(self.now())[0]) is not None:
+            listing.records = [r for r in listing.records if r.at >= start.date().isoformat()]
+        return listing
+
+    def get(self, id: str) -> Record:
+        self.got.append(id)
+        return super().get(id)
+
+
+def test_under_serve_a_line_that_reaches_further_back_lists_its_source_again_and_reads_only_what_is_new(
+        tmp_path: Path) -> None:
+    from cerebro.runner import run_forever
+
+    clock = [NOW]
+    notes = Deep([Record(id=f"n{days}", source="notes", revision="1", at=(NOW - timedelta(days=days)).date().isoformat(),
+                         body=f"Note {days}.", keys={"topic": ["alpha"]}) for days in (10, 200, 500)], lambda: clock[0])
+    (tmp_path / "agents" / "things").mkdir(parents=True)
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    writer = tmp_path / "agents" / "things" / "article.md"
+    writer.write_text(WRITER.format(line="facts: { about: this, window: last_30_days }"))
+    extraction, passes = FakeExtraction(), []
+
+    def sleep(seconds: float) -> None:  # the file is edited while serve waits, and the source is due again
+        writer.write_text(WRITER.format(line="facts: { about: this, window: before_last_100_days }"))
+        clock[0] += timedelta(minutes=20)
+
+    with Cerebro(tmp_path, store=MemoryStore(), extraction=extraction, clock=lambda: clock[0], connectors=[notes],
+                 agent_run=ScriptedRun(lambda prompt: {})) as workspace:
         workspace.store.create(Identity("things/alpha", "things", "Alpha", {"topic": ["alpha"]}))
-        assert workspace.run_once(agents=False).listed == {"notes": 1}
-    writer("last_365_days")
-    with opened(root, extraction) as workspace:
-        inner = getattr(workspace.connectors["notes"], "inner", workspace.connectors["notes"])
-        real = inner.get
-        inner.get = lambda id: got.append(id) or real(id)  # type: ignore[method-assign]
-        again = workspace.run_once(agents=False)
-    assert got == ["notes/old.md"] and again.extracted == 1  # the note it read is listed again, and left alone
-    assert read(extraction) == {"notes/new.md", "notes/old.md"}
+        run_forever(workspace, interval=60, stop=lambda: len(passes) == 2, sleep=sleep, on_pass=passes.append)
+    assert [result.read for result in passes] == [1, 2] and notes.got == ["n10", "n200", "n500"]
+    assert read(extraction) == {"n10", "n200", "n500"}
 
 
 def test_an_undated_note_is_inside_every_range(tmp_path: Path) -> None:
@@ -146,13 +167,13 @@ def test_a_record_listed_behind_many_waits_until_a_line_reaches_it_and_its_row_g
                         connectors=[FakeConnector("notes", [*many, keyed], ingest=("none",))])
     with workspace:
         workspace.run_once(agents=False)
-        assert len(workspace.store.unread("notes")) == 2501 and read(extraction) == set()
+        assert len(list(workspace.store.unread("notes"))) == 2501 and read(extraction) == set()
         workspace.store.create(Identity("things/one", "things", "One", {"topic": ["one"]}))
         workspace.run_once(agents=False)
-        assert read(extraction) == {"r9999"} and len(workspace.store.unread("notes")) == 2500
+        assert read(extraction) == {"r9999"} and len(list(workspace.store.unread("notes"))) == 2500
         clock[0] = NOW + timedelta(days=90)  # each row is now older than the 90 days the source lists
         workspace.run_once(agents=False)
-        assert workspace.store.unread("notes") == []
+        assert list(workspace.store.unread("notes")) == []
 
 
 def test_status_says_what_each_source_reads_and_its_json_gives_the_dates(tmp_path: Path,

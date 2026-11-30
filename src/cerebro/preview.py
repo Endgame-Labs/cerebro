@@ -764,7 +764,7 @@ def _held_for_first_run(reading: _Reading, first: str) -> str:
     if first == FIRST_RUN and overlay.connectors and not session.get("read"):
         return ("the first run reads its preview of the sources into facts, and its build reads the rest before "
                 "this runs, which asks a model, so a dry run cannot tell")
-    if any(reading.store.unread(name) for name in overlay.connectors):
+    if any(next(reading.store.unread(name), None) for name in overlay.connectors):
         return ("the first run's build reads what the sources listed into facts before this runs, which asks a "
                 "model, so a dry run cannot tell")
     return ""

@@ -31,7 +31,7 @@ from .window import ALL, FISCAL, Depth, Span, inside, is_window, ranges
 if TYPE_CHECKING:
     from .app import Cerebro
 
-__all__ = ["Line", "Reach", "aged_out", "depth_of", "keyed", "lines_of", "reach_of", "reads_line", "reads_of",
+__all__ = ["Line", "Reach", "depth_of", "keyed", "lines_of", "reach_of", "reads_line", "reads_of",
            "source_of", "wide"]
 
 ONWARD = datetime.max.replace(tzinfo=UTC)  # the end of a range open ahead: what is dated after its start is in it
@@ -186,10 +186,3 @@ def reads_line(name: str, reads: dict[str, str]) -> str:
     if evidence != "all" and evidence >= floor:
         return f"{name}: everything since {floor}"
     return f"{name}: everything since {floor}, and {reaches}"
-
-
-def aged_out(record: Record, depth: Depth, now: datetime, zone: tzinfo) -> bool:
-    """Whether a record is older than its source's depth reaches at `now`, so its unread row goes: an undated one
-    never is."""
-    start = depth.reach(now)[0]
-    return start is not None and not inside((Span("depth", start, ONWARD),), record.at, zone)

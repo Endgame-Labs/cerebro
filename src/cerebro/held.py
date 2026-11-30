@@ -271,29 +271,23 @@ def weighed(ours: Ours) -> dict[str, list[str]]:
 
 def reweigh_own(store: Store, source: str, records: Iterable[Record], ours: Ours) -> None:
     """Read again who each record of a source's listing in full names as the workspace's own, by `ours`: the names
-    `keep_own` keeps, and those the record's unread row and its record read already keep, under `ours:<source>`. So
-    a domain made the workspace's own, or no longer its own, reaches the names of a record listed before the
-    change."""
+    `keep_own` keeps, and those its record read already keeps, under `ours:<source>`. So a domain made the
+    workspace's own, or no longer its own, reaches the names of a record listed before the change."""
     fresh = {record.id: record for record in records}
     keep_own(store, source, fresh.values(), ours)
     marked = {id: [str(n) for n in record.fields.get("ours") or [] if str(n).strip()] for id, record in fresh.items()}
     if set(store.state(f"ours:{source}") or {}) & set(fresh):
         update_state(store, f"ours:{source}", lambda now: {
             k: marked.get(k, v) for k, v in (now or {}).items() if k not in fresh or marked[k]})
-    if unread := [fresh[record.id] for record in store.unread(source) if record.id in fresh]:
-        store.keep_unread(source, unread)
 
 
 def own_names(store: Store, sources: Iterable[str], ours: Ours) -> set[str]:
     """The names, folded, of the people on the workspace's own side, which their labels read, as `own_of` reads
     them from a record: from each record a source listed, which a pass keeps under
-    `own:<source>` as soon as it lists and before any curator runs, from each unread record, and from each record
-    read already, whose marked names the runner keeps under `ours:<source>`. So the set is whole before the
+    `own:<source>` as soon as it lists and before any curator runs, and from each record read already, whose marked
+    names the runner keeps under `ours:<source>`. So the set is whole before the
     first curator of any pass, a first run's discovery among them, and before any fact exists."""
     out: set[str] = set()
-    for source in dict.fromkeys(sources):
-        for record in store.unread(source):
-            out |= set(own_of(record, ours))
     for source in dict.fromkeys(sources):
         for kept in (store.state(f"own:{source}") or {}, store.state(f"ours:{source}") or {}):
             for names in kept.values():

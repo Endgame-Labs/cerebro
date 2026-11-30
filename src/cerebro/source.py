@@ -24,7 +24,7 @@ import yaml
 from .agent import read_yaml
 from .connector import Connector
 from .errors import CerebroError
-from .window import ALL, Depth, is_window
+from .window import ALL, FISCAL, Depth, is_window
 
 __all__ = [
     "Build",
@@ -440,9 +440,12 @@ def _line(text: str, at: tuple[str | int, ...]) -> int | None:
 def load_sources(root: Path, kinds: Mapping[str, Build]) -> Sources:
     """Turn the `sources/` folder of the workspace at `root` into connectors, one for each source of a kind in `kinds`.
 
-    A file that does not read, or whose builder refuses it, is refused alone. A source of a documented kind not in
-    `kinds` loads as known and gets no connector, with a notice. A folder with no `sources/` has no sources.
+    A file that does not read, or whose builder refuses it, is refused alone, and so is one that names a fiscal
+    range while `workspace.md` states no fiscal year. A source of a documented kind not in `kinds` loads as known and
+    gets no connector, with a notice. A folder with no `sources/` has no sources.
     """
+    from .project import fiscal_now  # the project module reads source files
+
     found = Sources()
     folder = root / "sources"
     paths = sorted(folder.glob("*.yaml")) if folder.is_dir() else []
@@ -451,6 +454,11 @@ def load_sources(root: Path, kinds: Mapping[str, Build]) -> Sources:
             continue
         try:
             source = read_source(path)
+            for key, names in (("ingest", source.ingest), ("default_window", source.default_window)):
+                if (fiscal := next((n for n in names if n in FISCAL), None)) and fiscal_now(root)[0] is None:
+                    raise SourceError(f"sources/{path.name}: {key}: {fiscal} needs the fiscal year's start, and "
+                                      "workspace.md states none: add a rule such as \"The fiscal year starts February "
+                                      "1.\", or write another range")
             found.files.append(source)
             build = kinds.get(source.kind)
             if build is None:

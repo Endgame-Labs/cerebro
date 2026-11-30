@@ -875,7 +875,7 @@ def test_the_state_of_a_source_or_an_agent_that_went_is_let_go(tmp_path: Path) -
     gone = Cerebro(tmp_path, store=cerebro.store, extraction=FakeExtraction(), clock=hands,
                    agent_run=ScriptedRun(lambda prompt: {}))
     gone.run_once()
-    assert cerebro.store.state("heartbeat:reports/weekly") is None and cerebro.store.unread("notes") == []
+    assert cerebro.store.state("heartbeat:reports/weekly") is None and list(cerebro.store.unread("notes")) == []
     assert cerebro.store.state("material:reports/weekly") is None  # what its subagents returned goes with it
 
 

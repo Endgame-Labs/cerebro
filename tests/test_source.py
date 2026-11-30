@@ -108,6 +108,18 @@ def test_what_a_source_reads_unasked_and_how_far_a_windowless_line_reaches_are_i
     assert (source.floor(), source.default()) == (floor, default)
 
 
+def test_a_fiscal_range_is_refused_while_workspace_md_states_no_fiscal_year(tmp_path: Path) -> None:
+    from cerebro.source import load_sources
+
+    (tmp_path / "sources").mkdir()
+    (tmp_path / "sources" / "notes.yaml").write_text("kind: files\ningest: this_fiscal_year\n")
+    assert load_sources(tmp_path, {"files": lambda source, root: None}).refused == [(
+        "sources/notes.yaml: ingest: this_fiscal_year needs the fiscal year's start, and workspace.md states none: add "
+        "a rule such as \"The fiscal year starts February 1.\", or write another range")]
+    (tmp_path / "workspace.md").write_text("The fiscal year starts February 1.\n")
+    assert load_sources(tmp_path, {"files": lambda source, root: None}).refused == []
+
+
 def test_every_line_of_a_source_file_reads_into_its_record(tmp_path: Path) -> None:
     path = tmp_path / "shared.yaml"
     path.write_text("kind: files\nextract: records\nrefresh: 1d\n"

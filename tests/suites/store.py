@@ -508,3 +508,10 @@ def test_a_dropped_field_leaves_the_article_and_its_index_and_dropping_one_not_h
     mark = store.cursor()
     store.drop_field("projects/apollo", "stage")
     assert store.changed_since(mark)[0] == []
+
+
+def test_an_unread_row_keeps_a_records_fields_masked(store: Store) -> None:
+    store.scrub = lambda text: text.replace("tok_qzvxmplrw", "[secret]")
+    store.keep_unread("notes", [Record(id="n1", source="notes", revision="1", at="2026-11-02",
+                                       fields={"note": "the key is tok_qzvxmplrw"})])
+    assert [record.fields for record in store.unread("notes")] == [{"note": "the key is [secret]"}]

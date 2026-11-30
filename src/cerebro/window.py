@@ -27,7 +27,7 @@ from .clock import pinned
 from .errors import CerebroError
 
 __all__ = ["ALL", "NAMES", "Depth", "Span", "WindowError", "holds", "inside", "is_window", "ranges", "read_time", "shaped",
-           "span"]
+           "span", "utc_text"]
 
 NAMES = ("last_N_days, next_N_days or before_last_N_days for a whole N from 1 to 999999, this_quarter, last_quarter "
          "or next_quarter, or this_fiscal_quarter, last_fiscal_quarter, next_fiscal_quarter, this_fiscal_year, "
@@ -131,6 +131,14 @@ def ranges(names: Iterable[str], now: datetime, zone: tzinfo, fiscal_start: int 
     if ALL in names:
         return None
     return tuple(span(name, now, zone, fiscal_start) for name in names)
+
+
+def utc_text(value: object) -> str:
+    """A time as UTC text, which sorts as the times do, a day as its midnight in UTC, or "" for no date or time."""
+    if isinstance(value, datetime):
+        return value.astimezone(UTC).isoformat()
+    read = read_time(value, UTC)
+    return read[0].astimezone(UTC).isoformat() if read is not None else ""
 
 
 def inside(spans: tuple[Span, ...] | None, value: object, zone: tzinfo) -> bool:

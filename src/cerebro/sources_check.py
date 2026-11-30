@@ -16,7 +16,7 @@ record is shown by its id and what it extracts into, never its text.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -25,11 +25,11 @@ from . import runner
 from .connector import Record
 from .errors import CerebroError
 from .first_run import in_first_run
-from .reach import aged_out, reach_of
+from .reach import reach_of
 from .runner import HOLD, NOTHING, REFUSE, Decision, PassResult, _Listed
 from .source import SourceFile
 from .store import LogRow
-from .window import ALL
+from .window import ALL, utc_text
 
 if TYPE_CHECKING:
     from .agent import Agent
@@ -150,15 +150,19 @@ def _count(n: int, noun: str) -> str:
 
 
 def _since(workspace: Cerebro, name: str, cursor: str | None) -> str:
-    """How far the listing reached: from the cursor, or, from none, the ranges of the source's depth, or from the
-    start for a source handed in with no file."""
+    """How far the listing reached: from the cursor, or from the start, with what the source reads unasked, its
+    floor, and how far back a line with no window reaches on it, its default window."""
     inner = getattr(workspace.connectors[name], "inner", workspace.connectors[name])
     if cursor is not None:
         return "new or changed since the cursor the last pass kept"
     if not isinstance(getattr(inner, "source", None), SourceFile) or not inner.source.kind:
         return "from the start"
-    names = inner.depth.names
-    return "from all of its history" if ALL in names else f"from {' and '.join(names)}"
+
+    def said(names: tuple[str, ...]) -> str:
+        return "all of its history" if ALL in names else " and ".join(names) or "nothing"
+
+    return (f"from the start: it reads {said(inner.source.floor())} unasked, and a line with no window reaches "
+            f"{said(inner.source.default())}")
 
 
 def refusal(workspace: Cerebro, name: str) -> str:
@@ -227,8 +231,8 @@ class _Unkept:
     def exclusive(self) -> AbstractContextManager[None]:
         return nullcontext()
 
-    def unread(self, source: str) -> list[Record]:
-        return self._store.unread(source)
+    def unread(self, source: str, since: str = "") -> Iterator[Record]:
+        return self._store.unread(source, since)
 
     def article(self, id: str) -> Any:
         return self._store.article(id)
@@ -310,11 +314,11 @@ def _plan(workspace: Cerebro, name: str, result: Checked, tried: set[str]) -> No
     them, and keep what it decides. A record the pass gets and reads is said so, since reading it spends model money;
     one whose read failed before is said to be tried again."""
     reach, now = reach_of(workspace), workspace.clock()
-    depth = getattr(workspace.connectors[name], "inner", workspace.connectors[name]).depth
+    start = getattr(workspace.connectors[name], "inner", workspace.connectors[name]).depth.reach(now)[0]
     fresh, gone = {record.id for record in result.listed}, set(result.removed)
-    before = [record for record in workspace.store.unread(name) if record.id not in gone and record.id not in fresh
-              and not aged_out(record, depth, now, reach.zone)]
-    for record in sorted([*before, *result.listed], key=lambda record: runner._newest(record, reach.zone)):
+    before = [record for record in workspace.store.unread(name, utc_text(start) if start is not None else "")
+              if record.id not in gone and record.id not in fresh]
+    for record in sorted([*before, *result.listed], key=lambda record: utc_text(record.at), reverse=True):
         decision = runner.decide(workspace, record, reach)
         if decision.act == HOLD:
             result.held[record.id] = decision

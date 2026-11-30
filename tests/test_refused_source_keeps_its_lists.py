@@ -58,4 +58,4 @@ def test_a_refused_source_keeps_what_failed_and_what_is_unread_until_its_file_lo
     assert store.state("failed:notes") == [] and [record.id for record in store.unread("notes")] == ["held/h1.md"]
     (tmp_path / "sources/notes.yaml").unlink()
     one_pass(tmp_path, store, FakeExtraction())
-    assert store.unread("notes") == []
+    assert list(store.unread("notes")) == []

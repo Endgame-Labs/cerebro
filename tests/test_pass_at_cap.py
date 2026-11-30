@@ -110,7 +110,7 @@ def test_a_pass_at_the_cap_fails_nothing_says_what_waits_and_exits_1_with_nothin
     assert "Daily compilation budget: $30.00 of $25.00 spent at 00:03 UTC. 1 agent run waits." in lines
     assert lines[-1] == "Done."
     assert space.called == []
-    assert [r.id for r in space.store.unread("things")] == ["t3", "t4"]  # each waits for the next pass
+    assert sorted(r.id for r in space.store.unread("things")) == ["t3", "t4"]  # each waits for the next pass
     assert not space.store.state("failed:things")
     assert space.store.state("failing:reports/weekly:reports/weekly") is None  # no back off for having waited
     shown = space.cli(monkeypatch, "status")
@@ -163,7 +163,7 @@ def test_a_layers_cap_holds_only_its_own_work_and_the_rest_runs(
     assert f"Daily {layer} budget: $30.00 of $25.00 spent at 00:03 UTC. {waits}" in lines
     assert not [line for line in lines if line.startswith("failed")], ran.output
     assert (space.called == []) == (layer == "compilation")
-    assert space.store.state("failed:things") == [] and [r.id for r in space.store.unread("things")] == (
+    assert space.store.state("failed:things") == [] and sorted(r.id for r in space.store.unread("things")) == (
         [] if layer == "compilation" else ["t3", "t4"])  # a record the cap holds back waits unread
     space.clock.at = DAY + timedelta(days=1)
     assert space.open().run_once().compiled == ["reports/weekly"]
@@ -366,7 +366,7 @@ def test_at_the_cap_a_records_fields_go_to_no_model(tmp_path: Path) -> None:
     space.store.create(Identity("things/one", "things", "One", {"domain": ["one.example"]}))
     space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
     result = space.open().run_once(agents=False)
-    assert space.extraction.fielded == [] and [r.id for r in space.store.unread("things")] == ["r1"]
+    assert space.extraction.fielded == [] and sorted(r.id for r in space.store.unread("things")) == ["r1"]
     assert result.stops == ["Daily extraction budget: $60.00 of $50.00 spent at 00:05 UTC. 1 record waits."]
 
 
@@ -599,7 +599,7 @@ def test_a_record_waiting_on_its_retry_list_and_listed_again_counts_once(tmp_pat
     space.store.keep_unread("things", [replace(space.things.get("t3"), body=None)])
     space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
     result = space.open().run_once(agents=False)
-    assert [r.id for r in space.store.unread("things")] == ["t3", "t4"] and space.store.state("failed:things") == ["t3"]
+    assert sorted(r.id for r in space.store.unread("things")) == ["t3", "t4"] and space.store.state("failed:things") == ["t3"]
     assert result.stops == ["Daily extraction budget: $60.00 of $50.00 spent at 00:05 UTC. 2 records wait."]
 
 
