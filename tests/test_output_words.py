@@ -838,13 +838,15 @@ def test_the_lines_said_of_runs_that_did_not_finish_say_no_section_brain_or_page
     capped = collection(tmp_path / "capped", ("a",))
     capped.spent("2026-11-19T00:05:00Z", "compilation", 60.0)
     workspace, kept = capped.open(), {}
-    capped.settings("budget: { compilation_daily_usd: [\n")
-    _read_caps(workspace, kept, seen.append)
+    for spoiled in ("budget: { compilation_daily_usd: [\n", "\ufeff \n"):
+        capped.settings(spoiled)
+        _read_caps(workspace, kept, seen.append)
     capped.settings("budget: { compilation_daily_usd: 500 }\n")
     _read_caps(workspace, kept, seen.append)
     for wording in ("a subagent's run failed, so nothing of the article's run lands",
                     "failed   things/article on things/a: run", "Error: things/article: 1 of 2 runs failed",
                     "spent its own budget, not a daily cap", "so serve keeps the caps it read before",
+                    "settings.yaml is empty, as a save may leave it for a moment",
                     "Daily compilation budget: cap is now $500.00, so compilation calls resume"):
         assert any(wording in line for line in seen), (wording, seen)
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen

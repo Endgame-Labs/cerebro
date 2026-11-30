@@ -249,7 +249,7 @@ def test_serve_takes_a_cap_out_only_once_two_wakes_read_it_gone_and_keeps_its_ca
             _read_caps(workspace, kept, said.append)
     assert workspace.ledger.caps.compilation == 50 and len(said) == 3, said
     assert said[0].startswith("settings: settings.yaml is not YAML at") and said[1].startswith(
-        "settings: settings.yaml is not a map of settings, so serve keeps the caps it read before")
+        "settings: settings.yaml is empty, as a save may leave it for a moment, so serve keeps the caps it read before")
     assert said[2] == ('settings: settings.yaml: line 1: unknown key "daily_usd": delete it, or fix its spelling, so '
                        "serve keeps the caps it read before")
     space.settings("{}\n")
