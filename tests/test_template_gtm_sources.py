@@ -174,13 +174,13 @@ class Keeping(Recording):
         return done
 
 
-def test_once_a_person_adds_the_documented_file_the_deal_agent_keeps_its_fields_however_old_and_the_report_sees_the_deals(
+def test_with_the_documented_file_and_default_window_all_a_deal_keeps_its_fields_however_old_and_the_report_sees_it(
         tmp_path: Path) -> None:
     run = Keeping()
     rows = seed()
     platform = next(row for row in rows["Opportunity"] if row["Name"] == "Initech platform")
     platform["LastModifiedDate"] = platform["SystemModstamp"] = "2025-09-01T12:00:00.000+0000"  # over a year untouched
-    workspace, _ = _workspace(tmp_path, documented(), run, rows)
+    workspace, _ = _workspace(tmp_path, documented() + "default_window: all\n", run, rows)  # as the page says to
     for id, _, _ in ARTICLES[2:]:  # each deal linked to its account, as its curator admits it
         account = INITECH if "initech" in id else ACME
         workspace.store.set_field(id, "linked", Property([account], YOU, "2026-10-01T00:00:00Z"))

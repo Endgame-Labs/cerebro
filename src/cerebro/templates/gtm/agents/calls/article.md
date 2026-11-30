@@ -1,6 +1,6 @@
 ---
 evidence:
-  - facts: { about: this, window: all }   # this conversation's own facts, whatever their date, as a meeting ahead is dated by its start: the calendar's, the recording's and your notes'
+  - facts: { about: this }   # this conversation's own facts, as far as each source reads by default, a meeting ahead dated by its start: the calendar's, the recording's and your notes'
   - articles: [this.linked]
     text_only: true              # its account and attendees: their frontmatter and text, not their facts
   - articles: [this.attendees]   # the attendees with no article yet, each said so

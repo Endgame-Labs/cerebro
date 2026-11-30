@@ -1,6 +1,6 @@
 ---
 evidence:
-  - facts: { about: this, window: all }   # every fact of this person, whatever its date: a row untouched for a year still says who they are
+  - facts: { about: this }   # every fact of this person, as far back as each source reads by default
 heartbeat: [change, manual]
 ---
 
