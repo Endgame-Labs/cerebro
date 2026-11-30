@@ -35,11 +35,12 @@ import json
 import re
 import zlib
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from decimal import Decimal
 from email.charset import QP, Charset
 from email.header import Header
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -824,6 +825,10 @@ class _Found:
     stamp: str
     whole: bool = False
 
+    @cached_property
+    def short(self) -> str:
+        return _short(self.record.revision)
+
 
 @dataclass
 class _Session:
@@ -1306,7 +1311,7 @@ class SalesforceConnector(Connector):
 
     # -- the cursor
     def _cursor(self, state: _State) -> str:
-        text = json.dumps(asdict(state), sort_keys=True, separators=(",", ":"))
+        text = json.dumps(vars(state), sort_keys=True, separators=(",", ":"))
         return _CURSOR + base64.urlsafe_b64encode(zlib.compress(text.encode())).decode()
 
     def _state(self, cursor: str | None) -> _State:
@@ -1358,12 +1363,12 @@ class SalesforceConnector(Connector):
                 state.stamp = _later(state.stamp, stamp)
         changed, given = [], set()
         for f in found:
-            if f.record.id not in given and state.seen.get(f.record.id, [""])[0] != _short(f.record.revision):
+            if f.record.id not in given and state.seen.get(f.record.id, [""])[0] != f.short:
                 given.add(f.record.id)
                 changed.append(f)
         page = changed[:self.page_size]
         for f in page:
-            state.seen[f.record.id] = [_short(f.record.revision), "" if f.whole else f.stamp]
+            state.seen[f.record.id] = [f.short, "" if f.whole else f.stamp]
         more = len(changed) > len(page)
         if not more:
             for f in found:
