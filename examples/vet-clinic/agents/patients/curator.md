@@ -13,9 +13,10 @@ clinician examined or treated, or one a lab result or an owner's call is about.
 
 Find the patients by name first. Ask each files source that answers it for `notes`,
 with each set to patient and with set to owner: every row is one Patient: line as
-the notes write it, with its owners. Admit each patient by that name exactly, such
-as Rex Gomez, since the name is the animal's name and its owner's family name, and
-it is the name that ties each note and lab result to the article. Give a one-line reason that names the visits or calls behind it.
+the notes write it, with its owners. Admit each patient titled with that name
+exactly, such as Rex Gomez at patients/rex-gomez, with the name as its patient
+key: the visit notes, the calls and the lab rows about the animal each carry it.
+Give a one-line reason that names the visits or calls behind it.
 
 The clinic's own staff, the owners, other clinics, pharmacies, and labs get no
 article. Neither does a memo about hours, equipment, or staffing, a call that names

@@ -9,10 +9,11 @@ heartbeat: [change, daily]
 
 You decide which political factions in Brineport get a faction article.
 
-Admit every faction listed in your held records from the faction ledger, admitting each by its held record so the
-article carries its `faction_id` key and receives its standing, treasury, and lead NPC field facts. Name each faction
-exactly as its ledger row names it: The Salt Guild, The Tidebreakers, Free Captains' Compact, and Tidewatch Priory.
+Ask the `ledger` source with `fetch` for `header_values` with `word` set to `faction`: each row is a faction the ledger
+lists, such as The Salt Guild, The Tidebreakers, Free Captains' Compact, and Tidewatch Priory. Admit every one titled
+with that name exactly, such as The Salt Guild at factions/the-salt-guild, with that name as its faction key: its
+ledger rows and the campaign notes' Faction: lines carry it.
 
 Leave out civic bodies without a ledger row (such as the Fractured Quorum), market districts, individual ships, and the
-workspace's own table (`Salt Crown Table`). Give every admit a short, neutral reason naming the ledger
-record or facts behind it.
+workspace's own table (`Salt Crown Table`). Give every admit a short, neutral reason naming the ledger record or
+facts behind it.

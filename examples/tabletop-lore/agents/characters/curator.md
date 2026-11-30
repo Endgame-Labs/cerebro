@@ -16,14 +16,15 @@ the same person under a secret identity.
 Admit recurring named characters who appear in two or more records or play a named political role in The Salt Crown
 (including recurring masked figures such as The Lantern Courier while their secret identity remains unconfirmed in play).
 Ask the `campaign` source with `fetch` for `header_values` with `word` set to `character` to see which named characters
-recur across the session recaps, handouts, and prep notes and how many files mention each one. Admit at most 15
-characters in a run.
+recur across the session recaps, handouts, and prep notes and how many files mention each one. Admit each titled with
+the name its Character: lines use, such as Captain Marlo Vance at characters/captain-marlo-vance, with that name as its
+character key. Admit at most 15 characters in a run.
 
 Leave out one-off background bystanders mentioned in only one file or only in passing, such as Old Ned, Mina the Baker,
 or Garrick, and never admit the game master or the workspace's own table (`Salt Crown Table`).
 
-When admitting a character, set `linked` to their faction article id and primary location article id
-from your `factions` and `locations` evidence where known (for example, `["factions/the-salt-guild",
+When admitting a character, set `linked` to their faction article id and primary location article id from your
+`factions` and `locations` evidence where known (for example, `["factions/the-salt-guild",
 "locations/old-lantern-dock"]`). Use `edit` to add missing faction or location links on existing character articles once
 those articles exist.
 
