@@ -109,7 +109,7 @@ class Script(AgentRun):
         done = write.run(agent, evidence, tools, budget)
         done.usage = replace(done.usage, input_tokens=self.spend)
         if turn is not None and self.spend:
-            turn.add(1e9)  # its reply's whole spend, past any cap a test sets, counted as it comes
+            turn.add(1e9, done.usage)  # its reply's whole spend, past any cap a test sets, counted as it comes
             self.replied.set()
         return replace(done, id=f"run_{uuid.uuid4().hex[:8]}")
 

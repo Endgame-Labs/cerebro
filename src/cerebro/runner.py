@@ -1436,7 +1436,7 @@ class _Early:
                 continue
             if whole.extract == "records":
                 continue
-            hooks = _Hooks(self._check, lambda name, given, taken, id=record.id: self._billed(id, name, given, taken))
+            hooks = _Hooks(self._check, self.workspace.ledger.billed(self.workspace.clock, self.model, record.id))
             self.started[key] = (whole, self.pool.submit(self.handler.prepare, whole, hooks))
 
     def _check(self, _: dict[str, Any]) -> None:
@@ -1449,13 +1449,6 @@ class _Early:
         except BudgetError as error:
             self.stopped = True
             raise _AheadStopped(str(error)) from error
-
-    def _billed(self, id: str, name: str, given: int, taken: int) -> None:
-        """After a call ahead: what it billed is a row of the ledger now, under its record, priced on the model
-        `name`, its `provider/model`."""
-        if given or taken:
-            self.workspace.ledger.record_extracted(self.workspace.clock(), self.model,
-                                                   Extracted([], given, taken, models={name: (given, taken)}), id)
 
     def take(self, source: str, id: str) -> Record | None:
         """The record got ahead of its turn, once its calls asked ahead are done, or None when none was."""
@@ -1621,7 +1614,8 @@ def _extract_whole(workspace: Cerebro, record: Record, result: PassResult, lande
     model = workspace.models["extraction"]
     extracted = Extracted([])  # a handler that raises spent what its error reports, or nothing
     try:
-        extracted = workspace.extraction.extract(record)  # type: ignore[union-attr]
+        with workspace.ledger.held(model, workspace.clock, record.id):
+            extracted = workspace.extraction.extract(record)  # type: ignore[union-attr]
     except ExtractionFailed as error:
         extracted = error.spent
         raise
@@ -1654,7 +1648,8 @@ def _extract_fields(workspace: Cerebro, name: str, record: Record, result: PassR
     model, extracted = workspace.models["extraction"], Extracted([])
     try:
         workspace.ledger.check("extraction", workspace.clock(), model)
-        extracted = workspace.extraction.extract_fields(record)
+        with workspace.ledger.held(model, workspace.clock, record.id):
+            extracted = workspace.extraction.extract_fields(record)
     except ExtractionFailed as error:
         extracted = error.spent
         result.failed[f"sources/{name}/{record.id}#fields"] = f"{type(error).__name__}: {error}"

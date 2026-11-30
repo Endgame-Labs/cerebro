@@ -53,6 +53,7 @@ What changed in each release, newest first.
 
 ### Upgrading
 
+- 0.1.5 needs Factoid 0.1.34, which `uv tool install .` brings in.
 - 0.1.5 cannot read a workspace an older Cerebro made, and stops with a line that says so. Move `.cerebro/cerebro.sqlite` and `.cerebro/factoid/` aside, and the next run starts anew.
 - Starting anew loses what people told Cerebro, their decisions on proposals, and app records such as notes. Every record is extracted again. On the default models that cost about 3 cents for each 1,000 words of a record's text, so a 300-word email cost under a cent. The figure comes from one run of three made-up records, of 47, 284 and 1,138 words, on an empty workspace, which cost $0.0395 in all.
 - Delete `facts: revisions_kept:` from `settings.yaml` if you set it.

@@ -630,7 +630,7 @@ def test_a_composer_stopped_by_the_cap_leaves_the_paid_drafts_standing(tmp_path:
 
     class Capped:  # the cap is reached by the drafts, so the composer's own run is refused
         def __init__(self) -> None:
-            self.checks, self.under_way = 0, []
+            self.checks = 0
 
         def check(self, *args: Any) -> None:
             self.checks += 1
