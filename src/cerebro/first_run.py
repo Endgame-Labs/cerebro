@@ -174,7 +174,6 @@ class Pile:
     lists: list[Listed] = field(default_factory=list)
     stopped: str = ""
     late: bool = False
-    asked: list[str] | None = None  # the curators a late list was asked of, so it is decided as it was given
     review: bool = False  # `cerebro review`'s list, where a row can be rejected
     groups: list[Group] = field(default_factory=list)  # the top-level groups in order, each with what sits under it
     note: str = ""  # why the tree is the plain one, when a model call was asked to arrange it and was not taken
@@ -272,8 +271,7 @@ class LocalApproval(Approval):
         states = session.get("lists") or {}
         cut = set(session.get("cut") or [])
         offered = set(session.get("offered") or [])
-        pile = Pile(stopped=str(session.get("stopped") or "") if not self.late else "", late=self.late,
-                    asked=[a.id for a in self.agents] if self.agents_given else None)
+        pile = Pile(stopped=str(session.get("stopped") or "") if not self.late else "", late=self.late)
         asked = {a.id for a in self.agents}
         keeper = {a.target: a for a in self.every}
         rows_of: dict[str, list[Row]] = {}

@@ -418,7 +418,7 @@ def test_what_waits_for_the_person_is_what_the_last_line_names_and_nothing_follo
     screen(Progress("build", "start"))
     screen(Progress("build", "end"))
     failed = SimpleNamespace(applied=[], quit=False, result=PassResult(failed={"things/a": "a model error"}), lines=[],
-                             after=["1 more is waiting."])
+                             after=["1 more is waiting."], built="")
     with pytest.raises(SystemExit):
         cli._print_first_run(failed, screen=screen)
     assert "cerebro: warning: 1 more is waiting." in screen_of(out.getvalue()).split("\n")
