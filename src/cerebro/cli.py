@@ -889,11 +889,14 @@ def _init_summary(done: Any, timezone: str | None) -> None:
               "it is at a public mail service.")
 @click.option("--org", default="", help="Your team or organization's name, for workspace.md. The default is a "
               "placeholder from your email's domain.")
+@click.option("--preview-days", "preview_days", default=None, metavar="DAYS",
+              help="How many days the first run previews before you approve its list. The default is 14.")
 @click.option("--plain", is_flag=True, help="Ask on plain lines, one question at a time: no walk is drawn.")
 @_refusing
 def init(folder: Path | None, root: Path | None, template: str | None, extraction_usd: float | None,
          compilation_usd: float | None, no_cap: bool, timezone: str | None, domains: tuple[str, ...],
-         your_name: str = "", email: str = "", org: str = "", plain: bool = False) -> None:
+         your_name: str = "", email: str = "", org: str = "", preview_days: str | None = None,
+         plain: bool = False) -> None:
     """Create a workspace in FOLDER, or the current folder: settings, a local/ folder and the files source over it, an
     AGENTS.md for any agent working there, and a .gitignore. It is blank,
     with no agent, unless --template names one. It stores no key, and writes no client's config.
@@ -932,6 +935,11 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
         raise click.ClickException(f"--timezone: {_not_a_zone(timezone)}")
     if not no_cap:
         scaffold.check_answers(extraction_usd, compilation_usd, None)
+    days = None if preview_days is None else scaffold.check_days(preview_days)
+    if days is not None and template is None:
+        raise click.ClickException("--preview-days sets how many days the first run previews, and a workspace with no "
+                                   "template has no curator, so no first run: add --template gtm, or drop "
+                                   "--preview-days")
     if _asking():
         from . import guided
 
@@ -946,6 +954,11 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
     done = scaffold.init(target, template=template, extraction_usd=caps[0], compilation_usd=caps[1],
                          timezone=timezone, domains=domains, environ=os.environ,
                          command=_own_command(), name=your_name, email=email, org=org)
+    if days is not None:  # its first run begins now, with the days it previews, and serve --once carries it on
+        from . import first_run
+
+        with open_workspace(done.root) as workspace:
+            first_run.begin(workspace, days)
     _init_summary(done, timezone)
     if line := _public_mail(email, org, domains):
         _labelled(f"check     {line}")

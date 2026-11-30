@@ -71,7 +71,7 @@ The first pass on a new workspace with curators writes nothing until you agree. 
 read      12 records from 2 sources, of the last 14 days: the rest is read after you approve the list
 ```
 
-`cerebro init` asks how many days only when you run it with no options at a terminal. On a workspace you made with options, run `cerebro init` there with no options in place of your first `cerebro serve --once`. Once your keys are set and there is something to read, it asks, then runs the first pass.
+`cerebro init` asks how many days when you run it with no options at a terminal, once your keys are set and there is something to read, then runs the first pass. With options, `--preview-days 30` sets the days, as in `cerebro init team-wiki --template gtm --preview-days 30`.
 
 You see the proposals as one tree:
 

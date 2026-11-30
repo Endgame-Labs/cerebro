@@ -187,6 +187,19 @@ _NAMED = {"\n": "a newline", "\r": "a carriage return", "\t": "a tab", "\u2028":
           "\u2029": "a paragraph separator (U+2029)"}
 
 
+MOST_DAYS = 36500  # a hundred years: a date that far back is one every clock can hold
+
+
+def check_days(text: str) -> int:
+    """The days a first run previews, as init takes them from its question or `--preview-days`: a whole number from 1
+    to `MOST_DAYS`. Raises ScaffoldError with what to write."""
+    text = str(text).strip()
+    if not re.fullmatch(r"[0-9]+", text) or not 1 <= int(text) <= MOST_DAYS:
+        raise ScaffoldError(f"{text!r} is no count of days for the first run's preview: write a whole number from 1 "
+                            f"to {MOST_DAYS}, such as 14")
+    return int(text)
+
+
 def check_text(what: str, text: str) -> str:
     """One line of text, trimmed: no newline, carriage return, tab, line or paragraph
     separator, or any other control character, U+0000 to U+001F, U+007F and U+0080 to

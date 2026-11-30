@@ -346,6 +346,23 @@ def test_init_asks_only_at_a_terminal_and_takes_every_answer_as_a_flag(tmp_path:
     assert "domains: [example.org]" in (tmp_path / "b" / "workspace.md").read_text()
 
 
+def test_init_with_preview_days_begins_the_first_run_with_them(tmp_path: Path, stand_ins: None) -> None:
+    from cerebro.first_run import KEY
+
+    made = run("init", str(tmp_path / "w"), "--template", "gtm", "--no-cap", "--preview-days", "30")
+    assert made.exit_code == 0, made.output
+    with Cerebro(tmp_path / "w") as workspace:  # serve --once carries its first run on from this session
+        assert workspace.store.state(KEY)["days"] == 30 and workspace.store.state(KEY)["status"] == "discovering"
+
+
+@pytest.mark.parametrize("days", ["0", "two", "1.5", "99999999"])
+def test_init_refuses_preview_days_that_are_no_whole_number_a_date_can_hold(tmp_path: Path, stand_ins: None,
+                                                                            days: str) -> None:
+    refused = run("init", str(tmp_path / "w"), "--template", "gtm", "--no-cap", "--preview-days", days)
+    assert refused.exit_code != 0 and "write a whole number from 1 to 36500, such as 14" in refused.output
+    assert not (tmp_path / "w").exists()  # nothing is written
+
+
 def test_prompts_list_and_eject_run_from_the_command_line(tmp_path: Path, stand_ins: None,
                                                           monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "bundle").mkdir()

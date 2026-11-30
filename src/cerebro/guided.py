@@ -576,13 +576,6 @@ def ask(screen: Screen, prompt: str, check: Callable[[str], Any], default: str =
             screen.say(f"          {' '.join(str(error).split())}")
 
 
-def _whole_days(text: str) -> int:
-    """A count of days as the first run's preview takes it: a whole number, 1 or more."""
-    if not text.strip().isdigit() or int(text) < 1:
-        raise scaffold.ScaffoldError(f"{text!r} is no count of days: write a whole number, such as 14")
-    return int(text)
-
-
 def ask_you(screen: Screen, given: You = You()) -> You:
     """A new workspace's first questions, in this order: your name and work email, then the team or
     organization's name and its web domain, each with the guess from the email's domain as its default, and none for an
@@ -1012,7 +1005,7 @@ class Walk:
         if self._asking():  # the one question before discovery: the choice of what to build comes after it
             if drawn:
                 self._ready()
-            said = ask(self.screen, PREVIEW, _whole_days, str(PREVIEW_DAYS))
+            said = ask(self.screen, PREVIEW, scaffold.check_days, str(PREVIEW_DAYS))
             self.first_run(int(said) if said else PREVIEW_DAYS)
             # Done after discovery writes nothing: the first run waits, and serve --once comes back to it; once it
             # built, its own last line says what runs next
