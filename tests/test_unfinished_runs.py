@@ -378,17 +378,13 @@ def test_agents_run_waits_for_a_part_the_cap_cut_and_fails_nothing(
 @pytest.mark.parametrize("who", [COMPOSER, RISKS])
 def test_one_article_by_hand_whose_run_spent_its_own_budget_says_it_as_a_pass_does(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, who: str) -> None:
-    """The composer's own run cut after its parts returned lands them, as in a pass; a part cut fails the article,
-    and the one line names the keys that set the budget."""
+    """The article agent's own run cut over the text it wrote before fails as a writer's does, and so does a part cut,
+    which fails the article: the one line names the keys that set the budget."""
     space = composed(tmp_path)
     space.clock.at = DAY + timedelta(hours=1)
     monkeypatch.setattr(space, "open", opener(space, Unfinished(space, who, "things/a", how="own")))
     ran = space.cli(monkeypatch, "agents", "run", COMPOSER, "things/a")
-    if who == COMPOSER:
-        assert ran.exit_code == 0 and "failed" not in ran.output, ran.output
-        assert ran.output.splitlines()[0] == "wrote    things/a  articles/things/a.md"
-        return
     said = (f"Error: {COMPOSER}: run run_cut spent its own budget, not a daily cap, before it handed in text: budget: "
-            f"{{ tokens_per_run, tool_calls }} in agents/{RISKS}.md sets it: the run holds 41000 tokens, its budget of "
+            f"{{ tokens_per_run, tool_calls }} in agents/{who}.md sets it: the run holds 41000 tokens, its budget of "
             "40000, and it handed in nothing before then, so nothing lands")
     assert ran.exit_code == 1 and ran.output.splitlines() == [said], ran.output

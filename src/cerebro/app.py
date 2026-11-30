@@ -735,7 +735,7 @@ class Cerebro:
         """Before a run by hand, birth a fixed agent's article, as a pass does before a due run."""
         runner.ready_by_hand(self, agent, articles)
 
-    def compile(self, agent: Agent, this: str | None = None, scheduled: bool = False, only: str = "",
+    def compile(self, agent: Agent, this: str | None = None, scheduled: bool | Collection[str] = False, only: str = "",
                 hold: Callable[[list[str]], str] | None = None, by_hand: bool = False,
                 taken_back: bool = False) -> Compiled:
         """Run one agent on `this`, the article it writes, if anything it reads has moved or the run is scheduled.

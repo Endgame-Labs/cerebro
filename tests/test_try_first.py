@@ -792,17 +792,23 @@ def test_compile_dry_run_on_a_composed_article_says_what_compile_then_does(tmp_p
     assert len(asked) == 2, out
 
 
-def test_a_dry_run_on_an_article_agents_own_schedule_says_it_runs_alone_as_the_pass_then_does(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(("heartbeat", "moved", "who"), [("[weekly]", False, "things/article"),
+                                                         ("[manual]", True, "things/subagents/risks")])
+def test_a_dry_run_says_which_agents_of_an_article_built_from_parts_the_pass_then_runs(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, heartbeat: str, moved: bool, who: str) -> None:
     w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."))
     (tmp_path / "agents" / "things" / "subagents").mkdir()
     (tmp_path / "agents" / "things" / "subagents" / "risks.md").write_text(RISKS)
     (tmp_path / "agents" / "things" / "article.md").write_text(
-        "---\nsubagents: [risks]\nheartbeat: [weekly]\n---\n\nA brief on each thing.\n\n# Instructions\n\nWrite it.\n")
+        f"---\nsubagents: [risks]\nheartbeat: {heartbeat}\n---\n\nA brief on each thing.\n\n# Instructions\n\nWrite it.\n")
     agrees(w, tmp_path, "serve", "--once")  # its first build
-    w.hands.at += timedelta(days=7)
-    out, asked = agrees(w, tmp_path, "serve", "--once")  # its week, and nothing new for its part
-    assert asked == {("things/alpha", "things/article"), ("things/beta", "things/article")}, out
+    w.hands.at += timedelta(days=7)  # a week on: a weekly article agent's week, with nothing new for its part
+    if moved:
+        w.extraction.extract(note("n2", "The budget is set."))  # its part's evidence moved
+    out, asked = agrees(w, tmp_path, "serve", "--once")
+    assert {(article, agent) for article, agent in asked if article.startswith("things/")} == {
+        ("things/alpha", who), ("things/beta", who)}, out
+    assert "not known" not in dry_rows(out).values(), out  # a manual article agent never runs in a pass
 
 
 def test_a_whole_dry_run_says_what_a_pass_then_does(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

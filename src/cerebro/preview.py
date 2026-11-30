@@ -25,7 +25,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from . import first_run, prompts
-from .agent import HEARTBEAT_WORDS, Agent, refusal_of
+from .agent import Agent, refusal_of
 from .budget import BudgetSpent, UnpricedModel, spent_words
 from .clock import stamp
 from .compile import (
@@ -75,12 +75,12 @@ from .runner import (
     _at_once,
     _beat,
     _release,
-    _words,
     curators_due,
     due_articles,
-    due_periods,
+    forced_agents,
     hold,
     ready_by_hand,
+    waits_after,
     writers_due,
     written,
 )
@@ -622,17 +622,17 @@ def _composer_stale(reading: _Reading, composer: Agent, article: str, by_hand: b
     own = _stamp_of(digest(composer, lead + _read_before(reading.lookup, store, composer, article)),
                     *_returned(subs, held))
     now, taken = workspace.clock(), article in reading.taken_back.get(composer.id, [])
-    words = HEARTBEAT_WORDS if by_hand else due_periods(  # as compile --article and a scheduled pass run it
-        _words(overlay, composer), _beat(overlay, composer), now, workspace.zone) if woke else ()  # type: ignore[arg-type]
-    rows = [_row(article, sub.id, due(sub, article, store, stamps[n], now, scheduled=forced(sub, words),
-                                   fresh=not wakes(sub, (), held[n].get("digest") != stamps[n], taken), by_hand=by_hand))
+    ids = True if by_hand else forced_agents(overlay, composer, article, bool(woke), taken,  # type: ignore[arg-type]
+                                             False)  # as compile --article and a pass run it
+    rows = [_row(article, sub.id, due(sub, article, store, stamps[n], now, scheduled=forced(sub, ids),
+                                   fresh=not wakes(sub, (), held[n].get("digest") != stamps[n]), by_hand=by_hand))
             for n, sub in enumerate(subs)]
     if instructed:
         moved = store.state(_read(composer, article)) != own
         rows.append(_row(article, composer.id, due(composer, article, store, own, now, by_hand=by_hand,
-                                                scheduled=forced(composer, words),
-                                                fresh=not wakes(composer, (), moved, taken))))
-        if rows[-1].status == "fresh" and any(row.status == "stale" for row in rows[:-1]):
+                                                scheduled=forced(composer, ids), fresh=not wakes(composer, (), moved))))
+        if rows[-1].status == "fresh" and "change" in composer.heartbeat and any(row.status == "stale"
+                                                                                 for row in rows[:-1]):
             rows[-1] = Row(article, "not known", composer.id, UNKNOWN_OWN)
     current = store.article(article)
     order = [s.by for s in (current.compilations if current is not None else []) if s.by in writers]
@@ -872,7 +872,8 @@ def _rows_of(reading: _Reading, out: Stale, agent: Agent, articles: list[str], w
     for article in articles:
         reading.begin()
         try:
-            if not by_hand and not woke and (why := _gather_waits(reading, agent, article)):
+            if not by_hand and not woke and (why := _gather_waits(reading, agent, article)
+                                             or waits_after(reading.overlay, agent, article)):  # type: ignore[arg-type]
                 out.rows.append(Row(article, "waiting", agent.id, mask(why)))
                 continue
             if reading.store.article(article) is None and not fixed(agent):

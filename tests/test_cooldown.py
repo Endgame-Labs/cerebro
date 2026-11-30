@@ -207,13 +207,17 @@ def test_a_change_to_an_ejected_prompt_runs_at_once(tmp_path: Path) -> None:
     assert cerebro.run_once(scheduled=True).compiled == ["things/first"]
 
 
-def composed(tmp_path: Path, hands: Hands, sub: str = "") -> tuple[Cerebro, FakeConnector]:
-    """A writer for things that lists two subagents over every note: `sub` is the first one's front matter."""
+JOINS = "---\nsubagents: [early, late]\n---\n\nOne thing.\n"
+
+
+def composed(tmp_path: Path, hands: Hands, sub: str = "", article: str = JOINS) -> tuple[Cerebro, FakeConnector]:
+    """A writer for things that lists two subagents over every note: `sub` is the first one's frontmatter, and
+    `article` its own file."""
     notes = FakeConnector("notes", [note("n0", "The first note.")])
     folder = tmp_path / "agents" / "things"
     (folder / "subagents").mkdir(parents=True, exist_ok=True)
     (tmp_path / "settings.yaml").write_text("{}\n")
-    (folder / "article.md").write_text("---\nsubagents: [early, late]\n---\n\nOne thing.\n")
+    (folder / "article.md").write_text(article)
     for name, front in (("early", sub), ("late", "")):
         (folder / "subagents" / f"{name}.md").write_text(
             f"---\nevidence:\n  - query: {{ from: facts, source: notes }}\n{front}---"
@@ -233,6 +237,16 @@ def test_a_subagents_own_cooldown_holds_back_its_part_and_the_run_waits_for_the_
         "cooling down: new evidence waits until 2026-11-17 10:00, cooldown 1h")
     hands.move(minutes=30)
     assert cerebro.run_once(scheduled=True).compiled == ["things/first"]  # not the composer's 4h
+
+
+def test_a_subagent_that_sets_no_cooldown_waits_the_workspaces_not_its_article_agents(tmp_path: Path) -> None:
+    hands = Hands(datetime(2026, 11, 17, 9, tzinfo=UTC))
+    cerebro, notes = composed(tmp_path, hands, article=JOINS.replace("---\n\n", "heartbeat: { on: [change], cooldown: "
+                                                                      "1d }\n---\n\n") + "\n# Instructions\n\nWrite it.\n")
+    assert cerebro.run_once(scheduled=True).compiled == ["things/first"]
+    notes.add(note("n1", "A later note."))
+    hands.move(hours=4)  # the 4h of settings.yaml, as a writer that sets none waits
+    assert cerebro.run_once(scheduled=True).compiled == ["things/first"]
 
 
 def test_a_change_to_a_subagents_file_runs_at_once(tmp_path: Path) -> None:

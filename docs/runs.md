@@ -27,7 +27,7 @@ It runs a pass every 30 seconds and checks each source every 15 minutes. A chang
 | Read one source now | `cerebro distill --source meetings` |
 | Run one agent now, changed or not | `cerebro agents run projects/article` |
 | Run it on one article | `cerebro agents run projects/article projects/atlas` |
-| Rebuild one article if anything it reads changed | `cerebro compile --article projects/atlas` |
+| Rebuild one article now, changed or not | `cerebro compile --article projects/atlas` |
 | See what the next pass would run, and run nothing | `cerebro compile --dry-run` |
 
 `serve --once` reads every source now and skips the 4-hour wait, so a note you just saved reaches its article in that pass.

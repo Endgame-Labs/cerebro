@@ -341,7 +341,7 @@ def _heartbeat(file: _File, value: Any, curates: bool) -> tuple[list[str], str |
         if "cooldown" in value:
             cooldown = str(value["cooldown"]).strip() if value["cooldown"] is not None else ""
         on_set = "on" in value
-        value = value.get("on")
+        value = value.get("on", ["change"])  # left out, it wakes on change, as a heartbeat left out does
     if isinstance(value, str):
         value = [value]
     if value is None:
@@ -352,13 +352,10 @@ def _heartbeat(file: _File, value: Any, curates: bool) -> tuple[list[str], str |
     for word in value:
         if word not in HEARTBEAT_WORDS:
             raise file.fail(f"heartbeat word {word!r} is not one of {', '.join(HEARTBEAT_WORDS)}: use one of those")
-    if is_map and not on_set:
-        if not cooldown:
-            raise file.fail("heartbeat: the map says nothing: write heartbeat: { on: [change], cooldown: 3h }, or "
-                            "delete the heartbeat: line")
-        raise file.fail(f"heartbeat: on: is missing: name what wakes the agent, as heartbeat: {{ on: [change], "
-                        f"cooldown: {cooldown} }}")
-    elif not value:
+    if is_map and not on_set and not cooldown:
+        raise file.fail("heartbeat: the map says nothing: write heartbeat: { on: [change], cooldown: 3h }, or "
+                        "delete the heartbeat: line")
+    if not value:
         raise file.fail(f"heartbeat is empty: name at least one of {', '.join(HEARTBEAT_WORDS)}, such as [change]")
     if cooldown is not None:
         if cooldown_seconds(cooldown) is None:

@@ -78,58 +78,80 @@ def test_a_weekly_agent_runs_once_a_week_in_the_workspaces_zone_and_not_on_chang
     assert cerebro.run_once().compiled == ["reports/weekly"]
 
 
-def test_each_agent_of_an_article_built_from_parts_wakes_on_its_own_heartbeat(tmp_path: Path) -> None:
+class Cut(ScriptedRun):
+    """Each run hands in one line for each fact it reads, so a new fact moves a draft, but the run of `cut`, which
+    stops at its budget with nothing handed in."""
+
+    cut = ""
+
+    def run(self, agent: Any, *args: Any) -> Any:
+        done = super().run(agent, *args)
+        if agent.id == self.cut:
+            done.status, done.result, done.note = "budget spent", None, "the run holds 120000 tokens, its budget of 100000"
+        return done
+
+
+def built(tmp_path: Path, front: str = "", early: str = "") -> tuple[Cerebro, Hands, FakeConnector, Cut]:
+    """A workspace on a Monday whose things/article.md, with `front` and instructions of its own, lists the subagent
+    early, which reads every note, with `early` in its frontmatter: one article, things/first."""
     hands, notes, store = Hands(datetime(2026, 11, 16, 9, tzinfo=UTC)), FakeConnector("notes", NOTES), desk()
     folder = tmp_path / "agents" / "things"
     (folder / "subagents").mkdir(parents=True)
     (tmp_path / "settings.yaml").write_text("{}\n")
-    (folder / "article.md").write_text("---\nsubagents: [early]\nheartbeat: [weekly]\n---\n\nOne thing.\n\n"
-                                       "# Instructions\n\nWrite it from the draft.\n")
-    (folder / "subagents" / "early.md").write_text("---\nevidence:\n  - query: { from: facts, source: notes }\n"
-                                                   "heartbeat: [change]\n---\n\n# Output\n\n## Summary\n")
+    (folder / "article.md").write_text(f"---\nsubagents: [early]\n{front}---\n\nOne thing.\n\n# Instructions\n\n"
+                                       "Write it from the draft.\n")
+    (folder / "subagents" / "early.md").write_text(f"---\nevidence:\n  - query: {{ from: facts, source: notes }}\n"
+                                                   f"{early}---\n\n# Output\n\n## Summary\n")
     store.create(Identity("things/first", "things", "First"))
-    cerebro = Cerebro(tmp_path, store=store, extraction=FakeExtraction(), clock=hands, connectors=[notes],
-                      agent_run=ScriptedRun(cited, clock=hands))
+    run = Cut(lambda prompt: " ".join(f"x [^{id}]." for id in re.findall(r"\[\^([^\]\s]+)\]",
+                                                                        prompt.split("<evidence>")[-1])), clock=hands)
+    return (Cerebro(tmp_path, store=store, extraction=FakeExtraction(), clock=hands, connectors=[notes], agent_run=run),
+            hands, notes, run)
+
+
+def test_each_agent_of_an_article_built_from_parts_wakes_on_its_own_heartbeat(tmp_path: Path) -> None:
+    cerebro, hands, notes, _ = built(tmp_path, "heartbeat: [weekly]\n")
     assert [run.agent for run in cerebro.run_once().runs] == ["things/subagents/early", "things/article"]
     notes.add(Record(id="n7", source="notes", revision="1", at="2026-11-16T09:00:00Z", body="A new note.", keys=WEEKLY))
     hands.move(days=1)  # its part's evidence moved: change wakes the part, and the article agent waits for its week
     assert [run.agent for run in cerebro.run_once().runs] == ["things/subagents/early"]
     hands.move(days=6)  # its week, with nothing new for the part: the article agent runs alone
     assert [run.agent for run in cerebro.run_once().runs] == ["things/article"]
+    article = tmp_path / "agents" / "things" / "article.md"
+    article.write_text(article.read_text().replace("from the draft", "from the draft, briefly"))
+    hands.move(days=1)  # its file changed in its week: it runs at once, as a writer's does
+    cerebro.agents_read()
+    assert [run.agent for run in cerebro.run_once().runs] == ["things/article"]
 
 
-def test_an_article_agent_whose_run_stops_at_its_budget_with_nothing_handed_in_waits_as_a_writer_does(
-        tmp_path: Path) -> None:
-    hands, notes, store = Hands(datetime(2026, 11, 16, 9, tzinfo=UTC)), FakeConnector("notes", NOTES), desk()
-    folder = tmp_path / "agents" / "things"
-    (folder / "subagents").mkdir(parents=True)
-    (tmp_path / "settings.yaml").write_text("{}\n")
-    (folder / "article.md").write_text("---\nsubagents: [early]\n---\n\nOne thing.\n\n# Instructions\n\nWrite it.\n")
-    (folder / "subagents" / "early.md").write_text("---\nevidence:\n  - query: { from: facts, source: notes }\n---\n\n"
-                                                   "# Output\n\n## Summary\n")
-    store.create(Identity("things/first", "things", "First"))
+@pytest.mark.parametrize("cut", ["things/article", "things/subagents/early"])
+def test_an_article_run_stopped_at_its_budget_with_nothing_handed_in_fails_and_waits_as_a_writers_does(
+        tmp_path: Path, cut: str) -> None:
+    from cerebro import preview
 
-    def every(prompt: str) -> str:  # one line for each fact it reads, so a new fact moves the draft
-        return " ".join(f"x [^{id}]." for id in re.findall(r"\[\^([^\]\s]+)\]", prompt.split("<evidence>")[-1]))
-
-    class Cut(ScriptedRun):
-        cut = False
-
-        def run(self, agent: Any, *args: Any) -> Any:
-            done = super().run(agent, *args)
-            if self.cut and agent.role == "composer":
-                done.status, done.result, done.note = "budget spent", None, "the run holds 120000 tokens, its budget of 100000"
-            return done
-
-    run = Cut(every, clock=hands)
-    cerebro = Cerebro(tmp_path, store=store, extraction=FakeExtraction(), clock=hands, connectors=[notes], agent_run=run)
+    cerebro, hands, notes, run = built(tmp_path)
     cerebro.run_once()
-    run.cut = True
+    run.cut = cut
     notes.add(Record(id="n7", source="notes", revision="1", at="2026-11-16T09:00:00Z", body="A new note.", keys=WEEKLY))
-    hands.move(hours=5)  # past its cooldown: its part drafts again, and its own run stops with nothing handed in
-    assert [r.status for r in cerebro.run_once().runs] == ["done", "budget spent"]
+    hands.move(hours=5)  # past its cooldown: its part drafts again, and the run of `cut` stops with nothing handed in
+    ran = cerebro.run_once()
+    assert ran.runs[-1].status == "budget spent" and "things/article on things/first" in ran.failed, ran.failed
+    dry = [(row.status, row.agent) for row in preview.stale(cerebro).rows if row.article == "things/first"]
+    assert dry == [("waiting", "things/article")]  # the dry run says what the pass then does
     assert cerebro.run_once().skipped["things/article on things/first"].startswith(
         "its run stopped at its budget with nothing handed in (budget.tokens_per_run) 1 time, so it waits until ")
+
+
+def test_an_article_agent_cut_with_nothing_handed_in_in_its_week_gets_one_more_try_as_a_writer_does(
+        tmp_path: Path) -> None:
+    cerebro, hands, _, run = built(tmp_path, "heartbeat: [weekly]\n")
+    cerebro.run_once()
+    run.cut = "things/article"
+    hands.move(days=7)
+    assert "things/article on things/first" in cerebro.run_once().failed
+    run.cut = ""
+    hands.move(hours=1)  # past the wait after it: its week's one more try
+    assert [run.agent for run in cerebro.run_once().runs] == ["things/article"]
 
 
 def test_under_serve_an_edited_agent_file_runs_on_the_next_pass_on_each_article_whatever_its_schedule(
@@ -265,6 +287,14 @@ def test_an_agent_on_manual_alone_waits_for_a_person_even_once_a_caller_takes_ba
     cerebro.retract(Caller("you", "person"), cited_fact, "wrong")
     result = cerebro.run_once()
     assert result.compiled == [] and result.skipped["reports/weekly"] == "heartbeat is manual: run it by hand"
+    for n, (front, early, ran) in enumerate([("heartbeat: [manual]\n", "", ["things/subagents/early"]),
+                                             ("", "heartbeat: [manual]\n", ["things/article"])]):  # each agent of it
+        parts, _, _, _ = built(tmp_path / str(n), front, early)
+        parts.run_once(agents=False)  # the notes read, and nothing runs
+        parts.compile(parts.agent("things/article"), "things/first", scheduled=True)  # as cerebro agents run does
+        cited_fact = re.search(r"\[\^([^\]\s]+)\]", parts.store.article("things/first").compilations[0].text).group(1)
+        parts.retract(Caller("you", "person"), cited_fact, "wrong")
+        assert [run.agent for run in parts.run_once().runs] == ran
 
 
 def test_new_evidence_waits_out_a_cooldown_and_the_pass_says_until_when(tmp_path: Path) -> None:

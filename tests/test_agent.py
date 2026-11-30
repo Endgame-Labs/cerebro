@@ -143,7 +143,8 @@ def test_heartbeat_forms_and_cooldowns_read_as_the_docs_write_them(tmp_path: Pat
     (tmp_path / "notes").mkdir()
     forms = {"[change, daily]": (["change", "daily"], None), "[weekly]": (["weekly"], None), "daily": (["daily"], None),
              "{ on: [change], cooldown: 1d }": (["change"], "1d"), "{ on: [change, manual] }": (["change", "manual"],
-                                                                                           None)}
+                                                                                           None),
+             "{ cooldown: 3h }": (["change"], "3h")}  # with no on:, change wakes it, as with no heartbeat
     for n, (form, read) in enumerate(forms.items()):
         path = tmp_path / "notes" / f"note-{n}.md"
         path.write_text(f"---\nheartbeat: {form}\nevidence:\n  - query: {{ from: notes }}\n---\nbody")
@@ -268,7 +269,6 @@ BAD = [  # (path under agents/, text, words the refusal must hold)
     ("reports/bad.md", "---\non: [change]\n---\nbody", "key on"),
     ("reports/bad.md", "---\nheartbeat: [sometimes]\n---\nbody", "sometimes"),
     ("reports/bad.md", "---\nheartbeat: { on: [manual], cooldown: 3h }\n---\nbody", "add change"),
-    ("reports/bad.md", "---\nheartbeat: { cooldown: 3h }\n---\nbody", "on: is missing"),
     ("reports/bad.md", "---\nheartbeat: { on: [change], cooldown: 20s }\n---\nbody", "20s"),
     ("reports/bad.md", "---\nheartbeat: { on: [change], at_most: 3h }\n---\nbody", "at_most"),
     ("reports/curator.md", "---\nheartbeat: { on: [change], cooldown: 3h }\n---\nbody", "no article"),

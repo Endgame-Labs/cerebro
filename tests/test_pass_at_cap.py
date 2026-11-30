@@ -724,6 +724,31 @@ def test_the_parts_the_cap_refused_run_once_and_a_paid_part_does_not_run_again(t
     assert ran == want
 
 
+def test_an_article_agent_the_cap_refused_in_its_week_runs_once_the_cap_is_raised(tmp_path: Path) -> None:
+    """On its own weekly word alone, as a writer the cap refused in its period runs once room is back."""
+    space = Workspace(tmp_path, "budget: { compilation_daily_usd: 50 }\ncompile: { concurrency: 1 }\n")
+    (space.root / "agents" / "reports" / "weekly.md").unlink()
+    (space.root / "agents" / "things" / "subagents").mkdir(parents=True)
+    (space.root / "agents" / "things" / "article.md").write_text(COMPOSING.replace(
+        "subagents: [risks, people]\n", "subagents: [risks]\nheartbeat: [weekly]\n"))
+    (space.root / "agents" / "things" / "subagents" / "risks.md").write_text(
+        DAILY_PART.format(h="Risks").replace("[daily]", "[change]"))
+    space.store.create(Identity("things/a", "things", "A"))
+    space.clock.at = DAY - timedelta(days=7)
+    run = Logged(space)
+    opened = opener(space, run)
+    opened().run_once()
+    space.clock.at = DAY
+    space.spent("2026-11-19T10:00:00Z", "compilation", 60.0)  # its week, and the day's cap reached
+    assert opened().run_once().waiting_runs == ["things/article on things/a"]
+    space.settings("budget: { compilation_daily_usd: 5000 }\ncompile: { concurrency: 1 }\n")
+    for n in range(1, 3):
+        space.clock.at = DAY + timedelta(minutes=10 * n)
+        opened().run_once()
+    assert {key: n for key, n in run.by.items() if key[0] == "2026-11-19"} == {
+        ("2026-11-19", "things/article", "things/a"): 1}
+
+
 def test_a_part_on_a_model_with_no_price_fails_with_its_reason_and_waits_for_no_cap(tmp_path: Path) -> None:
     """No cap is reached: a part on its own model with no price, which the ledger refuses while the cap is set, fails
     with its reason, and is no wait for the daily cap."""
