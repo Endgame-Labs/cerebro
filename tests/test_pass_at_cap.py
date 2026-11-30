@@ -163,7 +163,8 @@ def test_a_layers_cap_holds_only_its_own_work_and_the_rest_runs(
     assert f"Daily {layer} budget: $30.00 of $25.00 spent at 00:03 UTC. {waits}" in lines
     assert not [line for line in lines if line.startswith("failed")], ran.output
     assert (space.called == []) == (layer == "compilation")
-    assert space.store.state("failed:things") == ([] if layer == "compilation" else ["t3", "t4"])
+    assert space.store.state("failed:things") == [] and [r.id for r in space.store.unread("things")] == (
+        [] if layer == "compilation" else ["t3", "t4"])  # a record the cap holds back waits unread
     space.clock.at = DAY + timedelta(days=1)
     assert space.open().run_once().compiled == ["reports/weekly"]
 
@@ -366,7 +367,7 @@ def test_at_the_cap_a_records_fields_go_to_no_model(tmp_path: Path) -> None:
     space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
     result = space.open().run_once(agents=False)
     assert space.extraction.fielded == [] and [r.id for r in space.store.unread("things")] == ["r1"]
-    assert result.stops == ["Daily budget: $60.00 of $50.00 spent at 00:05 UTC. 1 record waits."]
+    assert result.stops == ["Daily extraction budget: $60.00 of $50.00 spent at 00:05 UTC. 1 record waits."]
 
 
 class Runs(ScriptedRun):
