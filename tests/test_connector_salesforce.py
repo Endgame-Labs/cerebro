@@ -18,8 +18,10 @@ import pytest
 from suites.connector import *
 from suites.connector import every_page
 
+from cerebro.budget import LOG
 from cerebro.connector import Ours, QuestionError, Record, RecordNotFound
 from cerebro.connectors.salesforce import (
+    CHUNK,
     CursorError,
     NotLoggedIn,
     Refused,
@@ -29,6 +31,7 @@ from cerebro.connectors.salesforce import (
     record_text,
     website_domain,
 )
+from cerebro.fakes import MemoryStore
 from cerebro.records import _slug
 from cerebro.source import SourceError, SourceFile, source_of
 
@@ -716,6 +719,136 @@ def test_a_pass_reads_the_org_once_and_its_later_pages_ask_nothing(org: FakeOrg)
     org.requests.clear()
     rest = every_page(connector, first.cursor)
     assert org.requests == [] and len(first.records) + len(rest.records) == len(expected()) + 250
+
+
+class _Counted(MemoryStore):
+    """A store that counts the rows of the spend ledger it hands out."""
+
+    read = 0
+
+    def rows(self, log: str, where: dict[str, Any] | None = None, *, since: int = 0,
+             limit: int | None = None) -> list[Any]:
+        found = super().rows(log, where, since=since, limit=limit)
+        self.read += len(found) if log == LOG else 0
+        return found
+
+
+def _sf(args: list[str], **_: Any) -> Any:
+    """A stand-in Salesforce CLI, logged in to the stand-in org."""
+    import subprocess
+
+    result = {"accessToken": TOKEN} if "show-access-token" in args else {"instanceUrl": INSTANCE, "username": "jane"}
+    return subprocess.CompletedProcess(args, 0, json.dumps({"status": 0, "result": result}), "")
+
+
+def _waiting(root: Path, org: FakeOrg, tasks: int, wide: bool = False, clock: list[datetime] | None = None) -> Any:
+    """A workspace with a salesforce source under an extraction cap, with `tasks` more logged on Acme, read narrow for
+    the article that keys Acme, or `wide`, every record."""
+    from cerebro import Cerebro
+    from cerebro.article import Identity
+    from cerebro.fakes import FakeExtraction, FakeSecrets
+
+    for n in range(tasks):
+        org.add("Task", {"Subject": f"Call {n}", "Status": "Completed", "AccountId": ACME, "OwnerId": ME,
+                         "ActivityDate": "2026-10-01", "Description": f"Note {n}."})
+    (root / "agents" / "accounts").mkdir(parents=True)
+    (root / "sources").mkdir()
+    (root / "sources" / "crm.yaml").write_text("kind: salesforce\norg: work\n")
+    (root / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 100\n")
+    (root / "agents" / "accounts" / "article.md").write_text(
+        f"---\nevidence:\n  - facts: {{ {'' if wide else 'about: this, '}window: all }}\n---\n\n# Output\n\n## Summary\n")
+    store, clock = _Counted(), clock or [NOW]
+    store.create(Identity("accounts/acme", "accounts", "Acme Corp", {"salesforce_id": [ACME]}))
+    workspace = Cerebro(root, store=store, extraction=FakeExtraction(), secrets=FakeSecrets(),
+                        http=httpx.Client(transport=httpx.MockTransport(org)), clock=lambda: clock[0])
+    workspace.sf_run = _sf
+    return workspace
+
+
+@pytest.mark.parametrize("wide", [False, True])
+def test_a_check_and_a_pass_get_the_records_listed_or_left_waiting_a_chunk_a_query(tmp_path: Path, org: FakeOrg,
+                                                                                   wide: bool) -> None:
+    from cerebro.sources_check import check
+
+    def asked(read: Callable[[], Any]) -> tuple[Any, int]:
+        """What `read` gave, and how many queries read tasks by their ids."""
+        org.queries.clear()
+        return read(), sum(" FROM Task WHERE Id IN " in q for q in org.queries)
+
+    clock = [NOW]
+    with _waiting(tmp_path, org, CHUNK + 50, wide, clock) as workspace:
+        checked, queries = asked(lambda: check(workspace, "crm"))
+        tasks = sum(id.startswith("00T") for id in checked.got)
+        assert tasks > CHUNK + 50 and queries == -(-tasks // CHUNK)
+        workspace.store.append(LOG, {"at": "2026-10-11T12:00:00Z", "day": "2026-10-11", "layer": "extraction",
+                                     "usd": 100, "provider": "fireworks", "model": "glm-5p3-flash", "run": ""})
+        assert workspace.run_once(agents=False).read == 0  # at its cap, each record it listed waits
+        clock[0] = NOW + timedelta(days=1)
+        assert asked(lambda: check(workspace, "crm"))[1] == -(-tasks // CHUNK)
+        passed, queries = asked(lambda: workspace.run_once(agents=False))
+        assert passed.failed == {} and passed.read >= tasks and queries == -(-tasks // CHUNK)
+
+
+def test_a_record_read_with_its_chunk_is_the_record_a_get_of_it_alone_gives(org: FakeOrg) -> None:
+    from cerebro.app import Masked
+
+    org.add("Event", {"Subject": "Kickoff", "AccountId": ACME, "OwnerId": ME, "ActivityDate": "2026-10-03",
+                      "StartDateTime": "2026-10-03T15:00:00.000+0000", "Description": "Agenda."})
+    org.add("EmailMessage", {"Subject": "Next steps", "FromAddress": "wile@acme.example", "RelatedToId": ACME,
+                             "ToAddress": "jane.doe@vandelay.example", "MessageDate": "2026-10-04T09:00:00.000+0000",
+                             "TextBody": "See you Monday."})
+    org.set(sf_id("00T", 1), Description="Wile pasted tok-synthetic-0123456789 in the notes.")
+    mask = lambda: lambda text: text.replace("tok-synthetic-0123456789", "[hidden]")
+    listed, alone = (make(org, source=salesforce_source(depth="all"), page_size=3) for _ in range(2))
+    listed.wide = lambda: True
+    ids = [r.id for r in sorted(every_page(listed).records, key=lambda r: r.at, reverse=True)]
+    org.queries.clear()
+    read = [Masked(listed, mask).get(id) for id in ids]
+    assert len(org.queries) == len(PREFIXES) == len({id[:3] for id in ids}) and len(ids) > len(PREFIXES)
+    assert read == [Masked(alone, mask).get(id) for id in ids]
+    assert "[hidden]" in next(r.body for r in read if r.id == sf_id("00T", 1))
+
+
+def test_a_record_deleted_or_refused_inside_a_chunk_fails_its_own_get_alone(org: FakeOrg) -> None:
+    for n in range(4):
+        org.add("Task", {"Subject": f"Call {n}", "AccountId": ACME, "ActivityDate": f"2026-10-0{n + 2}"})
+        org.add("Event", {"Subject": f"Meeting {n}", "AccountId": ACME, "ActivityDate": f"2026-10-0{n + 2}"})
+    connector = make(org)
+    listed = sorted(every_page(connector).records, key=lambda r: r.at, reverse=True)
+    tasks, events = ([r.id for r in listed if r.id.startswith(p)] for p in ("00T", "00U"))
+    gone, refused = tasks[1], events[2]
+    org.delete(gone)
+    org.refuse = lambda soql: (400, "INVALID_FIELD", "a field of this record cannot be read") if refused in soql \
+        else None
+    got = {}
+    for id in [*tasks, *events]:
+        try:
+            got[id] = connector.get(id).id
+        except (RecordNotFound, Refused) as error:
+            got[id] = type(error).__name__
+    assert got == {**{id: id for id in [*tasks, *events]}, gone: "RecordNotFound", refused: "Refused"}
+    assert sum(" FROM Task WHERE Id IN " in q for q in org.queries) == 2  # the chunk, then the deleted one alone
+
+
+def test_the_next_listing_drops_what_a_get_read_ahead_so_a_record_changed_since_is_read_again(org: FakeOrg) -> None:
+    for n in range(3):
+        org.add("Task", {"Subject": f"Call {n}", "AccountId": ACME, "ActivityDate": f"2026-10-0{n + 2}",
+                         "Description": "As it was."})
+    connector = make(org)
+    first = every_page(connector)
+    tasks = [r.id for r in sorted(first.records, key=lambda r: r.at, reverse=True) if r.id.startswith("00T")]
+    connector.get(tasks[0])  # reads the rest of its chunk ahead, which no get of this pass takes
+    org.set(tasks[1], Description="Changed after the pass.")
+    assert tasks[1] in {r.id for r in every_page(connector, first.cursor).records}
+    assert "Changed after the pass." in connector.get(tasks[1]).body
+
+
+def test_a_pass_reads_each_row_of_the_spend_ledger_once_however_many_records_it_checks_the_cap_for(
+        tmp_path: Path, org: FakeOrg) -> None:
+    with _waiting(tmp_path, org, CHUNK) as workspace:
+        assert workspace.run_once(agents=False).read > CHUNK
+        read = workspace.store.read
+        assert read <= len(workspace.store.rows(LOG))
 
 
 # -- deals: an opportunity lands in the opportunities collection, and a curator asks for them

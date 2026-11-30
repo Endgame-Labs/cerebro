@@ -1,6 +1,6 @@
 ---
 authority: { admit: false, archive: false, merge: false, split: false }   # what this curator does on its own; a kind set false, or left out, waits for you in cerebro review
-evidence:
+evidence:   # what this curator sifts to find the articles to admit; a change here wakes this curator, not a writer
   - query: { from: accounts, close_date: next_60_days, order_by: close_date }                    # each account whose next close falls in the next 60 days
   - query: { from: opportunities, is_closed: false, close_date: next_60_days, order_by: close_date } # the open deals that close in those 60 days
   - query: { from: facts, source: [local, gong, granola, salesforce], classes: risk_objection, window: last_30_days }  # the risk facts of the last 30 days, newest first, each with its subject

@@ -155,7 +155,7 @@ def _split(data: bytes, name: str) -> tuple[bytes | None, bytes]:
         if line.rstrip(b"\r") == b"---":
             return rest[:at], rest[after:]
         at = after
-    raise WorkspaceError(f"{name}: front matter has no closing --- line: end it with a line that is --- alone")
+    raise WorkspaceError(f"{name}: frontmatter has no closing --- line: end it with a line that is --- alone")
 
 
 def _top(front: bytes, name: str) -> dict[str, yaml.Node]:
@@ -164,18 +164,18 @@ def _top(front: bytes, name: str) -> dict[str, yaml.Node]:
     try:
         text = front.decode("utf-8")
     except UnicodeDecodeError:
-        raise WorkspaceError(f"{name} front matter: it is not UTF-8 text: save the file as UTF-8") from None
+        raise WorkspaceError(f"{name} frontmatter: it is not UTF-8 text: save the file as UTF-8") from None
     loader = _Strict("\n" + text)  # the opening --- line, so a line is the file's own
     try:
         node = loader.get_node() if loader.check_node() else None
         while loader.check_token():  # what follows the first document is not read, but a token in it that does not
             loader.get_token()  # scan is a fault
     except RecursionError:
-        raise WorkspaceError(f"{name} front matter: it nests too deeply to read: write it flatter") from None
+        raise WorkspaceError(f"{name} frontmatter: it nests too deeply to read: write it flatter") from None
     except yaml.YAMLError as error:
         mark = getattr(error, "problem_mark", None)
         problem = getattr(error, "problem", None) or "it does not parse"
-        raise WorkspaceError(f"{name} front matter: " + (f"line {mark.line + 1}: {problem}" if mark else problem)) from None
+        raise WorkspaceError(f"{name} frontmatter: " + (f"line {mark.line + 1}: {problem}" if mark else problem)) from None
     finally:
         loader.dispose()
     return _keys(node, name)

@@ -21,7 +21,9 @@ newly wrote.
 
 Every request is a GET, and every query a SELECT. A refusal for the org's request limit stops the pass, with no
 retry, and every request after it is refused without asking until a pause has passed on the clock handed in. The
-connector keeps no copy of a record: the cursor carries ids, short hashes of revisions and times, nothing else.
+connector keeps no copy of a record: the cursor carries ids, short hashes of revisions and times, nothing else. A get
+reads the next records its pass listed with it, a chunk of each object at most, which wait in memory for their own
+get until the next listing. A record an earlier pass left waiting is read the same way.
 """
 
 from __future__ import annotations
@@ -931,16 +933,19 @@ class SalesforceConnector(Connector):
 
     @classmethod
     def build(cls, source: SourceFile, root: Path, app: Any) -> SalesforceConnector:
-        """The ids it reads are the `salesforce_id`s of the working set and of its lines, as `reach.keyed` gives them."""
+        """The ids it reads are the `salesforce_id`s of the working set and of its lines, as `reach.keyed` gives them.
+        The records waiting are those the store keeps unread for it, newest first, as a pass gets them."""
         from ..reach import keyed, wide
 
         org = str(source.settings.get("org") or "")
         return cls(source, http=app.http, login=lambda: sf_login(app.sf_run or run_sf, org, app.mask.add, source.name),
                    admitted=lambda: keyed(app, source.name, "salesforce_id"), wide=lambda: wide(app, source.name),
+                   waiting=lambda: ((record.at, record.id) for record in app.store.unread(source.name)),
                    now=app.clock, ours=app.ours, zone=app.zone)
 
     def __init__(self, source: SourceFile, *, http: httpx.Client, login: Callable[[], tuple[str, str]],
                  admitted: Callable[[], Iterable[str]] | None = None, wide: Callable[[], bool] | None = None,
+                 waiting: Callable[[], Iterable[tuple[str, str]]] | None = None,
                  now: Callable[[], datetime] | None = None,
                  page_size: int = PAGE_SIZE, ours: Ours = NOBODY, zone: tzinfo = UTC):
         label = f"sources/{source.name}.yaml"
@@ -953,6 +958,7 @@ class SalesforceConnector(Connector):
         self.login = login
         self.admitted = admitted or (list)
         self.wide = wide or (lambda: False)
+        self.waiting = waiting or (list)  # the time and id of each record an earlier pass left unread
         self.ours = ours  # your addresses and your company's domains, which an email's keys never hold
         self.now = now or system_clock
         self.zone = zone  # the workspace's zone, in which a question's days are counted
@@ -968,6 +974,10 @@ class SalesforceConnector(Connector):
         self._versions: dict[str, str] = {}
         self._me: dict[str, str] = {}
         self._held: tuple[tuple[str, tuple[str, ...]], list[_Found]] | None = None  # this pass's read of the org
+        self._listed: list[tuple[str, str]] = []  # the time and id of each record the listing under way gave
+        self._queue: dict[str, list[str]] = {}  # by object, the ids listed or waiting, as a pass gets them
+        self._place: dict[str, int] = {}  # each of those no get has read yet, by its place in its object's queue
+        self._read: dict[str, dict[str, Any]] = {}  # rows read ahead of their get, one chunk of each object at most
         self._kept: Any = None  # the login last read, asked of the CLI again only once the org refuses it
         config = json.dumps([source.settings], sort_keys=True, default=str)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
@@ -1231,14 +1241,12 @@ class SalesforceConnector(Connector):
         return [f for f in (self._distilled(session, object, r) for r in rows) if f is not None]
 
     # -- what a listing reads
-    def _own(self, session: _Session, object: str, ids: list[str] | None, stamp: str = "") -> list[_Found]:
-        """The records of one object read by their own ids, or with none every one that meets `stamp`."""
+    def _own(self, session: _Session, object: str, ids: list[str] | None, stamp: str = "") -> list[dict[str, Any]]:
+        """The rows of one object read by their own ids, or with none every one that meets `stamp`."""
         if object == OPPORTUNITY:
-            rows = self._deal_rows(session, stamp, "Id", ids) if ids is not None else self._deal_rows(session, stamp)
-        else:
-            fields = self.objects[object].select(object) if object in MAPPED else list(DISTILL[object])
-            rows = self._chunked(session, object, "Id", fields, ids, stamp)
-        return self._records(session, object, rows)
+            return self._deal_rows(session, stamp, "Id", ids) if ids is not None else self._deal_rows(session, stamp)
+        fields = self.objects[object].select(object) if object in MAPPED else list(DISTILL[object])
+        return self._chunked(session, object, "Id", fields, ids, stamp)
 
     def _logged(self, session: _Session, ids: list[str] | None, floor: datetime | None, stamp: str) -> list[_Found]:
         """The tasks and events logged on `ids` and the emails related to them, or with no ids every one, since the
@@ -1294,12 +1302,12 @@ class SalesforceConnector(Connector):
             stamp = f"SystemModstamp >= {since or _stamp(floor)}" if since or floor else ""
             for object in OWN_ID:
                 if object not in MAPPED or object in self.objects:
-                    found += self._own(session, object, None, stamp)
+                    found += self._records(session, object, self._own(session, object, None, stamp))
             return found + self._logged(session, None, floor, f"SystemModstamp >= {since}" if since else "")
         for object in OWN_ID:  # each read whole every pass, so it is remembered whatever its stamp
             if object not in MAPPED or object in self.objects:
-                ids = [i for i in scope if PREFIXES.get(i[:3]) == object]
-                found += [replace(f, whole=True) for f in self._own(session, object, ids)]
+                rows = self._own(session, object, [i for i in scope if PREFIXES.get(i[:3]) == object])
+                found += [replace(f, whole=True) for f in self._records(session, object, rows)]
         since = _since(state)
         known = [a for a in scope if state.mark is not None and a in state.read and since is not None]
         fresh = [a for a in scope if a not in known]
@@ -1345,6 +1353,7 @@ class SalesforceConnector(Connector):
 
     # -- the contract
     def list(self, since: str | None = None) -> Listing:
+        self._read = {}  # a row read ahead serves the pass that read it alone
         state = self._state(since)
         session = self._session()
         scope = sorted(_unique(id18(a) for a in self.admitted()))
@@ -1352,6 +1361,7 @@ class SalesforceConnector(Connector):
         held = self._held is not None and self._held[0] == (state.began, tuple(scope))
         if not held:  # a pass reads the org once, and its later pages list from what it read
             self._held = ((state.began, tuple(scope)), self._scan(session, state, scope))
+            self._listed, self._queue, self._place = [], {}, {}
         found = self._held[1]
         removed, wide = [], self.wide()
         deleted = _deleted_since(state)
@@ -1369,13 +1379,20 @@ class SalesforceConnector(Connector):
         page = changed[:self.page_size]
         for f in page:
             state.seen[f.record.id] = [f.short, "" if f.whole else f.stamp]
+            self._listed.append((f.record.at, f.record.id))
         more = len(changed) > len(page)
         if not more:
             for f in found:
                 state.stamp = _later(state.stamp, f.stamp)
             state.seen = _kept(state, {f.record.id for f in found})
             state.mark, state.began, state.read, state.ask = state.began, None, scope, ""
-            self._held = None
+            self._held, self._queue, self._place = None, {}, {}
+            listed = {id for _, id in self._listed}
+            given = [*(pair for pair in self.waiting() if pair[1] not in listed), *self._listed]
+            for _, id in sorted(given, key=lambda pair: pair[0], reverse=True):  # newest first: a pass's order
+                self._place[id] = len(queue := self._queue.setdefault(id[:3], []))
+                queue.append(id)
+            self._listed = []
         records = []
         for f in page:
             record = copy.deepcopy(f.record)  # the pass keeps its read, so a caller's change never reaches it
@@ -1582,12 +1599,35 @@ class SalesforceConnector(Connector):
         return _unique(ids)
 
     def get(self, id: str) -> Record:
+        """One record whole. One the last listing gave, or left waiting from an earlier pass, is read in one query with
+        the next ids of its object among those that no get has read yet, up to a chunk, in the order a pass gets them,
+        and each of their rows waits for its own get; any other is read alone. A chunk the org refuses is read again
+        for this id alone."""
         full = id18(id)
         object = PREFIXES.get(full[:3], "")
         if not object or (object in MAPPED and object not in self.objects):
             raise RecordNotFound(self._say(f"{id!r} is not the id of a record this source reads: list the source "
                                            f"for the ids it holds"))
-        found = self._own(self._session(), object, [full])
+        session = self._session()
+        row = self._read.pop(full, None)
+        if row is None:
+            group, at = [full], self._place.pop(full, None)
+            for other in self._queue[full[:3]][at + 1:] if at is not None else []:
+                if len(group) == CHUNK:
+                    break
+                if self._place.pop(other, None) is not None:
+                    group.append(other)
+            try:
+                rows = self._own(session, object, group)
+            except Refused:  # a record the org will not give fails only its own get: the rest are read alone
+                if len(group) == 1:
+                    raise
+                group, rows = [full], self._own(session, object, [full])
+            read = {id18(_text(r, "Id")): r for r in rows}
+            row = read.pop(full, None)
+            if len(group) > 1:
+                self._read = {i: r for i, r in self._read.items() if i[:3] != full[:3]} | read
+        found = self._records(session, object, [row]) if row is not None else []
         if not found:
             raise RecordNotFound(self._say(f"the login reads no {object} {full}: it was deleted, or the login "
                                            f"cannot see it"))

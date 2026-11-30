@@ -39,11 +39,11 @@ def test_an_agent_file_with_a_control_character_loads_or_is_refused_at_its_line(
         try:
             load_agent(path, tmp_path / "agents")
         except AgentFileError as error:
-            assert "front matter is not YAML at line" in str(error)
+            assert "frontmatter is not YAML at line" in str(error)
         return
     with pytest.raises(AgentFileError) as refused:
         load_agent(path, tmp_path / "agents")
-    assert str(refused.value) == (f"agents/things/writer.md: front matter is not YAML at line 3: it holds the control "
+    assert str(refused.value) == (f"agents/things/writer.md: frontmatter is not YAML at line 3: it holds the control "
                                   f"character {escaped(code)}, which YAML does not allow: delete it")
 
 

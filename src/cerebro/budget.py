@@ -95,6 +95,7 @@ EVALUATION_DAILY_USD = 2.0  # the evaluation layer's cap when settings name none
 RERANK_DAILY_USD = 0.5
 SEARCH_CHARS = 400  # the longest facts search a handler is handed
 LOG = "spend"
+ROWS_READ = 5000  # the most rows of the log one read of it holds
 LOWEST, HIGHEST = 1e-9, 1e9  # the amounts a cap may name: a nano-dollar to a billion
 FIRST_RUN_USD = 10.0  # what a first run may spend discovering when settings name no budget.first_run_usd
 # One run of an agent that has spent nothing yet, as an estimate prices it: some $0.01 a run on glm-5p3, where 6,000
@@ -435,13 +436,21 @@ class Ledger:
         self._lock = threading.Lock()
         self.recorded = 0  # the calls and runs this ledger kept the cost of: what its command paid for
         self.under_way: list[Spending] = []  # the agent runs under way, each with what its replies cost so far
+        self._seq = 0  # the last row of the log read
+        self._sums: dict[tuple[Any, Any], float] = {}  # the dollars of the rows read, by day and layer
 
     def spent(self, at: datetime, layer: str | None = None) -> float:
-        """Dollars spent on the UTC day of `at`, by one layer, or by every layer with no layer."""
-        where: dict[str, Any] = {"day": _utc(at).date().isoformat()}
-        if layer is not None:
-            where["layer"] = _layer(layer)
-        return self.store.total(LOG, "usd", where)
+        """Dollars spent on the UTC day of `at`, by one layer, or by every layer with no layer. Each call reads only
+        the rows any process added since the last, so a check before every call costs what its new rows do."""
+        day, name = _utc(at).date().isoformat(), None if layer is None else _layer(layer)
+        with self._lock:
+            while page := self.store.rows(LOG, since=self._seq, limit=ROWS_READ):
+                for row in page:
+                    usd, key = row.data.get("usd"), (row.data.get("day"), row.data.get("layer"))
+                    if isinstance(usd, (int, float)) and not isinstance(usd, bool):
+                        self._sums[key] = self._sums.get(key, 0.0) + usd
+                self._seq = page[-1].seq
+            return sum(usd for (d, kind), usd in self._sums.items() if d == day and (name is None or kind == name))
 
     def _running(self, layer: str) -> float:
         """What the replies of `layer`'s agent runs under way cost so far, before each run ends and is recorded."""

@@ -31,7 +31,7 @@ cerebro secrets set typesafe
 cerebro serve --once --yes
 ```
 
-The first run asks which articles you want. If any admits wait after that run, accept the ones you want, then run another pass.
+With `--yes`, the first run takes the articles its list ticks. If any admits wait after that run, accept the ones you want, then run another pass.
 
 ```sh
 cerebro review

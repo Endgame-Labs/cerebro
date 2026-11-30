@@ -146,7 +146,7 @@ def test_a_refused_agent_leaves_no_notice_that_names_it(tmp_path: Path) -> None:
 
 REFUSED = [
     ("reports/a.md", "heartbeat: [change]\nrewrite: true\n",
-     "line 3: front matter key rewrite is not one an agent file takes"),
+     "line 3: frontmatter key rewrite is not one an agent file takes"),
     ("reports/a.md", "heartbeat: { on: [change], cooldwn: 3h }\n", "line 2: heartbeat: cooldwn: is no key of a heartbeat"),
     ("reports/a.md", "budget:\n  tool_calls: 4\n  tokens: 9\n",
      "line 4: budget: takes tokens_per_run and tool_calls, not tokens"),
@@ -168,7 +168,7 @@ REFUSED = [
     ("reports/a.md", "heartbeat: { yes: [change] }\n", "line 2: heartbeat: yes: is no key of a heartbeat"),
     ("reports/a.md", "heartbeat: { on: [change], 1: x }\n", "line 2: heartbeat: 1: is no key of a heartbeat"),
     ("reports/a.md", "budget:\n  on: 5\n", "line 3: budget: takes tokens_per_run and tool_calls, not on"),
-    ("reports/a.md", "heartbeat: [change]\nyes: 1\n", "line 3: front matter key yes is not one an agent file takes"),
+    ("reports/a.md", "heartbeat: [change]\nyes: 1\n", "line 3: frontmatter key yes is not one an agent file takes"),
     ("reports/a.md", "rendered:\n  0x10: { kind: collections, stile: x }\n",
      "line 3: rendered: 0x10 takes kind, style, show and place, not stile"),
     ("reports/a.md", "model: { provider: fireworks, model: x, 1: a, z: b }\n", "line 2: model: has '1', which is not a key"),
@@ -192,7 +192,7 @@ def test_a_line_counts_from_the_top_of_the_file_after_a_byte_order_mark_and_with
     path = tmp_path / "reports" / "a.md"
     path.parent.mkdir()
     path.write_bytes("﻿---\r\nheartbeat: [change]\r\n\r\nrewrite: true\r\n---\r\nbody".encode())
-    with pytest.raises(AgentFileError, match=r"^agents/reports/a\.md: line 4: front matter key rewrite "):
+    with pytest.raises(AgentFileError, match=r"^agents/reports/a\.md: line 4: frontmatter key rewrite "):
         load_agent(path, tmp_path)
 
 
@@ -200,7 +200,7 @@ def test_a_front_matter_that_does_not_parse_names_the_line_of_the_file(tmp_path:
     path = tmp_path / "reports" / "a.md"
     path.parent.mkdir()
     path.write_text("---\nheartbeat: [change]\nevidence: [\n---\nbody", encoding="utf-8")
-    with pytest.raises(AgentFileError, match=r"^agents/reports/a\.md: front matter is not YAML at line 4: "):
+    with pytest.raises(AgentFileError, match=r"^agents/reports/a\.md: frontmatter is not YAML at line 4: "):
         load_agent(path, tmp_path)
 
 
@@ -400,7 +400,7 @@ def test_a_refused_article_whose_list_does_not_read_is_named_as_refused(tmp_path
 @pytest.mark.parametrize(("name", "front", "said"), [
     ("things/curator.md", "target: { from: things }\n", "line 2: a curator keeps the articles"),
     ("things/curator.md", "heartbeat: [daily]\nmin_grounding: 0.7\n", "line 3: a curator decides which articles exist"),
-    ("things/curator.md", "heartbeat: [daily]\nsweep: x\n", "line 3: front matter key sweep is not one"),
+    ("things/curator.md", "heartbeat: [daily]\nsweep: x\n", "line 3: frontmatter key sweep is not one"),
     ("reports/a.md", "evidence:\n  - query: { from: things }\n    top: 3\n", "line 4: evidence 1, query: top"),
     ("reports/a.md", "evidence:\n  - articles: [notes]\n    keep: x\n", "line 4: evidence 1, articles: keep"),
     ("things/article.md", "target: { from: things, order_by: due }\n", "line 2: target: order_by orders"),
