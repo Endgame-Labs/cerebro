@@ -538,7 +538,7 @@ class Cerebro:
                            agent_text=[kind for app in self.apps for kind in app.text_for_agents],
                            masks=self.mask_every,
                            collections=lambda: {a.target.partition("/")[0] for a in self.agents if a.target},
-                           leftover=self.leftover)
+                           leftover=self.leftover, sources=lambda: self.connectors)
 
     def _open_store(self, handed: Store | None) -> Store:
         """The store handed in, else the workspace's own, opened once the private files are the owner's alone. Either

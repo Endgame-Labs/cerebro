@@ -35,7 +35,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, tzinfo
 from fnmatch import fnmatchcase
@@ -570,8 +570,10 @@ class StoreLookup(Lookup):
                  masks: Callable[[], Callable[[str], str]] | None = None,
                  fiscal: Callable[[], tuple[int | None, str | None]] | None = None,
                  collections: Callable[[], set[str]] | None = None,
-                 leftover: Callable[[Identity], bool] | None = None):
+                 leftover: Callable[[Identity], bool] | None = None,
+                 sources: Callable[[], Iterable[str]] | None = None):
         self.store = store
+        self.sources = sources  # the names of the workspace's sources, which a facts query's source is checked against
         self.collections = collections  # the collections the workspace's agents keep, beside those holding articles
         self.leftover = leftover  # whether an article is one a one-article agent left behind, as status names it
         self.masks = masks  # gives a mask of every value the secrets store holds, for what a caller sends
@@ -1077,6 +1079,10 @@ class StoreLookup(Lookup):
         about, speaker, side = rest.pop("about", None), rest.pop("speaker", None), rest.pop("speaker_side", None)
         latest, sources, classes = rest.pop("latest", True), _listed(rest.pop("source", None)), rest.pop("classes", None)
         warnings: list[str] = []
+        if sources and self.sources is not None:
+            known = sorted({*self.sources(), TOLD, *self.kinds})
+            warnings += [f"no source named {name}: name one of {', '.join(known)}" for name in sources
+                         if name not in known]
         if isinstance(side, list) or (side is not None and str(side).lower() not in SIDES):
             raise OperationError(f"query: speaker_side takes one of {', '.join(SIDES)}, and got {side!r}: pass one")
         passed = ("record", "since")  # handed to the facts layer
