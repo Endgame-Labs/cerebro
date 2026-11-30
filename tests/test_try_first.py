@@ -1473,37 +1473,20 @@ def test_a_lease_another_process_holds_fails_the_named_dry_run_as_it_fails_compi
     assert "things/article is running in another process" in dry.output, dry.output
 
 
-class Slow(Counts):
-    """Counts, and takes a moment, so runs side by side overlap as real ones do."""
-
-    def run(self, agent: Agent, evidence: list[Evidence], tools: list[Callable[..., Any]], budget: Budget) -> Run:
-        import time
-
-        time.sleep(0.3)
-        return super().run(agent, evidence, tools, budget)
-
-
-def test_a_run_the_runs_before_it_may_leave_no_room_for_under_the_cap_is_not_known(
+def test_a_writer_on_a_model_with_no_price_under_a_cap_fails_in_both_the_dry_run_and_compile(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Six articles side by side under a daily cap one run's reservation fills: the pass holds all but one for room.
-    The dry run lists stale only a run nothing can come before, and each other run as not known, never stale."""
-    names = ["gamma", "delta", "epsilon", "zeta"]
-    w = Workspace(tmp_path, monkeypatch, *[note(f"n-{n}", f"{n.title()} moved its launch to March 3.")
-                                           for n in ["alpha", "beta", *names]], settings="budget:\n  compilation_daily_usd: 0.0001\n")
-    with w.open() as workspace:
-        for n in names:
-            workspace.store.create(Identity(f"things/{n}", "things", n.title()))
-    dry = w.run("compile", "--dry-run")
-    w.model = Slow(w.hands, tmp_path)
-    passed = w.run("serve", "--once")
-    asked, rows = set(w.model.asked), dry_rows(dry.output)
-    stale = {key for key, status in rows.items() if status == "stale"}
-    maybe = {key for key, status in rows.items() if status == "not known"}
-    assert stale == {("reports/weekly", "reports/weekly")} and len(maybe) == 6, dry.output
-    assert stale <= asked <= stale | maybe and "held for room" in passed.output, (dry.output, asked)
-    named = w.run("compile", "--dry-run", "--article", "things")
-    assert "whether it runs or waits for room is not known" in named.output, named.output
-    w.model = Refuses()
+    """A model with no price is no cap reached: under a compilation cap, the dry run and compile --article each say
+    the run fails with the ledger's reason, as a pass's run does, and neither says the budget is spent."""
+    w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."),
+                  settings="budget:\n  compilation_daily_usd: 5\nmodels:\n"
+                           "  extraction: { provider: fireworks, model: glm-5p3-flash }\n"
+                           "  decision: { provider: typesafe, model: jev-1.13.0 }\n"
+                           "  compilation: { provider: fireworks, model: made-up-7 }\n")
+    dry, real = w.run("compile", "--dry-run", "--article", "things"), w.run("compile", "--article", "things")
+    assert set(dry_rows(dry.output).values()) == {"failed"}, dry.output
+    assert real.output.splitlines()[0].startswith("failed   things/alpha  things/article: "), real.output
+    assert "made-up-7 has no known price" in real.output and real.exit_code == 1, real.output
+    assert "budget is spent" not in dry.output + real.output, (dry.output, real.output)
 
 
 def test_a_keep_line_whose_scores_are_kept_is_judged_as_the_pass_judges_it_with_no_key(

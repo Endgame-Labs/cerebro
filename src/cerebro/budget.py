@@ -65,7 +65,6 @@ __all__ = [
     "CallRefused",
     "Caps",
     "Held",
-    "HeldForRoom",
     "Ledger",
     "Meter",
     "MeterTurn",
@@ -176,11 +175,6 @@ class MeterTurn:
 
 
 METER: ContextVar[MeterTurn | None] = ContextVar("cerebro_meter", default=None)  # the run's turn of a meter, if any
-
-
-class HeldForRoom(BudgetSpent):
-    """A run that would fit under the cap, held only because runs under way already hold the room it needs. It is
-    no spent budget: it runs on a later pass, once they have ended."""
 
 
 class Stopped(BaseException):
@@ -431,36 +425,7 @@ class Ledger:
         self.caps = caps
         self.refused = refused  # raises `CallRefused` once a host model calls go through refused one this pass
         self._lock = threading.Lock()
-        self._held: dict[int, tuple[str, str, float]] = {}  # each run under way: its layer, its UTC day, its dollars
-        self._next = 0
         self.recorded = 0  # the calls and runs this ledger kept the cost of: what its command paid for
-
-    def reserve(self, layer: str, at: datetime, model: ModelSpec | None, tokens: int, usd: float | None = None) -> int:
-        """Hold what a run may spend, `tokens` priced as input on `model`, before it starts, and give the ticket that
-        `release` settles once its spend is recorded. Under one lock, so runs side by side cannot all pass the cap
-        together: past `check`, a run is refused when runs under way already hold dollars and its own would carry
-        the layer past its cap. The first run of a layer under its cap always starts, as one call does.
-        `usd`, when given, is an estimate of what the run will spend, held in place of `tokens` when it is less."""
-        with self._lock:
-            self.check(layer, at, model)
-            day = _utc(at).date().isoformat()
-            held = sum(usd for lay, d, usd in self._held.values() if d == day and lay == layer)
-            whole = cost(model.provider, model.model, TokenCount(input_tokens=tokens)) if model is not None and \
-                price_of(model.provider, model.model) is not None else 0.0
-            usd = whole if usd is None else min(max(usd, 0.0), whole)
-            cap = self.caps.of(_layer(layer))
-            spent_layer = self.spent(at, layer) if cap is not None and held else 0.0
-            if cap is not None and held and spent_layer + held + usd > cap:
-                raise HeldForRoom(f"held for room under the cap, runs next pass: {layer} runs under way hold "
-                                  f"${held:.2f} of its ${cap:g} cap on {day} (UTC), with ${spent_layer:.2f} spent")
-            self._next += 1
-            self._held[self._next] = (layer, day, usd)
-            return self._next
-
-    def release(self, ticket: int) -> None:
-        """Let go of what a run held, once what it spent is recorded."""
-        with self._lock:
-            self._held.pop(ticket, None)
 
     def spent(self, at: datetime, layer: str | None = None) -> float:
         """Dollars spent on the UTC day of `at`, by one layer, or by every layer with no layer."""

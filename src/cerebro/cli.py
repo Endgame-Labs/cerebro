@@ -40,7 +40,7 @@ from . import review as reviewing
 from . import trust as trusting
 from .agent import Agent, refusal_of, refused_ids
 from .app import Cerebro, PassResult
-from .budget import BudgetSpent, spend_digits, spent_words
+from .budget import BudgetSpent, UnpricedModel, spend_digits, spent_words
 from .caller import KIND_WORDS, Caller
 from .compile import Compiled, keep_grounding, left_alone, made_safe, out_of_working_set, targets
 from .connector import one_line
@@ -52,7 +52,6 @@ from .runner import (
     _shown,
     failing,
     failure,
-    held_runs,
     left_by_hand,
     let_go,
     ran_by_hand,
@@ -1325,7 +1324,6 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
         with workspace.hold(lists):
             workspace.ready_by_hand(lists, articles)
             from .app import MissingModelKey
-            from .budget import BudgetSpent, HeldForRoom, UnpricedModel
 
             # Every article runs, past the cap the rest wait, and a run that left anything
             # unfinished is no period's run.
@@ -1339,9 +1337,6 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
                     continue
                 try:
                     compiled = workspace.compile(lists, this=article_id, scheduled=True, only=only)
-                except HeldForRoom:  # every part held: one line, with when it truly runs
-                    left.held[key] = f"held for room under the cap, {held_runs(workspace, lists, article_id)}"
-                    continue
                 except BudgetSpent as error:
                     if isinstance(error, UnpricedModel):
                         raise
@@ -1373,10 +1368,9 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
                         _echo(f"failed   {key}: {failed[article_id]}")
                 elif new:
                     failed[article_id] = next(iter(new.values()))  # a part failed and the article stands: its line says it
-            for kind, lines in (("held     ", left.held), ("failed   ", left.failed)):
-                for told, why in lines.items():
-                    _echo(f"{kind}{told}: {why}")
-            if stopped is None and not only and not failed and not skipped and not (left.held or left.waiting_runs):
+            for told, why in left.failed.items():
+                _echo(f"failed   {told}: {why}")
+            if stopped is None and not only and not failed and not skipped and not left.waiting_runs:
                 ran_by_hand(workspace, lists, began)  # its whole job done, so a run by hand counts as its period's run
             if stopped is not None or left.waiting_runs:
                 why, stops = waits_by_hand(workspace, stopped or BudgetSpent(left.stopped["compilation"]),
@@ -1767,6 +1761,9 @@ def compile(article: str | None, root: Path | None, dry_run: bool) -> None:
                 for article_id in articles:  # one article that fails or waits is its own line, and the others go on
                     try:
                         compiled = workspace.compile(agent, this=article_id, scheduled=True, by_hand=True)  # though fresh
+                    except UnpricedModel as error:  # no cap reached: it fails, as a pass's run does
+                        counts[_by_hand_failed(workspace, agent, article_id, error)] += 1
+                        continue
                     except BudgetSpent as error:  # the cap refused its model call: it waits
                         counts[_capped(workspace, agent, article_id, preview.said(workspace, error), capped)] += 1
                         continue

@@ -636,16 +636,12 @@ def test_a_composer_stopped_by_the_cap_leaves_the_paid_drafts_standing(tmp_path:
         def __init__(self) -> None:
             self.checks = 0
 
-        def reserve(self, *args: Any, **kwargs: Any) -> int:
+        def check(self, *args: Any) -> None:
             self.checks += 1
             if self.checks > 2:
                 raise BudgetSpent("compilation spent its cap")
-            return self.checks
 
         def record(self, *args: Any) -> None:
-            pass
-
-        def release(self, ticket: int) -> None:
             pass
 
     run = ByAgent({"briefs/subagents/risks": ScriptedRun(lambda p: {"Risks": "R [^r0]."}),
@@ -818,62 +814,6 @@ def test_grounding_reads_a_cited_fact_whole_when_it_is_not_linked_to_the_article
     assert state["facts"]["f_1"]["stated_on"] == "Nov 10, 2026" and state["facts"]["f_1"]["about"] == "Alder"
 
 
-def test_a_run_is_held_at_twice_its_agents_last_spend_and_six_side_by_side_still_cannot_pass_the_cap() -> None:
-    from cerebro.budget import BudgetSpent, Caps, Ledger
-    from cerebro.compile import _estimate
-    from cerebro.models import DEFAULTS, TokenCount
-
-    store = MemoryStore()
-    ledger = Ledger(store, Caps(compilation=1.0))
-    model, now = DEFAULTS["compilation"], datetime(2026, 11, 18, 9, tzinfo=UTC)
-    agents = [replace(AGENT, id=f"reports/r{n}", budget=Budget(tokens_per_run=2_000_000)) for n in range(6)]
-    assert _estimate(store, agents[0], [], None) is None  # with no price, a first run is held at its whole budget
-    for n, agent in enumerate(agents):  # each agent's last run, yesterday, cost $0.10
-        store.append("agent-runs", {"run": f"run_{n}", "agent": agent.id})
-        ledger.record("compilation", datetime(2026, 11, 17, 9, tzinfo=UTC), model, TokenCount(71_428, 0), f"run_{n}")
-    held = []
-    for agent in agents:
-        try:
-            held.append(ledger.reserve("compilation", now, model, agent.budget.tokens_per_run,
-                                       usd=_estimate(store, agent, [], model)))
-        except BudgetSpent:
-            pass
-    assert len(held) == 5  # five held at $0.20 each fill the $1 cap, and the sixth waits
-    with pytest.raises(BudgetSpent):  # held at its whole budget, $2.80, a run waits while any other is under way
-        ledger.reserve("compilation", now, model, agents[0].budget.tokens_per_run)
-
-
-def test_a_run_is_held_at_twice_what_its_agents_latest_run_spent_not_its_first() -> None:
-    from cerebro.budget import Caps, Ledger
-    from cerebro.compile import _estimate
-    from cerebro.models import DEFAULTS, TokenCount
-
-    store, model = MemoryStore(), DEFAULTS["compilation"]
-    ledger = Ledger(store, Caps())
-    for run, tokens in (("run_old", 714_286), ("run_new", 71_429)):  # $1.00, then $0.10
-        store.append("agent-runs", {"run": run, "agent": AGENT.id})
-        ledger.record("compilation", datetime(2026, 11, 17, 9, tzinfo=UTC), model, TokenCount(tokens, 0), run)
-    assert _estimate(store, AGENT, [], model) == pytest.approx(0.2, abs=0.001)
-
-
-def test_a_first_run_is_held_at_its_opening_read_a_few_times_not_its_whole_budget_so_a_small_cap_runs_many() -> None:
-    from cerebro.budget import Caps, Ledger
-    from cerebro.compile import FIRST_REPLY, FIRST_TURNS, _estimate
-    from cerebro.evidence import Evidence
-    from cerebro.models import DEFAULTS, TokenCount, cost
-    from cerebro.run import tokens
-
-    store, model = MemoryStore(), DEFAULTS["compilation"]
-    evidence = [Evidence("Facts", ["- [^fact_1] " + "x" * 9_000])]  # about 3,600 tokens
-    held = _estimate(store, AGENT, evidence, model)
-    opening = tokens(AGENT.prompt) + tokens("Facts") + tokens(evidence[0].lines[0])
-    assert held == pytest.approx(cost(model.provider, model.model, TokenCount(opening * FIRST_TURNS, FIRST_REPLY)))
-    assert held < cost(model.provider, model.model, TokenCount(AGENT.budget.tokens_per_run, 0)) / 3
-    ledger, now = Ledger(store, Caps(compilation=1.0)), datetime(2026, 11, 18, 9, tzinfo=UTC)
-    twelve = [ledger.reserve("compilation", now, model, AGENT.budget.tokens_per_run, usd=held) for _ in range(12)]
-    assert len(twelve) == 12  # twelve first runs side by side fit a $1 cap, as a composer's subagents start
-
-
 def _capped(cap: float) -> tuple[MemoryStore, Any, Any, Callable[[], datetime]]:
     from cerebro.budget import Caps, Ledger
     from cerebro.models import DEFAULTS
@@ -883,45 +823,30 @@ def _capped(cap: float) -> tuple[MemoryStore, Any, Any, Callable[[], datetime]]:
                                                                                                     tzinfo=UTC)
 
 
-def test_under_a_cap_a_run_lets_go_of_what_it_held_so_the_next_run_starts() -> None:
-    from cerebro.compile import run_agent
-
-    store, ledger, model, clock = _capped(1.0)
-    big = replace(AGENT, budget=Budget(tokens_per_run=2_000_000))  # its whole budget, $2.80, is over the cap
-    for _ in range(2):
-        run = run_agent(big, [], [], agent_run=ScriptedRun(lambda p: {"Summary": "s"}), store=store, ledger=ledger,
-                        model=model, clock=clock)
-        assert run.status == "done"
-
-
-def test_beside_a_run_under_way_a_cheap_run_starts_on_its_estimate_and_so_does_a_first_run_on_its_opening() -> None:
-    from cerebro.budget import BudgetSpent
+def test_beside_a_run_under_way_a_run_that_may_spend_more_than_is_left_under_the_cap_still_starts() -> None:
+    """The cap is checked before each run starts, and nothing is held for a run under way: under the cap, a due run
+    starts whatever its last run spent and whatever is left of the day's cap."""
     from cerebro.compile import run_agent
     from cerebro.models import TokenCount
 
     store, ledger, model, clock = _capped(1.0)
     agents = {name: replace(AGENT, id=f"reports/{name}", budget=Budget(tokens_per_run=2_000_000))
-              for name in ("outer", "cheap", "new")}
-    for name in ("outer", "cheap"):  # each one's last run, yesterday, cost $0.10
-        store.append("agent-runs", {"run": f"run_{name}", "agent": agents[name].id})
-        ledger.record("compilation", datetime(2026, 11, 17, 9, tzinfo=UTC), model, TokenCount(71_429, 0),
+              for name in ("outer", "beside")}
+    for name, agent in agents.items():  # each one's last run, yesterday, cost $0.80
+        store.append("agent-runs", {"run": f"run_{name}", "agent": agent.id})
+        ledger.record("compilation", datetime(2026, 11, 17, 9, tzinfo=UTC), model, TokenCount(571_429, 0),
                       f"run_{name}")
-    beside: dict[str, str] = {}
+    ledger.record("compilation", clock(), model, TokenCount(500_000, 0))  # $0.70 of today's $1 cap spent
+    beside: list[str] = []
 
     def outer(prompt: str) -> dict[str, str]:
-        """While the outer run holds $0.20, two more runs try to start beside it."""
-        for name in ("cheap", "new"):
-            try:
-                beside[name] = run_agent(agents[name], [], [], agent_run=ScriptedRun(lambda p: {"Summary": "s"}),
-                                         store=store, ledger=ledger, model=model, clock=clock).status
-            except BudgetSpent as error:
-                beside[name] = str(error)
+        beside.append(run_agent(agents["beside"], [], [], agent_run=ScriptedRun(lambda p: {"Summary": "s"}),
+                                store=store, ledger=ledger, model=model, clock=clock).status)
         return {"Summary": "s"}
 
     run_agent(agents["outer"], [], [], agent_run=ScriptedRun(outer), store=store, ledger=ledger, model=model,
               clock=clock)
-    assert beside["cheap"] == "done"  # held at $0.20 beside $0.20: under the $1 cap
-    assert beside["new"] == "done"  # a first run is held at its opening read a few times, not at its whole $2.80
+    assert beside == ["done"]
 
 
 def test_a_stop_part_way_through_landing_leaves_the_article_as_it_was_and_the_next_compile_runs(
@@ -1158,20 +1083,20 @@ def test_with_no_material_a_failed_subagent_leaves_the_article_as_it_was_and_one
         assert "## Risks\n\nR [^r0]." in body(article)
 
 
-def test_a_subagent_held_for_room_stands_aside_and_the_others_content_lands_once(tmp_path: Path) -> None:
-    from cerebro.budget import HeldForRoom
+def test_a_subagent_refused_under_the_cap_stands_aside_and_the_others_content_lands_once(tmp_path: Path) -> None:
+    from cerebro.budget import BudgetSpent
 
     class Held(AgentRun):
         def run(self, agent: Any, evidence: Any, tools: Any, budget: Budget) -> Run:
-            raise HeldForRoom("runs under way hold the room left under the compilation cap")
+            raise BudgetSpent("compilation spent $1.00 of its $1 cap")
 
     agents, store, _items, common = briefs(tmp_path, JOINED)
     run = ByAgent({"briefs/subagents/risks": ScriptedRun(lambda p: "R [^r0]."), "briefs/subagents/people": Held()})
     compiled = compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common)
     assert body(compiled.article) == "## Risks\n\nR [^r0]."
-    assert any("briefs/subagents/people: held for room under the cap" in note for note in compiled.notes)
-    for _ in range(4):  # it alone is due, and held: nothing is paid for again
-        with pytest.raises(HeldForRoom):
+    assert any("briefs/subagents/people: did not start under the cap" in note for note in compiled.notes)
+    for _ in range(4):  # it alone is due, and refused: nothing is paid for again
+        with pytest.raises(BudgetSpent):
             compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common)
     assert run.ran.count("briefs/subagents/risks") == 1 and body(store.article("briefs/alder")) == "## Risks\n\nR [^r0]."
 

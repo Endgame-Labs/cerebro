@@ -153,7 +153,7 @@ budget:
   first_run_usd: 10          # what a first run may spend proposing articles
 ```
 
-Every model call is checked against its job's cap before it starts. Past a cap, that job stops until midnight UTC and the others go on. `find`, `read` and `query` keep working past every cap. A `query` with `matching` costs a few tokens, counted as extraction, and past that cap it searches articles alone.
+Every model call is checked against its job's cap before it starts. Past a cap, that job stops until midnight UTC and the others go on. Runs already under way finish, so a day can end a few cents past a cap. `find`, `read` and `query` keep working past every cap. A `query` with `matching` costs a few tokens, counted as extraction, and past that cap it searches articles alone.
 
 `cerebro status` shows the day so far:
 

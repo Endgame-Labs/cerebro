@@ -792,17 +792,15 @@ def _round(workspace: Cerebro, session: dict[str, Any], todo: list[str], curator
     run's cap as each reply comes, so once it is reached the runs under way are cut at their next call and no curator
     starts; a curator it cut stays in `todo`, asked again first. A paused budget or a provider's refusal stops the
     round as `RoundStopped`, and an interrupt goes on up: the curators that did not finish stay in `todo`, and the
-    round does not count. A curator held for room the runs under way hold is no failure: it is asked again once they
-    land, and if nothing else runs the round stops as `RoundStopped`. True when the cap stopped discovery."""
+    round does not count. True when the cap stopped discovery."""
     ended: list[str] = []  # the runs of the round that ended, whose spend the ledger has
     meter = Meter(_cap(workspace, session), lambda: spent_by_runs(workspace.store, list(dict.fromkeys(
         [*session.get("runs", []), *ended]))))
-    said: set[str] = set()  # the curators whose start was said, so one asked again for room is not said twice
+    said: set[str] = set()  # the curators whose start was said, so one asked again is not said twice
     while True:
         order = list(todo)
         started: list[Future[_Turn]] = []
         landed, stop = 0, ""
-        waits: dict[str, str] = {}  # the curators held for room, each with why
         try:
             while landed < len(order):
                 while landed < len(started) and started[landed].done():
@@ -818,9 +816,6 @@ def _round(workspace: Cerebro, session: dict[str, Any], todo: list[str], curator
                               text=f"Discovery for {turn.agent.target} collection did not finish")
                         stop = stop or turn.stops
                         meter.stop(f"the round stopped: {turn.stops}")
-                        continue
-                    if turn.held:
-                        waits[turn.agent.id] = turn.held
                         continue
                     _landed(workspace, session, turn, tell)
                     todo.remove(turn.agent.id)
@@ -852,12 +847,6 @@ def _round(workspace: Cerebro, session: dict[str, Any], todo: list[str], curator
                                           "again on the next run"))
         if not todo:
             return False
-        if waits and not meter.reached():
-            if len(waits) < len(order):
-                continue  # those that held the room have landed: ask the held ones again
-            _save(workspace, session)
-            raise RoundStopped(workspace.mask(f"discovery waits: {next(iter(waits.values()))}: nothing failed, and "
-                                              "the curators that did not run are asked again on the next run"))
         more = _more(workspace, todo)  # the cap cut the round
         if ask_more is not None and ask_more(_spent(workspace, session), more):
             _raise(workspace, session, more)
@@ -882,7 +871,6 @@ class _Turn:
     result: PassResult
     capped: bool = False  # the round's cap cut its run
     stops: str = ""  # what stopped its run that would meet every curator of the round
-    held: str = ""  # why it did not start: runs under way hold the room the day's cap has left
 
 
 def _turn(workspace: Cerebro, agent: Agent, meter: Meter, ended: list[str]) -> _Turn:
@@ -901,12 +889,11 @@ def _turn(workspace: Cerebro, agent: Agent, meter: Meter, ended: list[str]) -> _
     failed = result.failed.get(agent.id, "")
     paused = result.held.get(agent.id, "") if agent.id in result.waiting_runs else ""  # a daily cap: a pass waits
     # what stops the round meets every curator of it: the day's spent budget or a
-    # provider's refusal (an interrupt goes on up). Room the runs under way hold is no stop and no failure: it waits
+    # provider's refusal (an interrupt goes on up)
     stops = (failed if failed.startswith(f"{BudgetSpent.__name__}:") else "") or (
         f"{BudgetSpent.__name__}: {paused}" if paused else "") or next(
         (f"{run.note or 'the provider refused the key'}" for run in result.runs if run.status == "refused"), "")
-    return _Turn(agent, before, result, capped=turn.cut, stops=stops,
-                 held="" if paused else result.held.get(agent.id, ""))
+    return _Turn(agent, before, result, capped=turn.cut, stops=stops)
 
 
 def _failure(result: PassResult, agent: str) -> str:

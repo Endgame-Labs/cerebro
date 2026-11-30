@@ -33,6 +33,8 @@ What changed in each release, newest first.
 - **A curator cannot tell who set a key.** Its view of an article now labels its title, keys, aliases, links and instructions with who set each and when.
 - **A Salesforce account has no domain key.** Its website's domain is now its `domain` key.
 - **A backlog of records stops your writers too.** `daily_usd`, the one cap on all spend, is gone, and each job has only its own daily cap. `init` asks for a daily budget for fact extraction and one for article compilation, $25 each, and writes `extraction_daily_usd` and `compilation_daily_usd`. `--daily-usd` gives way to `--extraction-daily-usd` and `--compilation-daily-usd`.
+- **A run is held for room while others under way may spend what is left under a cap.** Each model call is now checked against its job's cap before it starts, and nothing is held for what runs beside it may spend. Runs already under way finish, so a day can end a few cents past a cap. `compile --dry-run` no longer marks such a run `not known`.
+- **A writer on a model with no price is told the budget is spent.** Under a cap, `compile --dry-run` and `compile --article` now say its run fails with the reason, as a pass does.
 
 ### Upgrading
 
