@@ -1060,8 +1060,14 @@ class Cerebro:
         return self.lookup.find(caller, name)
 
     def query(self, caller: Caller, source: str, filters: dict[str, Any] | None = None, **options: Any) -> QueryResult:
-        """See `Lookup.query` for `where`, `matching`, `order_by`, `descending`, `limit`, and `offset`."""
-        return self.lookup.query(caller, source, filters, **options)
+        """See `Lookup.query` for `where`, `matching`, `order_by`, `descending`, `limit`, and `offset`. A query of
+        facts that names a source the workspace lacks says so, and reads the rest."""
+        result = self.lookup.query(caller, source, filters, **options)
+        named = (filters or {}).get("source") if source == "facts" else None
+        known = sorted({*self.connectors, TOLD, *self.lookup.kinds})
+        result.warnings += [f"no source named {name}: name one of {', '.join(known)}"
+                            for name in ([named] if isinstance(named, str) else named or []) if name not in known]
+        return result
 
     def read(self, caller: Caller, ids: list[str] | str, matching: str | None = None) -> ReadResult:
         """Articles whole, each with the facts learned since it was last written, and facts asked for by id.

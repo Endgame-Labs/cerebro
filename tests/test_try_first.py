@@ -590,7 +590,7 @@ def test_the_workspaces_cooldown_holds_no_dry_run_and_a_failed_run_waits(tmp_pat
     w.hands.at += timedelta(hours=1)
     w.model = Refuses()
     lines = [" ".join(line.split()) for line in w.run("compile", "--dry-run").output.splitlines()]
-    assert ("reports/weekly stale reports/weekly its evidence moved; a running cerebro serve holds it: new evidence "
+    assert ("reports/weekly stale reports/weekly its evidence moved; a running cerebro serve would hold it: new evidence "
             "waits until 2026-11-17 13:00, cooldown 4h") in lines, lines
 
     class Fails(AgentRun):
@@ -1183,7 +1183,7 @@ def test_a_whole_dry_run_says_what_serve_once_does_where_a_running_serve_holds_i
     w.hands.at += timedelta(hours=1)
     out, asked = pass_agrees(w, tmp_path)
     assert ("reports/weekly", "reports/weekly") in asked
-    assert ("reports/weekly stale reports/weekly its evidence moved; a running cerebro serve holds it: new evidence "
+    assert ("reports/weekly stale reports/weekly its evidence moved; a running cerebro serve would hold it: new evidence "
             "waits until 2026-11-17 13:00, cooldown 4h") in [" ".join(line.split()) for line in out.splitlines()], out
 
 

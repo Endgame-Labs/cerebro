@@ -121,7 +121,7 @@ FIRST_WAITS = ("The workspace's first run waits for its list to be decided: the 
                "runs nothing until a person decides it, then builds what was approved")
 FIRST_BUILDS = ("The workspace's first run builds what was approved from the facts of its preview: the next cerebro "
                 "serve --once runs the writers below and no curator, and the pass after it reads the rest")
-SERVE_HOLDS = "a running cerebro serve holds it: "
+SERVE_HOLDS = "a running cerebro serve would hold it: "
 NOT_DUE = "not due"
 THEN = "=== a second message, in the same request"
 DROPPED = ("this workspace's store is not SQLite, so what a run does first, such as linking facts to a new article, "

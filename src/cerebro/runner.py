@@ -2195,7 +2195,10 @@ def _compile_one(workspace: Cerebro, result: PassResult, agent: Agent, word: str
         result.step("compile", "end", article, mark="failed", why=f"{agent.id}: {type(error).__name__}: {error}")
         raise
     result.tell(_compiled_line(workspace, key, compiled))
-    result.step("compile", "end", article, **_compiled_step(agent, compiled))
+    cut = compiled.article is None and (run := _shown(compiled)) is not None and run.status == "budget spent" \
+        and _paused(workspace, "compilation", result)  # cut at the daily cap: it waits, as a run the cap refused does
+    result.step("compile", "end", article, **({"mark": "skipped", "text": "waits for the daily cap"} if cut else
+                                              _compiled_step(agent, compiled)))
     # what grounding did and what landing made safe, as counts, under the article's row
     safe = made_safe(len(compiled.cleaned)) if compiled.cleaned else ""
     if said := ", ".join(n for n in (counted(compiled.grounding), safe) if n):
@@ -2413,10 +2416,12 @@ def _usd(workspace: Cerebro, runs: list[Run], checks: float = 0.0) -> str:
 def _shown(compiled: Any) -> Run | None:
     """The run a compile that wrote no article is told by: the first of its runs that failed, as one that ended in an
     error or with nothing after its budget was spent, so a composer's run that added nothing never hides a subagent's
-    failure, else the run it ended on. A composed article's run that failed as a whole, as a subagent's failure fails
-    it, is none of the runs the compile made, and is told by that, which names the subagent's run."""
+    failure, else the run it ended on. A composed article's run that failed or stopped as a whole, as a subagent's
+    failure or cut stops it, is none of the runs the compile made, and is told by that, which names the subagent's
+    run."""
     whole = compiled.run
-    if whole is not None and whole.status == "failed" and all(run is not whole for run in compiled.runs or []):
+    if whole is not None and whole.status in ("failed", "budget spent") and all(
+            run is not whole for run in compiled.runs or []):
         return whole
     failed = (run for run in compiled.runs or [] if run.status == "failed"
               or run.status == "budget spent" and run.result is None)
