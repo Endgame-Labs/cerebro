@@ -225,7 +225,7 @@ def main() -> int:
             passes(workspace, "first ")
             want, held = expected(DEALS), front(workspace)
             right = 0
-            print("\nfield                                             source              front matter        match")
+            print("\nfield                                             source              frontmatter         match")
             for (article, field), value in sorted(want.items()):
                 got = held.get(article, {}).get(field)
                 right += _same(value, got)
@@ -246,14 +246,14 @@ def main() -> int:
                 row = next(r for r in deals if r[0] == id)
                 got = held.get(deal_path(row), {}).get(field)
                 followed += _same(value, got)
-                print(f"change   {deal_path(row)} {field}: source {value}, front matter {got}: "
+                print(f"change   {deal_path(row)} {field}: source {value}, frontmatter {got}: "
                       f"{'followed' if _same(value, got) else 'did not follow'}")
             standing = [f.text for f in workspace.extraction.facts(record=EMPTIED[0])
                         if f.text.startswith(f"The {EMPTIED[1]} of ")]
             left = held.get(deal_path(gone), {}).get(EMPTIED[1])
             cleared = int(not standing and left is None)
             print(f"emptied  {deal_path(gone)} {EMPTIED[1]}: its fact {'still stands' if standing else 'is retired'}"
-                  f"; front matter holds {left!r}")
+                  f"; frontmatter holds {left!r}")
 
             before, spent_before = front(workspace), len(spending)
             workspace.run_once()

@@ -38,7 +38,7 @@ cerebro trust --new-id examples/home-stewardship
 cd examples/home-stewardship
 cerebro secrets set fireworks
 cerebro secrets set typesafe
-cerebro serve --once --yes --see-first "Hydronic Boiler and Basement Zones, Main Electrical Panel, South Slope Orchard"
+cerebro serve --once --yes
 ```
 
 After the first pass, you can log a completed check-in through the bundled `chores` app, run one more pass to update the seasonal calendar, and run the eval suite:
@@ -61,7 +61,7 @@ To rebuild the bundled SQLite database from scratch, run `python3 scripts/build_
 | CSV row source with `identity:` and `fields:` | `sources/registry.yaml`, `registry/appliances.csv`, `registry/meter-readings.csv` |
 | Read-only SQLite `database` source and `sql` evidence | `sources/expenses.yaml`, `agents/systems/subagents/service-history.md`, `agents/digests/seasonal-calendar.md` |
 | Custom app with `@mcp_tool`, `@evidence`, and custom record kind | `apps/chores/app.py`, `extensions.py` |
-| Front matter `override` queried with `next_30_days` and `order_by:` | `agents/systems/subagents/upcoming-work.md`, `agents/digests/seasonal-calendar.md` |
+| Frontmatter `override` queried with `next_30_days` and `order_by:` | `agents/systems/subagents/upcoming-work.md`, `agents/digests/seasonal-calendar.md` |
 | Eval suite checking words, fields, and judge criteria | `evals/homeowner.yaml` |
 
 ## Example run

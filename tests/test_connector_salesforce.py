@@ -733,9 +733,17 @@ class _Counted(MemoryStore):
         return found
 
 
-def _waiting(root: Path, org: FakeOrg, tasks: int, wide: bool = False) -> Any:
-    """A workspace under an extraction cap, with `tasks` more logged on Acme, that reads every record of `org` it
-    lists narrow, or, listed `wide`, those of the article that keys Acme."""
+def _sf(args: list[str], **_: Any) -> Any:
+    """A stand-in Salesforce CLI, logged in to the stand-in org."""
+    import subprocess
+
+    result = {"accessToken": TOKEN} if "show-access-token" in args else {"instanceUrl": INSTANCE, "username": "jane"}
+    return subprocess.CompletedProcess(args, 0, json.dumps({"status": 0, "result": result}), "")
+
+
+def _waiting(root: Path, org: FakeOrg, tasks: int, wide: bool = False, clock: list[datetime] | None = None) -> Any:
+    """A workspace with a salesforce source under an extraction cap, with `tasks` more logged on Acme, read narrow for
+    the article that keys Acme, or `wide`, every record."""
     from cerebro import Cerebro
     from cerebro.article import Identity
     from cerebro.fakes import FakeExtraction, FakeSecrets
@@ -744,28 +752,41 @@ def _waiting(root: Path, org: FakeOrg, tasks: int, wide: bool = False) -> Any:
         org.add("Task", {"Subject": f"Call {n}", "Status": "Completed", "AccountId": ACME, "OwnerId": ME,
                          "ActivityDate": "2026-10-01", "Description": f"Note {n}."})
     (root / "agents" / "accounts").mkdir(parents=True)
+    (root / "sources").mkdir()
+    (root / "sources" / "crm.yaml").write_text("kind: salesforce\norg: work\n")
     (root / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 100\n")
     (root / "agents" / "accounts" / "article.md").write_text(
-        f"---\nevidence:\n  - facts: {{ {'about: this, ' if wide else ''}window: all }}\n---\n\n# Output\n\n## Summary\n")
-    store, crm = _Counted(), make(org)
+        f"---\nevidence:\n  - facts: {{ {'' if wide else 'about: this, '}window: all }}\n---\n\n# Output\n\n## Summary\n")
+    store, clock = _Counted(), clock or [NOW]
     store.create(Identity("accounts/acme", "accounts", "Acme Corp", {"salesforce_id": [ACME]}))
-    crm.wide = lambda: wide
-    return Cerebro(root, store=store, extraction=FakeExtraction(), secrets=FakeSecrets(), connectors=[crm],
-                   clock=lambda: NOW)
+    workspace = Cerebro(root, store=store, extraction=FakeExtraction(), secrets=FakeSecrets(),
+                        http=httpx.Client(transport=httpx.MockTransport(org)), clock=lambda: clock[0])
+    workspace.sf_run = _sf
+    return workspace
 
 
 @pytest.mark.parametrize("wide", [False, True])
-def test_a_check_and_a_pass_get_the_records_they_listed_a_chunk_a_query(tmp_path: Path, org: FakeOrg,
-                                                                        wide: bool) -> None:
+def test_a_check_and_a_pass_get_the_records_listed_or_left_waiting_a_chunk_a_query(tmp_path: Path, org: FakeOrg,
+                                                                                   wide: bool) -> None:
     from cerebro.sources_check import check
 
-    with _waiting(tmp_path, org, CHUNK + 50, wide) as workspace:
+    def asked(read: Callable[[], Any]) -> tuple[Any, int]:
+        """What `read` gave, and how many queries read tasks by their ids."""
         org.queries.clear()
-        tasks = sum(id.startswith("00T") for id in check(workspace, "crm").got)
-        assert tasks > CHUNK + 50 and sum(" FROM Task WHERE Id IN " in q for q in org.queries) == -(-tasks // CHUNK)
-        org.queries.clear()
-        assert workspace.run_once(agents=False).failed == {}
-        assert sum(" FROM Task WHERE Id IN " in q for q in org.queries) == -(-tasks // CHUNK)
+        return read(), sum(" FROM Task WHERE Id IN " in q for q in org.queries)
+
+    clock = [NOW]
+    with _waiting(tmp_path, org, CHUNK + 50, wide, clock) as workspace:
+        checked, queries = asked(lambda: check(workspace, "crm"))
+        tasks = sum(id.startswith("00T") for id in checked.got)
+        assert tasks > CHUNK + 50 and queries == -(-tasks // CHUNK)
+        workspace.store.append(LOG, {"at": "2026-10-11T12:00:00Z", "day": "2026-10-11", "layer": "extraction",
+                                     "usd": 100, "provider": "fireworks", "model": "glm-5p3-flash", "run": ""})
+        assert workspace.run_once(agents=False).read == 0  # at its cap, each record it listed waits
+        clock[0] = NOW + timedelta(days=1)
+        assert asked(lambda: check(workspace, "crm"))[1] == -(-tasks // CHUNK)
+        passed, queries = asked(lambda: workspace.run_once(agents=False))
+        assert passed.failed == {} and passed.read >= tasks and queries == -(-tasks // CHUNK)
 
 
 def test_a_record_read_with_its_chunk_is_the_record_a_get_of_it_alone_gives(org: FakeOrg) -> None:

@@ -9,7 +9,7 @@ cerebro init --template gtm sales-wiki --name "Ada Park" --email ada@example.com
 
 ```text
 workspace ~/wikis/sales-wiki
-wrote     settings.yaml, workspace.md, profile.md, AGENTS.md, 1 file under sources/, 31 files under agents/, 1 file under evals/, 1 file under facts/
+wrote     settings.yaml, workspace.md, profile.md, AGENTS.md, 1 file under sources/, 29 files under agents/, 1 file under evals/, 1 file under facts/
 ...
 next      put notes as .md files in local/, then cerebro serve --once --workspace ~/wikis/sales-wiki
 next      to read a source that needs a login, write sources/<name>.yaml, then cerebro connect <name> --workspace ~/wikis/sales-wiki

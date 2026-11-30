@@ -25,7 +25,7 @@ Write five parts, each under its heading, in this exact order:
    `[Webhook Dispatcher](../services/webhook-dispatcher.md)`). Copy every cell
    value (`slo_status`, `oncall_risk`, `budget_consumed_pct` with `%`, and
    `availability_target_pct` with `%`) directly from each service article's
-   front matter. Each row cites the service through its markdown link and
+   frontmatter. Each row cites the service through its markdown link and
    carries no footnote. Put nothing else in this part.
 2. **Slipped Out of Budget**: list any service under the `Left` evidence that
    slipped out of `healthy` SLO status since the last weekly brief, linking its

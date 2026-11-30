@@ -8,8 +8,9 @@ Run every command from this folder, or name it with `--workspace <folder>`. A co
 ## What is where
 
 | Path | What it is |
+|---|---|
 | `settings.yaml` | The models by job, the daily budgets, the time zone. |
-| `workspace.md` | Who this workspace is for. Every run reads it. Its front matter lists your own email domains. |
+| `workspace.md` | Who this workspace is for. Every run reads it. Its frontmatter lists your own email domains. |
 | `agents/<collection>/` | One markdown file per context agent. The file's name and folder give its role. |
 | `agents/<collection>/curator.md` | Decides which articles the collection holds. |
 | `agents/<collection>/article.md` | Writes each article of the collection, or composes it from `subagents/`. |
@@ -20,7 +21,7 @@ Run every command from this folder, or name it with `--workspace <folder>`. A co
 | `articles/` | Read-only copies of the articles. Ignored by git. Never edit them: the next compile overwrites them. |
 | `.cerebro/` | The workspace's state: one SQLite file. Ignored by git. Never edit it by hand. |
 
-An agent file is front matter, then a prompt. The front matter says what evidence code gathers (`evidence:`), what
+An agent file is frontmatter, then a prompt. The frontmatter says what evidence code gathers (`evidence:`), what
 the model may call (`tools:`), and when it runs (`heartbeat:`). The body says what to write, for whom, and from what.
 `# Output` lists the headings it writes.
 

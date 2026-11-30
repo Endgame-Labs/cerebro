@@ -850,7 +850,7 @@ def _set_profile(path: Path, key: str, value: str, joins: bool) -> bool:
         path = target
     text = path.read_text(encoding="utf-8", newline="")
     found = FRONT.match(text)
-    data, problem = read_yaml(found.group(1)) if found else (None, "no front matter")
+    data, problem = read_yaml(found.group(1)) if found else (None, "no frontmatter")
     if problem or not isinstance(data, dict) or not isinstance(data.get("identity", {}), dict):
         raise by_hand
     identity = data.get("identity") or {}
@@ -904,7 +904,7 @@ def _set_profile(path: Path, key: str, value: str, joins: bool) -> bool:
                 lines[mine] = f"{said.group(1)} {shown_value}{said.group(4) or ''}{end_line}"
     after = text[:start] + "".join(lines) + text[end:]
     again = FRONT.match(after)
-    read, problem = read_yaml(again.group(1)) if again else (None, "no front matter")
+    read, problem = read_yaml(again.group(1)) if again else (None, "no frontmatter")
     if problem or not isinstance(read, dict) or not isinstance(read.get("identity"), dict):
         raise by_hand
     others = {k: v for k, v in read["identity"].items() if k != key}

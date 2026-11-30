@@ -310,7 +310,7 @@ def test_an_article_about_another_reads_it_its_fields_and_its_summary_and_a_limi
                                      "it matched, so 1 were not read")
     assert evidence[1].lines[0].startswith("- [^opportunities/alder-renewal]")
     summary = evidence[2].lines[0]
-    assert summary.startswith("### Article articles/things/alder.md, summary: its front matter and its Overview")
+    assert summary.startswith("### Article articles/things/alder.md, summary: its frontmatter and its Overview")
     assert "Alder renews" in summary and "Jane Doe signs" not in summary and len(evidence[2].lines) == 1
     assert "Jane Doe signs" in evidence[3].lines[0] and len(evidence[3].lines) == 1  # text alone, no facts
     assert "f_old" in {c.id for c in evidence[3].citations}  # what an article's text cites counts as read
@@ -336,7 +336,7 @@ def test_a_collection_folder_reads_every_article_twenty_to_a_read_and_a_missing_
     assert {"notes/n-00", "f_0", "f_20"} <= {c.id for c in evidence[0].citations}
     said = ("summary: articles/things/alder.md has no part headed Risks, so its first part, Overview, loaded in its "
             "place")
-    assert evidence[1].lines == [("### Article articles/things/alder.md, summary: its front matter and its first part, "
+    assert evidence[1].lines == [("### Article articles/things/alder.md, summary: its frontmatter and its first part, "
                                   'Overview, since no part of it is headed Risks\n\n{"close_date": "2026-12-01", "name": '
                                   '"Alder"}\n\n#### Overview\n\nAlder renews in December. [^f_old]'), said]
     assert evidence[1].notes == [said]

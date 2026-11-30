@@ -232,7 +232,7 @@ def test_a_level_one_heading_is_seen_after_a_tab_and_one_with_nothing_under_it_i
     ("", "\n# Output\n\n## Lead\n", ("# Output says what a model writes, and this file joins its subagents' content "
                                      "with no model: delete # Output, or write its own instructions after a level-one "
                                      "heading")),
-    ("rewrite: true\n", "", "front matter key rewrite is not one an agent file takes"),
+    ("rewrite: true\n", "", "frontmatter key rewrite is not one an agent file takes"),
 ])
 def test_an_agent_with_subagents_and_no_instructions_of_its_own_refuses_what_only_a_run_would_read(
         tmp_path: Path, front: str, rest: str, says: str) -> None:
@@ -253,8 +253,8 @@ BAD = [  # (path under agents/, text, words the refusal must hold)
     ("weekly.md", "---\nheartbeat: [daily]\n---\nbody", "root of agents/"),
     ("reports/old/weekly.md", "---\nheartbeat: [daily]\n---\nbody", "subagents/ is the only folder"),
     ("reports/Weekly.md", "---\nheartbeat: [daily]\n---\nbody", "lower case"),
-    ("reports/bad.md", "no front matter", "front matter"),
-    ("reports/bad.md", "---\n---\nbody", "front matter"),
+    ("reports/bad.md", "no front matter", "frontmatter"),
+    ("reports/bad.md", "---\n---\nbody", "frontmatter"),
     ("reports/bad.md", "---\nevidence: [\n---\nbody", "line"),
     ("reports/bad.md", "---\nheartbeat: [daily]\nheartbeat: [weekly]\n---\nbody", "heartbeat"),
     ("reports/bad.md", "---\nschedule: daily\n---\nbody", "schedule"),

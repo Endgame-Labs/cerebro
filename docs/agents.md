@@ -198,6 +198,7 @@ gives a clear winner, say so in your last line instead of guessing.
 - A curator's first list waits for you, even with `authority: { admit: true }`. Once you decide one of its admits, `authority` applies.
 - A curator never undoes your decision, yes or no, until a new fact or record about it arrives, whatever `authority` says.
 - A curator on `change` is not woken by its own acts, or by a decision you make on what it alone proposed: only by what else changes in what it reads. A record from a source, a tell, another agent's write, or a decision that covers other curators' proposals too, such as approving a first run's list, still wakes it, even while it runs.
+- A curator's `evidence:` is what it sifts to find the articles to admit. A change there wakes that curator, never a writer.
 
 On a new workspace, the first run shows you everything the curators propose before anything is written, as [Runs](runs.md#the-first-run) shows. You can also add or remove an article yourself, and it lands at once:
 

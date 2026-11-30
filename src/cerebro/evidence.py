@@ -461,7 +461,7 @@ KEEP_CACHE_DAYS = 30  # how long a score is kept from the day it was scored
 KEEP_CACHE_ENTRIES = 10_000  # the most scores one instruction keeps, the oldest scored dropped first
 KEEP_PROMPT = "keep-judge"  # the bundled prompt the judge reads, which a workspace may eject to prompts/keep-judge.md
 KEEP_QUESTION = "Does passage {id} hold what the instruction asks for?"
-KEEP_LINE = ("Each article below loads with its front matter and only the passages kept for this entry's instruction. The "
+KEEP_LINE = ("Each article below loads with its frontmatter and only the passages kept for this entry's instruction. The "
              "rest was left out on purpose: write from what is here rather than read the articles again.")
 
 
@@ -1341,11 +1341,11 @@ class _Gatherer:
         found, first = _summary_of(article, heading, self.agent.id)
         if first:
             took = f"its first part, {found[0].heading}," if found[0].heading else "its first part"
-            what = f"its front matter and {took.rstrip(',')}, since no part of it is headed {heading}"
+            what = f"its frontmatter and {took.rstrip(',')}, since no part of it is headed {heading}"
             notes.append(f"{SUMMARY_NOTE} articles/{id}.md has no part headed {heading}, so {took} loaded in its place")
         else:
-            what = f"its front matter and its {heading} part" if found else (
-                "its front matter alone, since nothing is written on it yet")
+            what = f"its frontmatter and its {heading} part" if found else (
+                "its frontmatter alone, since nothing is written on it yet")
         label = f"### Article articles/{id}.md, summary: {what}"
         return self.article_item(f"summary:{id}:{heading.casefold()}", label, article, found)
 

@@ -28,7 +28,7 @@ cerebro trust --new-id examples/lantern-lease
 cd examples/lantern-lease
 cerebro secrets set fireworks
 cerebro secrets set typesafe
-cerebro serve --once --yes --see-first "Lantern Theater lease and both issues"
+cerebro serve --once --yes
 ```
 
 If the first run leaves proposals waiting, accept each collection and run another pass:

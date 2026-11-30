@@ -1198,7 +1198,7 @@ def _read(path: Path, *stamp: int) -> str:
 def _front(text: str) -> dict[str, Any]:
     _, problem = read_yaml(text)  # refuses a key given twice, as every reader of the file does
     if problem:
-        raise ValueError(f"its front matter does not read: {problem}")
+        raise ValueError(f"its frontmatter does not read: {problem}")
     front = yaml.load(text, Loader=_Written)
     return front if isinstance(front, dict) else {}
 

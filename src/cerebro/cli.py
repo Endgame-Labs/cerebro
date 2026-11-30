@@ -1262,7 +1262,7 @@ def agents_list(root: Path | None, as_json: bool) -> None:
 @_root_option
 @_refusing
 def agents_new(id: str, root: Path | None) -> None:
-    """Scaffold agents/ID.md: front matter and a prompt to fill in. The folder is the collection, and the name is
+    """Scaffold agents/ID.md: frontmatter and a prompt to fill in. The folder is the collection, and the name is
     the role: curator, article, subagents/<name>, or any other name for one article."""
     _checked_workspace(root)
     made = scaffold.new_agent(root or Path.cwd(), id)
@@ -3595,7 +3595,7 @@ def _pass_fails(result: PassResult, agents: Any = (), admitted: int = 0) -> bool
 
 def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[str, str] | None = None,
                      screen: Any = None) -> None:
-    """What a first run did: each refusal of a decision, then the pass that built what was approved from the preview
+    """What a first run did: each refusal of a decision, then the pass that built what was approved
     and the line that says the next pass reads the rest, or the line that says the list waits, which exits 2. `failures` are what failed
     in it: one that still fails, as a curator whose last run failed or what the pass failed again, counts
     with the pass's own, and one that ran since without failing is a warning. It exits 1 as `_pass_fails` says, the

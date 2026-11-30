@@ -16,7 +16,7 @@ multi-service postmortems that only describe another service.
 Start with this service's current 30-day SLO status, error-budget consumption,
 p99 latency target, and baseline latency from the SQL and script evidence.
 
-Use `override` to set four front-matter fields on this service article directly
+Use `override` to set four frontmatter fields on this service article directly
 from its `slo_budgets` SQL row and `flap_detector.py` paragraph:
 - `slo_status`: exact status from `slo_budgets` (`healthy`, `warning`, or `breached`).
 - `oncall_risk`: `high` when `slo_status` is `breached` or when a recurring SEV-1/SEV-2 flap pattern is unresolved, `medium` when `slo_status` is `warning` without a recurring flap, and `low` when `slo_status` is `healthy` with no recurring flap.
