@@ -259,7 +259,8 @@ def _fact_data(fact: Fact) -> dict[str, Any]:
 
 def _fact(data: dict[str, Any]) -> Fact:
     return Fact(**{**data, "quotes": [Quote(**q) for q in data.get("quotes", [])],
-                   "mentions": [Mention(**m) for m in data.get("mentions", [])]})
+                   "mentions": [Mention(**m) for m in data.get("mentions", [])],
+                   "disputed_by": [_fact(d) for d in data.get("disputed_by", [])]})
 
 
 class Frozen(FakeExtraction):
