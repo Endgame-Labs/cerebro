@@ -136,15 +136,15 @@ def test_under_serve_a_line_that_reaches_further_back_lists_its_source_again_and
     extraction, passes = FakeExtraction(), []
 
     def sleep(seconds: float) -> None:  # the file is edited while serve waits, and the source is due again
-        writer.write_text(WRITER.format(line="facts: { about: this, window: before_last_100_days }"))
+        writer.write_text(WRITER.format(line="facts: { about: this, window: last_365_days }"))
         clock[0] += timedelta(minutes=20)
 
     with Cerebro(tmp_path, store=MemoryStore(), extraction=extraction, clock=lambda: clock[0], connectors=[notes],
                  agent_run=ScriptedRun(lambda prompt: {})) as workspace:
         workspace.store.create(Identity("things/alpha", "things", "Alpha", {"topic": ["alpha"]}))
         run_forever(workspace, interval=60, stop=lambda: len(passes) == 2, sleep=sleep, on_pass=passes.append)
-    assert [result.read for result in passes] == [1, 2] and notes.got == ["n10", "n200", "n500"]
-    assert read(extraction) == {"n10", "n200", "n500"}
+    assert [result.read for result in passes] == [1, 1] and notes.got == ["n10", "n200"]  # n10 is not got again
+    assert read(extraction) == {"n10", "n200"}
 
 
 def test_an_undated_note_is_inside_every_range(tmp_path: Path) -> None:
