@@ -31,12 +31,12 @@ Your candidates are the person records your mandate finds, and the
 contacts, correspondents and attendees the facts in your evidence name.
 Your mandate is the list below.
 Each line names the shapes it asks, and each row it lists is a person
-record you may admit with its person's name as title. Key a person by their own address, as
+you may admit. Key a person by their own address, as
 email, never by their account's domain: a domain names everyone at the
 company, so a second person keyed by it would read every fact of the
 first one. An address at the account's domain places them there, and on the
 first run hangs them off that account's proposal. Admit each person who
-meets the bar above with their full name as title, with the line's name, as written
+meets the bar above, with the line's name, as written
 before its colon, in parentheses after the reason, and a person two lines find once, under
 the first. Admit at most 50 a run.
 
