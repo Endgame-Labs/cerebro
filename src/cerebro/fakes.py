@@ -388,9 +388,9 @@ class MemoryStore(Store):
             held.pop(id, None)
         held |= {record.id: self.masked(replace(deepcopy(record), body=None)) for record in records}
 
-    def unread(self, source: str, since: str = "") -> Iterator[Record]:
+    def unread(self, source: str) -> Iterator[Record]:
         rows = sorted(self.unread_rows.get(source, {}).values(), key=lambda r: (utc_text(r.at), r.id), reverse=True)
-        return (deepcopy(r) for r in rows if not since or not utc_text(r.at) or utc_text(r.at) >= since)
+        return (deepcopy(r) for r in rows)
 
     def append(self, log: str, data: dict[str, Any]) -> LogRow:
         check_value(f"log {log}", "row", data)

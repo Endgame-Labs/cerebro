@@ -25,11 +25,11 @@ from . import runner
 from .connector import Record
 from .errors import CerebroError
 from .first_run import in_first_run
-from .reach import reach_of
+from .reach import kept_since, reach_of
 from .runner import HOLD, NOTHING, REFUSE, Decision, PassResult, _Listed
 from .source import SourceFile
 from .store import LogRow
-from .window import ALL, utc_text
+from .window import ALL, inside, utc_text
 
 if TYPE_CHECKING:
     from .agent import Agent
@@ -231,8 +231,8 @@ class _Unkept:
     def exclusive(self) -> AbstractContextManager[None]:
         return nullcontext()
 
-    def unread(self, source: str, since: str = "") -> Iterator[Record]:
-        return self._store.unread(source, since)
+    def unread(self, source: str) -> Iterator[Record]:
+        return self._store.unread(source)
 
     def article(self, id: str) -> Any:
         return self._store.article(id)
@@ -313,11 +313,11 @@ def _plan(workspace: Cerebro, name: str, result: Checked, tried: set[str]) -> No
     """Put each record left unread before and each listed to `decide`, newest first, as `runner._extract_all` puts
     them, and keep what it decides. A record the pass gets and reads is said so, since reading it spends model money;
     one whose read failed before is said to be tried again."""
-    reach, now = reach_of(workspace), workspace.clock()
-    start = getattr(workspace.connectors[name], "inner", workspace.connectors[name]).depth.reach(now)[0]
-    fresh, gone = {record.id for record in result.listed}, set(result.removed)
-    before = [record for record in workspace.store.unread(name, utc_text(start) if start is not None else "")
-              if record.id not in gone and record.id not in fresh]
+    reach, depth = reach_of(workspace), getattr(workspace.connectors[name], "inner", workspace.connectors[name]).depth
+    since, fresh = kept_since(depth, workspace.clock()), {record.id for record in result.listed}
+    skip = fresh | set(result.removed)
+    before = [record for record in workspace.store.unread(name)
+              if record.id not in skip and inside(since, record.at, depth.zone)]
     for record in sorted([*before, *result.listed], key=lambda record: utc_text(record.at), reverse=True):
         decision = runner.decide(workspace, record, reach)
         if decision.act == HOLD:

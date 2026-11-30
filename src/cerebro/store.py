@@ -438,9 +438,9 @@ class Store:
         in place of any row of its id, and drop the rows of the ids in `drop`, as one write."""
         raise NotImplementedError
 
-    def unread(self, source: str, since: str = "") -> Iterator[Record]:
+    def unread(self, source: str) -> Iterator[Record]:
         """The records of `source` kept as not read yet, each once, the newest first and an undated one last, read a
-        page at a time: those dated `since`, a time as `utc_text` gives it, or after, and every undated one."""
+        page at a time."""
         raise NotImplementedError
 
     # -- logs and state
@@ -1265,11 +1265,10 @@ class SQLiteStore(Store):
             db.executemany("delete from unread where source = ? and id = ?", [(source, id) for id in drop])
             db.executemany("insert or replace into unread values (?,?,?,?)", rows)
 
-    def unread(self, source: str, since: str = "") -> Iterator[Record]:
+    def unread(self, source: str) -> Iterator[Record]:
         last = ("\uffff", "")  # past every time and id: the first page starts at the newest
         while page := self._all("select at, id, body from unread where source = ? and (at < ? or at = ? and id < ?) "
-                                "and (? = '' or at = '' or at >= ?) order by at desc, id desc limit 500",
-                                (source, last[0], last[0], last[1], since, since)):
+                                "order by at desc, id desc limit 500", (source, last[0], last[0], last[1])):
             yield from (record_from(json.loads(body)) for _, _, body in page)
             last = page[-1][:2]
 
