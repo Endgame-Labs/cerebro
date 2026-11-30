@@ -420,7 +420,7 @@ def local() -> int:
             return subprocess.run([CEREBRO, *args], cwd=root if root.exists() else folder, env=env, check=False,
                                   capture_output=True, text=True, timeout=600)
 
-        made = cerebro("init", str(root), "--daily-usd", "1", "--timezone", "UTC", "--domain", "example.com")
+        made = cerebro("init", str(root), "--extraction-daily-usd", "1", "--compilation-daily-usd", "1", "--timezone", "UTC", "--domain", "example.com")
         if made.returncode:
             print(f"FAIL\n- cerebro init failed: {made.stderr.strip()[-300:]}")
             return 1

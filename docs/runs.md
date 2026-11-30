@@ -143,23 +143,22 @@ To give one source or one agent its own timing, set `freshness: 1h` in the sourc
 
 ## Cap what it spends
 
-Three jobs spend money: turning records into facts, writing articles, and running evals. Turning records into facts counts each model it calls at that model's price: the extraction model, the decision model and the embedding model. A model with no known price, such as OpenAI's embedding model, counts at the extraction model's price. `init` writes one daily cap for all of them. You can cap each job too, in dollars per day, in `settings.yaml`:
+Three jobs spend money: turning records into facts, writing articles, and running evals. Turning records into facts counts each model it calls at that model's price: the extraction model, the decision model and the embedding model. A model with no known price, such as OpenAI's embedding model, counts at the extraction model's price. Each job has its own cap, in dollars per day, in `settings.yaml`. `init` writes the first two, $25 each unless you give it others:
 
 ```yaml
 budget:
-  daily_usd: 50              # one cap on everything
-  extraction_daily_usd: 5    # turning records into facts
-  compilation_daily_usd: 15  # writing articles
+  extraction_daily_usd: 25   # turning records into facts
+  compilation_daily_usd: 25  # writing articles
   evaluation_daily_usd: 2    # cerebro eval
   first_run_usd: 10          # what a first run may spend proposing articles
 ```
 
-Every model call is checked against its cap before it starts. Past a cap, that job stops until midnight UTC and the others go on. `find`, `read` and `query` keep working past every cap. A `query` with `matching` costs a few tokens, counted as extraction, and past that cap it searches articles alone.
+Every model call is checked against its job's cap before it starts. Past a cap, that job stops until midnight UTC and the others go on. `find`, `read` and `query` keep working past every cap. A `query` with `matching` costs a few tokens, counted as extraction, and past that cap it searches articles alone.
 
 `cerebro status` shows the day so far:
 
 ```text
-spent     today $0.007 of $50.00: extraction $0.003, compilation $0.004
+spent     today $0.007: extraction $0.003 of $25.00, compilation $0.004 of $25.00
 ```
 
 As each run in a pass ends, the pass prints a `ran` line that says what the run cost. Once the [checks](agents.md#how-cerebro-checks-what-an-agent-writes) of its sentences cost anything, that line splits the cost into writing and checks:

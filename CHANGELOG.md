@@ -32,6 +32,7 @@ What changed in each release, newest first.
 - **A curator keeps track of what it looked at and left out.** A curator now wakes as any agent does, when its evidence moves, and reads the decisions made since its last run began. `leave_out` and "Names with no article" are gone, and the first run's list holds only the proposals that wait.
 - **A curator cannot tell who set a key.** Its view of an article now labels its title, keys, aliases, links and instructions with who set each and when.
 - **A Salesforce account has no domain key.** Its website's domain is now its `domain` key.
+- **A backlog of records stops your writers too.** `daily_usd`, the one cap on all spend, is gone, and each job has only its own daily cap. `init` asks for a daily budget for fact extraction and one for article compilation, $25 each, and writes `extraction_daily_usd` and `compilation_daily_usd`. `--daily-usd` gives way to `--extraction-daily-usd` and `--compilation-daily-usd`.
 
 ### Upgrading
 
@@ -45,6 +46,7 @@ What changed in each release, newest first.
 - A files source lists everything again once, since its settings no longer hold a collection.
 - A script that writes to `articles/` stops, since the copies are read-only. Tell Cerebro what to change instead.
 - A script that called `cerebro admit --from`, `link` or `instruct` uses `cerebro admit --title --identity` and `edit` now.
+- In `settings.yaml`, `daily_usd` becomes `extraction_daily_usd` and `compilation_daily_usd`. Cerebro refuses `daily_usd` as an unknown key. A script that ran `cerebro init --daily-usd` passes `--extraction-daily-usd` and `--compilation-daily-usd`.
 
 ## 0.1.4
 

@@ -52,7 +52,7 @@ SCENARIOS = {"both sides in its evidence": WRITER,  # the writer's file, by what
 def trial(folder: Path, writer: str) -> tuple[str, str, float]:
     """One workspace's article, what its run said when it wrote nothing, and what it spent."""
     root = folder / "workspace"
-    scaffold.init(root, daily_usd=1, timezone="UTC", environ=os.environ)
+    scaffold.init(root, extraction_usd=1, compilation_usd=1, timezone="UTC", environ=os.environ)
     (root / "agents" / "things").mkdir(parents=True)
     (root / "agents" / "things" / "article.md").write_text(writer)
     layer = FakeExtraction()

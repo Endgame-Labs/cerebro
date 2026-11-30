@@ -10,7 +10,7 @@ cerebro status --workspace ~/wikis/team-wiki
 
 | Command | What it does |
 |---|---|
-| `cerebro init [folder]` | Makes a workspace. `--template gtm` starts from the [gtm template](templates/gtm.md). |
+| `cerebro init [folder]` | Makes a workspace. It asks for a daily budget for fact extraction and one for article compilation, $25 each, or takes them from `--extraction-daily-usd` and `--compilation-daily-usd`. `--template gtm` starts from the [gtm template](templates/gtm.md). |
 | `cerebro trust [folder]` | Trusts a workspace you cloned or copied, so Cerebro will run it |
 | `cerebro secrets set <name>` | Keeps a key, such as `fireworks`, asking for it without showing it |
 | `cerebro secrets list` | Lists the names of the keys kept, never the values |

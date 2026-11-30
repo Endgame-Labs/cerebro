@@ -40,7 +40,8 @@ models:
   decision: { provider: typesafe, model: jev-1.13.0 }
   compilation: { provider: fireworks, model: glm-5p3, effort: high }
 budget:
-  daily_usd: 20   # model calls stop for the day past this
+  extraction_daily_usd: 25   # fact extraction stops for the day past this
+  compilation_daily_usd: 25   # article compilation stops for the day past this
 timezone: UTC
 ```
 

@@ -30,7 +30,7 @@ def workspace_at(root: Path) -> Cerebro:
     """A workspace with two projects, one with a compilation, and a record whose three paragraphs are facts of
     Apollo."""
     root.mkdir()
-    (root / "settings.yaml").write_text("budget:\n  daily_usd: 20\n")
+    (root / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\n")
     extraction = FakeExtraction()
     extraction.extract(Record(id="memo-1", source="notes", revision="1", at="2026-11-01T09:00:00Z",
                               body="The review moved.\n\nVega leads it.\n\nThe budget is set."))

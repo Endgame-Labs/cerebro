@@ -760,12 +760,10 @@ def _room(reading: _Reading, out: Stale, side_by_side: bool) -> None:
     it hold the room it needs. What a run spends is not known before it runs, so each is taken at the most its budget
     lets it spend; a run that nothing could come before always starts, as the ledger lets the first run start."""
     workspace = reading.workspace
-    caps, at = workspace.ledger.caps, workspace.clock()
-    limits = [(cap, workspace.ledger.spent(at, layer)) for cap, layer in ((caps.of("compilation"), "compilation"),
-                                                                     (caps.total, None)) if cap is not None]
-    if not limits:
+    cap, at = workspace.ledger.caps.of("compilation"), workspace.clock()
+    if cap is None:
         return
-    left = min(cap - spent for cap, spent in limits)
+    left = cap - workspace.ledger.spent(at, "compilation")
     found = {agent.id: agent for agent in workspace.agents}
 
     def most(id: str) -> float:  # the most one run of `id`, and its subagents' runs, can spend

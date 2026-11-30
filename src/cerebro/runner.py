@@ -2687,8 +2687,7 @@ def waits_by_hand(workspace: Cerebro, error: BaseException, runs: list[str]) -> 
     _paused(workspace, "compilation", result, error)
     result.waiting_runs = runs
     _keep_stop(workspace, result, runs=True, writer={run.split(" on ")[0] for run in runs})
-    layer = str((result.crossed.get("compilation") or {}).get("layer") or "all")
-    return ("the daily budget is spent" if layer == "all" else f"the daily {layer} budget is spent"), result.stops
+    return "the daily compilation budget is spent", result.stops
 
 
 # -- daily caps: what waits for one is no failure ------------------------------------------------------------------
@@ -2775,8 +2774,8 @@ def _keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: se
             cap = crossing["cap"] if crossing is not None else workspace.ledger.holding(layer, now)
             if looked[kind] and cap is not None and cap in stops:
                 stops[cap][kind] = counts[kind]
-        order = ["daily_usd", *(f"{layer}_daily_usd" for layer in LAYERS)]
-        result.stops = [stop_line(stops[cap], zone) for cap in order if cap in stops]
+        result.stops = [stop_line(stops[f"{layer}_daily_usd"], zone) for layer in LAYERS
+                        if f"{layer}_daily_usd" in stops]
         entries = {str(entry["cap"]): dict(entry) for entry in kept.get("stops") or []}
         home = next((cap for cap, entry in entries.items() if entry.get("records") is not None), None)
         for kind in counts:
@@ -2797,9 +2796,6 @@ def _keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: se
             workspace.store.set_state(STOPPED, keep)
         elif kept:
             workspace.store.set_state(STOPPED, None)
-
-
-CAP_FIELDS = (("total", "daily_usd", "all"), *((layer, f"{layer}_daily_usd", layer) for layer in LAYERS))
 
 
 def _read_caps(workspace: Cerebro, kept: dict[str, Any], say: Callable[[str], None] | None) -> None:
@@ -2823,7 +2819,7 @@ def _read_caps(workspace: Cerebro, kept: dict[str, Any], say: Callable[[str], No
         return
     kept.pop("error", None)
     held: Caps = workspace.ledger.caps
-    gone = any(getattr(held, name) is not None and getattr(caps, name) is None for name, _, _ in CAP_FIELDS)
+    gone = any(held.of(layer) is not None and caps.of(layer) is None for layer in LAYERS)
     if caps == held or gone and kept.get("gone") != caps:
         kept["gone"] = caps if caps != held else None
         return
@@ -2832,15 +2828,11 @@ def _read_caps(workspace: Cerebro, kept: dict[str, Any], say: Callable[[str], No
     was = {reached["cap"] for reached in workspace.ledger.reached(now)}
     workspace.ledger.caps = caps
     still = {reached["cap"] for reached in workspace.ledger.reached(now)}
-    lifted = was - still if "daily_usd" not in still else set()  # the cap on all spend holds every call
-    for name, key, layer in CAP_FIELDS:
-        if key in lifted and say is not None:
-            usd = getattr(caps, name)
-            what = "Daily budget" if layer == "all" else f"Daily {layer} budget"
-            calls = "model calls" if layer == "all" else f"{layer} calls"
-            held = [f"{layer} calls" for _, key, layer in CAP_FIELDS[1:] if key in still] if layer == "all" else []
-            say(f"{what}: {'the cap is removed' if usd is None else f'cap is now ${usd:,.2f}'}, so {calls} resume"
-                + (f", but for {' and '.join(held)}, whose own cap is still reached" if held else ""))
+    for layer in LAYERS:
+        if f"{layer}_daily_usd" in was - still and say is not None:
+            usd = caps.of(layer)
+            say(f"Daily {layer} budget: {'the cap is removed' if usd is None else f'cap is now ${usd:,.2f}'}, so "
+                f"{layer} calls resume")
 
 
 # -- what went -----------------------------------------------------------------------------------------------------

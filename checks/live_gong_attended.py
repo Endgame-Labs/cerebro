@@ -90,7 +90,7 @@ def gong(root: Path) -> Any:
 def made(root: Path, fake: bool) -> None:
     from cerebro import cli
 
-    args = ["init", str(root), "--email", YOU, "--name", NAME, "--daily-usd", "3", "--timezone", "UTC",
+    args = ["init", str(root), "--email", YOU, "--name", NAME, "--extraction-daily-usd", "3", "--compilation-daily-usd", "3", "--timezone", "UTC",
             *(() if fake else ("--template", "gtm"))]
     cli.main(args, standalone_mode=False)
     for curator in (root / "agents").glob("*/curator.md"):

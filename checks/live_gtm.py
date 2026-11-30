@@ -419,7 +419,7 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")  # its own, never the person's config folder
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(keep) if keep else Path(folder) / "workspace"
-        scaffold.init(root, template="gtm", daily_usd=3, domains=["ourco.example"], environ=os.environ)
+        scaffold.init(root, template="gtm", extraction_usd=3, compilation_usd=3, domains=["ourco.example"], environ=os.environ)
         if "--decision" in sys.argv:  # another decision model, as provider:model, such as typesafe:jev-1.13.0
             provider, _, model = sys.argv[sys.argv.index("--decision") + 1].partition(":")
             settings = root / "settings.yaml"

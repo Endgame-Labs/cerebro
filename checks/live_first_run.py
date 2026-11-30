@@ -57,7 +57,7 @@ def gtm(root: Path) -> Cerebro:
     """A gtm workspace with live_gtm's notes source and notes, on real models."""
     from live_gtm import LOCAL, NOTES
 
-    scaffold.init(root, template="gtm", daily_usd=3, domains=["ourco.example"], environ=os.environ)
+    scaffold.init(root, template="gtm", extraction_usd=3, compilation_usd=3, domains=["ourco.example"], environ=os.environ)
     (root / "sources" / "local.yaml").write_text(LOCAL, encoding="utf-8")
     for rel, text in NOTES.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)

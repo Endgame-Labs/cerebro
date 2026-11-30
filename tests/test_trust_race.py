@@ -20,7 +20,7 @@ def test_four_processes_trusting_four_workspaces_at_once_lose_no_record(tmp_path
     config = Path(os.environ["XDG_CONFIG_HOME"])
     folders = [tmp_path / f"ws{n}" for n in range(4)]
     for folder in folders:
-        assert CliRunner().invoke(main, ["init", str(folder), "--daily-usd", "1"]).exit_code == 0
+        assert CliRunner().invoke(main, ["init", str(folder), "--extraction-daily-usd", "1"]).exit_code == 0
     file = config / "cerebro" / "trusted.json"
     env = {**os.environ, "XDG_CONFIG_HOME": str(config), "CEREBRO_SECRETS_STORE": "file"}
     lost = 0

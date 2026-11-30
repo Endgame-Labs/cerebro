@@ -486,7 +486,8 @@ def test_every_line_connects_lobby_its_lists_and_their_writes_spell_says_no_sect
                               "_keys_alone", "_key_session"},
              src / "scaffold.py": {"own_domains", "set_identity", "set_model", "check_email",
                                    "check_text", "check_domain", "website_domain", "org_guess", "check_answers",
-                                   "_workspace_text", "_profile_text", "PLACEHOLDER", "PROFILE_BODY", "init"},
+                                   "_workspace_text", "_profile_text", "PLACEHOLDER", "PROFILE_BODY", "init", "CAPPED",
+                                   "settings_text"},
              src / "connect.py": {"picks", "answers", "logs_in", "places", "write_source", "new_source", "add_source",
                                   "_nothing", "_read", "connect", "_Check", "_take_back", "_set_profile",
                                   "_profile_list"},
@@ -818,7 +819,7 @@ def test_the_lines_said_of_work_a_daily_cap_or_a_hold_kept_from_starting_say_no_
     printed(workspace.run_once(scheduled=True))
     seen += said
     for wording in ("waits for the daily cap (", "did not run, since", "held     things/subagents/risks on things/a",
-                    "waiting  things/b: the daily budget is spent", "so model calls resume"):
+                    "waiting  things/b: the daily compilation budget is spent", "so model calls resume"):
         assert any(wording in line for line in seen), (wording, seen)
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 
@@ -866,15 +867,15 @@ def test_the_lines_said_of_runs_that_did_not_finish_say_no_section_brain_or_page
     capped = collection(tmp_path / "capped", ("a",))
     capped.spent("2026-11-19T00:05:00Z", "compilation", 60.0)
     workspace, kept = capped.open(), {}
-    capped.settings("budget: { daily_usd: [\n")
+    capped.settings("budget: { compilation_daily_usd: [\n")
     _read_caps(workspace, kept, seen.append)
-    capped.settings("budget: { daily_usd: 500 }\n")
+    capped.settings("budget: { compilation_daily_usd: 500 }\n")
     _read_caps(workspace, kept, seen.append)
     for wording in ("a subagent's run failed, so nothing of the article's run lands",
                     "failed   things/article on things/a: run", "Error: things/article: 1 of 2 runs failed",
                     "spent its own budget, not a daily cap",
                     "runs at its writer's next scheduled run, from", "so the daily budget keeps the caps serve read",
-                    "Daily budget: cap is now $500.00, so model calls resume"):
+                    "Daily compilation budget: cap is now $500.00, so compilation calls resume"):
         assert any(wording in line for line in seen), (wording, seen)
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 
@@ -1029,7 +1030,7 @@ def test_the_pending_mark_in_find_query_read_a_search_and_status_says_no_section
     from cerebro.store import SQLiteStore
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b|\bunwritten\b", re.IGNORECASE)
-    CliRunner().invoke(main, ["init", str(tmp_path), "--daily-usd", "20"])
+    CliRunner().invoke(main, ["init", str(tmp_path), "--extraction-daily-usd", "20"])
     with SQLiteStore.from_settings(tmp_path) as store:
         for n in range(7):
             store.create(Identity(f"calls/c{n}", "calls", f"Kickoff {n}"))

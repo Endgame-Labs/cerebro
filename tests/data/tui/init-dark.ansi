@@ -13,7 +13,8 @@ Your name [Enter to skip]:
 Your work email [Enter to skip]: 
 Team or organization name [Quillmoor, from your email's domain]: 
 Team or organization web domain [quillmoor.example, from your email's domain]: 
-Daily budget in dollars [50.0]: 
+Daily budget in dollars for fact extraction [25.0]: 
+Daily budget in dollars for article compilation [25.0]: 
 Time zone [Europe/Berlin]: 
 
 -- Model selection --

@@ -114,7 +114,7 @@ def stand_in_pass(plain: bool, pause: float = 1.0) -> int:
     real_trusted = cerebro.trust.trusted
     cerebro.trust.trusted = lambda path, *args, **kwargs: (Path(path).resolve().is_relative_to(folder.resolve())
                                                            or real_trusted(path, *args, **kwargs))
-    made = CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1", "--timezone", "UTC"])
+    made = CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1", "--compilation-daily-usd", "1", "--timezone", "UTC"])
     if made.exit_code != 0:
         print(made.output, file=sys.stderr)
         return 1

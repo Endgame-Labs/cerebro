@@ -5,5 +5,6 @@ models:
   decision: { provider: typesafe, model: jev-1.13.0 }
   compilation: { provider: fireworks, model: glm-5p3-flash, effort: low }
 budget:
-  daily_usd: 5   # model calls stop for the day past this
+  extraction_daily_usd: 5   # fact extraction stops for the day past this
+  compilation_daily_usd: 5   # article compilation stops for the day past this
 timezone: Europe/London

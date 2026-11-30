@@ -20,9 +20,8 @@ that scored. The report says, for each case, its score, what it read, what it sp
 each miss what was found instead.
 
 Every decision call goes through the ledger under a layer of its own, `evaluation`, held to its own cap in dollars per
-UTC day, and to the workspace's cap on all spend. The report names the layer. Nothing here reads the time: the clock and
-the timer are handed in, as are the workspace, the decider, its model and the ledger, so a run in a test needs no
-network and no model.
+UTC day. The report names the layer. Nothing here reads the time: the clock and the timer are handed in, as are the
+workspace, the decider, its model and the ledger, so a run in a test needs no network and no model.
 """
 
 from __future__ import annotations
@@ -323,8 +322,7 @@ def load(path: Path | str) -> Suite:
 
 class _Spend:
     """The decision calls of one run, held through the ledger to the evaluation layer's daily cap, `cap` for this run,
-    and to the workspace's cap on all spend, and kept as rows of the ledger's spend log under the evaluation layer, as
-    every other model call is kept."""
+    and kept as rows of the ledger's spend log under the evaluation layer, as every other model call is kept."""
 
     def __init__(self, ledger: Ledger, model: ModelSpec, cap: float | None, clock: Clock):
         self.ledger = Ledger(ledger.store, replace(ledger.caps, evaluation=cap))

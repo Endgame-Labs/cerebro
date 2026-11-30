@@ -204,8 +204,8 @@ def test_a_flag_before_init_on_a_colour_terminal_sends_no_escape_byte_and_makes_
            "COLORTERM": "truecolor", "XDG_CONFIG_HOME": str(tmp_path / "config"), "CEREBRO_SECRETS_STORE": "file",
            "PYTHON_KEYRING_BACKEND": "keyring.backends.fail.Keyring"}
     got = on_a_pty(code, env, seconds=15, keys=tuple((asked, 1, b"\r") for asked in (
-        b"Your name", b"Your work email", b"Team or organization name", b"Team or organization web domain", b"Daily budget",
-        b"Time zone")))
+        b"Your name", b"Your work email", b"Team or organization name", b"Team or organization web domain", b"for fact extraction",
+        b"for article compilation", b"Time zone")))
     assert b"\x1b" not in got, got[-400:]
     assert (sub / "settings.yaml").is_file(), got[-400:]
     assert not (here / "settings.yaml").exists()

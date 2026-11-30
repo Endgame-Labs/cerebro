@@ -178,7 +178,7 @@ def test_plain_connect_salesforce_checks_the_login_and_adds_the_file_with_no_vie
     client = httpx.Client(transport=httpx.MockTransport(Org()))
     monkeypatch.setattr(cli, "open_workspace", lambda root: Cerebro(root, http=client))
     root = tmp_path / "team"
-    assert CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1"]).exit_code == 0
+    assert CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1"]).exit_code == 0
     monkeypatch.setenv("NO_COLOR", "1")
     done = CliRunner().invoke(cli.main, ["connect", "salesforce", "--workspace", str(root)])
     assert done.exit_code == 0, done.output

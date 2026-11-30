@@ -256,7 +256,7 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")  # its own, never the person's config folder
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(keep) if keep else Path(folder) / "workspace"
-        scaffold.init(root, template="gtm", daily_usd=10, domains=["ourco.example"], environ=os.environ)
+        scaffold.init(root, template="gtm", extraction_usd=10, compilation_usd=10, domains=["ourco.example"], environ=os.environ)
         (root / "sources" / "local.yaml").write_text(LOCAL, encoding="utf-8")
         (root / "sources" / "crm.yaml").write_text(CONTACTS, encoding="utf-8")
         (root / "local" / "crm").mkdir(parents=True)

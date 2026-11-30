@@ -102,7 +102,7 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")  # the workspace's secrets folder, outside the workspace
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(folder) / "workspace"
-        done = scaffold.init(root, daily_usd=1, environ=os.environ)
+        done = scaffold.init(root, extraction_usd=1, compilation_usd=1, environ=os.environ)
         print(f"init: {root.name}, missing keys {done.missing_keys or 'none'}")
         for rel, text in NOTES.items():
             (root / rel).write_text(text, encoding="utf-8")

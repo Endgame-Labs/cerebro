@@ -592,33 +592,36 @@ def _not_a_zone(name: str) -> str:
             "Europe/Berlin or UTC")
 
 
-def _budget_and_zone(daily_usd: float | None, no_cap: bool, timezone: str | None,
-                     local: str | None, screen: Any) -> tuple[float | None, str | None]:
-    """The daily budget and the time zone, asked on `screen`'s lines at a terminal where no option gave them. Once the
-    input has ended, as with Ctrl-D, nothing more is asked and each takes its default;
+def _budget_and_zone(extraction_usd: float | None, compilation_usd: float | None, no_cap: bool, timezone: str | None,
+                     local: str | None, screen: Any) -> tuple[float | None, float | None, str | None]:
+    """Each job's daily budget and the time zone, asked on `screen`'s lines at a terminal where no option gave them.
+    Once the input has ended, as with Ctrl-D, nothing more is asked and each takes its default;
     Ctrl-C ends init with 130, as at every line of the walk."""
     from .budget import BudgetError, read_caps
 
-    while daily_usd is None and not no_cap:
-        said = None if getattr(screen, "ended", False) else screen.text("Daily budget in dollars", default=f"{float(DAILY_USD)}")
-        if said is None:
-            daily_usd = DAILY_USD
-            break
-        ended = getattr(screen, "ended", False)  # an answer typed as the input ended cannot be asked again
-        try:
-            asked = float(said)
-        except ValueError:
-            if ended:
-                raise CerebroError(f"{said!r} is not a valid float.") from None
-            _echo(f"Error: {said!r} is not a valid float.")  # as the prompt's own check said it
-            continue
-        try:
-            read_caps({"budget": {"daily_usd": asked}})  # checked as it is asked, so it is asked again
-            daily_usd = asked
-        except BudgetError as error:
-            if ended:
-                raise CerebroError(" ".join(str(error).split())) from None
-            _echo(f"          {' '.join(str(error).split())}")
+    caps = [extraction_usd, compilation_usd]
+    for n, (layer, job) in enumerate(scaffold.CAPPED):
+        while caps[n] is None and not no_cap:
+            said = None if getattr(screen, "ended", False) else screen.text(f"Daily budget in dollars for {job}",
+                                                                            default=f"{float(DAILY_USD)}")
+            if said is None:
+                caps[n] = DAILY_USD
+                break
+            ended = getattr(screen, "ended", False)  # an answer typed as the input ended cannot be asked again
+            try:
+                asked = float(said)
+            except ValueError:
+                if ended:
+                    raise CerebroError(f"{said!r} is not a valid float.") from None
+                _echo(f"Error: {said!r} is not a valid float.")  # as the prompt's own check said it
+                continue
+            try:
+                read_caps({"budget": {f"{layer}_daily_usd": asked}})  # checked as it is asked, so it is asked again
+                caps[n] = asked
+            except BudgetError as error:
+                if ended:
+                    raise CerebroError(" ".join(str(error).split())) from None
+                _echo(f"          {' '.join(str(error).split())}")
     while timezone is None:
         said = None if getattr(screen, "ended", False) else screen.text(_zone_prompt(local), default=local or "UTC")
         if said is None:
@@ -629,7 +632,7 @@ def _budget_and_zone(daily_usd: float | None, no_cap: bool, timezone: str | None
             raise CerebroError(_not_a_zone(said).removeprefix("Error: "))
         else:
             _echo(_not_a_zone(said))
-    return daily_usd, timezone
+    return caps[0], caps[1], timezone
 
 
 def _flagged(ctx: click.Context) -> bool:
@@ -651,7 +654,7 @@ def _answered(ctx: click.Context) -> bool:
                for p in ctx.command.params if p.name and p.name not in ("folder", "root", "plain"))
 
 
-DAILY_USD = scaffold.DAILY_USD  # the daily cap init writes when no answer gives one
+DAILY_USD = scaffold.DAILY_USD  # each job's daily cap init writes when no answer gives one
 
 
 def _run_tool(argv: Sequence[str]) -> tuple[int, str]:
@@ -686,8 +689,9 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
         target = scaffold.check_init(target, template=template)
         you = guided.ask_you(screen)
         local = clock.local_zone()
-        daily_usd, timezone = _budget_and_zone(None, False, None, local, screen)
-        done = scaffold.init(target, template=template, daily_usd=daily_usd, timezone=timezone or local,
+        extraction_usd, compilation_usd, timezone = _budget_and_zone(None, None, False, None, local, screen)
+        done = scaffold.init(target, template=template, extraction_usd=extraction_usd,
+                             compilation_usd=compilation_usd, timezone=timezone or local,
                              environ=os.environ, command=_own_command(), name=you.name,
                              email=you.email, org=you.org, domains=you.domains)
         if drawn and not done.held:  # the summary takes the questions' place, each gone once answered
@@ -864,7 +868,10 @@ def _init_summary(done: Any, timezone: str | None) -> None:
 @click.option("--template", default=None, metavar="NAME",
               help=f"Start from a bundled template's agents: {', '.join(scaffold.templates())}. The default is a blank "
                    "workspace, with no agent.")
-@click.option("--daily-usd", type=float, default=None, help="The daily budget in dollars. The default is 50.")
+@click.option("--extraction-daily-usd", "extraction_usd", type=float, default=None,
+              help=f"The daily budget in dollars for fact extraction. The default is {DAILY_USD}.")
+@click.option("--compilation-daily-usd", "compilation_usd", type=float, default=None,
+              help=f"The daily budget in dollars for article compilation. The default is {DAILY_USD}.")
 @click.option("--no-cap", is_flag=True, help="Write no daily budget.")
 @click.option("--timezone", default=None, help="An IANA time zone, such as America/Los_Angeles. The default is this "
               "machine's own, or UTC when it names none.")
@@ -876,9 +883,9 @@ def _init_summary(done: Any, timezone: str | None) -> None:
               "placeholder from your email's domain.")
 @click.option("--plain", is_flag=True, help="Ask on plain lines, one question at a time: no walk is drawn.")
 @_refusing
-def init(folder: Path | None, root: Path | None, template: str | None, daily_usd: float | None, no_cap: bool,
-         timezone: str | None, domains: tuple[str, ...], your_name: str = "", email: str = "", org: str = "",
-         plain: bool = False) -> None:
+def init(folder: Path | None, root: Path | None, template: str | None, extraction_usd: float | None,
+         compilation_usd: float | None, no_cap: bool, timezone: str | None, domains: tuple[str, ...],
+         your_name: str = "", email: str = "", org: str = "", plain: bool = False) -> None:
     """Create a workspace in FOLDER, or the current folder: settings, a local/ folder and the files source over it, an
     AGENTS.md for any agent working there, and a .gitignore. It is blank,
     with no agent, unless --template names one. It stores no key, and writes no client's config.
@@ -905,8 +912,9 @@ def init(folder: Path | None, root: Path | None, template: str | None, daily_usd
         # question, named in one line, exit 2, and nothing is written, not even the folder
         where = "" if folder is None and root is None else f" {shell_path(given)}"
         raise _Waits(f"init needs an answer for each question it would ask: run it in a terminal to be asked, or pass "
-                     f"each of --daily-usd <dollars> or --no-cap, and --timezone <zone>, as cerebro init{where} "
-                     f"--daily-usd {DAILY_USD:g} --timezone {clock.local_zone() or 'UTC'}")
+                     f"each of --extraction-daily-usd <dollars> and --compilation-daily-usd <dollars> or --no-cap, and "
+                     f"--timezone <zone>, as cerebro init{where} --extraction-daily-usd {DAILY_USD:g} "
+                     f"--compilation-daily-usd {DAILY_USD:g} --timezone {clock.local_zone() or 'UTC'}")
     target = scaffold.check_init(given, template=template)
     email = scaffold.check_email(email)  # every answer a flag gives is checked before any question
     your_name, org = scaffold.check_text("name", your_name), scaffold.check_text("team or organization", org)
@@ -914,8 +922,8 @@ def init(folder: Path | None, root: Path | None, template: str | None, daily_usd
     local = clock.local_zone()
     if timezone is not None and not clock.is_zone(timezone):
         raise click.ClickException(f"--timezone: {_not_a_zone(timezone)}")
-    if daily_usd is not None and not no_cap:
-        scaffold.check_answers(daily_usd, None)
+    if not no_cap:
+        scaffold.check_answers(extraction_usd, compilation_usd, None)
     if _asking():
         from . import guided
 
@@ -923,10 +931,11 @@ def init(folder: Path | None, root: Path | None, template: str | None, daily_usd
         screen = guided.TerminalScreen(None, _echo)
         you = guided.ask_you(screen, guided.You(your_name, email, org, domains))
         your_name, email, org, domains = you.name, you.email, you.org, you.domains
-        daily_usd, timezone = _budget_and_zone(daily_usd, no_cap, timezone, local, screen)
+        extraction_usd, compilation_usd, timezone = _budget_and_zone(extraction_usd, compilation_usd, no_cap, timezone,
+                                                                     local, screen)
     timezone = timezone or local
-    budget = None if no_cap else (DAILY_USD if daily_usd is None else daily_usd)
-    done = scaffold.init(target, template=template, daily_usd=budget,
+    caps = [None if no_cap else DAILY_USD if usd is None else usd for usd in (extraction_usd, compilation_usd)]
+    done = scaffold.init(target, template=template, extraction_usd=caps[0], compilation_usd=caps[1],
                          timezone=timezone, domains=domains, environ=os.environ,
                          command=_own_command(), name=your_name, email=email, org=org)
     _init_summary(done, timezone)
@@ -1122,7 +1131,7 @@ def status(root: Path | None, as_json: bool) -> None:
     digits = spend_digits(spent["total"], [spent[layer] for layer in shown])
     layers = [f"{layer} {_money(spent[layer], digits)}" + (f" of {_money(caps[layer])}" if caps[layer] is not None
                                                             else "") for layer in shown]
-    _echo(f"spent     today {_money(spent['total'], digits)} of {_money(caps['total'])}: {', '.join(layers)}")
+    _echo(f"spent     today {_money(spent['total'], digits)}: {', '.join(layers)}")
     for name in data["missing_keys"]:
         _echo(_key_line(name))
     for own in data["agent_keys"]:

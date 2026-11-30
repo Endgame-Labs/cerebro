@@ -125,7 +125,7 @@ def stand_in(n: int, root: Path) -> Any:
 def one(n: int, folder: Path, prompt: str | None, standing: bool) -> dict[str, Any]:
     """One run in a fresh workspace: init, the notes, the agent, one pass. What it reached, did and landed."""
     root = folder / f"run-{n + 1}"
-    scaffold.init(root, daily_usd=1, environ=os.environ)
+    scaffold.init(root, extraction_usd=1, compilation_usd=1, environ=os.environ)
     for rel, text in NOTES.items():
         (root / rel).write_text(text, encoding="utf-8")
     (root / "agents" / "projects").mkdir(parents=True)

@@ -150,7 +150,7 @@ def test_a_rerank_function_handed_in_reorders_the_best_matches(store: Store) -> 
 def test_query_with_matching_passes_through_mcp_and_renders(tmp_path: Path) -> None:
     root = tmp_path / "workspace"
     root.mkdir()
-    (root / "settings.yaml").write_text("budget:\n  daily_usd: 20\n")
+    (root / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\n")
     workspace = Cerebro(root, store=fill(MemoryStore()), clock=lambda: NOW)
 
     async def calls() -> Any:
@@ -315,7 +315,7 @@ def test_a_search_across_everything_refuses_a_filter_an_order_and_no_words(store
 def test_query_with_matching_and_no_from_passes_through_mcp_and_reads_well(tmp_path: Path) -> None:
     root = tmp_path / "workspace"
     root.mkdir()
-    (root / "settings.yaml").write_text("budget:\n  daily_usd: 20\n")
+    (root / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\n")
     store = fill(MemoryStore())
     extraction = FakeExtraction()
     workspace = Cerebro(root, store=store, extraction=extraction, clock=lambda: NOW)
@@ -373,7 +373,7 @@ def test_a_search_reply_shows_the_best_three_facts_under_an_article_says_how_man
 def test_a_query_over_mcp_with_neither_from_nor_matching_is_refused_in_cerebros_own_words(tmp_path: Path) -> None:
     root = tmp_path / "workspace"
     root.mkdir()
-    (root / "settings.yaml").write_text("budget:\n  daily_usd: 20\n")
+    (root / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\n")
     workspace = Cerebro(root, store=fill(MemoryStore()), clock=lambda: NOW)
 
     async def calls() -> Any:

@@ -40,7 +40,8 @@ models:
   decision: { provider: fireworks, model: rune }
   compilation: { provider: fireworks, model: glm-5p3, effort: high }
 budget:
-  daily_usd: 20
+  extraction_daily_usd: 20
+  compilation_daily_usd: 20
 """
 
 

@@ -89,7 +89,7 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")  # its own, never the person's config folder
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(folder) / "workspace"
-        scaffold.init(root, daily_usd=1, timezone="UTC", domains=["ourco.example"], environ=os.environ)
+        scaffold.init(root, extraction_usd=1, compilation_usd=1, timezone="UTC", domains=["ourco.example"], environ=os.environ)
         (root / "data").mkdir()
         db_path = root / "data" / "deals.sqlite"
         with sqlite3.connect(db_path) as db:

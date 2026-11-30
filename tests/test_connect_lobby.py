@@ -423,7 +423,7 @@ def lay_out_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, server: R
 
     monkeypatch.setattr(cli, "open_workspace", open_workspace)
     root = tmp_path / "team"
-    assert CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1"]).exit_code == 0
+    assert CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1"]).exit_code == 0
     (root / "sources" / "code.yaml").write_text("kind: github\n# what it reads\nrepos:\n  - quillmoor/api\n")
     (root / "sources" / "chat.yaml").write_text("kind: slack\n")
     (root / "sources" / "broken.yaml").write_text("kind: github\nrepos: nope\n")

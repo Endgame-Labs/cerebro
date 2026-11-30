@@ -824,7 +824,7 @@ def test_a_run_is_held_at_twice_its_agents_last_spend_and_six_side_by_side_still
     from cerebro.models import DEFAULTS, TokenCount
 
     store = MemoryStore()
-    ledger = Ledger(store, Caps(total=1.0))
+    ledger = Ledger(store, Caps(compilation=1.0))
     model, now = DEFAULTS["compilation"], datetime(2026, 11, 18, 9, tzinfo=UTC)
     agents = [replace(AGENT, id=f"reports/r{n}", budget=Budget(tokens_per_run=2_000_000)) for n in range(6)]
     assert _estimate(store, agents[0], [], None) is None  # with no price, a first run is held at its whole budget

@@ -120,7 +120,7 @@ def priced(meter: dict[str, dict[str, float]]) -> float:
 def trial(case: dict, folder: Path) -> dict:
     """One note in a fresh workspace: read by its files source, extracted by the workspace's facts layer."""
     root = folder / "workspace"
-    scaffold.init(root, template="gtm", daily_usd=1, domains=["ourco.example"], environ=os.environ)
+    scaffold.init(root, template="gtm", extraction_usd=1, compilation_usd=1, domains=["ourco.example"], environ=os.environ)
     (root / "sources" / "local.yaml").write_text(SOURCE, encoding="utf-8")
     note = root / case["path"]
     note.parent.mkdir(parents=True, exist_ok=True)

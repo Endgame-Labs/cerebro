@@ -24,12 +24,12 @@ def _count(folder) -> int:
 
 
 def test_init_from_the_gtm_template_lays_down_a_workspace_whose_every_agent_and_source_loads(tmp_path: Path) -> None:
-    done = scaffold.init(tmp_path / "team" / "workspace", template="gtm", daily_usd=12.5, timezone="America/Chicago", domains=["@Example.com"],
+    done = scaffold.init(tmp_path / "team" / "workspace", template="gtm", extraction_usd=12.5, timezone="America/Chicago", domains=["@Example.com"],
                          environ={}, command="/bin/cerebro")
     root = done.root
     project = load(root)
     assert project.refused == [] and len(project.agents) == _count(GTM) > 20
-    assert project.settings["budget"] == {"daily_usd": 12.5} and project.settings["timezone"] == "America/Chicago"
+    assert project.settings["budget"] == {"extraction_daily_usd": 12.5, "compilation_daily_usd": 25} and project.settings["timezone"] == "America/Chicago"
     assert project.models == DEFAULTS
     assert read_source(root / "sources" / "local.yaml").kind == "files" and (root / "local").is_dir()
     assert "domains: [example.com]" in (root / "workspace.md").read_text()
@@ -49,7 +49,7 @@ def test_a_blank_workspace_holds_its_base_and_no_agent_and_names_no_key_the_envi
     done = scaffold.init(tmp_path, environ={"FIREWORKS_API_KEY": "fw-test", "TYPESAFE_API_KEY": "ts-test"})
     bare = scaffold.init(tmp_path / "bare").missing_keys
     assert done.missing_keys == [] and bare == ["FIREWORKS_API_KEY", "TYPESAFE_API_KEY"]
-    assert load(tmp_path).settings["budget"] == {"daily_usd": 50} and (tmp_path / "local").is_dir()
+    assert load(tmp_path).settings["budget"] == {"extraction_daily_usd": 25, "compilation_daily_usd": 25} and (tmp_path / "local").is_dir()
     assert not any(b"fw-test" in p.read_bytes() for p in tmp_path.rglob("*") if p.is_file())
     assert load(tmp_path).agents == [] and (tmp_path / "agents").is_dir()
     assert read_source(tmp_path / "sources" / "local.yaml").kind == "files"
@@ -102,7 +102,7 @@ def test_init_refuses_a_link_along_any_path_it_would_write_and_writes_nothing_th
 
 
 def test_init_refuses_a_bad_answer_naming_its_flag_before_writing(tmp_path: Path) -> None:
-    for kwargs, flag in [({"timezone": "Mars/Olympus"}, "--timezone"), ({"daily_usd": -1}, "--daily-usd"),
+    for kwargs, flag in [({"timezone": "Mars/Olympus"}, "--timezone"), ({"compilation_usd": -1}, "--compilation-daily-usd"),
                          ({"domains": ["not a domain"]}, "--domain")]:
         with pytest.raises(ScaffoldError, match=flag):
             scaffold.init(tmp_path / "workspace", environ={}, **kwargs)

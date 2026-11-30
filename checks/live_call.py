@@ -99,7 +99,7 @@ def write(root: Path, past: set[str], recorded: set[str]) -> None:
 
 
 def made(root: Path, curator: bool = False) -> None:
-    cli.main(["init", str(root), "--email", YOU, "--name", NAME, "--daily-usd", "3", "--timezone", "UTC",
+    cli.main(["init", str(root), "--email", YOU, "--name", NAME, "--extraction-daily-usd", "3", "--compilation-daily-usd", "3", "--timezone", "UTC",
               "--org", "Ourco", "--template", "gtm"], standalone_mode=False)
     for folder in (root / "agents").iterdir():
         if folder.is_dir() and folder.name != "calls":

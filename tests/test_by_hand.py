@@ -23,7 +23,7 @@ def _fill(workspace: Path, id: str) -> None:
 
 def _new_workspace_with_facts_first(tmp_path: Path) -> Path:
     workspace = tmp_path / "otter-workspace"
-    assert run("init", str(workspace), "--daily-usd", "5").exit_code == 0
+    assert run("init", str(workspace), "--extraction-daily-usd", "5").exit_code == 0
     (workspace / "local" / "otter.md").write_text(OTTER_NOTE)
     keyed(workspace, "projects/otter", {"project": ["Otter"]})  # admitted with the note's key, so a pass reads it
     taken = run("serve", "--once", "--workspace", str(workspace))  # the facts come in before the agent exists
@@ -56,7 +56,7 @@ def test_compile_on_a_new_agent_links_the_facts_taken_in_before_it_and_writes(tm
 def test_a_by_hand_run_that_has_nothing_to_cite_is_never_skipped(
         tmp_path: Path, stand_ins: None) -> None:  # noqa: F811
     workspace = tmp_path / "empty-workspace"
-    assert run("init", str(workspace), "--daily-usd", "5").exit_code == 0
+    assert run("init", str(workspace), "--extraction-daily-usd", "5").exit_code == 0
     assert run("agents", "new", "projects/otter", "--workspace", str(workspace)).exit_code == 0
     _fill(workspace, "projects/otter")
     ran = run("agents", "run", "projects/otter", "--workspace", str(workspace))  # it runs

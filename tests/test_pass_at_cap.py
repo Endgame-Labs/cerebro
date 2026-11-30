@@ -16,7 +16,7 @@ import pytest
 from click.testing import CliRunner
 from conftest import Mute
 
-from cerebro import Cerebro, Record, cli
+from cerebro import Cerebro, Record, cli, scaffold
 from cerebro.article import Identity
 from cerebro.budget import HeldForRoom
 from cerebro.cli import main
@@ -97,7 +97,7 @@ class Workspace:
 
 def test_a_pass_at_the_cap_fails_nothing_says_what_waits_and_exits_1_with_nothing_landed(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\n")
+    space = Workspace(tmp_path, "budget: { extraction_daily_usd: 25, compilation_daily_usd: 25 }\n")
     space.primed()
     space.spent("2026-11-19T00:03:00Z", "compilation", 30.0)
     space.spent("2026-11-19T00:05:00Z", "extraction", 30.0)
@@ -106,31 +106,33 @@ def test_a_pass_at_the_cap_fails_nothing_says_what_waits_and_exits_1_with_nothin
     assert ran.exit_code == 1, ran.output
     assert not [line for line in lines if line.startswith("failed")], ran.output
     assert "BudgetSpent" not in ran.output
-    assert "Daily budget: $60.00 of $50.00 spent at 00:05 UTC. 2 records and 1 agent run wait." in lines
+    assert "Daily extraction budget: $30.00 of $25.00 spent at 00:05 UTC. 2 records wait." in lines
+    assert "Daily compilation budget: $30.00 of $25.00 spent at 00:03 UTC. 1 agent run waits." in lines
     assert lines[-1] == "Done."
     assert space.called == []
     assert space.store.state("failed:things") == ["t3", "t4"]  # each waits for the next pass
     assert space.store.state("failing:reports/weekly:reports/weekly") is None  # no back off for having waited
     shown = space.cli(monkeypatch, "status")
-    assert shown.output.splitlines()[0] == ("Daily budget: $60.00 of $50.00 spent at 00:05 UTC. 2 records and 1 agent "
-                                            "run wait.")
+    assert shown.output.splitlines()[0] == "Daily extraction budget: $30.00 of $25.00 spent at 00:05 UTC. 2 records wait."
     assert "failed    " not in shown.output  # what waits for the cap gave no facts for no fault of its own
     data = json.loads(space.cli(monkeypatch, "status", "--json").output)
-    assert data["caps_reached"][0]["records"] == 2 and data["caps_reached"][0]["agent_runs"] == 1
+    assert data["caps_reached"][0]["records"] == 2 and data["caps_reached"][1]["agent_runs"] == 1
     assert data["failed_records"] == []
 
 
 @pytest.mark.parametrize("lift", ["raise the cap", "the next UTC day"])
 def test_what_waited_at_the_cap_runs_on_the_next_pass_once_it_lifts(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lift: str) -> None:
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\n")
+    space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50, compilation_daily_usd: 50 }\n")
     space.primed()
     space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
+    space.spent("2026-11-19T00:05:00Z", "compilation", 60.0)
     stopped = space.open().run_once()
     assert stopped.failed == {} and stopped.extracted == 0 and stopped.compiled == [] and space.called == []
-    assert stopped.stops == ["Daily budget: $60.00 of $50.00 spent at 00:05 UTC. 2 records and 1 agent run wait."]
+    assert stopped.stops == ["Daily extraction budget: $60.00 of $50.00 spent at 00:05 UTC. 2 records wait.",
+                             "Daily compilation budget: $60.00 of $50.00 spent at 00:05 UTC. 1 agent run waits."]
     if lift == "raise the cap":
-        space.settings("budget: { daily_usd: 500 }\n")
+        space.settings("budget: { extraction_daily_usd: 500, compilation_daily_usd: 500 }\n")
     else:
         space.clock.at = DAY + timedelta(days=1)
     assert space.cli(monkeypatch, "status").output.splitlines()[0].startswith("workspace ")  # the stop line went
@@ -143,25 +145,31 @@ def test_what_waited_at_the_cap_runs_on_the_next_pass_once_it_lifts(
     assert space.store.state("failing:reports/weekly:reports/weekly") is None
 
 
+@pytest.mark.parametrize(("layer", "landed", "waits"), [
+    ("compilation", "facts     2 records read, 2 facts extracted", "1 agent run waits."),
+    ("extraction", "wrote     reports/weekly  articles/reports/weekly.md", "2 records wait.")])
 def test_a_layers_cap_holds_only_its_own_work_and_the_rest_runs(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    space = Workspace(tmp_path, "budget: { compilation_daily_usd: 15 }\n")
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layer: str, landed: str, waits: str) -> None:
+    """Under the caps init writes, a backlog of records that meets the extraction cap leaves a due writer to run,
+    and a compilation cap met leaves the records to be read."""
+    space = Workspace(tmp_path, scaffold.settings_text())
     space.primed()
-    space.spent("2026-11-19T00:03:00Z", "compilation", 30.0)
+    space.spent("2026-11-19T00:03:00Z", layer, 30.0)
     ran = space.cli(monkeypatch, "serve", "--once", "--plain")
     lines = ran.output.splitlines()
-    assert ran.exit_code == 0, ran.output  # facts landed, so reaching the cap is no failure
-    assert "facts     2 records read, 2 facts extracted" in lines
-    assert ("Daily compilation budget: $30.00 of $15.00 spent at 00:03 UTC. 1 agent run waits.") in lines
+    assert ran.exit_code == 0, ran.output  # the other job's work landed, so reaching the cap is no failure
+    assert landed in lines
+    assert f"Daily {layer} budget: $30.00 of $25.00 spent at 00:03 UTC. {waits}" in lines
     assert not [line for line in lines if line.startswith("failed")], ran.output
-    assert space.called == [] and space.store.state("failed:things") == []
+    assert (space.called == []) == (layer == "compilation")
+    assert space.store.state("failed:things") == ([] if layer == "compilation" else ["t3", "t4"])
     space.clock.at = DAY + timedelta(days=1)
     assert space.open().run_once().compiled == ["reports/weekly"]
 
 
 def test_a_model_with_no_price_is_no_cap_reached_and_still_fails(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\nmodels:\n  extraction: { provider: fireworks, model: "
+    space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50 }\nmodels:\n  extraction: { provider: fireworks, model: "
                                 "made-up-7 }\n  decision: { provider: typesafe, model: jev-1.13.0 }\n  compilation: "
                                 "{ provider: fireworks, model: glm-5p3 }\n")
     result = space.open().run_once()
@@ -187,20 +195,18 @@ def test_a_later_pass_that_took_the_waiting_records_drops_their_count(
     assert lines[0] == "Daily compilation budget: $16.00 of $15.00 spent at 00:06 UTC. 1 agent run waits."
 
 
-def test_a_kind_of_work_the_pass_looked_at_counts_as_zero_beside_one_that_waits(
+def test_at_the_extraction_cap_every_record_waits_and_a_distill_that_landed_nothing_exits_1(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The stop line counts each kind of work the command looked at, nothing of it waiting included."""
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\n")
-    # no writer: one whose evidence holds nothing to cite runs, so at the cap it would wait
+    """The stop line counts the records that wait, `status` shows it again, and distill's is the fix."""
+    space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50 }\n")
     (space.root / "agents" / "reports" / "weekly.md").unlink()
     space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
-    assert space.open().run_once().stops == [
-        "Daily budget: $60.00 of $50.00 spent at 00:05 UTC. 3 records and 0 agent runs wait."]
-    assert space.cli(monkeypatch, "status").output.splitlines()[0] == (
-        "Daily budget: $60.00 of $50.00 spent at 00:05 UTC. 3 records and 0 agent runs wait.")
+    line = "Daily extraction budget: $60.00 of $50.00 spent at 00:05 UTC. 3 records wait."
+    assert space.open().run_once().stops == [line]
+    assert space.cli(monkeypatch, "status").output.splitlines()[0] == line
     distilled = space.cli(monkeypatch, "distill")
     assert distilled.exit_code == 1, distilled.output  # nothing landed: the cap is the fix
-    assert "Daily budget: $60.00 of $50.00 spent at 00:05 UTC. 3 records wait." in distilled.output.splitlines()
+    assert line in distilled.output.splitlines()
 
 
 ARTICLE = "---\nevidence:\n  - query: { from: facts, source: things }\nheartbeat: [daily]\n---\n\n# Output\n\n## Summary\n"
@@ -210,7 +216,7 @@ def test_a_collection_writer_whose_second_run_waits_keeps_its_period_due(tmp_pat
     """The run on the first article reaches the cap and the second waits: the agent's daily period stays due, so the
     next pass once the cap lifts runs what waited, as a run held for room keeps its period."""
 
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\ncompile: { concurrency: 1 }\n")
+    space = Workspace(tmp_path, "budget: { compilation_daily_usd: 50 }\ncompile: { concurrency: 1 }\n")
     (space.root / "agents" / "reports" / "weekly.md").unlink()
     (space.root / "agents" / "things").mkdir()
     (space.root / "agents" / "things" / "article.md").write_text(ARTICLE)
@@ -231,7 +237,7 @@ def test_a_collection_writer_whose_second_run_waits_keeps_its_period_due(tmp_pat
     stopped = opened().run_once()
     assert len(stopped.compiled) == 1 and len(stopped.waiting_runs) == 1 and stopped.failed == {}
     waited = stopped.waiting_runs[0].split(" on ")[-1]
-    space.settings("budget: { daily_usd: 500 }\ncompile: { concurrency: 1 }\n")
+    space.settings("budget: { compilation_daily_usd: 500 }\ncompile: { concurrency: 1 }\n")
     space.clock.at = DAY + timedelta(minutes=5)
     again = opened().run_once()
     assert waited in again.compiled, again.skipped
@@ -244,7 +250,7 @@ TWO = {"things": THINGS, "other": [Record(id="o1", source="other", revision="1",
 @pytest.mark.parametrize("how", ["a serve pass whose source is not due", "distill of another source"])
 def test_a_pass_that_did_not_try_a_source_keeps_what_waits_on_it(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str) -> None:
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\n")
+    space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50 }\n")
     other = FakeConnector("other", TWO["other"])
     space.open = lambda folder=None: Cerebro(  # type: ignore[method-assign]
         space.root, store=space.store, extraction=space.extraction, connectors=[space.things, other],
@@ -274,7 +280,7 @@ def test_a_record_that_truly_failed_stays_on_the_failed_line_though_it_waits_at_
                 raise RuntimeError("the record does not parse")
             return super().extract(record)
 
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\n")
+    space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50 }\n")
     space.extraction = Broken()
     space.open().run_once()
     space.clock.at = DAY + timedelta(minutes=5)
@@ -287,10 +293,10 @@ def test_a_record_that_truly_failed_stays_on_the_failed_line_though_it_waits_at_
 
 
 def test_a_model_with_no_price_at_a_reached_cap_still_fails(tmp_path: Path) -> None:
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\nmodels:\n  extraction: { provider: fireworks, model: "
-                                "made-up-7 }\n  decision: { provider: typesafe, model: jev-1.13.0 }\n  compilation: "
-                                "{ provider: fireworks, model: glm-5p3 }\n")
-    space.spent("2026-11-19T00:05:00Z", "compilation", 60.0)
+    space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50 }\nmodels:\n  extraction: { provider: fireworks, "
+                                "model: made-up-7 }\n  decision: { provider: typesafe, model: jev-1.13.0 }\n  "
+                                "compilation: { provider: fireworks, model: glm-5p3 }\n")
+    space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
     result = space.open().run_once(agents=False)
     assert result.stops == [] and len(result.failed) == 3
     assert all("UnpricedModel" in why for why in result.failed.values())
@@ -301,7 +307,7 @@ def test_a_pass_the_cap_stopped_that_ends_after_midnight_still_says_so(
     from cerebro import runner
 
     late = datetime(2026, 11, 19, 23, 59, tzinfo=UTC)
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\n")
+    space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50 }\n")
     space.primed()
     space.clock.at = late
     space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
@@ -313,19 +319,18 @@ def test_a_pass_the_cap_stopped_that_ends_after_midnight_still_says_so(
 
     monkeypatch.setattr(runner, "_keep_stop", ends_after_midnight)
     ran = space.cli(monkeypatch, "serve", "--once", "--plain")
-    assert ran.exit_code == 1, ran.output
-    assert "Daily budget: $60.00 of $50.00 spent at 00:05 UTC. 2 records and 1 agent run wait." in ran.output
+    assert "Daily extraction budget: $60.00 of $50.00 spent at 00:05 UTC. 2 records wait." in ran.output, ran.output
 
 
 def test_a_cap_raised_to_less_than_the_days_spend_keeps_the_count(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\n")
+    space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50 }\n")
     space.primed()
     space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
     space.open().run_once()
-    space.settings("budget: { daily_usd: 55 }\n")
+    space.settings("budget: { extraction_daily_usd: 55 }\n")
     assert space.cli(monkeypatch, "status").output.splitlines()[0] == (
-        "Daily budget: $60.00 of $55.00 spent at 00:05 UTC. 2 records and 1 agent run wait.")
+        "Daily extraction budget: $60.00 of $55.00 spent at 00:05 UTC. 2 records wait.")
 
 
 class Counted(FakeExtraction):
@@ -343,7 +348,7 @@ class Counted(FakeExtraction):
 def test_at_the_cap_a_record_that_needs_no_model_lands_and_one_that_does_waits(tmp_path: Path) -> None:
     """The budget is checked once a record is known to need the model: a record whose source
     maps it to fields alone is fetched and leaves its retry list, and one that needs the model is handed to none."""
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\n")
+    space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50 }\n")
     space.extraction = Counted()
     space.things = FakeConnector("things", [
         Record(id="r1", source="things", revision="1", at="2026-11-10T09:00:00Z", body="Row.", extract="records", keys=DESK),
@@ -356,7 +361,7 @@ def test_at_the_cap_a_record_that_needs_no_model_lands_and_one_that_does_waits(t
     space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
     result = space.open().run_once(agents=False)
     assert space.store.state("failed:things") == ["t9"] and space.extraction.handed == [] and result.failed == {}
-    assert result.stops == ["Daily budget: $60.00 of $50.00 spent at 00:05 UTC. 1 record waits."]
+    assert result.stops == ["Daily extraction budget: $60.00 of $50.00 spent at 00:05 UTC. 1 record waits."]
 
 
 def test_at_the_cap_a_records_fields_go_to_no_model(tmp_path: Path) -> None:
@@ -370,7 +375,7 @@ def test_at_the_cap_a_records_fields_go_to_no_model(tmp_path: Path) -> None:
                 self.fielded.append(record.id)
             return super().extract_fields(record)
 
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\n")
+    space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50 }\n")
     space.extraction = Fielded()
     space.things = FakeConnector("things", [Record(id="r1", source="things", revision="1", at="2026-11-10T09:00:00Z",
                                                    keys={"domain": ["one.example"]}, fields={"stage": "open"},
@@ -395,8 +400,8 @@ class Runs(ScriptedRun):
         return super().run(agent, evidence, tools, budget)
 
 
-def collection(tmp_path: Path, names: tuple[str, ...], settings: str = "budget: { daily_usd: 50 }\ncompile: { "
-               "concurrency: 1 }\n", before: timedelta = timedelta(days=1)) -> Workspace:
+def collection(tmp_path: Path, names: tuple[str, ...], settings: str = "budget: { compilation_daily_usd: 50 }\n"
+               "compile: { concurrency: 1 }\n", before: timedelta = timedelta(days=1)) -> Workspace:
     """A workspace whose one writer, due daily, writes each article of the things collection, all written the day
     before with no cap reached."""
     space = Workspace(tmp_path, settings)
@@ -445,7 +450,7 @@ def test_what_waited_at_the_cap_runs_once_and_nothing_written_runs_again(tmp_pat
     opened = opener(space, run)
     first = opened().run_once()
     assert sorted(first.compiled) == ["things/a", "things/b"] and first.waiting_runs == ["things/article on things/c"]
-    space.settings("budget: { daily_usd: 5000 }\ncompile: { concurrency: 1 }\n")
+    space.settings("budget: { compilation_daily_usd: 5000 }\ncompile: { concurrency: 1 }\n")
     space.clock.at = DAY + timedelta(minutes=5)
     assert opened().run_once().compiled == ["things/c"]
     space.clock.at = DAY + timedelta(minutes=10)
@@ -467,7 +472,8 @@ def test_the_article_written_last_still_waits_at_the_cap_in_path_order(
     space.clock.at = DAY + timedelta(days=1)
     monkeypatch.setattr(space, "open", opener(space, Runs(space, cross_at=1)))
     lines = space.cli(monkeypatch, "agents", "run", "things/article").output.splitlines()
-    assert "wrote    things/a  articles/things/a.md" in lines and "waiting  things/c: the daily budget is spent" in lines
+    assert "wrote    things/a  articles/things/a.md" in lines
+    assert "waiting  things/c: the daily compilation budget is spent" in lines
 
 
 def test_a_new_period_runs_every_article_whatever_waited_in_the_last(tmp_path: Path) -> None:
@@ -480,7 +486,7 @@ def test_a_new_period_runs_every_article_whatever_waited_in_the_last(tmp_path: P
 
 def test_status_shows_the_count_of_a_later_crossing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The next day's stop, and a raise to less than the day's spend, each keep the count `status` shows."""
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\n")
+    space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50 }\n")
     space.primed()
     space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
     space.cli(monkeypatch, "serve", "--once", "--plain")
@@ -490,9 +496,9 @@ def test_status_shows_the_count_of_a_later_crossing(tmp_path: Path, monkeypatch:
     line = next(line for line in two.output.splitlines() if line.startswith("Daily"))
     assert space.cli(monkeypatch, "status").output.splitlines()[0] == line
     space.spent("2026-11-20T00:09:00Z", "extraction", 20.0)
-    space.settings("budget: { daily_usd: 80 }\n")  # $90 spent: the call at 00:09 reaches the raised cap
+    space.settings("budget: { extraction_daily_usd: 80 }\n")  # $90 spent: the call at 00:09 reaches the raised cap
     assert space.cli(monkeypatch, "status").output.splitlines()[0] == (
-        "Daily budget: $90.00 of $80.00 spent at 00:09 UTC. 2 records and 1 agent run wait.")
+        "Daily extraction budget: $90.00 of $80.00 spent at 00:09 UTC. 2 records wait.")
 
 
 class Dry(FakeExtraction):
@@ -512,17 +518,17 @@ class Dry(FakeExtraction):
 def test_a_paid_call_at_the_cap_is_something_done_though_nothing_landed(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: tuple[str, ...]) -> None:
     """A command that recorded a model call before the stop exits 0."""
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\n")
+    space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50 }\n")
     space.extraction = Dry(space)
     ran = space.cli(monkeypatch, *command)
-    assert "Daily budget: $60.00 of $50.00 spent at 10:00 UTC." in ran.output
+    assert "Daily extraction budget: $60.00 of $50.00 spent at 10:00 UTC." in ran.output
     assert ran.exit_code == 0, ran.output
 
 
 def test_at_the_cap_a_source_is_read_up_to_its_first_record_that_needs_the_model(tmp_path: Path) -> None:
     """A pass at the cap stops at the first record that needs the model, so it fetches no record of
     the source past it, and each counts as waiting."""
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\n")
+    space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50 }\n")
     space.primed()
     for n in range(5, 15):
         space.things.add(Record(id=f"t{n}", source="things", revision="1", at="2026-11-19T09:00:00Z",
@@ -535,7 +541,7 @@ def test_at_the_cap_a_source_is_read_up_to_its_first_record_that_needs_the_model
     space.clock.at = DAY + timedelta(minutes=15)
     again = space.open().run_once()
     assert len(fetched) <= 1, fetched
-    assert again.stops == ["Daily budget: $60.00 of $50.00 spent at 00:05 UTC. 12 records and 1 agent run wait."]
+    assert again.stops == ["Daily extraction budget: $60.00 of $50.00 spent at 00:05 UTC. 12 records wait."]
 
 
 def test_agents_run_at_the_cap_lists_what_waits_and_exits_0_after_writing(
@@ -547,8 +553,9 @@ def test_agents_run_at_the_cap_lists_what_waits_and_exits_0_after_writing(
     lines = ran.output.splitlines()
     assert ran.exit_code == 0, ran.output
     assert "wrote    things/a  articles/things/a.md" in lines
-    assert "waiting  things/b: the daily budget is spent" in lines and "waiting  things/c: the daily budget is spent" in lines
-    assert lines[-1] == "Daily budget: $60.00 of $50.00 spent at 10:00 UTC. 2 agent runs wait."
+    assert "waiting  things/b: the daily compilation budget is spent" in lines
+    assert "waiting  things/c: the daily compilation budget is spent" in lines
+    assert lines[-1] == "Daily compilation budget: $60.00 of $50.00 spent at 10:00 UTC. 2 agent runs wait."
     assert space.cli(monkeypatch, "status").output.splitlines()[0] == lines[-1]
 
 
@@ -560,7 +567,7 @@ PART = ("---\nevidence:\n  - query: {{ from: facts, source: things }}\nheartbeat
 def test_the_cap_inside_a_writer_with_subagents_is_said_and_counted(tmp_path: Path) -> None:
     """The first subagent's run reaches the cap; the composer's own run is refused. The pass says the cap and
     counts what waits, and no note calls it a hold for room."""
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\ncompile: { concurrency: 1 }\n")
+    space = Workspace(tmp_path, "budget: { compilation_daily_usd: 50 }\ncompile: { concurrency: 1 }\n")
     (space.root / "agents" / "reports" / "weekly.md").unlink()
     (space.root / "agents" / "things" / "subagents").mkdir(parents=True)
     (space.root / "agents" / "things" / "article.md").write_text(COMPOSER)
@@ -580,14 +587,14 @@ def test_the_cap_inside_a_writer_with_subagents_is_said_and_counted(tmp_path: Pa
         return cited(prompt)
 
     result = opener(space, ScriptedRun(write))().run_once()
-    assert result.stops and result.stops[0].startswith("Daily budget: $60.00 of $50.00 spent at 10:00 UTC.")
+    assert result.stops and result.stops[0].startswith("Daily compilation budget: $60.00 of $50.00 spent at 10:00 UTC.")
     assert "things/article on things/a" in result.waiting_runs
     assert not [line for line in result.warnings if "held for room" in line], result.warnings
 
 
 def test_serve_says_a_stop_once_and_says_when_calls_resume(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Serve logs the stop once until it changes, and logs that model calls resume."""
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\n")
+    space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50 }\n")
     space.primed()
     space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
     workspace = space.open()
@@ -598,8 +605,8 @@ def test_serve_says_a_stop_once_and_says_when_calls_resume(tmp_path: Path, capsy
     space.clock.at = DAY + timedelta(days=1)
     printed(workspace.run_once(scheduled=True))
     out = capsys.readouterr().out.splitlines()
-    assert [line for line in out if line.startswith("Daily budget:")] == [
-        "Daily budget: $60.00 of $50.00 spent at 00:05 UTC. 2 records and 1 agent run wait.",
+    assert [line for line in out if line.startswith("Daily")] == [
+        "Daily extraction budget: $60.00 of $50.00 spent at 00:05 UTC. 2 records wait.",
         "Daily budget: a new UTC day began, so model calls resume"]
 
 
@@ -623,19 +630,19 @@ def test_serve_says_a_stop_once_beside_an_article_grounding_changed(
 
 
 def test_a_record_waiting_on_its_retry_list_and_listed_again_counts_once(tmp_path: Path) -> None:
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\n")
+    space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50 }\n")
     space.primed()
     space.store.set_state("failed:things", ["t3"])  # it failed on an earlier pass, and is listed again
     space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
     result = space.open().run_once(agents=False)
     assert space.store.state("failed:things") == ["t3", "t4"]
-    assert result.stops == ["Daily budget: $60.00 of $50.00 spent at 00:05 UTC. 2 records wait."]
+    assert result.stops == ["Daily extraction budget: $60.00 of $50.00 spent at 00:05 UTC. 2 records wait."]
 
 
 def first_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, paid: bool) -> Any:
     """A new workspace's first run with --yes: a curator admits one article, and the build waits for the cap. With
     `paid`, the curator's own run is the call that reaches the cap; otherwise the cap was reached before it began."""
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\n")
+    space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50, compilation_daily_usd: 50 }\n")
     (space.root / "agents" / "reports" / "weekly.md").unlink()
     (space.root / "agents" / "things").mkdir(parents=True)
     (space.root / "agents" / "things" / "curator.md").write_text(
@@ -656,6 +663,7 @@ def first_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, paid: bool) ->
             return ScriptedRun(write, calls=calls).run(agent, evidence, tools, budget)
 
     if not paid:
+        space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
         space.spent("2026-11-19T00:05:00Z", "compilation", 60.0)
     monkeypatch.setattr(space, "open", lambda folder=None: Cerebro(
         space.root, store=space.store, extraction=space.extraction, clock=space.clock, secrets=FakeSecrets(KEYS),
@@ -666,7 +674,7 @@ def first_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, paid: bool) ->
 def test_a_first_run_the_cap_left_with_nothing_done_exits_1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A command that did nothing before its stop fails, with the cap as the fix."""
     ran = first_run(tmp_path, monkeypatch, paid=False)
-    assert "Daily budget: $60.00 of $50.00 spent at 00:05 UTC." in ran.output and ran.exit_code == 1, ran.output
+    assert "Daily extraction budget: $60.00 of $50.00 spent at 00:05 UTC." in ran.output and ran.exit_code == 1, ran.output
 
 
 def test_a_first_run_whose_curator_paid_before_the_cap_exits_0(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -713,7 +721,7 @@ def test_a_held_article_still_runs_after_another_spent_its_one_more_try(tmp_path
 
 def test_an_article_that_waited_for_the_cap_runs_in_its_week_after_a_failure_spent_its_try(tmp_path: Path) -> None:
     """Weekly: d waits for the cap; b's one more try fails; the cap is raised: d runs that week."""
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\ncompile: { concurrency: 1 }\n")
+    space = Workspace(tmp_path, "budget: { compilation_daily_usd: 50 }\ncompile: { concurrency: 1 }\n")
     (space.root / "agents" / "reports" / "weekly.md").unlink()
     (space.root / "agents" / "things").mkdir()
     (space.root / "agents" / "things" / "article.md").write_text(ARTICLE.replace("[daily]", "[weekly]"))
@@ -732,7 +740,7 @@ def test_an_article_that_waited_for_the_cap_runs_in_its_week_after_a_failure_spe
     for n in range(4):
         space.clock.at = DAY + timedelta(minutes=10 * n)
         if n == 2:
-            space.settings("budget: { daily_usd: 5000 }\ncompile: { concurrency: 1 }\n")
+            space.settings("budget: { compilation_daily_usd: 5000 }\ncompile: { concurrency: 1 }\n")
         opened().run_once()
     space.clock.at = DAY + timedelta(days=1)  # the spend is past the raised cap until the next UTC day
     opened().run_once()
@@ -745,7 +753,7 @@ DAILY_PART = ("---\nevidence:\n  - query: {{ from: facts, source: things }}\nhea
 
 
 def composed(tmp_path: Path) -> Workspace:
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\ncompile: { concurrency: 1 }\n")
+    space = Workspace(tmp_path, "budget: { compilation_daily_usd: 50 }\ncompile: { concurrency: 1 }\n")
     (space.root / "agents" / "reports" / "weekly.md").unlink()
     (space.root / "agents" / "things" / "subagents").mkdir(parents=True)
     (space.root / "agents" / "things" / "article.md").write_text(COMPOSING)
@@ -768,7 +776,7 @@ def test_the_parts_the_cap_refused_run_once_and_a_paid_part_does_not_run_again(t
     for n in range(5):
         space.clock.at = DAY + timedelta(minutes=10 * n)
         if n == 2:
-            space.settings("budget: { daily_usd: 5000 }\ncompile: { concurrency: 1 }\n")
+            space.settings("budget: { compilation_daily_usd: 5000 }\ncompile: { concurrency: 1 }\n")
         opened().run_once()
     ran = {(agent, target): n for (d, agent, target), n in run.by.items() if d == "2026-11-19"}
     want = {(agent, article): 1 for article in ("things/a", "things/b")
@@ -809,7 +817,7 @@ def test_a_part_refused_for_room_or_for_no_price_is_said_as_that(
 def test_agents_run_at_the_cap_keeps_the_other_writers_waiting_runs(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A pass leaves three agent runs waiting across two writers; `agents run` of one keeps the other's."""
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\ncompile: { concurrency: 1 }\n")
+    space = Workspace(tmp_path, "budget: { compilation_daily_usd: 50 }\ncompile: { concurrency: 1 }\n")
     (space.root / "agents" / "things").mkdir()
     (space.root / "agents" / "things" / "article.md").write_text(ARTICLE)
     for name in "ab":
@@ -821,7 +829,7 @@ def test_agents_run_at_the_cap_keeps_the_other_writers_waiting_runs(
     space.open().run_once()
     space.cli(monkeypatch, "agents", "run", "reports/weekly")
     assert space.cli(monkeypatch, "status").output.splitlines()[0] == (
-        "Daily budget: $60.00 of $50.00 spent at 00:05 UTC. 0 records and 3 agent runs wait.")
+        "Daily compilation budget: $60.00 of $50.00 spent at 00:05 UTC. 3 agent runs wait.")
 
 
 @pytest.mark.parametrize("cap", [False, True])
@@ -835,7 +843,7 @@ def test_a_writers_whole_run_by_hand_is_its_periods_run(
     monkeypatch.setattr(space, "open", opened)
     if cap:
         opened().run_once()
-        space.settings("budget: { daily_usd: 5000 }\ncompile: { concurrency: 1 }\n")
+        space.settings("budget: { compilation_daily_usd: 5000 }\ncompile: { concurrency: 1 }\n")
     space.clock.at = DAY + timedelta(minutes=5)
     assert space.cli(monkeypatch, "agents", "run", "things/article").exit_code == 0
     space.clock.at = DAY + timedelta(minutes=10)
@@ -881,7 +889,7 @@ def test_serve_says_the_next_days_stop_and_a_stop_that_changes_back(
     """The printer keeps only the last stop it said, and the crossing it names."""
     said: list[str] = []
     monkeypatch.setattr(cli, "_echo", lambda message="", **kw: said.append(str(message)))
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\n")
+    space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50 }\n")
     space.primed()
     space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
     workspace = space.open()
@@ -890,15 +898,15 @@ def test_serve_says_the_next_days_stop_and_a_stop_that_changes_back(
     space.spent("2026-11-20T00:05:00Z", "extraction", 60.0)  # the next day's spend reaches its cap before a pass
     space.clock.at = DAY + timedelta(days=1)
     printed(workspace.run_once(scheduled=True))
-    assert len([line for line in said if line.startswith("Daily budget:")]) == 2
+    assert len([line for line in said if line.startswith("Daily extraction budget:")]) == 2
     said.clear()
-    printed(workspace.run_once(scheduled=False))  # 2 records and 1 agent run
+    printed(workspace.run_once(scheduled=False))  # 2 records
     space.things.add(Record(id="t9", source="things", revision="1", at="2026-11-20T09:00:00Z", body="Nine.", keys=DESK))
     printed(workspace.run_once(scheduled=False))  # 3 records
     space.store.set_state("failed:things", ["t3", "t4"])  # one left the retry list, as another process read it
     back = workspace.run_once(scheduled=False)  # 2 records again
     printed(back)
-    stops = [line for line in said if line.startswith("Daily budget:")]
+    stops = [line for line in said if line.startswith("Daily extraction budget:")]
     assert len(stops) == 2 and stops[-1] == back.stops[0], stops
 
 
@@ -926,7 +934,7 @@ def test_a_run_by_hand_that_left_a_part_unfinished_leaves_its_period_owed(
                 raise HeldForRoom("held for room under the cap, runs next pass: compilation runs under way hold $1")
             if case == "cap":
                 space.spent("2026-11-19T11:00:00Z", "compilation", 60.0)
-                raise BudgetSpent("model calls spent $60.00 of the $50 daily cap on 2026-11-19 (UTC): they wait")
+                raise BudgetSpent("compilation spent $60.00 of its $50 cap on 2026-11-19 (UTC): its model calls wait")
             return Run("run_x", agent.id, agent.target, "failed", note="the provider broke")
         return real(agent, *args, **kwargs)
 
@@ -936,14 +944,14 @@ def test_a_run_by_hand_that_left_a_part_unfinished_leaves_its_period_owed(
     lines = ran.output.splitlines()
     key = f"{who} on things/b"
     said = {"held": f"held     {key}: held for room under the cap, runs next pass",
-            "cap": "waiting  things/article on things/b: the daily budget is spent",
+            "cap": "waiting  things/article on things/b: the daily compilation budget is spent",
             "failed": "failed   things/article on things/b: a subagent's run failed, so nothing of the article's run "
                       "lands: things/subagents/risks: run run_x failed: the provider broke"}[case]
     assert said in lines, ran.output
     if case == "held":  # one line, not the compile's note beside it
         assert [line for line in lines if who in line] == [said], ran.output
     if case == "cap":
-        space.settings("budget: { daily_usd: 5000 }\ncompile: { concurrency: 1 }\n")
+        space.settings("budget: { compilation_daily_usd: 5000 }\ncompile: { concurrency: 1 }\n")
     before = run.by.copy()
     space.clock.at = DAY + timedelta(hours=2)
     opened().run_once()

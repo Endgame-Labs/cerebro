@@ -58,7 +58,7 @@ level high. Then hand in one short paragraph on what changed.
 
 def lay_out_workspace(root: Path) -> None:
     """The tiny workspace both modes run: settings with the $1 cap and the writer."""
-    scaffold.init(root, daily_usd=1, environ=os.environ)
+    scaffold.init(root, extraction_usd=1, compilation_usd=1, environ=os.environ)
     (root / "agents" / "things").mkdir(parents=True, exist_ok=True)
     (root / "agents" / "things" / "article.md").write_text(WRITER, encoding="utf-8")
 

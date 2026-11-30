@@ -72,7 +72,7 @@ def lay_out_workspace(tmp_path: Path) -> Path:
     """A workspace `init` made in this process and trusts, in the child's own config folder, with one note and one
     agent due on it."""
     root = tmp_path / "workspace"
-    command(tmp_path, "init", str(root), "--daily-usd", "2", "--timezone", "UTC", "--domain", "example.com")
+    command(tmp_path, "init", str(root), "--extraction-daily-usd", "2", "--timezone", "UTC", "--domain", "example.com")
     (root / "local" / "kickoff.md").write_text(NOTE)
     (root / "agents" / "digests").mkdir(parents=True)
     (root / "agents" / "digests" / "weekly.md").write_text(AGENT)

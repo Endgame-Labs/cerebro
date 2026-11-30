@@ -21,7 +21,7 @@ from cerebro.run import Run
 from cerebro.runner import run_forever
 
 RISKS, PEOPLE, COMPOSER = "things/subagents/risks", "things/subagents/people", "things/article"
-RAISED = "budget: { daily_usd: 5000 }\ncompile: { concurrency: 1 }\n"
+RAISED = "budget: { compilation_daily_usd: 5000 }\ncompile: { concurrency: 1 }\n"
 
 
 @pytest.fixture(autouse=True)
@@ -198,9 +198,9 @@ def test_agents_run_cut_by_the_cap_mid_run_waits_says_the_stop_and_exits_0(
     ran = space.cli(monkeypatch, "agents", "run", COMPOSER)
     lines = ran.output.splitlines()
     assert ran.exit_code == 0, ran.output
-    assert "waiting  things/b: the daily budget is spent" in lines
-    assert "waiting  things/article on things/a: the daily budget is spent" in lines
-    assert lines[-1] == "Daily budget: $60.00 of $50.00 spent at 11:00 UTC. 3 agent runs wait."
+    assert "waiting  things/b: the daily compilation budget is spent" in lines
+    assert "waiting  things/article on things/a: the daily compilation budget is spent" in lines
+    assert lines[-1] == "Daily compilation budget: $60.00 of $50.00 spent at 11:00 UTC. 3 agent runs wait."
     assert space.cli(monkeypatch, "status").output.splitlines()[0] == lines[-1]
 
 
@@ -262,44 +262,44 @@ def test_a_part_agents_run_left_held_after_its_periods_run_is_said_once_and_runs
 
 def test_serve_reads_a_raised_cap_at_its_next_wake_and_says_calls_resume(
         tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\n")
+    space = Workspace(tmp_path, "budget: { compilation_daily_usd: 50 }\n")
     space.primed()
-    space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
+    space.spent("2026-11-19T00:05:00Z", "compilation", 60.0)
     workspace = space.open()
     printed, wakes = cli._passes(workspace), [0]
 
     def sleep(_: float) -> None:
         wakes[0] += 1
         if wakes[0] == 1:
-            space.settings("budget: { daily_usd: 500 }\n")
+            space.settings("budget: { compilation_daily_usd: 500 }\n")
         space.clock.at += timedelta(minutes=5)
 
     run_forever(workspace, interval=300, stop=lambda: wakes[0] >= 2, sleep=sleep, on_pass=printed, say=cli._echo)
     said = [line for line in capsys.readouterr().out.splitlines() if line.startswith(("Daily", "wrote"))]
-    assert said == ["Daily budget: $60.00 of $50.00 spent at 00:05 UTC. 2 records and 1 agent run wait.",
-                    "Daily budget: cap is now $500.00, so model calls resume",
+    assert said == ["Daily compilation budget: $60.00 of $50.00 spent at 00:05 UTC. 1 agent run waits.",
+                    "Daily compilation budget: cap is now $500.00, so compilation calls resume",
                     "wrote     reports/weekly  articles/reports/weekly.md"]
-    assert workspace.ledger.caps.total == 500
+    assert workspace.ledger.caps.compilation == 500
 
 
 def test_serve_takes_a_cap_out_only_once_two_wakes_read_it_gone_and_keeps_its_caps_on_a_bad_file(
         tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     from cerebro.runner import _read_caps
 
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\n")
+    space = Workspace(tmp_path, "budget: { compilation_daily_usd: 50 }\n")
     workspace, kept, said = space.open(), {}, []
-    for spoiled in ("budget: { daily_usd: [\n", ""):
+    for spoiled in ("budget: { compilation_daily_usd: [\n", ""):
         space.settings(spoiled)
         for _ in range(2):
             _read_caps(workspace, kept, said.append)
-    assert workspace.ledger.caps.total == 50 and len(said) == 2, said
+    assert workspace.ledger.caps.compilation == 50 and len(said) == 2, said
     assert said[0].startswith("settings: settings.yaml is not YAML at") and said[1].startswith(
         "settings: settings.yaml is not a map of settings, so the daily budget keeps")
     space.settings("{}\n")
     _read_caps(workspace, kept, said.append)
-    assert workspace.ledger.caps.total == 50
+    assert workspace.ledger.caps.compilation == 50
     _read_caps(workspace, kept, said.append)
-    assert workspace.ledger.caps.total is None and len(said) == 2  # no cap was reached, so nothing resumed
+    assert workspace.ledger.caps.compilation is None and len(said) == 2  # no cap was reached, so nothing resumed
 
 
 
@@ -323,18 +323,18 @@ def test_agents_run_fails_an_article_whose_cut_run_handed_in_nothing(
 
 
 def test_a_settings_file_that_raises_as_it_reads_keeps_the_serve_loop_going(tmp_path: Path) -> None:
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\n")
+    space = Workspace(tmp_path, "budget: { compilation_daily_usd: 50 }\n")
     space.primed()
     workspace, wakes, said = space.open(), [0], []
 
     def sleep(_: float) -> None:
         wakes[0] += 1
         if wakes[0] == 1:
-            space.settings("budget: { daily_usd: 50 }\nnote: 2026-02-30\n")  # a date YAML cannot build
+            space.settings("budget: { compilation_daily_usd: 50 }\nnote: 2026-02-30\n")  # a date YAML cannot build
         space.clock.at += timedelta(minutes=5)
 
     assert run_forever(workspace, interval=300, stop=lambda: wakes[0] >= 3, sleep=sleep, say=said.append) == 3
-    assert workspace.ledger.caps.total == 50 and len([line for line in said if line.startswith("settings: ")]) == 1
+    assert workspace.ledger.caps.compilation == 50 and len([line for line in said if line.startswith("settings: ")]) == 1
 
 
 def test_a_run_without_subagents_the_cap_cut_waits_in_a_pass(tmp_path: Path) -> None:
@@ -348,7 +348,7 @@ def test_agents_run_runs_an_article_with_nothing_to_cite_once(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from cerebro.article import Identity
 
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\n")
+    space = Workspace(tmp_path, "budget: { compilation_daily_usd: 50 }\n")
     (space.root / "agents" / "reports" / "weekly.md").unlink()
     (space.root / "agents" / "things").mkdir()
     (space.root / "agents" / "things" / "article.md").write_text(
@@ -365,24 +365,12 @@ def test_agents_run_runs_an_article_with_nothing_to_cite_once(
 def test_a_cap_taken_out_needs_two_reads_in_a_row_with_no_error_between(tmp_path: Path) -> None:
     from cerebro.runner import _read_caps
 
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\n")
+    space = Workspace(tmp_path, "budget: { compilation_daily_usd: 50 }\n")
     workspace, kept = space.open(), {}
-    for text in ("{}\n", "budget: { daily_usd: [\n", "{}\n"):
+    for text in ("{}\n", "budget: { compilation_daily_usd: [\n", "{}\n"):
         space.settings(text)
         _read_caps(workspace, kept, lambda line: None)
-    assert workspace.ledger.caps.total == 50
-
-
-def test_a_raise_says_which_calls_a_layers_own_cap_still_holds(tmp_path: Path) -> None:
-    from cerebro.runner import _read_caps
-
-    space = Workspace(tmp_path, "budget: { daily_usd: 50, compilation_daily_usd: 20 }\n")
-    space.spent("2026-11-19T09:00:00Z", "compilation", 60.0)
-    workspace, said = space.open(), []
-    space.settings("budget: { daily_usd: 500, compilation_daily_usd: 20 }\n")
-    _read_caps(workspace, {}, said.append)
-    assert said == [("Daily budget: cap is now $500.00, so model calls resume, but for compilation calls, whose own "
-                     "cap is still reached")]
+    assert workspace.ledger.caps.compilation == 50
 
 
 def test_a_failed_part_and_a_cut_one_on_an_article_take_one_more_try_between_them(tmp_path: Path) -> None:
@@ -437,7 +425,7 @@ def test_agents_run_waits_for_a_part_the_cap_cut_and_fails_nothing(
     space.clock.at = DAY + timedelta(hours=1)
     monkeypatch.setattr(space, "open", opener(space, Unfinished(space, RISKS, "things/a", how="cut")))
     ran = space.cli(monkeypatch, "agents", "run", COMPOSER)
-    assert f"waiting  {RISKS} on things/a: the daily budget is spent" in ran.output.splitlines(), ran.output
+    assert f"waiting  {RISKS} on things/a: the daily compilation budget is spent" in ran.output.splitlines(), ran.output
     assert "failed" not in ran.output and "Error" not in ran.output and ran.exit_code == 0, ran.output
 
 

@@ -40,7 +40,7 @@ KEY = "kestrel-made-up-7c1d-value"  # made up, held in a stand-in secrets store
 
 def lay_out_workspace(root: Path) -> None:
     (root / "agents" / "digests").mkdir(parents=True)
-    (root / "settings.yaml").write_text("timezone: UTC\nbudget:\n  daily_usd: 5\n")
+    (root / "settings.yaml").write_text("timezone: UTC\nbudget:\n  extraction_daily_usd: 5\n  compilation_daily_usd: 5\n")
     (root / "agents" / "digests" / "weekly.md").write_text(AGENT)
 
 

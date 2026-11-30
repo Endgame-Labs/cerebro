@@ -238,7 +238,7 @@ def _proof_road(tmp_path: Path, decider: Any, store: Any) -> None:
     from cerebro import scaffold
     from cerebro.app import Cerebro
 
-    root = scaffold.init(tmp_path / "wiki", daily_usd=None, timezone="UTC", environ={}).root
+    root = scaffold.init(tmp_path / "wiki", extraction_usd=None, compilation_usd=None, timezone="UTC", environ={}).root
     workspace = Cerebro(root, store=store, clock=lambda: NOW, trusted=True)  # left open: the test reads its store
     workspace.ledger = Ledger(store, CAPS)
     workspace.prove_key("decision", RUNE, "k-proof")
@@ -296,7 +296,7 @@ def test_each_try_of_a_writing_models_call_is_checked_against_the_cap_before_it_
     from cerebro.app import Cerebro
 
     store, sent = SQLiteStore(), []
-    root = scaffold.init(tmp_path / "wiki", daily_usd=None, timezone="UTC", environ={}).root
+    root = scaffold.init(tmp_path / "wiki", extraction_usd=None, compilation_usd=None, timezone="UTC", environ={}).root
     workspace = Cerebro(root, store=store, clock=lambda: NOW, trusted=True)  # left open: the test reads its store
     workspace.ledger = Ledger(store, CAPS)
 

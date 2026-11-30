@@ -128,7 +128,7 @@ def lay_out_workspace(folder: Path, about: str) -> Path:
     from cerebro import cli
 
     root = folder / "wiki"
-    made = CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1", "--timezone", "UTC"])
+    made = CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1", "--compilation-daily-usd", "1", "--timezone", "UTC"])
     if made.exit_code != 0:
         raise SystemExit(made.output)
     (root / "workspace.md").write_text(about + "\n", encoding="utf-8")

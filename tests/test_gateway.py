@@ -116,7 +116,7 @@ def gateway(monkeypatch: pytest.MonkeyPatch) -> Iterator[Gateway]:
 
 
 def _workspace(tmp_path: Path, block: str = BLOCK) -> Path:
-    root = scaffold.init(tmp_path / "wiki", daily_usd=5, timezone="UTC", environ={}).root
+    root = scaffold.init(tmp_path / "wiki", timezone="UTC", environ={}).root
     with (root / "settings.yaml").open("a", encoding="utf-8") as out:
         out.write(block)
     workspace_id = next(line.split()[1] for line in (root / "settings.yaml").read_text().splitlines()

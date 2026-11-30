@@ -58,7 +58,7 @@ def path(record: str) -> str:
 
 def trial(folder: Path) -> tuple[int, int, float]:
     root = folder / "workspace"
-    scaffold.init(root, daily_usd=1, timezone="UTC", environ=os.environ)
+    scaffold.init(root, extraction_usd=1, compilation_usd=1, timezone="UTC", environ=os.environ)
     (root / "agents" / "things").mkdir(parents=True)
     (root / "agents" / "things" / "article.md").write_text(WRITER)
     records = [Record(id=id, source="notes", revision="1", at=f"2026-11-{10 + n}T09:00:00Z", body="\n\n".join(said))

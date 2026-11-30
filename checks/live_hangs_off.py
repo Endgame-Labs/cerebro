@@ -157,7 +157,7 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")  # its own, never the person's config folder
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(folder) / "workspace"
-        scaffold.init(root, template="gtm", daily_usd=3, domains=["ourco.example"], environ=os.environ)
+        scaffold.init(root, template="gtm", extraction_usd=3, compilation_usd=3, domains=["ourco.example"], environ=os.environ)
         for path in sorted((root / "agents").rglob("*.md"), reverse=True):
             if path.relative_to(root / "agents").as_posix() not in KEPT:
                 path.unlink()  # nothing is written: only the three curators run

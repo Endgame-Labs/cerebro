@@ -104,7 +104,7 @@ def made(root: Path, fake: bool) -> None:
 
     from cerebro import cli
 
-    cli.main(["init", str(root), "--email", YOU, "--name", NAME, "--daily-usd", "3", "--timezone", "UTC",
+    cli.main(["init", str(root), "--email", YOU, "--name", NAME, "--extraction-daily-usd", "3", "--compilation-daily-usd", "3", "--timezone", "UTC",
               "--template", "gtm"], standalone_mode=False)
     for curator in (root / "agents").glob("*/curator.md"):
         curator.unlink()

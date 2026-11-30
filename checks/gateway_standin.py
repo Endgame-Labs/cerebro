@@ -180,7 +180,7 @@ def main() -> int:
                 "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
         os.environ["XDG_CONFIG_HOME"], os.environ["CEREBRO_SECRETS_STORE"] = env["XDG_CONFIG_HOME"], "file"
         root = Path(folder) / "workspace"
-        scaffold.init(root, daily_usd=1, environ={})
+        scaffold.init(root, extraction_usd=1, compilation_usd=1, environ={})
         for rel, text in NOTES.items():
             (root / rel).write_text(text, encoding="utf-8")
         (root / "agents" / "projects").mkdir(parents=True)

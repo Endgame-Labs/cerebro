@@ -6,7 +6,7 @@ A lifetime owner's manual and maintenance wiki for homeowners restoring a 1924 c
 
 ```text
 home-stewardship/
-├── settings.yaml              # models, $5 daily cap, America/Los_Angeles time zone
+├── settings.yaml              # models, $5 a day for each job, America/Los_Angeles time zone
 ├── workspace.md               # property context for 418 Cedar Hill Road
 ├── profile.md                 # homeowner profile for Nora Takahashi
 ├── extensions.py              # loads the bundled chores app
