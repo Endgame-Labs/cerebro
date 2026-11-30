@@ -22,7 +22,7 @@ from pathlib import Path
 
 from cerebro.app import Cerebro
 from cerebro.article import Identity
-from cerebro.evidence import gather, render
+from cerebro.evidence import LastSets, gather, render
 from cerebro.facts import kind_name, load_kinds
 from cerebro.fakes import FakeExtraction, FakeSecrets, ScriptedRun
 from cerebro.identity import in_working_set
@@ -68,7 +68,8 @@ def check(example: Path, from_: Path, reasons: list[str]) -> None:
                     print(f"skipped   {who.id}: its writer reads only by search")
                     continue
                 found = len(FACT.findall(render(gather(writer, w.lookup, dict(w.exposed.evidence), w.handle,
-                                                       this=who.id, root=root, sources=w.connectors))))
+                                                       this=who.id, root=root, sources=w.connectors,
+                                                       last=LastSets()))))
                 print(f"read      {who.id}: {found} facts")
                 if not found:
                     reasons.append(f"{example.name}: {who.id} reads no fact")
