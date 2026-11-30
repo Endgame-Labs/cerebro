@@ -1,0 +1,14 @@
+# The issue tracker's exports, one record per row, dated by its last update. Each row carries its issue id, its
+# customer and the customer system it is about as keys, and its status and assignee as fields. Files are read in
+# name order, so a newer export's row takes the place of an older one's with the same key.
+kind: files
+ingest: last_90_days
+default_window: last_90_days
+select:
+  - glob: "issues/*.csv"
+    rows: csv
+    extract: facts            # read the summary and description too, not only the fields
+    id: "{row.key}"
+    at: "{row.updated}"
+    identity: { issue: "{row.key}", customer: "{row.customer}", integration: "{row.system}" }
+    fields: { state: "{row.status}", owner: "{row.assignee}" }
