@@ -116,7 +116,7 @@ rendered:
 
 With no `about:`, a line reads every fact of its sources. In any other value, `this` means the article being written, as in `linked: this`, and `this.<field>` the articles a field of it names.
 
-A time range such as `last_30_days`, `next_14_days` or `this_quarter` works in `window:` on facts, and on any date field your articles have. A facts line with no `window:` reaches each source's `default_window:`, the last 90 days unless its source file says otherwise. A line that names a window reads that far for itself alone, and `window: all` reads every fact.
+A time range such as `last_30_days`, `next_14_days` or `this_quarter` works in `window:` on facts, and on any date field your articles have. A facts line with no `window:` reaches each source's `default_window:`. Each kind has its own, such as all time for files and the last 90 days for most services, and [Sources](sources.md#common-settings) lists them. A line that names a window reads that far for itself alone, and `window: all` reads every fact.
 
 `matching:` ranks what a line gives by what it discusses, best match first, as `- facts: { about: this, matching: "pricing" }`. It drops nothing: what the search does not find comes after.
 
