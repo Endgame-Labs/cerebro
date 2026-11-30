@@ -23,7 +23,7 @@ Every request is a GET, and every query a SELECT. A refusal for the org's reques
 retry, and every request after it is refused without asking until a pause has passed on the clock handed in. The
 connector keeps no copy of a record: the cursor carries ids, short hashes of revisions and times, nothing else. A get
 reads the next records its pass listed with it, a chunk of each object at most, which wait in memory for their own
-get until the next listing.
+get until the next listing. A record an earlier pass left waiting is read the same way.
 """
 
 from __future__ import annotations
@@ -933,16 +933,19 @@ class SalesforceConnector(Connector):
 
     @classmethod
     def build(cls, source: SourceFile, root: Path, app: Any) -> SalesforceConnector:
-        """The ids it reads are the `salesforce_id`s of the working set and of its lines, as `reach.keyed` gives them."""
+        """The ids it reads are the `salesforce_id`s of the working set and of its lines, as `reach.keyed` gives them.
+        The records waiting are those the store keeps unread for it, newest first, as a pass gets them."""
         from ..reach import keyed, wide
 
         org = str(source.settings.get("org") or "")
         return cls(source, http=app.http, login=lambda: sf_login(app.sf_run or run_sf, org, app.mask.add, source.name),
                    admitted=lambda: keyed(app, source.name, "salesforce_id"), wide=lambda: wide(app, source.name),
+                   waiting=lambda: ((record.at, record.id) for record in app.store.unread(source.name)),
                    now=app.clock, ours=app.ours, zone=app.zone)
 
     def __init__(self, source: SourceFile, *, http: httpx.Client, login: Callable[[], tuple[str, str]],
                  admitted: Callable[[], Iterable[str]] | None = None, wide: Callable[[], bool] | None = None,
+                 waiting: Callable[[], Iterable[tuple[str, str]]] | None = None,
                  now: Callable[[], datetime] | None = None,
                  page_size: int = PAGE_SIZE, ours: Ours = NOBODY, zone: tzinfo = UTC):
         label = f"sources/{source.name}.yaml"
@@ -955,6 +958,7 @@ class SalesforceConnector(Connector):
         self.login = login
         self.admitted = admitted or (list)
         self.wide = wide or (lambda: False)
+        self.waiting = waiting or (list)  # the time and id of each record an earlier pass left unread
         self.ours = ours  # your addresses and your company's domains, which an email's keys never hold
         self.now = now or system_clock
         self.zone = zone  # the workspace's zone, in which a question's days are counted
@@ -971,7 +975,7 @@ class SalesforceConnector(Connector):
         self._me: dict[str, str] = {}
         self._held: tuple[tuple[str, tuple[str, ...]], list[_Found]] | None = None  # this pass's read of the org
         self._listed: list[tuple[str, str]] = []  # the time and id of each record the listing under way gave
-        self._queue: dict[str, list[str]] = {}  # by object, the ids the last listing gave, as a pass gets them
+        self._queue: dict[str, list[str]] = {}  # by object, the ids listed or waiting, as a pass gets them
         self._place: dict[str, int] = {}  # each of those no get has read yet, by its place in its object's queue
         self._read: dict[str, dict[str, Any]] = {}  # rows read ahead of their get, one chunk of each object at most
         self._kept: Any = None  # the login last read, asked of the CLI again only once the org refuses it
@@ -1383,7 +1387,9 @@ class SalesforceConnector(Connector):
             state.seen = _kept(state, {f.record.id for f in found})
             state.mark, state.began, state.read, state.ask = state.began, None, scope, ""
             self._held, self._queue, self._place = None, {}, {}
-            for _, id in sorted(self._listed, key=lambda given: given[0], reverse=True):  # newest first: a pass's order
+            listed = {id for _, id in self._listed}
+            given = [*(pair for pair in self.waiting() if pair[1] not in listed), *self._listed]
+            for _, id in sorted(given, key=lambda pair: pair[0], reverse=True):  # newest first: a pass's order
                 self._place[id] = len(queue := self._queue.setdefault(id[:3], []))
                 queue.append(id)
             self._listed = []
@@ -1593,9 +1599,10 @@ class SalesforceConnector(Connector):
         return _unique(ids)
 
     def get(self, id: str) -> Record:
-        """One record whole. One the last listing gave is read in one query with the next ids of its object that
-        listing gave and no get has read yet, up to a chunk, in the order a pass gets them, and each of their rows
-        waits for its own get; any other is read alone. A chunk the org refuses is read again for this id alone."""
+        """One record whole. One the last listing gave, or left waiting from an earlier pass, is read in one query with
+        the next ids of its object among those that no get has read yet, up to a chunk, in the order a pass gets them,
+        and each of their rows waits for its own get; any other is read alone. A chunk the org refuses is read again
+        for this id alone."""
         full = id18(id)
         object = PREFIXES.get(full[:3], "")
         if not object or (object in MAPPED and object not in self.objects):
