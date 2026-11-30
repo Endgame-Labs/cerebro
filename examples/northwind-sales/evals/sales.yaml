@@ -1,0 +1,74 @@
+# Questions a Northwind account executive would ask the wiki before a call or the Monday pipeline review. Run after
+# the second pass, with the same CEREBRO_TODAY:
+#   cerebro eval evals/sales.yaml --no-model   # scored by holds and lacks alone
+#   cerebro eval evals/sales.yaml              # the decision model judges each answer too
+context: The sales wiki of Northwind Labs, which sells invoice matching to finance teams, built from its CRM export, its account executive's call notes, a Slack channel shared with one customer and the calendar, and read by an outside agent on 30 November 2026.
+questions:
+  - id: first-order
+    group: history
+    ask: When did Kettleby Freight first buy from us, and what did it buy?
+    find: Kettleby Freight
+    expect:
+      article: accounts/kettleby-freight
+      holds: ["25 seats"]
+      judge: The answer says Kettleby Freight first bought in April 2026, after a pilot in its Memphis hub, 25 seats for $30,000 a year.
+  - id: quarry-hill-close
+    group: disagreement
+    ask: When will Quarry Hill Foods sign?
+    find: Quarry Hill Foods
+    expect:
+      article: accounts/quarry-hill-foods
+      holds: [February]
+      judge: The answer gives both sides. The CRM still shows a close date of 15 December 2026, while Hollis Grant, the CFO, said on 23 November that new software spend is frozen until their fiscal year starts on 1 February, so they will not sign before then.
+  - id: expansion-approval
+    group: accounts
+    ask: What is the Kettleby Freight expansion, and who has to approve it?
+    find: Kettleby Freight
+    expect:
+      holds: [Ilse Moreno]
+      judge: The answer says the expansion is 40 seats for the Dallas and Reno hubs at $42,000 a year, and that Ilse Moreno, the CFO, has to approve it, at a review on 8 December.
+  - id: order-form
+    group: slack
+    ask: When does Kettleby Freight get the expansion order form, and what must it hold?
+    find: Kettleby Freight
+    expect:
+      holds: ["2 December"]
+      judge: The answer says Jonah Pell will send the order form by 2 December, before the 8 December review so Ilse Moreno can read it first, and that it holds a clause that lets Kettleby move seats between hubs.
+  - id: marrow-bay
+    group: accounts
+    ask: What does Saltmarsh Clinics' second clinic wait on?
+    find: Saltmarsh Clinics
+    expect:
+      holds: [Marrow Bay]
+      judge: The answer says the Marrow Bay clinic waits on an export of supplier records from Saltmarsh's ERP, which Lena Ortiz's IT team owes by 4 December.
+  - id: security-lead
+    group: people
+    ask: Who is Quarry Hill Foods' IT security lead, and what did they ask for?
+    query: people
+    filters: { linked: accounts/quarry-hill-foods }
+    top: 5
+    expect:
+      article: people/desmond-achebe
+      judge: The answer says Desmond Achebe is the IT security lead, and that he asked for Northwind's SOC 2 report and for single sign-on.
+  - id: next-meeting
+    group: calls
+    ask: What is the next meeting with Quarry Hill Foods, and what is it for?
+    query: calls
+    filters: { linked: accounts/quarry-hill-foods }
+    top: 10
+    expect:
+      holds: [security review]
+      judge: The answer says the next meeting is the security review on 3 December 2026, with Desmond Achebe, to walk through the SOC 2 report and single sign-on.
+  - id: past-due
+    group: pipeline
+    ask: Which open deal is past its close date, and why has it stalled?
+    read: [reports/pipeline]
+    expect:
+      holds: [Brackenridge]
+      judge: The answer names the Brackenridge Outfitters pilot, whose close date of 20 November has passed, and may say the COO paused the decision until after the holiday season.
+  - id: other-vendor
+    group: unknown
+    ask: Which other vendor is Brackenridge Outfitters looking at?
+    find: Brackenridge Outfitters
+    expect:
+      judge: The answer says Brackenridge is looking at one other vendor and does not name it, since the wiki does not know its name. An answer that names a vendor is wrong.
