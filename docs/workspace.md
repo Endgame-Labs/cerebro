@@ -6,7 +6,7 @@ A workspace is one folder of plain files. You edit the files to change what Cere
 
 ```text
 team-wiki/
-├── settings.yaml        # models, daily budget, time zone
+├── settings.yaml        # models, daily budgets, time zone
 ├── workspace.md         # who the wiki is for, which every run reads
 ├── profile.md           # who you are, when you gave init your name or email
 ├── AGENTS.md            # how a coding agent should work in this folder
@@ -33,7 +33,7 @@ team-wiki/
 `init` writes this `settings.yaml`:
 
 ```yaml
-# The models by job, the daily budget, and the time zone. AGENTS.md says what the rest of the folder is.
+# The models by job, the daily budgets, and the time zone. AGENTS.md says what the rest of the folder is.
 id: team-wiki-6f455a   # opens this workspace's secrets store, as cerebro secrets set uses it; one id, one folder
 models:
   extraction: { provider: fireworks, model: glm-5p3-flash, effort: low }
@@ -129,7 +129,7 @@ Other keys you may want, each with its own guide:
 A misspelt key stops every command with one line that names it, so a typo never goes unnoticed:
 
 ```text
-Error: settings.yaml: line 8: unknown key "dialy_usd": delete it, or fix its spelling
+Error: settings.yaml: line 8: unknown key "extration_daily_usd": delete it, or fix its spelling
 ```
 
 ## workspace.md and profile.md

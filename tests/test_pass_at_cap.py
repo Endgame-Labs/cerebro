@@ -607,7 +607,7 @@ def test_serve_says_a_stop_once_and_says_when_calls_resume(tmp_path: Path, capsy
     out = capsys.readouterr().out.splitlines()
     assert [line for line in out if line.startswith("Daily")] == [
         "Daily extraction budget: $60.00 of $50.00 spent at 00:05 UTC. 2 records wait.",
-        "Daily budget: a new UTC day began, so model calls resume"]
+        "Daily budgets: a new UTC day began, so model calls resume"]
 
 
 def test_serve_says_a_stop_once_beside_an_article_grounding_changed(

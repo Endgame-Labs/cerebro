@@ -81,6 +81,7 @@ __all__ = [
     "run_estimate",
     "spend_digits",
     "spent_by_runs",
+    "spent_words",
     "stop",
     "stop_line",
     "stopping",
@@ -335,10 +336,15 @@ def _clock(at: str, zone: tzinfo) -> str:
     return datetime.fromisoformat(at).astimezone(zone).strftime("%H:%M %Z")
 
 
+def spent_words(layer: str) -> str:
+    """What work a daily cap holds is told: the cap of its job, `layer`."""
+    return f"the daily {layer} budget is spent"
+
+
 def stop_line(reached: Mapping[str, Any], zone: tzinfo) -> str:
     """The stop line of a cap reached, as `Ledger.reached` gives it, in the workspace's zone: the
-    sum at the call that reached it, the cap and the minute that was, then what waits, by the counts a pass kept under
-    `records` and `agent_runs`, each kind it looked at counted, none included, or when calls resume, with none kept:
+    sum at the call that reached it, the cap and the minute that was, then what waits, by the count a pass kept under
+    `records` or `agent_runs`, none included, or when calls resume, with none kept:
     `Daily extraction budget: $52.40 of $50.00 spent at 07:02 PDT. 412 records wait.`"""
     layer = reached["layer"]
     head = (f"Daily {layer} budget: ${reached['spent']:,.2f} of ${reached['usd']:,.2f} spent at "
@@ -347,8 +353,8 @@ def stop_line(reached: Mapping[str, Any], zone: tzinfo) -> str:
               if reached.get(kind) is not None]
     if not counts:
         return f"{head} {layer.capitalize()} calls resume at {_clock(reached['resumes'], zone)}."
-    said = " and ".join(f"{n:,} {noun}" + ("" if n == 1 else "s") for n, noun in counts)
-    return f"{head} {said} {'waits' if len(counts) == 1 and counts[0][0] == 1 else 'wait'}."
+    n, noun = counts[0]  # a cap holds one kind of work: records for extraction, agent runs for compilation
+    return f"{head} {n:,} {noun}{'' if n == 1 else 's'} {'waits' if n == 1 else 'wait'}."
 
 
 @dataclass(frozen=True)

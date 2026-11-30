@@ -1,7 +1,7 @@
-"""One live run of a curator's `fetch` on real models: a gtm template workspace in a temporary folder with a daily cap
-of $1, the seven notes of `live_gtm.py` under `local/`, and its files source. It keeps
-only the template's accounts agents, the curator and the composer with its subagents, so the run costs less. Not part
-of the test suite: it calls real models and costs some cents.
+"""One live run of a curator's `fetch` on real models: a gtm template workspace in a temporary folder with a cap of $1 a
+day for each job, the seven notes of `live_gtm.py` under `local/`, and its files source. It keeps only the template's
+accounts agents, the curator and the composer with its subagents, so the run costs less. Not part of the test suite: it
+calls real models and costs some cents.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_fetch.py
 

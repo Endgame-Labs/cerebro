@@ -40,7 +40,7 @@ from . import review as reviewing
 from . import trust as trusting
 from .agent import Agent, refusal_of, refused_ids
 from .app import Cerebro, PassResult
-from .budget import BudgetSpent, spend_digits
+from .budget import BudgetSpent, spend_digits, spent_words
 from .caller import KIND_WORDS, Caller
 from .compile import Compiled, keep_grounding, left_alone, made_safe, out_of_working_set, targets
 from .connector import one_line
@@ -300,7 +300,7 @@ def _passes(workspace: Cerebro) -> Callable[[PassResult], None]:
     def printed(result: PassResult) -> None:
         if last and not result.stops and not workspace.ledger.reached(workspace.clock()):
             if last[2] == workspace.ledger.caps:  # the same caps, so a new UTC day lifted them: a raise says its own line
-                _echo("Daily budget: a new UTC day began, so model calls resume")
+                _echo("Daily budgets: a new UTC day began, so model calls resume")
             last.clear()
         now = [result.stops, sorted({str(c.get("at")) for c in result.crossed.values()}), workspace.ledger.caps]
         if result.stops and now == last:
@@ -1823,7 +1823,7 @@ def _failed_runs(failed: int, refused: int) -> None:
 def _capped(workspace: Cerebro, agent: Agent, article: str, line: str, capped: list[str]) -> str:
     """Print that a daily cap stopped one run of `compile --article`, keep the cap's own
     `line` to say once after the runs, and count it waiting."""
-    _echo(f"waiting  {article}  {agent.id}: {preview.cap_words(line)}")
+    _echo(f"waiting  {article}  {agent.id}: {spent_words('compilation')}")
     if not capped:
         capped.append(line)
     return "waiting"

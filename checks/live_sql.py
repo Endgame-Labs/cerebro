@@ -1,7 +1,7 @@
-"""One live run of a `sql` evidence line on real models: a blank workspace in a temporary folder with a daily cap of $1,
-a small SQLite file of invented deals by region under `data/`, a `database` source over it, and one agent whose only
-evidence is a `sql` line that sums the amounts by region. Not part of the test suite: it calls real models and costs
-about two cents.
+"""One live run of a `sql` evidence line on real models: a blank workspace in a temporary folder with a cap of $1 a day
+for each job, a small SQLite file of invented deals by region under `data/`, a `database` source over it, and one agent
+whose only evidence is a `sql` line that sums the amounts by region. Not part of the test suite: it calls real models
+and costs about two cents.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_sql.py
 

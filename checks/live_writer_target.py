@@ -1,5 +1,5 @@
-"""Whether a writer whose evidence is a wide facts query writes about its own article, on real models. Not part of
-the test suite: it calls real models and costs some cents, under a daily cap of $1 a trial.
+"""Whether a writer whose evidence is a wide facts query writes about its own article, on real models. Not part of the
+test suite: it calls real models and costs some cents, under a cap of $1 a day for each job in each trial.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_writer_target.py [--trials 2]
 

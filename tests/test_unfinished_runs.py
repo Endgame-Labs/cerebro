@@ -288,18 +288,20 @@ def test_serve_takes_a_cap_out_only_once_two_wakes_read_it_gone_and_keeps_its_ca
 
     space = Workspace(tmp_path, "budget: { compilation_daily_usd: 50 }\n")
     workspace, kept, said = space.open(), {}, []
-    for spoiled in ("budget: { compilation_daily_usd: [\n", ""):
+    for spoiled in ("budget: { compilation_daily_usd: [\n", "", "budget: { daily_usd: 5 }\n"):
         space.settings(spoiled)
         for _ in range(2):
             _read_caps(workspace, kept, said.append)
-    assert workspace.ledger.caps.compilation == 50 and len(said) == 2, said
+    assert workspace.ledger.caps.compilation == 50 and len(said) == 3, said
     assert said[0].startswith("settings: settings.yaml is not YAML at") and said[1].startswith(
-        "settings: settings.yaml is not a map of settings, so the daily budget keeps")
+        "settings: settings.yaml is not a map of settings, so serve keeps the caps it read before")
+    assert said[2] == ('settings: settings.yaml: line 1: unknown key "daily_usd": delete it, or fix its spelling, so '
+                       "serve keeps the caps it read before")
     space.settings("{}\n")
     _read_caps(workspace, kept, said.append)
     assert workspace.ledger.caps.compilation == 50
     _read_caps(workspace, kept, said.append)
-    assert workspace.ledger.caps.compilation is None and len(said) == 2  # no cap was reached, so nothing resumed
+    assert workspace.ledger.caps.compilation is None and len(said) == 3  # no cap was reached, so nothing resumed
 
 
 

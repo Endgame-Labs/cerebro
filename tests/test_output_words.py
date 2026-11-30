@@ -546,8 +546,7 @@ def test_the_lines_show_prompt_and_a_dry_run_add_say_no_section_brain_or_page(tm
     lines = [line for out in seen for line in own_lines(out)]
     lines += [line for line in tight if line.startswith("sent with tool_choice none")]
     lines += [preview.HAND_IN_ONLY, preview.NEXT_PASS, preview.ROOM, preview.FIRST_RUN, preview.FIRST_WAITS,
-              preview.FIRST_BUILDS, preview.SERVE_HOLDS, preview.NOT_DUE, preview.cap_words("model calls spent"),
-              preview.cap_words("compilation spent")]
+              preview.FIRST_BUILDS, preview.SERVE_HOLDS, preview.NOT_DUE]
     lines += [preview.SHOWN_END, preview.DRY_END, preview.UNSEARCHED, preview.UNJUDGED, preview.UNRANKED,
               preview.UNTOLD, preview.UNREAD, preview.DROPPED, *preview.NOT_KNOWN.values(),
               preview.UNRUN, preview.NOT_RUN, preview.UNREAD_SOURCES, preview.NO_TOOL, preview.THEN,
@@ -874,7 +873,7 @@ def test_the_lines_said_of_runs_that_did_not_finish_say_no_section_brain_or_page
     for wording in ("a subagent's run failed, so nothing of the article's run lands",
                     "failed   things/article on things/a: run", "Error: things/article: 1 of 2 runs failed",
                     "spent its own budget, not a daily cap",
-                    "runs at its writer's next scheduled run, from", "so the daily budget keeps the caps serve read",
+                    "runs at its writer's next scheduled run, from", "so serve keeps the caps it read before",
                     "Daily compilation budget: cap is now $500.00, so compilation calls resume"):
         assert any(wording in line for line in seen), (wording, seen)
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen

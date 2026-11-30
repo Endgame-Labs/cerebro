@@ -1,8 +1,8 @@
-"""One live run of a call article on real models: the prep before the call, and the write-up once it has happened.
-A made-up gtm workspace keeps only the calls writer. Each call is a meeting from a calendar, its fields as the
-calendar connector gives them, status upcoming or past among them, and some have a recording: notes of what was
-said. Each article is admitted as a person admits one, bound by its event's `calendar_event_id`, so what it measures
-is the writer alone. Not part of the test suite: it calls real models and costs some cents, under a daily cap of $3.
+"""One live run of a call article on real models: the prep before the call, and the write-up once it has happened. A
+made-up gtm workspace keeps only the calls writer. Each call is a meeting from a calendar, its fields as the calendar
+connector gives them, status upcoming or past among them, and some have a recording: notes of what was said. Each
+article is admitted as a person admits one, bound by its event's `calendar_event_id`, so what it measures is the writer
+alone. Not part of the test suite: it calls real models and costs some cents, under a cap of $3 a day for each job.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_call.py
     uv run python checks/live_call.py --fake             # the same steps on the stand-ins, to see the plumbing

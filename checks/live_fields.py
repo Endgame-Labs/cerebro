@@ -1,7 +1,7 @@
-"""One live run of how a source's field values reach an article's front matter on real models: a made-up gtm
-workspace with one files source of CSV rows, three accounts and five deals, whose fields go to Factoid one fact a
-field, and the template's agents that are told to set front matter from those facts. Not part of the test suite: it
-calls real models and costs some cents, under a daily cap of $3.
+"""One live run of how a source's field values reach an article's front matter on real models: a made-up gtm workspace
+with one files source of CSV rows, three accounts and five deals, whose fields go to Factoid one fact a field, and the
+template's agents that are told to set front matter from those facts. Not part of the test suite: it calls real models
+and costs some cents, under a cap of $3 a day for each job.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_fields.py
     uv run python checks/live_fields.py --fake                # the same steps on the stand-ins, as a test runs it

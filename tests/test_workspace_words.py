@@ -318,7 +318,7 @@ def test_every_line_the_first_run_and_its_meter_spell_and_a_declined_runs_lines_
 
     words = re.compile(r"\b(brain|pages?|sections?)\b", re.IGNORECASE)
     src = Path(__file__).resolve().parents[1] / "src" / "cerebro"
-    for name in ("first_run.py", "first_run_list.py", "tree.py", "budget.py"):
+    for name in ("first_run.py", "first_run_list.py", "tree.py", "budget.py", "standing.py"):
         tree = ast.parse((src / name).read_text(encoding="utf-8"))
         docs = {id(node.body[0].value) for node in ast.walk(tree)
                 if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))

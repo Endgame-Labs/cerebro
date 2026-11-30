@@ -130,7 +130,7 @@ def settings_text(extraction_usd: float | None = DAILY_USD, compilation_usd: flo
                   timezone: str | None = None, workspace_id: str | None = None) -> str:
     """The `settings.yaml` init writes: the workspace's id if given, the default models by job, each job's daily
     budget given, and the time zone if given."""
-    lines = ["# The models by job, the daily budget, and the time zone. AGENTS.md says what the rest of the folder is."]
+    lines = ["# The models by job, the daily budgets, and the time zone. AGENTS.md says what the rest of the folder is."]
     if workspace_id:
         lines.append(f"id: {workspace_id}   # opens this workspace's secrets store, as cerebro secrets set uses it; one id, one "
                      "folder")

@@ -1,5 +1,6 @@
 """Whether a writer on real models tells a dispute as a dispute, and how much of what it writes grounding marks. Not
-part of the test suite: it calls real models and costs about a cent a try, under a daily cap of $1 a try.
+part of the test suite: it calls real models and costs about a cent a try, under a cap of $1 a day for each job in each
+try.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_disputed_writer.py [--tries 3]
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any
 
-from .budget import stop_line
+from .budget import spent_words, stop_line
 from .clock import stamp
 from .compile import FAILED_WAIT, FAILED_WAIT_MOST
 from .lookup import REQUESTS
@@ -62,7 +62,7 @@ def cap_line(reached: dict[str, Any], zone: tzinfo) -> str:
 
 def cap_check(reached: dict[str, Any], zone: tzinfo) -> str:
     layer = reached["layer"]
-    return (f"the daily {layer} budget is spent: {layer} calls resume at {_clock(_when(reached['resumes']), zone)}, "
+    return (f"{spent_words(layer)}: {layer} calls resume at {_clock(_when(reached['resumes']), zone)}, "
             f"or raise budget.{reached['cap']} in settings.yaml")
 
 

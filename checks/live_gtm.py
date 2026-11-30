@@ -1,9 +1,8 @@
-"""One live run of the gtm template on real models: `cerebro init --template gtm` in a temporary folder with a daily
-cap of $3, seven short synthetic notes about three invented companies and their people under `local/`, then a first
-run whose lists it approves, then passes until one runs nothing. On a list it plays a person who takes each line the
-model ticked whole, with everything under it, since the questions ask about everything the workspace knows of those
-accounts. Not part of the test suite: it
-calls real models and costs some cents.
+"""One live run of the gtm template on real models: `cerebro init --template gtm` in a temporary folder with a cap of $3
+a day for each job, seven short synthetic notes about three invented companies and their people under `local/`, then a
+first run whose lists it approves, then passes until one runs nothing. On a list it plays a person who takes each line
+the model ticked whole, with everything under it, since the questions ask about everything the workspace knows of those
+accounts. Not part of the test suite: it calls real models and costs some cents.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_gtm.py
 

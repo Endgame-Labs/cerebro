@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import first_run, prompts
 from .agent import Agent, refusal_of
-from .budget import LAYERS, BudgetSpent
+from .budget import BudgetSpent, spent_words
 from .clock import stamp
 from .compile import (
     DRAFTS,
@@ -378,12 +378,6 @@ def status_of(store: Store, id: str) -> str | None:
     return found.identity.status if found is not None else None
 
 
-def cap_words(line: str) -> str:
-    """What a run a daily cap stopped is told, from the cap's own `line`."""
-    layer = line.split(" ", 1)[0]
-    return f"the daily {layer} budget is spent" if layer in LAYERS else "the daily budget is spent"
-
-
 def said(workspace: Cerebro, error: BaseException) -> str:
     """What `error` says, on one line and masked."""
     text = str(error) if isinstance(error, CerebroError) else f"{type(error).__name__}: {error}"
@@ -579,7 +573,7 @@ def _capped(reading: _Reading, agent: Agent, row: Row) -> Row:
     except BudgetSpent as error:
         line = said(workspace, error)
         reading.capped = reading.capped or line
-        return Row(row.article, "waiting", row.agent, cap_words(line))
+        return Row(row.article, "waiting", row.agent, spent_words("compilation"))
     return row
 
 

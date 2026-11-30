@@ -72,6 +72,7 @@ from .budget import (
     UnpricedModel,
     read_caps,
     spend_digits,
+    spent_words,
     stop_line,
     stopping,
 )
@@ -132,7 +133,7 @@ from .identity import follow, in_working_set, redirects
 from .lookup import OperationError
 from .models import ModelSpec, cost
 from .private import make_file, make_folder
-from .project import read_ours, read_schedule, zone_of
+from .project import checked_settings, read_ours, read_schedule, zone_of
 from .records import (
     ACCEPTED,
     RETRACTS,
@@ -2687,7 +2688,7 @@ def waits_by_hand(workspace: Cerebro, error: BaseException, runs: list[str]) -> 
     _paused(workspace, "compilation", result, error)
     result.waiting_runs = runs
     _keep_stop(workspace, result, runs=True, writer={run.split(" on ")[0] for run in runs})
-    return "the daily compilation budget is spent", result.stops
+    return spent_words("compilation"), result.stops
 
 
 # -- daily caps: what waits for one is no failure ------------------------------------------------------------------
@@ -2740,14 +2741,14 @@ def _waits(result: PassResult, kept: str, id: str) -> None:
 def _keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: set[str] | None = None) -> None:
     """Keep, for `status`, what waits for a daily cap, and give the pass its stop lines: for each cap whose refusal held
     work of this pass, at the crossing the first refusal met, the counts of what waits under it: every record on a retry
-    list that waits for the cap, and with `runs`, the agent runs this pass did not start, a kind it looked at with
-    nothing waiting counted as none beside one that waits. What waits is merged by list: a list this pass tried takes
+    list that waits for the cap, and with `runs`, the agent runs this pass did not start. Each cap holds one kind of
+    work: records for extraction, agent runs for compilation. What waits is merged by list: a list this pass tried takes
     what waits on it now, and one it did not try keeps what an earlier pass left on it. A stop at a later crossing
     replaces the one kept, and `status` shows a count while its cap stands reached on that UTC day. A record that waits
     is kept by id, and one whose last try truly failed before the cap stopped it is kept as such, so `status` names it
     as failed still. The agent runs that wait are kept by key too: a pass that ran agents takes its own, and a run by
     hand of `writer`, the agents of one writer, takes its own for them and keeps every other writer's."""
-    now, zone = workspace.clock(), zone_of(workspace.settings)
+    zone = zone_of(workspace.settings)
     layer_of = {"records": "extraction", "agent_runs": "compilation"}
     with workspace.store.exclusive():
         kept = workspace.store.state(STOPPED) or {}
@@ -2766,29 +2767,19 @@ def _keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: se
         looked = {"records": bool(result.tried) or counts["records"] > 0, "agent_runs": runs}
         refused = {"records": any(result.waiting.values()), "agent_runs": bool(result.waiting_runs)}
         stops: dict[str, dict[str, Any]] = {}
-        for kind, layer in layer_of.items():
-            if refused[kind] and (crossing := result.crossed.get(layer)) is not None:
-                stops.setdefault(crossing["cap"], dict(crossing))
-        for kind, layer in layer_of.items():
-            crossing = result.crossed.get(layer) if refused[kind] else None
-            cap = crossing["cap"] if crossing is not None else workspace.ledger.holding(layer, now)
-            if looked[kind] and cap is not None and cap in stops:
-                stops[cap][kind] = counts[kind]
-        result.stops = [stop_line(stops[f"{layer}_daily_usd"], zone) for layer in LAYERS
-                        if f"{layer}_daily_usd" in stops]
         entries = {str(entry["cap"]): dict(entry) for entry in kept.get("stops") or []}
-        home = next((cap for cap, entry in entries.items() if entry.get("records") is not None), None)
-        for kind in counts:
-            if looked[kind]:
-                for entry in entries.values():
-                    entry.pop(kind, None)
-        for cap, stop in stops.items():  # a stop at another crossing replaces the one kept
-            if entries.get(cap, {}).get("at") != stop["at"]:
-                entries[cap] = {"cap": cap, "at": stop["at"]}
-            entries[cap].update({kind: stop[kind] for kind in counts if kind in stop})
-        home = next((cap for cap, stop in stops.items() if "records" in stop), home)
-        if home is not None and home in entries and (counts["records"] or "records" in stops.get(home, {})):
-            entries[home]["records"] = counts["records"]
+        for kind, layer in layer_of.items():
+            cap = f"{layer}_daily_usd"
+            if refused[kind] and (crossing := result.crossed.get(layer)) is not None:
+                stops[cap] = dict(crossing) | ({kind: counts[kind]} if looked[kind] else {})
+                if entries.get(cap, {}).get("at") != crossing["at"]:  # a stop at another crossing replaces the one kept
+                    entries[cap] = {"cap": cap, "at": crossing["at"]}
+            if looked[kind] and cap in entries:
+                if counts[kind] or cap in stops:
+                    entries[cap][kind] = counts[kind]
+                else:
+                    entries[cap].pop(kind, None)
+        result.stops = [stop_line(stop, zone) for stop in stops.values()]
         keep = {"stops": [entry for entry in entries.values() if any(entry.get(kind) is not None for kind in counts)],
                 "waiting": {key: ids for key, ids in waiting.items() if ids},
                 "failed": {key: ids for key, ids in failed.items() if ids}, "runs": runs_waiting}
@@ -2801,8 +2792,8 @@ def _keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: se
 def _read_caps(workspace: Cerebro, kept: dict[str, Any], say: Callable[[str], None] | None) -> None:
     """Read the daily caps in settings.yaml again at a wake of `serve`, so a cap a person raised or lowered holds from
     this pass on, and say each cap that was reached and is no longer. A cap taken out is taken once two wakes in a row
-    read it so, so a file caught half written lifts none. A file that does not read, or is empty, keeps the caps serve
-    holds, said once until it changes. `kept` is the loop's."""
+    read it so, so a file caught half written lifts none. A file that does not read, is empty, or that the check every
+    command runs refuses keeps the caps serve holds, said once until it changes. `kept` is the loop's."""
     try:
         text = (workspace.root / "settings.yaml").read_text(encoding="utf-8").removeprefix("\ufeff")
         settings, problem = read_yaml(text)
@@ -2810,9 +2801,9 @@ def _read_caps(workspace: Cerebro, kept: dict[str, Any], say: Callable[[str], No
             raise BudgetError(f"settings.yaml is not YAML at {problem}")
         if not isinstance(settings, dict):  # an empty file, as a save leaves for a moment, takes no cap out
             raise BudgetError("settings.yaml is not a map of settings")
-        caps = read_caps(settings)
+        caps = read_caps(checked_settings(workspace.root))
     except Exception as error:  # noqa: BLE001 - a file that does not read keeps the caps, and the loop goes on
-        line = f"settings: {' '.join(str(error).split())}, so the daily budget keeps the caps serve read before"
+        line = f"settings: {' '.join(str(error).split())}, so serve keeps the caps it read before"
         if kept.get("error") != line and say is not None:
             say(line)
         kept["error"], kept["gone"] = line, None  # a cap taken out needs two reads in a row: the count restarts
