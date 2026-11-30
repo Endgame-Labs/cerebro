@@ -262,9 +262,12 @@ def test_a_line_with_no_window_reaches_each_sources_default_window_and_a_writers
     store.create(Identity("digests/index", "digests", "Index", {"code": ["C1"]}))
     lookup = StoreLookup(store, extraction, clock=lambda: NOW)
     reader = agent(tmp_path, "digests/index.md", "evidence:\n  - facts: {}\n  - facts: { window: all }\n"
-                   "  - facts: { about: this, matching: \"pricing\" }\n")
-    windowless, every, searched = gather(reader, lookup, {}, this="digests/index",
-                                         sources={"mail": FakeConnector("mail", []), "notes": notes})
+                   "  - facts: { about: this, matching: \"pricing\" }\n  - facts: { source: mail }\n")
+    windowless, every, searched, mail = gather(reader, lookup, {}, this="digests/index",
+                                               sources={"mail": FakeConnector("mail", []), "notes": notes})
+    assert [entry.heading for entry in (windowless, every, mail)] == [  # each names the window it reads
+        "Facts, window each source's default: mail last_90_days, notes all", "Facts, window all",
+        "Facts, source mail, window last_90_days (its default)"]
 
     def read(entry: Evidence) -> list[str]:
         return sorted(c.source for item in entry.items for c in item.citations)
