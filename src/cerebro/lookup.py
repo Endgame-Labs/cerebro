@@ -466,17 +466,6 @@ def _found_first(items: list[Any], place: dict[str, int], key: Callable[[Any], s
     return sorted(items, key=lambda item: (key(item) not in place, place.get(key(item), 0) if ranked else 0))
 
 
-def _found(words: str, hits: int, total: int, what: str, first: str, rest: str) -> str:
-    """What a reply ranked by `matching` says of the `total` items it gives when the search found fewer: how many it
-    found, which come `first`, and how the rest follow. Nothing when it found every one."""
-    if not hits and total:
-        return f"matching {words!r} found none of the {total} {what}, so they come {rest}: try other words"
-    if hits < total:
-        return (f"matching {words!r} found {hits} of the {total} {what}: they come first, {first}, and the rest "
-                f"follow {rest}")
-    return ""
-
-
 def _facts_in(item: Any) -> list[Fact]:
     """The facts a query's item holds: itself, or a match's fact and the facts folded under it."""
     if isinstance(item, Fact):
@@ -758,13 +747,14 @@ class StoreLookup(Lookup):
         hits = sum(1 for item in kept if key(item) in place)
         result = QueryResult(source, kept, len(kept), said + found.warnings + notes,
                              best_first=order_by is None and hits > 0)
-        if source != "facts":
-            what = f"articles of {source}" + (" that the other filters keep" if filters or where else "")
+        if source != "facts" and hits < len(kept):
+            what = f"{len(kept)} articles of {source}" + (" that the other filters keep" if filters or where else "")
             first = "best match first" if order_by is None else f"by {order_by}"
             rest = f"by {order_by}" if order_by else f"newest first by {found.ordered_by}" if found.ordered_by \
                 else "by id"
-            if found_line := _found(words, hits, len(kept), what, first, rest):
-                result.warnings.append(found_line)
+            result.warnings.append(f"matching {words!r} found none of the {what}, so they come {rest}: try other words"
+                                   if not hits else f"matching {words!r} found {hits} of the {what}: they come first, "
+                                   f"{first}, and the rest follow {rest}")
         return result
 
     def _everything(self, matching: str, filters: dict[str, Any], where: list[Where] | None,
