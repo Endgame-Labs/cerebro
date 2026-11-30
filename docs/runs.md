@@ -105,12 +105,12 @@ A curator that proposed nothing proposes again when its [heartbeat](agents.md#wh
 
 Tick a line, and everything under it is ticked too. Untick it, and everything under it goes. A line you tick again on its own lands on its own, even when what it sits under stays unticked.
 
-Change what is ticked, then approve, or quit to keep nothing. What you leave unticked waits for you. `--yes` takes what the tree ticks. Cerebro writes what you approved from the facts of the preview, and the run ends by saying what waits and what comes next:
+Change what is ticked, then approve, or quit to keep nothing. What you leave unticked waits for you. `--yes` takes what the tree ticks. Cerebro writes what you approved from the facts of the preview. It also reads each approved article's own record, even one older than the preview: the record whose id is one of the article's keys, such as the issue `ENG-42` for an article keyed `linear_issues: ENG-42`. The run ends by saying what waits and what comes next:
 
 ```text
 Done: 15 written.
 9 more are waiting. Run cerebro review, or ask your agent what is waiting.
-Built 15 articles from the preview. The next pass reads the rest: run cerebro serve.
+Built 15 articles. The next pass reads the rest: run cerebro serve.
 ```
 
 The next pass reads everything your sources and agents declare, and each writer runs again as its facts change. Leave `cerebro serve` running and the wiki fills in.

@@ -7,7 +7,8 @@ each source's `default_window:` when it names none. Among those it reaches what 
 reads it: every record when it names nothing, else each one that carries one of the keys it names. Each line reaches
 for itself, and an article's keys reach a record only through a line that names them. A record with no time of its
 own is inside every range. While the workspace's first run is undecided, a pass reads only the records of its preview
-days, and an undated one, until a person approves its list.
+days, and an undated one, until a person approves its list, and past them each record whose own id, the key value
+equal to its id, is a key of an article of the working set.
 """
 
 from __future__ import annotations
@@ -101,21 +102,23 @@ def own_articles(workspace: Cerebro, agent: Agent) -> list[Article]:
 class Reach:
     """What one pass reads, as `reads` tests a record: by source, its floor as spans, and each line that reaches it,
     with the keys it names, None for every record, and its window's spans; and while a first run is undecided, its
-    preview as spans."""
+    preview as spans, and the working set's keys."""
 
     floors: dict[str, tuple[Span, ...] | None] = field(default_factory=dict)
     lines: dict[str, list[tuple[set[tuple[str, str]] | None, tuple[Span, ...] | None]]] = field(default_factory=dict)
     zone: tzinfo | None = None
     preview: tuple[Span, ...] | None = None
+    working: set[tuple[str, str]] = field(default_factory=set)
 
     def reads(self, record: Record) -> bool:
-        """Whether a pass reads a record: inside the first run's preview while there is one, and its time falls in
-        its source's floor, or a line reaches it."""
-        if self.preview is not None and not inside(self.preview, record.at, self.zone):
+        """Whether a pass reads a record: inside the first run's preview while there is one, unless its own id is one
+        of the working set's keys, and its time falls in its source's floor, or a line reaches it."""
+        carried = {(key, str(value).strip().casefold()) for key, values in record.keys.items() for value in values}
+        if self.preview is not None and not inside(self.preview, record.at, self.zone) and not any(
+                value == str(record.id).strip().casefold() for _, value in carried & self.working):
             return False
         if (spans := self.floors.get(record.source, ())) != () and inside(spans, record.at, self.zone):
             return True
-        carried = {(key, str(value).strip().casefold()) for key, values in record.keys.items() for value in values}
         return any((keys is None or keys & carried) and inside(spans, record.at, self.zone)
                    for keys, spans in self.lines.get(record.source, []))
 
@@ -124,14 +127,18 @@ def reach_of(workspace: Cerebro) -> Reach:
     """What a pass over `workspace` reads now, read once before it decides any record."""
     now, zone, fiscal = workspace.clock(), zone_of(workspace.settings), fiscal_now(workspace.root)[0]
     sources = {name: source_of(c) for name, c in workspace.connectors.items()}
-    session, preview = workspace.store.state(FIRST_RUN_KEY), None
+    session, preview, working = workspace.store.state(FIRST_RUN_KEY), None, set()
+    from .curate import working_set  # curate reads the pass's own modules
     from .first_run import in_first_run  # the first run reads what a pass reads
 
     if in_first_run(workspace):  # the days before the first run began, or before one that begins now, and since
         began, days = (datetime.fromisoformat(session["at"]), session["days"]) if first_run_open(workspace.store) \
             else (now, PREVIEW_DAYS)
         preview = (Span("preview", pinned(began.astimezone(zone)) - timedelta(days=days), ONWARD),)
-    reach = Reach({name: ranges(s.floor(), now, zone, fiscal) for name, s in sources.items()}, {}, zone, preview)
+        working = {(key, value.strip().casefold()) for who in working_set(workspace.store)
+                   for key, values in who.keys.items() for value in values}
+    reach = Reach({name: ranges(s.floor(), now, zone, fiscal) for name, s in sources.items()}, {}, zone, preview,
+                  working)
     for line in _readable(workspace, fiscal):
         keys = None if line.about is None else {
             (key, value.strip().casefold()) for key, values in named(

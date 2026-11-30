@@ -24,7 +24,8 @@ library call (`Cerebro.run_once`) never begins one: `serve --once` and the loop 
   choices. `LocalApproval` reads with the `query` operation and decides with `decide`, as the caller deciding. A
   decision is a new row of the `proposals` log.
 - **Build.** A yes makes its article at once. Once anything is approved, or nothing waits, a pass with no curator
-  compiles each article once from the facts the preview read, reading nothing past it, and the first run is done.
+  compiles each article once from the facts the preview read, and of each article's own record past it, and the
+  first run is done.
   The next pass reads everything the sources and lines declare, and the writers run again as their evidence changes,
   as on any day. A curator still in its own first run runs on those passes in proposal mode, when its heartbeat makes
   it due or a person runs it: at a terminal the next `serve --once` shows its list (`_late_waits`), and otherwise the
@@ -987,7 +988,7 @@ class Outcome:
     quit: bool = False
     applied: list[Applied] = field(default_factory=list)
     ending: list[str] = field(default_factory=list)  # said after the build in place of what to run next: that
-    # nothing was proposed, with each curator's own line, then what it built from the preview
+    # nothing was proposed, with each curator's own line, then what it built
     lines: list[str] = field(default_factory=list)
     next: str = ""  # what to run next, when the run ends with nothing built: the hand admit
     failed: list[str] = field(default_factory=list)  # each curator's failure, when the run failed for them
@@ -1002,7 +1003,7 @@ def run(workspace: Cerebro, *, choose: Callable[[Pile], Choices | None] | None,
     `_late_waits` says, or None when there is neither. `choose` is the screen: it
     is shown the pile and gives the person's choices, or None to quit and record nothing. With no `choose`, as off a
     terminal, nothing is decided and the list waits, with the line that says how to decide it. Once nothing of the
-    list waits, what was approved is built from the preview, and the next pass reads the rest. `on` is handed each
+    list waits, what was approved is built, and the next pass reads the rest. `on` is handed each
     event of it as it happens, its words masked: the sources read, each curator's start and end, the approval, and the
     build's pass."""
     hooked = _ON.set(on)
@@ -1108,8 +1109,8 @@ def _build(workspace: Cerebro, say: Callable[[str], None] | None) -> PassResult:
 
 def build(workspace: Cerebro, *, say: Callable[[str], None] | None = None) -> PassResult:
     """Build what the person approved, once nothing of the list waits: the yes made the articles, so a pass with no
-    curator compiles them from the facts the preview read, while the preview still holds, so it reads nothing past it.
-    Then the first run is done, and the next pass reads everything the sources and lines declare."""
+    curator compiles them while the preview still holds, so it reads past it only each article's own record. Then
+    the first run is done, and the next pass reads everything the sources and lines declare."""
     told = None if say is None else (lambda line: say(workspace.mask_every()(line)))
     result = run_pass(workspace, say=told, curators=False, on=_heard(workspace))
     _done(workspace)
@@ -1118,7 +1119,7 @@ def build(workspace: Cerebro, *, say: Callable[[str], None] | None = None) -> Pa
 
 def built_line(articles: int) -> str:
     """The line said after the first run's build."""
-    return f"Built {_n(articles, 'article')} from the preview. The next pass reads the rest: run cerebro serve."
+    return f"Built {_n(articles, 'article')}. The next pass reads the rest: run cerebro serve."
 
 
 def _masked(workspace: Cerebro, result: PassResult) -> PassResult:

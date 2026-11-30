@@ -115,12 +115,11 @@ BY_HAND = "compile --article runs it again whether or not anything moved"
 NEXT_PASS = "What the next pass, cerebro serve --once, would run now:"
 FIRST_RUN = ("The workspace is in its first run: the next cerebro serve --once runs it in place of a pass, and its "
              "curators propose what the wiki holds, which asks a model: their runs are not listed here. If none of "
-             "them proposes anything, it then builds at once from the facts of its preview and runs the writers "
-             "below")
+             "them proposes anything, it then builds at once and runs the writers below")
 FIRST_WAITS = ("The workspace's first run waits for its list to be decided: the next cerebro serve --once shows it and "
                "runs nothing until a person decides it, then builds what was approved")
-FIRST_BUILDS = ("The workspace's first run builds what was approved from the facts of its preview: the next cerebro "
-                "serve --once runs the writers below and no curator, and the pass after it reads the rest")
+FIRST_BUILDS = ("The workspace's first run builds what was approved: the next cerebro serve --once runs the writers "
+                "below and no curator, and the pass after it reads the rest")
 SERVE_HOLDS = "a running cerebro serve would hold it: "
 NOT_DUE = "not due"
 THEN = "=== a second message, in the same request"
