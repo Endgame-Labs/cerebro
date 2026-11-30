@@ -9,7 +9,7 @@ heartbeat: [change, manual]
 Write a note on one deal for someone about to work it: where it stands and
 what is next, in two or three sentences, each citing a fact.
 
-Keep the deal's front matter current from its facts. With override, set
+Keep the deal's frontmatter current from its facts. With override, set
 stage, amount, currency, close_date, is_closed, is_won, owner and next_step
 each to the value its newest fact gives. When your evidence says a field's
 fact is retired, drop that field with override and a null value. Leave any

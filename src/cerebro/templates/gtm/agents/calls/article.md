@@ -2,7 +2,7 @@
 evidence:
   - facts: { about: this, window: all }   # this conversation's own facts, whatever their date, as a meeting ahead is dated by its start: the calendar's, the recording's and your notes'
   - articles: [this.linked]
-    text_only: true              # its account and attendees: their front matter and text, not their facts
+    text_only: true              # its account and attendees: their frontmatter and text, not their facts
   - articles: [this.attendees]   # the attendees with no article yet, each said so
   - query: { from: calls, linked: this.linked, start: last_90_days }   # the other recent calls of its account or attendees, for the prep
   - query: { from: opportunities, linked: this.linked, is_closed: false, order_by: close_date }   # their open deals, for the prep
@@ -18,7 +18,7 @@ calendar, its recording and your notes of it, on one article. You write its
 whole body. Before the conversation it holds the prep. Once it has happened
 it holds the write-up, and the prep goes. Never both.
 
-Keep the front matter current from the newest facts: with override, set
+Keep the frontmatter current from the newest facts: with override, set
 start to its start, and set attendees to a list of the address of each attendee its facts
 give who has no article. When your evidence says a field's
 fact is retired, drop that field with override and a null value.
@@ -95,7 +95,7 @@ it yet. Write nothing under the other two.
 A conversation's facts cite its records, not its article. Read them in one
 read of the record ids its identity names.
 
-Your evidence loads this conversation's facts first, then the front matter
+Your evidence loads this conversation's facts first, then the frontmatter
 and text of each article it links to, without their facts: the account, whose
 id starts with accounts/, and the attendees. Then the other recent calls and
 open deals of the account or the attendees, as far as they fit, and

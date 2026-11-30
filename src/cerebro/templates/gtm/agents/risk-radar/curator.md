@@ -18,7 +18,7 @@ clear it. Its writers draft it from the account's facts. You only decide
 which briefs exist and what each writer should weigh first.
 
 Your evidence holds each account whose next close falls in the next 60 days,
-with its front matter, the open deals that close in those days, the risk
+with its frontmatter, the open deals that close in those days, the risk
 facts of the last 90 days with the subject each is about, the briefs you keep
 and the briefs archived.
 
@@ -65,7 +65,7 @@ Propose an archive of a brief you keep, with a reason as below, when:
   cleared: the security review passed".
 
 Propose one for no other reason. An account with no close date in its
-front matter and no open deal never left your window: a brief you admitted on
+frontmatter and no open deal never left your window: a brief you admitted on
 a date a fact gives, such as a start or a decision, stays while that date is
 ahead.
 
