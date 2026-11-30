@@ -501,7 +501,7 @@ def test_a_refused_login_says_to_log_in_again(org: FakeOrg) -> None:
         plain.get(ACME)
 
 
-def test_a_pass_asks_the_cli_for_its_login_once_and_again_only_when_the_org_refuses_it(org: FakeOrg) -> None:
+def test_each_pass_asks_the_cli_for_its_login_once_and_again_only_when_the_org_refuses_it(org: FakeOrg) -> None:
     logins: list[str] = []
 
     def login() -> tuple[str, str]:  # each call is the CLI asked, about a second on a real one
@@ -510,11 +510,14 @@ def test_a_pass_asks_the_cli_for_its_login_once_and_again_only_when_the_org_refu
 
     connector = SalesforceConnector(salesforce_source(), http=httpx.Client(transport=httpx.MockTransport(org)),
                                     login=login, admitted=landed, now=lambda: NOW, page_size=3)
-    assert len(every_page(connector).records) == len(expected())  # one listing of many pages
+    first = every_page(connector)
+    assert len(first.records) == len(expected())  # one listing of many pages
     assert [connector.get(id).id for id in landed()] == landed()
     assert len(logins) == 1
     org.refuse = lambda soql: (401, "INVALID_SESSION_ID", "Session expired") if len(logins) == 1 else None
     assert connector.get(ACME).id == ACME and len(logins) == 2  # its session lapsed: the CLI is asked once more
+    every_page(connector, first.cursor)
+    assert len(logins) == 3  # the next pass, under the same serve, reads the login the CLI holds now
 
 
 def test_an_org_without_email_message_reads_the_rest_and_says_so_once(org: FakeOrg) -> None:

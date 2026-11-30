@@ -978,7 +978,7 @@ class SalesforceConnector(Connector):
         self._queue: dict[str, list[str]] = {}  # by object, the ids listed or waiting, as a pass gets them
         self._place: dict[str, int] = {}  # each of those no get has read yet, by its place in its object's queue
         self._read: dict[str, dict[str, Any]] = {}  # rows read ahead of their get, one chunk of each object at most
-        self._kept: Any = None  # the login last read, asked of the CLI again only once the org refuses it
+        self._kept: Any = None  # this pass's login, asked of the CLI again only once the org refuses it
         config = json.dumps([source.settings], sort_keys=True, default=str)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
 
@@ -1355,6 +1355,8 @@ class SalesforceConnector(Connector):
     def list(self, since: str | None = None) -> Listing:
         self._read = {}  # a row read ahead serves the pass that read it alone
         state = self._state(since)
+        if state.began is None:  # a pass begins: it reads the login the CLI holds now
+            self._kept = None
         session = self._session()
         scope = sorted(_unique(id18(a) for a in self.admitted()))
         state.began = state.began or _stamp(self.now())
