@@ -35,11 +35,12 @@ import json
 import re
 import zlib
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from decimal import Decimal
 from email.charset import QP, Charset
 from email.header import Header
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -824,6 +825,10 @@ class _Found:
     stamp: str
     whole: bool = False
 
+    @cached_property
+    def short(self) -> str:
+        return _short(self.record.revision)
+
 
 @dataclass
 class _Session:
@@ -831,6 +836,7 @@ class _Session:
     token: str
     version: str
     me: str
+    kept: bool = False  # its login was kept from an earlier use, not read from the CLI just now
 
 
 def _short(revision: str) -> str:
@@ -962,6 +968,7 @@ class SalesforceConnector(Connector):
         self._versions: dict[str, str] = {}
         self._me: dict[str, str] = {}
         self._held: tuple[tuple[str, tuple[str, ...]], list[_Found]] | None = None  # this pass's read of the org
+        self._kept: Any = None  # the login last read, asked of the CLI again only once the org refuses it
         config = json.dumps([source.settings], sort_keys=True, default=str)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
 
@@ -970,8 +977,9 @@ class SalesforceConnector(Connector):
         return f"salesforce source {self.name}: {text}"
 
     def _session(self) -> _Session:
+        kept = self._kept is not None
         try:
-            got = self.login()
+            got = self._kept if kept else self.login()
             token, instance = (got.token, got.instance) if isinstance(got, SfLogin) else got
             parts = urlsplit(instance or "")
         except CliTrouble as trouble:  # a pass names it as the login it could not read
@@ -987,7 +995,9 @@ class SalesforceConnector(Connector):
                 parts.scheme == "https" or (parts.scheme == "http" and local)):
             raise NotLoggedIn(self._say("the login handed over an instance url that is not https: log in again, "
                                         "then list again"))
-        session = _Session(instance.rstrip("/"), token, self._versions.get(instance, ""), self._me.get(instance, ""))
+        self._kept = got
+        session = _Session(instance.rstrip("/"), token, self._versions.get(instance, ""), self._me.get(instance, ""),
+                           kept)
         if not session.version:
             versions = self._get(session, "/services/data/")
             numbers = [v.get("version", "") for v in versions if isinstance(v, dict)] if isinstance(versions, list) \
@@ -1054,6 +1064,11 @@ class SalesforceConnector(Connector):
             self._limited = (self.now() + LIMIT_PAUSE, why)
             raise RequestLimit(self._say(f"the org's api request limit is reached ({why}): this pass stops, and the "
                                          f"next waits its turn"))
+        if session.kept and (reply.status_code == 401 or code == "INVALID_SESSION_ID"):  # the kept login lapsed
+            self._kept = None
+            fresh = self._session()
+            session.instance, session.token, session.kept = fresh.instance, fresh.token, False
+            return self._get(session, path)
         if reply.status_code in (401, 403) or code == "INVALID_SESSION_ID":
             raise self._refused_login(reply.status_code, code, message)
         raise Refused(self._say(f"the org refused a request with status {reply.status_code}"
@@ -1296,7 +1311,7 @@ class SalesforceConnector(Connector):
 
     # -- the cursor
     def _cursor(self, state: _State) -> str:
-        text = json.dumps(asdict(state), sort_keys=True, separators=(",", ":"))
+        text = json.dumps(vars(state), sort_keys=True, separators=(",", ":"))
         return _CURSOR + base64.urlsafe_b64encode(zlib.compress(text.encode())).decode()
 
     def _state(self, cursor: str | None) -> _State:
@@ -1348,12 +1363,12 @@ class SalesforceConnector(Connector):
                 state.stamp = _later(state.stamp, stamp)
         changed, given = [], set()
         for f in found:
-            if f.record.id not in given and state.seen.get(f.record.id, [""])[0] != _short(f.record.revision):
+            if f.record.id not in given and state.seen.get(f.record.id, [""])[0] != f.short:
                 given.add(f.record.id)
                 changed.append(f)
         page = changed[:self.page_size]
         for f in page:
-            state.seen[f.record.id] = [_short(f.record.revision), "" if f.whole else f.stamp]
+            state.seen[f.record.id] = [f.short, "" if f.whole else f.stamp]
         more = len(changed) > len(page)
         if not more:
             for f in found:
