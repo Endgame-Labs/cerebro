@@ -1127,6 +1127,7 @@ def _scored(store: Store, run: Run, editor: Editor) -> None:
 
 # A subagent's run that failed fails the article's whole run, and nothing of it lands.
 SUB_FAILED = "a subagent's run failed, so nothing of the article's run lands"
+SUB_CUT = "a subagent's run stopped at its budget before it handed in text, so nothing of the article's run lands"
 # What a composed article holds when none of its subagents' content stood, nor anything its agent handed in.
 NONE_STAND = "nothing of its subagents' content stood, so the article holds none of their text now"
 REFUSED_PART = "{}: did not start under the cap ("  # how a note opens for a run refused before it started
@@ -1145,9 +1146,11 @@ def _sub_failed(store: Store, composer: Agent, article: str, failed: list[tuple[
     why = "; ".join(f"{sub.id}: run {run.id} {run.status}" + (f": {run.note}" if run.note else "")
                     for sub, run in failed)
     at = stamp(clock())
-    run = Run("", composer.id, article, "failed", note=f"{SUB_FAILED}: {why}",
+    cut = all(run.status == "budget spent" for _, run in failed)  # no failure: what the budget cut waits or fails on
+    status, said = ("budget spent", SUB_CUT) if cut else ("failed", SUB_FAILED)
+    run = Run("", composer.id, article, status, note=f"{said}: {why}",
               started_at=min((r.started_at for _, r in failed if r.started_at), default=at), ended_at=at)
-    _no_model_row(store, composer, article, "failed", at, run.note[:300])
+    _no_model_row(store, composer, article, status, at, run.note[:300])
     compiled.run = run
     return compiled
 

@@ -832,6 +832,9 @@ def test_the_lines_said_of_runs_that_did_not_finish_say_no_section_brain_or_page
     failing = composed(tmp_path / "failing")
     seen += [f"{key}: {why}" for key, why in passes(failing, Unfinished(failing, RISKS, "things/b", times=99), 2)[1]
              .failed.items()]
+    cut = composed(tmp_path / "cut")  # a part that spent its own budget stops the article's run
+    seen += [f"{key}: {why}" for key, why in passes(cut, Unfinished(cut, RISKS, "things/b", how="own"), 1)[0]
+             .failed.items()]
     article = collection(tmp_path / "article", ("a", "b"))
     monkeypatch.setattr(article, "open", opener(article, Unfinished(article, "things/article", "things/a")))
     seen += article.cli(monkeypatch, "agents", "run", "things/article").output.splitlines()
@@ -847,6 +850,7 @@ def test_the_lines_said_of_runs_that_did_not_finish_say_no_section_brain_or_page
     capped.settings("budget: { compilation_daily_usd: 500 }\n")
     _read_caps(workspace, kept, seen.append)
     for wording in ("a subagent's run failed, so nothing of the article's run lands",
+                    "a subagent's run stopped at its budget before it handed in text",
                     "failed   things/article on things/a: run", "Error: things/article: 1 of 2 runs failed",
                     "spent its own budget, not a daily cap", "so serve keeps the caps it read before",
                     "settings.yaml is empty, as a save may leave it for a moment",
