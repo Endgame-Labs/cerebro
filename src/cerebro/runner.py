@@ -1395,7 +1395,7 @@ class _AheadStopped(CerebroError):
 
 class _Early:
     """The model calls of each record's extraction that read the record alone, asked ahead of its turn, for up to
-    `compile.concurrency` records after the one at its turn, while the records are extracted one at a time, in order:
+    `compile.concurrency` records from the one at its turn on, while the records are extracted one at a time, in order:
     what lands, and in what order, is decided at each record's turn. The answers wait in the facts layer's
     call log, which the turn replays. Each record is got whole here, on the pass's own thread, and its turn reads the
     record got here. Each call ahead is checked against the ledger before it starts, and once a cap is met none
@@ -1568,7 +1568,7 @@ def _read_one(workspace: Cerebro, record: Record, listed: _Listed, upcoming: Col
     if decision.act == NOTHING:  # its text is read for nothing: its fields, as listed, still go
         done = _extract_fields(workspace, name, record, result, landed)
     else:
-        early.ahead(upcoming, reach)  # the next records' calls that read them alone, beside this one
+        early.ahead([(record, listed), *upcoming], reach)  # this record first, so the records are got in turn
         done = _extract(workspace, listed.connector, record.id, result, landed, early)
     return READ if done else WAITS if "extraction" in result.stopped else NOT_READ
 

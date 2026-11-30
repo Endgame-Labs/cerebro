@@ -501,7 +501,7 @@ def test_a_refused_login_says_to_log_in_again(org: FakeOrg) -> None:
         plain.get(ACME)
 
 
-def test_a_pass_asks_the_cli_for_its_login_once_and_again_only_when_the_org_refuses_it(org: FakeOrg) -> None:
+def test_each_pass_asks_the_cli_for_its_login_once_and_again_only_when_the_org_refuses_it(org: FakeOrg) -> None:
     logins: list[str] = []
 
     def login() -> tuple[str, str]:  # each call is the CLI asked, about a second on a real one
@@ -510,11 +510,14 @@ def test_a_pass_asks_the_cli_for_its_login_once_and_again_only_when_the_org_refu
 
     connector = SalesforceConnector(salesforce_source(), http=httpx.Client(transport=httpx.MockTransport(org)),
                                     login=login, admitted=landed, now=lambda: NOW, page_size=3)
-    assert len(every_page(connector).records) == len(expected())  # one listing of many pages
+    first = every_page(connector)
+    assert len(first.records) == len(expected())  # one listing of many pages
     assert [connector.get(id).id for id in landed()] == landed()
     assert len(logins) == 1
     org.refuse = lambda soql: (401, "INVALID_SESSION_ID", "Session expired") if len(logins) == 1 else None
     assert connector.get(ACME).id == ACME and len(logins) == 2  # its session lapsed: the CLI is asked once more
+    every_page(connector, first.cursor)
+    assert len(logins) == 3  # the next pass, under the same serve, reads the login the CLI holds now
 
 
 def test_an_org_without_email_message_reads_the_rest_and_says_so_once(org: FakeOrg) -> None:
@@ -742,15 +745,16 @@ def _sf(args: list[str], **_: Any) -> Any:
 
 
 def _waiting(root: Path, org: FakeOrg, tasks: int, wide: bool = False, clock: list[datetime] | None = None) -> Any:
-    """A workspace with a salesforce source under an extraction cap, with `tasks` more logged on Acme, read narrow for
-    the article that keys Acme, or `wide`, every record."""
+    """A workspace with a salesforce source under an extraction cap, with `tasks` more logged on Acme, the newest
+    records, read narrow for the article that keys Acme, or `wide`, every record. Its handler asks records ahead of
+    their turns, as Factoid's does."""
     from cerebro import Cerebro
     from cerebro.article import Identity
     from cerebro.fakes import FakeExtraction, FakeSecrets
 
     for n in range(tasks):
         org.add("Task", {"Subject": f"Call {n}", "Status": "Completed", "AccountId": ACME, "OwnerId": ME,
-                         "ActivityDate": "2026-10-01", "Description": f"Note {n}."})
+                         "ActivityDate": "2026-10-11", "Description": f"Note {n}."})
     (root / "agents" / "accounts").mkdir(parents=True)
     (root / "sources").mkdir()
     (root / "sources" / "crm.yaml").write_text("kind: salesforce\norg: work\n")
@@ -759,7 +763,9 @@ def _waiting(root: Path, org: FakeOrg, tasks: int, wide: bool = False, clock: li
         f"---\nevidence:\n  - facts: {{ {'' if wide else 'about: this, '}window: all }}\n---\n\n# Output\n\n## Summary\n")
     store, clock = _Counted(), clock or [NOW]
     store.create(Identity("accounts/acme", "accounts", "Acme Corp", {"salesforce_id": [ACME]}))
-    workspace = Cerebro(root, store=store, extraction=FakeExtraction(), secrets=FakeSecrets(),
+    extraction = FakeExtraction()
+    extraction.prepare = lambda record, hooks: None  # type: ignore[attr-defined]
+    workspace = Cerebro(root, store=store, extraction=extraction, secrets=FakeSecrets(),
                         http=httpx.Client(transport=httpx.MockTransport(org)), clock=lambda: clock[0])
     workspace.sf_run = _sf
     return workspace
@@ -809,7 +815,8 @@ def test_a_record_read_with_its_chunk_is_the_record_a_get_of_it_alone_gives(org:
     assert "[hidden]" in next(r.body for r in read if r.id == sf_id("00T", 1))
 
 
-def test_a_record_deleted_or_refused_inside_a_chunk_fails_its_own_get_alone(org: FakeOrg) -> None:
+@pytest.mark.parametrize("unanswered", [False, True])
+def test_a_record_deleted_or_refused_inside_a_chunk_fails_its_own_get_alone(org: FakeOrg, unanswered: bool) -> None:
     for n in range(4):
         org.add("Task", {"Subject": f"Call {n}", "AccountId": ACME, "ActivityDate": f"2026-10-0{n + 2}"})
         org.add("Event", {"Subject": f"Meeting {n}", "AccountId": ACME, "ActivityDate": f"2026-10-0{n + 2}"})
@@ -818,8 +825,13 @@ def test_a_record_deleted_or_refused_inside_a_chunk_fails_its_own_get_alone(org:
     tasks, events = ([r.id for r in listed if r.id.startswith(p)] for p in ("00T", "00U"))
     gone, refused = tasks[1], events[2]
     org.delete(gone)
-    org.refuse = lambda soql: (400, "INVALID_FIELD", "a field of this record cannot be read") if refused in soql \
-        else None
+
+    def refuse(soql: str) -> tuple[int, str, str] | None:
+        if unanswered and refused in soql and events[0] in soql:  # the chunk, too long to answer in time
+            raise httpx.ReadTimeout("timed out")
+        return (400, "INVALID_FIELD", "a field of this record cannot be read") if refused in soql else None
+
+    org.refuse = refuse
     got = {}
     for id in [*tasks, *events]:
         try:

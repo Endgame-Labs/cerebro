@@ -1,8 +1,7 @@
 # syntax=docker/dockerfile:1
 # A workspace served over HTTP. See docs/deploy.md. Build from the base folder:
 #   docker build -t cerebro .
-# Every package comes as uv.lock pins it, with no token and no login: from PyPI, and Factoid from its public
-# repository while the pin names a commit.
+# Every package comes from PyPI as uv.lock pins it, Factoid too, with no token and no login.
 
 # The build runs on the full image and the image that runs is the slim one.
 ARG BUILD_IMAGE=python:3.13
