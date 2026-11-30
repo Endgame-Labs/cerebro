@@ -116,7 +116,7 @@ def test_an_agent_gets_a_persons_facts_from_a_facts_query_on_their_article_and_m
     workspace = quickstart(tmp_path / "workspace")
     seen: list[Any] = []
     query, _ = agent_surface(workspace.lookup, Caller("accounts/subagents/stakeholders", "agent"), seen)
-    found = query("facts", {"articles": "projects/harbor"})
+    found = query("facts", {"about": "projects/harbor"})
     assert sorted(f["text"] for f in found["items"]) == sorted(NOTE.split("\n\n"))
     assert sorted(f.id for f in seen) == sorted(f["id"] for f in found["items"])
 

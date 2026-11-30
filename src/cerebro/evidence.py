@@ -64,7 +64,7 @@ from .errors import CerebroError
 from .facts import FIELD_KIND, LIVE, REPLACED, Fact, earlier_save, said_last, stated_on
 from .file import File
 from .identity import follow, redirects
-from .lookup import Lookup, QueryResult, own_label, reads
+from .lookup import Lookup, QueryResult, links, own_label, reads
 from .models import Decider, DecisionError, DecisionTooLarge, ModelSpec, YesNo, wire_id
 from .records import WAITING, proposal_from, set_by
 from .rendered import MARK
@@ -1139,10 +1139,7 @@ class _Gatherer:
         if value == "this":
             return [self.need_this(n, line)]
         article = self.this_article(n, line)
-        prop = fields(article).get(name) if article is not None else None
-        values = prop.value if prop is not None else None
-        values = values if isinstance(values, list) else [values]
-        return [self.followed(_id(v)) for v in values if isinstance(v, str) and v.strip()]
+        return [self.followed(id) for id in links(article, name)] if article is not None else []
 
     def followed(self, id: str) -> str:
         """The id a link to `id` reads: the article its merges lead to, or `id` itself."""
@@ -1159,15 +1156,18 @@ class _Gatherer:
             if str(key).lower() == "limit":
                 limit = value
                 continue
-            ids = self.anchor(n, line, value) if isinstance(value, str) else None
-            if ids is None:
+            listed = value if isinstance(value, list) else [value]  # such as about: [this, this.linked]
+            anchored = [self.anchor(n, line, v) if isinstance(v, str) else None for v in listed]
+            ids = [id for v, found in zip(listed, anchored) for id in (found if found is not None else [v])]
+            if all(found is None for found in anchored):
                 resolved[key] = value
             elif not ids:
                 entry = Evidence(spelled[:1].upper() + spelled[1:], spelled=spelled)
-                entry.notes.append(f"{key} {value} names no article, so the query matches nothing")
+                shown = ", ".join(map(str, listed))
+                entry.notes.append(f"{key} {shown} names no article, so the query matches nothing")
                 return entry
             else:
-                resolved[key] = ids[0] if len(ids) == 1 else ids
+                resolved[key] = ids[0] if len(ids) == 1 and not isinstance(value, list) else ids
         windowed = any(is_window(v) for v in filters.values())
         on = f", as of {_day(pinned(self.now))}" if windowed and self.now else ""
         heading = spelled[:1].upper() + spelled[1:] + on
@@ -1195,8 +1195,8 @@ class _Gatherer:
         shown = {k: v for k, v in args.items() if not (k == "latest" and every)}
         spelled = "facts" + (f", {_describe(shown)}" if shown else "") + (
             ", every revision of each record" if every else "")
-        entry = self.query(n, line, "facts", {"articles": "this", **args}, spelled)
-        if "articles" not in args and self.this is not None:
+        entry = self.query(n, line, "facts", {"about": "this", **args}, spelled)
+        if args.get("about", "this") == "this" and self.this is not None:
             entry.notes += self.retired(self.this)
         return entry
 
@@ -1252,7 +1252,7 @@ class _Gatherer:
                     continue
                 entry.items.append(self.front_and_text(article, own))
                 if not text_only:
-                    facts = self.lookup.query(self.caller, "facts", {"articles": id})
+                    facts = self.lookup.query(self.caller, "facts", {"about": id})
                     entry.items += [self.fact(f, facts) for f in facts.items]
         return self.keep(n, line, entry, articles) if "keep" in line.options else entry
 

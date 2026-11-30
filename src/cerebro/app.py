@@ -1316,9 +1316,8 @@ class Cerebro:
             for line in agent.evidence:
                 args = line.args if isinstance(line.args, dict) else {}
                 if line.kind == "facts" or (line.kind == "query" and args.get("from") == "facts"):
-                    for key in ("classes", "kind"):
-                        value = args.get(key)
-                        kinds += [str(v) for v in (value if isinstance(value, list) else [value] if value else [])]
+                    value = args.get("classes")
+                    kinds += [str(v) for v in (value if isinstance(value, list) else [value] if value else [])]
             wanted[f"agents/{agent.id}.md"] = kinds
         return kind_notices(wanted, self.extraction.kinds(), held)
 

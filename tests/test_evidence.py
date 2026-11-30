@@ -75,7 +75,7 @@ class StandIn(Lookup):
         self.calls.append(("query", caller, source, filters, limit))
         self.orders.append((order_by, descending))
         if source == "facts":
-            ids = filters.get("articles")
+            ids = filters.get("about")
             items: list[Any] = sorted({f.id: f for key, fs in self.facts.items() for f in fs
                                        if ids in (None, key) or (isinstance(ids, list) and key in ids)}.values(),
                                       key=lambda f: f.at, reverse=True)
@@ -122,10 +122,10 @@ def test_each_line_is_a_thin_call_onto_the_lookup_as_the_agent_with_windows_pass
     me = Caller("meetings/prep", "agent")
     assert {call[1] for call in lookup.calls} == {me}
     assert [c for c in lookup.calls if c[0] == "query"] == [
-        ("query", me, "facts", {"articles": "things/alder"}, None),
-        ("query", me, "facts", {"articles": "people/jane"}, None),
+        ("query", me, "facts", {"about": "things/alder"}, None),
+        ("query", me, "facts", {"about": "people/jane"}, None),
         ("query", me, "calls", {"account": "things/alder", "starts": "last_90_days"}, None),
-        ("query", me, "facts", {"articles": "meetings/qbr", "window": "last_365_days", "classes": ["timeline"]}, None)]
+        ("query", me, "facts", {"about": "meetings/qbr", "window": "last_365_days", "classes": ["timeline"]}, None)]
     assert lookup.orders[2:4] == [("starts", True), (None, False)]  # order_by orders the line, newest first
     assert [e.heading for e in evidence] == [
         "Articles this.account, this.attendees, this.sponsor",
@@ -157,7 +157,7 @@ def test_an_agent_never_reads_text_it_or_the_other_writers_of_its_run_wrote(tmp_
     assert "Birch Yard has a sponsor." in text and "Birch Yard is mine." not in text
 
 
-def test_a_query_line_on_facts_takes_a_list_of_classes_or_kinds_as_a_facts_line_does(tmp_path: Path) -> None:
+def test_a_query_line_on_facts_takes_a_list_for_classes_about_and_source(tmp_path: Path) -> None:
     from cerebro.connector import Record
     from cerebro.fakes import FakeExtraction, MemoryStore
     from cerebro.lookup import StoreLookup
@@ -166,25 +166,24 @@ def test_a_query_line_on_facts_takes_a_list_of_classes_or_kinds_as_a_facts_line_
     for kind in ("alpha", "beta", "gamma"):
         extraction.extract(Record(id=kind, source="local", revision="1", body=f"A {kind} fact.", fields={"kind": kind}))
     reader = agent(tmp_path, "parts/article.md", "evidence:\n  - query: { from: facts, classes: [alpha, beta] }\n"
-                   "  - query: { from: facts, kind: [gamma] }\n")
-    both, one = gather(reader, StoreLookup(MemoryStore(), extraction), {}, this="parts/one")
-    assert sorted(c.source for c in both.citations) == ["alpha", "beta"] and [c.source for c in one.citations] == [
-        "gamma"]
-    with pytest.raises(AgentFileError, match=r"evidence 1, query kind is not a class or a list of them"):
-        agent(tmp_path, "parts/article.md", "evidence:\n  - query: { from: facts, kind: [{ a: b }] }\n")
+                   "  - query: { from: facts, about: [things/a, things/b], source: [notes, mail] }\n")
+    both = gather(reader, StoreLookup(MemoryStore(), extraction), {}, this="parts/one")[0]
+    assert sorted(c.source for c in both.citations) == ["alpha", "beta"]
+    with pytest.raises(AgentFileError, match=r"evidence 1, query filter kind takes one value, not a list"):
+        agent(tmp_path, "parts/article.md", "evidence:\n  - query: { from: facts, kind: [gamma] }\n")
 
 
 def test_an_article_about_another_reads_it_its_fields_and_its_summary_and_a_limit_is_said(tmp_path: Path) -> None:
     brief = article("risk-radar/alder", {"linked": ["things/alder"]})
     deal = article("opportunities/alder-renewal", {"account": "things/alder", "is_closed": False})
     sponsor = agent(tmp_path, "risk-radar/subagents/sponsor.md", "evidence:\n"
-                    "  - query: { from: facts, limit: 2, articles: this.linked, classes: risk_objection }\n"
+                    "  - query: { from: facts, limit: 2, about: this.linked, classes: risk_objection }\n"
                     "  - query: { from: opportunities, account: this.linked, is_closed: false }\n"
                     "  - articles: [this.linked]\n    summary: Overview\n"
                     "  - articles: [this.linked]\n    text_only: true\n")
     lookup = StandIn([ALDER, brief, deal], FACTS)
     evidence = gather(sponsor, lookup, {}, this="risk-radar/alder")
-    assert next(c for c in lookup.calls if c[0] == "query")[2:] == ("facts", {"articles": "things/alder",
+    assert next(c for c in lookup.calls if c[0] == "query")[2:] == ("facts", {"about": "things/alder",
                                                                                "classes": "risk_objection"}, 2)
     assert evidence[0].lines[-1] == ("filtered by what this entry names and kept by its limit the newest 2 of the 3 "
                                      "it matched, so 1 were not read")
@@ -240,11 +239,11 @@ def test_preload_stops_at_the_first_item_that_does_not_fit_and_fills_the_cap_exa
 def test_preload_keeps_the_file_order_loads_each_fact_once_and_says_what_it_left_out(tmp_path: Path) -> None:
     many = {"things/alder": [fact(f"f_{n:02}", f"2026-10-{n:02}T00:00:00Z", f"notes:{n % 3}") for n in range(1, 31)]}
     writer = agent(tmp_path, "things/subagents/work-streams.md", "evidence:\n"
-                   "  - query: { from: facts, articles: this, classes: timeline, limit: 5 }\n"
+                   "  - query: { from: facts, about: this, classes: timeline, limit: 5 }\n"
                    "  - facts: { window: last_365_days }\n  - query: { from: things }\n")
     lookup = StandIn([ALDER, article("things/birch-yard", {"name": "Birch Yard"})], many)
     roomy = gather(writer, lookup, {}, this="things/alder")
-    assert [e.heading for e in roomy][:2] == ["Query from facts, articles this, classes timeline, limit 5",
+    assert [e.heading for e in roomy][:2] == ["Query from facts, about this, classes timeline, limit 5",
                                               "Facts, window last_365_days"]
     assert [line[4:8] for line in roomy[0].lines[:5]] == ["f_30", "f_29", "f_28", "f_27", "f_26"]
     assert "f_30" not in "".join(roomy[1].lines) and len(roomy[1].lines) == 25  # loaded once, in the first entry

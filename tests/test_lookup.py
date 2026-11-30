@@ -62,10 +62,8 @@ def test_a_query_of_facts_keeps_a_speaker_by_the_whole_name_and_says_why_a_side_
     assert [f.record for f in lookup.query(YOU, "facts", {"record": "call-2", "kind": "note"}).items] == ["call-2"]
     assert lookup.query(YOU, "facts", {"kind": "risk"}).count == 0
     assert [f.record for f in lookup.query(YOU, "facts", {"text": "he asked for a demo."}).items] == ["call-3"]
-    none = lookup.query(YOU, "facts", {"about": "pri"})
-    assert none.count == 0 and "but one holds 'pricing', which starts with 'pri'" in none.warnings[0]
-    by_about = lookup.query(YOU, "facts", {"about": "case"})  # newest first, not best match first
-    assert [f.record for f in by_about.items] == ["call-3", "call-2", "call-1"]
+    words = lookup.query(YOU, "facts", {"about": "case"})  # words are a path that names no article
+    assert words.count == 0 and words.warnings[0].startswith("about case names no article")
 
 
 def test_read_takes_ids_as_json_text_and_refuses_one_with_tool_call_markup() -> None:
@@ -210,22 +208,6 @@ def test_matching_ranks_only_the_collection_it_names() -> None:
         store.write_compilation(Compilation(id, "Overview", "The renewal is on track.", by="w"))
     found = StoreLookup(store).query(Caller("you", "person"), "things", matching="renewal")
     assert [a.identity.id for a in found.items] == ["things/alder"] and found.best_first
-
-
-def test_a_facts_filter_that_gives_kind_and_classes_applies_both_or_refuses_in_one_line() -> None:
-    import pytest
-
-    from cerebro.lookup import OperationError
-
-    extraction = FakeExtraction(kinds=["risk_objection", "next_step"])
-    extraction.extract(Record(id="memo", source="notes", revision="1", at="2026-11-01T09:00:00Z",
-                              body="Vega worries the budget is a risk.\n\nThe next step is a demo on 3 March."))
-    lookup = StoreLookup(MemoryStore(), extraction, clock=lambda: NOW)
-    you = Caller("you", "person")
-    both = lookup.query(you, "facts", {"kind": ["risk_objection", "next_step"], "classes": ["next_step"]})
-    assert [item["kind"] if isinstance(item, dict) else item.kind for item in both.items] == ["next_step"]
-    with pytest.raises(OperationError, match="share no kind, so no fact could match both"):
-        lookup.query(you, "facts", {"kind": "risk_objection", "classes": "next_step"})
 
 
 def test_a_query_of_a_collection_no_agent_keeps_says_there_is_none_and_names_those_there_are() -> None:

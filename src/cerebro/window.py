@@ -8,6 +8,7 @@ is set: nothing here reads the clock. The names:
 - `this_quarter`, `last_quarter` and `next_quarter`, calendar quarters in the given zone.
 - `this_fiscal_quarter`, `last_fiscal_quarter`, `next_fiscal_quarter`, `this_fiscal_year`, `last_fiscal_year` and
   `next_fiscal_year`, counted from the month the fiscal year starts. With no start given they are an error.
+- `all`, every time there is.
 
 A time with an offset falls in a window when its instant does. A date is a whole day in the zone, and falls in a
 window when any part of it does, but in `before_last_N_days` only when all of it does: the day N days back, part of
@@ -24,11 +25,12 @@ from datetime import UTC, date, datetime, timedelta, tzinfo
 from .clock import pinned
 from .errors import CerebroError
 
-__all__ = ["NAMES", "Span", "WindowError", "holds", "is_window", "read_time", "shaped", "span"]
+__all__ = ["ALL", "NAMES", "Span", "WindowError", "holds", "is_window", "read_time", "shaped", "span"]
 
 NAMES = ("last_N_days, next_N_days or before_last_N_days for a whole N from 1 to 999999, this_quarter, last_quarter "
          "or next_quarter, or this_fiscal_quarter, last_fiscal_quarter, next_fiscal_quarter, this_fiscal_year, "
          "last_fiscal_year or next_fiscal_year")
+ALL = "all"
 DAYS = re.compile(r"(last|next|before_last)_([1-9][0-9]{0,5})_days")
 QUARTERS = {"this_quarter": 0, "last_quarter": -1, "next_quarter": 1}
 FISCAL = {"this_fiscal_quarter": ("q", 0), "last_fiscal_quarter": ("q", -1), "next_fiscal_quarter": ("q", 1),
@@ -55,7 +57,7 @@ class Span:
 def is_window(value: object) -> bool:
     """Whether a value is a window Cerebro reads, such as `last_30_days` or `this_fiscal_year`."""
     key = value.strip().lower() if isinstance(value, str) else ""
-    return key in QUARTERS or key in FISCAL or DAYS.fullmatch(key) is not None
+    return key == ALL or key in QUARTERS or key in FISCAL or DAYS.fullmatch(key) is not None
 
 
 def shaped(value: object) -> bool:
@@ -77,6 +79,8 @@ def span(name: str, now: datetime, zone: tzinfo, fiscal_start: int | None = None
         raise WindowError("a window is read at a time with a zone, and this one has none: pass an aware datetime")
     key = name.strip().lower()
     now = pinned(now.astimezone(zone))
+    if key == ALL:
+        return Span(key, None, datetime.max.replace(tzinfo=UTC))
     if days := DAYS.fullmatch(key):
         n = timedelta(days=int(days[2]))
         earliest, latest = datetime(1, 1, 2, tzinfo=UTC), datetime(9999, 12, 30, tzinfo=UTC)

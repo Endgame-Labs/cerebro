@@ -65,7 +65,7 @@ def test_a_fact_an_article_reads_by_key_shows_its_source_record_time_status_and_
     workspace.run_once(agents=False)
 
     async def calls(client: Client) -> Any:
-        return await client.call_tool("query", {"from": "facts", "articles": "desks/all"})
+        return await client.call_tool("query", {"from": "facts", "about": "desks/all"})
 
     [item] = over_mcp(workspace, calls).structured_content["items"]
     assert item["of_this_workspaces_own_side"] == "Kim Vale"
@@ -147,19 +147,18 @@ def test_the_request_log_keeps_each_argument_sent_and_cuts_a_long_one_at_one_kib
 def test_a_facts_query_that_matches_nothing_names_the_filters_that_left_none(tmp_path: Path) -> None:
     async def calls(client: Client) -> list[Any]:
         return [await client.call_tool("query", {"from": "facts", **filters}) for filters in (
-            {"kind": "decision"}, {"articles": "projects/vega"}, {"articles": "projects/apollo", "window": "next_7_days"},
+            {"kind": "decision"}, {"about": "projects/vega"}, {"about": "projects/apollo", "window": "next_7_days"},
             {"dew": "next_30_days"}, {"since": "last_7_days"},
-            {"latest": False, "articles": "projects/orion"})]
+            {"latest": False, "about": "projects/vega"})]
 
     workspace = workspace_at(tmp_path / "workspace")
     replies = over_mcp(workspace, calls)
     assert [reply.structured_content["warnings"] for reply in replies] == [
-        ["no fact matches kind: decision"], ["no fact matches articles: projects/vega"],
-        ["no fact matches articles: projects/apollo, window: next_7_days"], ["no fact has a field dew: check its name"],
-        ["no fact matches since: last_7_days"], ["no fact matches latest: false, articles: projects/orion"]]
-    assert workspace.query(YOU, "facts", {"articles": ["projects/vega", "projects/orion"]}).warnings == [
-        "no fact matches articles: projects/vega, projects/orion"]
-    assert workspace.query(YOU, "facts", {"articles": []}).warnings == ["no fact matches articles: []"]
+        ["no fact matches kind: decision"], ["no fact matches about: projects/vega"],
+        ["no fact matches about: projects/apollo, window: next_7_days"], ["no fact has a field dew: check its name"],
+        ["no fact matches since: last_7_days"], ["no fact matches latest: false, about: projects/vega"]]
+    assert workspace.query(YOU, "facts", {"about": ["projects/vega", "projects/orion"]}).warnings == [
+        "no fact matches about: projects/vega, projects/orion"]
     (tmp_path / "bare").mkdir()
     (tmp_path / "bare" / "settings.yaml").write_text("{}\n")
     with Cerebro(tmp_path / "bare", store=MemoryStore(), extraction=FakeExtraction()) as bare:

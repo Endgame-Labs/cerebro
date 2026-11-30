@@ -186,7 +186,7 @@ def client_half(url: str, token: str, revoke: Any, logs: Any, store_file: Path |
     body, now, linked, began = "", was, [], time.monotonic()
     while time.monotonic() - began < WAIT:
         now, body = written(call(url, token, "read", {"ids": [ARTICLE]}))
-        linked = [f["id"] for f in call(url, token, "query", {"from": "facts", "articles": ARTICLE,
+        linked = [f["id"] for f in call(url, token, "query", {"from": "facts", "about": ARTICLE,
                                                               "limit": 200}).get("items", [])]
         if now != was and fact in linked:
             break

@@ -267,14 +267,11 @@ def test_window_selects_facts_and_log_lines_by_when_they_happened(parts: tuple[L
     assert lookup.query(YOU, "facts", {"window": "last_7_days"}).count == 0
 
 
-def test_a_query_of_facts_keeps_those_an_article_reads_or_holding_a_word(parts: tuple[Lookup, Store]) -> None:
+def test_a_query_of_facts_about_an_article_keeps_those_it_reads(parts: tuple[Lookup, Store]) -> None:
     lookup, _ = parts
     fact = lookup.query(YOU, "facts", {"record": "memo-1"}).items[0]
-    assert lookup.query(YOU, "facts", {"articles": "articles/projects/apollo.md"}).items == [fact]
-    assert lookup.query(YOU, "facts", {"articles": "projects/vega"}).count == 0
-    assert lookup.query(YOU, "facts", {"about": "moved"}).items == [fact]
-    with pytest.raises(OperationError, match="holds no word to search by"):
-        lookup.query(YOU, "facts", {"about": "to"})
+    assert lookup.query(YOU, "facts", {"about": "articles/projects/apollo.md"}).items == [fact]
+    assert lookup.query(YOU, "facts", {"about": "projects/vega"}).count == 0
 
 
 def test_a_query_that_matches_nothing_says_why(parts: tuple[Lookup, Store]) -> None:

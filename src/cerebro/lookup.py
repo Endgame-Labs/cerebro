@@ -14,7 +14,7 @@ seam, and `StoreLookup` answers it over a store, the facts layer, and the kinds 
   the facts of every document, as `Documents` tells one, whatever their date.
 - `read` gives up to 20 articles whole, or facts by id or by record. An outside caller and an agent get an article's
   text and the facts last said since it was written, never all of its facts: `query` with `from: facts` and
-  `articles: <id>` gives those, as `reads` reads them. `about` gives the article's facts that hold one of its words.
+  `about: <id>` gives those, as `reads` reads them. `about` gives the article's facts that hold one of its words.
 
 A fact whose subject its record marks as the workspace's own side, under `ours:<source>`, is labelled so in every
 reply, as `own_side` gives it.
@@ -34,9 +34,10 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, tzinfo
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
@@ -84,8 +85,8 @@ from .window import Span, WindowError, holds, read_time, shaped, span
 
 __all__ = [
     "ACTS", "CALLER_KINDS", "LOGS", "MAX_READ", "OPERATIONS", "ORDER_FIELDS", "REQUESTS", "Caller", "CallerError",
-    "DecideResult", "Decision", "FindResult", "Lookup", "OperationError", "QueryResult", "ReadResult", "RetractResult",
-    "StoreLookup", "TellResult", "about_terms", "narrow", "own_label", "reads",
+    "DecideResult", "Decision", "FindResult", "Lookup", "Named", "OperationError", "QueryResult", "ReadResult", "RetractResult",
+    "StoreLookup", "TellResult", "about_terms", "links", "named", "narrow", "own_label", "reads",
 ]
 
 ACTS = ("admit", "edit", "archive", "merge", "split")  # what a caller changes articles with, as a curator does
@@ -402,15 +403,17 @@ def _no_order(what: str, order_by: str, held: list[str]) -> str:
             + (f", or order by one they hold, such as {', '.join(held[:5])}" if held else ""))
 
 
+def _spelled(value: Any) -> str:
+    """A filter's value as a line spells it: a list as its items, and a boolean or an empty value as JSON writes it."""
+    if isinstance(value, list) and value:
+        return ", ".join(_spelled(v) for v in value)
+    return json.dumps(value) if isinstance(value, bool) or value in ("", [], None) else str(value)
+
+
 def _filters_left_none(what: str, filters: dict[str, Any]) -> str:
     """Why a query matched nothing when no check of one filter says: every filter given, so the line stays the same
-    while the data moves, a list as its items and a boolean or an empty value as JSON writes it."""
-    def spelled(value: Any) -> str:
-        if isinstance(value, list) and value:
-            return ", ".join(spelled(v) for v in value)
-        return json.dumps(value) if isinstance(value, bool) or value in ("", [], None) else str(value)
-
-    return f"no {what} matches {', '.join(f'{k}: {spelled(v)}' for k, v in filters.items())}"
+    while the data moves."""
+    return f"no {what} matches {', '.join(f'{k}: {_spelled(v)}' for k, v in filters.items())}"
 
 
 def _fact_fields(fact: Fact) -> dict[str, Any]:
@@ -424,6 +427,50 @@ def _side(quote: Quote) -> str:
     """The side of a conversation a quote was said on: `yours`, `theirs`, or `unknown` when it records none."""
     side = quote.side.lower()
     return side if side in SIDES else "unknown"
+
+
+@dataclass
+class Named:
+    """What an `about:` value names: the articles of the working set, by id, and the keys it reaches, those articles'
+    and any it gives as keys."""
+
+    articles: list[str] = field(default_factory=list)
+    keys: dict[str, list[str]] = field(default_factory=dict)
+
+
+GLOB = re.compile(r"[*?\[]")
+
+
+def links(article: Article, name: str) -> list[str]:
+    """The ids an article's field `name` links to, such as `linked`: each of its values that is text, as a path."""
+    return [_path(v) for v in _held(article, name) if isinstance(v, str) and v.strip()]
+
+
+def named(store: Store, about: Any, own: Sequence[Article] = ()) -> Named:
+    """What an `about:` value names, the one reading of it: keys, a map such as `{ project: Atlas }`, or one or a list
+    of `this`, a field of it such as `this.linked`, an article's path, or a glob of paths such as `things/*`. `this`
+    names `own`, the articles an agent writes, and `this.<field>` the articles their field links to. Each path is
+    followed through merges, and only an article of the working set is named."""
+    if isinstance(about, dict):
+        return Named([], {str(key): [str(v) for v in _listed(values) or []] for key, values in about.items()})
+    moved, ids = redirects(store), []
+    for one in _listed(about) or []:
+        head, dot, name = one.strip().partition(".")
+        if head == "this":
+            ids += [a.identity.id for a in own] if not dot else [id for a in own for id in links(a, name)]
+        elif wild := GLOB.search(pattern := _path(one)):
+            start = pattern[:wild.start()]  # only the collections this reaches can hold a match
+            ids += [a.identity.id for c in store.collections() if f"{c}/".startswith(start) or start.startswith(f"{c}/")
+                    for a in store.query(c) if fnmatchcase(a.identity.id, pattern)]
+        else:
+            ids.append(_path(one))
+    found = [a for id in dict.fromkeys(follow(id, moved) for id in ids)
+             if (a := store.article(id)) is not None and in_working_set(a.identity)]
+    keys: dict[str, list[str]] = {}
+    for article in found:
+        for key, values in article.identity.keys.items():
+            keys[key] = list(dict.fromkeys([*keys.get(key, []), *values]))
+    return Named([a.identity.id for a in found], keys)
 
 
 def reads(store: Store, extraction: Extraction, ids: str | list[str], **filters: Any) -> list[Fact]:
@@ -686,7 +733,7 @@ class StoreLookup(Lookup):
         app_kind = source in self.kinds and source not in LOGS
         if LINKED in filters and (source == "facts" or source in LOGS or app_kind):
             raise OperationError(f"query: linked keeps the articles of a collection that point at an article, and "
-                                 f"{source} is no collection: query from a collection, or from facts with articles: "
+                                 f"{source} is no collection: query from a collection, or from facts with about: "
                                  "<id> for the facts an article reads")
         if not source and matching is not None:
             result = self._everything(matching, filters, where, order_by)
@@ -1087,36 +1134,34 @@ class StoreLookup(Lookup):
         return result
 
     def _facts(self, filters: dict[str, Any], windows: dict[str, Span]) -> tuple[list[Fact], list[str]]:
-        """The facts the filters keep, and the warnings. With `articles`, those the articles it names read, as
-        `reads` reads them."""
+        """The facts the filters keep, and the warnings. With `about`, those of what it names, as `named` reads it:
+        the facts the articles it names read, as `reads` reads them, or those that carry one of the keys it gives."""
         if self.extraction is None:
             raise OperationError("query: from facts needs a facts layer, and this workspace has none: query a collection")
         rest = dict(filters)
         about, speaker, side = rest.pop("about", None), rest.pop("speaker", None), rest.pop("speaker_side", None)
-        latest, linked_to = rest.pop("latest", True), rest.pop("articles", None)
-        kind, classes = rest.pop("kind", None), rest.pop("classes", None)
-        kinds = _listed(kind) if classes is None else _listed(classes)
-        if kind is not None and classes is not None:  # both apply
-            kinds = [k for k in _listed(kind) or [] if k in (_listed(classes) or [])]
-            if not kinds:
-                raise OperationError(f"query: kind {kind!r} and classes {classes!r} share no kind, so no fact could "
-                                     "match both: pass one of them")
+        latest, sources, classes = rest.pop("latest", True), _listed(rest.pop("source", None)), rest.pop("classes", None)
         warnings: list[str] = []
-        terms = about_terms(str(about)) if about is not None else None
-        if terms == []:
-            raise OperationError(f"query: {_no_terms(str(about))}: pass a word of three letters or more")
         if isinstance(side, list) or (side is not None and str(side).lower() not in SIDES):
             raise OperationError(f"query: speaker_side takes one of {', '.join(SIDES)}, and got {side!r}: pass one")
-        passed = ("source", "record", "since")  # handed to the facts layer
+        passed = ("record", "since")  # handed to the facts layer
         given = {k: rest.pop(k) for k in passed if k in rest and k not in windows}
         documents = str(given.get("record", "")).strip().lower() == DOCUMENT
-        read = {"source": given.get("source"), "record": None if documents else given.get("record"),
-                "since": given.get("since"), "kinds": kinds, "latest": not _false(latest)}
-        if linked_to is not None:
-            paths = linked_to if isinstance(linked_to, list) else [linked_to]
-            found = reads(self.store, self.extraction, [_path(str(path)) for path in paths], **read)
-        else:
+        read = {"source": sources[0] if sources and len(sources) == 1 else None,
+                "record": None if documents else given.get("record"), "since": given.get("since"),
+                "kinds": _listed(classes), "latest": not _false(latest)}
+        if about is None:
             found = self.extraction.facts(**read)
+        elif (what := named(self.store, about)).articles:
+            found = reads(self.store, self.extraction, what.articles, **read)
+        elif isinstance(about, dict):
+            found = self.extraction.facts(keys=what.keys, **read)
+        else:
+            found = []
+            warnings.append(f"about {_spelled(about)} names no article, so no fact matched: pass an "
+                            "article's path, a glob of paths or keys, and search by words with matching")
+        if sources:
+            found = [f for f in found if f.source in sources]
         if documents:
             told = Documents(self.root)
             found = [f for f in found if told.holds(f.source, f.record)]
@@ -1132,11 +1177,6 @@ class StoreLookup(Lookup):
             found = [f for f in found if any(_side(q) == str(side).lower() for q in f.quotes)]
             if not found:
                 warnings += self._side_warning(str(side).lower())
-        if terms is not None:
-            kept = narrow(found, terms, ranked=False)
-            if found and not kept:
-                warnings.append(_none_matched(str(about), "the query", found, terms))
-            found = kept
         if not found:
             warnings += [f"no fact has a field {k}: check its name" for k in rest
                          if k != "window" and k not in FACT_FIELDS and k not in passed]
