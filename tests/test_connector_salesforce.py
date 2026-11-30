@@ -636,8 +636,10 @@ def test_a_record_of_any_kind_deleted_since_is_removed(org: FakeOrg) -> None:
     assert sorted(every_page(connector, cursor).removed) == sorted(gone)
 
 
-def test_read_wide_a_record_no_article_keys_is_removed_once_deleted(org: FakeOrg) -> None:
-    connector = make(org, admitted=[ME], wide=lambda: True)  # only the user is handed in
+@pytest.mark.parametrize("handed", [[ME], []])  # only the user, or nothing, as in a new workspace
+def test_read_wide_a_record_no_article_keys_is_removed_once_deleted(org: FakeOrg, handed: list[str]) -> None:
+    connector = make(org, wide=lambda: True)
+    connector.admitted = lambda: handed
     cursor = every_page(connector).cursor
     gone = [sf_id("003", 1), sf_id("00T", 1)]
     for id in gone:
