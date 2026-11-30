@@ -91,9 +91,8 @@ def test_check_lists_and_gets_a_files_source_with_no_model_and_keeps_nothing(tmp
     before = _kept(root, "notes")
     done = _check(root, "notes")
     assert done.exit_code == 0, done.output
-    assert done.output.splitlines()[1:] == [
-        ("listed    notes: 2 records from the start: it reads all of its history unasked, and a line with no window "
-         "reaches all of its history"),
+    assert done.output.splitlines()[1].startswith("listed    notes: 2 records from ")
+    assert done.output.splitlines()[2:] == [
         "record    notes/kickoff.md  facts  for the next pass",
         "record    notes/sub/old.md  facts  for the next pass",
         ("waiting   2 records wait for the next pass: cerebro serve --once or cerebro distill --source notes takes "
@@ -118,8 +117,7 @@ def test_check_lists_from_the_cursor_the_last_pass_kept_so_it_shows_what_waits(t
          "it in")]
     whole = _check(root, "notes", "--all")
     assert whole.exit_code == 0, whole.output
-    assert whole.output.splitlines()[1] == ("listed    notes: 3 records from the start: it reads all of its history "
-                                            "unasked, and a line with no window reaches all of its history")
+    assert whole.output.splitlines()[1].startswith("listed    notes: 3 records from ")  # not from the cursor
     assert whole.output.splitlines()[-1] == ("found     3 records in the whole window, of which the next pass takes "
                                              "in only what changed since the cursor it kept: check without --all "
                                              "to see those")
@@ -425,10 +423,8 @@ def test_a_record_nothing_reaches_is_not_named_and_once_a_line_reaches_it_it_is_
                       {"notes/beta.md": "Date: 2026-11-02\nTopic: beta\n\nBeta shipped.\n"})
     before = _check(root, "notes")
     assert before.exit_code == 0, before.output
-    assert before.output.splitlines()[1:] == [
-        ("listed    notes: 1 record from the start: it reads nothing unasked, and a line with no window reaches all of "
-         "its history"),
-        "waiting   none: the next pass has nothing of notes to take in"]
+    assert before.output.splitlines()[1].startswith("listed    notes: 1 record from ")
+    assert before.output.splitlines()[2:] == ["waiting   none: the next pass has nothing of notes to take in"]
     with Cerebro(root, extraction=FakeExtraction()) as workspace:
         first = workspace.run_once(agents=False)
         assert first.read == 0 and [r.id for r in workspace.store.unread("notes")] == ["notes/beta.md"]
@@ -460,17 +456,20 @@ def test_every_line_is_masked_the_workspace_line_and_a_refusal_included(tmp_path
         assert done.output.splitlines()[-1].startswith(f"Error: sources/{name}.yaml ") and "[secret]" in done.output
 
 
-@pytest.mark.parametrize(("lines", "floor", "default"), [
-    ("", "all of its history", "all of its history"),
-    ("ingest: none\ndefault_window: last_30_days\n", "nothing", "last_30_days"),
-    ("ingest: [last_7_days, next_7_days]\ndefault_window: last_30_days\n", "last_7_days and next_7_days", "last_30_days")])
-def test_a_check_says_what_its_source_reads_unasked_and_how_far_a_line_with_no_window_reaches(
-        tmp_path: Path, lines: str, floor: str, default: str) -> None:
-    root = _workspace(tmp_path / "w", {"notes": f"kind: files\n{lines}select:\n  - glob: \"notes/*.md\"\n"})
+@pytest.mark.parametrize(("lines", "said"), [
+    ("", "all of its history (ingest: all, default_window: all)"),
+    ("ingest: none\ndefault_window: last_30_days\n",
+     "last_30_days and last_365_days (ingest: none, default_window: last_30_days)"),
+    ("ingest: [last_7_days, next_7_days]\ndefault_window: last_30_days\n",
+     ("last_7_days, next_7_days, last_30_days and last_365_days (ingest: [last_7_days, next_7_days], "
+      "default_window: last_30_days)"))])
+def test_a_check_says_how_far_it_listed_what_its_source_reads_unasked_and_how_far_a_line_with_no_window_reaches(
+        tmp_path: Path, lines: str, said: str) -> None:
+    year = {"agents/things/year.md": "---\nevidence:\n  - facts: { window: last_365_days }\n---\n\n# Output\n\n## Summary\n"}
+    root = _workspace(tmp_path / "w", {"notes": f"kind: files\n{lines}select:\n  - glob: \"notes/*.md\"\n"}, year)
     done = _check(root, "notes")
     assert done.exit_code == 0, done.output
-    assert done.output.splitlines()[1] == (f"listed    notes: 0 records from the start: it reads {floor} unasked, and a "
-                                           f"line with no window reaches {default}")
+    assert done.output.splitlines()[1] == f"listed    notes: 0 records from {said}"
 
 
 @pytest.mark.parametrize("proposes", [True, False])
@@ -519,6 +518,5 @@ def test_the_check_lists_a_calendars_meeting_ahead_of_now_as_its_window_line_say
                                ours=Ours((me,), ("vandelay.example",)))
     monkeypatch.setattr(cli, "open_workspace", lambda folder: Cerebro(root, connectors=[source], clock=lambda: now))
     lines = _check(root, "team").output.splitlines()
-    assert lines[1] == ("listed    team: 2 records from the start: it reads last_90_days and next_14_days unasked, and "
-                        "a line with no window reaches last_90_days and next_14_days"), lines
+    assert lines[1].startswith("listed    team: 2 records from ") and "next_14_days" in lines[1], lines
     assert [line.split()[1] for line in lines if line.startswith("record    ")] == ["ahead", "behind"], lines

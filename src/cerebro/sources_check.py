@@ -150,19 +150,21 @@ def _count(n: int, noun: str) -> str:
 
 
 def _since(workspace: Cerebro, name: str, cursor: str | None) -> str:
-    """How far the listing reached: from the cursor, or from the start, with what the source reads unasked, its
-    floor, and how far back a line with no window reaches on it, its default window."""
+    """How far the listing reached: from the cursor, or, from none, the ranges of the source's depth, with its floor
+    and its default window as its file's keys give them, or from the start for a source handed in with no file."""
     inner = getattr(workspace.connectors[name], "inner", workspace.connectors[name])
     if cursor is not None:
         return "new or changed since the cursor the last pass kept"
     if not isinstance(getattr(inner, "source", None), SourceFile) or not inner.source.kind:
         return "from the start"
 
-    def said(names: tuple[str, ...]) -> str:
-        return "all of its history" if ALL in names else " and ".join(names) or "nothing"
+    def value(names: tuple[str, ...]) -> str:
+        return names[0] if len(names) == 1 else f"[{', '.join(names)}]" if names else "none"
 
-    return (f"from the start: it reads {said(inner.source.floor())} unasked, and a line with no window reaches "
-            f"{said(inner.source.default())}")
+    *rest, last = inner.depth.names
+    reach = "all of its history" if ALL in inner.depth.names else f"{', '.join(rest)} and {last}" if rest else last
+    return (f"from {reach} (ingest: {value(inner.source.floor())}, default_window: "
+            f"{value(inner.source.default())})")
 
 
 def refusal(workspace: Cerebro, name: str) -> str:

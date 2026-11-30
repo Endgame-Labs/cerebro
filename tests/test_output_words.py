@@ -23,7 +23,7 @@ from test_workspace_words import commands
 from cerebro import Caller, Cerebro, prompts
 from cerebro.article import Compilation, Identity
 from cerebro.cli import main
-from cerebro.fakes import MemoryStore
+from cerebro.fakes import FakeExtraction, MemoryStore
 from cerebro.reply import outside
 
 WORDS = re.compile(r"\bsections?\b|write_section|write_article|return_content|nothing_to_write", re.IGNORECASE)
@@ -1142,13 +1142,20 @@ def test_the_lines_reading_by_key_brings_say_no_section_brain_page_pin_or_bind(t
     assert not [line for line in lines if barred.search(line)]
 
 
-def test_what_each_source_reads_the_preview_and_the_checks_ranges_say_no_section_brain_page_pin_or_bind() -> None:
+def test_what_each_source_reads_the_preview_and_the_checks_ranges_say_no_section_brain_page_pin_or_bind(
+        tmp_path: Path) -> None:
     from cerebro import guided, sources_check
     from cerebro.reach import reads_line
 
+    (tmp_path / "sources").mkdir()
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    (tmp_path / "sources" / "notes.yaml").write_text('kind: files\ningest: none\nselect:\n  - glob: "notes/*.md"\n')
+    with Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction()) as workspace:
+        listed = sources_check.check(workspace, "notes").lines()
+    assert listed[0].startswith("listed    notes: ")
     lines = [guided.PREVIEW, guided.READY, sources_check.FACTS, sources_check.TRIED, sources_check.UNHELD, sources_check.REFUSED,
              *(reads_line("notes", reads) for reads in ({"floor": "all", "evidence": "all"},
                                                          {"evidence": "2026-09-01"},
-                                                         {"floor": "2026-09-01", "evidence": "2025-11-30"}))]
+                                                         {"floor": "2026-09-01", "evidence": "2025-11-30"})), *listed]
     barred = re.compile(r"\b(sections?|brains?|pages?|pin(s|ned)?|bind(s|ing)?|bound)\b", re.IGNORECASE)
     assert not [line for line in lines if barred.search(line)]
