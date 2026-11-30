@@ -13,6 +13,7 @@ import pytest
 from cerebro import Cerebro, Record
 from cerebro.article import Identity
 from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore, ScriptedRun
+from cerebro.held import pass_first_run
 
 NOW = datetime(2026, 11, 30, 9, tzinfo=UTC)
 WRITER = "---\nevidence:\n  - {line}\n---\n\n# Output\n\n## Summary\n"
@@ -88,6 +89,7 @@ def test_each_line_reaches_the_records_of_its_source_inside_its_window_that_its_
                                                                                    "Keep things.\n"})
     extraction = FakeExtraction()
     with opened(root, extraction) as workspace:
+        pass_first_run(workspace.store, "2026-11-01T09:00:00Z")  # past its first run: no preview, the line decides
         workspace.run_once(agents=False)
     assert read(extraction) == reads
 
