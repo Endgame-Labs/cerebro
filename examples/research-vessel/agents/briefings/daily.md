@@ -18,9 +18,9 @@ heartbeat: [daily, change]
 
 Write the **Daily Bridge and Science Brief** for the master and chief scientist before the 06:00 UTC morning watch meeting aboard *R/V Shearwater*.
 
-Under `## Gear Readiness and Immediate Holds`, start with a markdown table listing every instrument returned by your `instruments` queries (grounded first, then degraded, then ready) with columns `Instrument` and `Readiness`. Link each instrument to its article (such as `[Instrument Name](../instruments/instrument-name.md)`) and copy its exact `readiness` value from front matter; carry no footnotes inside table rows.
+Under `## Gear Readiness and Immediate Holds`, start with a markdown table listing every instrument returned by your `instruments` queries (grounded first, then degraded, then ready) with columns `Instrument` and `Readiness`. Link each instrument to its article (such as `[Instrument Name](../instruments/instrument-name.md)`) and copy its exact `readiness` value from frontmatter; carry no footnotes inside table rows.
 
-Directly below the table, write one concise bullet for each instrument. Start every bullet with a short cited sentence naming the instrument and its readiness from front matter, citing its article (for example, `Instrument Name has readiness degraded [^instruments/instrument-name].`), then follow with cited sentences from the watch-log facts and `telemetry` SQL rows:
+Directly below the table, write one concise bullet for each instrument. Start every bullet with a short cited sentence naming the instrument and its readiness from frontmatter, citing its article (for example, `Instrument Name has readiness degraded [^instruments/instrument-name].`), then follow with cited sentences from the watch-log facts and `telemetry` SQL rows:
 - For every `grounded` or `degraded` instrument, state the non-nominal telemetry reading and its safety or calibration limit from `telemetry`, connect it explicitly to any physical fault, seal damage, or calibration error logged on watch, name any spare part or required inspection, and state which upcoming station cast or recovery is held or affected.
 - For every `ready` instrument, note in one cited sentence whether an earlier calibration anomaly was cleared.
 

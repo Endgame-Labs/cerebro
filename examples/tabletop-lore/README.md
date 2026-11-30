@@ -76,7 +76,7 @@ cerebro eval evals/continuity.yaml --workspace examples/tabletop-lore
 
 In a run on Fireworks `glm-5p3` and `glm-5p3-flash` with Typesafe `jev-1.13.0`, of the first run, a second pass, then the rumor above and a third pass, Cerebro read **22 records**, extracted **134 current facts**, wrote **16 articles** (7 characters, 4 factions, 4 locations, and 1 session brief), scored **1.00** on `evals/continuity.yaml`, and filed a waiting `article.merge` proposal for `characters/captain-marlo-vance` and `characters/the-lantern-courier` in `cerebro review`. Total spend was **$2.71** ($0.05 extraction, $2.66 compilation, and $0.0004 evaluation).
 
-Below is a trimmed copy of `articles/characters/captain-marlo-vance.md` from that run, showing the `override` front matter, `linked` location, confirmed canon under `Dossier`, and the logged dockside rumor under `Whispers`.
+Below is a trimmed copy of `articles/characters/captain-marlo-vance.md` from that run, showing the `override` frontmatter, `linked` location, confirmed canon under `Dossier`, and the logged dockside rumor under `Whispers`.
 
 ```markdown
 ---

@@ -63,7 +63,7 @@ To rebuild the SQLite telemetry database yourself, run `python3 scripts/build_te
 | Daily heartbeat digest | `agents/briefings/daily.md` | Writes the morning bridge brief on a `daily` and `change` heartbeat, querying instruments by `readiness`. |
 | SQLite `database` source and `sql` evidence | `sources/telemetry.yaml`, `agents/instruments/article.md`, `agents/briefings/daily.md` | Runs read-only SQL against `data/telemetry.sqlite` and cites telemetry rows beside watch-log facts. |
 | CSV row source with `identity:` and `fields:` | `sources/stations.yaml`, `data/stations.csv` | Turns each row of the station manifest into a record keyed by the station's name, with `depth_m`, `sea_state`, and `cast_status`. |
-| Agent-set front matter via `override` | `agents/instruments/article.md`, `agents/stations/article.md` | Sets `readiness` (`ready`, `degraded`, or `grounded`) on instruments and syncs station fields from facts. |
+| Agent-set frontmatter via `override` | `agents/instruments/article.md`, `agents/stations/article.md` | Sets `readiness` (`ready`, `degraded`, or `grounded`) on instruments and syncs station fields from facts. |
 | Custom fact kinds | `facts/kinds.py` | Sorts voyage facts into `CalibrationDrift`, `EquipmentFault`, `SafetyLimit`, `SamplingChange`, and `Other`. |
 | Curator noise filtering | `agents/instruments/curator.md`, `agents/stations/curator.md` | Admits 4 tracked instruments and 6 stations while leaving out galley, fire-drill, and crew Wi-Fi logs. |
 | Question eval suite | `evals/bridge.yaml` | Checks readiness fields, key numbers, and bridge-hold answers with `cerebro eval`. |
