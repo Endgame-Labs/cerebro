@@ -1057,11 +1057,14 @@ def _run(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None, sa
             said = "Nothing approved" if declined or shown else "Nothing to propose"
             return replace(out, lines=[*out.lines, f"{said}: the wiki starts empty; add with {form}.",
                                        *held_lines(workspace)], next=form)
-        out.lines.append(f"Nothing to propose: add with {form}.")
+        days = _state(workspace)["days"]
+        out.lines.append(f"Nothing to propose from the last {'day' if days == 1 else f'{days} days'}. The next pass "
+                         "reads everything else, and your curators propose from it: run cerebro serve, then cerebro "
+                         "review.")
         out.lines += [f"  {line}" for line in said_lines(pile)]
     out.lines += failures  # a curator that failed beside a list that went on: each a line to check
     out.result = _build(workspace, say)
-    out.built = built_line(len(out.result.compiled))
+    out.built = built_line(len(out.result.compiled)) if out.result.compiled else ""
     out.lines += held_lines(workspace)
     out.after = rest_lines(workspace, rest)
     return out

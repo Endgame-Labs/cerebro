@@ -112,7 +112,9 @@ def test_a_first_run_that_proposes_nothing_says_so_names_the_hand_admit_and_no_o
     with open_it(root, script, [*RECORDS, older]) as workspace:
         out = run(workspace, choose=Choices.starter, say=lambda line: None)
     assert out is not None
-    assert 'Nothing to propose: add with cerebro admit parts/<slug> --title "<name>".' in out.lines
+    assert out.lines[0] == ("Nothing to propose from the last 14 days. The next pass reads everything else, and your "
+                            "curators propose from it: run cerebro serve, then cerebro review.")
+    assert out.built == ""  # nothing was built
     assert not any(line.startswith("Nothing approved") for line in out.lines)
     assert not any("older record" in line for line in out.result.notices)  # no article to rewrite
 
