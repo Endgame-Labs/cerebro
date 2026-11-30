@@ -95,7 +95,7 @@ Add `matching` to search by words, best match first. It drops nothing: what it d
 query { "matching": "security review" }
 
 1 match in articles and facts, best match first; 1 to 1 shown
-each line says what it is, an article or a fact, then its id: read takes either id, an article's for its text, a fact's for its quote. A fact under an article is linked to it.
+each line says what it is, an article or a fact, then its id: read takes either id, an article's for its text, a fact's for its quote. A fact under an article is one it reads.
 - article projects/atlas: Atlas [matched in Where it stands]
   - fact fact_173qeej9188evygsx0 [2026-11-16, local/2026-11-16-atlas-sync.md] Sam Reyes owns the Atlas security review and expects to finish it by 4 December.
   - fact fact_bhaqr9g8x4fwzw0qb6 [2026-11-16, local/2026-11-16-atlas-sync.md] Lena Ortiz said the Atlas launch moves from 2 December to 9 December, because the security review is not finished.
@@ -137,7 +137,7 @@ Read a fact's id to see where it came from and the exact words behind it:
     {
       "id": "fact_173qeej9188evygsx0",
       "text": "Sam Reyes owns the Atlas security review and expects to finish it by 4 December.",
-      "kind": "note",
+      "kind": "fact",
       "at": "2026-11-16",
       "source": "local",
       "record": "local/2026-11-16-atlas-sync.md",
