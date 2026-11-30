@@ -1,6 +1,5 @@
 # Notes from meetings with the advisor and the committee, one file per meeting.
 kind: files
-ingest: all
 select:
   - glob: "meetings/*.md"
     extract: facts

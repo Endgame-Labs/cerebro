@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import carries_key
+from conftest import reached
 from suites.connector import *
 from suites.connector import every_page
 from test_fetch import Asking, curate
@@ -242,8 +242,8 @@ class RecordedLinear:
         return user
 
 
-def linear_source(teams: list[str] | None = None, behind: str = "all") -> SourceFile:
-    return SourceFile(name="linear", kind="linear", ingest=(behind,) if behind else (), default_window=(behind,) if behind else (),
+def linear_source(teams: list[str] | None = None, depth: str = "all") -> SourceFile:
+    return SourceFile(name="linear", kind="linear", ingest=(depth,) if depth else (), default_window=(depth,) if depth else (),
                       settings={"teams": ["ENG"] if teams is None else teams})
 
 
@@ -420,7 +420,7 @@ def test_a_team_key_no_team_carries_is_named(server: RecordedLinear) -> None:
 def test_the_window_asks_from_its_floor_and_a_record_that_ages_out_is_dropped_not_removed(
         server: RecordedLinear) -> None:
     clock = [NOW]
-    connector = LinearConnector(linear_source(behind="last_30_days"), server, now=lambda: clock[0])
+    connector = LinearConnector(linear_source(depth="last_30_days"), server, now=lambda: clock[0])
     first = every_page(connector)
     assert {a["updatedAt"] for a in server.asked("list_issues")} == {"2026-10-18T12:00:00Z"}
     assert sorted(r.id for r in first.records) == ["ENG-107", "ENG-108", "project:P-ENG-12", "project:P-ENG-15",
@@ -493,9 +493,9 @@ def test_an_issue_links_to_its_project_by_its_uuid_and_by_its_name_only_when_non
 
 
 def test_a_record_distills_as_its_source_file_says(server: RecordedLinear) -> None:
-    source = replace(linear_source(), extract="directives")
+    source = replace(linear_source(), extract="records")
     for record in every_page(make(server, source)).records:
-        assert record.extract == "directives"
+        assert record.extract == "records"
 
 
 # -- the whole text
@@ -576,7 +576,7 @@ def test_a_project_with_every_field_a_reply_gives_renders_each_in_its_place(serv
 def test_a_pass_reads_each_tool_page_once_and_the_shared_lists_once(server: RecordedLinear) -> None:
     for n in range(600):
         server.add(Record(id=f"x{n}", source="linear", revision="1", body="b"))
-    connector = make(server, linear_source(behind="all"))
+    connector = make(server, linear_source(depth="all"))
     server.calls.clear()
     whole = every_page(connector)
     asked = [tool for tool, _ in server.calls]
@@ -616,7 +616,7 @@ def test_a_curator_asks_for_projects_admits_one_and_its_issues_and_update_are_th
         server: RecordedLinear, tmp_path: Path) -> None:
     linear, store = make(server), MemoryStore()
     issue = linear.get("ENG-107")
-    assert not carries_key(store, issue)
+    assert not reached(store, issue)
     asked: list[dict[str, Any]] = []
 
     def script(tools: dict[str, Callable[..., Any]]) -> None:
@@ -633,11 +633,11 @@ def test_a_curator_asks_for_projects_admits_one_and_its_issues_and_update_are_th
     assert done.admitted == ["accounts/acme-corp"]
     for id in ("ENG-107", "ENG-108", "project:P-ENG-15", f"update:{UPDATE}"):
         record = linear.get(id)
-        assert carries_key(store, record)
-    assert not carries_key(store, linear.get("project:P-ENG-12"))
+        assert reached(store, record)
+    assert not reached(store, linear.get("project:P-ENG-12"))
 
 
-def test_a_customer_request_on_an_issue_puts_that_issue_in_scope_with_the_account_admitted_from_it(
+def test_a_customer_request_on_an_issue_puts_that_issue_in_scope_with_the_account_its_row_names(
         server: RecordedLinear, tmp_path: Path) -> None:
     recent(server)
     linear, store = make(server), MemoryStore()
@@ -648,7 +648,7 @@ def test_a_customer_request_on_an_issue_puts_that_issue_in_scope_with_the_accoun
         tools["admit"](article="accounts/name-4", frontmatter={"title": "name 4", "identity": row["keys"]}, reason="asked for ENG-107")
 
     assert curate(store, Asking(script), {"linear": linear}, tmp_path).admitted == ["accounts/name-4"]
-    assert carries_key(store, linear.get("ENG-107")) and not carries_key(store, linear.get("ENG-108"))
+    assert reached(store, linear.get("ENG-107")) and not reached(store, linear.get("ENG-108"))
 
 
 def test_projects_gives_the_listed_teams_projects_the_latest_changed_first_and_nothing_of_their_text(

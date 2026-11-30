@@ -348,10 +348,6 @@ class MemoryStore(Store):
             found = present + [a for a in found if key(a)[0] == 2]
         return found[offset:None if limit is None else offset + limit]
 
-    def bound(self, key: str, value: str) -> list[str]:
-        return sorted(id for id, who in self.identities.items()
-                      if str(value).lower() in [str(v).lower() for v in who.keys.get(key, [])])
-
     def keyed(self, value: str) -> list[str]:
         return sorted(id for id, who in self.identities.items()
                       if any(str(value).lower() in [str(v).lower() for v in vs] for vs in who.keys.values()))

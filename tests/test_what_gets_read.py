@@ -173,4 +173,4 @@ def test_status_says_what_each_source_reads_and_its_json_gives_the_dates(tmp_pat
         "reads     calls: everything since 2026-09-01, and what agent evidence reaches since 2025-11-30",
         "reads     chat: what agent evidence reaches since 2026-09-01", "reads     notes: everything"], shown
     data = json.loads(CliRunner().invoke(cli.main, ["status", "--json", "--workspace", str(root)]).output)
-    assert data["reads"]["calls"] == {"floor": "2026-09-01", "evidence": "2025-11-30", "default": "2026-09-01"}
+    assert data["reads"]["calls"] == {"floor": "2026-09-01", "evidence": "2025-11-30"}

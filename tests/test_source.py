@@ -52,7 +52,7 @@ def test_a_workspaces_sources_become_connectors_and_a_bad_file_or_a_kind_with_no
 
 @pytest.mark.parametrize(("text", "line"), [
     ("kind: files\ningest: [last_30_days, last_month]\n", "ingest: last_month is no range"),
-    ("kind: files\ningest: [none, last_30_days]\n", "ingest: none is no range"),
+    ("kind: files\ningest: [none, last_30_days]\n", "ingest: none is never in a list: write ingest: none alone"),
     ("kind: files\ndefault_window: none\n", "default_window: none is no range: write all, a range"),
     ("kind: files\nextract: none\n", "extract none: write one of facts or records"),
     ("kind: files\nselect:\n  - extract: facts\n", "select[0]: glob is required"),
@@ -90,13 +90,22 @@ def test_a_built_kind_keeps_the_lines_of_its_own(tmp_path: Path) -> None:
         "org": "work", "objects": {"Account": {"identity": {"salesforce_id": "Id"}}}}
 
 
-def test_a_range_key_takes_a_list_and_a_kind_has_its_own_defaults(tmp_path: Path) -> None:
-    path = tmp_path / "calendar.yaml"
-    path.write_text("kind: calendar\ningest: none\ndefault_window: [last_30_days, next_7_days]\n")
+@pytest.mark.parametrize(("text", "floor", "default"), [
+    ("kind: gmail\n", ("last_90_days",), ("last_90_days",)),
+    ("kind: files\n", ("all",), ("all",)),
+    ("kind: calendar\n", ("last_90_days", "next_14_days"), ("last_90_days", "next_14_days")),
+    ("kind: salesforce\n", ("last_90_days",), ("last_90_days", "next_14_days")),
+    ("kind: mcp\ncommand: run\nbinding:\n  list: { tool: t, args: { query: select id from rows } }\n",
+     ("last_90_days",), ("all",)),
+    ("kind: calendar\ningest: none\ndefault_window: [last_30_days, next_7_days]\n", (),
+     ("last_30_days", "next_7_days")),
+])
+def test_what_a_source_reads_unasked_and_how_far_a_windowless_line_reaches_are_its_files_or_its_kinds(
+        tmp_path: Path, text: str, floor: tuple[str, ...], default: tuple[str, ...]) -> None:
+    path = tmp_path / "s.yaml"
+    path.write_text(text)
     source = read_source(path)
-    assert source.floor() == () and source.default() == ("last_30_days", "next_7_days")
-    path.write_text("kind: calendar\n")
-    assert read_source(path).floor() == read_source(path).default() == ("last_90_days", "next_14_days")
+    assert (source.floor(), source.default()) == (floor, default)
 
 
 def test_every_line_of_a_source_file_reads_into_its_record(tmp_path: Path) -> None:
@@ -110,12 +119,12 @@ def test_every_line_of_a_source_file_reads_into_its_record(tmp_path: Path) -> No
     assert source.select == [Select(glob="~/shared/*.md", extract="facts", id="shared:{path}",
                                     url="https://files.example/{path}", at="2026-11-01",
                                     identity={"origin": "{path}"}, fields={"kind": "shared", "size": "3"})]
-    assert source.floor() == ("all",) and source.settings == {} and source.path == path
+    assert source.settings == {} and source.path == path
     mcp = tmp_path / "wiki.yaml"
     mcp.write_text("kind: mcp\ncommand: wiki-server\nenv: [WIKI_TOKEN]\nbinding: contract\ncapabilities: [fetch_by_id]\n")
     read = read_source(mcp)
     assert read.env == ["WIKI_TOKEN"] and read.command == "wiki-server" and read.capabilities == ["fetch_by_id"]
-    assert read.settings == {"binding": "contract"} and read.default() == ("last_90_days",)
+    assert read.settings == {"binding": "contract"}
 
 
 def test_a_span_reads_hours_as_hours() -> None:

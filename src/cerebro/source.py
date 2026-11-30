@@ -319,7 +319,9 @@ def _ranges(value: Any, key: str) -> tuple[str, ...]:
     names = _texts(value, key) if isinstance(value, list) else [_text(value, key)]
     takes = [ALL, NONE] if key == "ingest" else [ALL]
     for name in names or [""]:
-        if name not in takes and not is_window(name) or name == NONE and len(names) > 1:
+        if name == NONE and len(names) > 1:
+            raise _Refuse(f"{key}: none is never in a list: write {key}: none alone, or a list of ranges", (key,))
+        if name not in takes and not is_window(name):
             raise _Refuse(f"{key}: {name or '[]'} is no range: write {' or '.join(takes)}, a range such as "
                           f"last_90_days or this_quarter, or a list of ranges, as [last_90_days, next_14_days]", (key,))
     return tuple(names)

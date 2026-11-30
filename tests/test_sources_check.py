@@ -495,25 +495,6 @@ def test_in_a_first_run_not_begun_the_check_says_serve_once_takes_records_in_onl
         assert once.exit_code == 0 and read == {"notes/kickoff.md", "notes/sub/old.md"}, once.output
 
 
-LAST_90, AHEAD = ("last_90_days",), ("last_90_days", "next_14_days")
-
-
-@pytest.mark.parametrize(("kind", "settings", "floor", "default"), [
-    ("files", {}, ("all",), ("all",)),
-    ("mcp", {"binding": {"list": {"tool": "t", "args": {"query": "select id from rows"}}}}, LAST_90, ("all",)),
-    ("mcp", {"binding": {"list": {"tool": "t", "args": {"query": "updated_at > '{since}'"}}}}, LAST_90, LAST_90),
-    ("calendar", {}, AHEAD, AHEAD),
-    ("salesforce", {}, LAST_90, AHEAD),
-    *[(kind, {}, LAST_90, LAST_90) for kind in ("github", "gmail", "gong", "granola", "linear", "slack")],
-])
-def test_what_a_source_reads_and_how_far_a_windowless_line_reaches_when_its_file_says_nothing_are_its_kinds(
-        kind: str, settings: dict[str, Any], floor: tuple[str, ...], default: tuple[str, ...]) -> None:
-    from cerebro.source import SourceFile
-
-    assert (SourceFile("things", kind, settings=settings).floor(), SourceFile("things", kind, settings=settings).default()) \
-        == (floor, default)
-
-
 def test_the_check_lists_a_calendars_meeting_ahead_of_now_as_its_window_line_says(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from cerebro.connector import Ours

@@ -12,10 +12,8 @@ import re
 import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
 from typing import Any
 
-from . import clock
 from .connector import Ours, Record
 from .identity import OWN_WEIGHED
 from .records import Proposal, proposals
@@ -36,7 +34,6 @@ __all__ = [
     "pass_first_run",
     "passed_first_run",
     "pinned",
-    "preview_since",
     "reweigh_own",
     "same_name",
     "spoken",
@@ -86,17 +83,6 @@ def first_run_open(store: Store) -> bool:
     """Whether the workspace's first run has begun and is not decided yet."""
     session = store.state(FIRST_RUN_KEY)
     return isinstance(session, dict) and session.get("status") != "done"
-
-
-def preview_since(store: Store) -> str:
-    """The first day the workspace's first run previews: its preview days before its session began, or "" with no
-    session."""
-    session = store.state(FIRST_RUN_KEY)
-    began = session.get("at") if isinstance(session, dict) else None
-    if not began:
-        return ""
-    days = int(session.get("days") or PREVIEW_DAYS)
-    return (clock.pinned(datetime.fromisoformat(began)) - timedelta(days=days)).date().isoformat()
 
 
 def pinned(store: Store) -> set[str] | None:

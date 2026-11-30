@@ -65,7 +65,7 @@ def test_a_sqlite_file_keeps_everything_written_when_opened_again(tmp_path: Path
     with SQLiteStore(path) as store:
         assert store.article("projects/apollo") == before
         assert [a.identity.id for a in store.query("projects", [Where("due", ">", "2026-11")])] == ["projects/apollo"]
-        assert store.bound("email", "a@apollo.example") == store.named("apollo") == ["projects/apollo"]
+        assert store.named("apollo") == ["projects/apollo"]
         assert store.record("r_1").body == "kept" and store.rows("agent-runs") == [row]
         assert store.state("cursor:notes") == {"page": 2}
         assert store.cursor() == mark and store.changed_since(mark) == ([], mark)

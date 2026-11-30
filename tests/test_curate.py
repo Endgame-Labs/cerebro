@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import GTM, carries_key, refusal
+from conftest import GTM, reached, refusal
 from test_held import PerAgent
 
 from cerebro import Cerebro
@@ -100,7 +100,7 @@ def test_a_curator_admits_an_article_and_a_record_with_its_key_is_in_scope(
     store.append("mcp-requests", {"at": "2026-11-16T10:00:00Z", "tool": "find", "args": {"name": "Acme Corp"},
                                   "caller": "outside", "result": "miss", "signal": "admit"})
     mail = record("mail:1", domain=["ACME.example"])
-    assert not carries_key(store, mail)
+    assert not reached(store, mail)
 
     done = curate(store, curator(), [("admit", {"article": "accounts/acme-corp",
                                                 "frontmatter": {"title": "Acme Corp", "identity": {"domain": ["acme.example"]}},
@@ -110,14 +110,14 @@ def test_a_curator_admits_an_article_and_a_record_with_its_key_is_in_scope(
     assert store.rows("agent-runs")[-1].data["agent"] == "accounts/curator"
     assert [r.data["status"] for r in store.latest("proposals")] == ["accepted"]
 
-    assert carries_key(store, mail)
-    assert not carries_key(store, record("mail:2", domain=["globex.example"]))
+    assert reached(store, mail)
+    assert not reached(store, record("mail:2", domain=["globex.example"]))
 
     archived = curate(store, curator(), [("archive", {"article": "accounts/acme-corp", "reason": "no activity in 90 days"})],
                       tmp_path)
     assert archived.archived == [] and len(archived.proposed) == 1  # the template's archive: false, so it waits
     decide(store, YOU, accept=archived.proposed, clock=lambda: NOW)
-    assert not carries_key(store, mail)  # the yes archives it, as its curator stated it
+    assert not reached(store, mail)  # the yes archives it, as its curator stated it
 
 
 def test_a_curator_that_archives_on_its_own_can_admit_what_it_archived_back(tmp_path: Path) -> None:
@@ -128,10 +128,10 @@ def test_a_curator_that_archives_on_its_own_can_admit_what_it_archived_back(tmp_
                                      "frontmatter": {"title": "Acme Corp", "identity": {"domain": ["acme.example"]}},
                                      "reason": "asked for 1 time this week"})], tmp_path)
     archived = curate(store, alone, [("archive", {"article": "accounts/acme-corp", "reason": "no activity in 90 days"})], tmp_path)
-    assert archived.archived == ["accounts/acme-corp"] and not carries_key(store, mail)
+    assert archived.archived == ["accounts/acme-corp"] and not reached(store, mail)
     back = curate(store, alone, [("admit", {"article": "accounts/acme-corp", "frontmatter": {"title": "acme corp"},
                                             "reason": "asked again"})], tmp_path)
-    assert back.admitted == ["accounts/acme-corp"] and carries_key(store, mail)
+    assert back.admitted == ["accounts/acme-corp"] and reached(store, mail)
 
 
 def test_a_curator_without_authority_files_proposals_and_changes_no_article(tmp_path: Path) -> None:
@@ -165,7 +165,7 @@ def test_a_merge_keeps_the_first_article_named_and_a_merge_after_a_callers_split
     assert done.merged == ["people/j-doe"]
     jane = store.article("people/jane-doe").identity
     assert (jane.keys, jane.aliases) == ({"email": ["jane@alder.example"], "phone": ["555"]}, ["J. Doe"])
-    assert carries_key(store, record("call:1", phone=["555"]))
+    assert reached(store, record("call:1", phone=["555"]))
 
     split = told(store, "article.split", "people/j-doe", "two people", hour(1))
     back = curate(store, people, [
@@ -201,7 +201,7 @@ def test_the_working_set_a_connector_is_bounded_by_is_the_one_a_pass_extracts_by
     bounds = {value for who in working_set(store) for value in who.keys.get("domain", [])}
     assert bounds == {"alder.example"}
     for value in ("alder.example", "birch.example", "ann.example"):
-        assert carries_key(store, record("mail:1", domain=[value])) == (value in bounds)
+        assert reached(store, record("mail:1", domain=[value])) == (value in bounds)
 
 
 def test_a_key_lands_named_as_given_whatever_a_listing_spells(tmp_path: Path) -> None:
@@ -279,8 +279,8 @@ def test_carrying_out_a_persons_own_ask_ends_proposal_mode_for_neither_the_curat
 
 
 def test_the_engine_neither_refuses_nor_hides_the_workspaces_own_side(tmp_path: Path) -> None:
-    """A collection about the workspace's own members: a member admitted by name or by record lands with the own
-    address it is keyed by."""
+    """A collection about the workspace's own members: a member admitted by name or by a row's keys lands with the
+    own address it is keyed by."""
     from test_held import ALL, CURATOR
 
     (tmp_path / "agents" / "members").mkdir(parents=True)

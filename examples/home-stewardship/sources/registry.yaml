@@ -1,6 +1,5 @@
 # Appliance and warranty registry, plus monthly solar and utility meter readings.
 kind: files
-ingest: all
 select:
   - glob: "registry/appliances.csv"
     rows: csv

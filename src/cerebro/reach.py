@@ -14,18 +14,18 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta, tzinfo
+from datetime import UTC, datetime, tzinfo
 from typing import TYPE_CHECKING, Any
 
 from .agent import Agent
 from .article import Article
 from .compile import targets
 from .connector import Connector, Record
-from .held import first_run_open, preview_since
+from .held import FIRST_RUN_KEY, first_run_open
 from .lookup import named
 from .project import fiscal_now, zone_of
 from .source import SourceFile
-from .window import ALL, FISCAL, Depth, Span, inside, is_window, ranges, read_time
+from .window import ALL, FISCAL, Depth, Span, inside, is_window, ranges, span
 
 if TYPE_CHECKING:
     from .app import Cerebro
@@ -96,34 +96,33 @@ def own_articles(workspace: Cerebro, agent: Agent) -> list[Article]:
 @dataclass
 class Reach:
     """What one pass reads, as `reads` tests a record: by source, its floor as spans, and each line that reaches it,
-    with the keys it names, None for every record, and its window's spans; and the first day a first run's preview
-    reads, "" past it."""
+    with the keys it names, None for every record, and its window's spans; and while a first run is undecided, its
+    preview as spans."""
 
     floors: dict[str, tuple[Span, ...] | None] = field(default_factory=dict)
     lines: dict[str, list[tuple[set[tuple[str, str]] | None, tuple[Span, ...] | None]]] = field(default_factory=dict)
     zone: tzinfo | None = None
-    preview: str = ""
+    preview: tuple[Span, ...] | None = None
 
-    def reads(self, record: Record) -> str:
-        """Why a pass reads a record: `floor` when its time falls in its source's floor, `line` when a line reaches
-        it, or "" when nothing does, or the first run's preview holds it."""
-        if self.preview and record.at and record.at[:10] < self.preview:
-            return ""
+    def reads(self, record: Record) -> bool:
+        """Whether a pass reads a record: inside the first run's preview while there is one, and its time falls in
+        its source's floor, or a line reaches it."""
+        if self.preview is not None and not inside(self.preview, record.at, self.zone):
+            return False
         if (spans := self.floors.get(record.source, ())) != () and inside(spans, record.at, self.zone):
-            return "floor"
+            return True
         carried = {(key, str(value).strip().casefold()) for key, values in record.keys.items() for value in values}
-        for keys, spans in self.lines.get(record.source, []):
-            if (keys is None or keys & carried) and inside(spans, record.at, self.zone):
-                return "line"
-        return ""
+        return any((keys is None or keys & carried) and inside(spans, record.at, self.zone)
+                   for keys, spans in self.lines.get(record.source, []))
 
 
 def reach_of(workspace: Cerebro) -> Reach:
     """What a pass over `workspace` reads now, read once before it decides any record."""
     now, zone, fiscal = workspace.clock(), zone_of(workspace.settings), fiscal_now(workspace.root)[0]
     sources = {name: source_of(c) for name, c in workspace.connectors.items()}
-    reach = Reach({name: ranges(s.floor(), now, zone, fiscal) for name, s in sources.items()}, {}, zone,
-                  preview_since(workspace.store) if first_run_open(workspace.store) else "")
+    session = workspace.store.state(FIRST_RUN_KEY)
+    preview = (_onward(span(f"last_{session['days']}_days", now, zone)),) if first_run_open(workspace.store) else None
+    reach = Reach({name: ranges(s.floor(), now, zone, fiscal) for name, s in sources.items()}, {}, zone, preview)
     for line in _readable(workspace, fiscal):
         keys = None if line.about is None else {
             (key, value.strip().casefold()) for key, values in named(
@@ -166,7 +165,7 @@ def reads_of(workspace: Cerebro, connector: Connector) -> dict[str, str]:
         start = Depth(names, zone, fiscal).reach(workspace.clock())[0]
         return start.astimezone(zone).date().isoformat() if start is not None else "all"
 
-    out = {"evidence": since(tuple(dict.fromkeys([*source.default(), *windows]))), "default": since(source.default())}
+    out = {"evidence": since(tuple(dict.fromkeys([*source.default(), *windows])))}
     return {"floor": since(source.floor()), **out} if source.floor() else out
 
 
@@ -187,8 +186,10 @@ def reads_line(name: str, reads: dict[str, str]) -> str:
 def aged_out(record: Record, depth: Depth, now: datetime, zone: tzinfo) -> bool:
     """Whether a record is older than its source's depth reaches at `now`, so its unread row goes: an undated one
     never is."""
-    start, read = depth.reach(now)[0], read_time(record.at, zone)
-    if start is None or read is None:
-        return False
-    moment, whole = read
-    return moment + timedelta(days=1) <= start if whole else moment < start
+    start = depth.reach(now)[0]
+    return start is not None and not inside((_onward(Span("depth", start, now)),), record.at, zone)
+
+
+def _onward(opening: Span) -> Span:
+    """A range from its start on: what is dated after it, as a record listed after the pass began is, is in it."""
+    return replace(opening, end=datetime.max.replace(tzinfo=UTC))

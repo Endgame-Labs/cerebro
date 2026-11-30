@@ -1,8 +1,9 @@
 """Salesforce as a source, read only: SOQL queries over one org's REST API, and nothing else.
 
-A `kind: salesforce` source reads the records whose ids it is handed, each by its own id, whatever collection holds
-it: an account, a contact, a user or an opportunity, whole on every listing. It reads what is logged on each over the
-source file's window, 90 days when it says none: the tasks and events by their account, whom they name or what they
+A `kind: salesforce` source read wide reads every record of its own objects and what is logged, by `SystemModstamp`.
+Read narrow, it reads the records whose ids it is handed, each by its own id, whatever collection holds it: an
+account, a contact, a user or an opportunity, whole on every listing. It reads what is logged on each over the
+source's depth: the tasks and events by their account, whom they name or what they
 are about, and the emails related to it. What is logged on an id read for the first time is read over the whole
 window, and from then on by `SystemModstamp` since the last pass, less a half hour of lookback for a clock that runs
 ahead of the org's. No record is read because another one is handed in.
@@ -14,8 +15,7 @@ fields are the deal's properties, a date as YYYY-MM-DD, an amount and a probabil
 and won as booleans, its owner as an account's is, and its account by the account's id. Its account is no key of
 it, and its facts reach its account through its links, which name its id. Its owner is a field of the deal, never a link: a fact of the deal is not about its owner. Opportunities, tasks, events and emails are read for
 extraction: their body is their text as header lines and then their long text, an email's reduced to what its
-sender newly wrote, as `gmail_text.reduce` says. A closed deal not changed inside the window lands and is not
-extracted. A task is a logged activity and its
+sender newly wrote, as `gmail_text.reduce` says. A task is a logged activity and its
 text opens `Logged activity: <subject>`. One logged from an email has its description reduced to what its sender
 newly wrote.
 
@@ -839,9 +839,9 @@ def _short(revision: str) -> str:
 
 class SalesforceConnector(Connector):
     """A `kind: salesforce` source. `http` is the client every request goes through, and `login` gives the current
-    access token and instance URL. `admitted` gives the ids its keys name, read whole each pass with what is logged on
-    them; `wide`, when it says so, has a pass read too every record of its own objects and what is logged that the
-    org stamped since the last pass, or inside the source's depth on a listing in full.
+    access token and instance URL. `wide`, when it says so, has a pass read every record of its own objects and what
+    is logged that the org stamped since the last pass, or inside the source's depth on a listing in full; else
+    `admitted` gives the ids its keys name, read whole each pass with what is logged on them.
     `now` is the clock the window and the request limit's pause are read by, and `ours` says who is on our side."""
 
     title = "Salesforce"  # its name in connect's lobby
@@ -925,10 +925,12 @@ class SalesforceConnector(Connector):
 
     @classmethod
     def build(cls, source: SourceFile, root: Path, app: Any) -> SalesforceConnector:
-        """The ids it reads are the `salesforce_id`s of the working set, in every collection."""
+        """The ids it reads are the `salesforce_id`s of the working set and of its lines, as `reach.keyed` gives them."""
+        from ..reach import keyed, wide
+
         org = str(source.settings.get("org") or "")
         return cls(source, http=app.http, login=lambda: sf_login(app.sf_run or run_sf, org, app.mask.add, source.name),
-                   admitted=lambda: app.keyed(source.name, "salesforce_id"), wide=lambda: app.reads_wide(source.name),
+                   admitted=lambda: keyed(app, source.name, "salesforce_id"), wide=lambda: wide(app, source.name),
                    now=app.clock, ours=app.ours, zone=app.zone)
 
     def __init__(self, source: SourceFile, *, http: httpx.Client, login: Callable[[], tuple[str, str]],
@@ -1188,11 +1190,10 @@ class SalesforceConnector(Connector):
                         body=record_text(object, row), extract=self.source.extract or "facts")
         return _Found(record, stamp)
 
-    def _deal(self, session: _Session, row: dict[str, Any], floor: datetime | None = None) -> _Found | None:
-        """A deal: a record that lands in the opportunities collection, bound by its own id, with its properties
-        typed, and its text for extraction when it is open or changed since `floor`, the window's start, or always
-        with none, so `get` and `list` give one record alike. Its
-        revision is its stamp and a hash of what it lands, so a changed stage or close date is a new revision."""
+    def _deal(self, session: _Session, row: dict[str, Any]) -> _Found | None:
+        """A deal: a record that lands in the opportunities collection, keyed by its own id, with its properties
+        typed, so `get` and `list` give one record alike. Its revision is its stamp and a hash of what it lands, so a
+        changed stage or close date is a new revision."""
         found = self._distilled(session, OPPORTUNITY, row)
         if found is None:
             return None
@@ -1200,33 +1201,28 @@ class SalesforceConnector(Connector):
         fields = {key: self._field(session, path, row) for key, path in DEAL.items()}
         fields["currency"] = _text(row, CURRENCY) or self.currency
         fields["close_date"] = _date(_text(row, "CloseDate"))
-        changed = _time(_text(row, "LastModifiedDate"))
-        if floor is not None and fields["is_closed"] is True and (changed is None or changed < floor):
-            record.extract = "records"  # closed, and not changed inside the window
         record.keys, record.fields = {"salesforce_id": [record.id]}, fields
         landing = json.dumps({"keys": record.keys, "fields": fields}, sort_keys=True, separators=(",", ":"))
         record.revision = found.stamp + "+" + hashlib.sha256(landing.encode()).hexdigest()[:12]
         return found
 
-    def _records(self, session: _Session, object: str, rows: list[dict[str, Any]],
-                 floor: datetime | None = None) -> list[_Found]:
+    def _records(self, session: _Session, object: str, rows: list[dict[str, Any]]) -> list[_Found]:
         """Rows as records."""
         if object in MAPPED:
             return [f for f in (self._landed(session, object, r) for r in rows) if f is not None]
         if object == OPPORTUNITY:
-            return [f for f in (self._deal(session, r, floor) for r in rows) if f is not None]
+            return [f for f in (self._deal(session, r) for r in rows) if f is not None]
         return [f for f in (self._distilled(session, object, r) for r in rows) if f is not None]
 
     # -- what a listing reads
-    def _own(self, session: _Session, object: str, ids: list[str] | None, floor: datetime | None,
-             stamp: str = "") -> list[_Found]:
+    def _own(self, session: _Session, object: str, ids: list[str] | None, stamp: str = "") -> list[_Found]:
         """The records of one object read by their own ids, or with none every one that meets `stamp`."""
         if object == OPPORTUNITY:
             rows = self._deal_rows(session, stamp, "Id", ids) if ids is not None else self._deal_rows(session, stamp)
         else:
             fields = self.objects[object].select(object) if object in MAPPED else list(DISTILL[object])
             rows = self._chunked(session, object, "Id", fields, ids, stamp)
-        return self._records(session, object, rows, floor)
+        return self._records(session, object, rows)
 
     def _logged(self, session: _Session, ids: list[str] | None, floor: datetime | None, stamp: str) -> list[_Found]:
         """The tasks and events logged on `ids` and the emails related to them, or with no ids every one, since the
@@ -1251,7 +1247,7 @@ class SalesforceConnector(Connector):
                 self.no_email = True
                 self.notices.append(self._say("this org has no EmailMessage object, so emails are not read"))
                 continue
-            found += self._records(session, object, rows, floor)
+            found += self._records(session, object, rows)
         return found
 
     def _deleted(self, session: _Session, ids: list[str], since: str) -> list[tuple[str, str]]:
@@ -1272,8 +1268,8 @@ class SalesforceConnector(Connector):
     def _scan(self, session: _Session, state: _State, scope: list[str]) -> list[_Found]:
         """Every record a pass from the state reads, in the order they land: read wide, every record of its own
         objects and what is logged that the org stamped since the last pass, or inside the depth on a listing in
-        full; then the records of the ids handed in, users, accounts, contacts then opportunities, and then the tasks,
-        events and emails logged on any of them."""
+        full, the ids handed in among them; read narrow, the records of the ids handed in, users, accounts, contacts
+        then opportunities, and then the tasks, events and emails logged on any of them."""
         floor = self.depth.reach(self.now())[0]
         found: list[_Found] = []
         if self.wide():
@@ -1281,12 +1277,12 @@ class SalesforceConnector(Connector):
             stamp = f"SystemModstamp >= {since or _stamp(floor)}" if since or floor else ""
             for object in OWN_ID:
                 if object not in MAPPED or object in self.objects:
-                    found += self._own(session, object, None, floor, stamp)
-            found += self._logged(session, None, floor, f"SystemModstamp >= {since}" if since else "")
+                    found += self._own(session, object, None, stamp)
+            return found + self._logged(session, None, floor, f"SystemModstamp >= {since}" if since else "")
         for object in OWN_ID:  # each read whole every pass, so it is remembered whatever its stamp
             if object not in MAPPED or object in self.objects:
                 ids = [i for i in scope if PREFIXES.get(i[:3]) == object]
-                found += [replace(f, whole=True) for f in self._own(session, object, ids, floor)]
+                found += [replace(f, whole=True) for f in self._own(session, object, ids)]
         since = _since(state)
         known = [a for a in scope if state.mark is not None and a in state.read and since is not None]
         fresh = [a for a in scope if a not in known]
@@ -1575,7 +1571,7 @@ class SalesforceConnector(Connector):
         if not object or (object in MAPPED and object not in self.objects):
             raise RecordNotFound(self._say(f"{id!r} is not the id of a record this source reads: list the source "
                                            f"for the ids it holds"))
-        found = self._own(self._session(), object, [full], self.depth.reach(self.now())[0])
+        found = self._own(self._session(), object, [full])
         if not found:
             raise RecordNotFound(self._say(f"the login reads no {object} {full}: it was deleted, or the login "
                                            f"cannot see it"))

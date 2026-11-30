@@ -122,8 +122,8 @@ Type its number or alias. To skip the question, or off a terminal, name the org:
 To read more than the defaults, write `sources/salesforce.yaml` yourself. This file reads what the template's agents need. Its `org:` is the alias you logged in with.
 
 ```yaml
-# Your CRM, read only: its records of the last 90 days and those articles have keys of, with the
-# tasks, events and emails logged on them. Log in with the Salesforce CLI: sf org login web --alias work
+# Your CRM, read only: its records of the last 90 days and what agents' lines reach, with the tasks,
+# events and emails logged on them. Log in with the Salesforce CLI: sf org login web --alias work
 kind: salesforce
 org: work
 ingest: last_90_days

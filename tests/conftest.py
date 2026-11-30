@@ -143,12 +143,13 @@ def desk(store: Any = None) -> Any:
     return store
 
 
-def carries_key(store: Any, record: Any) -> bool:
+def reached(store: Any, record: Any) -> bool:
     """Whether an article of the working set has one of a record's keys, so a line about that article reaches it."""
-    from cerebro.identity import working
+    from cerebro.identity import in_working_set
 
-    return any(working(store, id) for key, values in record.keys.items() for value in values
-               for id in store.bound(key, str(value)))
+    held = {(key, str(value).casefold()) for collection in store.collections() for article in store.query(collection)
+            if in_working_set(article.identity) for key, values in article.identity.keys.items() for value in values}
+    return any((key, str(value).casefold()) in held for key, values in record.keys.items() for value in values)
 
 
 class Mute(FakeConnector):

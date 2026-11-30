@@ -399,10 +399,6 @@ class Store:
         """The articles of one collection whose properties meet every predicate, ordered by a property or by id."""
         raise NotImplementedError
 
-    def bound(self, key: str, value: str) -> list[str]:
-        """The ids of articles whose identity holds `value` under `key`, ignoring case."""
-        raise NotImplementedError
-
     def named(self, name: str) -> list[str]:
         """The ids of articles whose title or an alias is `name`, ignoring case in any script."""
         raise NotImplementedError
@@ -1217,10 +1213,6 @@ class SQLiteStore(Store):
         with self._snapshot() as db:
             found = [self._assemble(db, id) for (id,) in db.execute(sql, params).fetchall()]
         return [a for a in found if a is not None]
-
-    def bound(self, key: str, value: str) -> list[str]:
-        return [id for (id,) in self._all("select distinct article_id from keys where key = ? and value = ? "
-                                          "order by article_id", (key, str(value).lower()))]
 
     def named(self, name: str) -> list[str]:
         return [id for (id,) in self._all(

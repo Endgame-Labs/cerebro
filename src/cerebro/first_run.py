@@ -74,7 +74,7 @@ from .records import ACCEPTED, WAITING, NotAllowed, proposals, propose
 from .records import _slug as record_slug
 from .review import held_lines
 from .run import Run
-from .runner import PassResult, Progress, _keep_stop, first_list, first_list_line, run_curators, run_pass
+from .runner import PassResult, Progress, first_list, first_list_line, keep_stop, run_curators, run_pass
 from .shown import shown
 from .tree import Group, Row, arrange, plain, tree
 
@@ -607,7 +607,7 @@ def _curated(article: Any, curators: set[str]) -> bool:
     return by.kind != "person" and not (by.kind == "agent" and by.name not in curators)
 
 
-def _begin(workspace: Cerebro, days: int = PREVIEW_DAYS) -> dict[str, Any] | None:
+def begin(workspace: Cerebro, days: int = PREVIEW_DAYS) -> dict[str, Any] | None:
     """The first run's session, begun when the workspace is in its first run and has none yet, to preview `days`, or
     None."""
     session = _state(workspace)
@@ -653,9 +653,8 @@ def shown_at(workspace: Cerebro, agent: str) -> str:
 
 def _read_line(result: PassResult, session: dict[str, Any]) -> str:
     """What the first run's preview read before the curators run."""
-    days = int(session.get("days") or PREVIEW_DAYS)
     return (f"read      {_n(result.read, 'record')} from {_n(len(result.listed), 'source')}, of the last "
-            f"{_n(days, 'day')}: the rest is read once you approve the list")
+            f"{_n(session['days'], 'day')}: the rest is read once you approve the list")
 
 
 def _decided_since(workspace: Cerebro, since: str) -> tuple[bool, list[str]]:
@@ -697,13 +696,12 @@ def _done(workspace: Cerebro) -> None:
 
 
 def discover(workspace: Cerebro, *, say: Callable[[str], None] | None = None,
-             ask_more: Callable[[float, float], bool] | None = None, days: int = PREVIEW_DAYS) -> Pile | None:
+             ask_more: Callable[[float, float], bool] | None = None) -> Pile | None:
     """Discover, or carry on where an earlier run of this first run stopped, and give the pile; None when the
     workspace is not in its first run. A pile already discovered comes back with no model call. A cap reached stops
     discovery: `ask_more(spent, more)` is asked, at a terminal, whether to continue for about `more`; without it,
-    or on its no, the pile is kept as found, with the line that says what to raise. A first run begun here previews
-    `days`."""
-    session = _begin(workspace, days)
+    or on its no, the pile is kept as found, with the line that says what to raise."""
+    session = begin(workspace)
     if session is None:
         return None
     tell = say or (lambda line: None)
@@ -1013,26 +1011,24 @@ class Outcome:
 
 def run(workspace: Cerebro, *, choose: Callable[[Pile], Choices | None] | None,
         say: Callable[[str], None] | None = None, ask_more: Callable[[float, float], bool] | None = None,
-        approval: Approval | None = None, on: Callable[[Progress], None] | None = None,
-        days: int = PREVIEW_DAYS) -> Outcome | None:
+        approval: Approval | None = None, on: Callable[[Progress], None] | None = None) -> Outcome | None:
     """A first run, from wherever it stands, or past it a curator's first list that waits, shown before the pass as
     `_late_waits` says, or None when there is neither. `choose` is the screen: it
     is shown the pile and gives the person's choices, or None to quit and record nothing. With no `choose`, as off a
     terminal, nothing is decided and the list waits, with the line that says how to decide it. Once nothing of the
     list waits, what was approved is built, then any late list is shown to `choose` the same way, and what it
     approves is built in one more pass. `on` is handed each event of it as it happens, its words masked: the sources
-    read, each curator's start and end, the approval, and the build's pass with the late curators' runs. A first run
-    begun here previews `days`."""
+    read, each curator's start and end, the approval, and the build's pass with the late curators' runs."""
     hooked = _ON.set(on)
     try:
-        return _run(workspace, choose, say, ask_more, approval, days)
+        return _run(workspace, choose, say, ask_more, approval)
     finally:
         _ON.reset(hooked)
 
 
 def _run(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None, say: Callable[[str], None] | None,
-         ask_more: Callable[[float, float], bool] | None, approval: Approval | None, days: int) -> Outcome | None:
-    pile = discover(workspace, say=say, ask_more=ask_more, days=days)
+         ask_more: Callable[[float, float], bool] | None, approval: Approval | None) -> Outcome | None:
+    pile = discover(workspace, say=say, ask_more=ask_more)
     if pile is None:
         return _late_waits(workspace, choose, say)
     since = str((_state(workspace) or {}).get("at") or "")
@@ -1237,7 +1233,7 @@ def late(workspace: Cerebro, built: PassResult, *, say: Callable[[str], None] | 
             tell(workspace.mask_every()(f"failed    {agent.id}: {why}"))
         if agent.id in result.waiting_runs:
             _merge(built, result)
-            _keep_stop(workspace, built, runs=True)
+            keep_stop(workspace, built, runs=True)
         ran.append(agent)
     out = []
     if cut:
@@ -1388,7 +1384,7 @@ class by_hand:
         self.runs: list[str] = []
 
     def __enter__(self) -> Callable[[Any], None]:
-        session = _begin(self.workspace) or _state(self.workspace)
+        session = begin(self.workspace) or _state(self.workspace)
         if session is not None and session.get("status") != "done" and not session.get("read"):
             # a first run begun by hand reads the sources' preview first, as discovery does, so a curator has
             # their facts; discovery after it does not read them again

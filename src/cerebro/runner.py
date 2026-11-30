@@ -38,7 +38,7 @@ A subagent is never due on its own: it runs inside its composer's. What ran when
 
 Two rules hold across every stage. A lease lets one process at a time run an agent, or list the sources. And work
 a daily cap keeps from starting waits for a later pass and is no failure: `_paused` tells a cap reached, and
-`_keep_stop` keeps what waits for `status`.
+`keep_stop` keeps what waits for `status`.
 """
 from __future__ import annotations
 
@@ -152,7 +152,7 @@ if TYPE_CHECKING:
     from .app import Cerebro
 
 __all__ = ["CHECKED", "FULL", "Decision", "LeaseHeld", "PassResult", "checks", "decide", "first_list",
-           "first_list_line", "fulls", "held_runs", "hold", "left_by_hand", "let_go", "ran_by_hand",
+           "first_list_line", "fulls", "held_runs", "hold", "keep_stop", "left_by_hand", "let_go", "ran_by_hand",
            "run_curators", "run_forever", "run_pass", "waits_by_hand"]
 
 SCHEDULES = ("hourly", "daily", "weekly")
@@ -295,7 +295,7 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
         if (not isinstance(session, dict) or session.get("status") == "done") and not _first_waits(workspace):
             pass_first_run(workspace.store, stamp(workspace.clock()))  # nothing of a first run holds it or waits
     _render(workspace, result)
-    _keep_stop(workspace, result, runs=agents)
+    keep_stop(workspace, result, runs=agents)
     if workspace.gateway.said:  # a host refused a call: no model call started after it, as at a cap
         result.stops.insert(0, workspace.gateway.said)
     return result
@@ -1369,10 +1369,10 @@ def decide(workspace: Cerebro, record: Record, reach: Reach | None = None) -> De
     otherwise. With no `reach`, a record the pass got whole: its fields alone, refused at the extraction cap, or read
     into facts."""
     if reach is not None:
-        if not (why := reach.reads(record)):
+        if not reach.reads(record):
             return Decision(HOLD)
         return Decision(NOTHING, "its source extracts it into records") if record.extract == "records" else \
-            Decision(TAKE, why)
+            Decision(TAKE)
     if record.extract == "records":
         return Decision(NOTHING, "its source extracts it into records")
     try:
@@ -2595,7 +2595,7 @@ def waits_by_hand(workspace: Cerebro, error: BaseException, runs: list[str]) -> 
     result = PassResult()
     _paused(workspace, "compilation", result, error)
     result.waiting_runs = runs
-    _keep_stop(workspace, result, runs=True, writer={run.split(" on ")[0] for run in runs})
+    keep_stop(workspace, result, runs=True, writer={run.split(" on ")[0] for run in runs})
     layer = str((result.crossed.get("compilation") or {}).get("layer") or "all")
     return ("the daily budget is spent" if layer == "all" else f"the daily {layer} budget is spent"), result.stops
 
@@ -2647,7 +2647,7 @@ def _waits(result: PassResult, kept: str, id: str) -> None:
         ids.append(id)
 
 
-def _keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: set[str] | None = None) -> None:
+def keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: set[str] | None = None) -> None:
     """Keep, for `status`, what waits for a daily cap, and give the pass its stop lines: for each cap whose refusal held
     work of this pass, at the crossing the first refusal met, the counts of what waits under it: every record on a retry
     list that waits for the cap, and with `runs`, the agent runs this pass did not start, a kind it looked at with

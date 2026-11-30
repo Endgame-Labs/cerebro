@@ -115,7 +115,7 @@ default_window: last_180_days # how far back a windowless agent line reaches
 
 A source lists as far back as the longest of its `ingest:`, its `default_window:` and the window of each line that reaches it. `cerebro status` shows what each source reads.
 
-Each kind gives its records a key of their own, so a line can read one thing, as `about: { gmail_thread: "1800000000000000000" }` reads one email thread:
+These kinds give each record a key of its own, so a line can read one thing, as `about: { gmail_thread: "1800000000000000000" }` reads one email thread:
 
 | Kind | Its own key |
 |---|---|
@@ -124,6 +124,9 @@ Each kind gives its records a key of their own, so a line can read one thing, as
 | `slack` | `slack_channel`: the channel's id and name, and `slack_thread`: the channel and the thread's first message |
 | `salesforce` | `salesforce_id`: a record's own id, which a task, an event or an email carries beside what it is logged on |
 | `granola` | `granola_meeting_id`: the meeting's id |
+| `gong` | `gong_call_id`: the call's id |
+| `calendar` | `calendar_event_id`: the meeting's event id with its day |
+| `linear` | `linear_issues`: the issue's identifier, such as `ENG-107` |
 
 A key a kind doesn't take stops the file from loading, with a line that names it and says where it goes:
 

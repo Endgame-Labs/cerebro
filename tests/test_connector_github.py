@@ -19,7 +19,7 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
-from conftest import carries_key
+from conftest import reached
 from suites.connector import *
 from suites.connector import every_page
 from test_fetch import Asking, curate
@@ -239,8 +239,8 @@ class Clock:
 
 
 def github_source(repos: list[str], **settings: Any) -> SourceFile:
-    behind = (settings.pop("behind"),) if "behind" in settings else ()
-    return SourceFile(name="github", kind="github", ingest=behind, default_window=behind,
+    depth = (settings.pop("depth"),) if "depth" in settings else ()
+    return SourceFile(name="github", kind="github", ingest=depth, default_window=depth,
                       settings={"repos": repos, **settings})
 
 
@@ -561,14 +561,14 @@ def test_a_file_that_lists_no_repos_reads_nothing_and_says_so(stand_in: StandIn)
 
 def test_a_record_that_ages_out_of_the_window_is_not_removed_and_all_asks_for_issues_from_no_time(
         stand_in: StandIn, clock: Clock) -> None:
-    connector = make(stand_in, github_source(["quillmoor/route-engine"], behind="last_50_days"), clock)
+    connector = make(stand_in, github_source(["quillmoor/route-engine"], depth="last_50_days"), clock)
     ids, _, cursor = read_all(connector)
     assert len(ids) == 3
     clock.now = datetime(2026, 11, 22, 12, 0, tzinfo=UTC)  # the window now starts on 2 October at noon
     ids, removed, _ = read_all(connector, cursor)
     assert ids == [] and removed == []  # github still holds it: it only left the window
     requests: list[dict[str, Any]] = []
-    everything = make(stand_in, github_source(["quillmoor/route-engine"], behind="all"))
+    everything = make(stand_in, github_source(["quillmoor/route-engine"], depth="all"))
     everything._api.client = httpx.Client(transport=httpx.MockTransport(
         lambda request: (requests.append(json.loads(request.content)) if request.method == "POST" else None)
         or stand_in.handle(request)))
@@ -579,7 +579,7 @@ def test_a_record_that_ages_out_of_the_window_is_not_removed_and_all_asks_for_is
 
 def test_the_window_counts_whole_days_in_the_callers_zone(stand_in: StandIn) -> None:
     from zoneinfo import ZoneInfo
-    connector = make(stand_in, github_source(["quillmoor/route-engine"], behind="last_2_days"),
+    connector = make(stand_in, github_source(["quillmoor/route-engine"], depth="last_2_days"),
                      zone=ZoneInfo("America/New_York"))
     connector.now = lambda: datetime(2026, 11, 2, 15, 0, tzinfo=UTC)  # 10:00 in New York, a day after the clocks go back
     assert connector._floor() == datetime(2026, 10, 31, 14, 0, tzinfo=UTC)
@@ -783,7 +783,7 @@ def test_a_curator_asks_for_repositories_admits_the_account_one_names_and_its_re
         stand_in: StandIn, tmp_path: Path) -> None:
     github, store = make(stand_in, github_source(SAMPLE_REPOS)), MemoryStore()
     pull = github.get("quillmoor/initech-connector#12")
-    assert not carries_key(store, pull)
+    assert not reached(store, pull)
     asked: list[dict[str, Any]] = []
 
     def script(tools: dict[str, Callable[..., Any]]) -> None:
@@ -802,8 +802,8 @@ def test_a_curator_asks_for_repositories_admits_the_account_one_names_and_its_re
                                               "default_branch": "main", "open_issues": 0, "open_pull_requests": 1}}
     assert done.admitted == ["accounts/initech"]
     for record in every_page(github).records:
-        assert carries_key(store, record) == (record.fields["repo"] == "quillmoor/initech-connector")
-    assert carries_key(store, pull)
+        assert reached(store, record) == (record.fields["repo"] == "quillmoor/initech-connector")
+    assert reached(store, pull)
 
 
 def test_repositories_names_one_renamed_as_the_file_writes_it_and_one_the_token_cannot_read_gives_no_row(

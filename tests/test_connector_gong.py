@@ -23,7 +23,7 @@ from typing import Any
 
 import httpx
 import pytest
-from conftest import carries_key
+from conftest import reached
 from suites.connector import *
 from suites.connector import every_page
 from test_fetch import Asking, curate
@@ -164,8 +164,8 @@ class StandIn:
         return [path for _, path, _ in self.requests]
 
 
-def gong_source(behind: str = "", **lines: Any) -> SourceFile:
-    return SourceFile(name="gong", kind="gong", auth="api_key", ingest=(behind,) if behind else (), default_window=(behind,) if behind else (), **lines)
+def gong_source(depth: str = "", **lines: Any) -> SourceFile:
+    return SourceFile(name="gong", kind="gong", auth="api_key", ingest=(depth,) if depth else (), default_window=(depth,) if depth else (), **lines)
 
 
 @pytest.fixture
@@ -287,8 +287,8 @@ def test_the_connector_keeps_no_transcript_and_its_cursor_holds_none(connector: 
 
 def test_a_listing_asks_from_the_window_and_all_asks_from_no_time(server: StandIn, time_: Time) -> None:
     every_page(make(server, time_))
-    every_page(make(server, time_, gong_source(behind="last_30_days")))
-    every_page(make(server, time_, gong_source(behind="all")))
+    every_page(make(server, time_, gong_source(depth="last_30_days")))
+    every_page(make(server, time_, gong_source(depth="all")))
     froms = [body["filter"].get("fromDateTime") for _, path, body in server.requests
              if "cursor" not in body and path == "/v2/calls/extensive"]
     assert [f and f[:16] for f in froms] == ["2026-08-19T12:00", "2026-10-18T12:00", None]  # throttle waits move secs
@@ -305,8 +305,8 @@ def test_a_call_that_ages_out_of_the_window_is_dropped_and_never_removed(server:
 
 def test_a_changed_source_file_lists_every_call_again(server: StandIn, time_: Time) -> None:
     cursor = every_page(make(server, time_)).cursor
-    again = every_page(make(server, time_, gong_source(extract="none")), cursor)
-    assert len(again.records) == 3 and {r.extract for r in again.records} == {"none"} and again.removed == []
+    again = every_page(make(server, time_, gong_source(extract="records")), cursor)
+    assert len(again.records) == 3 and {r.extract for r in again.records} == {"records"} and again.removed == []
 
 
 def test_gongs_404_for_no_calls_is_an_empty_listing(time_: Time) -> None:
@@ -597,7 +597,7 @@ def test_a_curator_asks_for_the_calls_with_a_domain_admits_it_and_that_domains_c
         connector: GongConnector, server: StandIn, tmp_path: Path) -> None:
     store = MemoryStore()
     acme, globex = connector.get(ACME_CALL), connector.get(GLOBEX_CALL)
-    assert not carries_key(store, acme)
+    assert not reached(store, acme)
     server.requests.clear()
     asked: list[dict[str, Any]] = []
 
@@ -613,7 +613,7 @@ def test_a_curator_asks_for_the_calls_with_a_domain_admits_it_and_that_domains_c
     assert [r["id"] for r in asked[0]["rows"]] == ["acme.example", "vandelay.example"]
     assert done.admitted == ["accounts/acme-corp"]
     # the call's parties' domain, a key it only carries, puts it in scope with the account
-    assert carries_key(store, acme) and not carries_key(store, globex)
+    assert reached(store, acme) and not reached(store, globex)
     assert {path for _, path, _ in server.requests} == {"/v2/calls/extensive"}  # no transcript was asked for
 
 
