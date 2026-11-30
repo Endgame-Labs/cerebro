@@ -41,6 +41,7 @@ from decimal import Decimal
 from email.charset import QP, Charset
 from email.header import Header
 from functools import cached_property
+from itertools import islice
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -968,6 +969,9 @@ class SalesforceConnector(Connector):
         self._versions: dict[str, str] = {}
         self._me: dict[str, str] = {}
         self._held: tuple[tuple[str, tuple[str, ...]], list[_Found]] | None = None  # this pass's read of the org
+        self._order: list[str] = []  # the ids a pass will get, in order, as `ahead` gave them
+        self._place: dict[str, int] = {}  # each one's place in `_order`
+        self._read: dict[str, Record] = {}  # records read ahead of their get, at most a chunk of each object
         self._kept: Any = None  # the login last read, asked of the CLI again only once the org refuses it
         config = json.dumps([source.settings], sort_keys=True, default=str)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
@@ -1581,14 +1585,25 @@ class SalesforceConnector(Connector):
             ids += [id18(_text(r, "Id")) for r in rows if website_domain(_text(r, "Website")) == domain]
         return _unique(ids)
 
+    def ahead(self, ids: list[str]) -> None:
+        self._order = [id18(id) for id in ids]
+        self._place, self._read = {id: n for n, id in enumerate(self._order)}, {}
+
     def get(self, id: str) -> Record:
+        """One record whole. One not read yet is read in one query with the next ids of its object that `ahead` gave,
+        up to a chunk of them, so a pass that gets its records in that order asks the org once for each chunk."""
         full = id18(id)
         object = PREFIXES.get(full[:3], "")
         if not object or (object in MAPPED and object not in self.objects):
             raise RecordNotFound(self._say(f"{id!r} is not the id of a record this source reads: list the source "
                                            f"for the ids it holds"))
-        found = self._own(self._session(), object, [full])
-        if not found:
+        if full not in self._read:
+            at = self._place.get(full)
+            group = [full] if at is None else list(islice((i for i in self._order[at:] if i[:3] == full[:3]), CHUNK))
+            self._read = {i: r for i, r in self._read.items() if i[:3] != full[:3]} | \
+                {f.record.id: f.record for f in self._own(self._session(), object, group)}
+        found = self._read.pop(full, None)
+        if found is None:
             raise RecordNotFound(self._say(f"the login reads no {object} {full}: it was deleted, or the login "
                                            f"cannot see it"))
-        return found[0].record
+        return found

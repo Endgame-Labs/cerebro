@@ -18,8 +18,10 @@ import pytest
 from suites.connector import *
 from suites.connector import every_page
 
+from cerebro.budget import LOG
 from cerebro.connector import Ours, QuestionError, Record, RecordNotFound
 from cerebro.connectors.salesforce import (
+    CHUNK,
     CursorError,
     NotLoggedIn,
     Refused,
@@ -29,6 +31,7 @@ from cerebro.connectors.salesforce import (
     record_text,
     website_domain,
 )
+from cerebro.fakes import MemoryStore
 from cerebro.records import _slug
 from cerebro.source import SourceError, SourceFile, source_of
 
@@ -716,6 +719,56 @@ def test_a_pass_reads_the_org_once_and_its_later_pages_ask_nothing(org: FakeOrg)
     org.requests.clear()
     rest = every_page(connector, first.cursor)
     assert org.requests == [] and len(first.records) + len(rest.records) == len(expected()) + 250
+
+
+class _Counted(MemoryStore):
+    """A store that counts the rows of the spend ledger it hands out."""
+
+    read = 0
+
+    def rows(self, log: str, where: dict[str, Any] | None = None, *, since: int = 0,
+             limit: int | None = None) -> list[Any]:
+        found = super().rows(log, where, since=since, limit=limit)
+        self.read += len(found) if log == LOG else 0
+        return found
+
+
+def _waiting(root: Path, org: FakeOrg, tasks: int) -> Any:
+    """A workspace under an extraction cap that reads every record of `org`, with `tasks` more logged on Acme."""
+    from cerebro import Cerebro
+    from cerebro.fakes import FakeExtraction, FakeSecrets
+
+    for n in range(tasks):
+        org.add("Task", {"Subject": f"Call {n}", "Status": "Completed", "AccountId": ACME, "OwnerId": ME,
+                         "ActivityDate": "2026-10-01", "Description": f"Note {n}."})
+    (root / "agents" / "things").mkdir(parents=True)
+    (root / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 100\n")
+    (root / "agents" / "things" / "article.md").write_text(
+        "---\nevidence:\n  - facts: { window: all }\n---\n\n# Output\n\n## Summary\n")
+    return Cerebro(root, store=_Counted(), extraction=FakeExtraction(), secrets=FakeSecrets(), connectors=[make(org)],
+                   clock=lambda: NOW)
+
+
+def test_a_check_and_a_pass_get_their_records_a_chunk_a_query(tmp_path: Path, org: FakeOrg) -> None:
+    from cerebro.sources_check import check
+
+    with _waiting(tmp_path, org, CHUNK + 50) as workspace:
+        tasks = len(org.rows["Task"])
+        chunks = -(-tasks // CHUNK)
+        org.queries.clear()
+        assert sum(id.startswith("00T") for id in check(workspace, "crm").got) == tasks
+        assert sum(" FROM Task WHERE Id IN " in q for q in org.queries) == chunks
+        org.queries.clear()
+        assert workspace.run_once(agents=False).failed == {}
+        assert sum(" FROM Task WHERE Id IN " in q for q in org.queries) == chunks
+
+
+def test_a_pass_reads_each_row_of_the_spend_ledger_once_however_many_records_it_checks_the_cap_for(
+        tmp_path: Path, org: FakeOrg) -> None:
+    with _waiting(tmp_path, org, CHUNK) as workspace:
+        assert workspace.run_once(agents=False).read > CHUNK
+        read = workspace.store.read
+        assert read <= len(workspace.store.rows(LOG))
 
 
 # -- deals: an opportunity lands in the opportunities collection, and a curator asks for them
