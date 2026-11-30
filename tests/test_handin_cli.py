@@ -18,7 +18,6 @@ from cerebro.agent import Agent
 from cerebro.cli import main
 from cerebro.compile import Compiled
 from cerebro.fakes import FakeConnector, FakeExtraction, ScriptedRun
-from cerebro.first_run import _merge
 from cerebro.records import _slug, proposals
 from cerebro.run import WROTE_NOTHING, Run, Usage
 from cerebro.runner import PassResult
@@ -151,39 +150,6 @@ def test_a_run_by_hand_prints_what_grounding_dropped_and_its_notes_as_a_pass_doe
                                                     f"warning  things/alpha: {failed}"]
 
 
-# -- the first run's merge
-
-def test_a_run_that_ran_again_in_the_second_pass_is_told_by_that_pass_alone() -> None:
-    wrote = PassResult(compiled=["reports/weekly"], runs=[_run("done")])
-    into = PassResult(ran={"reports/weekly": "nothing new in pass 1"})
-    _merge(into, wrote)
-    assert into.ran == {} and into.compiled == ["reports/weekly"]
-    into = PassResult(failed={"reports/weekly": "run r1: failed: in pass 1"})
-    _merge(into, PassResult(ran={"reports/weekly": "nothing new in pass 2"}, runs=[_run(WROTE_NOTHING)]))
-    assert into.failed == {} and into.ran == {"reports/weekly": "nothing new in pass 2"}
-    into = PassResult(ran={"reports/weekly": "nothing new in pass 1"})
-    _merge(into, PassResult(failed={"reports/weekly": "run r2: failed: in pass 2"}))
-    assert into.ran == {} and into.failed == {"reports/weekly": "run r2: failed: in pass 2"}
-    into = PassResult(held={"reports/weekly": "held for room in pass 1"}, failed={"sources/notes/n1": "a read error"})
-    _merge(into, PassResult(compiled=["reports/weekly"], runs=[_run("done")]))
-    assert into.held == {} and into.failed == {"sources/notes/n1": "a read error"}
-    key = "things/article on things/alpha"
-    into = PassResult(failed={key: "failed in pass 1"}, held={"things/article on things/beta": "held"})
-    _merge(into, PassResult(compiled=["things/alpha"], runs=[_run("done", agent="things/article",
-                                                                   target="things/alpha")]))
-    assert into.failed == {} and into.held == {"things/article on things/beta": "held"}
-
-
-def test_a_first_run_whose_every_failure_ran_again_and_wrote_nothing_exits_0(
-        capsys: pytest.CaptureFixture[str]) -> None:
-    into = PassResult(failed={"reports/weekly": "run r1: failed: e1"})
-    _merge(into, PassResult(ran={"reports/weekly": "n2"}, runs=[_run(WROTE_NOTHING)]))
-    cli._print_first_run(SimpleNamespace(applied=[], quit=False, result=into, lines=[], failed=[]))
-    out = capsys.readouterr().out.splitlines()
-    assert "ran       reports/weekly: wrote nothing: n2" in out and not any(line.startswith("failed") for line in out)
-    assert out[-1] == "Done: 1 ran and wrote nothing."
-
-
 # -- a pass in which a run ran is no failure
 
 def test_a_pass_that_ran_one_run_and_failed_another_writing_nothing_exits_0(
@@ -241,12 +207,3 @@ def test_a_writer_of_one_article_whose_run_failed_still_says_why_in_its_one_line
     told = w.cli("agents", "run", "reports/weekly")
     assert told.exit_code == 1
     assert told.stderr.strip() == "Error: reports/weekly: run run_on_weekly: failed: a model error"
-
-
-def test_a_first_pass_row_stays_when_a_different_agent_wrote_the_same_article_in_the_second_pass() -> None:
-    key = "things/article on things/alpha"
-    other = _run("done", agent="things/brief", target="things/alpha")
-    for rows in ("failed", "ran", "held"):
-        into = PassResult(**{rows: {key: "in pass 1"}})
-        _merge(into, PassResult(compiled=["things/alpha"], runs=[other]))
-        assert getattr(into, rows) == {key: "in pass 1"}, (rows, getattr(into, rows))

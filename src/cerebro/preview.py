@@ -115,14 +115,12 @@ BY_HAND = "compile --article runs it again whether or not anything moved"
 NEXT_PASS = "What the next pass, cerebro serve --once, would run now:"
 FIRST_RUN = ("The workspace is in its first run: the next cerebro serve --once runs it in place of a pass, and its "
              "curators propose what the wiki holds, which asks a model: their runs are not listed here. If none of "
-             "them proposes anything, it then builds at once, runs the writers below and may ask once more a curator "
-             "that found nothing to propose; if one does, it shows the list and runs no writer until a person "
-             "decides it")
+             "them proposes anything, it then builds at once from the facts of its preview and runs the writers "
+             "below")
 FIRST_WAITS = ("The workspace's first run waits for its list to be decided: the next cerebro serve --once shows it and "
                "runs nothing until a person decides it, then builds what was approved")
-FIRST_BUILDS = ("The workspace's first run builds what was approved: the next cerebro serve --once runs the writers "
-                "below and no curator, then may ask once more, which asks a model, a curator that found nothing to "
-                "propose at first")
+FIRST_BUILDS = ("The workspace's first run builds what was approved from the facts of its preview: the next cerebro "
+                "serve --once runs the writers below and no curator, and the pass after it reads the rest")
 SERVE_HOLDS = "a running cerebro serve holds it: "
 NOT_DUE = "not due"
 THEN = "=== a second message, in the same request"
@@ -762,8 +760,8 @@ def _held_for_first_run(reading: _Reading, first: str) -> str:
     overlay = reading.overlay
     session = first_run._state(overlay) or {}  # type: ignore[arg-type]
     if first == FIRST_RUN and overlay.connectors and not session.get("read"):
-        return ("the first run reads its preview of the sources into facts, and its build reads the rest before "
-                "this runs, which asks a model, so a dry run cannot tell")
+        return ("the first run reads its preview of the sources into facts before this runs, which asks a model, so "
+                "a dry run cannot tell")
     if any(next(reading.store.unread(name), None) for name in overlay.connectors):
         return ("the first run's build reads what the sources listed into facts before this runs, which asks a "
                 "model, so a dry run cannot tell")

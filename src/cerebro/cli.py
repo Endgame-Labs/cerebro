@@ -889,11 +889,14 @@ def _init_summary(done: Any, timezone: str | None) -> None:
               "it is at a public mail service.")
 @click.option("--org", default="", help="Your team or organization's name, for workspace.md. The default is a "
               "placeholder from your email's domain.")
+@click.option("--preview-days", "preview_days", default=None, metavar="DAYS",
+              help="How many days the first run previews before you approve its list. The default is 14.")
 @click.option("--plain", is_flag=True, help="Ask on plain lines, one question at a time: no walk is drawn.")
 @_refusing
 def init(folder: Path | None, root: Path | None, template: str | None, extraction_usd: float | None,
          compilation_usd: float | None, no_cap: bool, timezone: str | None, domains: tuple[str, ...],
-         your_name: str = "", email: str = "", org: str = "", plain: bool = False) -> None:
+         your_name: str = "", email: str = "", org: str = "", preview_days: str | None = None,
+         plain: bool = False) -> None:
     """Create a workspace in FOLDER, or the current folder: settings, a local/ folder and the files source over it, an
     AGENTS.md for any agent working there, and a .gitignore. It is blank,
     with no agent, unless --template names one. It stores no key, and writes no client's config.
@@ -932,6 +935,11 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
         raise click.ClickException(f"--timezone: {_not_a_zone(timezone)}")
     if not no_cap:
         scaffold.check_answers(extraction_usd, compilation_usd, None)
+    days = None if preview_days is None else scaffold.check_days(preview_days)
+    if days is not None and template is None:
+        raise click.ClickException("--preview-days sets how many days the first run previews, and a workspace with no "
+                                   "template has no curator, so no first run: add --template gtm, or drop "
+                                   "--preview-days")
     if _asking():
         from . import guided
 
@@ -946,6 +954,11 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
     done = scaffold.init(target, template=template, extraction_usd=caps[0], compilation_usd=caps[1],
                          timezone=timezone, domains=domains, environ=os.environ,
                          command=_own_command(), name=your_name, email=email, org=org)
+    if days is not None:  # its first run begins now, with the days it previews, and serve --once carries it on
+        from . import first_run
+
+        with open_workspace(done.root) as workspace:
+            first_run.begin(workspace, days)
     _init_summary(done, timezone)
     if line := _public_mail(email, org, domains):
         _labelled(f"check     {line}")
@@ -3583,8 +3596,8 @@ def _pass_fails(result: PassResult, agents: Any = (), admitted: int = 0) -> bool
 
 def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[str, str] | None = None,
                      screen: Any = None) -> None:
-    """What a first run did: each refusal of a decision, then the pass that built what was approved with the late
-    lists' lines among its warnings, or the line that says the list waits, which exits 2. `failures` are what failed
+    """What a first run did: each refusal of a decision, then the pass that built what was approved from the preview
+    and the line that says the next pass reads the rest, or the line that says the list waits, which exits 2. `failures` are what failed
     in it: one that still fails, as a curator whose last run failed or what the pass failed again, counts
     with the pass's own, and one that ran since without failing is a warning. It exits 1 as `_pass_fails` says, the
     articles its approval admitted counting as work that landed. On a terminal's `screen`, the run ends as
@@ -3643,10 +3656,11 @@ def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[
     agents = workspace.agents if workspace is not None else ()
     fails = _pass_fails(out.result, agents, admitted=sum(len(applied.accepted) for applied in out.applied))
     if screen is not None:  # what waits is said once: by the last line, or above a last line that says it failed
-        _print_end(screen, _masked(out.result, root), fails, said=screen.lines_said | set([] if fails else waiting))
+        _print_end(screen, _masked(out.result, root), fails, said=screen.lines_said | set([] if fails else waiting),
+                   built=getattr(out, "built", ""))
     else:
         _print(_masked(out.result, root))
-    for line in after:  # after the summary
+    for line in [*after, *([out.built] if screen is None and getattr(out, "built", "") else [])]:  # after the summary
         _echo(line)
     if fails:
         raise SystemExit(1)
@@ -3819,11 +3833,13 @@ def _stopped(screen: Any, workspace: Cerebro) -> None:
     raise click.exceptions.Exit(INTERRUPTED)
 
 
-def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = frozenset()) -> None:  # type: ignore[assignment]
+def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = frozenset(),  # type: ignore[assignment]
+               built: str = "") -> None:
     """How a pass ends on a terminal: its region drawn a last time with
     what the pass warned of each article threaded under its row, then a table of what it did, then each line the
     region did not show, each warning once on stderr, kept as what to check, and the last line, which names the
-    first of them. What the region showed is not said again; off a terminal `_print` says every line."""
+    first of them. A first run's build says `built` above the last line, which then names nothing next. What the
+    region showed is not said again; off a terminal `_print` says every line."""
     from .output import _wrap
 
     if screen.broken:  # the live display stopped: the run ends as it does off a terminal
@@ -3861,7 +3877,9 @@ def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = fr
         if line not in threaded and key not in shown:
             p.err_line("cerebro: " + _wrap(line, 9, width))
         p.check(line)
-    if result.next:
+    if built:
+        p.line(_wrap(built, 0, width))
+    elif result.next:
         p.next(result.next)
     elif not fails:
         p.next("cerebro serve, to keep it current")

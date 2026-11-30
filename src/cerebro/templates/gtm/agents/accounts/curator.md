@@ -3,7 +3,7 @@ authority: { admit: false, archive: false, merge: false, split: false }   # what
 evidence:
   - query: { from: mcp-requests, window: last_14_days, signal: admit }
   - query: { from: calls, start: next_14_days }      # the conversations on your calendar soon
-  - query: { from: facts, source: [local, salesforce, gong, granola, calendar], window: last_30_days }   # what your notes, CRM, calls and calendar said in the last 30 days, so a run also admits from what was read
+  - query: { from: facts, source: [local, salesforce, gong, granola, calendar, slack], window: last_30_days }   # what your notes, CRM, calls, calendar and Slack said in the last 30 days, so a run also admits from what was read
 heartbeat: [change, daily]
 ---
 

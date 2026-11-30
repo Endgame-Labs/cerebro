@@ -469,7 +469,7 @@ def test_real_gtm_template_agent_files_gather_through_the_real_lookup_and_store(
         concerns, recent_facts, deals = gather(overview, lookup, {}, this="accounts/acme", root=tmp_path, now=NOW)[-3:]
         assert deals.items == []  # the account's open deals, of which it has none
         assert [i.text for i in concerns.items if "security" in i.text] and len(concerns.items) == 1
-        assert [i.left for i in recent_facts.items] == ["calls/1"]  # the 2024 fact is out of the window
+        assert [i.left for i in recent_facts.items] == ["calls/1", "calls/2"]  # as far back as the notes read: all
         knowledge = load_agent(GTM / "knowledge" / "article.md", GTM)
         named = gather(knowledge, lookup, {}, this="knowledge/pilot-playbook", root=tmp_path, now=NOW)
         assert any("playbook says start small" in i.text for entry in named for i in entry.items)

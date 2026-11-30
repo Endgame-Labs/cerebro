@@ -2,8 +2,8 @@
 evidence:
   # The newest concerns first, so an account too large to load whole still shows
   # one older than its newest facts reach. Then what changed, in the room left.
-  - query: { from: facts, about: this, classes: risk_objection, window: last_365_days, limit: 30 }
-  - facts: { about: this, window: last_365_days }
+  - query: { from: facts, about: this, classes: risk_objection, limit: 30 }
+  - facts: { about: this }
   - query: { from: opportunities, linked: this, is_closed: false, order_by: close_date }   # the open deals, the one that closes next among them
 heartbeat: [change, manual]
 ---

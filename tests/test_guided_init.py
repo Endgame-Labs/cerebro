@@ -1209,7 +1209,7 @@ def test_the_walk_names_serve_once_while_the_first_run_waits_and_serve_once_an_a
         (root / "articles" / "notes").mkdir(parents=True, exist_ok=True)
         (root / "articles" / "notes" / "a.md").write_text("---\ntitle: A\n---\n\nText.\n")
 
-    for first_run, then in ((lambda days: None, "cerebro serve --once"), (writes, "cerebro serve")):
+    for first_run, then in ((lambda days: None, "cerebro serve --once"), (writes, "")):  # the build's line says it
         w, _, _ = walk(root, tmp_path / "home", [])
         w.environ, w.first_run = KEYS, first_run
         w.run()

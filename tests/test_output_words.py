@@ -1010,10 +1010,10 @@ def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_
     assert len(said) == 15 and not [line for line in said if words.search(line) or WORDS.search(line)], said
 
 
-def test_the_first_runs_nothing_to_propose_row_and_the_late_lists_line_say_no_section_brain_or_page() -> None:
+def test_the_first_runs_nothing_to_propose_row_and_its_build_line_say_no_section_brain_or_page() -> None:
     import io
 
-    from cerebro.first_run import late_line
+    from cerebro.first_run import built_line
     from cerebro.output import Printer, strip_escapes
     from cerebro.progress import FirstRunScreen
     from cerebro.runner import Progress
@@ -1027,12 +1027,11 @@ def test_the_first_runs_nothing_to_propose_row_and_the_late_lists_line_say_no_se
     screen = FirstRunScreen(p, ticking=False, height=lambda: 60)
     screen(Progress("discover", "start", "parts/curator", text="parts"))
     screen(Progress("discover", "end", "parts/curator", mark="nothing"))
-    screen(Progress("late", "open", total=2))
     drawn = strip_escapes(out.getvalue())
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
-    for line in ("Nothing new for parts collection", late_line(1), late_line(2)):
+    for line in ("Nothing new for parts collection", built_line(1), built_line(12)):
         assert not words.search(line) and not WORDS.search(line), line
-    assert "Nothing new for parts collection" in drawn and late_line(2) in drawn
+    assert "Nothing new for parts collection" in drawn
 
 
 def test_the_pending_mark_in_find_query_read_a_search_and_status_says_no_section_brain_or_page(tmp_path: Path) -> None:

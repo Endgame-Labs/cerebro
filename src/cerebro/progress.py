@@ -422,7 +422,7 @@ class FirstRunScreen:
     articles to things collection`, `Nothing new for things collection`, `Budget reached for things collection`
     or, with the failed mark, why it did not finish. The list is arranged on `Reviewing 12 proposals`, which resolves to
     `Reviewed 12 proposals`. An approval is recorded on `Recording 6 approvals`, which resolves to what it admitted.
-    The build is the pass's region, the late curators' runs among its Agents. `sources` are the workspace's sources,
+    The build is the pass's region. `sources` are the workspace's sources,
     each counted from the start."""
 
     def __init__(self, printer: Printer, *, sources: list[str] | tuple[str, ...] = (), limit: int = 8,
@@ -497,8 +497,6 @@ class FirstRunScreen:
                 self._approve(event)
             elif event.stage == "arrange":
                 self._arrange(event)
-            elif event.stage == "late":
-                self._late(event.total)
 
     def _read(self, event: Any) -> None:
         if event.stage == "read" and event.kind == "start":
@@ -608,13 +606,6 @@ class FirstRunScreen:
             lines = said.split("\n")         # build's region, or the run's end, does not take them again
             self.threaded |= self.region.thread([line for line in lines if line not in self.handled])
             self.handled.update(lines)
-
-    def _late(self, curators: int) -> None:
-        """Announce a late list, on a line under the build's region drawn a last time."""
-        from .first_run import late_line
-
-        self.settle()
-        self.p.line(_wrap(late_line(curators), 0, self.p.width()))
 
     def list_shown(self) -> None:
         """A list was shown: its last frame stays where it stood, printed past the printer, so the printer's blank

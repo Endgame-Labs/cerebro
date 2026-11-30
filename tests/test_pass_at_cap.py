@@ -630,26 +630,6 @@ def test_a_first_run_the_cap_left_with_nothing_done_exits_1(tmp_path: Path, monk
     assert "Daily extraction budget: $60.00 of $50.00 spent at 00:05 UTC." in ran.output and ran.exit_code == 1, ran.output
 
 
-def test_a_first_run_whose_late_curator_the_compilation_cap_holds_says_the_stop(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Its curator has no fact before the build, which reads the records past the preview, and the cap holds it
-    after: the run says so as a pass does."""
-    space = Workspace(tmp_path, "budget: { compilation_daily_usd: 5 }\n")
-    (space.root / "agents" / "reports" / "weekly.md").unlink()
-    (space.root / "agents" / "things").mkdir(parents=True)
-    (space.root / "agents" / "things" / "curator.md").write_text(
-        "---\nevidence:\n  - query: { from: facts, source: things }\n---\n\nAdmit what the facts name.\n")
-    space.spent("2026-11-19T00:05:00Z", "compilation", 6.0)
-    older = [replace(record, at="2026-10-10T09:00:00Z") for record in space.things.records.values()]
-    monkeypatch.setattr(space, "open", lambda folder=None: Cerebro(
-        space.root, store=space.store, extraction=space.extraction, clock=space.clock, secrets=FakeSecrets(KEYS),
-        connectors=[Mute("things", older)], agent_run=ScriptedRun(cited)))
-    ran = space.cli(monkeypatch, "serve", "--once", "--plain", "--yes")
-    assert "Daily compilation budget: $6.00 of $5.00 spent at 00:05 UTC. 1 agent run waits." in ran.output.splitlines(), \
-        ran.output
-    assert ran.exit_code == 0, ran.output
-
-
 def test_a_first_run_whose_curator_paid_before_the_cap_exits_0(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A model call recorded before the stop is something done, so the stop is no failure."""
     ran = first_run(tmp_path, monkeypatch, paid=True)

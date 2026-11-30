@@ -68,10 +68,10 @@ When two collections read each other, `cerebro status` shows `compile order: par
 The first pass on a new workspace with curators writes nothing until you agree. It reads the records of the last 14 days, or the days you chose when `cerebro init` asked, and each curator proposes from their facts what clearly matters to its collection:
 
 ```text
-read      12 records from 2 sources, of the last 14 days: the rest is read once you approve the list
+read      12 records from 2 sources, of the last 14 days: the rest is read after you approve the list
 ```
 
-`cerebro init` asks how many days only when you run it with no options at a terminal. On a workspace you made with options, run `cerebro init` there with no options in place of your first `cerebro serve --once`. Once your keys are set and there is something to read, it asks, then runs the first pass.
+`cerebro init` asks how many days when you run it with no options at a terminal, once your keys are set and there is something to read, then runs the first pass. With options, `--preview-days 30` sets the days, as in `cerebro init team-wiki --template gtm --preview-days 30`.
 
 You see the proposals as one tree:
 
@@ -99,18 +99,19 @@ Each line is one article. What an article links to sits under it, by collection.
 
 One model call arranges the tree and says what to tick. When the checks refuse one of its joins, those lines stay apart, and a line says why. When it cannot arrange the tree at all, you see the order the curators filed them, with nothing ticked, and a line that says why.
 
-If a curator fails, the run ends with a line that says so, and that curator runs again on a later pass. A curator with nothing to read yet, such as one that reads only facts, proposes nothing at first. It runs once more once the sources are read, and you decide what it proposes then as a late list, the same way.
+If a curator fails, the run ends with a line that says so, and that curator runs again on a later pass. A curator with nothing to read yet, such as one that reads only facts, proposes nothing at first. It proposes on a later pass, once the rest is read and its facts change, and what it proposes waits for `cerebro review`.
 
 Tick a line, and everything under it is ticked too. Untick it, and everything under it goes. A line you tick again on its own lands on its own, even when what it sits under stays unticked.
 
-Change what is ticked, then approve, or quit to keep nothing. What you leave unticked waits for you. `--yes` takes what the tree ticks, and the run ends by saying what waits:
+Change what is ticked, then approve, or quit to keep nothing. What you leave unticked waits for you. `--yes` takes what the tree ticks. Cerebro writes what you approved from the facts of the preview, and the run ends by saying what waits and what comes next:
 
 ```text
 Done: 15 written.
 9 more are waiting. Run cerebro review, or ask your agent what is waiting.
+Built 15 articles from the preview. The next pass reads the rest: run cerebro serve.
 ```
 
-Once you approve, Cerebro reads everything your sources and agents declare, and writes what you approved. Leave `cerebro serve` running and the wiki fills in.
+The next pass reads everything your sources and agents declare, and each writer runs again as its facts change. Leave `cerebro serve` running and the wiki fills in.
 
 Your agent can list and decide what waits, as you can. Off a terminal, the whole list waits:
 

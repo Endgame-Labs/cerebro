@@ -537,13 +537,10 @@ def test_inside_init_the_run_stands_apart_from_the_walks_summaries_by_a_blank_li
     assert "Reading sources" in drawn
 
 
-# ---- the late list --------------------------------------------------------------------------------------------------
+# ---- the build ------------------------------------------------------------------------------------------------------
 
 
-def test_the_late_list_opens_under_the_builds_region_drawn_a_last_time_with_its_own_warnings_under_its_rows(
-        ) -> None:
-    # a run: the region's finish draws it a last time, whole, with a blank line, and only
-    # then does the late curator's list open, under it, with its own header and nothing more
+def test_the_builds_region_drawn_a_last_time_keeps_its_own_warnings_under_its_rows() -> None:
     screen, out, clock = still()
     screen(Progress("build", "start"))
     screen(Progress("compile", "open", total=2))
@@ -555,19 +552,10 @@ def test_the_late_list_opens_under_the_builds_region_drawn_a_last_time_with_its_
     clock[0] = 4.0
     screen(Progress("agents", "end", "things/curator", mark="done", text="proposed 2", cost="$0.0000"))
     screen(Progress("build", "end", why="parts/writer on parts/gamma: Summary: dropped one: it cites nothing"))
-    screen.settle()  # the list takes the screen
-    shown = screen_of(out.getvalue() + "Working set proposal")
-    assert not re.search(r"[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]", shown)  # nothing turns as the list opens
-    assert shown.endswith("1 of 1 complete • 0 in flight • 4s\n\nWorking set proposal")
+    screen.close(["parts/writer on parts/gamma: Summary: dropped one: it cites nothing"])  # the run's end
+    shown = screen_of(out.getvalue())
     assert "    Summary: dropped one: it cites nothing" in shown  # the build's own warning, under its own row
-    assert "delta" not in shown  # nothing moved: no line for a fresh article
-    # a later build's region, or the run's end, does not take the first build's warnings again
-    screen(Progress("build", "start"))
-    screen(Progress("compile", "open", total=1))
-    screen(Progress("compile", "end", "parts/gamma", mark="done", text="articles/parts/gamma.md"))
-    threaded = screen.close(["parts/writer on parts/gamma: Summary: dropped one: it cites nothing"])
-    assert threaded == {"parts/writer on parts/gamma: Summary: dropped one: it cites nothing"}
-    assert screen_of(out.getvalue()).count("dropped one") == 1
+    assert shown.count("dropped one") == 1 and "delta" not in shown  # once, and no line for a fresh article
 
 
 
@@ -617,34 +605,3 @@ def test_a_curator_of_no_collection_with_nothing_to_propose_keeps_the_bare_line(
     assert screen_of(out.getvalue()) == "✓ Nothing new  0.0s"
 
 
-@pytest.mark.parametrize(("curators", "line"), [
-    (1, "One more list: a curator that could not propose before the build proposes now."),
-    (2, "One more list: curators that could not propose before the build propose now.")])
-def test_a_late_list_is_announced_under_the_finished_region(curators: int, line: str) -> None:
-    screen, out, _ = still()
-    screen(Progress("build", "start"))
-    screen(Progress("compile", "open", total=1))
-    screen(Progress("compile", "end", "parts/gamma", mark="done", text="articles/parts/gamma.md"))
-    screen(Progress("build", "end"))
-    screen(Progress("late", "open", total=curators))
-    screen.say(line)  # the run says it too, for a screen that prints its lines: this one shows it once
-    assert screen_of(out.getvalue()).endswith(f"1 of 1 complete • 0 in flight • 0s\n\n{line}")
-
-
-def test_off_a_live_screen_the_run_says_the_line_just_before_the_late_list(tmp_path: Path) -> None:
-    sys.path.insert(0, str(CHECKS))
-    from live_first_run import stand_in
-
-    from cerebro import first_run
-    from cerebro.first_run import Choices, late_line
-
-    said: list[str] = []
-
-    def choose(pile: Any) -> Any:
-        said.append(f"<list late={pile.late}>")
-        return Choices.starter(pile)
-
-    out = first_run.run(stand_in(tmp_path / "a"), choose=choose, say=said.append)
-    assert out is not None and out.late is not None
-    assert said[said.index("<list late=True>") - 1] == late_line(len(out.late.lists))
-    assert said.count(late_line(1)) + said.count(late_line(2)) == 1  # not above the first list

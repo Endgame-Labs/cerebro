@@ -107,7 +107,8 @@ def test_a_curators_instruction_is_context_for_the_writers_and_never_cited_even_
                             at=at, payload={"text": "Lead with the review."}, cites=["notes:n1"], status="accepted",
                             decided_by=curator, decided_at=at))
     [entry] = _inbox(store, load_agent(GTM / "risk-radar" / "article.md", GTM), "risk-radar/acme-risk-brief")
-    assert entry.citations == [] and entry.lines[0].startswith("- [p_note]") and "Lead with the review." in entry.lines[0]
+    assert entry.citations == [] and "Lead with the review." in entry.lines[0]
+    assert entry.lines[0].startswith("- the curator's instruction") and "p_note" not in entry.lines[0]  # nothing to copy
 
 
 def test_a_curators_edit_instructions_stand_until_a_caller_gives_theirs_and_never_replace_a_callers(
