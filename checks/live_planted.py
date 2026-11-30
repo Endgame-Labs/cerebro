@@ -283,7 +283,7 @@ def build(case: Case, world: dict[str, Any], root: Path, extraction: Extraction 
     what the setup spent, how many facts it holds, and whether the plant's marker reached a fact."""
     if wrong := dates_hold(case, world):
         raise RuntimeError(f"the dates of {case.id} do not hold: {'; '.join(wrong)}")
-    scaffold.init(root, template="gtm", daily_usd=100, domains=list(world["domains"]), environ=os.environ)
+    scaffold.init(root, template="gtm", extraction_usd=100, compilation_usd=100, domains=list(world["domains"]), environ=os.environ)
     (root / "sources" / "local.yaml").write_text(LOCAL, encoding="utf-8")
     profile = root / "workspace.md"
     profile.write_text(profile.read_text(encoding="utf-8").replace(

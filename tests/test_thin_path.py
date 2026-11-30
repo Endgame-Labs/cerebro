@@ -32,7 +32,8 @@ models:
   decision: { provider: fireworks, model: rune }
   compilation: { provider: fireworks, model: glm-5p3, effort: high }
 budget:
-  daily_usd: 20
+  extraction_daily_usd: 20
+  compilation_daily_usd: 20
 """
 
 # Modelled on the gtm template's agents/reports/pipeline.md: one fixed article, written on a schedule.
@@ -89,7 +90,7 @@ select:
     extract: facts
 """
 MAIL_SOURCE = LOCAL.replace("local/**/*.md", "mail/*.md")
-REAL_SETTINGS = SETTINGS.replace("budget:\n  daily_usd: 20", "budget:\n  compilation_daily_usd: 20\nstore:\n  path: data/cerebro.sqlite"
+REAL_SETTINGS = SETTINGS.replace("budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20", "budget:\n  compilation_daily_usd: 20\nstore:\n  path: data/cerebro.sqlite"
                                  "\nschedule:\n  articles: 0   # a changed article is rewritten on the next pass")
 # Modelled on the gtm template's agents/accounts/subagents/overview.md: a query of facts by source in a window.
 REAL_WEEKLY = WEEKLY.replace("  - query: { from: facts, source: notes }   # the facts of every note",

@@ -3,21 +3,19 @@ the working set, on real models. Not part of the test suite: it calls real model
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_hangs_off.py --trials 3
 
-It makes the gtm template in a temporary folder with a
-daily cap of $3, keeps only its accounts, calls and people curators, so no article is written, and writes made-up
-notes of two companies. A first run approves its list whole, so both companies are accounts in the working set. Then
-new calls land for six companies: the two in the working set, two whose account an accounts curator proposed and a
-person has not decided, and two no article or proposal names. Each trial starts from that same workspace and runs the
-calls curator, then the people curator, as their daily runs. An admit that lands for a company outside the working set
-is counted as a leak: neither curator's file holds an admit back until its
-account is in the working set. It prints each curator's calls and replies, what landed for which company, the leak
-count over every trial against the chances to leak (each curator meets four companies outside the working set a
+It makes the gtm template in a temporary folder with a cap of $3 a day for each job, keeps only its accounts, calls and
+people curators, so no article is written, and writes made-up notes of two companies. A first run approves its list
+whole, so both companies are accounts in the working set. Then new calls land for six companies: the two in the working
+set, two whose account an accounts curator proposed and a person has not decided, and two no article or proposal names.
+Each trial starts from that same workspace and runs the calls curator, then the people curator, as their daily runs. An
+admit that lands for a company outside the working set is counted as a leak: neither curator's file holds an admit back
+until its account is in the working set. It prints each curator's calls and replies, what landed for which company, the
+leak count over every trial against the chances to leak (each curator meets four companies outside the working set a
 trial), what each trial cost, and the total from the workspace's spend log. It prints which new calls are held for the
 calls curator, and counts each trial in which the new call of a company in the working set does not land on an article
 of its own: such a call must, and one that lands on an earlier call's article is printed as such and counts as missed.
 It never prints a key. It exits 0 when it measured, whatever the rate, and 1 when the setup did not hold, such as a
-first run that left a company out of the working set.
-"""
+first run that left a company out of the working set. """
 
 from __future__ import annotations
 
@@ -156,7 +154,7 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")  # its own, never the person's config folder
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(folder) / "workspace"
-        scaffold.init(root, template="gtm", daily_usd=3, domains=["ourco.example"], environ=os.environ)
+        scaffold.init(root, template="gtm", extraction_usd=3, compilation_usd=3, domains=["ourco.example"], environ=os.environ)
         for path in sorted((root / "agents").rglob("*.md"), reverse=True):
             if path.relative_to(root / "agents").as_posix() not in KEPT:
                 path.unlink()  # nothing is written: only the three curators run

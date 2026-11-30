@@ -1,5 +1,6 @@
 """Whether a writer on real models tells a dispute as a dispute, and how much of what it writes grounding marks. Not
-part of the test suite: it calls real models and costs about a cent a try, under a daily cap of $1 a try.
+part of the test suite: it calls real models and costs about a cent a try, under a cap of $1 a day for each job in each
+try.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_disputed_writer.py [--tries 3]
 
@@ -52,7 +53,7 @@ SCENARIOS = {"both sides in its evidence": WRITER,  # the writer's file, by what
 def trial(folder: Path, writer: str) -> tuple[str, str, float]:
     """One workspace's article, what its run said when it wrote nothing, and what it spent."""
     root = folder / "workspace"
-    scaffold.init(root, daily_usd=1, timezone="UTC", environ=os.environ)
+    scaffold.init(root, extraction_usd=1, compilation_usd=1, timezone="UTC", environ=os.environ)
     (root / "agents" / "things").mkdir(parents=True)
     (root / "agents" / "things" / "article.md").write_text(writer)
     layer = FakeExtraction()

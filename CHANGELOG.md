@@ -42,6 +42,9 @@ What changed in each release, newest first.
 - **A curator keeps track of what it looked at and left out.** A curator now wakes as any agent does, when its evidence moves, and reads the decisions made since its last run began. `leave_out` and "Names with no article" are gone, and the first run's list holds only the proposals that wait.
 - **A curator cannot tell who set a key.** Its view of an article now labels its title, keys, aliases, links and instructions with who set each and when.
 - **A Salesforce account has no domain key.** Its website's domain is now its `domain` key.
+- **A backlog of records stops your writers too.** `daily_usd`, the one cap on all spend, is gone, and each job has only its own daily cap. `init` asks for a daily budget for fact extraction and one for article compilation, $25 each, and writes `extraction_daily_usd` and `compilation_daily_usd`. `--daily-usd` gives way to `--extraction-daily-usd` and `--compilation-daily-usd`.
+- **A run is held for room while others under way may spend what is left under a cap.** Each model call, each turn of an agent's run included, is now checked against its job's cap before it starts, and nothing is held for what runs beside it may spend. A day can end past a cap by the model calls already under way when it is reached. `compile --dry-run` no longer marks such a run `not known`.
+- **A writer on a model with no price is told the budget is spent.** Under a cap, `compile --dry-run`, `compile --article` and `agents run` now say its run, a composer's own too, does not start for want of a price, as a pass does.
 
 ### Upgrading
 
@@ -61,6 +64,7 @@ What changed in each release, newest first.
 - A facts line with no `window:` reaches each source's default window, so write `window: all` for all time. Name the `source:` of a facts line with no `about:`, a curator's too, or it reads every source, even one under `ingest: none`.
 - Over MCP and the JSON API, `articles` is `about`, and `read`'s `about` is `matching`.
 - A curator prompt that admits by record admits with the fetch row's name as `title` and its keys as `identity`. `slack_channels` is `slack_channel` in prompts and scripts.
+- In `settings.yaml`, `daily_usd` becomes `extraction_daily_usd` and `compilation_daily_usd`. Cerebro refuses `daily_usd` as an unknown key. A script that ran `cerebro init --daily-usd` passes `--extraction-daily-usd` and `--compilation-daily-usd`.
 
 ## 0.1.4
 

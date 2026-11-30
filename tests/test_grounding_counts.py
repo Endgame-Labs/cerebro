@@ -47,7 +47,7 @@ def lay_out_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
                                                                 clock=lambda: datetime(2026, 11, 18, 9, tzinfo=UTC),
                                                                 decider=FakeDecider({"s1": 0})))
     root = tmp_path / "team"
-    assert CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1"]).exit_code == 0
+    assert CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1"]).exit_code == 0
     (root / "local" / "kickoff.md").write_text("Project: Atlas\n" + NOTE)
     keyed(root, "projects/atlas", {"project": ["Atlas"]})  # an article that reads the note
     (root / "agents" / "digests").mkdir(parents=True)
@@ -261,7 +261,7 @@ def test_status_counts_what_the_latest_run_of_each_part_left_on_the_article(
                                                                 clock=lambda: datetime(2026, 11, 18, 9, tzinfo=UTC),
                                                                 decider=Picky()))
     root = tmp_path / "team"
-    assert CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1"]).exit_code == 0
+    assert CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1"]).exit_code == 0
     keyed(root, "projects/atlas", {"project": ["Atlas"]})  # an article that reads every note
     (root / "sources" / "other.yaml").write_text(OTHER)
     (root / "other").mkdir()

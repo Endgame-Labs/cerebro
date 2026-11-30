@@ -172,6 +172,32 @@ def test_a_metered_call_waiting_behind_one_under_way_is_checked_when_it_starts()
     assert handler.calls == 1, "a call checked before the one under way met the cap still started after it"
 
 
+def test_once_the_cap_is_met_an_agent_run_under_way_makes_no_further_model_call(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its first reply meets the cap before the run ends and is recorded: its next call is refused, and it ends as
+    budget spent, its spend recorded."""
+    from pydantic_ai.messages import ModelResponse, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+    from suites.agent_run import AGENT, EVIDENCE, lookup_tool
+
+    from cerebro.compile import run_agent
+    from cerebro.run import PydanticRun
+
+    calls: list[int] = []
+
+    def reply(messages: object, info: object) -> ModelResponse:  # a run that would look things up all day
+        calls.append(1)
+        return ModelResponse(parts=[ToolCallPart("lookup_tool", {"id": f"n{len(calls)}"})])
+
+    monkeypatch.setattr("cerebro.run.cost", lambda *args: 1.0)  # each reply costs the whole cap
+    store = SQLiteStore()
+    ledger = Ledger(store, Caps(compilation=1.0))
+    run = run_agent(AGENT, EVIDENCE, [lookup_tool], agent_run=PydanticRun(FunctionModel(reply)), store=store,
+                    ledger=ledger, model=DEFAULTS["compilation"], clock=lambda: NOW)
+    assert len(calls) == 1 and run.status == "budget spent", (len(calls), run.status, run.note)
+    assert "compilation spent $1.00 of its $1 cap" in run.note and ledger.under_way == []
+
+
 def test_a_try_that_failed_counts_whether_its_connection_dropped_or_the_server_erred() -> None:
     from test_models import Network
 
@@ -238,7 +264,7 @@ def _proof_road(tmp_path: Path, decider: Any, store: Any) -> None:
     from cerebro import scaffold
     from cerebro.app import Cerebro
 
-    root = scaffold.init(tmp_path / "wiki", daily_usd=None, timezone="UTC", environ={}).root
+    root = scaffold.init(tmp_path / "wiki", extraction_usd=None, compilation_usd=None, timezone="UTC", environ={}).root
     workspace = Cerebro(root, store=store, clock=lambda: NOW, trusted=True)  # left open: the test reads its store
     workspace.ledger = Ledger(store, CAPS)
     workspace.prove_key("decision", RUNE, "k-proof")
@@ -296,7 +322,7 @@ def test_each_try_of_a_writing_models_call_is_checked_against_the_cap_before_it_
     from cerebro.app import Cerebro
 
     store, sent = SQLiteStore(), []
-    root = scaffold.init(tmp_path / "wiki", daily_usd=None, timezone="UTC", environ={}).root
+    root = scaffold.init(tmp_path / "wiki", extraction_usd=None, compilation_usd=None, timezone="UTC", environ={}).root
     workspace = Cerebro(root, store=store, clock=lambda: NOW, trusted=True)  # left open: the test reads its store
     workspace.ledger = Ledger(store, CAPS)
 

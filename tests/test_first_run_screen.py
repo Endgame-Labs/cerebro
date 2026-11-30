@@ -432,7 +432,7 @@ def test_ctrl_c_during_a_first_run_says_one_line_and_exits_130_with_no_traceback
     from cerebro.app import Cerebro
 
     root = tmp_path / "w"
-    assert CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1", "--timezone", "UTC"]).exit_code == 0
+    assert CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1", "--timezone", "UTC"]).exit_code == 0
     monkeypatch.setattr(cli, "open_workspace", lambda path: Cerebro(path, trusted=True))
 
     def stopped(*args: object, **kwargs: object) -> None:
@@ -518,7 +518,7 @@ def test_inside_init_the_run_stands_apart_from_the_walks_summaries_by_a_blank_li
     from cerebro.app import Cerebro
 
     root = tmp_path / "w"
-    assert CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1", "--timezone", "UTC"]).exit_code == 0
+    assert CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1", "--timezone", "UTC"]).exit_code == 0
     monkeypatch.setattr(cli, "open_workspace", lambda path: Cerebro(path, trusted=True))
     screen, out, _ = still()
     monkeypatch.setattr(cli, "_first_run_screen", lambda workspace, plain, **kwargs: screen)
@@ -583,7 +583,7 @@ def test_inside_init_the_approval_goes_under_the_lists_last_frame_and_leaves_it_
     from cerebro.tree import Group, Row
 
     root = tmp_path / "w"
-    assert CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1", "--timezone", "UTC"]).exit_code == 0
+    assert CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1", "--timezone", "UTC"]).exit_code == 0
     monkeypatch.setattr(cli, "open_workspace", lambda path: Cerebro(path, trusted=True))
     stream = Terminal()
     p = Printer(stream, stream, getenv=env(TERM="xterm-256color").get, dark=True, width=lambda: 100,

@@ -26,7 +26,7 @@ def quickstart(root: Path) -> Cerebro:
     """The quickstart's workspace after its pass: the Harbor article, its one compilation citing each of the note's four
     facts."""
     root.mkdir()
-    (root / "settings.yaml").write_text("budget:\n  daily_usd: 20\n")
+    (root / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\n")
     extraction = FakeExtraction()
     facts = extraction.extract(Record(id="local/2026-11-16-harbor-sync.md", source="local", revision="1",
                                       at="2026-11-16T09:00:00Z", body=NOTE, keys=DESK)).facts

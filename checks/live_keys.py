@@ -1,8 +1,8 @@
-"""One live run of the gtm accounts curator on real models, to see that it gives accounts the keys its sources issue: a gtm
-workspace in a temporary folder with a daily cap of $1, three accounts already in the working set, one of them with a
-wrong channel, the curator's admits landing on its own, and stand-in
-Slack, GitHub and Linear sources that answer fetch from made-up rows. Nothing outside this machine is contacted but the
-models. Not part of the test suite: it calls real models and costs some cents.
+"""One live run of the gtm accounts curator on real models, to see that it gives accounts the keys its sources issue: a
+gtm workspace in a temporary folder with a cap of $1 a day for each job, three accounts already in the working set, one
+of them with a wrong channel, the curator's admits landing on its own, and stand-in Slack, GitHub and Linear sources
+that answer fetch from made-up rows. Nothing outside this machine is contacted but the models. Not part of the test
+suite: it calls real models and costs some cents.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_keys.py
 
@@ -126,7 +126,7 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")  # its own, never the person's config folder
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(folder) / "workspace"
-        scaffold.init(root, template="gtm", daily_usd=1, domains=["ourco.example"], environ=os.environ)
+        scaffold.init(root, template="gtm", extraction_usd=1, compilation_usd=1, domains=["ourco.example"], environ=os.environ)
         for collection in (root / "agents").iterdir():
             if collection.name != "accounts":
                 shutil.rmtree(collection)

@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import first_run, prompts
 from .agent import Agent, refusal_of
-from .budget import LAYERS, BudgetSpent
+from .budget import BudgetSpent, UnpricedModel, spent_words
 from .clock import stamp
 from .compile import (
     DRAFTS,
@@ -64,7 +64,7 @@ from .curate import (
 from .errors import CerebroError
 from .evidence import DecisionKeepJudge, Evidence, Finished, Item, KeepScores, Launch, digest, gather
 from .facts import Extracted
-from .models import PROVIDERS, TokenCount, cost, price_of
+from .models import PROVIDERS
 from .run import DECIDE_NOTE, NOTHING, _Room, hand_in, instructions, opening
 from .runner import (
     COOLING,
@@ -73,7 +73,6 @@ from .runner import (
     _at_once,
     _beat,
     _release,
-    compile_groups,
     curators_due,
     due_articles,
     hold,
@@ -114,8 +113,6 @@ NO_TOOL = "sent with tool_choice none: its opening fills the room its budget lea
 HAND_IN_ONLY = NO_TOOL + " but the two that hand in its text or say it has nothing to write"
 BY_HAND = "compile --article runs it again whether or not anything moved"
 NEXT_PASS = "What the next pass, cerebro serve --once, would run now:"
-ROOM = ("the runs before it may spend or hold what is left under the day's spending cap, so whether it runs or waits "
-        "for room is not known until they do")
 FIRST_RUN = ("The workspace is in its first run: the next cerebro serve --once runs it in place of a pass, and its "
              "curators propose what the wiki holds, which asks a model: their runs are not listed here. If none of "
              "them proposes anything, it then builds at once, runs the writers below and may ask once more a curator "
@@ -378,12 +375,6 @@ def status_of(store: Store, id: str) -> str | None:
     return found.identity.status if found is not None else None
 
 
-def cap_words(line: str) -> str:
-    """What a run a daily cap stopped is told, from the cap's own `line`."""
-    layer = line.split(" ", 1)[0]
-    return f"the daily {layer} budget is spent" if layer in LAYERS else "the daily budget is spent"
-
-
 def said(workspace: Cerebro, error: BaseException) -> str:
     """What `error` says, on one line and masked."""
     text = str(error) if isinstance(error, CerebroError) else f"{type(error).__name__}: {error}"
@@ -575,10 +566,12 @@ def _capped(reading: _Reading, agent: Agent, row: Row) -> Row:
     workspace = reading.workspace
     try:
         workspace.ledger.check("compilation", workspace.clock(), workspace.model_of(agent))
+    except UnpricedModel as error:  # no cap reached: the run fails, as a pass's does
+        return Row(row.article, "failed", row.agent, said(workspace, error))
     except BudgetSpent as error:
         line = said(workspace, error)
         reading.capped = reading.capped or line
-        return Row(row.article, "waiting", row.agent, cap_words(line))
+        return Row(row.article, "waiting", row.agent, spent_words("compilation"))
     return row
 
 
@@ -746,55 +739,8 @@ def stale(workspace: Cerebro, article: str = "") -> Stale:
             _next_pass(reading, out, curators=False)
     else:
         _next_pass(reading, out)
-    _room(reading, out, side_by_side=not article)
     out.capped = reading.capped
     return out
-
-
-def _room(reading: _Reading, out: Stale, side_by_side: bool) -> None:
-    """Make `not known` each stale run that the runs before it could leave no room for under the day's caps, in the
-    order its command runs them: a pass runs its curators one at a time and then each collection's articles side by
-    side, one collection after another, as `compile_groups` gives them, and `compile --article` runs one at a time.
-    A run waits when the caps are spent before it starts, or, as `Ledger.reserve` holds it, when runs under way beside
-    it hold the room it needs. What a run spends is not known before it runs, so each is taken at the most its budget
-    lets it spend; a run that nothing could come before always starts, as the ledger lets the first run start."""
-    workspace = reading.workspace
-    caps, at = workspace.ledger.caps, workspace.clock()
-    limits = [(cap, workspace.ledger.spent(at, layer)) for cap, layer in ((caps.of("compilation"), "compilation"),
-                                                                     (caps.total, None)) if cap is not None]
-    if not limits:
-        return
-    left = min(cap - spent for cap, spent in limits)
-    found = {agent.id: agent for agent in workspace.agents}
-
-    def most(id: str) -> float:  # the most one run of `id`, and its subagents' runs, can spend
-        agent = found.get(id)
-        ids = [id, *agent.subagent_ids] if agent is not None and agent.role == "composer" else [id]
-        total = 0.0
-        for one in (found[i] for i in ids if i in found):
-            model = workspace.model_of(one)
-            if model is not None and price_of(model.provider, model.model) is not None:
-                total += cost(model.provider, model.model, TokenCount(output_tokens=one.budget.tokens_per_run))
-        return total
-
-    runs = [n for n, row in enumerate(out.rows) if row.status in ("stale", "not known") and row.agent in found]
-    curators = [n for n in runs if found[out.rows[n].agent].role == "curator"]
-    writers = [n for n in runs if n not in curators]
-    groups = [[n] for n in curators]
-    if side_by_side:
-        plan = [(found[out.rows[n].agent], None, out.rows[n].article) for n in writers]
-        groups += [[writers[i] for i in group] for group in compile_groups(reading.store, list(workspace.agents), plan)]
-    else:
-        groups += [[n] for n in writers]
-    before = 0.0
-    for group in groups:
-        spend = {n: most(out.rows[n].agent) for n in group}
-        whole = sum(spend.values())
-        for n in group:
-            worst = before + whole - spend[n]  # what may be spent or held before it starts
-            if out.rows[n].status == "stale" and worst > 0 and (worst >= left or worst + spend[n] > left):
-                out.rows[n] = replace(out.rows[n], status="not known", why=ROOM)
-        before += whole
 
 
 def _first_run(reading: _Reading) -> str:

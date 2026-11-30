@@ -100,7 +100,7 @@ def test_a_query_filter_value_that_is_a_map_a_list_or_null_is_refused_by_name(
 
 def test_cerebro_tools_refuses_each_call_an_outside_agents_call_is_refused_with_the_same_line(
         tmp_path: Path, stand_ins: None) -> None:  # noqa: F811
-    run("init", str(tmp_path), "--daily-usd", "20")
+    run("init", str(tmp_path), "--extraction-daily-usd", "20")
     workspace = ["--workspace", str(tmp_path)]
     cases = {
         "tell": [({"text": "Apollo moved.", "section": "Overview"}, 'tell: unknown field "section"')],

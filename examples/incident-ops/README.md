@@ -8,7 +8,7 @@ At 3 a.m., asking why Checkout Worker restarts every Tuesday yields one cited br
 
 ```text
 examples/incident-ops/
-├── settings.yaml                  # model choices, $5 daily cap, America/Chicago time zone
+├── settings.yaml                  # model choices, $5 a day for each job, America/Chicago time zone
 ├── workspace.md                   # Kestrel Pay identity and team context
 ├── profile.md                     # Staff SRE Maya Chen
 ├── sources/

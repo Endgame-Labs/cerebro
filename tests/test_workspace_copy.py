@@ -11,7 +11,7 @@ from test_cli import run
 
 def test_trust_on_a_copy_of_a_workspace_names_the_clash_and_new_id_gives_the_copy_a_working_id(tmp_path: Path) -> None:
     original, copy = tmp_path / "gtm-workspace", tmp_path / "elsewhere" / "gtm-workspace"
-    assert run("init", str(original), "--daily-usd", "5").exit_code == 0
+    assert run("init", str(original), "--extraction-daily-usd", "5").exit_code == 0
     assert run("status", "--workspace", str(original)).exit_code == 0  # the original holds its id
     shutil.copytree(original, copy, ignore=shutil.ignore_patterns(".cerebro", "articles"))  # as a clone carries it
     id_line = next(line for line in (copy / "settings.yaml").read_text().splitlines() if line.startswith("id:"))
@@ -32,7 +32,7 @@ def test_trust_on_a_copy_of_a_workspace_names_the_clash_and_new_id_gives_the_cop
 
 def test_the_load_error_for_a_shared_id_names_the_file_the_key_and_the_command(tmp_path: Path) -> None:
     original, copy = tmp_path / "a" / "workspace", tmp_path / "b" / "workspace"
-    assert run("init", str(original), "--daily-usd", "5").exit_code == 0
+    assert run("init", str(original), "--extraction-daily-usd", "5").exit_code == 0
     assert run("status", "--workspace", str(original)).exit_code == 0
     shutil.copytree(original, copy, ignore=shutil.ignore_patterns(".cerebro", "articles"))
     failed = run("status", "--workspace", str(copy))

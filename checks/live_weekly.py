@@ -1,6 +1,6 @@
 """How well the sales template's calls curator keeps each conversation of a weekly call on one article, on real models:
 no article holding two dates, and each recording on its own date's article. Not part of the test suite: it calls real
-models and costs some cents a trial, under a daily cap of $3.
+models and costs some cents a trial, under a cap of $3 a day for each job.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_weekly.py --trials 2
     ... uv run python checks/live_weekly.py --no-rule    # the control: the curator without its pairing paragraph

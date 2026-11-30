@@ -20,7 +20,7 @@ from cerebro.runner import run_forever
 
 def _workspace(tmp_path: Path) -> Path:
     workspace = tmp_path / "otter-workspace"
-    assert run("init", str(workspace), "--daily-usd", "5").exit_code == 0
+    assert run("init", str(workspace), "--extraction-daily-usd", "5").exit_code == 0
     (workspace / "local" / "otter.md").write_text(OTTER_NOTE)
     assert run("agents", "new", "projects/otter", "--workspace", str(workspace)).exit_code == 0
     _fill(workspace, "projects/otter")

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from cerebro.budget import LOG, BudgetError, BudgetSpent, Caps, HeldForRoom, Ledger, UnpricedModel, read_caps
+from cerebro.budget import LOG, BudgetError, BudgetSpent, Caps, Ledger, UnpricedModel, read_caps
 from cerebro.fakes import MemoryStore
 from cerebro.models import ModelSpec
 from cerebro.run import Usage
@@ -26,19 +26,17 @@ def store(request: pytest.FixtureRequest, tmp_path: Path) -> Store:
     return MemoryStore() if request.param == "memory" else SQLiteStore(tmp_path / "cerebro.db")
 
 
-def test_caps_read_one_per_layer_and_todays_daily_usd_as_a_cap_on_both() -> None:
+def test_caps_read_one_per_layer() -> None:
     assert read_caps({"budget": {"extraction_daily_usd": 5, "compilation_daily_usd": 15.5}}) == Caps(5, 15.5)
-    assert read_caps({"budget": {"daily_usd": 20}}) == Caps(total=20)
-    assert read_caps({"budget": {"extraction_daily_usd": 0.5, "daily_usd": 1e9}}) == Caps(0.5, total=1e9)
-    assert read_caps({}) == read_caps({"budget": {}}) == read_caps({"budget": {"daily_usd": None}}) == Caps()
+    assert read_caps({}) == read_caps({"budget": {}}) == read_caps({"budget": {"extraction_daily_usd": None}}) == Caps()
 
 
 @pytest.mark.parametrize(("block", "names"), [
     ({"extraction_daily_usd": 0}, "budget.extraction_daily_usd is 0, which would stop every model call"),
     ({"compilation_daily_usd": -1}, "budget.compilation_daily_usd is -1"),
-    ({"daily_usd": "ten"}, "budget.daily_usd is 'ten': write a number"),
-    ({"daily_usd": True}, "budget.daily_usd is True"),
-    ({"daily_usd": 2e9}, "budget.daily_usd is 2000000000.0: write an amount from"),
+    ({"extraction_daily_usd": "ten"}, "budget.extraction_daily_usd is 'ten': write a number"),
+    ({"compilation_daily_usd": True}, "budget.compilation_daily_usd is True"),
+    ({"extraction_daily_usd": 2e9}, "budget.extraction_daily_usd is 2000000000.0: write an amount from"),
 ])
 def test_a_bad_cap_is_refused_with_a_line_that_names_its_key(block: dict[str, object], names: str) -> None:
     with pytest.raises(BudgetError, match=names):
@@ -72,16 +70,6 @@ def test_the_next_utc_day_starts_over_whatever_zone_the_time_is_in(store: Store)
     late_evening = datetime(2026, 11, 17, 15, 59, tzinfo=pacific)  # 23:59 UTC, the same day
     assert not ledger.may_spend("compilation", late_evening)
     assert ledger.may_spend("compilation", late_evening + timedelta(minutes=1))  # 00:00 UTC, the next day
-
-
-def test_a_file_with_only_todays_daily_usd_stops_both_layers_together(store: Store) -> None:
-    ledger = Ledger(store, read_caps({"budget": {"daily_usd": 1.5}}))
-    ledger.record("compilation", NOON, GLM, DOLLAR_ON_GLM)
-    assert ledger.may_spend("extraction", NOON)
-    ledger.record("extraction", NOON, GLM, DOLLAR_ON_GLM)
-    with pytest.raises(BudgetSpent, match="raise budget.daily_usd"):
-        ledger.check("extraction", NOON)
-    assert not ledger.may_spend("compilation", NOON)
 
 
 def test_an_unpriced_model_is_refused_under_a_cap_and_kept_at_zero_without_one(store: Store) -> None:
@@ -125,38 +113,6 @@ def test_a_cost_is_kept_on_the_utc_day_it_was_spent() -> None:
     evening = datetime(2026, 11, 17, 20, 0, tzinfo=timezone(timedelta(hours=-8)))
     row = Ledger(MemoryStore(), Caps()).record("compilation", evening, ModelSpec("fireworks", "glm-5p3"), Usage())
     assert row["day"] == "2026-11-18" and row["at"] == "2026-11-18T04:00:00Z"
-
-
-def test_runs_side_by_side_reserve_their_budget_so_they_cannot_all_pass_the_cap_together() -> None:
-    ledger, at = Ledger(MemoryStore(), Caps(compilation=1.0)), datetime(2026, 11, 17, 9, tzinfo=UTC)
-    model = ModelSpec("fireworks", "glm-5p3")
-    first = ledger.reserve("compilation", at, model, 2_000_000)  # the first run under the cap always starts
-    with pytest.raises(HeldForRoom, match="held for room under the cap, runs next pass: compilation runs under way hold"):
-        ledger.reserve("compilation", at, model, 2_000_000)
-    ledger.record("compilation", at, model, Usage(input_tokens=1000))
-    ledger.release(first)
-    ledger.release(ledger.reserve("compilation", at, model, 2_000_000))  # once settled, the next one starts
-
-
-def test_an_estimate_is_held_between_nothing_and_the_whole_budget_and_only_on_its_own_day() -> None:
-    at, model = datetime(2026, 11, 17, 9, tzinfo=UTC), ModelSpec("fireworks", "glm-5p3")
-    ledger = Ledger(MemoryStore(), Caps(compilation=1.0))
-    ledger.reserve("compilation", at, model, 100_000, usd=10.0)  # held at its whole budget, $0.14, not $10
-    ledger.reserve("compilation", at, model, 100_000)
-    ledger = Ledger(MemoryStore(), Caps(compilation=1.0))
-    ledger.reserve("compilation", at, model, 2_000_000, usd=-5.0)  # held at nothing, never below
-    ledger.reserve("compilation", at, model, 2_000_000)
-    with pytest.raises(BudgetSpent, match="runs under way hold"):
-        ledger.reserve("compilation", at, model, 100_000)
-    ledger.reserve("compilation", at + timedelta(days=1), model, 2_000_000)  # the next UTC day holds none of it
-
-
-def test_reservations_are_held_against_the_total_cap_too_as_init_writes_it() -> None:
-    ledger, at = Ledger(MemoryStore(), Caps(total=1.0)), datetime(2026, 11, 17, 9, tzinfo=UTC)
-    model = ModelSpec("fireworks", "glm-5p3")
-    ledger.reserve("compilation", at, model, 2_000_000)
-    with pytest.raises(BudgetSpent, match=r"runs under way hold .* of the \$1 daily cap"):
-        ledger.reserve("extraction", at, model, 2_000_000)
 
 
 def test_an_extraction_that_fails_after_its_model_calls_still_books_what_they_cost() -> None:

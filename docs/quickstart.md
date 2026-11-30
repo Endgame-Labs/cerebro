@@ -24,10 +24,10 @@ A workspace is a folder of plain files that holds everything about one wiki. Kee
 ```sh
 mkdir -p ~/wikis && cd ~/wikis
 cerebro init team-wiki --name "Ada Park" --email ada@example.com --org "Example Co" \
-  --domain example.com --daily-usd 20 --timezone UTC
+  --domain example.com --timezone UTC
 ```
 
-Use your own name, email, team, email domain, daily budget in dollars and time zone. `init` writes the workspace and says what's missing. The `mcp` line carries the full path to your own `cerebro`, shown here as `...`:
+Use your own name, email, team, email domain and time zone. `init` caps fact extraction and article compilation at $25 a day each. Add `--extraction-daily-usd` or `--compilation-daily-usd` to set another amount. `init` writes the workspace and says what's missing. The `mcp` line carries the full path to your own `cerebro`, shown here as `...`:
 
 ```text
 workspace ~/wikis/team-wiki
@@ -41,7 +41,7 @@ mcp       add the workspace to an MCP client. For Claude Code:
 ...
 ```
 
-Prefer to be asked? Run `cerebro init team-wiki` with no options at a terminal. It walks you through the same answers, then a template, the models and their keys, sources to connect, and the MCP clients to add, and you can skip any step. If you set your keys there, skip step 3. [Workspace](workspace.md) explains each file `init` writes.
+Prefer to be asked? Run `cerebro init team-wiki` with no options at a terminal. It walks you through the same answers, with a daily budget for fact extraction and one for article compilation, then a template, the models and their keys, sources to connect, and the MCP clients to add, and you can skip any step. If you set your keys there, skip step 3. [Workspace](workspace.md) explains each file `init` writes.
 
 Then move into the workspace with `cd team-wiki`. Every command after this runs there.
 
@@ -161,7 +161,7 @@ facts     2 current, from 1 record: 2 from local
 articles  projects: 1
 working   1 article in the working set
 ran       projects/atlas: done at 2026-11-20T06:38:14Z on glm-5p3
-spent     today $0.005 of $20.00: extraction $0.003, compilation $0.002
+spent     today $0.005: extraction $0.003 of $25.00, compilation $0.002 of $25.00
 ...
 ```
 

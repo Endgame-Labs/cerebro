@@ -34,7 +34,7 @@ class Seen(FakeExtraction):
 
 def a_workspace(root: Path) -> tuple[Cerebro, Seen]:
     root.mkdir()
-    (root / "settings.yaml").write_text("budget:\n  daily_usd: 20\n")
+    (root / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\n")
     seen = Seen()
     workspace = Cerebro(root, extraction=seen)
     workspace.store.create(Identity("projects/apollo", "projects", "Apollo"))

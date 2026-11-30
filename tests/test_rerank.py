@@ -119,7 +119,7 @@ def workspace(tmp_path: Path, settings: str, decider: Any) -> tuple[Cerebro, dic
 
 def test_with_no_search_setting_a_search_makes_no_decider_call_and_keeps_its_search_order(tmp_path: Path) -> None:
     decider = ByWord(BACKWARDS)
-    made, word = workspace(tmp_path, "budget:\n  daily_usd: 20\n", decider)
+    made, word = workspace(tmp_path, "budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\n", decider)
     result = made.lookup.query(YOU, "", matching="budget")
     assert made.lookup.rerank is None and decider.asked == []
     assert ids(result, word) == FUSED and result.warnings == []
@@ -376,7 +376,7 @@ def keys(value: Any) -> set[str]:
 
 def test_no_score_reaches_a_caller_of_a_reranked_search(tmp_path: Path) -> None:
     decider = ByWord(BACKWARDS)
-    made, _word = workspace(tmp_path, "budget:\n  daily_usd: 20\nsearch:\n  rerank: true\n", decider)
+    made, _word = workspace(tmp_path, "budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\nsearch:\n  rerank: true\n", decider)
     for source in ("", "projects", "facts"):
         result = made.lookup.query(YOU, source, matching="budget")
         assert result.items and not any("score" in key for key in keys(result.items))

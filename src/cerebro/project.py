@@ -650,7 +650,7 @@ TEXT_KEYS = {("schedule", key) for key in ("sources", "settle", "articles")} | {
 NOT_EMPTY = {("timezone",)} | {("models", job, part) for job in JOBS
                                for part in ("provider", "model", "effort")}  # an empty string is unset
 FLAGS = {("search", "rerank")}
-NODES_KEPT = {("budget", "daily_usd"), ("budget", "first_run_usd"), ("compile", "concurrency")}  # read
+NODES_KEPT = {("budget", "first_run_usd"), ("compile", "concurrency")}  # read
 # from the node itself, so a value tagged !!null is unset whatever it says
 
 
@@ -818,8 +818,8 @@ def _check_keys(value: Any, tree: Any, lines: dict[tuple[Any, ...], int], at: tu
 
 
 def _placed(message: str, lines: dict[tuple[Any, ...], int]) -> str:
-    """A refusal that names a key, as `settings.yaml budget.daily_usd is 0` or `serve.allowed_hosts in settings.yaml
-    ...`, with the key's line, or the refusal as it was."""
+    """A refusal that names a key, as `settings.yaml budget.extraction_daily_usd is 0` or `serve.allowed_hosts in
+    settings.yaml ...`, with the key's line, or the refusal as it was."""
     rest = message.removeprefix("settings.yaml ")
     if rest == message and " in settings.yaml" not in message:
         return message

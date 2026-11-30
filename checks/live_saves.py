@@ -118,7 +118,7 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(folder) / "workspace"
-        scaffold.init(root, template="gtm", daily_usd=2, domains=["ourco.example"], environ=os.environ)
+        scaffold.init(root, template="gtm", extraction_usd=2, compilation_usd=2, domains=["ourco.example"], environ=os.environ)
         (root / "sources" / "local.yaml").write_text(SOURCE, encoding="utf-8")
         (root / DOC).parent.mkdir(parents=True)
         (root / DOC).write_text(FIRST, encoding="utf-8")

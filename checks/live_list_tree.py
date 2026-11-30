@@ -45,7 +45,7 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(folder) / "workspace"
-        scaffold.init(root, template="gtm", daily_usd=3, domains=["lab.example"], environ=os.environ)
+        scaffold.init(root, template="gtm", extraction_usd=3, compilation_usd=3, domains=["lab.example"], environ=os.environ)
         with Cerebro(root, trusted=True) as workspace:
             began = time.monotonic()
             groups, note = arrange(workspace, rows(cases), line)

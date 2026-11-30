@@ -100,7 +100,7 @@ def _seed(store: Any, kind: str, target: str, payload: dict[str, Any]) -> None:
 
 def setup(root: Path, make: Any) -> tuple[Cerebro, dict[str, str]]:
     """The workspace, seeded, its records listed by one pass with no agent, and the seven accepted asks by label."""
-    scaffold.init(root, template="gtm", daily_usd=100, domains=["ourco.example"], environ=os.environ)
+    scaffold.init(root, template="gtm", extraction_usd=100, compilation_usd=100, domains=["ourco.example"], environ=os.environ)
     for folder in (root / "agents").iterdir():
         if folder.is_dir() and folder.name not in KEEP:
             for path in sorted(folder.rglob("*"), reverse=True):

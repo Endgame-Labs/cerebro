@@ -1,6 +1,6 @@
-"""One live check of a workspace's first run on real models: the gtm template in a temporary folder with a daily cap
-of $3 and a few made-up notes, run twice, once approving what the list ticks, as `--yes` does, and once with two of
-its top-level lines unticked. Not part of the test suite: it calls real models and costs some cents.
+"""One live check of a workspace's first run on real models: the gtm template in a temporary folder with a cap of $3 a
+day for each job and a few made-up notes, run twice, once approving what the list ticks, as `--yes` does, and once with
+two of its top-level lines unticked. Not part of the test suite: it calls real models and costs some cents.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_first_run.py
     uv run python checks/live_first_run.py --fake
@@ -57,7 +57,7 @@ def gtm(root: Path) -> Cerebro:
     """A gtm workspace with live_gtm's notes source and notes, on real models."""
     from live_gtm import LOCAL, NOTES
 
-    scaffold.init(root, template="gtm", daily_usd=3, domains=["ourco.example"], environ=os.environ)
+    scaffold.init(root, template="gtm", extraction_usd=3, compilation_usd=3, domains=["ourco.example"], environ=os.environ)
     (root / "sources" / "local.yaml").write_text(LOCAL, encoding="utf-8")
     for rel, text in NOTES.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)

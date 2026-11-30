@@ -1225,7 +1225,7 @@ class Cerebro:
                             "evaluation": self.ledger.spent(now, "evaluation"),
                             "rerank": self.ledger.spent(now, "rerank"), "total": self.ledger.spent(now)},
             "caps": {"extraction": caps.extraction, "compilation": caps.compilation, "evaluation": caps.evaluation,
-                     "rerank": caps.rerank, "total": caps.total},
+                     "rerank": caps.rerank},
             "rerank": self._rerank_status(),
             "refused": list(self.refused),
             "compile_order": runner.collection_order(self.store, self.agents, self.store.collections()).line(),

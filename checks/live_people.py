@@ -84,7 +84,7 @@ def made(root: Path, fake: bool) -> None:
     curators kept, then the notes under local/."""
     from cerebro import cli
 
-    args = ["init", str(root), "--email", YOU, "--name", NAME, "--daily-usd", "3", "--timezone", "UTC",
+    args = ["init", str(root), "--email", YOU, "--name", NAME, "--extraction-daily-usd", "3", "--compilation-daily-usd", "3", "--timezone", "UTC",
             *(() if fake else ("--template", "gtm"))]
     cli.main(args, standalone_mode=False)
     if not fake:

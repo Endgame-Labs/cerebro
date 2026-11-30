@@ -1421,16 +1421,16 @@ def spent(w: Workspace) -> None:
 def test_a_run_the_spending_cap_stops_waits_in_both_dry_runs_and_compile(tmp_path: Path,
                                                                          monkeypatch: pytest.MonkeyPatch) -> None:
     w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."),
-                  settings="budget:\n  daily_usd: 0.01\n")
+                  settings="budget:\n  compilation_daily_usd: 0.01\n")
     spent(w)
     out, asked = pass_agrees(w, tmp_path)
     assert not asked and dry_rows(out)[("things/alpha", "things/article")] == "waiting", out
-    assert "spent $5.00 of the $0.01 daily cap" in out and out.count("spent $5.00") == 1, out  # said once
+    assert "compilation spent $5.00 of its $0.01 cap" in out and out.count("spent $5.00") == 1, out  # said once
     dry, real = w.run("compile", "--dry-run", "--article", "things"), w.run("compile", "--article", "things")
     assert dry.exit_code == 0 and real.exit_code == 1, (dry.output, real.output)  # nothing paid for: exit 1
     lines = real.output.splitlines()
-    assert lines[:2] == ["waiting  things/alpha  things/article: the daily budget is spent",
-                         "waiting  things/beta  things/article: the daily budget is spent"], lines
+    assert lines[:2] == ["waiting  things/alpha  things/article: the daily compilation budget is spent",
+                         "waiting  things/beta  things/article: the daily compilation budget is spent"], lines
     assert lines[2] == "0 written, 0 fresh, 0 failed, 2 waiting." and "spent $5.00" in lines[3], lines
     assert dry_rows(dry.output)[("things/alpha", "things/article")] == "waiting"
 
@@ -1442,7 +1442,7 @@ def test_a_composer_whose_own_run_the_cap_refuses_waits_in_both(tmp_path: Path,
     own = ("---\nsubagents: [risks]\nevidence:\n  - query: { from: facts, source: extra }\n---\n\nA brief on each "
            "thing.\n\n# Composing\n\nWrite a verdict.\n")
     w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."),
-                  settings="budget:\n  daily_usd: 0.5\n")
+                  settings="budget:\n  compilation_daily_usd: 0.5\n")
     (tmp_path / "agents" / "things" / "article.md").write_text(own)
     (tmp_path / "agents" / "things" / "subagents").mkdir()
     (tmp_path / "agents" / "things" / "subagents" / "risks.md").write_text(RISKS)
@@ -1454,7 +1454,7 @@ def test_a_composer_whose_own_run_the_cap_refuses_waits_in_both(tmp_path: Path,
     dry = w.run("compile", "--dry-run", "--article", "things/alpha")
     real = w.run("compile", "--article", "things/alpha")
     assert set(dry_rows(dry.output).values()) == {"waiting"}, dry.output
-    assert real.output.splitlines()[0] == "waiting  things/alpha  things/article: the daily budget is spent", \
+    assert real.output.splitlines()[0] == "waiting  things/alpha  things/article: the daily compilation budget is spent", \
         real.output
     assert "failed" not in real.output and real.exit_code == 1, real.output
 
@@ -1473,37 +1473,20 @@ def test_a_lease_another_process_holds_fails_the_named_dry_run_as_it_fails_compi
     assert "things/article is running in another process" in dry.output, dry.output
 
 
-class Slow(Counts):
-    """Counts, and takes a moment, so runs side by side overlap as real ones do."""
-
-    def run(self, agent: Agent, evidence: list[Evidence], tools: list[Callable[..., Any]], budget: Budget) -> Run:
-        import time
-
-        time.sleep(0.3)
-        return super().run(agent, evidence, tools, budget)
-
-
-def test_a_run_the_runs_before_it_may_leave_no_room_for_under_the_cap_is_not_known(
+def test_a_writer_on_a_model_with_no_price_under_a_cap_fails_in_both_the_dry_run_and_compile(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Six articles side by side under a daily cap one run's reservation fills: the pass holds all but one for room.
-    The dry run lists stale only a run nothing can come before, and each other run as not known, never stale."""
-    names = ["gamma", "delta", "epsilon", "zeta"]
-    w = Workspace(tmp_path, monkeypatch, *[note(f"n-{n}", f"{n.title()} moved its launch to March 3.")
-                                           for n in ["alpha", "beta", *names]], settings="budget:\n  daily_usd: 0.0001\n")
-    with w.open() as workspace:
-        for n in names:
-            workspace.store.create(Identity(f"things/{n}", "things", n.title()))
-    dry = w.run("compile", "--dry-run")
-    w.model = Slow(w.hands, tmp_path)
-    passed = w.run("serve", "--once")
-    asked, rows = set(w.model.asked), dry_rows(dry.output)
-    stale = {key for key, status in rows.items() if status == "stale"}
-    maybe = {key for key, status in rows.items() if status == "not known"}
-    assert stale == {("reports/weekly", "reports/weekly")} and len(maybe) == 6, dry.output
-    assert stale <= asked <= stale | maybe and "held for room" in passed.output, (dry.output, asked)
-    named = w.run("compile", "--dry-run", "--article", "things")
-    assert "whether it runs or waits for room is not known" in named.output, named.output
-    w.model = Refuses()
+    """A model with no price is no cap reached: under a compilation cap, the dry run and compile --article each say
+    the run fails with the ledger's reason, as a pass's run does, and neither says the budget is spent."""
+    w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."),
+                  settings="budget:\n  compilation_daily_usd: 5\nmodels:\n"
+                           "  extraction: { provider: fireworks, model: glm-5p3-flash }\n"
+                           "  decision: { provider: typesafe, model: jev-1.13.0 }\n"
+                           "  compilation: { provider: fireworks, model: made-up-7 }\n")
+    dry, real = w.run("compile", "--dry-run", "--article", "things"), w.run("compile", "--article", "things")
+    assert set(dry_rows(dry.output).values()) == {"failed"}, dry.output
+    assert real.output.splitlines()[0].startswith("failed   things/alpha  things/article: "), real.output
+    assert "made-up-7 has no known price" in real.output and real.exit_code == 1, real.output
+    assert "budget is spent" not in dry.output + real.output, (dry.output, real.output)
 
 
 def test_a_keep_line_whose_scores_are_kept_is_judged_as_the_pass_judges_it_with_no_key(

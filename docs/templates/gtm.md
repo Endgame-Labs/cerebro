@@ -4,7 +4,7 @@ Start a sales team's wiki: a briefing for each account, each person and each ope
 
 ```sh
 cerebro init --template gtm sales-wiki --name "Ada Park" --email ada@example.com --org "Example Co" \
-  --domain example.com --daily-usd 20 --timezone UTC
+  --domain example.com --timezone UTC
 ```
 
 ```text

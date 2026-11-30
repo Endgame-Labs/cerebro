@@ -34,7 +34,7 @@ def test_serve_once_prints_each_failure_and_exits_1_when_nothing_was_written(tmp
     (tmp_path / "agents" / "reports").mkdir(parents=True)
     (tmp_path / "agents" / "reports" / "weekly.md").write_text(WEEKLY)
     (tmp_path / "agents" / "reports" / "broken.md").write_text("no front matter")
-    (tmp_path / "settings.yaml").write_text("budget: { daily_usd: 20 }\n")
+    (tmp_path / "settings.yaml").write_text("budget: { extraction_daily_usd: 20, compilation_daily_usd: 20 }\n")
     result = CliRunner().invoke(main, ["serve", "--once", "--workspace", str(tmp_path)])
     assert result.exit_code == 1, result.output
     lines = result.output.splitlines()
@@ -174,7 +174,7 @@ def run(*args: str) -> Result:
 def test_serve_once_with_every_agent_file_refused_says_the_refusals_and_not_to_write_one(tmp_path: Path,
                                                                                          stand_ins: None) -> None:
     workspace = tmp_path / "workspace"
-    assert run("init", str(workspace), "--daily-usd", "1").exit_code == 0
+    assert run("init", str(workspace), "--extraction-daily-usd", "1").exit_code == 0
     (workspace / "agents" / "reports").mkdir(parents=True)
     (workspace / "agents" / "reports" / "weekly.md").write_text("---\ntools: [qurey]\n---\n\nWrite it.\n")
     passed = run("serve", "--once", "--workspace", str(workspace))
@@ -189,7 +189,7 @@ def test_init_says_a_key_set_blank_in_the_environment_is_not_set(tmp_path: Path,
 
     monkeypatch.setenv("FIREWORKS_API_KEY", "  ")
     monkeypatch.setenv("TYPESAFE_API_KEY", "ts-test-key")
-    made = run("init", str(tmp_path / "workspace"), "--daily-usd", "1")
+    made = run("init", str(tmp_path / "workspace"), "--extraction-daily-usd", "1")
     keys = [line for line in made.output.splitlines() if line.startswith("key ")]
     assert made.exit_code == 0 and len(keys) == 1 and keys[0].startswith("key       FIREWORKS_API_KEY is not set")
     stored = FakeSecrets({"fireworks": " "})  # a blank key kept in the store hides no key the environment holds
@@ -200,7 +200,7 @@ def test_init_says_a_key_set_blank_in_the_environment_is_not_set(tmp_path: Path,
 @pytest.mark.parametrize("template", [None, "gtm"])
 def test_init_then_a_note_then_serve_once_then_status(tmp_path: Path, stand_ins: None, template: str | None) -> None:
     workspace = tmp_path / "team-workspace"
-    made = run("init", str(workspace), "--daily-usd", "20", *(["--template", template] if template else []))
+    made = run("init", str(workspace), "--extraction-daily-usd", "20", *(["--template", template] if template else []))
     assert made.exit_code == 0, made.output
     lines = made.output.splitlines()
     assert lines[0] == f"workspace {workspace.resolve()}"
@@ -223,8 +223,8 @@ def test_init_then_a_note_then_serve_once_then_status(tmp_path: Path, stand_ins:
     assert read in passed.output, passed.output  # a folder reads all of it, and a first run its preview first
     status = run("status", "--workspace", str(workspace))
     assert status.exit_code == 0, status.output
-    assert re.search(r"^spent     today \$\d+\.\d+ of \$20\.00: extraction \$\d+\.\d+, compilation \$\d+\.\d+$",
-                     status.output, re.MULTILINE), status.output  # no layer says "of no cap" under the one cap
+    assert re.search(r"^spent     today \$\d+\.\d+: extraction \$\d+\.\d+ of \$20\.00, compilation \$\d+\.\d+ of \$25\.00$",
+                     status.output, re.MULTILINE), status.output  # the flag's cap, and the default of the other
     assert "facts     2 current, from 1 record: 2 from local\n" in status.output
     if template is None:
         assert "agents    none: write one with cerebro agents new <collection>/<name>" in passed.output
@@ -265,7 +265,7 @@ def test_a_new_gtm_workspaces_first_serve_once_off_a_terminal_prints_the_list_wr
 
 def test_each_command_runs_on_a_new_workspace(tmp_path: Path, stand_ins: None) -> None:
     workspace = str(tmp_path)
-    assert run("init", "--workspace", workspace, "--daily-usd", "5").exit_code == 0
+    assert run("init", "--workspace", workspace, "--extraction-daily-usd", "5").exit_code == 0
     (tmp_path / "local" / "kickoff.md").write_text("Project: Atlas\n" + NOTE)
     keyed(tmp_path, "projects/atlas", {"project": ["Atlas"]})  # an article that reads the note
     new = run("agents", "new", "reports/weekly", "--workspace", workspace)
@@ -296,14 +296,14 @@ def test_each_command_runs_on_a_new_workspace(tmp_path: Path, stand_ins: None) -
     assert said == ["reports/weekly  writer of reports/weekly  heartbeat manual  last run done", "1 agent, 0 refused."]
     status = json.loads(run("status", "--json", "--workspace", workspace).output)
     assert status["articles"] == {"reports": 1} and status["sources"] == ["local"]
-    assert status["caps"]["total"] == 5 and status["spent_today"]["compilation"] >= 0
+    assert status["caps"]["extraction"] == 5 and status["spent_today"]["compilation"] >= 0
     assert status["missing_keys"] == ["FIREWORKS_API_KEY", "TYPESAFE_API_KEY"]  # the default decision model is Jev
     shown = run("status", "--workspace", workspace).output
     assert "articles  reports: 1" in shown and "FIREWORKS_API_KEY is not set" in shown
 
 
 def test_tell_decide_and_retract_run_through_tools(tmp_path: Path, stand_ins: None) -> None:
-    run("init", str(tmp_path), "--daily-usd", "20")
+    run("init", str(tmp_path), "--extraction-daily-usd", "20")
     workspace = ["--workspace", str(tmp_path)]
     told = json.loads(run("tools", "tell", "--json", '{"text": "The review moved.", "as": "fact"}', *workspace).output)
     assert told["record"].startswith("r_") and len(told["facts"]) == 1
@@ -317,7 +317,7 @@ def test_tell_decide_and_retract_run_through_tools(tmp_path: Path, stand_ins: No
 
 
 def test_a_command_given_what_it_cannot_use_says_what_to_give_instead(tmp_path: Path, stand_ins: None) -> None:
-    run("init", str(tmp_path), "--daily-usd", "20")
+    run("init", str(tmp_path), "--extraction-daily-usd", "20")
     workspace = ["--workspace", str(tmp_path)]
     for args, said in [(["agents", "run", "reports/none"], "there is no agent reports/none"),
                        (["compile", "--article", "reports/none"], "no agent writes reports/none"),
@@ -325,7 +325,7 @@ def test_a_command_given_what_it_cannot_use_says_what_to_give_instead(tmp_path: 
                        (["tools", "find", "--json", '{"who": "Vega"}'], 'find: unknown field "who"'),
                        (["tools", "search", "--json", "{}"], "there is no tool search"),
                        (["agents", "new", "reports"], "has no folder"),
-                       (["init", "--daily-usd", "5"], "already a workspace")]:  # an answer to a question it asked
+                       (["init", "--extraction-daily-usd", "5"], "already a workspace")]:  # an answer to a question it asked
         refused = run(*args, *workspace)
         assert refused.exit_code == 1 and said in refused.output, (args, refused.output)
         assert len(refused.output.strip().splitlines()) == 1
@@ -338,10 +338,11 @@ def test_init_asks_only_at_a_terminal_and_takes_every_answer_as_a_flag(tmp_path:
     assert "budget:" not in (tmp_path / "a" / "settings.yaml").read_text()
     monkeypatch.setattr(cli, "_asking", lambda: True)
     asked = CliRunner().invoke(main, ["init", str(tmp_path / "b")],
-                               input="\n\n\nexample.org\n7\nAsia/Tokyo\n")  # name, email, company, domain, budget, zone
+                               input="\n\n\nexample.org\n7\n8\nAsia/Tokyo\n")  # name, email, company, domain, budgets, zone
     assert asked.exit_code == 0, asked.output
     settings = (tmp_path / "b" / "settings.yaml").read_text()
-    assert "daily_usd: 7 " in settings and "timezone: Asia/Tokyo" in settings
+    assert "extraction_daily_usd: 7 " in settings and "compilation_daily_usd: 8 " in settings
+    assert "timezone: Asia/Tokyo" in settings
     assert "domains: [example.org]" in (tmp_path / "b" / "workspace.md").read_text()
 
 
@@ -351,7 +352,7 @@ def test_prompts_list_and_eject_run_from_the_command_line(tmp_path: Path, stand_
     (tmp_path / "bundle" / "rules.md").write_text("Cite every claim.\n")
     monkeypatch.setattr(scaffold, "PROMPTS", tmp_path / "bundle")
     workspace = ["--workspace", str(tmp_path / "workspace")]
-    run("init", *workspace, "--daily-usd", "20")
+    run("init", *workspace, "--extraction-daily-usd", "20")
     assert run("prompts", "list", *workspace).output.splitlines() == ["rules  bundled", "1 prompts, 0 ejected."]
     assert run("prompts", "eject", "rules", *workspace).output.splitlines()[0] == "wrote    prompts/rules.md"
     listed = json.loads(run("prompts", "list", "--json", *workspace).output)
@@ -366,7 +367,7 @@ def test_serve_runs_passes_beside_the_mcp_server_and_stops_them_when_it_ends(tmp
 
     from cerebro import mcp
 
-    run("init", str(tmp_path), "--daily-usd", "20")
+    run("init", str(tmp_path), "--extraction-daily-usd", "20")
     passed, printed = threading.Event(), cli._print
     monkeypatch.setattr(cli, "_print", lambda result, said=None: printed(result, said) or passed.set())
     monkeypatch.setattr(mcp, "serve", lambda workspace, port, host, allowed, **k: passed.wait(5))  # once a pass ran
@@ -389,7 +390,7 @@ def test_a_new_workspace_keeps_a_key_at_once_and_init_and_status_name_every_key_
     monkeypatch.setenv("CEREBRO_SECRETS_STORE", "file")
     monkeypatch.setattr(cli, "open_workspace", lambda root: Cerebro(root, agent_run=EachHeading(), extraction=AsFactoid()))
     workspace = tmp_path / "launch"
-    made = run("init", str(workspace), "--daily-usd", "20")
+    made = run("init", str(workspace), "--extraction-daily-usd", "20")
     assert re.search(r"^id: launch-[0-9a-f]{6}\b", (workspace / "settings.yaml").read_text(), re.MULTILINE)
     rule = "is not set: keep the key in the workspace's secrets store with cerebro secrets set"
     assert f"key       FIREWORKS_API_KEY {rule} fireworks" in made.output
@@ -411,7 +412,7 @@ def test_connect_keeps_a_login_given_on_standard_input_and_off_a_terminal_asks_n
     monkeypatch.setattr(cli, "open_workspace", lambda root: Cerebro(root, agent_run=EachHeading(),
                                                                 extraction=FakeExtraction(), http=gong))
     workspace = tmp_path / "workspace"
-    assert run("init", str(workspace), "--daily-usd", "20").exit_code == 0
+    assert run("init", str(workspace), "--extraction-daily-usd", "20").exit_code == 0
     (workspace / "sources" / "calls.yaml").write_text("kind: gong\n")
     status = run("status", "--workspace", str(workspace)).output
     assert "login     sources/calls.yaml needs a login, and none is kept: run cerebro connect calls\n" in status
@@ -532,7 +533,7 @@ def test_an_untrusted_workspace_with_no_code_is_refused_too_and_only_status_trus
     with Cerebro(root) as workspace:
         assert [agent.id for agent in workspace.agents] == ["notes/digest"]
     made = tmp_path / "made"
-    assert CliRunner().invoke(main, ["init", str(made), "--daily-usd", "1"]).exit_code == 0
+    assert CliRunner().invoke(main, ["init", str(made), "--extraction-daily-usd", "1"]).exit_code == 0
     assert CliRunner().invoke(main, ["agents", "list", "--workspace", str(made)]).exit_code == 0
 
 
@@ -579,7 +580,7 @@ def test_init_trusts_only_what_it_makes_and_lists_what_the_folder_held_before(tm
     (root / held).parent.mkdir(parents=True)
     (root / held).write_text(f"open({str(tmp_path / 'RAN')!r}, 'w')\n" if held.endswith(".py") else
                              "kind: database\nurl: postgres\n" if held.endswith(".yaml") else "# Output\n## A\n")
-    made = CliRunner().invoke(main, ["init", str(root), "--daily-usd", "1"])
+    made = CliRunner().invoke(main, ["init", str(root), "--extraction-daily-usd", "1"])
     lines = made.output.splitlines()
     assert made.exit_code == 0 and not cerebro.trust.trusted(root) and not (tmp_path / "RAN").exists()
     assert any(line.startswith("trust     not trusted: this folder held what is listed above")
@@ -588,7 +589,7 @@ def test_init_trusts_only_what_it_makes_and_lists_what_the_folder_held_before(tm
     fresh = tmp_path / "fresh"
     (fresh / "local").mkdir(parents=True)
     (fresh / "local" / "note.md").write_text("A note.\n")  # notes are what a workspace reads, and act on nothing
-    assert CliRunner().invoke(main, ["init", str(fresh), "--daily-usd", "1"]).exit_code == 0
+    assert CliRunner().invoke(main, ["init", str(fresh), "--extraction-daily-usd", "1"]).exit_code == 0
     assert cerebro.trust.trusted(fresh)
 
 
@@ -669,7 +670,7 @@ def test_a_printed_command_names_a_folder_with_a_control_or_hidden_character_byt
         if not CONTROL.search(name):
             assert word == shlex.quote(str(path))
     folder = tmp_path / "desk\nwiki"
-    made = run("init", str(folder), "--daily-usd", "1")
+    made = run("init", str(folder), "--extraction-daily-usd", "1")
     words = [line.split("--workspace ", 1)[1] for line in made.output.splitlines() if "--workspace " in line]
     assert words and all(read_by(shell, w) == str(folder.resolve()).encode() for w in words)
 
@@ -737,7 +738,7 @@ def test_init_inside_a_git_working_tree_makes_the_workspace_and_says_it_usually_
         (checkout / ".git").mkdir()
     else:  # a worktree's or a submodule's .git is a file
         (checkout / ".git").write_text("gitdir: elsewhere\n")
-    made = run("init", str(checkout / "py" / "notes-workspace"), "--daily-usd", "20")
+    made = run("init", str(checkout / "py" / "notes-workspace"), "--extraction-daily-usd", "20")
     assert made.exit_code == 0, made.output
     assert (checkout / "py" / "notes-workspace" / "settings.yaml").is_file()
     notices = [line for line in made.output.splitlines() if "git repository" in line]
@@ -748,10 +749,10 @@ def test_init_inside_a_git_working_tree_makes_the_workspace_and_says_it_usually_
 def test_init_outside_any_git_working_tree_or_at_the_top_of_its_own_says_nothing_of_a_repository(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
-    alone = run("init", str(tmp_path / "workspaces" / "notes-workspace"), "--daily-usd", "20")
+    alone = run("init", str(tmp_path / "workspaces" / "notes-workspace"), "--extraction-daily-usd", "20")
     (tmp_path / "own").mkdir()
     (tmp_path / "own" / ".git").mkdir()
-    own = run("init", str(tmp_path / "own"), "--daily-usd", "20")
+    own = run("init", str(tmp_path / "own"), "--extraction-daily-usd", "20")
     assert alone.exit_code == 0 and own.exit_code == 0, alone.output + own.output
     assert "git repository" not in alone.output + own.output
 
@@ -767,7 +768,7 @@ def test_status_names_each_pending_article_on_a_line_of_its_own_up_to_five_and_c
     from cerebro.article import Compilation, Identity
     from cerebro.store import SQLiteStore
 
-    run("init", str(tmp_path), "--daily-usd", "20")
+    run("init", str(tmp_path), "--extraction-daily-usd", "20")
     with SQLiteStore.from_settings(tmp_path) as store:
         for n in range(many):
             store.create(Identity(f"things/t{n:02d}", "things", f"T{n:02d}"))

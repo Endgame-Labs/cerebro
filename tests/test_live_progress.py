@@ -38,7 +38,7 @@ def lay_out_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(cli, "open_workspace", lambda root: Cerebro(root, agent_run=EachHeading(), extraction=extraction,
                                                                 clock=lambda: datetime(2026, 11, 18, 9, tzinfo=UTC)))
     root = tmp_path / "team"
-    assert CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1"]).exit_code == 0
+    assert CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1"]).exit_code == 0
     (root / "local" / "kickoff.md").write_text("Project: Atlas\n" + NOTE)
     keyed(root, "projects/atlas", {"project": ["Atlas"]})  # an article that reads the note
     (root / "agents" / "digests").mkdir(parents=True)

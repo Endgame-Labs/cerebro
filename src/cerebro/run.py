@@ -60,7 +60,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from . import prompts
 from .agent import Agent, Budget
 from .apps import ToolError
-from .budget import METER, BudgetSpent, MeterTurn, RoundCut, Stopped, cancelling
+from .budget import METER, SPENDING, BudgetSpent, MeterTurn, RoundCut, Spending, Stopped, cancelling
 from .clock import Clock, pinned, stamp, system_clock
 from .errors import ArgumentsRefused, CerebroError
 from .evidence import Evidence
@@ -1221,27 +1221,32 @@ class _Cut(Exception):
         self.response = response
 
 
+def _held_to() -> list[MeterTurn | Spending]:
+    """What each model call of the run is held to: a first-run round's meter, then the day's cap of its job."""
+    return [held for held in (METER.get(), SPENDING.get()) if held is not None]
+
+
 class _Tries:
     """A run's tries of its requests to a provider, as `models.Tried` is told of them: each try again is checked
-    against its meter's cap before it starts, and each try that failed is held as spent, at what its stream counted,
-    or with no count, at what the run holds, as the provider bills what it read."""
+    against what the run is held to before it starts, and each try that failed is held as spent, at what its stream
+    counted, or with no count, at what the run holds, as the provider bills what it read."""
 
-    def __init__(self, metered: MeterTurn | None, name: str, room: _Room):
-        self.metered, self.name, self.room = metered, name, room
+    def __init__(self, held: list[MeterTurn | Spending], name: str, room: _Room):
+        self.held, self.name, self.room = held, name, room
         self.failed: list[Any] = []
 
     def again(self) -> None:
-        if self.metered is not None:
-            self.metered.before()
+        for held in self.held:
+            held.before()
 
     def spent(self, tokens: Any) -> None:
         from pydantic_ai.usage import RequestUsage
 
         usage = tokens or RequestUsage()
         self.failed.append(usage if usage.input_tokens else replace(usage, input_tokens=self.room.held))
-        if self.metered is not None:
-            provider, _, wire = self.name.partition(":")
-            self.metered.add(cost(provider, wire, self.failed[-1]))
+        provider, _, wire = self.name.partition(":")
+        for held in self.held:
+            held.add(cost(provider, wire, self.failed[-1]))
 
 
 @dataclass
@@ -1261,13 +1266,13 @@ def _guarded(room: _Room, takes: _Candidates, asked: _Asked, masks: Masks | None
     from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, ToolCallPart, UserPromptPart
 
     hooks = Hooks()
-    metered = METER.get()  # the run's turn of a meter, as a first-run round holds its curators to one cap
+    metered = _held_to()  # a first-run round's meter and the day's cap, each checked before every request
     provider, _, wire = name.partition(":")
     own = {hand_in(takes.agent), NOTHING}
 
     @hooks.on.before_model_request
     async def hold_room(ctx: Any, request: Any) -> Any:
-        """End the run in place of a request past its budget, one its meter's cap refuses, or, when the editor never
+        """End the run in place of a request past its budget, one a cap it is held to refuses, or, when the editor never
         spoke, a second ask to hand in: after a second reply in text, or a second reply that calls only the hand-in,
         each counted on its own. Tell a curator ahead of its turn, once, that its room is short while it still has
         its tools, offer only the hand-in once no tool may run, and mask what the request holds, as it leaves for the
@@ -1278,8 +1283,8 @@ def _guarded(room: _Room, takes: _Candidates, asked: _Asked, masks: Masks | None
         if takes.writes and takes.held is None and again > 1:  # the editor's retry is its own, taken when it spoke
             ctx.messages.pop()  # never sent: the run ends on the reply before it, as at the loop's own limit
             raise UnexpectedModelBehavior(f"{OUTPUT_RETRIES} (1)")
-        if metered is not None:
-            metered.before()  # past the cap the round set: the run stops here, and keeps what its turns spent
+        for held in metered:  # past a cap: the run stops here, and keeps what its turns spent
+            held.before()
         if any(isinstance(m, ModelResponse) for m in request.messages) and room.spent():
             raise _OverBudget(f"the run holds {room.held} tokens, its budget of {room.budget}, counted once each: "
                               "its opening, each reply of the model and each tool reply")
@@ -1301,8 +1306,8 @@ def _guarded(room: _Room, takes: _Candidates, asked: _Asked, masks: Masks | None
     async def hold_output(ctx: Any, *, request_context: Any, response: ModelResponse) -> ModelResponse:
         asked.asking -= 1
         room.hold(response.usage.output_tokens)
-        if metered is not None:  # what the reply cost counts toward the meter's cap the moment it comes
-            metered.add(cost(provider, wire, response.usage))
+        for held in metered:  # what the reply cost counts toward each cap the moment it comes
+            held.add(cost(provider, wire, response.usage))
         with room.lock:
             room.turn += 1
         cut = response.finish_reason == "length"
@@ -1428,7 +1433,7 @@ class PydanticRun(AgentRun):
         room = _Room(budget.tokens_per_run, told + text, budget.tool_calls, deciding=not writes,
                      decisions=[getattr(t, "__name__", "") for t in tools if getattr(t, "decides", False)])
 
-        asked, tries = _Asked(), _Tries(METER.get(), name, room)
+        asked, tries = _Asked(), _Tries(_held_to(), name, room)
 
         def nothing(reason: str) -> _Nothing:  # not `_Nothing` itself: its name and docstring would reach the model
             return _Nothing(reason)
@@ -1476,11 +1481,10 @@ class PydanticRun(AgentRun):
                     self._failed(result, error)
             except RoundCut as error:  # its meter's cap was reached: stopped, keeping what it spent
                 result.status, result.note = "cut", str(error)
-            except BudgetSpent as error:  # a tool's call at its cap, such as a search with matching: it waits
-                takes.spent(result, str(error))
-            except (UsageLimitExceeded, _OverBudget) as error:
+            except (UsageLimitExceeded, _OverBudget, BudgetSpent) as error:  # its own budget, or the day's cap
                 answer = next((m for m in reversed(messages) if isinstance(m, ModelResponse)), None)
-                plain = isinstance(error, _OverBudget) and writes and answer is not None and not _calls(answer) \
+                plain = isinstance(error, (_OverBudget, BudgetSpent)) and writes and answer is not None \
+                    and not _calls(answer) \
                     and any(reply.text and not reply.calls for reply in takes.replies)
                 if plain:  # the budget stopped the ask to hand in, after a reply in plain text
                     takes.ended(result, self._mask())

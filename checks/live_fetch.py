@@ -1,7 +1,7 @@
-"""One live run of a curator's `fetch` on real models: a gtm template workspace in a temporary folder with a daily cap
-of $1, the seven notes of `live_gtm.py` under `local/`, and its files source. It keeps
-only the template's accounts agents, the curator and the composer with its subagents, so the run costs less. Not part
-of the test suite: it calls real models and costs some cents.
+"""One live run of a curator's `fetch` on real models: a gtm template workspace in a temporary folder with a cap of $1 a
+day for each job, the seven notes of `live_gtm.py` under `local/`, and its files source. It keeps only the template's
+accounts agents, the curator and the composer with its subagents, so the run costs less. Not part of the test suite: it
+calls real models and costs some cents.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_fetch.py
 
@@ -92,7 +92,7 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")  # its own, never the person's config folder
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(keep) if keep else Path(folder) / "workspace"
-        scaffold.init(root, template="gtm", daily_usd=1, domains=["ourco.example"], environ=os.environ)
+        scaffold.init(root, template="gtm", extraction_usd=1, compilation_usd=1, domains=["ourco.example"], environ=os.environ)
         (root / "sources" / "local.yaml").write_text(SOURCE, encoding="utf-8")
         for collection in (root / "agents").iterdir():
             if collection.name != "accounts":

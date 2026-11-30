@@ -303,7 +303,7 @@ def test_the_daily_cap_is_met_at_what_the_models_really_cost(tmp_path: Path) -> 
     read, priced, _, _ = run("free")
     real = sum(priced.values())
     cap = round(real * 1.1, 6)
-    capped, _, kept, rows = run("capped", f"budget: {{ daily_usd: {cap} }}\n")
+    capped, _, kept, rows = run("capped", f"budget: {{ extraction_daily_usd: {cap} }}\n")
     assert read == capped == 12  # every record is extracted under a cap just over what the calls cost
     assert round(sum(kept.values()), 9) == round(real, 9)
     assert not [row for row in rows if row.get("unpriced")]  # nothing Factoid spent counts $0 under the cap

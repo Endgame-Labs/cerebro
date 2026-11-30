@@ -27,8 +27,8 @@ class Asked:
         return "ok", TokenCount(12, 1)
 
 
-def workspace(tmp_path: Path, daily_usd: float | None) -> Cerebro:
-    root = scaffold.init(tmp_path / "wiki", daily_usd=daily_usd, timezone="UTC", environ={}).root
+def workspace(tmp_path: Path, usd: float | None) -> Cerebro:
+    root = scaffold.init(tmp_path / "wiki", extraction_usd=usd, compilation_usd=usd, timezone="UTC", environ={}).root
     return Cerebro(root, trusted=True)
 
 
@@ -79,7 +79,7 @@ def test_a_failed_proof_never_holds_a_run_of_the_key_whatever_the_provider_echoe
         raise ModelHTTPError(401, "glm-5p3-flash", {"error": {"message": "x" * pad + " invalid key Bearer " + key}})
 
     monkeypatch.setattr("pydantic_ai.direct.model_request_sync", echoing)
-    root = scaffold.init(tmp_path / "wiki", daily_usd=5, timezone="UTC", environ={}).root
+    root = scaffold.init(tmp_path / "wiki", extraction_usd=5, compilation_usd=5, timezone="UTC", environ={}).root
     with Cerebro(root, trusted=True) as w, pytest.raises(Exception) as failed:
         w.prove_key("extraction", ModelSpec("fireworks", "glm-5p3-flash", "low", "extraction"), key)
     assert runs_of(key, str(failed.value)) == [], str(failed.value)

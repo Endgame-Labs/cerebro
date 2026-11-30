@@ -182,12 +182,8 @@ def test_the_evaluation_layer_stops_at_its_cap_and_the_rest_of_the_run_says_why(
     assert other_day.calls == 4 and other_day.stopped == ""
 
 
-def test_the_workspaces_cap_on_all_spend_and_an_unpriced_model_stop_the_judge_too() -> None:
+def test_an_unpriced_model_stops_the_judge_under_a_cap_and_runs_with_none() -> None:
     suite = load(DATA / "questions.yaml")
-    full = ledger(Caps(total=1.0))
-    full.store.append(LOG, {"day": "2026-11-17", "layer": "compilation", "usd": 1.0})
-    report = run(stand_in(), suite, decider=Priced(), model=RUNE, ledger=full, cap_usd=None, clock=lambda: NOW)
-    assert report.stopped.startswith("model calls spent $1.00 of the $1 daily cap on 2026-11-17") and report.calls == 0
     odd = ModelSpec("fireworks", "no-such-model", job="decision")
     unpriced = run(stand_in(), suite, decider=Priced(), model=odd, ledger=ledger(), clock=lambda: NOW)
     assert unpriced.stopped.startswith("fireworks model no-such-model has no known price") and unpriced.calls == 0

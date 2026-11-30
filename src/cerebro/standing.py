@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any
 
-from .budget import stop_line
+from .budget import spent_words, stop_line
 from .clock import stamp
 from .compile import FAILED_WAIT, FAILED_WAIT_MOST
 from .lookup import REQUESTS
@@ -40,8 +40,8 @@ def _clock(at: datetime, zone: tzinfo) -> str:
 
 
 def caps_reached(workspace: Cerebro, now: datetime) -> list[dict[str, Any]]:
-    """Each cap today's spend reached, the cap on all spend first: the setting, the layer, the cap, the sum at the
-    call that reached it, when that was, and when calls resume, at 00:00 UTC. With them, what the last passes left
+    """Each cap today's spend reached: the setting, the layer, the cap, the sum at the call that reached it, when that
+    was, and when calls resume, at 00:00 UTC. With them, what the last passes left
     waiting for it, `records` and `agent_runs`, while the cap stands reached on the UTC day they counted, by the
     same call or a later one, as after a raise to less than the day's spend."""
     kept = {stop.get("cap"): stop for stop in (workspace.store.state(STOPPED) or {}).get("stops") or []}
@@ -61,10 +61,9 @@ def cap_line(reached: dict[str, Any], zone: tzinfo) -> str:
 
 
 def cap_check(reached: dict[str, Any], zone: tzinfo) -> str:
-    what = "the daily budget" if reached["layer"] == "all" else f"the daily {reached['layer']} budget"
-    calls = "model calls" if reached["layer"] == "all" else f"{reached['layer']} calls"
-    return (f"{what} is spent: {calls} resume at {_clock(_when(reached['resumes']), zone)}, or raise "
-            f"budget.{reached['cap']} in settings.yaml")
+    layer = reached["layer"]
+    return (f"{spent_words(layer)}: {layer} calls resume at {_clock(_when(reached['resumes']), zone)}, "
+            f"or raise budget.{reached['cap']} in settings.yaml")
 
 
 def runs_by_agent(workspace: Cerebro) -> dict[str, list[dict[str, Any]]]:
@@ -187,15 +186,9 @@ def _layers(job: str, rerank: bool) -> list[str]:
 
 
 def _refused_under(caps: Any, job: str, rerank: bool) -> list[tuple[str, str]]:
-    """Every layer of `job`, and every setting, under which a call on a model with no price is refused: the ledger
-    refuses it under each cap that is set, its layer's and the one on all spend, so each must go to lift it."""
-    out = []
-    for layer in _layers(job, rerank):
-        if caps.of(layer) is not None:
-            out.append((layer, f"{layer}_daily_usd"))
-        if caps.total is not None:
-            out.append((layer, "daily_usd"))
-    return out
+    """Every layer of `job`, and its setting, under which a call on a model with no price is refused: the ledger
+    refuses it under each layer's cap that is set, so each must go to lift it."""
+    return [(layer, f"{layer}_daily_usd") for layer in _layers(job, rerank) if caps.of(layer) is not None]
 
 
 def unpriced(workspace: Cerebro, rerank: bool) -> list[dict[str, Any]]:
@@ -209,8 +202,7 @@ def unpriced(workspace: Cerebro, rerank: bool) -> list[dict[str, Any]]:
     for who, spec, job in found:
         if price_of(spec.provider, spec.model) is not None or not (under := _refused_under(caps, job, rerank)):
             continue
-        layer, cap = next(((layer, key) for layer in ALWAYS for at, key in under if at == layer
-                           and key == f"{layer}_daily_usd"), under[0])
+        layer, cap = next(((layer, key) for layer in ALWAYS for at, key in under if at == layer), under[0])
         out.append({"who": who, "provider": spec.provider, "model": spec.model, "layer": layer, "cap": cap,
                     "caps": list(dict.fromkeys(key for _, key in under))})
     return out
@@ -219,17 +211,14 @@ def unpriced(workspace: Cerebro, rerank: bool) -> list[dict[str, Any]]:
 def price_line(model: dict[str, Any], caps: Any) -> str:
     """What `status` says of a model with no price: what refuses its calls, and what truly lifts that, so that once
     a person does it the ledger refuses none of its calls. The evaluation and rerank caps take a default, so they are
-    always set: a model one of them refuses runs only once it is priced. Otherwise every cap that refuses it is named,
-    and removing them all lifts it."""
+    always set: a model one of them refuses runs only once it is priced. Otherwise its one layer's cap refuses it, and
+    removing that lifts it."""
     said = f"{model['who']} runs on {model['provider']} {model['model']}, which the model catalog has no price for, "
-    layer, key, every = model["layer"], model["cap"], model["caps"]
-    if layer in ALWAYS and key == f"{layer}_daily_usd":
+    layer, key = model["layer"], model["cap"]
+    if layer in ALWAYS:
         return said + (f"so no {layer} call runs on it under budget.{key}, ${caps.of(layer):,.2f} a day, a cap that "
                        "is always set: pick a priced model")
-    word = "" if every == ["daily_usd"] else f"{layer} "
-    one = len(every) == 1
-    return said + (f"so no {word}call runs on it while {' and '.join(f'budget.{k}' for k in every)} "
-                   f"{'is' if one else 'are'} set: pick a priced model, or remove {'the cap' if one else 'both caps'}")
+    return said + f"so no {layer} call runs on it while budget.{key} is set: pick a priced model, or remove the cap"
 
 
 def agent_keys(workspace: Cerebro, named: list[str]) -> list[dict[str, Any]]:

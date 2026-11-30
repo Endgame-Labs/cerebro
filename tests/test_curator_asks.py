@@ -238,7 +238,7 @@ def test_status_names_each_instruction_that_stands_for_the_writers_a_persons_fir
     from cerebro.records import Proposal, propose
     root = tmp_path / "workspace"
     root.mkdir()
-    (root / "settings.yaml").write_text("budget:\n  daily_usd: 20\n")
+    (root / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\n")
     with Cerebro(root, trusted=True) as workspace:
         curator = Caller("risk-radar/curator", "agent")
         propose(workspace.store, Proposal("p_i", "article.instruct", "risk-radar/acme", curator, "2026-11-17T09:00:00Z",
