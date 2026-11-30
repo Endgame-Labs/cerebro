@@ -969,14 +969,13 @@ def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     you, store = Caller("you", "person"), MemoryStore()
-    lookup = StoreLookup(store, FakeExtraction(), kinds=["note"], sources=lambda: ["local"])
+    lookup = StoreLookup(store, FakeExtraction(), kinds=["note"])
     store.keep(Record(id="note_1", source="note", revision="1", body="x", by=you))
     retract(store, lookup.extraction, you, "note_1")
     said = lookup.find(you, "Orion").warnings + lookup.query(you, "facts").warnings + lookup.query(you, "note").warnings
     store.create(Identity("things/a", "things", "A", status="archived"))
     store.append("proposals", {"id": "p_1", "kind": "admit"})
-    for source, filters in (("facts", {"kind": "decision"}), ("facts", {"about": "things/none"}),
-                            ("facts", {"source": "gong"}), ("proposals", {"kind": "merge"}), ("merges", {}),
+    for source, filters in (("facts", {"kind": "decision"}), ("facts", {"about": "things/none"}), ("proposals", {"kind": "merge"}), ("merges", {}),
                             ("things", {}), ("things", {"status": "waiting"}), ("things", {"id": "things/a"})):
         said += lookup.query(you, source, filters).warnings
     for id in ("things/b", "things/c"):
@@ -1007,8 +1006,9 @@ def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_
     cerebro = kept_notes(tmp_path, Racing())
     cerebro.handle.keep(you, "note", "The gate opens at six.", {"collection": "notes"})
     said += [line for line in cerebro.run_once().notices if "retracted" in line]
+    said += cerebro.query(you, "facts", {"source": ["note", "gong"]}).warnings  # a source the workspace lacks
     said += lookup.query(you, "things", matching="pricing").warnings  # a search that found none of them
-    assert len(said) == 16 and not [line for line in said if words.search(line) or WORDS.search(line)], said
+    assert len(said) == 17 and not [line for line in said if words.search(line) or WORDS.search(line)], said
 
 
 def test_the_first_runs_nothing_to_propose_row_and_its_build_line_say_no_section_brain_or_page() -> None:
