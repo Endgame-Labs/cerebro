@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -93,8 +94,6 @@ def admitted(workspace: Cerebro) -> list[str]:
 def stand_in(root: Path) -> Cerebro:
     """The stand-ins: the fake facts layer, and runs that write one line citing the first fact they read, the article
     agent's too."""
-    import re
-
     from cerebro.fakes import FakeExtraction, ScriptedRun
 
     def cited(prompt: str) -> str:
@@ -139,10 +138,13 @@ def main() -> int:
             now = workspace.clock()
             print(f"\nspent: ${workspace.ledger.spent(now):.4f} (extraction ${workspace.ledger.spent(now, 'extraction'):.4f}, "
                   f"compilation ${workspace.ledger.spent(now, 'compilation'):.4f}) in {time.monotonic() - started:.0f}s")
-    for reason in reasons:
-        print(f"FAIL: {reason}")
-    print("PASS" if not reasons else "FAIL")
-    return 1 if reasons else 0
+    if reasons:
+        print("FAIL")
+        for reason in reasons:
+            print(f"- {reason}")
+        return 1
+    print("PASS")
+    return 0
 
 
 if __name__ == "__main__":
