@@ -490,7 +490,7 @@ def test_every_line_connects_lobby_its_lists_and_their_writes_spell_says_no_sect
                               "_budget_and_zone", "_init_summary", "_run_tool", "init", "_public_mail",
                               "_prove_on", "_own_command", "_client_environ", "secrets",
                               "_keys_alone", "_key_session"},
-             src / "scaffold.py": {"own_domains", "set_identity", "set_model", "check_email",
+             src / "scaffold.py": {"own_domains", "set_identity", "set_model", "check_email", "check_days",
                                    "check_text", "check_domain", "website_domain", "org_guess", "check_answers",
                                    "_workspace_text", "_profile_text", "PLACEHOLDER", "PROFILE_BODY", "init", "CAPPED",
                                    "settings_text"},
