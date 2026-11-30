@@ -16,6 +16,7 @@ from cerebro import Cerebro, Record, cli
 from cerebro.article import Identity
 from cerebro.cli import main
 from cerebro.fakes import FakeConnector, FakeExtraction, ScriptedRun
+from cerebro.held import pass_first_run
 
 WEEKLY = "---\nevidence:\n  - query: { from: facts, source: notes }\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n"
 
@@ -34,6 +35,7 @@ class Weekly:
         monkeypatch.setattr(cli, "open_workspace", lambda folder: self.open())
         with self.open() as workspace:  # an article apart from the report that has the notes' key, so a pass reads them
             workspace.store.create(Identity("desks/weekly", "desks", "Weekly", keys=WEEKLY_KEY))
+            pass_first_run(workspace.store, "2026-11-01T09:00:00Z")  # past its first run: a pass reads all it declares
 
     def open(self) -> Cerebro:
         return Cerebro(self.root, extraction=self.extraction, connectors=[self.notes], agent_run=self.run)

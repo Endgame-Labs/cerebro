@@ -22,7 +22,7 @@ from .article import Article
 from .clock import pinned
 from .compile import targets
 from .connector import Connector, Record
-from .held import FIRST_RUN_KEY, first_run_open
+from .held import FIRST_RUN_KEY, PREVIEW_DAYS, first_run_open
 from .lookup import named
 from .project import fiscal_now, zone_of
 from .source import SourceFile
@@ -125,9 +125,12 @@ def reach_of(workspace: Cerebro) -> Reach:
     now, zone, fiscal = workspace.clock(), zone_of(workspace.settings), fiscal_now(workspace.root)[0]
     sources = {name: source_of(c) for name, c in workspace.connectors.items()}
     session, preview = workspace.store.state(FIRST_RUN_KEY), None
-    if first_run_open(workspace.store):  # the days before the first run began, and what is dated since
-        began = pinned(datetime.fromisoformat(session["at"]).astimezone(zone))
-        preview = (Span("preview", began - timedelta(days=session["days"]), ONWARD),)
+    from .first_run import in_first_run  # the first run reads what a pass reads
+
+    if in_first_run(workspace):  # the days before the first run began, or before one that begins now, and since
+        began, days = (datetime.fromisoformat(session["at"]), session["days"]) if first_run_open(workspace.store) \
+            else (now, PREVIEW_DAYS)
+        preview = (Span("preview", pinned(began.astimezone(zone)) - timedelta(days=days), ONWARD),)
     reach = Reach({name: ranges(s.floor(), now, zone, fiscal) for name, s in sources.items()}, {}, zone, preview)
     for line in _readable(workspace, fiscal):
         keys = None if line.about is None else {

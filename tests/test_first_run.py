@@ -945,8 +945,21 @@ def test_distill_in_a_first_run_reads_only_its_preview_and_says_so(
     assert distilled.exit_code == 0, distilled.output
     assert {f.record for f in extraction.facts()} == {"001A", "001B", "001C", "n2"}  # never n1, past the preview
     assert distilled.output.splitlines()[-1] == (
-        "waiting   a first run is waiting, and the sources are read only for its preview days until its list is "
-        "decided: run cerebro serve --once at a terminal, or decide it with cerebro review")
+        "waiting   a first run is waiting, and the sources are read only from 2026-11-04, its preview, until its list "
+        "is decided: run cerebro serve --once at a terminal, or decide it with cerebro review")
+
+
+def test_distill_before_any_first_run_reads_the_days_a_first_run_begun_now_previews(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    held = account("n1", "Kestrel Foods", "kestrel.example", at="2026-10-01T09:00:00Z")  # before the 14 days
+    crm, extraction = FakeConnector("crm", [*RECORDS, held]), FakeExtraction()
+    monkeypatch.setattr(cli, "open_workspace", lambda root: Cerebro(root, agent_run=Script({"things/curator": []}),
+                                                                extraction=extraction, clock=lambda: NOW,
+                                                                connectors=[crm]))
+    distilled = CliRunner().invoke(main, ["distill", "--workspace", str(lay_out_workspace(tmp_path))])
+    assert distilled.exit_code == 0, distilled.output
+    assert {f.record for f in extraction.facts()} == {"001A", "001B", "001C"}  # as serve would, which begins one
+    assert "read only from 2026-11-04, its preview," in distilled.output.splitlines()[-1]
 
 
 def test_a_curators_discovery_run_is_its_schedules_run_so_a_pass_the_same_day_does_not_run_it_again(

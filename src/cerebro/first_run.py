@@ -71,6 +71,7 @@ from .held import (
     same_name,
 )
 from .identity import redirects
+from .reach import reach_of
 from .records import ACCEPTED, WAITING, NotAllowed, proposals, propose
 from .records import _slug as record_slug
 from .review import held_lines
@@ -1395,12 +1396,14 @@ class by_hand:
 
 
 def distill_line(workspace: Cerebro) -> str:
-    """The line `distill` ends with while the workspace's first run waits, or "": that a first run is waiting, and that
-    a distill reads only its preview days until its list is decided."""
-    if not in_first_run(workspace):
+    """The line `distill` ends with while the workspace is in its first run, or "": that a first run is waiting, and
+    the first day of its preview, the only days a pass reads until its list is decided."""
+    reach = reach_of(workspace)
+    if reach.preview is None:
         return ""
-    return ("a first run is waiting, and the sources are read only for its preview days until its list is decided: "
-            "run cerebro serve --once at a terminal, or decide it with cerebro review")
+    day = reach.preview[0].start.astimezone(reach.zone).date().isoformat()  # type: ignore[union-attr]
+    return (f"a first run is waiting, and the sources are read only from {day}, its preview, until its list is "
+            "decided: run cerebro serve --once at a terminal, or decide it with cerebro review")
 
 
 def served(workspace: Cerebro, *, say: Callable[[str], None] | None = None) -> PassResult | None:

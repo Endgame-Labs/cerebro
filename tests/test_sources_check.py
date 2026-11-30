@@ -488,7 +488,7 @@ def test_in_a_first_run_not_begun_the_check_says_serve_once_takes_records_in_onl
     done = _check(root, "notes")
     assert done.exit_code == 0, done.output
     assert done.output.splitlines()[-2:] == [
-        "waiting   2 records wait for the next pass: cerebro distill --source notes takes them in",
+        "waiting   none: the next pass has nothing of notes to take in",  # both are older than the preview
         ("first run cerebro serve --once runs the workspace's first run instead, which reads only its preview days "
          "until its list is decided")]
     once = CliRunner().invoke(main, ["serve", "--once", "--workspace", str(root)])
