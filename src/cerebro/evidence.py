@@ -1176,7 +1176,7 @@ class _Gatherer:
         if source == "facts":  # a line with no window reaches each source's default_window:, as a pass reads it
             from .reach import source_of  # reach reads compile, which reads this module
 
-            reads = {"this": self.this, "default_window": None if "window" in filters else {
+            reads = {"this": self.this, "default_window": {
                 name: source_of(connector).default() for name, connector in self.sources.items()}}
         result = self.lookup.query(self.caller, source, resolved, matching=None if matching is None else str(matching),
                                    order_by=order_by, descending=order_by is not None, limit=limit, **reads)
