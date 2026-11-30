@@ -42,7 +42,7 @@
 <text x="520" y="220" font-size="13" font-weight="600" fill="#f0efec">CLI</text>
 <text x="520" y="236" font-size="11.5" fill="#c3c2b8">Run Cerebro from a terminal</text>
 <text x="56" y="292" font-size="13" font-weight="600" fill="#f0efec">Model calls and budget</text>
-<text x="56" y="308" font-size="11.5" fill="#c3c2b8">A cap for each layer</text>
+<text x="56" y="308" font-size="11.5" fill="#c3c2b8">A daily cap for each job</text>
 <text x="288" y="292" font-size="13" font-weight="600" fill="#f0efec">Store</text>
 <text x="288" y="308" font-size="11.5" fill="#c3c2b8">SQLite to start, hooks for more</text>
 <text x="520" y="292" font-size="13" font-weight="600" fill="#f0efec">Search</text>
@@ -60,7 +60,7 @@
 <text x="288" y="540" font-size="13" font-weight="600" fill="#f0efec">Apps: Notes</text>
 <text x="288" y="556" font-size="11.5" fill="#c3c2b8">Yours to add</text>
 <text x="176" y="150" font-size="13" font-weight="600" fill="#f0efec">Cerebro: a wiki your agents write</text>
-<text x="40" y="648" font-size="13" fill="#f0efec">Your systems: CRM, call recorder, mailbox, folders</text>
+<text x="40" y="648" font-size="13" fill="#f0efec">Your systems: CRM, Slack, mail, calls, files</text>
 <text x="380" y="413" font-size="11.5" fill="#c3c2b8" text-anchor="middle">evidence</text>
 <text x="156" y="492" font-size="11.5" fill="#c3c2b8">documents</text>
 <text x="304" y="492" font-size="11.5" fill="#c3c2b8" text-anchor="end">documents</text>
