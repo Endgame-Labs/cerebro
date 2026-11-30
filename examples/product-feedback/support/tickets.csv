@@ -1,0 +1,11 @@
+ticket_id,created,customer,feature,subject,description,status
+T-1032,2026-07-21,Osprey Ridge Schools,Offline mode,Inspection lost in the gym basement,"A custodian filled in the boiler checklist in the basement of Hillcrest Elementary. The Wi-Fi dropped, and the form was empty when she got back upstairs.",closed
+T-1038,2026-08-04,Halcyon Property Group,Login,Password reset email never arrives,An inspector asked for a password reset three times and got no email. It was in the spam folder.,closed
+T-1051,2026-09-29,Copperline Facilities,Photo markup,Arrows are hard to place on a phone,Technicians say the markup arrows jump when they drag them on a small phone screen. They would like to place an arrow with two taps.,open
+T-1059,2026-10-19,Brightwater Utilities,Offline mode,Cannot submit from the pump station,"Crews at the Kestrel Road pump station cannot submit inspections. The station is underground with no signal, so they write on paper and enter it back at the depot.",open
+T-1063,2026-10-27,Brightwater Utilities,Bulk export,Export times out on a full year,"Exporting every report for 2026 fails with a timeout. Exports of about 5,000 reports or more fail. A month at a time works.",open
+T-1067,2026-11-09,Copperline Facilities,Scheduled inspections,Rebuilding the same checklist every month,Our managers rebuild the same monthly HVAC checklist for 40 sites by hand. Can inspections repeat on their own?,open
+T-1072,2026-11-20,Halcyon Property Group,Report sign-off,Let inspectors publish without approval,Please add a setting so our inspectors' reports go to the tenant without a manager's sign-off.,open
+T-1073,2026-11-21,Tamarack Health,Billing,Invoice shows the old billing address,The November invoice has our old address on it. Please change it to 400 Birch Street.,closed
+T-1074,2026-11-23,Tamarack Health,Report sign-off,Require a second approver,We need each equipment report signed off by two different people. Today one manager can approve a report alone.,open
+T-1075,2026-11-24,Juniper Freight,Offline mode,Driver lost a pre-trip inspection at Depot 6,"A driver filled in the pre-trip form inside Depot 6 on 23 November, the signal dropped, and the form was lost. This is the second lost inspection this month.",open
