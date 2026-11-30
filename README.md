@@ -48,7 +48,7 @@ Install from this repository. Cerebro is not on PyPI or any other package index 
 
 **What `init` does**
 
-1. Asks a few questions: a template to start from, your model keys, the sources to read and the MCP clients to connect.
+1. Asks a few questions: who you are, a template to start from, your model keys and daily caps, the sources to read and the MCP clients to connect.
 2. With a template and something to read, it previews the last two weeks and proposes articles.
 3. Writes the articles you approve.
 
@@ -215,7 +215,13 @@ compiled_at: '2026-11-30T20:26:05Z'
 
 ## Ended
 
-FD-233 has closed: its status is Done, resolved on 2026-11-30. It was fixed on 30 November by keying claims on policy number plus loss date, after the Larkmoor Mutual Claimsbook admin confirmed those stay the same when a claim is reopened.
+FD-233 has closed: its status is Done, resolved on 2026-11-30 [^fact_01m8q25j5c25kxa7pz] [^fact_01m8q25n0j34njb9vj]. It was fixed on 30 November by keying claims on policy number plus loss date, after the Larkmoor Mutual Claimsbook admin confirmed those stay the same when a claim is reopened [^fact_01m8q1n3vsfjhx0z6e].
+
+[^fact_01m8q25j5c25kxa7pz]: FD-233 "key: FD-233 summary: Claims duplicate when a claim is reopened customer: Larkmoor Mutual system: Claimsbook status: Done assignee: Ruth Adeyemi created: 2026-11-12 updated: 2026-11-30 resolved: 2026-11-30 description: Claimsbook gives a reopened claim a new claim id, so the claims dashboard showed…"
+
+[^fact_01m8q25n0j34njb9vj]: FD-233 "Done"
+
+[^fact_01m8q1n3vsfjhx0z6e]: ext-larkmoor/2026-11-26T16:15:00Z "channel: ext-larkmoor team: Larkmoor Mutual text: On FD-233: our Claimsbook admin confirms policy number plus loss date stays the same when a claim is reopened. Can you key claims on that? ts: 2026-11-26T16:15:00Z user: Sofia Lindgren" · FD-233 "Fixed on 30 November: claims are now keyed on policy number plus…"
 ```
 
 ## How teams use it
@@ -227,7 +233,7 @@ FD-233 has closed: its status is Done, resolved on 2026-11-30. It was fixed on 3
 
 ### Examples
 
-Each team above has an example wiki you can run. The data is made up, and each example is small. The runs are real, and each cost covers the example's whole run, which is two or three passes.
+Each team above has an example wiki you can run. The data is made up, and each example is small. The runs are real, and each cost covers the example's build and its eval.
 
 | Example | Composed from | Size and cost to build |
 | --- | --- | --- |
