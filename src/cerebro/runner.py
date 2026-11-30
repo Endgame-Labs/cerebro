@@ -2761,7 +2761,7 @@ def _read_caps(workspace: Cerebro, kept: dict[str, Any], say: Callable[[str], No
     command runs refuses keeps the caps serve holds, said once until it changes. `kept` is the loop's."""
     try:
         if not (workspace.root / "settings.yaml").read_text(encoding="utf-8").strip("\ufeff \t\r\n"):
-            raise BudgetError("settings.yaml is not a map of settings")  # as a save leaves it for a moment
+            raise BudgetError("settings.yaml is empty, as a save may leave it for a moment")
         caps = read_caps(checked_settings(workspace.root))
     except Exception as error:  # noqa: BLE001 - a file that does not read keeps the caps, and the loop goes on
         line = f"settings: {' '.join(str(error).split())}, so serve keeps the caps it read before"

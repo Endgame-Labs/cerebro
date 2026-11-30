@@ -783,6 +783,12 @@ def test_a_composer_on_a_model_with_no_price_is_never_told_its_budget_is_spent(
     assert "failed   things/a  things/article: did not run, since fireworks model made-up-7 has no known price" in said
     assert "things/article: did not run, since fireworks model made-up-7 has no known price" in ran.output, said
     assert "budget spent" not in said and "did not start under the cap" not in said, said
+    space.store.create(Identity("things/c", "things", "C"))  # its first write, whose parts write nothing
+    monkeypatch.setattr(space, "open", opener(space, ScriptedRun(lambda prompt: {})))
+    first = space.cli(monkeypatch, "compile", "--article", "things/c")
+    assert first.exit_code == 1 and first.output.splitlines()[0].startswith(
+        "failed   things/c  things/article: "), first.output
+    assert "budget is spent" not in first.output and "made-up-7 has no known price" in first.output, first.output
 
 
 def test_agents_run_at_the_cap_keeps_the_other_writers_waiting_runs(
