@@ -2610,9 +2610,8 @@ def _paused(workspace: Cerebro, layer: str, result: PassResult, error: BaseExcep
 def _crossed(workspace: Cerebro, layer: str, result: PassResult) -> None:
     """Keep the crossing of the cap that holds `layer`, as the first refusal met it, so a pass that ends after
     00:00 UTC still names it."""
-    now = workspace.clock()
-    cap = workspace.ledger.holding(layer, now)
-    if (crossing := next((c for c in workspace.ledger.reached(now) if c["cap"] == cap), None)) is not None:
+    if (crossing := next((c for c in workspace.ledger.reached(workspace.clock()) if c["layer"] == layer),
+                         None)) is not None:
         result.crossed[layer] = crossing
 
 

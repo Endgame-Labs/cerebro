@@ -298,7 +298,7 @@ def test_when_the_pass_decides_otherwise_the_check_says_so_too(name: str, tmp_pa
 
 
 NAMES = {"bound_to", "working", "in_first_run", "proposing", "FIRST_RUN_KEY", "KEY", "session"}
-ATTRIBUTES = NAMES | {"ledger", "may_spend", "extract", "kind", "status", "role", "into", "target", "keys", "agents",
+ATTRIBUTES = NAMES | {"ledger", "extract", "kind", "status", "role", "into", "target", "keys", "agents",
                       "fields", "body", "revision", "lists_nothing"}
 ALLOWED = {("refusal", "lists_nothing"), ("check", "in_first_run"),
            ("_since", "kind"), ("_plan", "into"), ("curate", "ledger"),

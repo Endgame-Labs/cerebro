@@ -17,7 +17,7 @@ from test_tokens import no_network  # noqa: F401  autouse: sockets reach 127.0.0
 
 from cerebro import Caller, Cerebro, Record
 from cerebro.article import Compilation, Identity
-from cerebro.budget import RERANK_DAILY_USD, BudgetError, Caps, Ledger, read_caps
+from cerebro.budget import RERANK_DAILY_USD, BudgetError, BudgetSpent, Caps, Ledger, read_caps
 from cerebro.fakes import FakeDecider, FakeExtraction, MemoryStore
 from cerebro.lookup import StoreLookup
 from cerebro.mcp import server
@@ -215,7 +215,9 @@ def test_the_rerank_layer_has_its_own_cap_in_settings_and_stops_alone() -> None:
         read_caps({"budget": {"rerank_daily_usd": 0}})
     ledger = Ledger(desk(), Caps())
     ledger.record("rerank", NOW, JEV, TokenCount(input_tokens=20_000_000))
-    assert not ledger.may_spend("rerank", NOW, JEV) and ledger.may_spend("compilation", NOW, JEV)
+    with pytest.raises(BudgetSpent):
+        ledger.check("rerank", NOW, JEV)
+    ledger.check("compilation", NOW, JEV)
 
 
 # -- never slower than its bound, never a failure --------------------------------------------------------------------

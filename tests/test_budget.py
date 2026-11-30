@@ -45,18 +45,18 @@ def test_a_bad_cap_is_refused_with_a_line_that_names_its_key(block: dict[str, ob
 
 def test_past_its_cap_a_layer_stops_and_the_other_carries_on(store: Store) -> None:
     ledger = Ledger(store, Caps(extraction=0.5, compilation=2))
-    assert ledger.may_spend("compilation", NOON, GLM)
+    ledger.check("compilation", NOON, GLM)
     ledger.record("compilation", NOON, GLM, DOLLAR_ON_GLM, run="run_1")
-    assert ledger.may_spend("compilation", NOON, GLM)
+    ledger.check("compilation", NOON, GLM)
     ledger.record("compilation", NOON, GLM, DOLLAR_ON_GLM, run="run_2")
-    assert not ledger.may_spend("compilation", NOON + timedelta(minutes=1), GLM)
     with pytest.raises(BudgetSpent, match=r"compilation spent \$2.00 of its \$2 cap on 2026-11-17 \(UTC\)"):
-        ledger.check("compilation", NOON, GLM)
-    assert ledger.may_spend("extraction", NOON, FLASH)
+        ledger.check("compilation", NOON + timedelta(minutes=1), GLM)
+    ledger.check("extraction", NOON, FLASH)
     assert ledger.spent(NOON, "compilation") == pytest.approx(2, abs=1e-5)
     assert ledger.spent(NOON, "extraction") == 0
     exactly = Ledger(store, Caps(compilation=ledger.spent(NOON, "compilation")))
-    assert not exactly.may_spend("compilation", NOON)
+    with pytest.raises(BudgetSpent):
+        exactly.check("compilation", NOON)
     row = store.rows(LOG)[0].data
     assert row == {"at": "2026-11-17T12:00:00Z", "day": "2026-11-17", "layer": "compilation",
                    "usd": pytest.approx(1, abs=1e-5), "provider": "fireworks", "model": "glm-5p3", "run": "run_1"}
@@ -68,16 +68,16 @@ def test_the_next_utc_day_starts_over_whatever_zone_the_time_is_in(store: Store)
     ledger.record("compilation", NOON, GLM, DOLLAR_ON_GLM)
     pacific = timezone(timedelta(hours=-8))
     late_evening = datetime(2026, 11, 17, 15, 59, tzinfo=pacific)  # 23:59 UTC, the same day
-    assert not ledger.may_spend("compilation", late_evening)
-    assert ledger.may_spend("compilation", late_evening + timedelta(minutes=1))  # 00:00 UTC, the next day
+    with pytest.raises(BudgetSpent):
+        ledger.check("compilation", late_evening)
+    ledger.check("compilation", late_evening + timedelta(minutes=1))  # 00:00 UTC, the next day
 
 
 def test_an_unpriced_model_is_refused_under_a_cap_and_kept_at_zero_without_one(store: Store) -> None:
     preview = ModelSpec("fireworks", "rune-preview", job="decision")
     with pytest.raises(UnpricedModel, match="rune-preview has no known price"):
         Ledger(store, Caps(extraction=5)).check("extraction", NOON, preview)
-    assert not Ledger(store, Caps(extraction=5)).may_spend("extraction", NOON, preview)
-    assert Ledger(store, Caps(compilation=5)).may_spend("extraction", NOON, preview)
+    Ledger(store, Caps(compilation=5)).check("extraction", NOON, preview)
     row = Ledger(store, Caps()).record("extraction", NOON, preview, Usage(input_tokens=1000))
     assert row["usd"] == 0 and row["unpriced"] is True
     assert Ledger(store, Caps()).spent(NOON) == 0
@@ -97,7 +97,7 @@ def test_runs_that_finish_at_once_lose_none_of_each_others_spend(tmp_path: Path)
 def test_a_time_with_no_zone_or_an_unknown_layer_is_refused(store: Store) -> None:
     ledger = Ledger(store, Caps())
     with pytest.raises(BudgetError, match="has no time zone"):
-        ledger.may_spend("extraction", datetime(2026, 11, 17, 12))
+        ledger.check("extraction", datetime(2026, 11, 17, 12))
     with pytest.raises(BudgetError, match="'decision' is not a layer that spends"):
         ledger.record("decision", NOON, GLM, DOLLAR_ON_GLM)
 

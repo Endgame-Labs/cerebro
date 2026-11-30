@@ -466,14 +466,6 @@ class Ledger:
             raise BudgetSpent(f"{layer} spent ${spent:.2f} of its ${cap:g} cap on {day} (UTC): its model calls wait "
                               f"for 00:00 UTC, or raise budget.{layer}_daily_usd")
 
-    def holding(self, layer: str, at: datetime) -> str | None:
-        """The setting of the cap that holds `layer`'s calls at `at`, as `check` finds it, or None while it is not
-        reached."""
-        cap = self.caps.of(_layer(layer))
-        if cap is not None and self.spent(at, layer) >= cap:
-            return f"{layer}_daily_usd"
-        return None
-
     def reached(self, at: datetime) -> list[dict[str, Any]]:
         """Each cap the spend of `at`'s UTC day reached: its setting, its layer, the cap, the sum at the call that
         reached it, when that was, and when calls resume, at 00:00 UTC."""
@@ -495,14 +487,6 @@ class Ledger:
                                 "at": str(row["at"]), "resumes": resumes.isoformat().replace("+00:00", "Z")})
                     break
         return out
-
-    def may_spend(self, layer: str, at: datetime, model: ModelSpec | None = None) -> bool:
-        """Whether `layer` may start a model call at `at`. `check` says why not."""
-        try:
-            self.check(layer, at, model)
-        except BudgetSpent:
-            return False
-        return True
 
     def record(self, layer: str, at: datetime, model: ModelSpec, usage: Tokens, run: str = "") -> dict[str, Any]:
         """Keep what one call or run cost, priced on the model it asked for. Gives the row kept."""
