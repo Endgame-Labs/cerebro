@@ -23,6 +23,7 @@ from pathlib import Path
 from cerebro.app import Cerebro
 from cerebro.article import Identity
 from cerebro.evidence import gather, render
+from cerebro.facts import kind_name, load_kinds
 from cerebro.fakes import FakeExtraction, FakeSecrets, ScriptedRun
 from cerebro.identity import in_working_set
 from cerebro.store import DEFAULT_PATH, SQLiteStore
@@ -52,7 +53,8 @@ def check(example: Path, from_: Path, reasons: list[str]) -> None:
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder) / example.name
         shutil.copytree(example, root, ignore=shutil.ignore_patterns(".cerebro", "articles"))
-        with Cerebro(root, trusted=True, extraction=FakeExtraction(), secrets=FakeSecrets(),
+        kinds = [kind_name(k) for k in load_kinds(root)] if (root / "facts").is_dir() else None
+        with Cerebro(root, trusted=True, extraction=FakeExtraction(kinds), secrets=FakeSecrets(),
                      agent_run=ScriptedRun(lambda prompt: {})) as w:
             for who in articles:
                 w.store.create(Identity(who.id, who.collection, who.title, dict(who.keys)))
@@ -65,7 +67,8 @@ def check(example: Path, from_: Path, reasons: list[str]) -> None:
                 if not reads_facts(writer):
                     print(f"skipped   {who.id}: its writer reads only by search")
                     continue
-                found = len(FACT.findall(render(gather(writer, w.lookup, {}, this=who.id, root=root))))
+                found = len(FACT.findall(render(gather(writer, w.lookup, dict(w.exposed.evidence), w.handle,
+                                                       this=who.id, root=root, sources=w.connectors))))
                 print(f"read      {who.id}: {found} facts")
                 if not found:
                     reasons.append(f"{example.name}: {who.id} reads no fact")
