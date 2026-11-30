@@ -1,6 +1,6 @@
-"""A list left with Escape or `q` says that nothing was recorded, the late list a first run leaves waiting comes up again
-at the next run at a terminal, and the hand admit a list names is of a collection its rows were proposed to. Fakes
-only: each curator's calls are scripted. Names are made up and neutral."""
+"""A list left with Escape or `q` says that nothing was recorded, a curator's first list that waits past the first run
+comes up at the next run at a terminal, and the hand admit a list names is of a collection its rows were proposed to.
+Fakes only: each curator's calls are scripted. Names are made up and neutral."""
 
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ from click.testing import CliRunner
 from test_first_run import (
     ADMITS,
     CURATOR,
+    KNOWLEDGE,
+    LATER,
     TOPIC,
     Script,
     articles,
@@ -24,34 +26,28 @@ from cerebro import cli, first_run
 from cerebro.first_run import Choices, Listed, Pile, Row, run
 from cerebro.records import proposals
 
-QUIT = "Nothing recorded. Run again when you are ready, or admit one with cerebro admit {}/<name>."
+QUIT = 'Nothing recorded. Run again when you are ready, or admit one with cerebro admit {}/<slug> --title "<name>".'
 
 
-def late_list_left(root: Path, script: Script) -> tuple[list[str], object]:
-    """A first run whose list is approved and whose late list is left with Escape: what it said, and the outcome."""
-    said: list[str] = []
-    workspace = open_it(lay_out_workspace(root, knowledge=True), script)
-    out = run(workspace, choose=lambda pile: None if pile.late else Choices.starter(pile), say=said.append)
-    workspace.close()
-    return said, out
+def first_list_waits(root: Path, script: Script) -> None:
+    """A first run built, then the passes after it, on which a curator that found nothing in the preview proposes:
+    its first list waits."""
+    lay_out_workspace(root, knowledge=True)
+    (root / "agents" / "topics" / "curator.md").write_text(KNOWLEDGE.replace("[daily]", "[change, daily]"))
+    with open_it(root, script, LATER) as workspace:
+        run(workspace, choose=Choices.starter)
+        workspace.run_once()  # reads past the preview
+        workspace.run_once()  # the curator's evidence has moved: it proposes
 
 
-def test_escape_on_a_late_list_says_nothing_was_recorded_how_many_wait_and_to_run_again(tmp_path: Path) -> None:
-    """Escape on a late list, and the line on what waits."""
-    said, out = late_list_left(tmp_path, Script({"things/curator": list(ADMITS), "topics/curator": list(TOPIC)}))
-    at = said.index(QUIT.format("topics"))
-    assert said[at - 1:at + 3] == ["", QUIT.format("topics"), "", "1 proposal waiting · cerebro review"]
-    assert out.result is not None and out.result.next == "cerebro serve --once"
-
-
-def test_after_escape_on_a_late_list_the_next_run_at_a_terminal_shows_it_again(
+def test_a_first_list_that_waits_comes_up_at_the_next_run_at_a_terminal_and_escape_records_nothing(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A run opens a late list that waits before its tick at a terminal: Escape records nothing and runs no pass, off a terminal the pass goes on, and approving it lands its
-    article."""
+    """A run opens a curator's first list that waits, before its pass, at a terminal: Escape records nothing and runs
+    no pass, off a terminal the pass goes on, and approving it lands its article."""
     script = Script({"things/curator": list(ADMITS), "topics/curator": list(TOPIC)})
-    late_list_left(tmp_path, script)
+    first_list_waits(tmp_path, script)
     monkeypatch.setattr(first_run, "_at_a_terminal", lambda: True)
-    with open_it(tmp_path, script) as workspace:
+    with open_it(tmp_path, script, LATER) as workspace:
         shown: list[Pile] = []
         ran = len(script.ran)
         out = run(workspace, choose=lambda pile: shown.append(pile))
@@ -81,19 +77,17 @@ def test_escape_names_a_collection_a_row_was_proposed_to_never_one_whose_curator
 
 def test_the_plain_accept_line_names_a_collection_a_row_was_proposed_to() -> None:
     pile = Pile([Listed("alpha/curator", "alpha", [], state="nothing"),
-                 Listed("parts/curator", "parts", [Row("left-out:1", "parts/curator", "parts", "Bolt", "not a part",
-                                                       left_out=True)]),
                  Listed("things/curator", "things", [Row("p_1", "things/curator", "things", "Alder Works")])])
     ran = CliRunner().invoke(click.command()(lambda: cli._accept_line(pile)), [], input="q\n")
-    assert "Accept admits the ticked ones, and the rest wait. Add with cerebro admit things/<name>." in ran.output
+    assert 'Accept admits the ticked ones, and the rest wait. Add with cerebro admit things/<slug> --title "<name>".' in ran.output
 
 
-def test_off_a_terminal_a_waiting_late_list_is_never_asked_from_a_pipe_and_the_pass_goes_on(
+def test_off_a_terminal_a_waiting_first_list_is_never_asked_from_a_pipe_and_the_pass_goes_on(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The late list opens only at a terminal or with --yes: --plain with its
+    """A curator's first list opens only at a terminal or with --yes: --plain with its
     answers on a pipe would quit at the end of the input and never run its pass."""
     script = Script({"things/curator": list(ADMITS), "topics/curator": list(TOPIC)})
-    late_list_left(tmp_path, script)
+    first_list_waits(tmp_path, script)
     monkeypatch.setattr(first_run, "_at_a_terminal", lambda: False)
     asked: list[Pile] = []
     with open_it(tmp_path, script) as workspace:

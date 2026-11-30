@@ -13,7 +13,8 @@ Your name [Enter to skip]:
 Your work email [Enter to skip]: 
 Team or organization name [Quillmoor, from your email's domain]: 
 Team or organization web domain [quillmoor.example, from your email's domain]: 
-Daily budget in dollars [50.0]: 
+Daily budget in dollars for fact extraction [25.0]: 
+Daily budget in dollars for article compilation [25.0]: 
 Time zone [Europe/Berlin]: 
 
 -- Model selection --
@@ -210,5 +211,8 @@ Anthropic API key:
 
 [38;2;0;75;162m↑↓[0m[38;2;88;114;146m move[0m   [38;2;0;75;162m⏎[0m[38;2;88;114;146m select[0m   [38;2;0;75;162mesc[0m[38;2;88;114;146m done[0m
 
--- the first run: cerebro serve --once starts, with no question --
+-- asked --
+How many days should the first run preview before you approve its list? [14]: 
+
+-- the first run: cerebro serve --once starts --
 

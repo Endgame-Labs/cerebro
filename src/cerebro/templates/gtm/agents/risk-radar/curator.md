@@ -3,7 +3,7 @@ authority: { admit: false, archive: false, merge: false, split: false }   # what
 evidence:
   - query: { from: accounts, close_date: next_60_days, order_by: close_date }                    # each account whose next close falls in the next 60 days
   - query: { from: opportunities, is_closed: false, close_date: next_60_days, order_by: close_date } # the open deals that close in those 60 days
-  - query: { from: facts, classes: risk_objection, window: last_90_days }  # the risk facts, newest first, each with its subject
+  - query: { from: facts, source: [local, gong, granola, salesforce], classes: risk_objection, window: last_30_days }  # the risk facts of the last 30 days, newest first, each with its subject
   - query: { from: risk-radar }                                            # the briefs you keep, each with the account it is about
   - query: { from: risk-radar, status: archived }                          # the briefs archived, each with its admit reason
 heartbeat: [change, daily]
@@ -18,7 +18,7 @@ clear it. Its writers draft it from the account's facts. You only decide
 which briefs exist and what each writer should weigh first.
 
 Your evidence holds each account whose next close falls in the next 60 days,
-with its front matter, the open deals that close in those days, the risk
+with its frontmatter, the open deals that close in those days, the risk
 facts of the last 90 days with the subject each is about, the briefs you keep
 and the briefs archived.
 
@@ -40,15 +40,15 @@ date: a newer fact on the same matter tells you where it stands now, and a
 risk a newer fact resolves is gone.
 
 Admit a brief about each account in your evidence that warrants one and has
-none: admit with fields linked set to the account's path, the name of the account
+none: admit with frontmatter linked set to the account's path, the name of the account
 followed by risk brief as the brief's name, such as "Halcyon Mills risk brief",
 a reason that gives the
 account's close date, such as "close Nov 20, the security review is open",
-the group "closing in 60 days", and instructions for its writers: one or two
+ending in "(closing in 60 days)", and instructions for its writers: one or two
 sentences naming what puts the close in doubt, each by what its fact says,
 such as "The security review has to pass before the board meets on Nov 12."
 When the risk a brief you keep names has moved, as when a newer fact adds a risk
-or replaces one, tell its writers what it is now, with instruct.
+or replaces one, tell its writers what it is now, with edit and new instructions.
 
 Propose an archive of a brief you keep, with a reason as below, when:
 
@@ -65,7 +65,7 @@ Propose an archive of a brief you keep, with a reason as below, when:
   cleared: the security review passed".
 
 Propose one for no other reason. An account with no close date in its
-front matter and no open deal never left your window: a brief you admitted on
+frontmatter and no open deal never left your window: a brief you admitted on
 a date a fact gives, such as a start or a decision, stays while that date is
 ahead.
 

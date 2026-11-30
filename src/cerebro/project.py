@@ -357,7 +357,7 @@ def _number(settings: dict[str, Any], block_name: str, key: str, *, whole: bool,
 @dataclass(frozen=True)
 class Schedule:
     """The clocks of `serve`. `sources` is how often a source is checked, which its
-    file's `freshness:` overrides, and `settle` how long a file is left alone before the files source reads it.
+    file's `refresh:` overrides, and `settle` how long a file is left alone before the files source reads it.
     `articles` is the cooldown of every writer: after an agent's run, new evidence waits that long before it runs
     again, 0 for none, which an agent's own `heartbeat: { cooldown: }` overrides. It is
     counted from each agent's last run on each article."""
@@ -411,11 +411,11 @@ def read_schedule(settings: dict[str, Any]) -> Schedule:
 def known_keys() -> dict[str, Any]:
     """Every key settings.yaml takes, as a tree: each reader's `SETTINGS_KEYS`, merged. None is a value with no keys
     under it, and "*" stands for any name."""
-    from . import budget, facts, gateway, models, rendered, rerank, store, tokens
+    from . import budget, gateway, models, rendered, rerank, store, tokens
 
     tree: dict[str, Any] = {}
     for part in (SETTINGS_KEYS, models.SETTINGS_KEYS, budget.SETTINGS_KEYS, rerank.SETTINGS_KEYS, rendered.SETTINGS_KEYS,
-                 facts.SETTINGS_KEYS, store.SETTINGS_KEYS, tokens.SETTINGS_KEYS, gateway.SETTINGS_KEYS):
+                 store.SETTINGS_KEYS, tokens.SETTINGS_KEYS, gateway.SETTINGS_KEYS):
         _merge(tree, part)
     return tree
 
@@ -650,7 +650,7 @@ TEXT_KEYS = {("schedule", key) for key in ("sources", "settle", "articles")} | {
 NOT_EMPTY = {("timezone",)} | {("models", job, part) for job in JOBS
                                for part in ("provider", "model", "effort")}  # an empty string is unset
 FLAGS = {("search", "rerank")}
-NODES_KEPT = {("budget", "daily_usd"), ("budget", "first_run_usd"), ("compile", "concurrency")}  # read
+NODES_KEPT = {("budget", "first_run_usd"), ("compile", "concurrency")}  # read
 # from the node itself, so a value tagged !!null is unset whatever it says
 
 
@@ -818,8 +818,8 @@ def _check_keys(value: Any, tree: Any, lines: dict[tuple[Any, ...], int], at: tu
 
 
 def _placed(message: str, lines: dict[tuple[Any, ...], int]) -> str:
-    """A refusal that names a key, as `settings.yaml budget.daily_usd is 0` or `serve.allowed_hosts in settings.yaml
-    ...`, with the key's line, or the refusal as it was."""
+    """A refusal that names a key, as `settings.yaml budget.extraction_daily_usd is 0` or `serve.allowed_hosts in
+    settings.yaml ...`, with the key's line, or the refusal as it was."""
     rest = message.removeprefix("settings.yaml ")
     if rest == message and " in settings.yaml" not in message:
         return message
@@ -841,7 +841,7 @@ LATER = ("sources", "settle")  # schedule keys whose list or map is refused afte
 DUPLICATE_CHECKED = {(), ("id",), ("port",), ("schedule",), *(("schedule", key) for key in ("sources", "settle")),
            ("models",), *(("models", job) for job in JOBS), ("budget",), ("compile",),
            *(("models", job, part) for job in JOBS for part in ("provider", "model", "effort"))}
-OWN = ("store", "serve", "facts", "search", "collections", "providers")  # blocks refused for a key twice at any depth
+OWN = ("store", "serve", "search", "collections", "providers")  # blocks refused for a key twice at any depth
 
 
 def check_settings(settings: dict[str, Any], lines: dict[tuple[Any, ...], int] | None = None, *,
@@ -986,12 +986,6 @@ def _search(settings: dict[str, Any]) -> None:
         raise WorkspaceError(str(error)) from None
 
 
-def _facts(settings: dict[str, Any]) -> None:
-    if settings.get("facts") is not None and not isinstance(settings["facts"], dict):
-        raise WorkspaceError("settings.yaml facts is not a map: write facts: then revisions_kept: under it")
-    _number(settings, "facts", "revisions_kept", whole=True, low=0, high=1000)
-
-
 def _compile(settings: dict[str, Any]) -> None:
     if settings.get("compile") is not None and not isinstance(settings["compile"], dict):
         raise WorkspaceError("settings.yaml compile is not a map: write compile: then concurrency: under it")
@@ -1064,7 +1058,7 @@ def _store(settings: dict[str, Any]) -> None:
 # The check of each top-level key's value. A store's own keys are checked when it opens, by its class.
 CHECKS: dict[str, Callable[[dict[str, Any]], object]] = {
     "models": read_models, "budget": _budget, "schedule": _schedule, "timezone": zone_of, "search": _search,
-    "facts": _facts, "compile": _compile, "serve": _serve, "collections": _collections, "port": _port, "id": _id,
+    "compile": _compile, "serve": _serve, "collections": _collections, "port": _port, "id": _id,
     "store": _store, "providers": read_providers, "min_grounding": min_grounding,
 }
 

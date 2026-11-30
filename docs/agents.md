@@ -11,7 +11,7 @@ cerebro agents new projects/atlas
 ```markdown
 ---
 evidence:
-  - facts: { window: last_90_days }
+  - facts: { about: this, window: last_90_days }
 heartbeat: [change]
 ---
 
@@ -26,7 +26,7 @@ you cannot cite.
 ## Where it stands
 ```
 
-- **`evidence`** is what Cerebro gathers before the model starts. Here, the facts linked to Atlas from the last 90 days.
+- **`evidence`** is what Cerebro gathers before the model starts. Here, the facts about Atlas from the last 90 days.
 - **`heartbeat`** says when it runs. `change` runs it when its evidence changes.
 - **`# Instructions`** is the prompt. Write it as you'd brief a colleague.
 - **`# Output`** lists the headings you'd like, in order. The model may add others.
@@ -49,7 +49,7 @@ The folder under `agents/` is the collection. The file's name says what the agen
 | `projects/curator.md` | Decides which articles `projects` holds |
 | `projects/subagents/<name>.md` | Writes one part of each article, for the `article.md` beside it |
 
-The title comes from the file's name, so `reports/weekly-briefing.md` writes "Weekly briefing". A new name starts a new article at the new path, and the old one stays until you archive it, which needs a curator: run `cerebro agents new reports/curator`, then `cerebro archive reports/week`.
+The title comes from the file's name, so `reports/weekly-briefing.md` writes "Weekly briefing". A new name starts a new article at the new path, and the old one stays until you run `cerebro archive reports/week`.
 
 `cerebro agents new` writes a starting file for each. `cerebro agents list` shows each agent's id, its job and when it runs, and names any file that doesn't load and why:
 
@@ -69,26 +69,20 @@ Each line under `evidence:` gathers one thing, in order. The agent cites what it
 
 | Line | What it gathers |
 |---|---|
-| `- facts: { window: last_90_days }` | The facts linked to the article being written |
-| `- query: { from: facts, articles: this, window: last_30_days }` | What a `query` returns, as [MCP](mcp.md#query) describes it |
+| `- facts: { about: this, window: last_90_days }` | Facts. `about` says what they are about, `source` which sources they come from, `window` how far back they reach, `matching` ranks them by what they discuss, `classes` keeps some kinds, and `latest: false` adds what a record's earlier saves gave |
+| `- query: { from: facts, about: this, window: last_30_days }` | What a `query` returns, as [MCP](mcp.md#query) describes it |
 | `- articles: [projects/atlas]` | Other articles, whole. A collection's name reads all of it. |
 | `- files: [workspace.md]` | Files from the workspace, whole |
 | `- sql: { source: warehouse, query: "select kind, count(*) as total from things group by kind" }` | Rows from a [database source](sources.md#query-a-database) |
 | `- script: { run: scripts/usage.py }` | What a script in the workspace prints, in at most 60 seconds. Give it a `#!` first line and run `chmod +x` on it. |
-| `- held: {}` | On a curator, the records your sources hold for its collection, each by its name and keys, never its text |
 
-A record a source sends `into:` a collection is read once it shares a key with an article in any collection that is not archived, even a key it only carries, such as a party's domain. It stays held for its own collection until an article there takes it. Its curator is shown such records only through a `held` line, as `cerebro agents new` writes it:
-
-```yaml
-evidence:
-  - held: {}
-```
+Cerebro reads a record into facts when its source reads it unasked, by the source's `ingest:`, or when a facts line of any agent file reaches it, a curator's too. A line reaches the records of its `source:` in its `window:` that hold what its `about:` names. Until then a record waits unread, as [Sources](sources.md) says. A curator finds other records with `fetch`, where its file says, and gives an article the keys of what it is about.
 
 An `articles` line can take these options, each on a line under it:
 
 | Option | What it does |
 |---|---|
-| `text_only: true` | Loads each article's front matter and text, without its facts |
+| `text_only: true` | Loads each article's frontmatter and text, without its facts |
 | `keep: "..."` | Loads only the passages of each article that hold what you ask for, as the decision model judges them. It reads text, so put `text_only: true` beside it. |
 | `top: 80` | Loads at most this many of the passages `keep` chose. It needs `keep`. |
 
@@ -109,9 +103,24 @@ rendered:
 
 `style: headings` gives each collection a heading of its own, `show: [count, description]` adds the line `settings.yaml` gives a collection, and `place: after` puts the part after the agent's own text. It goes on a file that writes its article alone, not on one built from subagents.
 
-In a value, `this` means the article being written. So `articles: this` keeps the facts linked to it. `this.<field>` means the articles a field of it names, such as `this.linked`.
+`about:` says what a line on facts is about:
 
-A time range such as `last_30_days`, `next_14_days` or `this_quarter` works in `window:` on facts, and on any date field your articles have.
+| `about:` | The facts it reads |
+|---|---|
+| `this` | Those of the article being written: those that carry one of its keys, and those told to it |
+| `projects/atlas` | Those of one article, by its path, even an archived one |
+| `[projects/atlas, projects/vega]` | Those of each article in the list, even an archived one |
+| `projects/*` | Those of each article in the collection, except an archived one |
+| `this.linked` | Those of each article a field of this one links to, except an archived one |
+| `{ project: Atlas }` | Those that carry the key |
+
+With no `about:`, a line reads every fact of its sources. In any other value, `this` means the article being written, as in `linked: this`, and `this.<field>` the articles a field of it names.
+
+A time range such as `last_30_days`, `next_14_days` or `this_quarter` works in `window:` on facts, and on any date field your articles have. A facts line with no `window:` reaches each source's `default_window:`. Each kind has its own, such as all time for files and the last 90 days for most services, and [Sources](sources.md#common-settings) lists them. A line that names a window reads that far for itself alone, and `window: all` reads every fact.
+
+`matching:` ranks what a line gives by what it discusses, best match first, as `- facts: { about: this, matching: "pricing" }`. It drops nothing: what the search does not find comes after.
+
+A range counts from today. For a demo or a test, set `CEREBRO_TODAY` to count from another day, as in `CEREBRO_TODAY=2026-11-20 cerebro serve`.
 
 A query of a collection comes newest first by a date field Cerebro picks. Name the field yourself with `order_by:`, as in `- query: { from: projects, order_by: due }`.
 
@@ -125,11 +134,17 @@ A query of a collection comes newest first by a date field Cerebro picks. Name t
 | `hourly`, `daily`, `weekly` | Once in each period, in the workspace's time zone |
 | `manual` | Only when you run it, with `cerebro agents run` |
 
+After you save an agent's file, the next pass runs the agent on it at once, unless its heartbeat is `manual`. `cerebro serve` reads agent files again before each pass, so you do not restart it. It reads `extensions.py` only when it starts, so restart it after you change that file.
+
+An agent woken only by `hourly`, `daily` or `weekly` runs at once on each article it last wrote from the old file. If that run fails, a later pass tries the article again. An article added after its run in a period waits for the next one.
+
 After an agent writes an article, new evidence waits four hours before it rewrites it, so a busy afternoon gives one rewrite, not twenty. An agent can set its own wait:
 
 ```yaml
 heartbeat: { on: [change], cooldown: 30m }
 ```
+
+When a fact an article cites stops standing, its agent runs there on the next pass, whatever its cooldown, unless its heartbeat is `manual`. A fact stops standing when you take it or its record back, when its source removes the only record that states it, when a later save of its record no longer gives it, or when a later fact takes its place. A fact that a later save or a later fact replaces while the agent is writing there waits out the cooldown, though one you take back then does not. If the agent's last run there failed, it still waits first, as [a failed run does](runs.md#when-a-run-fails).
 
 An agent with nothing new to write can say so, with a reason. Its run wrote nothing, and the article keeps the text it had. The pass prints the reason, and the agent runs again once its evidence moves:
 
@@ -160,8 +175,7 @@ model: { provider: fireworks, model: glm-5p3, retries: 5 }   # in place of setti
 ---
 authority: { admit: false, archive: false, merge: false, split: false }   # what this curator does on its own; a kind set false, or left out, waits for you in cerebro review
 evidence:
-  - query: { from: facts, window: last_90_days }   # what the sources say, to admit from
-  - held: {}   # the records your sources hold for projects, newest first
+  - query: { from: facts, source: [local], window: last_30_days }   # what your notes said lately, to admit from: name each source it should read
 heartbeat: [manual]   # try it with agents run, then set [change, daily] once it reads well
 ---
 
@@ -173,21 +187,26 @@ with a one-line reason, and archive or merge where one is called for. Admit at m
 gives a clear winner, say so in your last line instead of guessing.
 ```
 
-- **Every curator** can add an article with `admit`, change its keys or links with `link`, give its writers a note with `instruct`, take one out with `archive`, join two with `merge`, and undo a merge with `split`. It asks a source a question with `fetch` where one answers. Each act can name another collection: it waits there as a proposal, for that collection's curator or for you. `cerebro review` counts these in one line instead of listing them, and you can still decide one by its id.
-- **`authority`** says what it may do on its own: `admit`, `archive`, `merge`, and `split`, which turns one article into two. Anything set to `false` waits for you in `cerebro review`.
+- **Every curator** can add an article with `admit`, change it with `edit`, take one out with `archive`, say two are one thing with `merge`, and say one is several with `split`. It asks a source a question with `fetch` where one answers. Each act can name another collection: it waits there as a proposal, for that collection's curator or for you. `cerebro review` counts these in one line instead of listing them, and you can still decide one by its id.
+- **An admit gives a path in slug form and a title,** as `admit { "article": "projects/atlas", "reason": "the notes name it", "frontmatter": { "title": "Atlas", "identity": { "project": ["Atlas"] } } }`. An admit with no keys makes an article with none, and its curator gives it keys with `edit` once it can tell what the name refers to.
+- **`edit` changes a title, each key, the aliases and the links.** A key it leaves out stays, and the path never changes.
+- **A merge or a split states its result.** Nothing of the other article carries over unless the act lists it, and the reply names each key, alias or link that is gone.
+- **Any number of articles may have a key.** A link relates articles, and queries and agent files can follow it, as [Links between articles](#links-between-articles) shows.
+- **`authority`** says what it may do on its own: `admit`, `archive`, `merge`, and `split`. An act within it lands at once. Anything set to `false` waits for you in `cerebro review`.
+- **When a curator carries out what you asked,** such as a tell, it acts on your authority, whatever its `authority:` line says.
 - A file with no `authority:` line does none of the four on its own, and a kind the line leaves out is `false`.
 - A curator's first list waits for you, even with `authority: { admit: true }`. Once you decide one of its admits, `authority` applies.
 - A curator never undoes your decision, yes or no, until a new fact or record about it arrives, whatever `authority` says.
 - A curator on `change` is not woken by its own acts, or by a decision you make on what it alone proposed: only by what else changes in what it reads. A record from a source, a tell, another agent's write, or a decision that covers other curators' proposals too, such as approving a first run's list, still wakes it, even while it runs.
 
-On a new workspace, the first run shows you everything the curators propose before anything is written, as [Runs](runs.md#the-first-run) shows. You can also add or remove an article yourself. The curator carries out what you ask on its next run:
+On a new workspace, the first run shows you everything the curators propose before anything is written, as [Runs](runs.md#the-first-run) shows. You can also add or remove an article yourself, and it lands at once:
 
 ```text
-$ cerebro admit projects/Atlas
-accepted  projects/Atlas as p_3da9e1c04b7f: its curator carries it out on its next run. cerebro serve --once runs one pass now.
+$ cerebro admit projects/atlas --title Atlas --identity project=Atlas
+projects/atlas is a new article in the working set.
 ```
 
-`cerebro archive projects/atlas` works the same way.
+`cerebro archive projects/atlas` takes it out, and `cerebro admit projects/atlas` brings it back.
 
 ## Build an article from parts
 
@@ -210,7 +229,7 @@ To have a model write the article from the parts, add a heading and a prompt aft
 
 ## Article fields
 
-An article can carry fields at its top, such as a launch date or an owner, which you can filter on with `query`. Two things set them: the article's agents, and its curator when it admits the article. A tell never does.
+An article can carry fields at its top, such as a launch date or an owner, which you can filter on with `query`. The article's agents set them. A curator and a tell never do.
 
 **An agent sets a field when its prompt asks it to.** Every agent that writes an article has an `override` tool for this, so one line in its instructions is enough:
 
@@ -221,34 +240,32 @@ Write where the Atlas launch stands. Set launch_date to the launch date the
 facts give, as YYYY-MM-DD.
 ```
 
-**A curator sets fields as it admits,** with `fields` on its `admit`, such as `admit { "name": "Atlas", "reason": "the notes name it", "fields": { "owner": "Sam Reyes", "phase": "beta" } }`. After both, the article's copy reads:
+After its run, the article's copy reads:
 
 ```markdown
 ---
 id: projects/atlas
 title: Atlas
 launch_date: '2026-12-09'
-owner: Sam Reyes
-phase: beta
 compiled_at: '2026-11-20T16:56:28Z'
 ---
 ```
 
-So `query { "from": "projects", "phase": "beta" }` finds it.
+So `query { "from": "projects", "launch_date": "2026-12-09" }` finds it.
 
 **A field follows the facts.** An agent sets a field from the facts it's given, so when a new fact moves the date, its next run sets the new one. A source's own fields reach agents the same way, as facts such as "The phase of Atlas is beta."
 
-**Some fields are Cerebro's own:** `id`, `title`, `status`, `compiled_at`, `identity`, `keys` and `in_source`. Cerebro always writes these itself. An agent that tries to set one is told no, and the article keeps Cerebro's value:
+**Some fields are Cerebro's own:** `id`, `title`, `status`, `compiled_at`, `identity`, `keys` and `aliases`. Cerebro always writes these itself. An agent that tries to set one is told no, and the article keeps Cerebro's value:
 
 ```text
-override: title is the system's, not yours to set: it is the article's name, which its curator gives and facts link by, so a value you set there never stands: write what you would change in the article
+override: title is the system's, not yours to set: it is the article's name, which an act gives, so a value you set there never stands: write what you would change in the article
 ```
 
 Every other field is the agent's to set and rewrite.
 
 ## Links between articles
 
-To tie an article to others, list their ids in its `linked` field. A curator can give it as it admits, as in `"fields": { "linked": ["people/sam-reyes"] }`, or change it later with `link`, as in `link { "article": "projects/atlas", "linked": ["people/ana-ortiz"], "reason": "Ana joined the project" }`, and an agent can set it with `override`. Only `linked` links: a field such as `owner` that holds an id is just a field.
+To relate an article to others, list their ids in its `linked` field. Only an act sets it: a curator gives it as it admits, as in `"frontmatter": { "linked": ["people/sam-reyes"] }`, or gives the whole new list with `edit`, as in `edit { "article": "projects/atlas", "frontmatter": { "linked": ["people/sam-reyes", "people/ana-ortiz"] }, "reason": "Ana joined the project" }`. Only `linked` links: a field such as `owner` that holds an id is just a field.
 
 The link is kept once, on the article that links. To find what links to an article, query a collection with `linked`:
 
@@ -262,6 +279,8 @@ In an agent file, `linked: this` finds what links to the article being written, 
 
 When an agent hands in its text, the decision model scores each sentence from 0 to 1 against the facts it cites. It reads meaning, not wording, so a fair summary, a translation or a quote in another style scores as well as a plain restatement. If any sentence scores under the floor, the agent gets those sentences back once, with each score and why, and hands in again. That text lands whole.
 
+Grounding checks that each sentence is backed, not how long the article is. A word limit in an agent's prompt, such as `Keep it under 300 words.`, is the writer's to keep.
+
 Grounding never cuts a sentence. One that still scores under the floor lands with a footnote, and the article defines it once:
 
 ```text
@@ -270,9 +289,9 @@ Atlas moves to spring because the audit runs late [^fact_01m7p4qga4pxpjkgvf].[^u
 [^unsupported]: Not fully backed by the facts it cites.
 ```
 
-When you take a fact back, at the command line or through a client over MCP or the JSON API, or a source removes the record, Cerebro takes out the lines whose every cited fact was taken back, from text its writer did not rewrite in that run.
+When you take a fact back, at the command line or through a client over MCP or the JSON API, Cerebro takes out the lines whose every cited fact was taken back, from text its writer did not rewrite in that run. When a source removes a record, its facts that no other record states stop standing, and the agents that cite them write again.
 
-The floor is 0.6. Set `min_grounding` in an agent's front matter to change it for that agent, or in `settings.yaml` for every agent:
+The floor is 0.6. Set `min_grounding` in an agent's frontmatter to change it for that agent, or in `settings.yaml` for every agent:
 
 ```yaml
 min_grounding: 0.8   # this agent's sentences are marked under 0.8
@@ -292,6 +311,6 @@ class Decision(Fact):
     """A choice a person or team made, and what it settles."""
 ```
 
-An agent then filters by kind with `classes:`, as `- facts: { classes: [decision] }`. The class `Decision` is the kind `decision`, and `NextStep` would be `next_step`.
+An agent then filters by kind with `classes:`, as `- facts: { about: this, classes: [decision] }`. The class `Decision` is the kind `decision`, and `NextStep` would be `next_step`.
 
 A `query` line on facts takes the same list, as `- query: { from: facts, classes: [decision, next_step] }`.

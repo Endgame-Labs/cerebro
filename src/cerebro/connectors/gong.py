@@ -2,16 +2,18 @@
 
 A record is one call. Its id is Gong's call id. Its revision is a hash of the call as Gong lists it, so it moves
 when Gong changes the call and not when nothing did. Its time is the call's start as Gong writes it, with Gong's
-offset kept, since that offset gives the record's day. Its url is the call's page in Gong. Its keys are what can
-bind it to an article: the call's own id, the addresses of its parties and the domains they are at, the
+offset kept, since that offset gives the record's day. Its url is the call's page in Gong. Its keys are what an
+article reads its facts by: the call's own id, the addresses of its parties and the domains they are at, the
 Salesforce accounts Gong links it to, and the calendar event it was booked from. An address of yours, or one at
 your company's domains, is never a key, and a public mail service names no company, so it gives no domain. Its
-links are the CRM records Gong ties the call to. It lands in `calls` unless the source file says `into:`.
+links are the CRM records Gong ties the call to.
 
-A listing asks Gong for the calls that started in the source file's window, 90 days when it names none, page by
-page, and gives only the calls whose revision moved since the cursor. The cursor carries what it needs, each
-call's id and a short hash of its revision, so a call deleted at Gong, or aged out of the window, is in `removed`
-once, and the cursor survives a restart because nothing else is kept. `get` asks for one call and its transcript
+A listing in full asks Gong for the calls that started as far back as the source's depth, 90 days by default,
+page by page, and gives only the calls whose revision moved since the cursor; the runner asks for one a day. A
+listing of changes asks only for the calls that started since the last listing began less `LOOKBACK`, so a call
+whose transcript comes late is still asked for. The cursor carries what it needs, each call's id and a short hash
+of its revision, and when the last listing began, so a call deleted at Gong, or aged out of the window, is in
+`removed` once, by a listing in full, and the cursor survives a restart because nothing else is kept. `get` asks for one call and its transcript
 and renders them for extraction: who spoke, on which side, and how far into the call. No transcript is kept.
 
 Every request is a read: a GET, or a POST to one of the two paths in `READS` that take a filter in their body.
@@ -36,11 +38,12 @@ import base64
 import binascii
 import dataclasses
 import hashlib
+import html
 import json
 import time
 import zlib
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any, ClassVar
@@ -85,10 +88,6 @@ PROOF = "/v2/calls"  # the GET connect then proves the key reads calls with
 PROOF_DAYS = 30
 # The reads Gong takes as a POST, with a filter in the body. Every other POST, and any PUT, PATCH or DELETE, writes.
 READS = frozenset({("POST", CALLS), ("POST", TRANSCRIPTS)})
-COLLECTION = "calls"
-# The keys a call only carries, which point at its parties and the CRM account it is linked to: its `gong_call_id`
-# and its event's `calendar_event_id` name it.
-CARRIED = ("email", "domain", "salesforce_id")
 PER_WINDOW = 3
 WINDOW_SECONDS = 1.1
 WAIT_SHOWN = 3600
@@ -116,7 +115,7 @@ TAKES = {"calls": {"days": _DAYS, "took_part": _TOOK_PART},
          "calls_with": {"domain": Text("acme.example"), "account": Text("Acme Corp"), "days": _DAYS},
          "calls_by_domain": {"days": _DAYS, "took_part": _TOOK_PART}}
 _AUTHS = ("", "api_key")
-SOURCE_KEYS = ("auth", "url", "extract", "window", "into", "freshness")
+SOURCE_KEYS = ("auth", "url", "extract", "ingest", "default_window", "refresh")
 
 
 class GongKeyMissing(CerebroError, LookupError):
@@ -262,7 +261,7 @@ def render_call(call: dict[str, Any], transcript: dict[str, Any] | None, ours: O
     and their address. A speaker no party names is `Speaker <id>`, on no side. Each turn
     also says its side, by the same rule as the record's `ours` field (`_side`)."""
     meta = _meta(call)
-    lines = [" ".join(title.split())] if (title := _text(meta.get("title"))) else []
+    lines = [" ".join(title.split())] if (title := html.unescape(_text(meta.get("title")))) else []
     if started := _text(meta.get("started")):
         lines.append(f"Started: {started}")
     parties = [p for p in call.get("parties") or [] if isinstance(p, dict)]
@@ -323,12 +322,15 @@ _THROTTLES: WeakKeyDictionary[Any, Throttle] = WeakKeyDictionary()  # each works
 @dataclass
 class _Pass:
     """A listing under way across pages: Gong's cursor for the next page, the floor it lists from, the revisions
-    found so far, and whether every call is listed anew because the source file changed."""
+    found so far, whether every call is listed anew because the source file changed, when it began, and whether it
+    lists changes alone."""
 
     page: str = ""
     floor: str = ""
     found: dict[str, str] = field(default_factory=dict)
     anew: bool = False
+    began: str = ""
+    changes: bool = False
 
 
 # What connect says and asks, in the drawn view and on a plain line.
@@ -364,7 +366,6 @@ class GongConnector(Connector):
     when a request needs it, and `ours` says who is on our side. `now` is the clock the window and a wait are read
     by, and `throttle` holds requests to Gong's rate."""
 
-    IDENTITY_KEYS: ClassVar[Mapping[str, int]] = {"calendar_event_id": 500}  # one meeting, by its event: what its calendar entry, recording and notes share
     # A turn as `render_call` writes it, the name alone in `speaker`: `[1:02:05] Name <address> (their side): `.
     speaker_pattern: ClassVar[str] = r"\[\d+(?::\d\d){1,2}\] (?P<speaker>[^<>\n]+?)(?: <[^<>\n]*>)?(?: \((?:our|their) side\))?: "
 
@@ -422,8 +423,8 @@ class GongConnector(Connector):
         self.zone = zone  # the workspace's zone, in which a question's days are counted
         self.throttle = throttle or Throttle()
         self.notices: list[str] = []
-        self.behind = source.behind()
-        config = json.dumps([asdict(source.window), source.extract, source.into, self.base], sort_keys=True)
+        self.depth = replace(source.depth(), zone=zone)
+        config = json.dumps([source.extract, self.base], sort_keys=True)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
         self._refused: GongRateLimited | None = None
         self._until: datetime | None = None
@@ -677,7 +678,7 @@ class GongConnector(Connector):
             fields["calendar_event_id"] = event  # as Gong writes it
             if named := event_key(event, when):  # the event's id as the calendar writes it: one key for both
                 keys["calendar_event_id"] = [named]
-        if title := _text(meta.get("title")):
+        if title := html.unescape(_text(meta.get("title"))):
             fields["title"] = title
         duration = meta.get("duration")
         if when is not None and isinstance(duration, (int, float)) and duration > 0:
@@ -688,17 +689,29 @@ class GongConnector(Connector):
             fields["ours"] = mine  # who on it is the workspace's own, by `_ours`: never a key
         return Record(id=id, source=self.name, revision=_revision(call, transcript), at=_stamp(when) if when else "",
                       url=_text(meta.get("url")), keys=keys, links=links, fields=fields,
-                      extract=self.source.extract or "facts", into=self.source.into or COLLECTION,
-                      carried=[k for k in CARRIED if k in keys])
+                      extract=self.source.extract or "facts")
 
     # -- the cursor
-    def _cursor(self, seen: dict[str, str], current: _Pass | None) -> str:
-        state = {"config": self._config, "seen": seen, "pass": asdict(current) if current else None}
+    lists_changes = True
+
+    def cursor_for(self, cursor: str | None, *, full: bool) -> str | None:
+        """The cursor set so the next listing asks for every call as far back as the depth, when `full`, or only for
+        those that started since the last listing began, less `LOOKBACK`, when not. A listing under way goes on as it
+        began."""
+        if cursor is None:
+            return None
+        seen, current, same, mark, _ = self._read_cursor(cursor)
+        return self._cursor(seen, current, mark, "full" if full else "changes") if same else cursor
+
+    def _cursor(self, seen: dict[str, str], current: _Pass | None, mark: str = "", ask: str = "") -> str:
+        state = {"config": self._config, "seen": seen, "pass": asdict(current) if current else None, "mark": mark,
+                 "ask": ask}
         data = json.dumps(state, sort_keys=True, separators=(",", ":")).encode()
         return _CURSOR + base64.urlsafe_b64encode(zlib.compress(data)).decode()
 
-    def _read_cursor(self, cursor: str) -> tuple[dict[str, str], _Pass | None, bool]:
-        """The revisions the last finished pass saw, the pass under way, and whether the source file read the same."""
+    def _read_cursor(self, cursor: str) -> tuple[dict[str, str], _Pass | None, bool, str, str]:
+        """The revisions the last finished pass saw, the pass under way, whether the source file read the same, when
+        the last listing began, and how the runner set the next: `full`, `changes`, or "" for in full."""
         try:
             if not cursor.startswith(_CURSOR):
                 raise ValueError
@@ -710,16 +723,21 @@ class GongConnector(Connector):
         except (ValueError, KeyError, TypeError, zlib.error, binascii.Error):
             raise GongCursorError(f"{self.name}: the cursor {cursor[:24]!r} is not one this source gave: list with "
                                   f"no cursor to start over") from None
-        return seen, current, state.get("config") == self._config
+        return seen, current, state.get("config") == self._config, str(state.get("mark") or ""), \
+            str(state.get("ask") or "")
 
     def _floor(self) -> str:
-        return "" if self.behind is None else _stamp((self.now() - self.behind).astimezone(UTC).replace(microsecond=0))
+        floor = self.depth.reach(self.now())[0]
+        return "" if floor is None else _stamp(floor.astimezone(UTC).replace(microsecond=0))
 
     # -- the contract
     def list(self, since: str | None = None) -> Listing:
-        seen, current, same = self._read_cursor(since) if since is not None else ({}, None, True)
+        seen, current, same, mark, ask = self._read_cursor(since) if since is not None else ({}, None, True, "", "")
         if current is None or not same:
-            current = _Pass(floor=self._floor(), anew=not same)
+            depth, changes = self._floor(), same and ask == "changes" and bool(mark)
+            floor = max(_stamp(_started(mark) - LOOKBACK), depth) if changes else depth  # type: ignore[operator]
+            current = _Pass(floor=floor, anew=not same, began=_stamp(self.now().astimezone(UTC).replace(microsecond=0)),
+                            changes=changes)
         notices: list[str] = []
         records: list[Record] = []
         asked: set[str] = set()
@@ -741,9 +759,12 @@ class GongConnector(Connector):
                 break
         self.notices = notices
         if current.page:
-            return Listing(records, self._cursor(seen, current), [], True, list(self.notices))
+            return Listing(records, self._cursor(seen, current, mark, ask), [], True, list(self.notices))
+        if current.changes:  # a listing of changes proves nothing by absence: what it did not find is kept
+            return Listing(records, self._cursor({**seen, **current.found}, None, current.began), [], False,
+                           list(self.notices))
         removed = gone([id for id in seen if id not in current.found], self._exists)
-        return Listing(records, self._cursor(current.found, None), removed, False, list(self.notices))
+        return Listing(records, self._cursor(current.found, None, current.began), removed, False, list(self.notices))
 
     def _page(self, calls: list[dict[str, Any]], seen: dict[str, str], current: _Pass, recent: datetime,
               notices: list[str]) -> list[Record]:

@@ -40,22 +40,23 @@ from . import review as reviewing
 from . import trust as trusting
 from .agent import Agent, refusal_of, refused_ids
 from .app import Cerebro, PassResult
-from .budget import BudgetSpent, spend_digits
+from .budget import BudgetSpent, UnpricedModel, spend_digits, spent_words
 from .caller import KIND_WORDS, Caller
-from .compile import Compiled, keep_grounding, left_alone, made_safe, out_of_working_set, targets
+from .compile import REFUSED_PART, Compiled, keep_grounding, left_alone, made_safe, out_of_working_set, targets
 from .connector import one_line
 from .errors import CerebroError
 from .forget import Outside, claims_file, left_behind, of_workspace, remove, there
 from .models import PROVIDERS
+from .reach import reads_line
 from .run import WROTE_NOTHING
 from .runner import (
     _shown,
     failing,
     failure,
-    held_runs,
     left_by_hand,
     let_go,
     ran_by_hand,
+    refusal,
     run_forever,
     waiting_runs,
     waits_by_hand,
@@ -76,10 +77,6 @@ def open_workspace(root: Path | None) -> Cerebro:
 
 class _Whole(click.ClickException):
     """A refusal that names a folder, printed whole, any part from a workspace's files capped where it is put in."""
-
-
-class _Usage(CerebroError):
-    """A refusal a person answers by naming the thing again, more exactly: exit 2."""
 
 
 class _Waits(click.ClickException):
@@ -304,7 +301,7 @@ def _passes(workspace: Cerebro) -> Callable[[PassResult], None]:
     def printed(result: PassResult) -> None:
         if last and not result.stops and not workspace.ledger.reached(workspace.clock()):
             if last[2] == workspace.ledger.caps:  # the same caps, so a new UTC day lifted them: a raise says its own line
-                _echo("Daily budget: a new UTC day began, so model calls resume")
+                _echo("Daily budgets: a new UTC day began, so model calls resume")
             last.clear()
         now = [result.stops, sorted({str(c.get("at")) for c in result.crossed.values()}), workspace.ledger.caps]
         if result.stops and now == last:
@@ -596,33 +593,36 @@ def _not_a_zone(name: str) -> str:
             "Europe/Berlin or UTC")
 
 
-def _budget_and_zone(daily_usd: float | None, no_cap: bool, timezone: str | None,
-                     local: str | None, screen: Any) -> tuple[float | None, str | None]:
-    """The daily budget and the time zone, asked on `screen`'s lines at a terminal where no option gave them. Once the
-    input has ended, as with Ctrl-D, nothing more is asked and each takes its default;
+def _budget_and_zone(extraction_usd: float | None, compilation_usd: float | None, no_cap: bool, timezone: str | None,
+                     local: str | None, screen: Any) -> tuple[float | None, float | None, str | None]:
+    """Each job's daily budget and the time zone, asked on `screen`'s lines at a terminal where no option gave them.
+    Once the input has ended, as with Ctrl-D, nothing more is asked and each takes its default;
     Ctrl-C ends init with 130, as at every line of the walk."""
     from .budget import BudgetError, read_caps
 
-    while daily_usd is None and not no_cap:
-        said = None if getattr(screen, "ended", False) else screen.text("Daily budget in dollars", default=f"{float(DAILY_USD)}")
-        if said is None:
-            daily_usd = DAILY_USD
-            break
-        ended = getattr(screen, "ended", False)  # an answer typed as the input ended cannot be asked again
-        try:
-            asked = float(said)
-        except ValueError:
-            if ended:
-                raise CerebroError(f"{said!r} is not a valid float.") from None
-            _echo(f"Error: {said!r} is not a valid float.")  # as the prompt's own check said it
-            continue
-        try:
-            read_caps({"budget": {"daily_usd": asked}})  # checked as it is asked, so it is asked again
-            daily_usd = asked
-        except BudgetError as error:
-            if ended:
-                raise CerebroError(" ".join(str(error).split())) from None
-            _echo(f"          {' '.join(str(error).split())}")
+    caps = [extraction_usd, compilation_usd]
+    for n, (layer, job) in enumerate(scaffold.CAPPED):
+        while caps[n] is None and not no_cap:
+            said = None if getattr(screen, "ended", False) else screen.text(f"Daily budget in dollars for {job}",
+                                                                            default=f"{float(DAILY_USD)}")
+            if said is None:
+                caps[n] = DAILY_USD
+                break
+            ended = getattr(screen, "ended", False)  # an answer typed as the input ended cannot be asked again
+            try:
+                asked = float(said)
+            except ValueError:
+                if ended:
+                    raise CerebroError(f"{said!r} is not a valid float.") from None
+                _echo(f"Error: {said!r} is not a valid float.")  # as the prompt's own check said it
+                continue
+            try:
+                read_caps({"budget": {f"{layer}_daily_usd": asked}})  # checked as it is asked, so it is asked again
+                caps[n] = asked
+            except BudgetError as error:
+                if ended:
+                    raise CerebroError(" ".join(str(error).split())) from None
+                _echo(f"          {' '.join(str(error).split())}")
     while timezone is None:
         said = None if getattr(screen, "ended", False) else screen.text(_zone_prompt(local), default=local or "UTC")
         if said is None:
@@ -633,7 +633,7 @@ def _budget_and_zone(daily_usd: float | None, no_cap: bool, timezone: str | None
             raise CerebroError(_not_a_zone(said).removeprefix("Error: "))
         else:
             _echo(_not_a_zone(said))
-    return daily_usd, timezone
+    return caps[0], caps[1], timezone
 
 
 def _flagged(ctx: click.Context) -> bool:
@@ -655,7 +655,7 @@ def _answered(ctx: click.Context) -> bool:
                for p in ctx.command.params if p.name and p.name not in ("folder", "root", "plain"))
 
 
-DAILY_USD = scaffold.DAILY_USD  # the daily cap init writes when no answer gives one
+DAILY_USD = scaffold.DAILY_USD  # each job's daily cap init writes when no answer gives one
 
 
 def _run_tool(argv: Sequence[str]) -> tuple[int, str]:
@@ -690,8 +690,9 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
         target = scaffold.check_init(target, template=template)
         you = guided.ask_you(screen)
         local = clock.local_zone()
-        daily_usd, timezone = _budget_and_zone(None, False, None, local, screen)
-        done = scaffold.init(target, template=template, daily_usd=daily_usd, timezone=timezone or local,
+        extraction_usd, compilation_usd, timezone = _budget_and_zone(None, None, False, None, local, screen)
+        done = scaffold.init(target, template=template, extraction_usd=extraction_usd,
+                             compilation_usd=compilation_usd, timezone=timezone or local,
                              environ=os.environ, command=_own_command(), name=you.name,
                              email=you.email, org=you.org, domains=you.domains)
         if drawn and not done.held:  # the summary takes the questions' place, each gone once answered
@@ -715,9 +716,16 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
                          + printer.dim(" or ") + printer.link("profile.md", str(target / "profile.md"))
                          + printer.dim(" to set custom instructions."))
     ctx = click.get_current_context()
+
+    def first(days: int) -> None:  # the first run's session begins with the days init asked it to preview
+        from . import first_run
+
+        with open_workspace(target) as workspace:
+            first_run.begin(workspace, days)
+        ctx.invoke(serve, root=target, once=True, port=None, host=None, allowed=(), under_init=True)
+
     checks, then = guided.Walk(target, screen, open_workspace, lobby=lambda: _lobby(target, printer, end=False),
-                               first_run=lambda: ctx.invoke(serve, root=target, once=True, port=None, host=None,
-                                                            allowed=(), under_init=True),
+                               first_run=first,
                                home=_client_home(), command=_own_command(), environ=_client_environ(),
                                run_tool=_claude(), prove=_prove_on(target), mark=printer.mark, new=new).all()
     if new and (line := _public_mail(you.email, you.org, you.domains)):
@@ -868,7 +876,10 @@ def _init_summary(done: Any, timezone: str | None) -> None:
 @click.option("--template", default=None, metavar="NAME",
               help=f"Start from a bundled template's agents: {', '.join(scaffold.templates())}. The default is a blank "
                    "workspace, with no agent.")
-@click.option("--daily-usd", type=float, default=None, help="The daily budget in dollars. The default is 50.")
+@click.option("--extraction-daily-usd", "extraction_usd", type=float, default=None,
+              help=f"The daily budget in dollars for fact extraction. The default is {DAILY_USD}.")
+@click.option("--compilation-daily-usd", "compilation_usd", type=float, default=None,
+              help=f"The daily budget in dollars for article compilation. The default is {DAILY_USD}.")
 @click.option("--no-cap", is_flag=True, help="Write no daily budget.")
 @click.option("--timezone", default=None, help="An IANA time zone, such as America/Los_Angeles. The default is this "
               "machine's own, or UTC when it names none.")
@@ -878,10 +889,13 @@ def _init_summary(done: Any, timezone: str | None) -> None:
               "it is at a public mail service.")
 @click.option("--org", default="", help="Your team or organization's name, for workspace.md. The default is a "
               "placeholder from your email's domain.")
+@click.option("--preview-days", "preview_days", default=None, metavar="DAYS",
+              help="How many days the first run previews before you approve its list. The default is 14.")
 @click.option("--plain", is_flag=True, help="Ask on plain lines, one question at a time: no walk is drawn.")
 @_refusing
-def init(folder: Path | None, root: Path | None, template: str | None, daily_usd: float | None, no_cap: bool,
-         timezone: str | None, domains: tuple[str, ...], your_name: str = "", email: str = "", org: str = "",
+def init(folder: Path | None, root: Path | None, template: str | None, extraction_usd: float | None,
+         compilation_usd: float | None, no_cap: bool, timezone: str | None, domains: tuple[str, ...],
+         your_name: str = "", email: str = "", org: str = "", preview_days: str | None = None,
          plain: bool = False) -> None:
     """Create a workspace in FOLDER, or the current folder: settings, a local/ folder and the files source over it, an
     AGENTS.md for any agent working there, and a .gitignore. It is blank,
@@ -909,8 +923,9 @@ def init(folder: Path | None, root: Path | None, template: str | None, daily_usd
         # question, named in one line, exit 2, and nothing is written, not even the folder
         where = "" if folder is None and root is None else f" {shell_path(given)}"
         raise _Waits(f"init needs an answer for each question it would ask: run it in a terminal to be asked, or pass "
-                     f"each of --daily-usd <dollars> or --no-cap, and --timezone <zone>, as cerebro init{where} "
-                     f"--daily-usd {DAILY_USD:g} --timezone {clock.local_zone() or 'UTC'}")
+                     f"each of --extraction-daily-usd <dollars> and --compilation-daily-usd <dollars> or --no-cap, and "
+                     f"--timezone <zone>, as cerebro init{where} --extraction-daily-usd {DAILY_USD:g} "
+                     f"--compilation-daily-usd {DAILY_USD:g} --timezone {clock.local_zone() or 'UTC'}")
     target = scaffold.check_init(given, template=template)
     email = scaffold.check_email(email)  # every answer a flag gives is checked before any question
     your_name, org = scaffold.check_text("name", your_name), scaffold.check_text("team or organization", org)
@@ -918,8 +933,12 @@ def init(folder: Path | None, root: Path | None, template: str | None, daily_usd
     local = clock.local_zone()
     if timezone is not None and not clock.is_zone(timezone):
         raise click.ClickException(f"--timezone: {_not_a_zone(timezone)}")
-    if daily_usd is not None and not no_cap:
-        scaffold.check_answers(daily_usd, None)
+    if not no_cap:
+        scaffold.check_answers(extraction_usd, compilation_usd, None)
+    days = None if preview_days is None else scaffold.check_days(preview_days)
+    if days is not None and not scaffold.has_curator(template):
+        raise click.ClickException("--preview-days sets the days a first run previews, and only a workspace with a "
+                                   "curator has a first run: add --template gtm, or drop --preview-days")
     if _asking():
         from . import guided
 
@@ -927,12 +946,18 @@ def init(folder: Path | None, root: Path | None, template: str | None, daily_usd
         screen = guided.TerminalScreen(None, _echo)
         you = guided.ask_you(screen, guided.You(your_name, email, org, domains))
         your_name, email, org, domains = you.name, you.email, you.org, you.domains
-        daily_usd, timezone = _budget_and_zone(daily_usd, no_cap, timezone, local, screen)
+        extraction_usd, compilation_usd, timezone = _budget_and_zone(extraction_usd, compilation_usd, no_cap, timezone,
+                                                                     local, screen)
     timezone = timezone or local
-    budget = None if no_cap else (DAILY_USD if daily_usd is None else daily_usd)
-    done = scaffold.init(target, template=template, daily_usd=budget,
+    caps = [None if no_cap else DAILY_USD if usd is None else usd for usd in (extraction_usd, compilation_usd)]
+    done = scaffold.init(target, template=template, extraction_usd=caps[0], compilation_usd=caps[1],
                          timezone=timezone, domains=domains, environ=os.environ,
                          command=_own_command(), name=your_name, email=email, org=org)
+    if days is not None:  # its first run begins now, with the days it previews, and serve --once carries it on
+        from . import first_run
+
+        with open_workspace(done.root) as workspace:
+            first_run.begin(workspace, days)
     _init_summary(done, timezone)
     if line := _public_mail(email, org, domains):
         _labelled(f"check     {line}")
@@ -1005,8 +1030,6 @@ def _cursor_line(cursor: dict[str, Any]) -> str:
         return "none, so the next check lists the source in full"
     if not cursor["changes"]:
         return "held, and each check reads the source as its connector does"
-    if cursor.get("always"):
-        return "held, and each check lists the source in full, by choice, as full_every: always asks"
     full = f"last listed in full at {cursor['full']}" if cursor["full"] else "not listed in full yet"
     return f"held, so a check lists what changed since it; {full}"
 
@@ -1040,6 +1063,7 @@ def status(root: Path | None, as_json: bool) -> None:
         data |= standing.gather(workspace, data)
         data["waits"] = waiting_runs(workspace) + reviewing.held_lines(workspace)
         data |= {"calls_go_to": hosts} if (hosts := calls_go_to(workspace.settings)) else {}
+        data = workspace.masked(data)
         zone, held_to, routes = zone_of(workspace.settings), workspace.ledger.caps, route_lines(workspace.settings)
     data["refused"] = list(map(_masking(data["refused"], root), data["refused"]))
     if as_json:
@@ -1063,12 +1087,15 @@ def status(root: Path | None, as_json: bool) -> None:
         _echo(f"checked   {name}: last at {check['at']}{stopped}, next due at {check['next']} under serve")
     for name, cursor in data["cursors"].items():
         _echo(f"cursor    {name}: {_cursor_line(cursor)}")
+    for name, reads in data["reads"].items():
+        _echo(f"reads     {reads_line(name, reads)}")
     if not data["facts_layer"]:
         _echo("facts     no facts layer is plugged in, so no source's records are read yet")
     else:
         facts = data["facts"]
         where = ", ".join(f"{n} from {source}" for source, n in facts["by_source"].items())
-        _echo(f"facts     {facts['current']} current, from {_count(facts['records'], 'record')}"
+        disputed = f", {facts['contradicted']} contradicted" if facts.get("contradicted") else ""
+        _echo(f"facts     {facts['current']} current{disputed}, from {_count(facts['records'], 'record')}"
                    + (f": {where}" if where else ": a pass reads the sources, as cerebro serve --once"))
         if dropped := facts.get("dropped"):
             why = ", ".join(f"{name} {n}" for name, n in dropped["why"].items())
@@ -1091,6 +1118,9 @@ def status(root: Path | None, as_json: bool) -> None:
     _echo(f"working   {_count(data['working_set'], 'article')} in the working set")
     if data["archived"]:
         _echo(f"archived  {_count(data['archived'], 'article')} out of the working set")
+    for id in data["leftover"]:
+        _echo(f"leftover  {id}: agents/{id}.md is gone, so no agent writes it. It stays in the working set until you "
+              f"run cerebro archive {id}")
     if data["compile_order"]:
         _echo(f"order     {data['compile_order']}")
     for agent, run in data["last_runs"].items():
@@ -1121,7 +1151,7 @@ def status(root: Path | None, as_json: bool) -> None:
     digits = spend_digits(spent["total"], [spent[layer] for layer in shown])
     layers = [f"{layer} {_money(spent[layer], digits)}" + (f" of {_money(caps[layer])}" if caps[layer] is not None
                                                             else "") for layer in shown]
-    _echo(f"spent     today {_money(spent['total'], digits)} of {_money(caps['total'])}: {', '.join(layers)}")
+    _echo(f"spent     today {_money(spent['total'], digits)}: {', '.join(layers)}")
     for name in data["missing_keys"]:
         _echo(_key_line(name))
     for own in data["agent_keys"]:
@@ -1274,7 +1304,7 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
             with first_run.by_hand(workspace, agent, _echo) as count, workspace.hold(agent):  # its admits join the list
                 curated = workspace.curate(agent)
                 count(curated.run)
-            for kind in ("admitted", "archived", "merged", "split", "proposed"):
+            for kind in ("admitted", "edited", "archived", "merged", "split", "proposed"):
                 for article_id in getattr(curated, kind):
                     _echo(f"{kind:<8} {article_id}")
             for line in curated.notes:
@@ -1313,10 +1343,8 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
             raise click.ClickException(f"{agent.target} holds no article yet for {id} to write: its curator admits "
                                        "them, or run cerebro agents run on that curator")
         with workspace.hold(lists):
-            for line in workspace.ready_by_hand(lists, articles):
-                _echo(f"warning  {line}")
+            workspace.ready_by_hand(lists, articles)
             from .app import MissingModelKey
-            from .budget import BudgetSpent, HeldForRoom, UnpricedModel
 
             # Every article runs, past the cap the rest wait, and a run that left anything
             # unfinished is no period's run.
@@ -1330,9 +1358,6 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
                     continue
                 try:
                     compiled = workspace.compile(lists, this=article_id, scheduled=True, only=only)
-                except HeldForRoom:  # every part held: one line, with when it truly runs
-                    left.held[key] = f"held for room under the cap, {held_runs(workspace, lists, article_id)}"
-                    continue
                 except BudgetSpent as error:
                     if isinstance(error, UnpricedModel):
                         raise
@@ -1364,10 +1389,9 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
                         _echo(f"failed   {key}: {failed[article_id]}")
                 elif new:
                     failed[article_id] = next(iter(new.values()))  # a part failed and the article stands: its line says it
-            for kind, lines in (("held     ", left.held), ("failed   ", left.failed)):
-                for told, why in lines.items():
-                    _echo(f"{kind}{told}: {why}")
-            if stopped is None and not only and not failed and not skipped and not (left.held or left.waiting_runs):
+            for told, why in left.failed.items():
+                _echo(f"failed   {told}: {why}")
+            if stopped is None and not only and not failed and not skipped and not left.waiting_runs:
                 ran_by_hand(workspace, lists, began)  # its whole job done, so a run by hand counts as its period's run
             if stopped is not None or left.waiting_runs:
                 why, stops = waits_by_hand(workspace, stopped or BudgetSpent(left.stopped["compilation"]),
@@ -1466,14 +1490,6 @@ def review_command(root: Path | None, accept: tuple[str, ...], reject: tuple[str
                                                    {id: f"there is no proposal {id!r}" for id in spaced})) if spaced \
                 else workspace.decide(YOU, list(accept) or None, list(reject) or None)
             stood = reviewing.standing(workspace, result, list(accept), list(reject))
-            if refused := reviewing.refused(result, stood):  # nothing of the line was kept
-                faults = type(result)({id: result.answers[id] for id in refused}, {id: result.notes[id] for id in refused})
-                if as_json:
-                    _print_json(faults)
-                else:
-                    for line in reviewing.result_lines(faults):
-                        _echo(line)
-                raise SystemExit(1)
             if as_json:
                 _print_json(result)
                 for line in skipped:  # the reply has no key for them, so they go beside it
@@ -1485,7 +1501,7 @@ def review_command(root: Path | None, accept: tuple[str, ...], reject: tuple[str
                                            for id in _newer_than(workspace, file, flag, until)))
                 if newer:
                     _echo(f"waiting   {_newer(newer)}")
-            if _kept(workspace, result):
+            if reviewing.refused(result, stood) or _kept(workspace, result):  # each row lands or fails on its own
                 raise SystemExit(1)
             return
         if as_json:
@@ -1636,205 +1652,87 @@ def _newer(ids: list[str]) -> str:
             "to see the list as it stands, or cerebro review")
 
 
-def _cut_collection(text: str, collections: list[str]) -> tuple[str, str] | None:
-    """The collection `text` starts with and the name after it: the
-    collection matched without regard to case, the longest first, with no space after its slash; or None."""
-    found = ""
-    for collection in collections:
-        rest = text[len(collection) + 1:]
-        if len(text) > len(collection) and text[:len(collection) + 1].casefold() == f"{collection}/".casefold() \
-                and len(collection) > len(found) and rest == rest.lstrip():
-            found = collection
-    return (found, text[len(found) + 1:].strip()) if found else None
+def _keys(given: tuple[str, ...]) -> dict[str, list[str]]:
+    """The keys `--identity` gives, each `name=value`, a name given twice holding both values."""
+    keys: dict[str, list[str]] = {}
+    for pair in given:
+        name, eq, value = pair.partition("=")
+        if not eq or not name.strip() or not value.strip():
+            raise click.UsageError(f"admit: --identity {pair} is not name=value: give it as --identity project=Atlas")
+        keys.setdefault(name.strip(), []).append(value.strip())
+    return keys
 
 
-def _lower_path(text: str) -> bool:
-    """Whether every part of a path is lower case letters, digits, `.`, `_` and `-`, starting with a letter or a
-    digit, and it has two parts at least, which reads as a likely typo of a collection's name."""
-    def part(p: str) -> bool:
-        return bool(p) and (p[0].islower() or p[0].isdecimal()) and all(
-            c.islower() or c.isdecimal() or c in "._-" for c in p)
-    parts = text.split("/")
-    return len(parts) >= 2 and all(part(p) for p in parts)
-
-
-def _and(items: list[str]) -> str:
-    return ", ".join(items[:-1]) + " and " + items[-1] if len(items) > 1 else "".join(items)
-
-
-def _link_path(text: str) -> str:
-    """The path a link names: a leading `./`, `../` or `articles/` and a trailing `.md`
-    left out."""
-    text = text.strip().removeprefix("./").removeprefix("../")
-    return text.removeprefix("articles/").removesuffix(".md")
-
-
-def _words(text: str) -> list[str]:
-    return [w for w in re.split(r"\W+", text.casefold()) if w]
-
-
-def _holding(store: Any, collection: str, name: str) -> list[str]:
-    """The articles of `collection` a name finds: the one whose title it is, ignoring case
-    and spacing, or whose file name it makes; else each whose title holds every word of it as a whole word."""
+@main.command()
+@click.argument("articles", nargs=-1)
+@click.option("--title", default=None, help="The article's name, when one article is admitted. With none, its slug.")
+@click.option("--identity", multiple=True,
+              help="A key whose facts the article reads, as name=value, such as project=Atlas, when one article is "
+                   "admitted. Give it once for each value.")
+@_root_option
+@_refusing
+def admit(articles: tuple[str, ...], title: str | None, identity: tuple[str, ...], root: Path | None) -> None:
+    """Add an article to the working set by its path in slug form, as <collection>/<slug>, or bring an archived one
+    back. It is your decision, so it lands as you send it. Each path is admitted on its own."""
+    from .curate import CurateError, slug_path
     from .records import _slug
 
-    articles = store.query(collection)
-    wanted = " ".join(name.casefold().split())
-    named = [a.identity.id for a in articles if " ".join(a.identity.title.casefold().split()) == wanted]
-    if named:  # a title first, and a file name only when no title is the name
-        return named
-    named = [a.identity.id for a in articles if a.identity.id == f"{collection}/{_slug(name)}"]
-    if named:
-        return named
-    words = _words(name)
-    return [a.identity.id for a in articles if words and all(
-        w in _words(a.identity.title) for w in words)]
-
-
-ONE_PASS = "cerebro serve --once runs one pass now."
-
-
-def _accepted(told: Any, shown: str, does: str = "carries it out") -> list[str]:
-    """The line a command a caller sent reads: accepted, and when its curator acts on it."""
-    return [f"accepted  {shown} as {told.proposals[0]}: its curator {does} on its next run. {ONE_PASS}"]
-
-
-def _admit_article(workspace: Any, article: Any) -> list[str]:
-    """An admit of an article that exists: nothing to record when it is in the working set, else the caller's ask
-    to bring it back."""
-    from .identity import in_working_set
-
-    if in_working_set(article):
-        return [f"{article.id} is already in the working set."]
-    try:
-        told = workspace.tell(YOU, article.title or article.id, target=article.id, kind="article.admit")
-    except CerebroError as error:
-        raise CerebroError(f"admit {article.id}: {str(error).removeprefix('tell: ')}") from error
-    return _accepted(told, article.id)
-
-
-def _admit_one(workspace: Any, text: str) -> list[str]:
-    """Admit what one name names, in this order: an article by its id or path, in any collection; else in
-    the collection the text names, an article the name finds; else the caller's ask by name, which the collection's
-    curator works out. Gives the lines to print; refused with a line that says what to write instead."""
-    from .records import _slug, admit_by_hand
-
-    text, store = text.strip(), workspace.store
-    if (path := _link_path(text)) and (found := store.article(path)) is not None:
-        return _admit_article(workspace, found.identity)
-    curated = sorted({agent.target for agent in workspace.agents if agent.role == "curator"})
-    if not curated:
-        raise CerebroError("no collection has a curator: add one with cerebro agents new <collection>/curator")
-    path = text.removeprefix("articles/")
-    if path and not _slug(path):
-        raise CerebroError(f"admit {text}: it names nothing an article could be called: give the name, as "
-                           f"{curated[0]}/Apollo Launch")
-    cut = _cut_collection(path, curated)
-    if cut is None:
-        first, slash, rest = path.partition("/")
-        if slash and first and rest and first == first.strip() and rest == rest.lstrip():
-            folders = set(store.collections()) | {agent.target for agent in workspace.agents if agent.target}
-            if _lower_path(_link_path(path)) or any(f.casefold() == first.casefold() for f in folders):
-                raise CerebroError(f"admit {text}: articles/{first} has no curator, so nothing is admitted there: the "
-                                   f"curated collections are {_and(curated)}, and a name with a slash in it takes its "
-                                   f"collection first, as {curated[0]}/{path}: cerebro agents new {first}/curator "
-                                   "adds a curator")
-        if len(curated) > 1:
-            example = next((c for c in curated if _holding(store, c, path)), curated[0])
-            raise CerebroError(f"admit {text}: name its collection, as {example}/{path}: this workspace curates "
-                               f"{_and(curated)}")
-        cut = (curated[0], path)
-    collection, name = cut
-    if not _slug(name):
-        raise CerebroError(f"admit {text}: it names nothing an article could be called: give the name, as "
-                           f"{collection}/Apollo Launch")
-    articles = _holding(store, collection, name)
-    if len(articles) > 1:
-        each = "; ".join(f"{id} {store.article(id).identity.title}" for id in articles)
-        raise CerebroError(f"admit {text}: {len(articles)} articles answer to {name}, so none is admitted: admit one "
-                           f"by its id: {each}")
-    if articles:
-        return _admit_article(workspace, store.article(articles[0]).identity)
-    told = workspace.masked(admit_by_hand(store, workspace.extraction, YOU, collection, name, clock=workspace.clock))
-    return _accepted(told, f"{collection}/{name.strip()}")
-
-
-@main.command()
-@click.argument("names", nargs=-1)
-@click.option("--from", "from_", type=click.Path(exists=True, dir_okay=False, path_type=Path),
-              help="A file of names to admit, one a line.")
-@_root_option
-@_refusing
-def admit(names: tuple[str, ...], from_: Path | None, root: Path | None) -> None:
-    """Add an article to the working set, as <collection>/<name>, quoting a name with spaces, or by an article's id
-    or path. A bare name goes to the one curated collection. It is your decision, so it is accepted as you send it,
-    and the collection's curator finds what the name means and makes the article on its next run. Each name is
-    admitted on its own."""
-    given = [*names, *([line.strip() for line in from_.read_text().splitlines() if line.strip()] if from_ else [])]
-    if not given:
-        raise click.UsageError("admit needs a name, or --from <file> with one a line: cerebro admit "
-                               "<collection>/<name>")
+    if not articles:
+        raise click.UsageError('admit needs an article\'s path: cerebro admit <collection>/<slug> --title "Its name"')
+    if (title or identity) and len(articles) > 1:
+        raise click.UsageError("admit: --title and --identity go with one article: admit the articles one at a time")
+    keys = _keys(identity)
+    front = ({"title": title} if title else {}) | ({"identity": keys} if keys else {})
     failed: list[str] = []
-    usage = False
     with open_workspace(root) as workspace:
-        for text in given:
+        for text in articles:
             try:
-                for line in _admit_one(workspace, text):
-                    _echo(line)
+                try:
+                    slug_path(text, "admit")
+                except CurateError:
+                    collection, _, name = text.strip().rpartition("/")
+                    raise CerebroError(f"admit {text}: it is not a path in slug form: cerebro admit "
+                                       f'{_slug(collection) or "<collection>"}/{_slug(name) or "<slug>"} --title '
+                                       f'"{name.strip()}"') from None
+                _echo(workspace.call(YOU, "admit", {"article": text, "reason": "admitted with cerebro admit",
+                                                     "frontmatter": front})["note"])
             except CerebroError as error:
                 failed.append(shown(" ".join(str(error).split())))
-                usage = usage or isinstance(error, _Usage)
     if failed:
-        refused = click.ClickException("\n".join(failed))
-        refused.exit_code = 2 if usage else 1  # a name to give more exactly exits 2
-        raise refused
-
-
-def _archived_one(store: Any, text: str) -> Any:
-    """The article `text` names: by its id or path, a merged one by the article
-    it was merged into, else by its title or an alias, ignoring case and spacing. Refused when none answers, or more
-    than one."""
-    from .identity import follow, redirects
-
-    if (found := store.article(_link_path(text))) is not None:
-        if found.identity.status == "merged":
-            found = store.article(follow(found.identity.id, redirects(store))) or found
-        return found.identity
-    wanted = " ".join(text.casefold().split())
-    named = [a.identity for c in store.collections() for a in store.query(c) if a.identity.status != "merged" and any(
-        " ".join(n.casefold().split()) == wanted for n in [a.identity.title, *a.identity.keys.get("alias", [])])]
-    if not named:
-        raise CerebroError(f'archive {text}: there is no article "{text}": give its path, as <collection>/<name>, '
-                           "or its title")
-    if len(named) > 1:
-        raise CerebroError(f'archive {text}: "{text}" names {" and ".join(sorted(p.id for p in named))}: give one by '
-                           "its path")
-    return named[0]
+        raise click.ClickException("\n".join(failed))
 
 
 @main.command()
-@click.argument("names", nargs=-1)
+@click.argument("articles", nargs=-1)
 @_root_option
 @_refusing
-def archive(names: tuple[str, ...], root: Path | None) -> None:
-    """Take an article out of the working set, by its path, as <collection>/<name>, or by its title. It is your
-    decision, so it is accepted as you send it, and the collection's curator archives it on its next run: then a
-    query leaves it out and no agent writes it. Its file and what it has stay. cerebro admit brings it back."""
-    from .identity import in_working_set
-    from .records import archive_by_hand
+def archive(articles: tuple[str, ...], root: Path | None) -> None:
+    """Take an article out of the working set by its path, as <collection>/<name>. It is your decision, so it lands
+    as you send it: a query leaves it out and no agent writes it. Its file and what it has stay. cerebro admit brings
+    it back. Each path is archived on its own."""
+    from .identity import follow, in_working_set, redirects
 
-    text = " ".join(names).strip()
-    if not text:
+    if not articles:
         raise click.UsageError("archive needs an article: cerebro archive <collection>/<name>")
+    failed: list[str] = []
     with open_workspace(root) as workspace:
-        article = _archived_one(workspace.store, text)
-        if not in_working_set(article):
-            _echo(f"{article.id} is already out of the working set.")
-            return
-        told = workspace.masked(archive_by_hand(workspace.store, workspace.extraction, YOU, article.id,
-                                                clock=workspace.clock, root=workspace.root))
-    for line in _accepted(told, article.id, "archives it"):
-        _echo(line)
+        for text in articles:
+            try:
+                found = workspace.store.article(text.strip())
+                if found is not None and found.identity.status == "merged":  # its path leads to what it was merged into
+                    found = workspace.store.article(follow(found.identity.id, redirects(workspace.store))) or found
+                if found is None:
+                    raise CerebroError(f'archive {text}: there is no article "{text}": give its path, as '
+                                       "<collection>/<name>")
+                if not in_working_set(found.identity):
+                    _echo(f"{found.identity.id} is already out of the working set.")
+                    continue
+                _echo(workspace.call(YOU, "archive", {"article": found.identity.id,
+                                                      "reason": "archived with cerebro archive"})["note"])
+            except CerebroError as error:
+                failed.append(shown(" ".join(str(error).split())))
+    if failed:
+        raise click.ClickException("\n".join(failed))
 
 
 @main.command()
@@ -1876,8 +1774,7 @@ def compile(article: str | None, root: Path | None, dry_run: bool) -> None:
             with contextlib.ExitStack() as held:
                 try:
                     held.enter_context(workspace.hold(agent))
-                    for line in workspace.ready_by_hand(agent, articles):
-                        _echo(f"warning  {line}")
+                    workspace.ready_by_hand(agent, articles)
                 except Exception as error:  # noqa: BLE001 - each of its articles is a failed line, and the rest go on
                     for article_id in articles:
                         counts[_by_hand_failed(workspace, agent, article_id, error)] += 1
@@ -1885,6 +1782,9 @@ def compile(article: str | None, root: Path | None, dry_run: bool) -> None:
                 for article_id in articles:  # one article that fails or waits is its own line, and the others go on
                     try:
                         compiled = workspace.compile(agent, this=article_id, scheduled=True, by_hand=True)  # though fresh
+                    except UnpricedModel as error:  # no cap reached: it fails, as a pass's run does
+                        counts[_by_hand_failed(workspace, agent, article_id, error)] += 1
+                        continue
                     except BudgetSpent as error:  # the cap refused its model call: it waits
                         counts[_capped(workspace, agent, article_id, preview.said(workspace, error), capped)] += 1
                         continue
@@ -1941,7 +1841,7 @@ def _failed_runs(failed: int, refused: int) -> None:
 def _capped(workspace: Cerebro, agent: Agent, article: str, line: str, capped: list[str]) -> str:
     """Print that a daily cap stopped one run of `compile --article`, keep the cap's own
     `line` to say once after the runs, and count it waiting."""
-    _echo(f"waiting  {article}  {agent.id}: {preview.cap_words(line)}")
+    _echo(f"waiting  {article}  {agent.id}: {spent_words('compilation')}")
     if not capped:
         capped.append(line)
     return "waiting"
@@ -1965,8 +1865,12 @@ def _by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Compiled,
         return "fresh"
     if compiled.article is not None:
         _echo(f"wrote    {article}  articles/{article}.md")
+        refused = any(run.agent == agent.id and not run.id and run.status == "budget spent" for run in compiled.runs)
+        unpriced = refusal(workspace, agent.id) if refused else None  # the composer's own run did not start
+        unpriced = unpriced if isinstance(unpriced, UnpricedModel) else None
         for line in compiled.notes:  # its notes, as agents run says them
-            _echo(f"warning  {article}: {line}")
+            if unpriced is None or not line.startswith(REFUSED_PART.format(agent.id)):
+                _echo(f"warning  {article}: {line}")
         if did := counted(compiled.grounding):
             _echo(f"grounding {article}: {did}")
         if compiled.cleaned:  # each line of it kept on its run's line, as a pass keeps it
@@ -1974,9 +1878,13 @@ def _by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Compiled,
             _echo(f"cleaned  {article}: {made_safe(len(compiled.cleaned))}")
         if compiled.warning:
             _echo(f"warning  {compiled.warning}")
+        if unpriced is not None:  # no cap reached: it fails, as agents run and a pass say it
+            _echo(f"failed   {article}  {agent.id}: did not run, since {preview.said(workspace, unpriced)}")
+            return "failed"
         return "written"
     run = compiled.run
-    if run is not None and run.status == "budget spent" and not run.id:  # a daily cap refused it before it ran
+    if run is not None and run.status == "budget spent" and not run.id and not isinstance(
+            refusal(workspace, run.agent), UnpricedModel):  # a daily cap refused it before it ran
         return _capped(workspace, agent, article, workspace.mask_every()(" ".join(run.note.split())), capped)
     if run is not None and run.status == WROTE_NOTHING:
         key = agent.id if article == agent.id else f"{agent.id} on {article}"  # as agents run says it
@@ -2070,7 +1978,7 @@ def sources_check(name: str, root: Path | None, whole: bool, limit: int) -> None
     how many wait. It keeps nothing: the next pass lists the same records."""
     from .sources_check import check
 
-    with open_workspace(root) as workspace:
+    with open_workspace(root) as workspace, _masked_errors(workspace):
         workspace.refresh_mask()
         _echo(workspace.mask_every()(f"workspace {workspace.root}"), cap=None)
         checked = check(workspace, name, whole=whole, limit=limit)
@@ -2225,7 +2133,7 @@ def _key_session(root: Path, screen: Any, mark: Any = None) -> Any:
     models and the store, each key proven by `_prove_on(root)` and kept."""
     from . import guided
 
-    walk = guided.Walk(root, screen, open_workspace, lobby=lambda: None, first_run=lambda: None, home=Path(),
+    walk = guided.Walk(root, screen, open_workspace, lobby=lambda: None, first_run=lambda days: None, home=Path(),
                        command="cerebro", prove=_prove_on(root), mark=mark)
     return walk._key_session()
 
@@ -3549,9 +3457,10 @@ def eval_command(suite: Path, root: Path | None, group: str, workers: int, no_mo
     loaded = evals.load(suite)
     with open_workspace(root) as workspace:
         decider = None if no_model else workspace.decider
-        report = evals.run(workspace, loaded, decider=decider, model=workspace.models["decision"], ledger=workspace.ledger,
-                           cap_usd=cap if cap is not None else workspace.ledger.caps.evaluation, clock=workspace.clock,
-                           group=group, workers=max(1, workers))
+        report = workspace.masked(evals.run(
+            workspace, loaded, decider=decider, model=workspace.models["decision"], ledger=workspace.ledger,
+            cap_usd=cap if cap is not None else workspace.ledger.caps.evaluation, clock=workspace.clock, group=group,
+            workers=max(1, workers)))
     if as_json:
         _print_json(report)
         return
@@ -3576,11 +3485,10 @@ def _screen(yes: bool, plain: bool) -> Callable[[Any], Any] | None:
             choices = Choices.starter(pile)
             for line in lines(pile):
                 _echo(line)
-            if choices.accept and len(choices.leave) > sum(1 for row in pile.rows() if row.left_out):
-                _echo(f"approved  {len(choices.accept)} ticked, and none left out, with --yes: the rest wait for "
-                      "cerebro review")
+            if choices.accept and choices.leave:
+                _echo(f"approved  {len(choices.accept)} ticked, with --yes: the rest wait for cerebro review")
             elif choices.accept:
-                _echo("approved  every proposed article, and none left out, with --yes")
+                _echo("approved  every proposed article, with --yes")
             else:
                 _echo("approved  nothing with --yes: nothing was ticked: the rest wait for cerebro review")
             return choices
@@ -3622,7 +3530,7 @@ def _accept_line(pile: Any) -> Any:
     # curator when none did
     of = {listed.agent: listed.collection for listed in pile.lists}
     first = next((of[id] for id in proposers(pile) or sorted(of) if of.get(id)), "")
-    form = f"cerebro admit {shown(first, 80) if first else '<collection>'}/<name>"
+    form = f'cerebro admit {shown(first, 80) if first else "<collection>"}/<slug> --title "<name>"'
     click.echo("", err=True)
     click.echo(f"Accept admits the ticked ones, and the rest wait. Add with {form}.", err=True)
     while True:
@@ -3687,8 +3595,8 @@ def _pass_fails(result: PassResult, agents: Any = (), admitted: int = 0) -> bool
 
 def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[str, str] | None = None,
                      screen: Any = None) -> None:
-    """What a first run did: each refusal of a decision, then the pass that built what was approved with the late
-    lists' lines among its warnings, or the line that says the list waits, which exits 2. `failures` are what failed
+    """What a first run did: each refusal of a decision, then the pass that built what was approved from the preview
+    and the line that says the next pass reads the rest, or the line that says the list waits, which exits 2. `failures` are what failed
     in it: one that still fails, as a curator whose last run failed or what the pass failed again, counts
     with the pass's own, and one that ran since without failing is a warning. It exits 1 as `_pass_fails` says, the
     articles its approval admitted counting as work that landed. On a terminal's `screen`, the run ends as
@@ -3747,10 +3655,11 @@ def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[
     agents = workspace.agents if workspace is not None else ()
     fails = _pass_fails(out.result, agents, admitted=sum(len(applied.accepted) for applied in out.applied))
     if screen is not None:  # what waits is said once: by the last line, or above a last line that says it failed
-        _print_end(screen, _masked(out.result, root), fails, said=screen.lines_said | set([] if fails else waiting))
+        _print_end(screen, _masked(out.result, root), fails, said=screen.lines_said | set([] if fails else waiting),
+                   ending=out.ending)
     else:
         _print(_masked(out.result, root))
-    for line in after:  # after the summary
+    for line in [*after, *(out.ending if screen is None else [])]:  # after the summary
         _echo(line)
     if fails:
         raise SystemExit(1)
@@ -3761,7 +3670,7 @@ def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[
 @main.command()
 @_root_option
 @click.option("--once", is_flag=True, help="Run one pass, then exit.")
-@click.option("--yes", is_flag=True, help="On a first run, approve what its list ticks, and none left out, and ask "
+@click.option("--yes", is_flag=True, help="On a first run, approve what its list ticks, and ask "
               "nothing: the rest wait for cerebro review.")
 @click.option("--plain", is_flag=True, help="Print plain lines with no redraw: a pass's progress as a line per step, "
               "and a first run's list as plain lines that ask to accept or quit.")
@@ -3783,7 +3692,7 @@ def serve(root: Path | None, once: bool, port: int | None, host: str | None, all
 
     A new workspace's first pass proposes what the wiki should hold and writes nothing until you decide: with --once
     at a terminal or with --plain it shows the list and asks, with --yes it approves what the list ticks,
-    and none left out, and off a terminal the list waits for cerebro review. With --once, the exit status is 1 when a source could not be read,
+    and off a terminal the list waits for cerebro review. With --once, the exit status is 1 when a source could not be read,
     or when something else failed and nothing landed: no article written, no run that ran, no fact stored or
     retracted, and no article the first run's approval admitted; it is 2 when the first run's list waits.
     """
@@ -3848,13 +3757,13 @@ def _serve_once(workspace: Cerebro, yes: bool, plain: bool, under_init: bool = F
     from . import first_run
 
     asking = _asking() and not plain and not yes
-    screen = _first_run_screen(workspace, plain, region=under_init)
+    screen = _first_run_screen(workspace, plain)
     if screen is not None and under_init:  # a blank line under the Ready block sets the run apart
         screen.p.line("")
     told, failures = _first_failures(_echo if screen is None else screen.say)
     choose, ask_more = _screen(yes, plain), _ask_more if asking else None
     if screen is not None:  # a list or a question takes the screen once what is live there has gone
-        choose = _settled(screen, choose, drawn=not yes and asking)
+        choose = _settled(screen, choose)
         ask_more = _settled(screen, ask_more)
     try:
         workspace.files_read()  # the first run too stops on a workspace.md or profile.md that does not read
@@ -3923,11 +3832,13 @@ def _stopped(screen: Any, workspace: Cerebro) -> None:
     raise click.exceptions.Exit(INTERRUPTED)
 
 
-def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = frozenset()) -> None:  # type: ignore[assignment]
+def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = frozenset(),  # type: ignore[assignment]
+               ending: list[str] | None = None) -> None:
     """How a pass ends on a terminal: its region drawn a last time with
     what the pass warned of each article threaded under its row, then a table of what it did, then each line the
     region did not show, each warning once on stderr, kept as what to check, and the last line, which names the
-    first of them. What the region showed is not said again; off a terminal `_print` says every line."""
+    first of them. A first run's build says `ending` above the last line, which then names nothing next. What the
+    region showed is not said again; off a terminal `_print` says every line."""
     from .output import _wrap
 
     if screen.broken:  # the live display stopped: the run ends as it does off a terminal
@@ -3965,7 +3876,10 @@ def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = fr
         if line not in threaded and key not in shown:
             p.err_line("cerebro: " + _wrap(line, 9, width))
         p.check(line)
-    if result.next:
+    if ending:
+        for line in ending:
+            p.line(_wrap(line, 0, width))
+    elif result.next:
         p.next(result.next)
     elif not fails:
         p.next("cerebro serve, to keep it current")
@@ -3973,7 +3887,7 @@ def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = fr
     p.err_line(_wrap(p.last_line(failed=fails, run=result.next or "cerebro serve --once"), 2, width))
 
 
-def _first_run_screen(workspace: Cerebro, plain: bool, region: bool = False) -> Any:
+def _first_run_screen(workspace: Cerebro, plain: bool) -> Any:
     """A first run's live screen: its discovery on live steps and its build in the pass's region, on a
     terminal that takes styles; None off one, with --plain or NO_COLOR, where its plain lines print as they land."""
     if plain or not sys.stdout.isatty() or os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
@@ -3986,12 +3900,12 @@ def _first_run_screen(workspace: Cerebro, plain: bool, region: bool = False) -> 
         return None
     width = (workspace.settings.get("compile") or {}).get("concurrency", 8)
     return FirstRunScreen(printer, sources=sorted(workspace.connectors),
-                          limit=width if isinstance(width, int) and width > 0 else 8, region=region)
+                          limit=width if isinstance(width, int) and width > 0 else 8)
 
 
-def _settled(screen: Any, ask: Callable[..., Any] | None, drawn: bool = False) -> Callable[..., Any] | None:
-    """`ask`, which shows the person something, once what is live on `screen` has gone. `drawn` says a list with rows
-    is drawn on a screen of its own, which clears it when it is left; else what `ask` shows is printed."""
+def _settled(screen: Any, ask: Callable[..., Any] | None) -> Callable[..., Any] | None:
+    """`ask`, which shows the person something, once what is live on `screen` has gone. What it shows stays where it
+    stood."""
     if ask is None:
         return None
 
@@ -4000,10 +3914,7 @@ def _settled(screen: Any, ask: Callable[..., Any] | None, drawn: bool = False) -
         try:
             return ask(*args)
         finally:
-            from .first_run import Pile
-
-            pile = args[0] if args else None
-            screen.list_shown(drawn and isinstance(pile, Pile) and bool(pile.rows()))
+            screen.list_shown()
     return asked
 
 
@@ -4385,7 +4296,7 @@ def tokens_revoke(name: str, root: Path | None) -> None:
 @_root_option
 @_refusing
 def distill(source: str | None, root: Path | None) -> None:
-    """Check the sources now, or the one --source names, whatever their freshness window, and extract facts from
+    """Check the sources now, or the one --source names, whatever their refresh:, and extract facts from
     what they list. No agent runs."""
     with open_workspace(root) as workspace:
         _echo(f"workspace {workspace.root}", cap=None)

@@ -1,6 +1,9 @@
 Meeting: Committee meeting
 Date: 2026-10-20
 Attendees: Ines Marlowe, Tomas Lindqvist, Priya Ramaswamy
+Paper: Halvorsen et al. 2023
+Paper: Quill and Navarro 2024
+Paper: Ferreira and Kowalczyk 2025
 
 First committee meeting. Priya Ramaswamy is the outside member.
 

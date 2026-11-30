@@ -239,7 +239,7 @@ def salesforce_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sf: St
 
     monkeypatch.setattr(cli, "open_workspace", open_workspace)
     root = tmp_path / "team"
-    assert CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1"]).exit_code == 0
+    assert CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1"]).exit_code == 0
     monkeypatch.setattr("shutil.which", lambda name: f"/stand-in/bin/{name}")
     return root
 
@@ -469,7 +469,8 @@ def test_init_at_a_terminal_takes_its_questions_off_the_screen_draws_each_step_a
     got = on_a_pty(code, env, answer=b"\x1b]11;rgb:0000/0000/0000\x1b\\", seconds=40, keys=(
         (b" select", 2, b"\r", step), (b"Your name", 1, b"Ada Lovelace\r", step),
         (b"Your work email", 1, b"ada@quillmoor.example\r", step), (b"Team or organization name", 1, b"\r", step),
-        (b"Team or organization web domain", 1, b"\r", step), (b"Daily budget", 1, b"\r", step), (b"Time zone", 1, b"\r", step),
+        (b"Team or organization web domain", 1, b"\r", step), (b"fact extraction", 1, b"\r", step),
+        (b"article compilation", 1, b"\r", step), (b"Time zone", 1, b"\r", step),
         (b"Choose providers", 1, b"\x1b", step), (b"Add keys for", 1, b"\x1b", step),
         (b"Pick one to connect", 1, b"\x1b", step), (b"MCP clients", 1, b"\x1b", step)))
     text = got.decode("utf-8", "replace")
@@ -511,7 +512,7 @@ def test_a_view_whose_terminal_goes_away_ends_at_once_and_does_not_spin(
            "PYTHON_KEYRING_BACKEND": "keyring.backends.fail.Keyring", "TMPDIR": os.environ.get("TMPDIR", "/tmp")}
     os.environ["XDG_CONFIG_HOME"] = str(tmp_path / "config")
     try:
-        assert CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1", "--timezone", "UTC"]).exit_code == 0
+        assert CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1", "--timezone", "UTC"]).exit_code == 0
     finally:
         del os.environ["XDG_CONFIG_HOME"]
     leader, follower = pty.openpty()
@@ -773,7 +774,7 @@ def test_init_on_a_workspace_off_a_terminal_shows_what_is_set_and_asks_nothing(t
     from cerebro import cli
 
     root = tmp_path / "wiki"
-    assert CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1", "--timezone", "UTC"]).exit_code == 0
+    assert CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1", "--timezone", "UTC"]).exit_code == 0
     again = CliRunner().invoke(cli.main, ["init", str(root)])
     assert again.exit_code == 0 and "already a workspace" not in again.output, again.output
     assert f"workspace {root}" in again.output and "models    " in again.output and "mcp       " in again.output
@@ -815,7 +816,8 @@ def test_inits_lines_with_flags_at_a_terminal_wrap_at_their_spaces_under_their_w
     from test_output import on_a_pty
 
     root = tmp_path / "w"
-    code = (f"from cerebro.cli import main\nmain(['init', {str(root)!r}, '--daily-usd', '7', '--timezone', 'UTC', "
+    code = (f"from cerebro.cli import main\nmain(['init', {str(root)!r}, '--extraction-daily-usd', '7', '--compilation-daily-usd', '7', "
+            "'--timezone', 'UTC', "
             "'--name', 'Ada Quill', '--email', 'ada@quillmoor.example', '--org', 'Quillmoor', "
             "'--domain', 'quillmoor.example', "
             "'--template', 'gtm'], prog_name='cerebro')\n")
@@ -830,34 +832,6 @@ def test_inits_lines_with_flags_at_a_terminal_wrap_at_their_spaces_under_their_w
         assert any("cerebro secrets set " in row for row in rows[i:i + 4])
     words = " ".join(row.strip() for row in rows[keyed[0]:keyed[0] + 3]).split()
     assert "FIREWORKS_API_KEY" in words and "store" in words  # every word whole
-
-
-# ---- an answered list -------------------------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(("answer", "left"), [([True, False], False), (None, True)])
-def test_an_approved_list_goes_from_the_screen_and_a_cancelled_one_stays(
-        monkeypatch: pytest.MonkeyPatch, answer: object, left: bool) -> None:
-    """The approval drops its list, so what it approved comes next; Escape leaves the list where it stood, with its
-    line under it."""
-    from cerebro import checklist
-    from cerebro.checklist import Checklist, Group, Row
-
-    runs: list[dict[str, object]] = []
-
-    def run(self: object, **kwargs: object) -> object:
-        runs.append(kwargs)
-        return answer
-
-    monkeypatch.setattr(checklist, "_raw_keys", lambda printer: None)
-    monkeypatch.setattr(checklist._InlineApp, "run", run)
-    p = styled()
-    lst = Checklist([Row("Brightwater Logistics kickoff"), Row("Kestrel Foods kickoff")], [Group("in your sources", [0, 1])],
-                    ["Working set proposal"], verb="Approve all")
-    assert checklist.ask(lst, p, gone_once_taken=True) == answer
-    assert runs == [{"inline": True}]  # drawn so it clears itself as it ends, never left as its last frame
-    drawn = strip_escapes(p.err.getvalue())  # type: ignore[attr-defined]
-    assert ("Working set proposal" in drawn and "Brightwater Logistics kickoff" in drawn) is left
 
 
 # ---- the connect pickers --------------------------------------------------------------------------------------------

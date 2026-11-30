@@ -7,9 +7,8 @@ written, its status when it is not active, its properties, and its whole text as
 in place, so a caller reads a fact by the id the text names. A read adds the facts Cerebro learned since the article was
 last written, and never the rest of its facts. A fact is its id, its text, its date, its record and the words of the
 source that hold it: when another record holds some, each record's words in their own quotation marks, another's after
-its name. A fact read by the articles it is linked to and not about them says so: `relation: mentions` when it names
-them, and `via: record` when it reaches them only through a record of theirs. A search hit on an article is its id and
-the passage that matched.
+its name. A fact whose subject its record marks as the workspace's own side names it under `of_this_workspaces_own_side`.
+A search hit on an article is its id and the passage that matched.
 """
 
 from __future__ import annotations
@@ -19,12 +18,12 @@ from typing import Any
 
 from .article import Article, body, compiled_at, fields, passages, pending, written
 from .connector import Record
-from .facts import Fact
+from .facts import REPLACED, Fact
 from .ground import quote_named
+from .held import OWN_SIDE
 from .lookup import QueryResult, ReadResult
 from .records import DecideResult
 from .search import ARTICLE, Found
-from .store import MENTIONS, RECORD
 
 __all__ = ["SINCE_WRITTEN", "article_text", "outside", "pruned"]
 
@@ -47,13 +46,11 @@ def article_text(article: Article) -> str:
     return body(article)
 
 
-def _fact(fact: Fact, stale: dict[str, str], quote: bool = True, ties: dict[str, str] | None = None) -> dict[str, Any]:
-    tie = (ties or {}).get(fact.id)
+def _fact(fact: Fact, stale: dict[str, str], quote: bool = True, own: dict[str, str] | None = None) -> dict[str, Any]:
     return {"id": fact.id, "text": fact.text, "kind": fact.kind if fact.kind != PLAIN_KIND else None,
-            "relation": tie if tie == MENTIONS else None, "via": tie if tie == RECORD else None,
-            "at": fact.at, "record": fact.record, "quote": quote_named(fact) if quote else None,
-            "status": fact.status if fact.status != "current" else None, "out_of_date": stale.get(fact.id),
-            **({"revision": fact.revision, "superseded_at": fact.superseded_at} if fact.status == "superseded" else {})}
+            OWN_SIDE: (own or {}).get(fact.id), "at": fact.at, "source": fact.source, "record": fact.record,
+            "quote": quote_named(fact) if quote else None, "status": fact.status, "out_of_date": stale.get(fact.id),
+            **({"replaced_at": fact.replaced_at} if fact.status == REPLACED else {})}
 
 
 def _article(article: Article, result: ReadResult | None = None) -> dict[str, Any]:
@@ -68,8 +65,8 @@ def _article(article: Article, result: ReadResult | None = None) -> dict[str, An
                 "linked_from": result.linked_from.get(who.id)}
     out["text"] = article_text(article)
     if result is not None and (since := result.since_written.get(who.id)):
-        out["facts_since_written"] = [{k: v for k, v in _fact(f, result.stale, False, result.ties).items()
-                                       if k in ("id", "text", "relation", "via", "at", "record", "out_of_date")}
+        out["facts_since_written"] = [{k: v for k, v in _fact(f, result.stale, False, result.own_side).items()
+                                       if k in ("id", "text", OWN_SIDE, "at", "source", "record", "status", "out_of_date")}
                                       for f in since[:SINCE_WRITTEN]]
         out["more_facts_since_written"] = max(0, len(since) - SINCE_WRITTEN) or None
     return out
@@ -88,7 +85,7 @@ def _passage(found: Found) -> str:
     return f"## {compilation.heading}\n\n{compilation.text.strip()}" if compilation.heading else compilation.text.strip()
 
 
-def _item(item: Any, stale: dict[str, str], ties: dict[str, str] | None = None) -> Any:
+def _item(item: Any, stale: dict[str, str], own: dict[str, str] | None = None) -> Any:
     if isinstance(item, Found):
         if item.kind == ARTICLE:
             assert isinstance(item.item, Article)
@@ -102,7 +99,7 @@ def _item(item: Any, stale: dict[str, str], ties: dict[str, str] | None = None) 
     if isinstance(item, Article):
         return _article(item)
     if isinstance(item, Fact):
-        return _fact(item, stale, ties=ties)
+        return _fact(item, stale, own=own)
     if isinstance(item, Record):
         return asdict(item)
     return item
@@ -113,13 +110,11 @@ def outside(result: Any) -> Any:
     if isinstance(result, ReadResult):
         return pruned({"missing": result.missing, "warnings": result.warnings,
                        "articles": [_article(a, result) for a in result.articles],
-                       "facts": [_fact(f, result.stale, ties=result.ties) for f in result.facts]})
+                       "facts": [_fact(f, result.stale, own=result.own_side) for f in result.facts]})
     if isinstance(result, QueryResult):
         return pruned({"source": result.source, "count": result.count, "ordered_by": result.ordered_by,
                        "best_first": result.best_first, "warnings": result.warnings, "read_as": result.read_as,
-                       "items": [_item(i, result.stale, result.ties) for i in result.items],
-                       "collections": result.collections,
-                       "recent": [_item(r, result.stale) for r in result.recent]})
+                       "items": [_item(i, result.stale, result.own_side) for i in result.items]})
     if isinstance(result, DecideResult):
         return pruned({"answers": result.answers, "notes": result.notes})
     return pruned(asdict(result) if is_dataclass(result) and not isinstance(result, type) else result)

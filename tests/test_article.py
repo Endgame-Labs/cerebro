@@ -2,12 +2,26 @@
 
 from __future__ import annotations
 
+import os
+import stat
 from pathlib import Path
 
 import pytest
 import yaml
 
-from cerebro.article import Article, Citation, Compilation, Identity, Property, body, cut, markdown, mirror, passages
+from cerebro.article import (
+    READ_ONLY,
+    Article,
+    Citation,
+    Compilation,
+    Identity,
+    Property,
+    body,
+    cut,
+    markdown,
+    mirror,
+    passages,
+)
 from cerebro.caller import Caller
 from cerebro.facts import Fact
 
@@ -18,31 +32,38 @@ def fact(n: int, source: str, at: str) -> Fact:
     return Fact(f"f_{n}", "The review moved.", "Apollo", "note", at, source, f"r_{n}")
 
 
-def test_an_article_reads_as_front_matter_parts_and_a_footnote_per_citation(tmp_path: Path) -> None:
+def test_an_article_reads_as_front_matter_a_read_only_note_parts_and_a_footnote_per_citation_in_a_read_only_copy(
+        tmp_path: Path) -> None:
     cited = Citation("fact", "f_1", "local/kickoff.md", "The review moved to April.")
-    article = Article(Identity("projects/apollo", "projects", "Apollo", status="archived"),
+    article = Article(Identity("projects/apollo", "projects", "Apollo"),
                       [Compilation("projects/apollo", "Overview", "It moved [^f_1].", "projects/article",
                                at="2026-11-02T09:00:00Z", citations=[cited, cited])],
                       {"stage": Property("open", YOU, "2026-11-01T09:00:00Z")})
     assert markdown(article) == (
-        "---\nid: projects/apollo\ntitle: Apollo\nstatus: archived\nstage: open\ncompiled_at: '2026-11-02T09:00:00Z'"
-        "\n---\n\n## Overview\n\nIt moved [^f_1].\n\n"
+        "---\nid: projects/apollo\ntitle: Apollo\nstage: open\ncompiled_at: '2026-11-02T09:00:00Z'"
+        "\n---\n\n<!-- This is a read-only copy, rewritten after each run. Edits are handled via tell commands. "
+        "Learn more at docs/tell.md. -->\n\n## Overview\n\nIt moved [^f_1].\n\n"
         '[^f_1]: local/kickoff.md "The review moved to April."\n')
     path = mirror(article, tmp_path)
     assert path == tmp_path / "articles" / "projects" / "apollo.md" and path.read_text() == markdown(article)
+    assert not os.stat(path).st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)
+    article.compilations[0].text = "It moved again [^f_1]."
+    assert mirror(article, tmp_path).read_text() == markdown(article)  # the next write replaces it, read-only
+    assert not os.stat(path).st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)
 
 
 def test_front_matter_indents_each_lists_items_under_its_key_and_keeps_a_risky_titles_escapes() -> None:
     risky = "R&D <draft> [x](y)"
     article = Article(Identity("things/a", "things", risky, keys={"call_id": ["1234"]}),
-                      properties={"attendees": Property(["ana@ourco.example", risky], YOU, "2026-11-01T09:00:00Z")})
+                      properties={"attendees": Property(["ana@ourco.example", risky], YOU, "2026-11-01T09:00:00Z"),
+                                  "kind": Property("Beagle (dog)", YOU, "2026-11-01T09:00:00Z")})
     text = markdown(article)
     front = text.split("---\n")[1]
-    escaped = '"R\\x26D \\x3Cdraft\\x3E \\x5Bx\\x5D\\x28y\\x29"'
+    escaped = '"R\\x26D \\x3Cdraft\\x3E \\x5Bx\\x5D(y)"'
     assert front == (f"id: things/a\ntitle: {escaped}\nidentity:\n  call_id:\n    - '1234'\n"
-                     f"attendees:\n  - ana@ourco.example\n  - {escaped}\n")
+                     f"attendees:\n  - ana@ourco.example\n  - {escaped}\nkind: Beagle (dog)\n")
     assert yaml.safe_load(front) == {"id": "things/a", "title": risky, "identity": {"call_id": ["1234"]},
-                                     "attendees": ["ana@ourco.example", risky]}
+                                     "attendees": ["ana@ourco.example", risky], "kind": "Beagle (dog)"}
 
 
 def test_an_empty_article_carries_the_note_by_its_state_until_a_part_holds_text() -> None:
@@ -87,7 +108,7 @@ def test_a_part_written_whole_reads_as_written_beside_parts_under_their_headings
         Compilation("calls/kickoff", "calls/article", "They met [^f_1].\n\n## Decisions\n\nA pilot [^f_2].",
                 "calls/article", digest="d", citations=cited, whole=True)])
     assert body(article) == "## Contents\n\n- [Calls](./)\n\nThey met [^f_1].\n\n## Decisions\n\nA pilot [^f_2]."
-    assert "\n---\n\n## Contents\n\n- [Calls](./)\n\nThey met [^f_1].\n\n## Decisions\n\nA pilot [^f_2].\n\n" \
+    assert f"\n---\n\n{READ_ONLY}\n\n## Contents\n\n- [Calls](./)\n\nThey met [^f_1].\n\n## Decisions\n\nA pilot [^f_2].\n\n" \
         in markdown(article)
     shown = passages(article)
     assert [(p.heading, p.text, p.by, p.digest, [c.id for c in p.citations]) for p in shown] == [

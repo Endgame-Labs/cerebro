@@ -7,12 +7,13 @@ citing it. It writes no article and no front matter: inputs are append-only, and
   words handed over as data: what states something becomes facts, and what asks for a change becomes a proposal. A
   sentence the sort cannot place, or a tell with no decision model to sort it, writes nothing, and the reply asks for
   it again with `as`, `kind` and `target`.
-- **Facts.** The facts layer draws a told record's facts, and each is linked to the tell's target, so its next run is
-  due. The record waits on `RETRY` until its facts land, under a claim that keeps two processes from extracting it.
+- **Facts.** The facts layer draws a told record's facts, which the tell's target reads, so its next run is due. The record waits on `RETRY` until its facts land, under a claim that keeps two processes from extracting it.
 - **The proposals log.** A proposal is a row of the store's `proposals` log, and its state is its latest row by id: a
   decision is a new row, never an edit. A caller's is accepted as it is filed, and any other waits for a caller.
-- **Applying.** An accepted admit, link, archive, merge or split is carried out by its collection's curator on its
-  next run, through `curate.apply`, the one place articles change, and reads `applied` empty until then. A retract
+- **Applying.** An accepted admit, edit, archive, merge or split is applied at once, through `curate.apply`, the
+  one place articles change, when its collection's curator filed it, so it states the act in full. Any other asks for
+  judgment, as a tell's does: its collection's curator carries it out on its next run, and it reads `applied` empty
+  until then. A retract
   takes back a fact or a record here. An instruction, and an expire marking a document out of date, are the accepted
   row alone, which the writers and `expiry` read.
 - **Taking back.** `retract` withdraws a told record or a fact, with the record's facts and the rows that cite it and
@@ -40,14 +41,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import prompts
-from .article import Article, fields
+from .article import Article, Identity, fields, made_by_its_agent
 from .caller import KIND_WORDS, Caller, check_caller, describe
 from .clock import Clock, stamp, system_clock
 from .connector import Record
 from .errors import CerebroError
-from .identity import follow, link, link_to, redirects
+from .identity import follow, redirects
 from .models import DECISION_MAX_BYTES, DEFAULTS, Answer, Choice, Decider, DecisionError, ModelSpec, Question, YesNo
-from .store import RECORD, Store, StoreBusy, StoreError, brief_wait, own_key
+from .store import Store, StoreBusy, StoreError, brief_wait, own_key
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -85,17 +86,18 @@ __all__ = [
     "retracted_records",
     "review",
     "sentences",
+    "set_by",
     "settle_told",
     "tell",
     "told_waiting",
     "was_retracted",
 ]
 
-KINDS = ("article.instruct", "article.admit", "article.link", "article.archive", "article.merge", "article.split",
+KINDS = ("article.instruct", "article.admit", "article.edit", "article.archive", "article.merge", "article.split",
          "fact.retract", "record.retract", "record.expire")
 RETRACTS = ("fact.retract", "record.retract")
-APPLIES = ("article.admit", "article.link", "article.archive", "article.merge",
-           "article.split")  # rows a collection's curator carries out, through `curate.apply`
+APPLIES = ("article.admit", "article.edit", "article.archive", "article.merge",
+           "article.split")  # rows that change articles, through `curate.apply`
 WAITING, ACCEPTED, REJECTED, WITHDRAWN = "waiting", "accepted", "rejected", "withdrawn"
 TOLD = "tell"  # the source a told record is kept under
 
@@ -199,6 +201,7 @@ class Review:
     change: str
     why: str
     title: str = ""  # the plain name of the record an expire names
+    answered: list[str] = field(default_factory=list)  # the proposals that cite it
 
 
 # -- the proposals log ----------------------------------------------------------------------------------------------
@@ -267,12 +270,6 @@ def _slug(name: str) -> str:
     return _form(name)[:SLUG_MOST].rstrip("-")
 
 
-def named_alike(one: str, two: str) -> bool:
-    """Whether two names are one name as a path is made from a name: alike in letter case, spacing and the
-    punctuation a path drops, whatever their length."""
-    return _form(one) == _form(two)
-
-
 def _form(name: str) -> str:
     out, dash = [], False
     for c in (letter.lower()[:1] for letter in name):
@@ -306,12 +303,34 @@ def _admitted(target: str, payload: dict[str, Any]) -> tuple[str, str, str]:
     return f"{collection}/{slug}", collection, title
 
 
-def _refuse_secret(store: Store, id: str) -> None:
-    """Refuse an admit whose article id would hold a value the secrets store keeps."""
-    if store.masks is not None and store.masks(slug=_slug)(id) != id:
-        raise InputError(f"admit into {id.rpartition('/')[0]}: its name holds a value the secrets store keeps, which "
-                         "its article's id would hold, so nothing is admitted: give a name without the value, or "
-                         "change the stored value")
+def _refuse_secret(store: Store, id: str, name: str = "", keys: dict[str, list[str]] | None = None,
+                   error: type[CerebroError] = InputError) -> None:
+    """Refuse, as `error`, an admit of a new article whose id would hold a value the secrets store keeps, or whose
+    `name` holds one or the mark a mask left of one, and an admit or an edit with such `keys`, as
+    `_refuse_secret_key` reads them: the store keeps such a name masked, and two names that mask alike would be one
+    article's."""
+    from .secrets import MARK  # here: the secrets module reads source files, which load this one
+
+    mask = store.masks() if store.masks is not None else None
+    if mask is not None and store.article(id) is None and (store.masks(slug=_slug)(id) != id or MARK in mask(name)):
+        raise error(f"admit into {id.rpartition('/')[0]}: its name holds a value the secrets store keeps, which "
+                    "its article's id would hold, so nothing is admitted: give a name without the value, or "
+                    "change the stored value")
+    _refuse_secret_key(store, id.rpartition("/")[0], keys, error)
+
+
+def _refuse_secret_key(store: Store, collection: str, keys: dict[str, list[str]] | None,
+                       error: type[CerebroError]) -> None:
+    """Refuse, as `error`, `keys` of `collection` one of which holds a value the secrets store keeps or the mark a
+    mask left of one, as a curator's call or a held record gives it: the store keeps such a key masked, and two keys
+    that mask alike would bind one article, so this comes before anything a key binds is looked for."""
+    from .secrets import MARK  # here: the secrets module reads source files, which load this one
+
+    mask = store.masks() if store.masks is not None else None
+    if mask is not None and (key := next((k for k, vs in (keys or {}).items()
+                                          if any(MARK in mask(v) for v in vs or [])), "")):
+        raise error(f"{collection}: its {key} key holds a value the secrets store keeps, which its article's keys "
+                    "would hold, so nothing of it lands: change the stored value")
 
 
 # -- who may do what ------------------------------------------------------------------------------------------------
@@ -365,23 +384,31 @@ def _may_take_back(store: Store, extraction: Extraction | None, caller: Caller, 
     return what
 
 
-def _may_file(store: Store, caller: Caller, kind: str, planned: tuple[str, dict[str, Any]]) -> None:
-    """Refuse an agent's or an app's told change to which articles exist that repeats its own waiting ask with
-    nothing new, so an app does not file the same ask on every pass."""
-    if kind not in APPLIES or caller.kind == "person":
-        return
-    from .curate import repeated  # imported here, as in `_apply`
-
-    if why := repeated(store, caller, kind, *planned):
-        raise InputError(f"tell: {why}")
-
-
 # -- applying an accepted row ---------------------------------------------------------------------------------------
 
 def instructions_on(store: Store, article: str) -> list[Proposal]:
     """The instructions that stand on an article for its writers, oldest first: each accepted one a person or an
     outside agent gave it, and the one a curator's admit gave it, which a person's takes the place of."""
     return [p for p in proposals(store, ACCEPTED) if p.kind == "article.instruct" and p.target == article]
+
+
+def set_by(store: Store, article: str) -> list[str]:
+    """Who set each part of an article, and when, as its curator is shown it: its title, each key, its aliases, its
+    links and each instruction that stands, from the newest accepted act that set it, a caller first when the act
+    carried out a caller's ask."""
+    rows = proposals(store, ACCEPTED)
+    by_id, said = {p.id: p for p in rows}, {}
+    for p in rows:
+        parts = p.applied.get("set") if p.applied.get("article") == article else (
+            p.applied.get("set_into") or {}).get(article)
+        if p.kind in APPLIES and parts:
+            who = p.by if p.by.kind == "person" else next(
+                (q.by for id in p.cites if (q := by_id.get(id)) is not None and q.by.kind == "person"), p.by)
+            for part in parts:
+                if part != "instructions":
+                    said[part] = f"{who.name}, {str(p.applied.get('at') or p.decided_at)[:10]}"
+    lines = [f"{part.replace('identity:', 'key ')} set by {who}" for part, who in said.items()]
+    return lines + [f"instructions set by {p.by.name}, {p.decided_at[:10]}" for p in instructions_on(store, article)]
 
 
 def _apply(store: Store, extraction: Extraction | None, proposal: Proposal, at: str) -> tuple[dict[str, Any], str]:
@@ -419,7 +446,7 @@ def _apply(store: Store, extraction: Extraction | None, proposal: Proposal, at: 
 # -- taking back ----------------------------------------------------------------------------------------------------
 
 UNDO = {"article.admit": "archive it to take it out of the working set again",
-        "article.link": "tell a link that puts back what it changed",
+        "article.edit": "edit it to put back what it changed",
         "article.archive": "admit it to bring it back",
         "article.merge": "split the article merged away to bring it back",
         "article.split": "merge the two articles again"}
@@ -472,7 +499,7 @@ def _take_back(store: Store, extraction: Extraction | None, proposal: Proposal) 
     what, by = _said_by(store, extraction, id)
     if what == "fact":
         fact = extraction.facts(ids=[id])[0] if extraction is not None else None
-        if fact is None or fact.status not in ("current", "superseded"):
+        if fact is None or fact.status == "retracted":
             raise NothingStands(f"retract: fact {id} is retracted already: query facts for those that stand")
         extraction.retract(id)  # type: ignore[union-attr]
         return [id], []
@@ -486,15 +513,18 @@ def _take_back(store: Store, extraction: Extraction | None, proposal: Proposal) 
             if id in claims and not _lives(claims[id], datetime.fromisoformat(at)):  # its facts are retracted below
                 store.set_state(CLAIMED, {k: v for k, v in claims.items() if k != id})
     withdrew: list[str] = []
-    taken = retracted_records(store)
+    taken, kept = retracted_records(store), store.record(id)
     first_by_caller = decided_by_caller(proposal) and not taken.get(id, ("", ""))[1]  # it holds back later saves
-    if first_by_caller or not was_retracted(store.record(id), taken):  # type: ignore[arg-type]
+    if first_by_caller or not was_retracted(kept, taken):  # type: ignore[arg-type]
         propose(store, proposal)  # filed before its facts are read: a pass that saves them later sees it as it checks
         withdrew.append(id)
-    for fact in extraction.facts(record=id, latest=False) if extraction is not None else []:  # every save of it
-        if _taken_back(by, fact.at, at, at if decided_by_caller(proposal) else ""):  # type: ignore[arg-type]
-            extraction.retract(fact.id)  # type: ignore[union-attr]
-            withdrew.append(fact.id)
+    if extraction is not None and kept.source == TOLD:  # type: ignore[union-attr]
+        withdrew += _revoke(extraction, id)
+    elif extraction is not None:
+        for fact in extraction.facts(source=kept.source, record=id, latest=False):  # type: ignore[union-attr]
+            if _taken_back(by, fact.at, at, at if decided_by_caller(proposal) else ""):  # type: ignore[arg-type]
+                extraction.retract(fact.id)
+                withdrew.append(fact.id)
     stands: list[str] = []
     for row in proposals(store):
         if id not in row.cites or row.status in (REJECTED, WITHDRAWN) or row.kind in RETRACTS:
@@ -551,7 +581,9 @@ def finish_retracts(store: Store, extraction: Extraction, at: str) -> tuple[dict
         if row.kind not in RETRACTS or row.applied:
             continue
         try:
-            standing = {f.id for f in extraction.facts(record=row.target, latest=False)} | {row.target}
+            kept = store.record(row.target)  # None for a fact's retract
+            standing = {f.id for f in (extraction.facts(source=kept.source, record=row.target, latest=False)
+                                       if kept is not None else [])} | {row.target}
             withdrew, _ = _take_back(store, extraction, row)
         except NothingStands:
             withdrew = []
@@ -565,7 +597,7 @@ def finish_retracts(store: Store, extraction: Extraction, at: str) -> tuple[dict
 
 
 def _take_back_accepted(store: Store, caller: Caller, row: Proposal, reason: str, at: str) -> RetractResult:
-    """Take back an accepted admit, link, archive, merge or split its curator has not carried out yet: its row again,
+    """Take back an accepted admit, edit, archive, merge or split its curator has not carried out yet: its row again,
     withdrawn. One carried out stands, and the refusal says what undoes it."""
     if caller.kind != "person":
         raise NotAllowed(f"retract: {caller.name} is {KIND_WORDS.get(caller.kind, caller.kind)}, and {row.id} is "
@@ -618,7 +650,7 @@ ASKS = {  # the changes a sorted sentence may ask for, each with what it means; 
     "article.instruct": "asks how this article reads from now on: what to leave out, what to call someone, what to lead "
                         "with, including when it names a part of the article",
     "article.admit": "asks to bring this article into the wiki's working set, or back into it",
-    "article.link": "asks to add, fix or take off a key of this article, or a link between it and another article",
+    "article.edit": "asks to add, fix or take off a key of this article, or a link between it and another article",
     "article.archive": "asks to close or retire this article now",
     "article.merge": "asks to treat this article and another it names as one thing, now",
     "article.split": "asks to undo a merge of this article, now",
@@ -933,62 +965,66 @@ def _holds(store: Store, id: str, token: str) -> None:
         raise Claimed(f"{id} was taken over by another process, as this one's claim lapsed while it extracted")
 
 
-def _withdraw(extraction: Extraction, id: str, facts: list[Fact]) -> None:
-    """Retract every fact of a record taken back that still stands: those its extraction gave, and any the layer
-    holds of it. A retract of a fact already retracted changes nothing."""
-    for fact in [*facts, *extraction.facts(record=id, latest=False)]:
-        if fact.status in ("current", "superseded", "contradicted"):
-            extraction.retract(fact.id)
+def _revoke(extraction: Extraction, id: str) -> list[str]:
+    """Take back a told record: withdraw it, so a fact another record also states stands, then retract each fact only
+    it stated, as a caller took it back, which a take-back cut partway left replaced and not yet retracted. Gives
+    their ids."""
+    extraction.withdraw(TOLD, id)
+    taken = [f.id for f in extraction.facts(source=TOLD, record=id, latest=False) if f.status != "retracted"]
+    for fact_id in taken:
+        extraction.retract(fact_id)
+    return taken
 
 
-def _drop_own(store: Store, extraction: Extraction, facts: list[Fact]) -> None:
+def _drop_own(extraction: Extraction, id: str, facts: list[Fact], theirs: bool) -> None:
     """Retract the facts a holder's own extraction gave once its claim was taken over, as one stopped or asleep past
-    its lapse: the record's facts are the new holder's, or none when it was taken back meanwhile. A fact another
-    holder linked, as a layer that gives the same fact the same id may give, is that holder's and stands."""
-    mine = [f.id for f in facts if not store.articles_of(f.id)]
-    for fact in extraction.facts(ids=mine) if mine else []:
-        if fact.status in ("current", "superseded", "contradicted"):
+    its lapse. Once the new holder settled the record, `theirs`, facts that are all the record holds are the ones it
+    gave too, as a layer that gives an unchanged record's facts back gives them, and stand. A fact another record
+    states stands too, since a retract takes it back for every record."""
+    mine = {f.id for f in facts}
+    if theirs and {f.id for f in extraction.facts(source=TOLD, record=id)} <= mine:
+        return
+    for fact in extraction.facts(ids=sorted(mine)) if mine else []:
+        if fact.status != "retracted" and {fact.record, *(q.record for q in fact.quotes if q.record)} == {id}:
             extraction.retract(fact.id)
 
 
 def extract_told(store: Store, extraction: Extraction, record: Record, at: str, held: str = "",
                  clock: Clock = system_clock) -> list[str]:
-    """Turn a told record into facts, link each to the record's target and to what it names, and give their ids. A
-    sorted record gives facts of its fact parts alone, so what it asked for is never read as something it stated.
+    """Turn a told record into facts, which its target reads, and give their ids. A sorted record gives facts of its
+    fact parts alone, so what it asked for is never read as something it stated.
 
-    The record waits on `RETRY` from the write that kept it, and leaves it in the write that links its facts, so a
+    The record waits on `RETRY` from the write that kept it, and leaves it in the write that settles it, so a
     process that ends at any step between leaves it for a later pass. Its extraction is claimed for the process first,
     or `held` is the claim the caller took, so no two extract it at once: `Claimed` when another holds it or it waits
     no more. The claim is renewed by `clock` while the extraction runs. A holder whose claim lapsed, as one stopped or
     asleep, pays for no extraction once it knows, and one that learns it after its extraction retracts the facts that
     extraction gave and raises `Claimed`: the record is the new holder's, or taken back. Whether the claim is still
-    its own and whether the record still waits are read in the one write that links, so no takeover lands between.
+    its own and whether the record still waits are read in the one write that settles it, so no takeover lands
+    between.
     Only a retract takes a claimed record off `RETRY`: its facts are retracted before its claim is given back, so a
     process cut between leaves the claim for `settle_told`."""
     token, settled, taken_back = held or _take(store, record.id, datetime.fromisoformat(at)), False, False
     try:
-        article = _article(store, str(record.fields.get("target") or ""))
         words = _fact_words(record)
         with _renewing(store, record.id, token, clock):
             _holds(store, record.id, token)
             facts = extraction.extract(record if words == record.body else replace(record, body=words)).facts
         with store.exclusive():
             lost = ((store.state(CLAIMED) or {}).get(record.id) or {}).get("by") != token
-            taken_back = not lost and record.id not in (store.state(RETRY) or [])  # a retract that came since
+            waits = record.id in (store.state(RETRY) or [])
+            taken_back = not lost and not waits  # a retract that came since
+            theirs = lost and not waits and not was_retracted(record, retracted_records(store))
             if not lost and not taken_back:
-                for fact in facts:
-                    if article is not None:
-                        link_to(store, fact.id, [article.identity.id], at, how=RECORD)
-                    link(store, fact, record, at=at)
                 store.set_state(RETRY, [w for w in store.state(RETRY) or [] if w != record.id])
                 _let_go(store, record.id, token)
                 settled = True
         if lost:
-            _drop_own(store, extraction, facts)
+            _drop_own(extraction, record.id, facts, theirs)
             raise Claimed(f"{record.id} was taken over by another process, as this one's claim lapsed while it "
                           "extracted")
         if taken_back:
-            _withdraw(extraction, record.id, facts)
+            _revoke(extraction, record.id)
             _let_go(store, record.id, token)
             settled = True
     finally:
@@ -1010,7 +1046,7 @@ def settle_told(store: Store, extraction: Extraction, now: datetime) -> dict[str
         if id in (store.state(RETRY) or []) or _lives(claim, now):
             continue
         try:
-            _withdraw(extraction, id, [])
+            _revoke(extraction, id)
             with store.exclusive():
                 claims = store.state(CLAIMED) or {}
                 if claims.get(id) == claim:
@@ -1065,7 +1101,7 @@ def _keep_facts(store: Store, extraction: Extraction | None, record: Record, at:
                 try:
                     if record.id in (store.state(RETRY) or []):
                         said = "so another process took it over, and it or a later pass extracts its facts"
-                    elif extraction.facts(record=record.id):
+                    elif extraction.facts(source=record.source, record=record.id):
                         said = "so another process took it over and gave its facts"
                     else:
                         said = "and it was taken back meanwhile, so none of its facts stand"
@@ -1099,19 +1135,31 @@ MAX_TELL_CHARS = 50_000
 MERGE_WORDS = re.compile(r"^(?:please\s+)?merge\s+(?:this|it)\s+(?:with|into)\s+", re.IGNORECASE)
 
 
-CURATED = {"article.admit": "admitted", "article.link": "linked", "article.archive": "archived",
+CURATED = {"article.admit": "admitted", "article.edit": "edited", "article.archive": "archived",
            "article.merge": "merged", "article.split": "split"}  # the acts a collection's curator carries out
 
 
 def _curated(root: Path | None, collection: str, kind: str) -> None:
     """Refuse an act into a collection of the workspace at `root` that no curator keeps, since none would carry it
     out. With no `root`, the store alone, nothing is refused."""
-    if root is not None and not (root / "agents" / collection / "curator.md").is_file():
+    if not _kept(root, collection):
         raise InputError(f"tell: articles/{collection} has no curator, so nothing is {CURATED[kind]} there")
 
 
-def _planned(store: Store, kind: str, target: str | None, text: str, extraction: Extraction | None = None,
-             root: Path | None = None) -> tuple[str, dict[str, Any]]:
+def _kept(root: Path | None, collection: str) -> bool:
+    """Whether a curator keeps `collection` of the workspace at `root`, or with no `root` may."""
+    return root is None or (root / "agents" / collection / "curator.md").is_file()
+
+
+def _at_once(caller: Caller, kind: str, article: Identity, leftover: Callable[[Identity], bool] | None) -> bool:
+    """Whether a caller's `kind` on `article` is carried out at once where no curator keeps its collection: the
+    article a one-article agent made is archived once `leftover` says no agent writes it, and admitted back."""
+    return caller.kind == "person" and (kind == "article.admit" and made_by_its_agent(article) or
+                                        kind == "article.archive" and leftover is not None and leftover(article))
+
+
+def _planned(store: Store, caller: Caller, kind: str, target: str | None, text: str, extraction: Extraction | None,
+             root: Path | None, leftover: Callable[[Identity], bool] | None) -> tuple[str, dict[str, Any]]:
     """The target and payload of a proposal a tell files, checked before anything is written."""
     target = (target or "").strip()
     if kind == "article.instruct":
@@ -1126,23 +1174,21 @@ def _planned(store: Store, kind: str, target: str | None, text: str, extraction:
     if kind == "article.admit":
         article = _article(store, target)
         if article is not None:
-            _curated(root, article.identity.collection, kind)
+            if not _at_once(caller, kind, article.identity, leftover):
+                _curated(root, article.identity.collection, kind)
             return article.identity.id, {}
         id, collection, title = _admitted(target, {})
         _curated(root, collection, kind)
         _refuse_secret(store, id)
         return id, {"title": title} if title else {}
-    if kind in ("article.archive", "article.merge", "article.split", "article.link"):
+    if kind in ("article.archive", "article.merge", "article.split", "article.edit"):
         article = _article(store, target)
         if article is None:
             raise InputError(f"tell: target {target} is no article: find it first")
-        _curated(root, article.identity.collection, kind)
-        if kind == "article.link":
+        if not _at_once(caller, kind, article.identity, leftover):
+            _curated(root, article.identity.collection, kind)
+        if kind in ("article.edit", "article.split"):
             return article.identity.id, {"text": text}
-        if kind == "article.split" and article.identity.id not in redirects(store):
-            raise InputError(f"tell: {article.identity.id} is not merged into another article, so there is nothing to split")
-        if kind == "article.split":
-            return article.identity.id, {"from": redirects(store)[article.identity.id]}
         if kind == "article.merge":
             other = _other(store, article, text)
             return article.identity.id, {"with": other}
@@ -1175,14 +1221,15 @@ def _other(store: Store, article: Article, text: str) -> str:
 
 
 def _file(store: Store, extraction: Extraction | None, caller: Caller, kind: str, planned: tuple[str, dict[str, Any]],
-          record: Record, at: str, result: TellResult) -> None:
-    """File one proposal a tell gives, citing its record. A caller's is accepted as it is sent: its admit, link,
-    archive, merge or split is carried out by the collection's curator on its next run, and anything else is applied
-    at once. An agent's or an app's waits for a caller."""
+          record: Record, at: str, result: TellResult, root: Path | None = None) -> None:
+    """File one proposal a tell gives, citing its record. A caller's is accepted as it is sent: its admit, edit,
+    archive, merge or split is carried out by the collection's curator on its next run, and anything else, or one in a
+    collection of the workspace at `root` no curator keeps, which only `_at_once` lets through, is applied at once. An
+    agent's or an app's waits for a caller."""
     proposal = Proposal(_new_id("p"), kind, planned[0], caller, at, planned[1], [record.id])
     if caller.kind != "person":
         result.notes.append(f"Filed {proposal.id}, {kind} of {proposal.target}: awaiting review by a caller.")
-    elif kind in APPLIES:
+    elif kind in APPLIES and _kept(root, planned[0].rpartition("/")[0]):
         proposal = replace(proposal, status=ACCEPTED, decided_by=caller, decided_at=at)
         result.notes.append(f"Accepted {proposal.id}, {kind.partition('.')[2]} of {proposal.target}: its curator "
                             "carries it out on its next run.")
@@ -1194,59 +1241,11 @@ def _file(store: Store, extraction: Extraction | None, caller: Caller, kind: str
     result.proposals.append(proposal.id)
 
 
-def admit_by_hand(store: Store, extraction: Extraction | None, caller: Caller, collection: str, name: str, *,
-                  clock: Clock = system_clock) -> TellResult:
-    """A caller's admit of `name` into `collection`, as `cerebro admit` files it: its target is the slug of the name,
-    and its title the name as the caller wrote it, slashes and all. It is filed as a tell's admit is, on a record of
-    what the caller said, accepted, and its curator finds which thing the name means and carries it out. Only this
-    command and a tell's admit of a target written as a name, such as `things/Pat Quill`, set the title so."""
-    check_caller(caller)
-    if caller.kind != "person":
-        raise NotAllowed(f"admit by hand is a caller's: {caller.name} files an admit with tell")
-    name = name.strip()
-    id = f"{collection}/{_slug(name)}"
-    if not _slug(name) or not collection:
-        raise InputError(f"admit {collection}/{name}: it names nothing an article could be called")
-    _refuse_secret(store, id)
-    payload: dict[str, Any] = {"title": name}
-    at = stamp(clock())
-    record = Record(id=_new_id("r"), source=TOLD, revision="1", at=at, body=f"admit {collection}/{name}", by=caller,
-                    fields={"target": id, "as": "proposal", "kind": "article.admit"})
-    store.keep(record)
-    result = TellResult(record.id)
-    _file(store, extraction, caller, "article.admit", (id, payload), record, at, result)
-    return result
-
-
-def archive_by_hand(store: Store, extraction: Extraction | None, caller: Caller, article: str, *,
-                    clock: Clock = system_clock, root: Path | None = None) -> TellResult:
-    """A caller's archive of `article`, by its id, as `cerebro archive` files it. It is filed as a tell's archive is,
-    on a record of what the caller said, accepted, and its curator carries it out on its next run: the article
-    leaves the working set, and its file, facts and parts stay."""
-    check_caller(caller)
-    if caller.kind != "person":
-        raise NotAllowed(f"archive by hand is a caller's: {caller.name} files an archive with tell")
-    found = store.article(_path(article))
-    if found is None:
-        raise InputError(f"archive {article}: there is no article {article}")
-    try:
-        _curated(root, found.identity.collection, "article.archive")
-    except InputError as error:
-        raise InputError(f"archive {article}: {str(error).removeprefix('tell: ')}") from error
-    at = stamp(clock())
-    id = found.identity.id
-    record = Record(id=_new_id("r"), source=TOLD, revision="1", at=at, body=f"archive {id}", by=caller,
-                    fields={"target": id, "as": "proposal", "kind": "article.archive"})
-    store.keep(record)
-    result = TellResult(record.id)
-    _file(store, extraction, caller, "article.archive", (id, {}), record, at, result)
-    return result
-
-
 def tell(store: Store, extraction: Extraction | None, caller: Caller, text: str, target: str | None = None,
          as_: str | None = None, kind: str | None = None, *, clock: Clock = system_clock,
          decider: Decider | None = None, ledger: Ledger | None = None,
-         decision_model: ModelSpec | None = None, root: Path | None = None) -> TellResult:
+         decision_model: ModelSpec | None = None, root: Path | None = None,
+         leftover: Callable[[Identity], bool] | None = None) -> TellResult:
     """Tell the workspace something. It becomes a first-party record, then facts, proposals, or both, and edits no
     article.
 
@@ -1260,7 +1259,8 @@ def tell(store: Store, extraction: Extraction | None, caller: Caller, text: str,
     the workspace's folder, where an ejected `tell-sort` prompt takes the bundled one's place.
 
     A fact's record goes to the facts layer, and its facts link to `target`. A proposal files one row of `kind`, `article.instruct` when none is
-    given, and a caller's is accepted as it is sent. Everything is checked before the record is written, so a
+    given, and a caller's is accepted as it is sent, or carried out at once as `_at_once` says, `leftover` naming the
+    articles a one-article agent left behind. Everything is checked before the record is written, so a
     refused tell leaves nothing behind.
     """
     check_caller(caller)
@@ -1276,7 +1276,7 @@ def tell(store: Store, extraction: Extraction | None, caller: Caller, text: str,
         raise NotAllowed(f"tell: {caller.name} is a source, and a source speaks through its connector: list the "
                          "record there")
     if as_ or kind:
-        return _tell_as(store, extraction, caller, text, target, as_ or "proposal", kind, clock, root)
+        return _tell_as(store, extraction, caller, text, target, as_ or "proposal", kind, clock, root, leftover)
     why = "this workspace has no decision model to sort a tell into facts and proposals"
     if decider is not None:
         article = _article(store, target)
@@ -1289,12 +1289,13 @@ def tell(store: Store, extraction: Extraction | None, caller: Caller, text: str,
         except _Unsorted as error:
             why = f"the sort did not run: {error}"
         else:
-            return _tell_sorted(store, extraction, caller, text, target, parts, record, clock, root)
+            return _tell_sorted(store, extraction, caller, text, target, parts, record, clock, root, leftover)
     return TellResult(None, returned=[text], notes=[f"Kept nothing, since {why}: {ASK_BACK}."])
 
 
 def _tell_as(store: Store, extraction: Extraction | None, caller: Caller, text: str, target: str | None, lane: str,
-             kind: str | None, clock: Clock, root: Path | None) -> TellResult:
+             kind: str | None, clock: Clock, root: Path | None,
+             leftover: Callable[[Identity], bool] | None) -> TellResult:
     """A tell whose lane is given: a fact, or one proposal of `kind`."""
     _may_tell(caller, lane, None)
     if lane == FACT and kind:
@@ -1306,10 +1307,9 @@ def _tell_as(store: Store, extraction: Extraction | None, caller: Caller, text: 
         if kind not in KINDS:
             raise InputError(f"tell: kind {kind} is not one of {', '.join(KINDS)}: pass one of those")
         _may_tell(caller, lane, kind)
-        planned = _planned(store, kind, target, text, extraction, root)
+        planned = _planned(store, caller, kind, target, text, extraction, root, leftover)
         if kind in RETRACTS:
             _may_take_back(store, extraction, caller, planned[0], "tell")
-        _may_file(store, caller, kind, planned)
     elif target:
         article = _article(store, target)
         if article is None:
@@ -1321,16 +1321,22 @@ def _tell_as(store: Store, extraction: Extraction | None, caller: Caller, text: 
     if article is not None and article.identity.title:
         fields["subject"] = article.identity.title
     record = Record(id=_new_id("r"), source=TOLD, revision="1", at=at, body=text, by=caller, fields=fields,
-                    extract="facts" if lane == FACT else "")
+                    extract="facts" if lane == FACT else "", **_targets_keys(article))
     result = TellResult(record.id)
     if lane == FACT:
         token = _keep(store, record, at)
         _keep_facts(store, extraction, record, at, result, token, clock)
     else:
         held = _HeldFacts(extraction) if extraction is not None else None
-        _keep(store, record, at, lambda: _file(store, held, caller, str(kind), planned, record, at, result))
+        _keep(store, record, at, lambda: _file(store, held, caller, str(kind), planned, record, at, result, root))
         _released(store, held)
     return result
+
+
+def _targets_keys(article: Article | None) -> dict[str, Any]:
+    """The keys a tell carries: its target article's, as the article holds them when told, so its facts reach what
+    they reach. A tell with no target carries none."""
+    return {"keys": {key: list(values) for key, values in (article.identity.keys if article is not None else {}).items()}}
 
 
 def _count(n: int) -> str:
@@ -1338,7 +1344,8 @@ def _count(n: int) -> str:
 
 
 def _tell_sorted(store: Store, extraction: Extraction | None, caller: Caller, text: str, target: str | None,
-                 parts: list[_Part], id: str, clock: Clock, root: Path | None) -> TellResult:
+                 parts: list[_Part], id: str, clock: Clock, root: Path | None,
+                 leftover: Callable[[Identity], bool] | None) -> TellResult:
     """File what a sort made of a tell, each part checked as a tell of its own lane would be, before anything is
     written. A part refused is handed back with its line, and the record is kept whole when any part stands. When
     none does, nothing is written."""
@@ -1355,10 +1362,9 @@ def _tell_sorted(store: Store, extraction: Extraction | None, caller: Caller, te
                     raise InputError(f"tell: target {target} is no article: find it first, or leave target out")
                 stated.append(part)
             else:
-                planned = _planned(store, part.kind, target, part.text, extraction, root)
+                planned = _planned(store, caller, part.kind, target, part.text, extraction, root, leftover)
                 if part.kind in RETRACTS:
                     _may_take_back(store, extraction, caller, planned[0], "tell")
-                _may_file(store, caller, part.kind, planned)
                 asked.append((part, planned))
         except (InputError, NotAllowed) as error:
             part.line = f"Filed nothing for {_quoted(part.text)}: {str(error).removeprefix('tell: ')}."
@@ -1374,7 +1380,7 @@ def _tell_sorted(store: Store, extraction: Extraction | None, caller: Caller, te
     if article is not None and article.identity.title:
         fields["subject"] = article.identity.title
     record = Record(id=id, source=TOLD, revision="1", at=at, body=text, by=caller, fields=fields,
-                    extract="facts" if stated else "")
+                    extract="facts" if stated else "", **_targets_keys(article))
     result = TellResult(record.id, returned=returned)
     result.notes.append(f"Sorted {record.id} sentence by sentence: {_count(len(stated))} to facts, "
                         f"{_count(len(asked))} to proposals, {_count(len(returned))} handed back.")
@@ -1383,7 +1389,7 @@ def _tell_sorted(store: Store, extraction: Extraction | None, caller: Caller, te
 
     def filed() -> None:
         for part, planned in asked:
-            _file(store, held, caller, part.kind, planned, record, at, result)
+            _file(store, held, caller, part.kind, planned, record, at, result, root)
 
     token = _keep(store, record, at, filed)
     if stated:
@@ -1400,10 +1406,6 @@ MAX_DECIDE = 500
 
 class _NotApplied(CerebroError):
     """An accept whose change could not be made: nothing of it is written."""
-
-
-class _Refused(CerebroError):
-    """A decide one id of which could not be decided as asked: raised to undo the rest."""
 
 
 class _HeldFacts:
@@ -1477,13 +1479,22 @@ def _fault(store: Store, caller: Caller, id: str, row: Proposal | None, root: Pa
     return None
 
 
+def stated(store: Store, row: Proposal) -> bool:
+    """Whether a row states its act in full, so a yes applies it as it stands: one of a curator's acts, never a tell,
+    which is words and cites its record, filed by its own collection's curator. Any other admit, edit, archive,
+    merge or split asks for judgment, which the collection's curator gives."""
+    return row.by.name == f"{row.target.rpartition('/')[0]}/curator" and row.by.kind == "agent" and not any(
+        store.record(id) is not None for id in row.cites)
+
+
 def _accept(store: Store, extraction: Extraction | None, caller: Caller, decision: Decision, row: Proposal,
             at: str) -> str:
-    """Accept one row, with the waiting rows it cites, and say what it did. An admit, link, archive, merge or split is
-    left for its collection's curator to carry out, its `applied` empty, and anything else is applied now."""
+    """Accept one row, with the waiting rows it cites, and say what it did. An ask, an admit, edit, archive, merge or
+    split that does not state itself, is left for its collection's curator to carry out, its `applied` empty, and
+    anything else is applied now."""
     decided = replace(row, status=ACCEPTED, decided_by=caller, decided_at=at, decision_reason=decision.reason)
     note = "its curator carries it out on its next run."
-    if row.kind not in APPLIES:
+    if row.kind not in APPLIES or stated(store, row):
         try:
             decided.applied, note = _apply(store, extraction, decided, at)
         except CerebroError as error:
@@ -1492,7 +1503,7 @@ def _accept(store: Store, extraction: Extraction | None, caller: Caller, decisio
     for p in _cited(store, row):
         propose(store, replace(p, status=ACCEPTED, decided_by=caller, decided_at=at,
                                decision_reason=decision.reason or row.reason, applied=decided.applied))
-    return f"Accepted {row.id}: {note}" if row.kind in APPLIES else f"Accepted {row.id}. {note}"
+    return f"Accepted {row.id}. {note}" if decided.applied else f"Accepted {row.id}: {note}"
 
 
 def _reject(store: Store, extraction: Extraction | None, caller: Caller, decision: Decision, row: Proposal,
@@ -1532,8 +1543,8 @@ def _cited(store: Store, row: Proposal) -> list[Proposal]:
 
 def _decided(store: Store, extraction: Extraction | None, caller: Caller, entries: list[tuple[Decision, bool]],
              at: str, root: Path | None) -> DecideResult:
-    """Decide each entry in turn, on the store as the ones before it leave it, and give each id's answer: run inside
-    one exclusive block, which the caller undoes when one is not decided."""
+    """Decide each entry in turn, on the store as the ones before it leave it, and give each id's answer: each lands
+    or fails on its own, and one that fails leaves nothing of itself written."""
     result = DecideResult()
     start = {p.id: p for p in proposals(store)}
     for decision, yes in entries:
@@ -1547,11 +1558,14 @@ def _decided(store: Store, extraction: Extraction | None, caller: Caller, entrie
         if fault := _fault(store, caller, id, row, root, yes):
             result.answers[id], result.notes[id] = fault
             continue
+        held = (len(extraction.withdrawn), len(extraction.rows)) if isinstance(extraction, _HeldFacts) else None
         try:
             with store.exclusive():
                 note = _accept(store, extraction, caller, decision, row, at) if yes else \
                     _reject(store, extraction, caller, decision, row, at)  # type: ignore[arg-type]
         except _NotApplied as error:
+            if held is not None:  # what it would have withdrawn from the facts layer goes with it
+                del extraction.withdrawn[held[0]:], extraction.rows[held[1]:]  # type: ignore[union-attr]
             result.answers[id], result.notes[id] = "failed", f"{id} was not decided: {error}"
             continue
         if decision.reason.strip():
@@ -1560,39 +1574,15 @@ def _decided(store: Store, extraction: Extraction | None, caller: Caller, entrie
     return result
 
 
-def _sunk(store: Store, result: DecideResult, entries: list[tuple[Decision, bool]]) -> list[str]:
-    """The ids of a decide that were not decided as asked: any but one decided, or one that stood already as
-    asked."""
-    asked = {d.id: ACCEPTED if yes else REJECTED for d, yes in entries}
-    state = {p.id: p.status for p in proposals(store) if p.id in asked}
-    return [id for id, said in result.answers.items()
-            if said != "decided" and not (said == "already decided" and state.get(id) == asked[id])]
-
-
 def _land(store: Store, extraction: Extraction | None, caller: Caller, entries: list[tuple[Decision, bool]],
-          clock: Clock, curators: Path | None,
-          measure: Callable[[Callable[[], None]], None] | None = None) -> DecideResult:
-    """Decide `entries` in one write that lands whole or not at all, run by `measure` when given, then withdraw the
-    facts its retracts took back."""
+          clock: Clock, curators: Path | None) -> DecideResult:
+    """Decide `entries`, each landing or failing on its own, in one write, then withdraw the facts its retracts took
+    back."""
     at = stamp(clock())
     held = _HeldFacts(extraction) if extraction is not None else None
-    result = DecideResult()
-
-    def write() -> None:
-        nonlocal result
+    try:
         with store.exclusive():
             result = _decided(store, held, caller, entries, at, curators)  # type: ignore[arg-type]
-            if sunk := _sunk(store, result, entries):
-                raise _Refused(", ".join(sunk))
-
-    try:
-        write() if measure is None else measure(write)
-    except _Refused as refused:
-        for id, said in result.answers.items():
-            if said == "decided":
-                result.answers[id], result.notes[id] = "not decided", (
-                    f"{id} was not decided, since {refused} could not be, and a decide lands whole or not at all")
-        return result
     except Exception as error:
         if isinstance(error, CerebroError) and not isinstance(error, StoreError):
             raise
@@ -1613,15 +1603,13 @@ def _land(store: Store, extraction: Extraction | None, caller: Caller, entries: 
 
 def decide(store: Store, caller: Caller, accept: list[str | Decision] | None = None,
            reject: list[str | Decision] | None = None, *, extraction: Extraction | None = None,
-           clock: Clock = system_clock, root: Path | None = None, curators: Path | None = None,
-           measure: Callable[[Callable[[], None]], None] | None = None) -> DecideResult:
-    """Accept or reject proposals, each by its id or by a `Decision` with a reason, in one write that lands whole or
-    not at all: when one id cannot be decided as asked, none is, and the answers say which and why. An id that
-    stands already as asked changes nothing and sinks nothing. Each decision is a new row of the `proposals` log for
-    that id. An accepted admit, link, archive, merge or split is carried out by its collection's curator on its next
-    run, and any other is applied now. An id in both lists, or more than 500 ids, refuses the whole call before
+           clock: Clock = system_clock, root: Path | None = None, curators: Path | None = None) -> DecideResult:
+    """Accept or reject proposals, each by its id or by a `Decision` with a reason: each lands or fails on its own,
+    and the answers say which and why. An id that stands already as asked changes nothing. Each decision is a new row of the `proposals` log for
+    that id. An accepted admit, edit, archive, merge or split that asks for judgment is carried out by its
+    collection's curator on its next run, and any other is applied now. An id in both lists, or more than 500 ids, refuses the whole call before
     anything is written. Which rows a curator decides is read from the curator files under `curators`, the
-    workspace's root, or `root` when it is not given, as `_may_decide` reads them. `measure` runs the write."""
+    workspace's root, or `root` when it is not given, as `_may_decide` reads them."""
     check_caller(caller)
     entries = [(d if isinstance(d, Decision) else Decision(str(d)), True) for d in accept or []]
     entries += [(d if isinstance(d, Decision) else Decision(str(d)), False) for d in reject or []]
@@ -1636,10 +1624,16 @@ def decide(store: Store, caller: Caller, accept: list[str | Decision] | None = N
     if both:
         raise InputError(f"decide: {', '.join(both)} is in both accept and reject, so nothing was decided: put each "
                          "id in one list")
-    return _land(store, extraction, caller, entries, clock, curators or root, measure=measure)
+    return _land(store, extraction, caller, entries, clock, curators or root)
 
 
 # -- review ---------------------------------------------------------------------------------------------------------
+
+def _stated(p: Proposal) -> str:
+    """What a row states of its article, as accepting it writes it."""
+    front = p.payload.get("frontmatter")
+    return f", as {json.dumps(front, ensure_ascii=False, sort_keys=True)}" if front else ""
+
 
 def _change(store: Store, extraction: Extraction | None, p: Proposal) -> str:
     """What accepting a proposal would change, in one line."""
@@ -1656,9 +1650,8 @@ def _change(store: Store, extraction: Extraction | None, p: Proposal) -> str:
                 f"so {into} joins the working set again" if now is not None else
                 f"so {into} becomes a new article in the working set")
         else:
-            said = f"{id} joins the working set again" if found else f"{id} becomes a new article in the working set"
-        if words := str(p.payload.get("instructions") or ""):
-            said += f', and {p.by.name} instructs its writers, until a person gives theirs: "{words}"'
+            said = (f"{id} is in the working set already" if found and found.identity.status == "active" else
+                    f"{id} joins the working set again" if found else f"{id} becomes a new article in the working set")
         return said
     if p.kind == "article.archive":
         from .curate import moot_archive  # imported here, as in `_apply`
@@ -1678,20 +1671,14 @@ def _change(store: Store, extraction: Extraction | None, p: Proposal) -> str:
                     "something new about them arrives")
         back = brought_back(store, p.target, str(p.payload.get("with", "")))
         return (f"{p.target} and {p.payload.get('with', '?')} become one article: {p.target}, the first named, stays, "
-                "and the other's keys and facts lead there" + (f"; {back}" if back else ""))
-    if p.kind == "article.link" and p.payload.get("text"):
+                "and the other's path leads there" + (f"; {back}" if back else "") + _stated(p))
+    if p.kind in ("article.edit", "article.split") and p.payload.get("text"):
         return f'{p.target}: its curator works out the change from "{p.payload["text"]}"'
-    if p.kind == "article.link":
-        keys, wrong = dict(p.payload.get("keys") or {}), dict(p.payload.get("wrong") or {})
-        done = [f"{k} {v} added" for k, vs in keys.items() for v in vs or []] + \
-            [f"{k} taken off" for k, vs in keys.items() if vs is None] + \
-            [f"{k} {v} taken off" for k, vs in wrong.items() for v in vs] + \
-            [f"link {x} added" for x in p.payload.get("linked") or []] + \
-            [f"link {x} taken off" for x in p.payload.get("unlinked") or []]
-        return f"{p.target}: {', '.join(done) or 'nothing changes'}"
+    if p.kind == "article.edit":
+        return f"{p.target} changes{_stated(p)}"
     if p.kind == "article.split":
-        into = redirects(store).get(_path(p.target), "the article it was merged into")
-        return f"{p.target} is split back out of {into}"
+        into = [str(new.get("article")) for new in p.payload.get("into") or [] if isinstance(new, dict)]
+        return f"{p.target} is split, into {', '.join(into) or 'nothing new'}{_stated(p)}"
     if p.kind == "article.instruct":
         return f'{p.target} gets an instruction for its writers: "{p.payload.get("text", "")}"'
     if p.kind == "fact.retract":
@@ -1716,7 +1703,10 @@ def review(store: Store, caller: Caller | None = None, *, extraction: Extraction
     accepting it would change, and why it was asked, with who asked and what it cites. With the workspace's `root`,
     a curator is given the rows `_may_decide` reads its file to give it."""
     deciding = caller or OWNER
-    found = []
+    found, answered = [], {}
+    for q in proposals(store):
+        for id in q.cites:
+            answered.setdefault(id, []).append(q.id)
     for p in proposals(store, WAITING):
         if not _may_decide(store, deciding, p, root):
             continue
@@ -1728,5 +1718,5 @@ def review(store: Store, caller: Caller | None = None, *, extraction: Extraction
             from .expiry import record_title
 
             title = record_title(store, p.target)
-        found.append(Review(p, _change(store, extraction, p), why, title))
+        found.append(Review(p, _change(store, extraction, p), why, title, answered.get(p.id, [])))
     return found

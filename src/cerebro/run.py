@@ -60,8 +60,8 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from . import prompts
 from .agent import Agent, Budget
 from .apps import ToolError
-from .budget import METER, BudgetSpent, MeterTurn, RoundCut, Stopped, cancelling
-from .clock import Clock, stamp, system_clock
+from .budget import METER, SPENDING, BudgetSpent, MeterTurn, RoundCut, Spending, Stopped, cancelling
+from .clock import Clock, pinned, stamp, system_clock
 from .errors import ArgumentsRefused, CerebroError
 from .evidence import Evidence
 from .file import File
@@ -378,7 +378,7 @@ def opening(agent: Agent, evidence: list[Evidence], now: datetime, root: Path | 
     masked by `mask` when given."""
     parts = [f"## {_data(entry.heading, mask)}\n\n"
              + "\n".join(_data(line, mask) for line in entry.lines or ["Nothing matched."]) for entry in evidence]
-    text = prompts.fill("evidence", root, today=f"{now:%a %b %d, %Y}", evidence="\n\n".join(parts))
+    text = prompts.fill("evidence", root, today=f"{pinned(now):%a %b %d, %Y}", evidence="\n\n".join(parts))
     return text if agent.role == "curator" else f"{WRITES.format(_data(agent.target, mask))}\n\n{text}"
 
 
@@ -1221,27 +1221,32 @@ class _Cut(Exception):
         self.response = response
 
 
+def _held_to() -> list[MeterTurn | Spending]:
+    """What each model call of the run is held to: a first-run round's meter, then the day's cap of its job."""
+    return [held for held in (METER.get(), SPENDING.get()) if held is not None]
+
+
 class _Tries:
     """A run's tries of its requests to a provider, as `models.Tried` is told of them: each try again is checked
-    against its meter's cap before it starts, and each try that failed is held as spent, at what its stream counted,
-    or with no count, at what the run holds, as the provider bills what it read."""
+    against what the run is held to before it starts, and each try that failed is held as spent, at what its stream
+    counted, or with no count, at what the run holds, as the provider bills what it read."""
 
-    def __init__(self, metered: MeterTurn | None, name: str, room: _Room):
-        self.metered, self.name, self.room = metered, name, room
+    def __init__(self, held: list[MeterTurn | Spending], name: str, room: _Room):
+        self.held, self.name, self.room = held, name, room
         self.failed: list[Any] = []
 
     def again(self) -> None:
-        if self.metered is not None:
-            self.metered.before()
+        for held in self.held:
+            held.before()
 
     def spent(self, tokens: Any) -> None:
         from pydantic_ai.usage import RequestUsage
 
         usage = tokens or RequestUsage()
         self.failed.append(usage if usage.input_tokens else replace(usage, input_tokens=self.room.held))
-        if self.metered is not None:
-            provider, _, wire = self.name.partition(":")
-            self.metered.add(cost(provider, wire, self.failed[-1]))
+        provider, _, wire = self.name.partition(":")
+        for held in self.held:
+            held.add(cost(provider, wire, self.failed[-1]))
 
 
 @dataclass
@@ -1261,13 +1266,13 @@ def _guarded(room: _Room, takes: _Candidates, asked: _Asked, masks: Masks | None
     from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, ToolCallPart, UserPromptPart
 
     hooks = Hooks()
-    metered = METER.get()  # the run's turn of a meter, as a first-run round holds its curators to one cap
+    metered = _held_to()  # a first-run round's meter and the day's cap, each checked before every request
     provider, _, wire = name.partition(":")
     own = {hand_in(takes.agent), NOTHING}
 
     @hooks.on.before_model_request
     async def hold_room(ctx: Any, request: Any) -> Any:
-        """End the run in place of a request past its budget, one its meter's cap refuses, or, when the editor never
+        """End the run in place of a request past its budget, one a cap it is held to refuses, or, when the editor never
         spoke, a second ask to hand in: after a second reply in text, or a second reply that calls only the hand-in,
         each counted on its own. Tell a curator ahead of its turn, once, that its room is short while it still has
         its tools, offer only the hand-in once no tool may run, and mask what the request holds, as it leaves for the
@@ -1278,8 +1283,8 @@ def _guarded(room: _Room, takes: _Candidates, asked: _Asked, masks: Masks | None
         if takes.writes and takes.held is None and again > 1:  # the editor's retry is its own, taken when it spoke
             ctx.messages.pop()  # never sent: the run ends on the reply before it, as at the loop's own limit
             raise UnexpectedModelBehavior(f"{OUTPUT_RETRIES} (1)")
-        if metered is not None:
-            metered.before()  # past the cap the round set: the run stops here, and keeps what its turns spent
+        for held in metered:  # past a cap: the run stops here, and keeps what its turns spent
+            held.before()
         if any(isinstance(m, ModelResponse) for m in request.messages) and room.spent():
             raise _OverBudget(f"the run holds {room.held} tokens, its budget of {room.budget}, counted once each: "
                               "its opening, each reply of the model and each tool reply")
@@ -1301,8 +1306,8 @@ def _guarded(room: _Room, takes: _Candidates, asked: _Asked, masks: Masks | None
     async def hold_output(ctx: Any, *, request_context: Any, response: ModelResponse) -> ModelResponse:
         asked.asking -= 1
         room.hold(response.usage.output_tokens)
-        if metered is not None:  # what the reply cost counts toward the meter's cap the moment it comes
-            metered.add(cost(provider, wire, response.usage))
+        for held in metered:  # what the reply cost counts toward each cap the moment it comes
+            held.add(cost(provider, wire, response.usage))
         with room.lock:
             room.turn += 1
         cut = response.finish_reason == "length"
@@ -1319,13 +1324,15 @@ def _guarded(room: _Room, takes: _Candidates, asked: _Asked, masks: Masks | None
 class PydanticRun(AgentRun):
     """A run through Pydantic AI on `model`, a Pydantic AI model or its id, with Pydantic AI model `settings`.
 
-    A model error, such as a request the provider refuses, ends the run as `failed`, with the error in `note`. With
-    `masks`, every request is masked of every value the secrets store holds before it is sent.
+    A model error, such as a request the provider refuses, ends the run as `failed`, with the error in `note`, masked
+    by `quoted` when given, else by `masks`. With `masks`, every request is masked of every value the secrets store
+    holds before it is sent.
     """
 
     def __init__(self, model: Any, settings: dict[str, Any] | None = None, *, clock: Clock = system_clock,
                  zone: tzinfo = UTC, root: Path | None = None, key: Callable[[str], str] | None = None,
-                 masks: Masks | None = None, gateway: Gateway | None = None):
+                 masks: Masks | None = None, gateway: Gateway | None = None,
+                 quoted: Callable[[str], str] | None = None):
         self.model = model
         self.gateway = gateway  # where each provider's calls go, and their headers
         self.settings = dict(settings or {})
@@ -1333,7 +1340,7 @@ class PydanticRun(AgentRun):
         self.zone = zone
         self.root = root
         self.key = key  # a provider's key by its name, read when a run starts; empty leaves Pydantic AI's own lookup
-        self.masks = masks
+        self.masks, self.quoted = masks, quoted
 
     def _mask(self) -> Callable[[str], str] | None:
         return self.masks() if self.masks is not None else None
@@ -1346,12 +1353,13 @@ class PydanticRun(AgentRun):
     @classmethod
     def from_spec(cls, spec: ModelSpec, *, clock: Clock = system_clock, zone: tzinfo = UTC,
                   root: Path | None = None, key: Callable[[str], str] | None = None,
-                  masks: Masks | None = None, gateway: Gateway | None = None) -> PydanticRun:
+                  masks: Masks | None = None, gateway: Gateway | None = None,
+                  quoted: Callable[[str], str] | None = None) -> PydanticRun:
         """A run on a model as `models.read_models` gives it, such as the compilation entry. Its opening says the
         day by `clock`, in `zone`, and the prompts a workspace at `root` ejected take the place of the bundled ones."""
         block = spec.block()
         return cls(model_name(block), model_settings(block), clock=clock, zone=zone, root=root, key=key, masks=masks,
-                   gateway=gateway)
+                   gateway=gateway, quoted=quoted)
 
     @classmethod
     def scripted(cls, write: Callable[[str], dict[str, str] | str],
@@ -1397,7 +1405,7 @@ class PydanticRun(AgentRun):
 
     def _failed(self, run: Run, error: BaseException) -> None:
         """Fail `run` with `error`, its type and its text in the note, masked, then cut."""
-        run.status, run.note = "failed", f"{type(error).__name__}: {_cut(str(error), 500, self._mask())}"
+        run.status, run.note = "failed", f"{type(error).__name__}: {_cut(str(error), 500, self.quoted or self._mask())}"
 
     def run(self, agent: Agent, evidence: list[Evidence], tools: list[Callable[..., Any]], budget: Budget) -> Run:
         result = Run(id=RUN_ID.get() or new_run_id(), agent=agent.id, target=agent.target, status="done",
@@ -1425,7 +1433,7 @@ class PydanticRun(AgentRun):
         room = _Room(budget.tokens_per_run, told + text, budget.tool_calls, deciding=not writes,
                      decisions=[getattr(t, "__name__", "") for t in tools if getattr(t, "decides", False)])
 
-        asked, tries = _Asked(), _Tries(METER.get(), name, room)
+        asked, tries = _Asked(), _Tries(_held_to(), name, room)
 
         def nothing(reason: str) -> _Nothing:  # not `_Nothing` itself: its name and docstring would reach the model
             return _Nothing(reason)
@@ -1473,9 +1481,10 @@ class PydanticRun(AgentRun):
                     self._failed(result, error)
             except RoundCut as error:  # its meter's cap was reached: stopped, keeping what it spent
                 result.status, result.note = "cut", str(error)
-            except (UsageLimitExceeded, _OverBudget) as error:
+            except (UsageLimitExceeded, _OverBudget, BudgetSpent) as error:  # its own budget, or the day's cap
                 answer = next((m for m in reversed(messages) if isinstance(m, ModelResponse)), None)
-                plain = isinstance(error, _OverBudget) and writes and answer is not None and not _calls(answer) \
+                plain = isinstance(error, (_OverBudget, BudgetSpent)) and writes and answer is not None \
+                    and not _calls(answer) \
                     and any(reply.text and not reply.calls for reply in takes.replies)
                 if plain:  # the budget stopped the ask to hand in, after a reply in plain text
                     takes.ended(result, self._mask())
@@ -1556,18 +1565,21 @@ ASK_MAX_TOKENS = 4096  # a reply is short, but a model that reasons thinks from 
 class PydanticRewriter(Rewriter):
     """A writing model asked one request through Pydantic AI on the model `block` names: `system` as the system
     prompt, `request` as the one message, and the reply's text with what the call spent. `what` names the kind of call
-    to a gateway. Its effort is `low` unless the block names one: the reply is short."""
+    to a gateway. Its effort is `low` unless the block names one: the reply is short. A failed call's error is masked
+    by `quoted` when given, else by `masks`."""
 
     def __init__(self, block: dict[str, Any], *, what: str, key: Callable[[str], str] | None = None,
-                 masks: Masks | None = None, gateway: Gateway | None = None, max_tokens: int | None = None):
+                 masks: Masks | None = None, gateway: Gateway | None = None, max_tokens: int | None = None,
+                 quoted: Callable[[str], str] | None = None):
         self.block, self.key, self.masks, self.what, self.gateway = dict(block), key, masks, what, gateway
+        self.quoted = quoted
         self.max_tokens = max_tokens or ASK_MAX_TOKENS
 
     @classmethod
     def from_spec(cls, spec: ModelSpec, *, what: str, key: Callable[[str], str] | None = None,
-                  masks: Masks | None = None, gateway: Gateway | None = None,
-                  max_tokens: int | None = None) -> PydanticRewriter:
-        return cls(spec.block(), what=what, key=key, masks=masks, gateway=gateway, max_tokens=max_tokens)
+                  masks: Masks | None = None, gateway: Gateway | None = None, max_tokens: int | None = None,
+                  quoted: Callable[[str], str] | None = None) -> PydanticRewriter:
+        return cls(spec.block(), what=what, key=key, masks=masks, gateway=gateway, max_tokens=max_tokens, quoted=quoted)
 
     def rewrite(self, system: str, request: str) -> tuple[str, Any]:
         from pydantic_ai.direct import model_request_sync
@@ -1595,7 +1607,8 @@ class PydanticRewriter(Rewriter):
         except Exception as error:  # the provider was asked: each try that failed was told to `tried` as it failed
             if route is not None and isinstance(status := getattr(error, "status_code", None), int):
                 route.refused(status, self.what)
-            said = self.masks()(str(error)) if self.masks is not None else str(error)  # masked whole, then cut
+            mask = self.quoted or (self.masks() if self.masks is not None else None)
+            said = mask(str(error)) if mask is not None else str(error)  # masked whole, then cut
             raise RewriteFailed(f"the {self.what} call failed: {type(error).__name__}: {said[:300]}") from error
         u = reply.usage
         return ("".join(p.content for p in reply.parts if isinstance(p, TextPart)),

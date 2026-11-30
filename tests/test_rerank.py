@@ -11,12 +11,13 @@ from typing import Any
 
 import anyio
 import pytest
+from conftest import desk
 from mcp import Client
 from test_tokens import no_network  # noqa: F401  autouse: sockets reach 127.0.0.1 alone
 
 from cerebro import Caller, Cerebro, Record
 from cerebro.article import Compilation, Identity
-from cerebro.budget import RERANK_DAILY_USD, BudgetError, Caps, Ledger, read_caps
+from cerebro.budget import RERANK_DAILY_USD, BudgetError, BudgetSpent, Caps, Ledger, read_caps
 from cerebro.fakes import FakeDecider, FakeExtraction, MemoryStore
 from cerebro.lookup import StoreLookup
 from cerebro.mcp import server
@@ -38,17 +39,19 @@ JEV = DEFAULTS["decision"]
 ARTICLES = (("projects/alder", "Alder", "The launch moved to March. The budget is short."),
          ("projects/birch", "Birch", "The launch is on track."),
          ("projects/cedar", "Cedar", "The budget review is done, and the budget is closed."))
-MEMO = Record(id="memo-1", source="notes", revision="1", at="2026-11-03T09:00:00Z",
-              body="The Alder budget is short by a third.\n\nThe Birch budget review waits on finance.\n\n"
-                   "The lunch moved to noon.")
-# A search for "budget" across everything, in search order: Alder earns from its own place and its linked fact's, then
-# Cedar and the West team, and last the Birch fact, on its own since the Birch article does not hold the word.
+MEMOS = [Record(id=f"memo-{n}", source="notes", revision="1", at="2026-11-03T09:00:00Z", body=body, keys=keys)
+         for n, (body, keys) in enumerate((("The Alder budget is short by a third.", {"project": ["alder"]}),
+                                           ("The Birch budget review waits on finance.", {"project": ["birch"]}),
+                                           ("The lunch moved to noon.", {})))]
+# A search for "budget" across everything, in search order: Alder earns from its own place and its fact's, which it
+# reads by its key, then Cedar and the West team, and last the Birch fact, on its own since the Birch article does
+# not hold the word.
 FUSED = ["projects/alder", "projects/cedar", "teams/west", "Birch"]
 
 
 def fill(store: Store) -> Store:
     for id, title, text in ARTICLES:
-        store.create(Identity(id, "projects", title))
+        store.create(Identity(id, "projects", title, keys={"project": [title.lower()]}))
         store.write_compilation(Compilation(id, "Overview", text, by="projects/article", at="2026-11-02T09:00:00Z"))
     store.create(Identity("teams/west", "teams", "West"))
     store.write_compilation(Compilation("teams/west", "Overview", "The budget is set.", by="teams/article"))
@@ -56,14 +59,12 @@ def fill(store: Store) -> Store:
 
 
 def facts(store: Store) -> tuple[FakeExtraction, dict[str, str]]:
-    """The memo's facts, the Alder fact linked to Alder and the Birch fact to Birch, and their ids by their second
-    word."""
+    """The memos' facts, the Alder fact one Alder reads by its key and the Birch fact one Birch reads, and their ids
+    by their second word."""
     extraction = FakeExtraction()
-    extraction.extract(MEMO)
-    by_word = {f.text.split()[1]: f.id for f in extraction.facts()}
-    store.link(by_word["Alder"], ["projects/alder"])
-    store.link(by_word["Birch"], ["projects/birch"])
-    return extraction, by_word
+    for memo in MEMOS:
+        extraction.extract(memo)
+    return extraction, {f.text.split()[1]: f.id for f in extraction.facts()}
 
 
 class ByWord(FakeDecider):
@@ -109,7 +110,7 @@ def workspace(tmp_path: Path, settings: str, decider: Any) -> tuple[Cerebro, dic
     root = tmp_path / "workspace"
     root.mkdir(parents=True)
     (root / "settings.yaml").write_text(settings)
-    store = fill(MemoryStore())
+    store = fill(desk())
     extraction, word = facts(store)
     return Cerebro(root, store=store, extraction=extraction, clock=lambda: NOW, decider=decider), word
 
@@ -118,11 +119,12 @@ def workspace(tmp_path: Path, settings: str, decider: Any) -> tuple[Cerebro, dic
 
 def test_with_no_search_setting_a_search_makes_no_decider_call_and_keeps_its_search_order(tmp_path: Path) -> None:
     decider = ByWord(BACKWARDS)
-    made, word = workspace(tmp_path, "budget:\n  daily_usd: 20\n", decider)
+    made, word = workspace(tmp_path, "budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\n", decider)
     result = made.lookup.query(YOU, "", matching="budget")
     assert made.lookup.rerank is None and decider.asked == []
     assert ids(result, word) == FUSED and result.warnings == []
-    assert ids(made.lookup.query(YOU, "projects", matching="budget"), word) == ["projects/cedar", "projects/alder"]
+    assert ids(made.lookup.query(YOU, "projects", matching="budget"), word) == ["projects/cedar", "projects/alder",
+                                                                                "projects/birch"]
     assert decider.asked == []
 
 
@@ -148,7 +150,7 @@ def test_rerank_on_with_no_decision_model_builds_no_reranker_and_says_so(tmp_pat
     root = tmp_path / "workspace"
     root.mkdir()
     (root / "settings.yaml").write_text("search:\n  rerank: true\n")
-    made = Cerebro(root, store=fill(MemoryStore()), clock=lambda: NOW)
+    made = Cerebro(root, store=fill(desk()), clock=lambda: NOW)
     assert made.lookup.rerank is None
     assert any(n.startswith("search.rerank is on, but this workspace has no decision model") for n in made.notices)
 
@@ -174,19 +176,22 @@ def test_with_rerank_on_the_top_results_come_in_the_models_order_and_the_rest_in
 
 
 def test_a_tie_keeps_the_search_order_and_a_collection_and_the_facts_are_reranked_too() -> None:
-    store = fill(MemoryStore())
+    store = fill(desk())
     lookup, word, _ = reranked(store, ByWord({"budget": 0.5}))
     assert ids(lookup.query(YOU, "", matching="budget"), word) == FUSED  # every score ties
-    store = fill(MemoryStore())
+    store = fill(desk())
     lookup, word, _ = reranked(store, ByWord({"March": 0.9, "closed": 0.1, "third": 0.9}))
-    assert ids(lookup.query(YOU, "projects", matching="budget"), word) == ["projects/alder", "projects/cedar"]
-    assert ids(lookup.query(YOU, "facts", matching="budget"), word) == ["Alder", "Birch"]  # Birch is first unranked
+    assert ids(lookup.query(YOU, "projects", matching="budget"), word) == ["projects/alder", "projects/cedar",
+                                                                                "projects/birch"]
+    assert ids(lookup.query(YOU, "facts", matching="budget"), word) == ["Alder", "Birch", "lunch"]  # Birch is first unranked
+    lookup, word, _ = reranked(fill(desk()), ByWord({"finance": 0.9}))
+    assert ids(lookup.query(YOU, "facts", matching="budget"), word)[:2] == ["Birch", "Alder"]  # the re-rank's order
 
 
 # -- the cap and the ledger ------------------------------------------------------------------------------------------
 
 def test_each_call_is_recorded_under_rerank_and_past_its_cap_a_search_keeps_its_order_with_a_note() -> None:
-    store = fill(MemoryStore())
+    store = fill(desk())
     ledger = Ledger(store, Caps())
     assert ledger.caps.rerank == RERANK_DAILY_USD == 0.5
     decider = ByWord(BACKWARDS)
@@ -208,9 +213,11 @@ def test_the_rerank_layer_has_its_own_cap_in_settings_and_stops_alone() -> None:
     assert read_caps({}).rerank == 0.5 and read_caps({"budget": {"rerank_daily_usd": 2}}).of("rerank") == 2.0
     with pytest.raises(BudgetError, match="budget.rerank_daily_usd is 0"):
         read_caps({"budget": {"rerank_daily_usd": 0}})
-    ledger = Ledger(MemoryStore(), Caps())
+    ledger = Ledger(desk(), Caps())
     ledger.record("rerank", NOW, JEV, TokenCount(input_tokens=20_000_000))
-    assert not ledger.may_spend("rerank", NOW, JEV) and ledger.may_spend("compilation", NOW, JEV)
+    with pytest.raises(BudgetSpent):
+        ledger.check("rerank", NOW, JEV)
+    ledger.check("compilation", NOW, JEV)
 
 
 # -- never slower than its bound, never a failure --------------------------------------------------------------------
@@ -223,7 +230,7 @@ def test_a_slow_decision_gives_the_search_order_with_a_note() -> None:
             ticks.now += 6  # past the five seconds a search waits
             return super().decide(state, questions)
 
-    store = fill(MemoryStore())
+    store = fill(desk())
     decider = Slow(BACKWARDS)
     lookup, word, _ = reranked(store, decider, ticks=ticks)
     result = lookup.query(YOU, "", matching="budget")
@@ -240,7 +247,7 @@ def test_a_decision_that_never_answers_is_not_waited_for_past_the_bound() -> Non
             let_go.wait(5)
             return super().decide(state, questions)
 
-    store = fill(MemoryStore())
+    store = fill(desk())
     lookup, word, _ = reranked(store, Stuck(), limit=0.05)
     try:
         result = lookup.query(YOU, "", matching="budget")
@@ -261,14 +268,15 @@ def test_a_failing_decision_and_a_broken_one_each_give_the_search_order_with_a_n
 
     for error, said in ((DecisionError("jev-1.13.0 gave a reply with no answers"), "no answers"),
                         (RuntimeError("the connection dropped"), "the connection dropped")):
-        store = fill(MemoryStore())
+        store = fill(desk())
         decider = Fails(error)
         lookup, word, _ = reranked(store, decider)
         result = lookup.query(YOU, "", matching="budget")
         assert ids(result, word) == FUSED and len(decider.asked) == 1
         assert result.warnings[0].startswith("the best matches are in search order, not re-ranked: the decision "
                                              "model failed: ") and said in result.warnings[0]
-        assert ids(lookup.query(YOU, "projects", matching="budget"), word) == ["projects/cedar", "projects/alder"]
+        assert ids(lookup.query(YOU, "projects", matching="budget"), word) == [
+            "projects/cedar", "projects/alder", "projects/birch"]
 
 
 def test_a_passage_left_unscored_leaves_the_search_order_with_a_note() -> None:
@@ -277,7 +285,7 @@ def test_a_passage_left_unscored_leaves_the_search_order_with_a_note() -> None:
             made = super().decide(state, questions)
             return Decision({k: v for k, v in made.answers.items() if k != "p2"}, "fake")
 
-    store = fill(MemoryStore())
+    store = fill(desk())
     lookup, word, _ = reranked(store, Partial())
     result = lookup.query(YOU, "", matching="budget")
     assert ids(result, word) == FUSED
@@ -293,7 +301,7 @@ def test_a_decision_too_large_is_split_in_halves_and_each_half_is_recorded() -> 
                 raise DecisionTooLarge("too large: split it and ask again")
             return super().decide(state, questions)
 
-    store = fill(MemoryStore())
+    store = fill(desk())
     ledger = Ledger(store, Caps())
     decider = Small(BACKWARDS)
     decider.most = 1
@@ -313,7 +321,7 @@ def test_a_decision_too_large_is_split_in_halves_and_each_half_is_recorded() -> 
 
 def test_a_cached_score_makes_no_call_and_the_cache_drops_its_oldest_past_its_bound() -> None:
     assert RERANK_CACHE_ENTRIES == 4096
-    store = fill(MemoryStore())
+    store = fill(desk())
     decider = ByWord(BACKWARDS)
     lookup, word, reranker = reranked(store, decider, decision=JEV, entries=4)
     first = lookup.query(YOU, "", matching="budget")
@@ -329,7 +337,7 @@ def test_a_cached_score_makes_no_call_and_the_cache_drops_its_oldest_past_its_bo
 
 
 def test_the_cache_is_kept_by_model_and_by_the_words_searched() -> None:
-    store = fill(MemoryStore())
+    store = fill(desk())
     decider = ByWord(BACKWARDS)
     extraction, _ = facts(store)
     one = DecisionReranker(decider, store=store, extraction=extraction, decision=JEV)
@@ -345,7 +353,7 @@ def test_the_cache_is_kept_by_model_and_by_the_words_searched() -> None:
 # -- the prompt, and what a caller sees ------------------------------------------------------------------------------
 
 def test_the_judgment_reads_the_bundled_prompt_or_the_workspaces_own_copy(tmp_path: Path) -> None:
-    store = fill(MemoryStore())
+    store = fill(desk())
     decider = ByWord(BACKWARDS)
     lookup, _, reranker = reranked(store, decider)
     lookup.query(YOU, "", matching="budget")
@@ -370,7 +378,7 @@ def keys(value: Any) -> set[str]:
 
 def test_no_score_reaches_a_caller_of_a_reranked_search(tmp_path: Path) -> None:
     decider = ByWord(BACKWARDS)
-    made, _word = workspace(tmp_path, "budget:\n  daily_usd: 20\nsearch:\n  rerank: true\n", decider)
+    made, _word = workspace(tmp_path, "budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\nsearch:\n  rerank: true\n", decider)
     for source in ("", "projects", "facts"):
         result = made.lookup.query(YOU, source, matching="budget")
         assert result.items and not any("score" in key for key in keys(result.items))
@@ -388,7 +396,7 @@ def test_no_score_reaches_a_caller_of_a_reranked_search(tmp_path: Path) -> None:
 # -- rules on the main path -----------------------------------------------------------------------------------
 
 def test_no_hits_make_no_call_and_hits_that_cannot_be_read_keep_their_order_with_a_note() -> None:
-    store = fill(MemoryStore())
+    store = fill(desk())
     decider = ByWord(BACKWARDS)
     _, _, reranker = reranked(store, decider)
     assert reranker.order("budget", []).hits == [] and reranker("budget", []) == [] and decider.asked == []
@@ -407,7 +415,7 @@ def test_no_hits_make_no_call_and_hits_that_cannot_be_read_keep_their_order_with
 
 
 def test_a_model_with_no_known_price_is_not_called_while_the_rerank_cap_is_set() -> None:
-    store = fill(MemoryStore())
+    store = fill(desk())
     decider = ByWord(BACKWARDS)
     unpriced = dataclasses.replace(JEV, provider="fireworks", model="rune-unlisted")
     lookup, word, _ = reranked(store, decider, ledger=Ledger(store, Caps()), decision=unpriced)
@@ -417,12 +425,12 @@ def test_a_model_with_no_known_price_is_not_called_while_the_rerank_cap_is_set()
 
 
 def test_a_score_from_zero_to_one_stands_and_one_past_it_is_left_unscored_while_the_rest_are_kept() -> None:
-    store = fill(MemoryStore())
+    store = fill(desk())
     decider = ByWord({"finance": 1.0, "set.": 0.0, "closed": 0.0, "March": 0.0})
     lookup, word, reranker = reranked(store, decider)
     result = lookup.query(YOU, "", matching="budget")
     assert ids(result, word) == ["Birch", "projects/alder", "projects/cedar", "teams/west"] and result.warnings == []
-    store = fill(MemoryStore())
+    store = fill(desk())
     decider = ByWord({"March": 1.5})
     lookup, word, reranker = reranked(store, decider)
     result = lookup.query(YOU, "", matching="budget")
@@ -438,7 +446,7 @@ def test_what_each_call_spent_is_recorded_and_each_question_names_its_passage() 
             super().__init__(BACKWARDS)
             self.strict = True
 
-    store = fill(MemoryStore())
+    store = fill(desk())
     decider = Strict()
     lookup, _, _ = reranked(store, decider, ledger=Ledger(store, Caps()), decision=JEV)
     lookup.query(YOU, "", matching="budget")
@@ -470,7 +478,7 @@ def test_the_bound_is_waited_out_exactly_and_no_longer() -> None:
             let_go.wait(5)
             return super().decide(state, questions)
 
-    store = fill(MemoryStore())
+    store = fill(desk())
     lookup, word, _ = reranked(store, Stuck(), ticks=Stepping(4.95), limit=5)  # 0.05 seconds left when it waits
     began = time.monotonic()
     try:
@@ -492,17 +500,17 @@ def test_the_bound_is_waited_out_exactly_and_no_longer() -> None:
                 self.ticks.now += 5  # exactly the bound: still in time
             return super().decide(state, questions)
 
-    store = fill(MemoryStore())
+    store = fill(desk())
     lookup, word, _ = reranked(store, Late())
     assert ids(lookup.query(YOU, "", matching="budget"), word) == FUSED[::-1]
     ticks = Ticks()
-    store = fill(MemoryStore())
+    store = fill(desk())
     lookup, word, _ = reranked(store, Late(ticks), ticks=ticks)
     assert ids(lookup.query(YOU, "", matching="budget"), word) == FUSED[::-1]
 
 
 def test_an_article_is_read_by_the_part_that_matched_and_a_fact_through_the_facts_layer() -> None:
-    store = fill(MemoryStore())
+    store = fill(desk())
     store.write_compilation(Compilation("projects/birch", "Risks", "The budget for the launch is at risk.", by="projects/article"))
     decider = ByWord(BACKWARDS)
     lookup, _word, reranker = reranked(store, decider)
@@ -515,7 +523,7 @@ def test_an_article_is_read_by_the_part_that_matched_and_a_fact_through_the_fact
     reranker.order("budget", [Hit(alder.id, 1.0), Hit("fact_unknown", 0.5)])  # a facts layer's hits, with no text
     assert decider.asked[2][0]["passages"] == [{"id": "p1", "kind": "fact", "text": alder.text},
                                                {"id": "p2", "kind": "fact", "text": ""}]
-    gone = DecisionReranker(decider, store=MemoryStore())  # an article the store no longer holds: its title alone
+    gone = DecisionReranker(decider, store=desk())  # an article the store no longer holds: its title alone
     gone.order("budget", [Hit("projects/gone", 1.0, {"kind": "article", "title": "Gone", "heading": "Overview"}),
                           Hit("projects/gone#0", 0.5, {"article": "projects/gone"})])
     assert [(p["article"], p["heading"], p["text"]) for p in decider.asked[3][0]["passages"]] == [
@@ -523,7 +531,7 @@ def test_an_article_is_read_by_the_part_that_matched_and_a_fact_through_the_fact
 
 
 def test_a_long_passage_is_cut_to_what_the_model_reads_and_never_mid_letter() -> None:
-    store = MemoryStore()
+    store = desk()
     store.create(Identity("projects/fir", "projects", "Fir"))
     store.write_compilation(Compilation("projects/fir", "Overview", "budget " + "é" * 600, by="projects/article"))
     decider = ByWord({})
@@ -537,7 +545,7 @@ def test_a_long_passage_is_cut_to_what_the_model_reads_and_never_mid_letter() ->
 # -- masking, the client's bound and the settings -------------------------------------------------------------------
 
 def test_the_words_searched_and_each_passage_reach_the_model_masked() -> None:
-    store = fill(MemoryStore())
+    store = fill(desk())
     store.write_compilation(Compilation("teams/west", "Overview", "The budget is set by key sekret-0042.", by="teams/article"))
     seen: list[Any] = []
 
@@ -577,7 +585,7 @@ def test_a_search_setting_the_workspace_cannot_run_on_is_refused_when_the_worksp
     root.mkdir()
     (root / "settings.yaml").write_text("search:\n  rerank: true\n  rerank_top: 99\n")
     with pytest.raises(WorkspaceError, match="search.rerank_top is 99"):
-        Cerebro(root, store=MemoryStore(), extraction=FakeExtraction())
+        Cerebro(root, store=desk(), extraction=FakeExtraction())
 
 
 def test_status_says_whether_matching_is_re_ranked(tmp_path: Path) -> None:
@@ -598,4 +606,4 @@ def test_the_json_api_and_mcp_give_one_re_ranked_order_for_one_search(tmp_path: 
         over_api = client.post("/api/v1/query", json=args, headers={"Authorization": f"Bearer {token}"}).json()
         over_mcp = Session(client, token).call("query", args)["structuredContent"]
     order = [item["id"] for item in over_api["items"]]
-    assert over_api == over_mcp and order == ["projects/cedar", "projects/alder"]  # the model's order, not the search's
+    assert over_api == over_mcp and order[:2] == ["projects/cedar", "projects/alder"]  # the model's order, not the search's

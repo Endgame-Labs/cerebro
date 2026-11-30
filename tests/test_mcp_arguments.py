@@ -23,7 +23,11 @@ from cerebro.records import TOLD
 
 NOTES = Path(__file__).resolve().parents[1] / "apps" / "notes"
 GOOD = {"find": {"name": "Apollo"}, "read": {"ids": ["projects/apollo"]}, "tell": {"text": "Apollo is on track."},
-        "decide": {"accept": ["p_0a1f"]}, "retract": {"id": "r_0a1f"}}
+        "decide": {"accept": ["p_0a1f"]}, "retract": {"id": "r_0a1f"},
+        "admit": {"article": "projects/apollo", "reason": "x"}, "edit": {"article": "projects/apollo", "reason": "x"},
+        "archive": {"article": "projects/apollo", "reason": "x"},
+        "merge": {"article": "projects/apollo", "other": "projects/vega", "reason": "x"},
+        "split": {"article": "projects/apollo", "into": [], "reason": "x"}}
 
 
 def with_notes(root: Path) -> Cerebro:
@@ -49,7 +53,9 @@ def test_every_tool_but_query_refuses_an_argument_it_does_not_take_by_name_and_r
     assert [(r.is_error, r.content[0].text) for r in replies] == [
         (True, 'find: unknown field "bogus"'), (True, 'read: unknown field "bogus"'),
         (True, 'tell: unknown field "bogus"'), (True, 'decide: unknown field "bogus"'),
-        (True, 'retract: unknown field "bogus"'), (True, 'decide: unknown field "bogus"')]
+        (True, 'retract: unknown field "bogus"'),
+        *((True, f'{act}: unknown field "bogus"') for act in ("admit", "edit", "archive", "merge", "split")),
+        (True, 'decide: unknown field "bogus"')]
     assert workspace.store.rows("proposals") == [] and workspace.store.records(TOLD) == []
     assert workspace.store.rows("mcp-requests") == []  # refused before the tool runs, so not a row of the log
 
@@ -107,7 +113,8 @@ def test_every_json_api_route_refuses_an_argument_it_does_not_take_and_lists_the
     assert refusal(nested, 400, "bad_request") == 'decide: unknown field "bogus"'
     assert filtered.status_code == 200 and filtered.json()["count"] == 0
     assert {op["name"]: op["input_schema"]["additionalProperties"] for op in listed} == {
-        "find": False, "query": True, "read": False, "tell": False, "decide": False, "retract": False}
+        "find": False, "query": True, "read": False, "tell": False, "decide": False, "retract": False, "admit": False,
+        "edit": False, "archive": False, "merge": False, "split": False}
     assert mcp["isError"] and mcp["content"][0]["text"] == 'find: unknown field "bogus"'
     assert workspace.store.rows("proposals") == []
 

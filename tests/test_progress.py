@@ -20,7 +20,7 @@ from cerebro.runner import run_forever
 
 def _workspace(tmp_path: Path) -> Path:
     workspace = tmp_path / "otter-workspace"
-    assert run("init", str(workspace), "--daily-usd", "5").exit_code == 0
+    assert run("init", str(workspace), "--extraction-daily-usd", "5").exit_code == 0
     (workspace / "local" / "otter.md").write_text(OTTER_NOTE)
     assert run("agents", "new", "projects/otter", "--workspace", str(workspace)).exit_code == 0
     _fill(workspace, "projects/otter")
@@ -70,7 +70,7 @@ class _PaidJudge(FakeDecider):
 
 COMPOSER = ("---\nmodel: { provider: fireworks, model: kimi-k3 }\nsubagents: [risks]\n---\n\n"
             "A brief on the Otter launch.\n\n# Composing\n\nJoin the parts as they stand.\n")
-RISKS = ("---\nevidence:\n  - facts: { window: last_90_days }\nheartbeat: [change]\n---\n\n"
+RISKS = ("---\nevidence:\n  - facts: { about: this, window: last_90_days }\nheartbeat: [change]\n---\n\n"
          "Name the risks to the Otter launch.\n\n# Output\n\n## Risks\n")
 
 

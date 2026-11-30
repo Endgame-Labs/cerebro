@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from conftest import reached
 from gmail_standin import Mail, StandIn
 from suites.connector import *
 from suites.connector import every_page
@@ -29,7 +30,7 @@ from cerebro.connectors.gmail_text import (
     parse_headers,
     reduce,
 )
-from cerebro.source import SourceError, SourceFile, Window
+from cerebro.source import SourceError, SourceFile
 
 NOW = datetime(2026, 11, 17, 12, 0, tzinfo=UTC)
 DATA = Path(__file__).parent / "data" / "gmail"
@@ -58,8 +59,8 @@ OTHERS = {
 }
 
 
-def gmail_source(behind: str = "", **settings) -> SourceFile:
-    return SourceFile(name="gmail", kind="gmail", window=Window(behind=behind), owner="me", **settings)
+def gmail_source(depth: str = "", **settings) -> SourceFile:
+    return SourceFile(name="gmail", kind="gmail", ingest=(depth,) if depth else (), default_window=(depth,) if depth else (), owner="me", **settings)
 
 
 def revision(standin: StandIn, msgid: int) -> str:
@@ -81,8 +82,8 @@ def expected(standin: StandIn, msgid: int, keys: dict[str, list[str]], headers: 
     thread, mail = MAILS[msgid]
     return Record(id=str(msgid), source="gmail", revision=revision(standin, msgid),
                   at=mail.date.isoformat().replace("+00:00", "Z"), url=f"https://mail.google.com/mail/u/0/#all/{msgid:x}",
-                  keys=keys, links=[f"thread:{thread}"], body=f"{headers}\n{BODIES[msgid]}\n", extract="facts",
-                  carried=list(keys),
+                  keys=keys | {"gmail_thread": [str(thread)]}, links=[f"thread:{thread}"],
+                  body=f"{headers}\n{BODIES[msgid]}\n", extract="facts",
                   fields={"thread": str(thread), "from": re.search(r"<?([^<>\s]+@[^<>\s]+?)>?$", mail.sender).group(1),
                           "subject": mail.subject} | ({"ours": list(ours)} if ours else {}))
 
@@ -228,7 +229,7 @@ def test_bulk_mail_and_mail_older_than_the_window_are_no_records(standin: StandI
     for id in ("104", "0101", "18446744073709551616"):
         with pytest.raises(RecordNotFound):
             make(standin).get(id)
-    assert [r.id for r in every_page(make(standin, gmail_source(behind="all"))).records] == ["101", "102", "103",
+    assert [r.id for r in every_page(make(standin, gmail_source(depth="all"))).records] == ["101", "102", "103",
                                                                                               "105"]
 
 
@@ -247,7 +248,8 @@ def test_your_own_address_at_a_public_service_and_a_colleague_at_a_subdomain_are
                          date=NOW, text="x"), 309)
     connector = GmailConnector(gmail_source(), lambda: standin, ours=Ours(("so-example@gmail.com",), (" @quillmoor.example ",)),
                                now=lambda: NOW)
-    assert connector.get("309").keys == {"email": ["raj@globex.example"], "domain": ["globex.example"]}
+    assert connector.get("309").keys == {"email": ["raj@globex.example"], "domain": ["globex.example"],
+                                         "gmail_thread": ["1000309"]}
 
 
 def test_get_reads_the_text_part_alone_and_never_fetches_an_attachment(standin: StandIn) -> None:
@@ -331,7 +333,7 @@ def test_the_read_only_gate_refuses_a_fetch_that_would_mark_mail_read_before_it_
 
 def test_a_message_deleted_at_gmail_is_listed_as_removed_and_one_that_aged_out_is_not(standin: StandIn) -> None:
     clock = [NOW]
-    connector = GmailConnector(gmail_source(behind="6d"), lambda: standin, ours=OWN, now=lambda: clock[0])
+    connector = GmailConnector(gmail_source(depth="last_6_days"), lambda: standin, ours=OWN, now=lambda: clock[0])
     first = every_page(connector)
     assert [r.id for r in first.records] == ["102", "103"]
     clock[0] = datetime(2026, 11, 18, 12, tzinfo=UTC)
@@ -629,30 +631,27 @@ def test_a_curator_asks_threads_by_domain_admits_a_domain_and_its_mail_is_then_i
         mailbox: StandIn, tmp_path: Path) -> None:
     from test_fetch import Asking, curate
 
-    from cerebro.curate import in_scope
     from cerebro.fakes import MemoryStore
-    from cerebro.identity import bound_to, reached
 
     store, connector = MemoryStore(), make(mailbox)
     listed = list(every_page(connector).records)
     acme = [r for r in listed if "acme.example" in r.keys.get("domain", [])]
-    assert acme and all(bound_to(store, r) == [] for r in listed)
+    assert acme and not any(reached(store, r) for r in listed)
     asked: list[dict] = []
 
     def script(tools: dict) -> None:
         asked.append(tools["fetch"](source="mail", question="threads_by_domain"))
         top = asked[0]["rows"][0]
         turns = top["fields"]["turns"][0]
-        tools["admit"](name="Acme", keys=top["keys"],
+        tools["admit"](article="accounts/acme", frontmatter={"title": "Acme", "identity": top["keys"]},
                        reason=f"1 thread with replies both ways, {turns['ours']} and {turns['theirs']} turns")
 
     run = Asking(script)
     done = curate(store, run, {"mail": connector}, tmp_path)
     assert "fetch" in run.offered and done.admitted == ["accounts/acme"]
     assert asked[0]["rows"][0]["id"] == "acme.example" and asked[0]["rows"][0]["keys"] == {"domain": ["acme.example"]}
-    # its parties' domain puts the mail in scope with the account, and binds it to nothing: it only carries it
-    assert all(reached(store, r) == ["accounts/acme"] and in_scope(store, r, curated={"accounts"}) for r in acme)
-    assert all(bound_to(store, r) == [] for r in listed)
+    # its parties' domain, a key it only carries, puts the mail in scope with the account
+    assert all(reached(store, r) == (r in acme) for r in listed)
 
 
 @pytest.mark.parametrize(("address", "machine"), [

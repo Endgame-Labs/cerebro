@@ -1,6 +1,6 @@
 """How well the sales template's calls curator keeps each conversation of a weekly call on one article, on real models:
 no article holding two dates, and each recording on its own date's article. Not part of the test suite: it calls real
-models and costs some cents a trial, under a daily cap of $3.
+models and costs some cents a trial, under a cap of $3 a day for each job.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_weekly.py --trials 2
     ... uv run python checks/live_weekly.py --no-rule    # the control: the curator without its pairing paragraph
@@ -37,9 +37,9 @@ from cerebro.caller import Caller
 from cerebro.connector import Ours, Record, address_keys, event_key
 from cerebro.connectors.calendar import CalendarConnector
 from cerebro.fakes import FakeConnector
-from cerebro.identity import bound_to
+from cerebro.lookup import reads
 from cerebro.records import proposals
-from cerebro.source import SourceFile, Window
+from cerebro.source import SourceFile
 
 OURS = Ours((YOU,), ("ourco.example",))
 FIRST = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=26)
@@ -89,9 +89,7 @@ def recording(id: str, meeting: datetime, minutes: int, event: str, said: str) -
     if event:
         fields["calendar_event_id"] = event
         keys["calendar_event_id"] = [event_key(event, started)]
-    record = Record(id=id, source="gong", revision="1", at=stamp(started), keys=keys, fields=fields, body=said,
-                    into="calls", extract="facts")
-    record.carried = ["email", "domain"]
+    record = Record(id=id, source="gong", revision="1", at=stamp(started), keys=keys, fields=fields, body=said, extract="facts")
     return meeting, record
 
 
@@ -120,7 +118,7 @@ def trial(root: Path, n: int, no_rule: bool) -> dict[str, float]:
         file.unlink()
     if no_rule:
         drop_rule(root)
-    calendar = CalendarConnector(SourceFile(name="calendar", kind="calendar", window=Window("30d", "14d")),
+    calendar = CalendarConnector(SourceFile(name="calendar", kind="calendar", ingest=("last_30_days", "next_14_days"), default_window=("last_30_days", "next_14_days")),
                                  lambda: FEED, ours=OURS)
     recorder = FakeConnector("gong", [])
     with Cerebro(root, trusted=True, connectors=[calendar, recorder]) as workspace:
@@ -136,7 +134,9 @@ def trial(root: Path, n: int, no_rule: bool) -> dict[str, float]:
         passes(workspace, f"trial {n} recorded", least=2)
         spent = workspace.ledger.spent(workspace.clock())
         records = {r.id: r for c in workspace.connectors.values() for r in c.list().records}
-        on = {id: [a for a in bound_to(workspace.store, r) if a.startswith("calls/")] for id, r in records.items()}
+        read = {a.identity.id: {f.record for f in reads(workspace.store, workspace.extraction, a.identity.id)}
+                for a in workspace.store.query("calls")}
+        on = {id: sorted(a for a, ids in read.items() if id in ids) for id in records}
     for id, articles in sorted(on.items()):
         print(f"  trial {n} {id:48} on {articles}")
     meetings = {id: articles for id, articles in on.items() if id.endswith("@check.example") or "#" in id}

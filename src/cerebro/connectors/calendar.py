@@ -5,16 +5,16 @@ feed on every `list` and `get`, as the docs say a calendar check does. It never 
 from the environment or the disk, and has no way to write anything back.
 
 A record's id is the event's UID, and for one date of a recurring event the UID, `#`, and that occurrence's key:
-its start in UTC as `20261020T190000Z`, or an all-day date as `20261020`. Its time is its start. Its keys, what can
-bind it to an article, are the addresses of its organizer and attendees under `email`, and their companies'
+its start in UTC as `20261020T190000Z`, or an all-day date as `20261020`. Its time is its start. Its keys, what an
+article reads its facts by, are the addresses of its organizer and attendees under `email`, and their companies'
 domains under `domain`, never yours and never one at your company's domains, nor a public mail service's domain.
 Its fields are a meeting's, less what binding fills in: a timed meeting's `date`,
 `start` and `end` in the workspace's zone, an all-day meeting's days as the event names them, and `status` upcoming
-until it ends. Its body is the organizer's description, which a meeting extracts into nothing unless its source
-file says otherwise. Its revision is a hash of all that, so it moves when the event changes, and when it ends.
+until it ends. Its body is the organizer's description, which a meeting extracts into its fields alone unless its
+source file says otherwise. Its revision is a hash of all that, so it moves when the event changes, and when it ends.
 
-The window reaches `window.behind` back, 90 days unless the file says, or all the past, and `window.ahead` on, 14
-days unless the file says, whole days stepped in the workspace's zone. A cancelled event, one outside the window, and
+A listing reaches as far back and ahead as the source's depth, the last 90 days and the next 14 unless its file or
+an agent's line says otherwise, read in the workspace's zone. A cancelled event, one outside the window, and
 one with no one from outside, only you or colleagues, is not listed. Only one cancelled, deleted from the feed, or
 taken out of its series inside the window is in `removed`: one that left the window or the scope still exists. A
 feed that does not read raises `CalendarError` and takes nothing away.
@@ -36,10 +36,10 @@ import json
 import re
 import zlib
 from collections.abc import Callable, Mapping
-from dataclasses import asdict
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
@@ -60,7 +60,7 @@ from ..connector import (
     own_people,
 )
 from ..errors import CerebroError
-from ..source import SourceError, SourceFile, span
+from ..source import SourceError, SourceFile
 from .calendar_ical import FeedError, Instance, Person, Span, read_feed
 from .connecting import Connecting, Need, Prompt, Way
 from .questions import LATEST, MOST_ENGAGED, Conversation, Days, asked, machine_address, rows
@@ -68,12 +68,10 @@ from .questions import LATEST, MOST_ENGAGED, Conversation, Days, asked, machine_
 __all__ = ["CalendarConnector", "CalendarError", "CursorError"]
 
 KIND = "calendar"
-SOURCE_KEYS = ("auth", "extract", "window", "into", "owner", "freshness")
+SOURCE_KEYS = ("auth", "extract", "ingest", "default_window", "owner", "refresh")
 REFUSED_KEYS = {"select": "a calendar reads its whole feed: delete select"}
-INTO = "calls"
-# The keys an event only carries, which point at its people and their companies: its `calendar_event_id` names it.
-CARRIED = ("email", "domain")
-DEFAULT_AHEAD = "14d"
+CARRIED = ("email", "domain")  # the keys of an event's people and their companies
+INGEST = DEFAULT_WINDOW = ("last_90_days", "next_14_days")  # a calendar reads what is coming too
 PAGE_SIZE = 100
 MAX_REDIRECTS = 5  # hops a feed may take, each on https
 MAX_DESCRIPTION = 4000
@@ -144,7 +142,6 @@ class CalendarConnector(Connector):
     by, `zone` the workspace's time zone, and `ours` your own addresses and your company's domains, which are never
     keys."""
 
-    IDENTITY_KEYS: ClassVar[Mapping[str, int]] = {"calendar_event_id": 500}  # one meeting, by its event: what its calendar entry, recording and notes share
 
     connecting = CONNECTING
 
@@ -191,11 +188,7 @@ class CalendarConnector(Connector):
         label = f"sources/{source.name}.yaml"
         if source.kind != KIND:
             raise SourceError(f"{label} is kind {source.kind}: a calendar connector reads kind calendar alone")
-        try:
-            self.behind = source.behind()
-            self.ahead = span(source.window.ahead or DEFAULT_AHEAD)
-        except ValueError as error:
-            raise SourceError(f"{label} window: {error}") from None
+        self.depth = replace(source.depth(), zone=zone)
         self.name = source.name
         self.source = source
         self.feed = feed
@@ -211,7 +204,7 @@ class CalendarConnector(Connector):
         self.ours = ours
         self.me = frozenset(e.strip().lower() for e in ours.addresses)
         self.company = frozenset(d.strip().strip(".").lstrip("@").lower() for d in ours.domains)
-        config = json.dumps([asdict(self.source.window), self.source.extract, self.source.into, sorted(self.me),
+        config = json.dumps([self.source.extract, sorted(self.me),
                              sorted(self.company), str(self.zone)], sort_keys=True)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
 
@@ -223,9 +216,8 @@ class CalendarConnector(Connector):
         return (moment.astimezone(self.zone) + sign * length).astimezone(UTC)
 
     def span(self, now: datetime) -> Span:
-        """The window as of `now`: from `behind` back, or all the past, to `ahead` on."""
-        low = self._step(now, self.behind, -1) if self.behind is not None else None
-        return Span(low, self._step(now, self.ahead, 1))
+        """The window as of `now`: as far back and ahead as the source's depth reaches."""
+        return Span(*self.depth.reach(now))
 
     # -- people
     def _person(self, who: Person) -> str | dict[str, str]:
@@ -278,10 +270,8 @@ class CalendarConnector(Connector):
         record_keys = self._keys(instance)
         record = Record(id=instance.id, source=self.name, revision="", at=_stamp(instance.start),
                         keys=record_keys, fields=fields, body=instance.description,
-                        extract=self.source.extract or "none", into=self.source.into or INTO,
-                        carried=[k for k in CARRIED if k in record_keys])
-        whole = json.dumps([record.at, record.keys, record.fields, record.body, record.extract, record.into],
-                           sort_keys=True)
+                        extract=self.source.extract or "records")
+        whole = json.dumps([record.at, record.keys, record.fields, record.body, record.extract], sort_keys=True)
         record.revision = hashlib.sha256(whole.encode()).hexdigest()[:16]
         return record
 

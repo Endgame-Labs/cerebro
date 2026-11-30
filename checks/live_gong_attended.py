@@ -66,7 +66,7 @@ def gong(root: Path) -> Any:
     """A Gong source over the ten calls, read through Gong's own reply shapes, its key a dummy."""
     from cerebro.connector import Ours
     from cerebro.connectors.gong import GongConnector, GongKey
-    from cerebro.source import SourceFile, Window
+    from cerebro.source import SourceFile
 
     held = calls()
 
@@ -81,7 +81,7 @@ def gong(root: Path) -> Any:
             return httpx.Response(404, json={"errors": ["No calls found corresponding to the provided filters"]})
         return httpx.Response(200, json={"records": {"totalRecords": len(found)}, "calls": found})
 
-    source = SourceFile(name="gong", kind="gong", auth="api_key", window=Window(behind="90d"))
+    source = SourceFile(name="gong", kind="gong", auth="api_key", ingest=("last_90_days",), default_window=("last_90_days",))
     return GongConnector(source, http=httpx.Client(transport=httpx.MockTransport(handle)),
                          credentials=lambda: GongKey("key", "secret"),
                          ours=Ours(addresses=(YOU,), domains=(OWN,)))
@@ -90,7 +90,7 @@ def gong(root: Path) -> Any:
 def made(root: Path, fake: bool) -> None:
     from cerebro import cli
 
-    args = ["init", str(root), "--email", YOU, "--name", NAME, "--daily-usd", "3", "--timezone", "UTC",
+    args = ["init", str(root), "--email", YOU, "--name", NAME, "--extraction-daily-usd", "3", "--compilation-daily-usd", "3", "--timezone", "UTC",
             *(() if fake else ("--template", "gtm"))]
     cli.main(args, standalone_mode=False)
     for curator in (root / "agents").glob("*/curator.md"):
@@ -111,8 +111,10 @@ def stand_in(root: Path) -> Cerebro:
             by_name = {tool.__name__: tool for tool in tools}
             rows = by_name["fetch"](source="gong", question="calls_by_domain", params={"took_part": "me"})
             for row in (rows or {}).get("rows", []):
-                by_name["admit"](name=row["id"].split(".")[0].title(), keys=row["keys"],
-                                 reason=f"{row['fields'].get('took_part')} call you took part in", group=GROUP)
+                name = row["id"].split(".")[0]
+                by_name["admit"](article=f"accounts/{name.lower()}",
+                                 frontmatter={"title": name.title(), "identity": row["keys"]},
+                                 reason=f"{row['fields'].get('took_part')} call you took part in ({GROUP})")
             return replace(ScriptedRun(lambda p: {}).run(agent, evidence, [], budget), id=f"run_{uuid.uuid4().hex[:8]}")
 
     folder = root / "agents" / "accounts"

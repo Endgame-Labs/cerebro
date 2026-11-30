@@ -19,6 +19,7 @@ from cerebro import Caller, Cerebro, Record
 from cerebro.article import Identity
 from cerebro.facts import Extracted, ExtractionFailed
 from cerebro.fakes import FakeExtraction, MemoryStore, ScriptedRun
+from cerebro.lookup import reads
 from cerebro.records import CLAIMED, RETRY, TOLD
 
 YOU = Caller("you", "person")
@@ -95,7 +96,7 @@ import test_tell_retry as t
 
 root, step = Path(sys.argv[1]), sys.argv[2]
 if step == "landing":
-    cerebro.records.link = lambda *a, **k: os.kill(os.getpid(), signal.SIGKILL)
+    cerebro.records._let_go = lambda *a, **k: os.kill(os.getpid(), signal.SIGKILL)
 workspace = t.make_workspace(root, t.FileExtraction(root / "layer", kill="" if step == "landing" else step))
 workspace.tell(Caller("you", "person"), t.SAID, "projects/harbor", "fact")
 """
@@ -141,7 +142,7 @@ def test_a_tell_whose_process_was_killed_before_its_facts_landed_is_extracted_by
         workspace.run_once(agents=False)
         facts = layer.facts(record=id)
         assert [f.text for f in facts] == [SAID]
-        assert workspace.store.facts_of("projects/harbor") == [facts[0].id]
+        assert [f.id for f in reads(workspace.store, layer, "projects/harbor")] == [facts[0].id]
         assert workspace.store.state(RETRY) == [] and not workspace.store.state(CLAIMED)
         assert workspace.status()["tells_waiting"] == 0
         workspace.run_once(agents=False)
@@ -219,8 +220,19 @@ def test_a_pass_under_way_beside_a_tell_does_not_extract_its_record_a_second_tim
     assert layer.calls == [id] and len(layer.facts(record=id)) == 1
 
 
-def test_a_record_taken_back_while_its_facts_were_extracted_keeps_no_fact(tmp_path: Path) -> None:
-    layer = Held()
+class Superseded(Held):
+    """The fake facts layer, whose told record's fact is superseded as its extraction ends, as by a later fact of
+    another record."""
+
+    def extract(self, record: Record) -> Extracted:
+        out = super().extract(record)
+        for fact in [*out.facts, *self.by_record[record.id]] if record.source == TOLD else []:
+            fact.status = "superseded"
+        return out
+
+
+def test_a_record_taken_back_while_its_facts_were_extracted_keeps_no_fact_whatever_its_status(tmp_path: Path) -> None:
+    layer = Superseded()
     workspace = in_memory(tmp_path, layer)
     thread, out = telling(workspace)
     assert layer.started.wait(10)
@@ -228,7 +240,8 @@ def test_a_record_taken_back_while_its_facts_were_extracted_keeps_no_fact(tmp_pa
     workspace.retract(YOU, id, "said in error")
     layer.go.set()
     thread.join(10)
-    assert out[0].facts == [] and layer.facts(record=id) == [] and workspace.store.facts_of("projects/harbor") == []
+    assert out[0].facts == [] and reads(workspace.store, layer, "projects/harbor") == []
+    assert [f.status for f in layer.by_record[id]] == ["retracted"]
     assert workspace.store.state(RETRY) == [] and not workspace.store.state(CLAIMED)
 
 
@@ -373,7 +386,8 @@ def test_a_record_taken_back_mid_extraction_and_cut_before_its_facts_are_retract
     workspace.retract(YOU, id, "said in error")
     layer.go.set()
     thread.join(10)
-    assert isinstance(out[0], KeyboardInterrupt) and layer.facts(record=id) != [] and workspace.store.state(CLAIMED)
+    assert isinstance(out[0], KeyboardInterrupt) and workspace.store.state(CLAIMED)
+    assert [f.status for f in layer.facts(record=id, latest=False)] == ["replaced"]  # withdrawn, not yet retracted
     workspace.run_once(agents=False)
     assert layer.facts(record=id) == [] and not workspace.store.state(CLAIMED) and workspace.store.state(RETRY) == []
 

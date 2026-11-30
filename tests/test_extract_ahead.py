@@ -13,12 +13,14 @@ from typing import Any
 import httpx
 import pytest
 import slow_models
+from conftest import DESK, desk
 
 from cerebro.app import Cerebro
 from cerebro.article import Identity
 from cerebro.connector import Record
 from cerebro.facts import FactoidExtraction
-from cerebro.fakes import FakeConnector
+from cerebro.fakes import FakeConnector, MemoryStore
+from cerebro.lookup import reads
 from cerebro.models import ModelSpec, TokenCount, cost, price_of
 from cerebro.runner import run_pass
 
@@ -53,7 +55,8 @@ def _workspace(root: Path, n: int, width: int, extra: str = "") -> tuple[Cerebro
     root.mkdir(parents=True)
     (root / "settings.yaml").write_text(f"compile: {{ concurrency: {width} }}\n{extra}")
     connector = FakeConnector("notes", _records(n))
-    handler = FactoidExtraction(root, ModelSpec("fireworks", "glm-5p3-flash", "low"))  # its own client, stood in for
+    handler = FactoidExtraction(root, ModelSpec("fireworks", "glm-5p3-flash", "low"),  # its own client, stood in for
+                                store=MemoryStore())
     workspace = Cerebro(root, connectors=[connector], trusted=True, extraction=handler)
     OPEN.append(handler)
     for k in range(n):
@@ -63,12 +66,12 @@ def _workspace(root: Path, n: int, width: int, extra: str = "") -> tuple[Cerebro
 
 def _landed(workspace: Cerebro) -> dict[str, Any]:
     """What landed, with no fact id and no time: each fact by its record, status and words, the facts each article
-    links by the same, and the ledger's rows in order."""
+    reads by the same, and the ledger's rows in order."""
     facts = workspace.extraction.facts(latest=False)
     name = {f.id: f"{f.record}: {f.text}" for f in facts}
-    links = {a.identity.id: sorted(name.get(id, "?") for id in workspace.store.facts_of(a.identity.id))
-             for c in workspace.store.collections() for a in workspace.store.query(c)}
-    return {"facts": sorted(f"{f.record} | {f.status} | {f.kind} | {f.text}" for f in facts), "links": links,
+    read = {a.identity.id: sorted(name[f.id] for f in reads(workspace.store, workspace.extraction, a.identity.id))
+            for c in workspace.store.collections() for a in workspace.store.query(c)}
+    return {"facts": sorted(f"{f.record} | {f.status} | {f.kind} | {f.text}" for f in facts), "read": read,
             "ledger": _by_record(workspace)}
 
 
@@ -105,7 +108,7 @@ def test_records_asked_ahead_land_what_one_at_a_time_lands_with_the_same_calls_a
     assert beside_calls["n"] == alone_calls["n"]  # no call asked twice, and none wasted
     assert beside_calls["most"] > alone_calls["most"]  # calls ran side by side
     assert beside_counted == alone_counted == list(range(10))  # the live row counts each record once, in order
-    assert any("| superseded |" in f for f in beside["facts"])
+    assert any("| replaced |" in f for f in beside["facts"])
     assert sum("Quarry ships every order on Friday." in f for f in beside["facts"]) == 1  # the first record's alone
 
 
@@ -124,14 +127,15 @@ def test_many_records_at_a_width_lose_no_fact_and_keep_none_twice(tmp_path: Path
 
 def test_what_calls_ahead_bill_is_in_the_ledger_the_moment_each_ends_whether_or_not_its_record_lands(
         tmp_path: Path) -> None:
-    from cerebro.runner import _Early, ahead_of
+    from cerebro.reach import reach_of
+    from cerebro.runner import _Early, _Listed
 
     workspace, connector = _workspace(tmp_path / "ws", 4, 4)
     with workspace:
         slow_models.install(workspace, 0.01)
-        early = _Early(workspace, connector)
-        early.ahead(_records(4), 0, ahead_of(workspace))
-        asked = sorted(early.started)
+        early = _Early(workspace)
+        early.ahead([(record, _Listed(connector)) for record in _records(4)], reach_of(workspace))
+        asked = sorted(id for _, id in early.started)
         for _, calls in early.started.values():
             calls.exception()
         seen = sorted({r.data["run"] for r in workspace.store.rows("spend")})  # before any record's turn
@@ -141,15 +145,16 @@ def test_what_calls_ahead_bill_is_in_the_ledger_the_moment_each_ends_whether_or_
 
 def test_no_call_is_asked_ahead_once_the_cap_is_met(tmp_path: Path) -> None:
     from cerebro.models import TokenCount
-    from cerebro.runner import _Early, ahead_of
+    from cerebro.reach import reach_of
+    from cerebro.runner import _Early, _Listed
 
     workspace, connector = _workspace(tmp_path / "ws", 4, 4, "budget: { extraction_daily_usd: 0.01 }\n")
     with workspace:
         calls = slow_models.install(workspace, 0.01)
         workspace.ledger.record("extraction", workspace.clock(), workspace.models["extraction"],
                                 TokenCount(1_000_000, 0), "before")
-        early = _Early(workspace, connector)
-        early.ahead(_records(4), 0, ahead_of(workspace))
+        early = _Early(workspace)
+        early.ahead([(record, _Listed(connector)) for record in _records(4)], reach_of(workspace))
         for _, asked in early.started.values():
             asked.exception()
         early.close()
@@ -157,7 +162,7 @@ def test_no_call_is_asked_ahead_once_the_cap_is_met(tmp_path: Path) -> None:
 
 
 def _sized(n: int, lines: int, at: str) -> Record:
-    return Record(id=f"r{n:03d}", source="notes", revision="1", at=at, keys={}, fields={},
+    return Record(id=f"r{n:03d}", source="notes", revision="1", at=at, keys=DESK, fields={},
                   body="\n\n".join(f"{NAMES[j % 6]} holds {j * 7 + n} units of part {j} of thing {n}."
                                     for j in range(lines)) + "\n")
 
@@ -167,9 +172,10 @@ def _billed(root: Path, width: int, records: list[Record], extra: str = "",
     """A pass over `records` at `width`: the records that landed, the ledger's rows, and the calls to the model."""
     root.mkdir(parents=True)
     (root / "settings.yaml").write_text(f"compile: {{ concurrency: {width} }}\n{extra}")
-    handler = FactoidExtraction(root, ModelSpec("fireworks", "glm-5p3-flash", "low"))
+    handler = FactoidExtraction(root, ModelSpec("fireworks", "glm-5p3-flash", "low"), store=MemoryStore())
     OPEN.append(handler)
     with Cerebro(root, connectors=[FakeConnector("notes", records)], trusted=True, extraction=handler) as workspace:
+        desk(workspace.store)
         calls = slow_models.install(workspace, delay)
         run_pass(workspace, agents=False)
         return (sorted({f.record for f in workspace.extraction.facts()}),
@@ -183,9 +189,10 @@ def test_records_asked_ahead_never_run_further_ahead_than_the_width(tmp_path: Pa
     most = [0]
     real = _Early.ahead
 
-    def ahead(self: Any, going: list[Record], at: int, context: Any) -> None:
-        real(self, going, at, context)
-        most[0] = max([most[0], *(self.order[id] - at for id in self.started)])
+    def ahead(self: Any, upcoming: list[Any], context: Any) -> None:
+        real(self, upcoming, context)
+        order = {(listed.connector.name, record.id): n + 1 for n, (record, listed) in enumerate(upcoming)}
+        most[0] = max([most[0], *(order.get(key, 0) for key in self.started)])  # the one at its turn: 0
 
     monkeypatch.setattr(_Early, "ahead", ahead)
     workspace, _ = _workspace(tmp_path / "ws", 20, 3)
@@ -297,7 +304,7 @@ def test_the_daily_cap_is_met_at_what_the_models_really_cost(tmp_path: Path) -> 
     read, priced, _, _ = run("free")
     real = sum(priced.values())
     cap = round(real * 1.1, 6)
-    capped, _, kept, rows = run("capped", f"budget: {{ daily_usd: {cap} }}\n")
+    capped, _, kept, rows = run("capped", f"budget: {{ extraction_daily_usd: {cap} }}\n")
     assert read == capped == 12  # every record is extracted under a cap just over what the calls cost
     assert round(sum(kept.values()), 9) == round(real, 9)
     assert not [row for row in rows if row.get("unpriced")]  # nothing Factoid spent counts $0 under the cap

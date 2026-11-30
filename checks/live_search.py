@@ -1,6 +1,6 @@
-"""One live check of a search across everything on real models: the small workspace `live_pass.py` builds, one real
-pass, then three queries with `matching` alone, asked the way an outside agent asks, through the workspace's MCP
-surface. Not part of the test suite: it calls real models and costs a few cents.
+"""One live check of a search on real models: the small workspace `live_pass.py` builds, one real pass, then three
+queries with `matching` alone and two of the facts with `matching`, asked the way an outside agent asks, through the
+workspace's MCP surface. Not part of the test suite: it calls real models and costs a few cents.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_search.py
 
@@ -12,7 +12,8 @@ prints a key. It passes only when:
 - a search whose answer only a fact holds, one the article does not state, returns that fact;
 - a fact linked to an article in a reply is folded under it and never listed on its own as well;
 - each item's id, and each folded fact's, reads back with `read`;
-- a search about something the workspace does not hold comes back empty, or says plainly that nothing matched;
+- a query of the facts with `matching` gives every fact the workspace holds, the one that holds the answer first,
+  for words the workspace holds and for words it does not;
 - what the searches spent, by Factoid's own meter, is in the ledger.
 
 Its agent is `live_pass.py`'s, told to leave out the budget, so that one fact holds what the article does not.
@@ -34,8 +35,10 @@ from mcp.types import Implementation
 
 from cerebro import scaffold
 from cerebro.app import Cerebro
-from cerebro.article import cut, passages
+from cerebro.article import Identity, cut, passages
 from cerebro.budget import LOG
+from cerebro.lookup import reads
+from cerebro.search import TOP
 
 IN_ARTICLE = "Halcyon launch date"  # the article says when the launch is
 IN_FACT = ("budget", "40,000")  # only a fact holds the launch budget: the agent is told to leave it out
@@ -68,7 +71,7 @@ def search(workspace: Cerebro, words: str, reasons: list[str]) -> tuple[list[dic
     for item in items:
         if item["kind"] != "article":
             continue
-        linked = set(workspace.store.facts_of(item["id"]))
+        linked = {f.id for f in reads(workspace.store, workspace.extraction, item["id"])}
         folded = {fact["id"] for fact in item.get("facts", [])}
         if folded - linked:
             reasons.append(f"{words!r}: {sorted(folded - linked)} folded under {item['id']}, which they are not linked "
@@ -81,6 +84,18 @@ def search(workspace: Cerebro, words: str, reasons: list[str]) -> tuple[list[dic
         if read.get("missing"):
             reasons.append(f"{words!r}: read found none of {read['missing']}")
     return items, data.get("warnings", [])
+
+
+def facts_search(workspace: Cerebro, words: str, reasons: list[str]) -> list[str]:
+    """Ask the facts with `matching`, print the reply, and check it gives every fact the workspace holds, since a
+    search ranks and drops none. Gives the facts' texts in order."""
+    text, data = call(workspace, "query", {"from": "facts", "matching": words})
+    print(f'\nquery {{ "from": "facts", "matching": "{words}" }}\n\n{text}\n')
+    held, hits = len(workspace.extraction.facts()), len(workspace.extraction.search(words, TOP))
+    print(f"the reply gives {data.get('count')} of the {held} facts, and the search found {hits}")
+    if data.get("count") != held:
+        reasons.append(f"{words!r} on facts: the reply gives {data.get('count')} of the {held} facts")
+    return [item["text"] for item in data.get("items", [])]
 
 
 def embed_tokens(workspace: Cerebro) -> int:
@@ -101,12 +116,13 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(folder) / "workspace"
-        scaffold.init(root, daily_usd=1, environ=os.environ)
+        scaffold.init(root, extraction_usd=1, compilation_usd=1, environ=os.environ)
         for rel, text in NOTES.items():
             (root / rel).write_text(text, encoding="utf-8")
         (root / "agents" / "projects").mkdir(parents=True)
         (root / "agents" / "projects" / "launch.md").write_text(ONE_AGENT, encoding="utf-8")
         with Cerebro(root, trusted=True) as workspace:
+            workspace.store.create(Identity(ARTICLE, "projects", "Launch", {"project": ["Launch"]}))  # its notes' key
             result = workspace.run_once()
             show(1, result)
             article = workspace.store.article(ARTICLE)
@@ -139,9 +155,11 @@ def main() -> int:
             if not any(answer in text for text in facts):
                 reasons.append(f"{words!r}: no fact that holds {answer} came back: {facts}")
 
-            third, warnings = search(workspace, NOT_HELD, reasons)
-            if third and not any("matched no" in w for w in warnings):
-                reasons.append(f"{NOT_HELD!r}: {len(third)} items came back, and no warning says nothing matched")
+            search(workspace, NOT_HELD, reasons)
+            ranked = facts_search(workspace, words, reasons)
+            if not ranked or answer not in ranked[0]:
+                reasons.append(f"{words!r} on facts: the first fact does not hold {answer}: {ranked[:1]}")
+            facts_search(workspace, NOT_HELD, reasons)
 
             now = workspace.clock()
             tokens = embed_tokens(workspace) - embedded

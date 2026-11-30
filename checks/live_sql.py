@@ -1,7 +1,7 @@
-"""One live run of a `sql` evidence line on real models: a blank workspace in a temporary folder with a daily cap of $1,
-a small SQLite file of invented deals by region under `data/`, a `database` source over it, and one agent whose only
-evidence is a `sql` line that sums the amounts by region. Not part of the test suite: it calls real models and costs
-about two cents.
+"""One live run of a `sql` evidence line on real models: a blank workspace in a temporary folder with a cap of $1 a day
+for each job, a small SQLite file of invented deals by region under `data/`, a `database` source over it, and one agent
+whose only evidence is a `sql` line that sums the amounts by region. Not part of the test suite: it calls real models
+and costs about two cents.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_sql.py
 
@@ -89,7 +89,7 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")  # its own, never the person's config folder
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(folder) / "workspace"
-        scaffold.init(root, daily_usd=1, timezone="UTC", domains=["ourco.example"], environ=os.environ)
+        scaffold.init(root, extraction_usd=1, compilation_usd=1, timezone="UTC", domains=["ourco.example"], environ=os.environ)
         (root / "data").mkdir()
         db_path = root / "data" / "deals.sqlite"
         with sqlite3.connect(db_path) as db:

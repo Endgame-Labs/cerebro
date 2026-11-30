@@ -2,7 +2,7 @@
 authority: { admit: false, archive: false, merge: false, split: false }
 evidence:
   - query: { from: services }
-  - query: { from: facts, window: last_365_days }
+  - query: { from: facts, source: [local, ops-log], window: last_365_days }
 heartbeat: [change, daily]
 ---
 
@@ -24,5 +24,5 @@ so facts mentioning the incident code alone still link cleanly.
 
 Leave out staging chaos drills (such as `sandbox-echo`), team lunches,
 corporate IT VPN notices, and routine shift handoffs that do not represent a
-separate production incident. Give a one-line reason for each admit and
-leave_out.
+separate production incident. Give a one-line reason for each admit, and count
+what you left out in your last line.

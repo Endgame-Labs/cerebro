@@ -1,12 +1,11 @@
 # Structured deployment and alert-firing logs, one record per JSONL row.
 kind: files
-window: { behind: 90d }
+ingest: last_90_days
 select:
   - glob: "logs/deployments-and-alerts.jsonl"
     rows: jsonl
     id: "{row.event_id}"
     at: "{row.at}"
-    into: services
     identity: { service_slug: "{row.service_slug}" }
     fields:
       service_name: "{row.service_name}"

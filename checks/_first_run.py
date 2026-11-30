@@ -50,7 +50,7 @@ def placed(pile: Pile, notes: dict[str, str], own_domain: str) -> str:
             if g.collection not in counts:
                 continue
             truth = person.get(_folded(g.name)) if g.collection == "people" else next(
-                (account[r.record["id"]] for r in g.rows if r.record and r.record.get("id") in account), None)
+                (account[path] for r in g.rows for path in r.keys.get("file", []) if path in account), None)
             counts[g.collection][1] += 1
             counts[g.collection][0] += g is not top and truth is not None and _folded(truth) == _folded(top.name)
     accounts = [g for g in pile.groups if g.collection == "accounts"]

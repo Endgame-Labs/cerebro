@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 from click.testing import CliRunner
+from conftest import keyed
 from test_cli import NOTE
 
 from cerebro import cli
@@ -46,8 +47,9 @@ def lay_out_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
                                                                 clock=lambda: datetime(2026, 11, 18, 9, tzinfo=UTC),
                                                                 decider=FakeDecider({"s1": 0})))
     root = tmp_path / "team"
-    assert CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1"]).exit_code == 0
-    (root / "local" / "kickoff.md").write_text(NOTE)
+    assert CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1"]).exit_code == 0
+    (root / "local" / "kickoff.md").write_text("Project: Atlas\n" + NOTE)
+    keyed(root, "projects/atlas", {"project": ["Atlas"]})  # an article that reads the note
     (root / "agents" / "digests").mkdir(parents=True)
     (root / "agents" / "digests" / "weekly.md").write_text(AGENT)
     return root
@@ -204,7 +206,7 @@ def test_off_a_terminal_and_in_status_the_latest_runs_counts_are_said(
     assert data["grounding"]["digests/weekly"]["marked"] == 2
     assert said is None or "marked" in said
     with cli.open_workspace(root) as workspace:
-        extraction = workspace.extraction.handler  # the stand-in facts layer the pass filled
+        extraction = workspace.extraction  # the stand-in facts layer the pass filled
     labels = Saying(lambda ids: {"Summary": "Risks:", "Detail": "Next steps:"})  # each scored, backed by the fake judge
     monkeypatch.setattr(cli, "open_workspace", lambda path: Cerebro(path, agent_run=labels, extraction=extraction,
                                                                 clock=lambda: datetime(2026, 11, 18, 9, tzinfo=UTC),
@@ -218,7 +220,7 @@ def test_off_a_terminal_and_in_status_the_latest_runs_counts_are_said(
 PARTS = "---\nsubagents: [alpha, beta]\n---\n\nA brief on one thing.\n"
 PART = ("---\nevidence:\n  - query: {{ from: facts, source: {source} }}\nheartbeat: [change]\n---\n\n"
         "# Instructions\n\nDraft it.\n\n# Output\n\n## {heading}\n")
-OTHER = "kind: files\nwindow: { behind: all }\nselect:\n  - glob: \"other/**/*.md\"\n    extract: facts\n"
+OTHER = "kind: files\ndefault_window: all\nselect:\n  - glob: \"other/**/*.md\"\n    extract: facts\n"
 
 
 class Parts(AgentRun):
@@ -259,7 +261,8 @@ def test_status_counts_what_the_latest_run_of_each_part_left_on_the_article(
                                                                 clock=lambda: datetime(2026, 11, 18, 9, tzinfo=UTC),
                                                                 decider=Picky()))
     root = tmp_path / "team"
-    assert CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1"]).exit_code == 0
+    assert CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1"]).exit_code == 0
+    keyed(root, "projects/atlas", {"project": ["Atlas"]})  # an article that reads every note
     (root / "sources" / "other.yaml").write_text(OTHER)
     (root / "other").mkdir()
     (root / "agents" / "digests" / "subagents").mkdir(parents=True)
@@ -270,7 +273,7 @@ def test_status_counts_what_the_latest_run_of_each_part_left_on_the_article(
 
     def counts_after(*notes: tuple[str, str]) -> Any:  # a pass that takes in each note, then what status counts
         for path, text in notes:
-            (root / path).write_text(f"Date: 2026-11-10\n\n{text}\n")
+            (root / path).write_text(f"Date: 2026-11-10\nProject: Atlas\n\n{text}\n")
         assert CliRunner().invoke(cli.main, ["serve", "--once", "--workspace", str(root)]).exit_code == 0
         return json.loads(CliRunner().invoke(cli.main, ["status", "--json", "--workspace", str(root)]).output)[
             "grounding"]

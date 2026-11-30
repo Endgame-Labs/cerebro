@@ -1,9 +1,9 @@
 """Evidence: what code gathers for an agent from its file's evidence lines, before the model starts.
 
-Each line is one entry, read through `Lookup` as that agent. `query` and `facts` are queries, `facts` of the article
-the run writes. `articles` reads articles by path, a collection by its folder, or the article `this` or a field of
-it names, each with its facts, or as its `summary` or `text_only`. `left` gives the articles a query
-returned at the agent's last kept write and returns no more. `files` reads whole files of the workspace, `script`
+Each line is one entry, read through `Lookup` as that agent. `query` and `facts` are queries, `facts` of the facts
+of what its `about` names, or of every fact with none. `articles` reads articles by path, a collection by its folder,
+or the article `this` or a field of it names, each with its facts, or as its `summary` or `text_only`. `left` gives
+the articles a query returned at the agent's last kept write and returns no more. `files` reads whole files of the workspace, `script`
 what a program in its folder prints, `sql` the rows of one read-only query of a database source, whose address and
 login live in the source's file and the secrets store, never in the agent file. `held` lists the records held for a
 curator. An app adds a kind with `@evidence("name")`. A window word such as `last_14_days` goes to the lookup as
@@ -44,7 +44,6 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Mapping
-from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
@@ -57,25 +56,25 @@ from .article import Article, Citation, cut, fields
 from .article import passages as passages_of
 from .budget import BudgetSpent, Held, Ledger
 from .caller import Caller
-from .clock import Clock, seconds, system_clock
-from .connector import NOBODY, Connector, Record, one_line
+from .clock import Clock, pinned, seconds, system_clock
+from .connector import Connector, Record, masked_first, masking, one_line
 from .connectors.database import Rows, row_text
 from .errors import CerebroError
-from .facts import FIELD_KIND, Fact, superseded
+from .facts import FIELD_KIND, LIVE, REPLACED, Fact, earlier_save, said_last, stated_on
 from .file import File
-from .identity import follow, held_by, redirects, tied
-from .lookup import Lookup, QueryResult
+from .identity import follow, redirects
+from .lookup import Lookup, QueryResult, links, own_label, reads
 from .models import Decider, DecisionError, DecisionTooLarge, ModelSpec, YesNo, wire_id
-from .records import WAITING, proposal_from
+from .records import WAITING, proposal_from, set_by
 from .rendered import MARK
 from .shown import shown
-from .store import LOGS, MENTIONS, SUBJECT, Store, compares, own_key, update_state
+from .store import LOGS, Store, compares, own_key, scrubbed, update_state
 from .window import Span, WindowError, holds, is_window, read_time, span
 from .workspace import Workspace
 
 __all__ = ["BUILTIN", "KEEP_BAR", "KEEP_BARS", "LEFT_OUT", "DecisionKeepJudge", "Evidence",
            "EvidenceError", "Finished", "Item", "KeepJudge", "KeepScores", "LastSets", "Launch", "NotBuilt", "Passage",
-           "ScriptError", "SqlError", "Starter", "blocks", "choose", "digest", "estimate_tokens", "fingerprint", "gather",
+           "ScriptError", "SqlError", "Starter", "blocks", "choose", "digest", "estimate_tokens", "gather",
            "gather_failed", "keep_bar", "left_key", "preload", "render", "start"]
 
 BUILTIN = ("query", "facts", "articles", "left", "files", "sql", "script")
@@ -169,59 +168,35 @@ def gather(agent: Agent, lookup: Lookup, functions: dict[str, Callable[..., Any]
     """
     if this is None and (agent.role == "writer" or (agent.role == "composer" and "/" in agent.target)):
         this = agent.target
-    gatherer = _Gatherer(agent, lookup, this, writers or [], root, now, last, starter, zone, fiscal_start, judge)
-    out = []
-    for n, line in enumerate(agent.evidence, 1):
-        if line.kind in functions:
-            out.append(gatherer.function(line.kind, bind(functions[line.kind], gatherer.caller, workspace), line))
-        elif line.kind == "query":
-            if not isinstance(line.args, dict) or not line.args.get("from"):
-                raise gatherer.fail(n, line, "it names no from: write - query: { from: notes }")
-            filters = {k: v for k, v in line.args.items() if k != "from"}
-            out.append(gatherer.query(n, line, line.args["from"], filters, left_key(line)))
-        elif line.kind == "facts":
-            out.append(gatherer.facts(n, line))
-        elif line.kind == "articles":
-            out.append(gatherer.articles(n, line))
-        elif line.kind == "files":
-            out.append(gatherer.files(n, line))
-        elif line.kind == "left":
-            out.append(gatherer.left(n, line, {item.key for entry in out for item in entry.items}))
-        elif line.kind == "script":
-            out.append(gatherer.script(n, line))
-        elif line.kind == "sql":
-            out.append(gatherer.sql(n, line, sources or {}))
-        elif line.kind == "held":  # the records held for a curator's collection
-            out.append(_held(agent, lookup, sources or {}, n, line, root))
-        else:
-            raise EvidenceError(f"{gatherer.name}: evidence kind {line.kind!r} is not one Cerebro or an app gives: "
-                                f"use one of {', '.join(BUILTIN)}, or an @evidence name")
+    gatherer = _Gatherer(agent, lookup, this, writers or [], root, now, last, starter, zone, fiscal_start, judge,
+                         sources or {})
+    store = getattr(lookup, "store", None)  # what it kept before a secret was saved is masked before a line is cut
+    with masking((store.scrubbing() if store is not None else None) or (lambda text: text)):
+        out = []
+        for n, line in enumerate(agent.evidence, 1):
+            if line.kind in functions:
+                out.append(gatherer.function(line.kind, bind(functions[line.kind], gatherer.caller, workspace), line))
+            elif line.kind == "query":
+                if not isinstance(line.args, dict) or not line.args.get("from"):
+                    raise gatherer.fail(n, line, "it names no from: write - query: { from: notes }")
+                filters = {k: v for k, v in line.args.items() if k != "from"}
+                out.append(gatherer.query(n, line, line.args["from"], filters, left_key(line)))
+            elif line.kind == "facts":
+                out.append(gatherer.facts(n, line))
+            elif line.kind == "articles":
+                out.append(gatherer.articles(n, line))
+            elif line.kind == "files":
+                out.append(gatherer.files(n, line))
+            elif line.kind == "left":
+                out.append(gatherer.left(n, line, {item.key for entry in out for item in entry.items}))
+            elif line.kind == "script":
+                out.append(gatherer.script(n, line))
+            elif line.kind == "sql":
+                out.append(gatherer.sql(n, line))
+            else:
+                raise EvidenceError(f"{gatherer.name}: evidence kind {line.kind!r} is not one Cerebro or an app "
+                                    f"gives: use one of {', '.join(BUILTIN)}, or an @evidence name")
     return preload(out, agent.budget)
-
-
-RECENT_DAYS = 14  # a first run and its build read the records of these last days before the first run began
-IN_FIRST_BUILD: ContextVar[bool] = ContextVar("in_first_build", default=False)  # while a first run's build runs
-
-
-def _held(agent: Agent, lookup: Lookup, sources: Mapping[str, Connector], n: int, line: EvidenceLine,
-          root: Path | None) -> Evidence:
-    """A held line's entry, with who is on the workspace's own side as the workspace at `root` says, or no one. While
-    the workspace's first run is open, and while its build runs, it lists the records of the last `RECENT_DAYS` days
-    before the first run began, and counts the older ones: the runs after it list them."""
-    from .held import before_cut, entry, first_run_open, first_run_since  # held imports this module: it loads here
-    from .project import read_ours
-    ours = read_ours(root) if root is not None else NOBODY
-    store = getattr(lookup, "store", None)
-    out = entry(agent, store, list(sources), n, line, ours)
-    if not (first_run_open(store) or IN_FIRST_BUILD.get()):
-        return out
-    since = first_run_since(store)
-    kept = [item for item in out.items if not before_cut(item.at, since)]
-    if older := len(out.items) - len(kept):
-        out.items = kept
-        out.notes.append(f"{older} held records from before {since} are not listed on the first run: the runs after "
-                         "it list them")
-    return out
 
 
 def _ordered(filters: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
@@ -334,25 +309,16 @@ def gather_failed(row: dict[str, Any]) -> bool:
 
 
 def digest(agent: Agent, evidence: list[Evidence]) -> str:
-    """One stable hash of the agent's file and of everything its lines returned, as `fingerprint` counts them."""
-    return digest_of(fingerprint(agent, evidence))
-
-
-def digest_of(printed: dict[str, str]) -> str:
-    return "sha256:" + hashlib.sha256(json.dumps(printed, sort_keys=True).encode()).hexdigest()[:16]
-
-
-def fingerprint(agent: Agent, evidence: list[Evidence]) -> dict[str, str]:
-    """The agent's file and everything its lines returned, before preload cut it, item by item, so what moved can be
-    told from what did not: the file under "", then each entry under its spelling, each item it counts under the entry
-    and the item's key, and an entry with no items by its notes and its files. The budget, the day, and what was
+    """One stable hash of the agent's file and everything its lines returned, before preload cut it, item by item:
+    the file under "", then each entry under its spelling, each item it counts under the entry and the item's key,
+    and an entry with no items by its notes and its files. The budget, the day, and what was
     left out move nothing, and a new or changed fact, article, match or script output moves it. A left entry moves
     nothing: the change of its query is what wakes the agent. What the agent's own runs wrote moves nothing either: an
     entry's `counted` rows and an item's `counts` stand in for it."""
     def hashed(data: bytes) -> str:
         return hashlib.sha256(data).hexdigest()[:16]
 
-    out = {"": hashed(agent.path.read_bytes() if agent.path.is_file() else agent.prompt.encode())}
+    out = {"": hashed(agent.data)}  # the file as it was read, which is what a run reads
     for entry in evidence:
         if (entry.heading == LEFT_OUT and not entry.items) or entry.returns_now is not None:
             continue
@@ -364,7 +330,7 @@ def fingerprint(agent: Agent, evidence: list[Evidence]) -> dict[str, str]:
                 out[f"{name}\0{i.key}"] = hashed((i.text if i.counts is None else i.counts).encode())
         else:
             out[name] = hashed("\n".join(entry.lines).encode() + b"".join(files))
-    return out
+    return "sha256:" + hashlib.sha256(json.dumps(out, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def _file_bytes(path: Path | None) -> bytes:
@@ -383,11 +349,17 @@ TITLE_CAP = 120  # the characters of a title a fact's label shows
 
 def _item(thing: Any) -> Item:
     if isinstance(thing, Fact):
-        from .ground import citation_of, quote_line  # grounding imports this module, so its helpers load at the call
+        from .ground import citation_of, quote_line  # grounding imports this module: its helpers load here
         text = f"- [^{thing.id}] {thing.text}" + quote_line(thing)
-        if thing.status == "superseded":  # history only, which the judge holds to what was
-            text += f" [{superseded(thing)}]"
-        return Item(f"fact:{thing.id}", text, [citation_of(thing)], thing.at, thing.record)
+        if (said := stated_on(said_last(thing))) != stated_on(thing.at):  # said again on a later day
+            text += f" [last said {said}]"
+        if thing.status != "current":  # an earlier save is history only, as the judge holds it
+            label = earlier_save(thing) if thing.status == REPLACED else thing.status
+            if thing.disputed_by:  # the other side, citable here though no line of the run reads it
+                label += " by " + "; ".join(f"[^{o.id}] {o.text}" + quote_line(o) for o in thing.disputed_by)
+            text += f" [{label}]"
+        return Item(f"fact:{thing.id}", text, [citation_of(f) for f in (thing, *thing.disputed_by)], thing.at,
+                    thing.record)
     if isinstance(thing, Article):
         id = thing.identity.id
         text = f"- [^{id}] {thing.identity.title}: {json.dumps(_front(thing), sort_keys=True, default=str)}"
@@ -436,7 +408,7 @@ def _cited(article: Article, compilations: list[Any]) -> list[Citation]:
 
 
 def _quoted(title: str) -> str:
-    return json.dumps(shown(title, TITLE_CAP), ensure_ascii=False)
+    return json.dumps(shown(masked_first(title), TITLE_CAP), ensure_ascii=False)  # masked before it is cut
 
 
 def _marked(item: Item, mark: str | None) -> Item:
@@ -446,7 +418,11 @@ def _marked(item: Item, mark: str | None) -> Item:
 
 
 def _describe(args: dict[str, Any]) -> str:
-    return ", ".join(f"{k} {', '.join(map(str, v)) if isinstance(v, list) else v}" for k, v in args.items())
+    def shown(value: Any) -> str:
+        return ", ".join(map(str, value)) if isinstance(value, list) else json.dumps(value) if isinstance(value, dict) \
+            else str(value)
+
+    return ", ".join(f"{k} {shown(v)}" for k, v in args.items())
 
 
 def _id(value: str) -> str:
@@ -1031,8 +1007,10 @@ class _Gatherer:
 
     def __init__(self, agent: Agent, lookup: Lookup, this: str | None, writers: list[str], root: Path | None,
                  now: datetime | None, last: LastSets | None = None, starter: Starter | None = None,
-                 zone: tzinfo | None = None, fiscal_start: int | None = None, judge: KeepJudge | None = None):
+                 zone: tzinfo | None = None, fiscal_start: int | None = None, judge: KeepJudge | None = None,
+                 sources: Mapping[str, Connector] | None = None):
         self.agent, self.lookup, self.this, self.root, self.now = agent, lookup, this, root, now
+        self.sources = sources or {}
         self.last, self.starter, self.judge = last, starter, judge
         self.zone: tzinfo = zone or getattr(lookup, "zone", None) or UTC
         self.fiscal = (lambda: (fiscal_start, None)) if fiscal_start is not None else getattr(
@@ -1042,7 +1020,6 @@ class _Gatherer:
         self.name = f"agents/{agent.id}.md"
         self._this_article: Article | None = None
         self._runs: set[str] | None = None
-        self._held: dict[tuple[str, str], list[str]] = {}
 
     def fail(self, n: int, line: EvidenceLine, problem: str) -> EvidenceError:
         return EvidenceError(f"{self.name}: evidence {n}, {line.kind}: {problem}")
@@ -1109,10 +1086,14 @@ class _Gatherer:
         if who.keys:
             keys = f"\n  keys: {json.dumps(who.keys, sort_keys=True)}"
             item = replace(item, text=item.text + keys, counts=(item.counts or item.text) + keys)
+        store = getattr(self.lookup, "store", None)  # its mask now, before the cut: kept earlier, it may hold a secret
+        if store is not None and (labels := set_by(store, who.id)):  # shown, and never counted
+            item = replace(item, text=item.text + "".join(f"\n  {label}" for label in labels),
+                           counts=item.counts or item.text)
         if who.admitted_by is None:
             return item
         said = f"\n  admitted by {who.admitted_by.name} on {who.admitted_at[:10]}"
-        reason = " ".join(who.admitted_reason.split())
+        reason = " ".join(scrubbed(who.admitted_reason, store.scrubbing() if store is not None else None).split())
         reason = reason if len(reason) <= 200 else f"{reason[:200]}… ({len(reason)} characters)"
         # the reason is the curator's own words: shown, and never counted
         return replace(item, text=item.text + said + (f": {reason}" if reason else ""),
@@ -1125,49 +1106,14 @@ class _Gatherer:
                                                                                             default=str)
         return item
 
-    def fact(self, fact: Fact, of: Any, result: QueryResult) -> Item:
-        """A fact of a query by the article `of`, labelled with how it is tied and marked by an expire of its
-        document, as the query's result says."""
-        item = self.tied(_item(fact), fact, of, getattr(result, "ties", {}).get(fact.id))
+    def fact(self, fact: Fact, result: QueryResult) -> Item:
+        """A fact of a query, labelled when its subject is of the workspace's own side, its title quoted so it can
+        neither read as the label's own words nor start a line, and marked by an expire of its document, as the
+        query's result says."""
+        item = _item(fact)
+        if subject := getattr(result, "own_side", {}).get(fact.id):
+            item = replace(item, text=f"{item.text} {own_label(_quoted(subject))}")
         return _marked(item, getattr(result, "stale", {}).get(fact.id))
-
-    def tied(self, item: Item, fact: Fact, of: Any, how: str | None) -> Item:
-        """A fact's item with a label after it when it is not plainly about the article `of` its line read it by: how
-        it is tied, the title of what it is about, and the other article of `of`'s collection that holds that, each
-        title quoted, so no title can read as the label's own words or start a line. A subject the fact's record names
-        among the parties who are yours, its `ours`, is marked of this workspace's own side."""
-        store = getattr(self.lookup, "store", None)
-        if how and store is not None and isinstance(of, list):  # a line of several articles: the one tied as `how`
-            of = next((id for id in of if tied(store, fact.id, [id]) == how), None)
-        article = store.article(of) if how and store is not None and isinstance(of, str) else None
-        if article is None:
-            return item
-        parts = [how if how == MENTIONS else "from this article's record" if of == self.this else
-                 f"from a record of {_quoted(article.identity.title)}"]
-        about = next((id for id, kept in store.ties_of(fact.id).items() if SUBJECT in kept), None)
-        held = store.article(about) if about is not None else None
-        if held is not None:
-            parts.append(f"subject: {_quoted(held.identity.title)}")
-            group = article.identity.collection
-            if held.identity.collection == group:
-                holders = []
-            elif (about, group) in self._held:
-                holders = self._held[(about, group)]
-            else:
-                holders = self._held[(about, group)] = held_by(store, about, group)
-            if holders and of not in holders:
-                parts[-1] += ", of " + " and ".join(_quoted(t.identity.title if (t := store.article(h)) else h)
-                                                    for h in holders)
-        elif fact.subject and any(m.role == SUBJECT and m.text == fact.subject for m in fact.mentions):
-            parts.append(f"subject: {_quoted(fact.subject)}")
-        subject = held.identity.title if held is not None else fact.subject
-        if len(parts) > 1 and subject.strip():
-            mine = (store.state(f"ours:{fact.source}") or {}).get(fact.record) or next(
-                ((row.get("fields") or {}).get("ours") or [] for row in store.state(f"held:{fact.source}") or []
-                 if row.get("id") == fact.record), [])
-            if " ".join(subject.casefold().split()) in {" ".join(str(n).casefold().split()) for n in mine}:
-                parts[-1] += ", of this workspace's own side"
-        return replace(item, text=f"{item.text} [{'; '.join(parts)}]")
 
     # -- the articles `this` and its fields name
 
@@ -1195,10 +1141,7 @@ class _Gatherer:
         if value == "this":
             return [self.need_this(n, line)]
         article = self.this_article(n, line)
-        prop = fields(article).get(name) if article is not None else None
-        values = prop.value if prop is not None else None
-        values = values if isinstance(values, list) else [values]
-        return [self.followed(_id(v)) for v in values if isinstance(v, str) and v.strip()]
+        return [self.followed(id) for id in links(article, name)] if article is not None else []
 
     def followed(self, id: str) -> str:
         """The id a link to `id` reads: the article its merges lead to, or `id` itself."""
@@ -1210,12 +1153,14 @@ class _Gatherer:
     def query(self, n: int, line: EvidenceLine, source: str, filters: dict[str, Any], spelled: str) -> Evidence:
         limit = None
         filters, order_by = _ordered(filters)
+        matching = filters.pop("matching", None)
         resolved: dict[str, Any] = {}
         for key, value in filters.items():
             if str(key).lower() == "limit":
                 limit = value
                 continue
-            ids = self.anchor(n, line, value) if isinstance(value, str) else None
+            ids = None if source == "facts" and key == "about" else \
+                self.anchor(n, line, value) if isinstance(value, str) else None  # the lookup reads what about names
             if ids is None:
                 resolved[key] = value
             elif not ids:
@@ -1225,22 +1170,27 @@ class _Gatherer:
             else:
                 resolved[key] = ids[0] if len(ids) == 1 else ids
         windowed = any(is_window(v) for v in filters.values())
-        heading = spelled[:1].upper() + spelled[1:] + (f", as of {_day(self.now)}" if windowed and self.now else "")
-        result = self.lookup.query(self.caller, source, resolved, order_by=order_by, descending=order_by is not None,
-                                   limit=limit)
+        on = f", as of {_day(pinned(self.now))}" if windowed and self.now else ""
+        heading = spelled[:1].upper() + spelled[1:] + on
+        reads: dict[str, Any] = {}
+        if source == "facts":  # a line with no window reaches each source's default_window:, as a pass reads it
+            from .reach import source_of  # reach reads compile, which reads this module
+
+            reads = {"this": self.this, "default_window": {
+                name: source_of(connector).default() for name, connector in self.sources.items()}}
+        result = self.lookup.query(self.caller, source, resolved, matching=None if matching is None else str(matching),
+                                   order_by=order_by, descending=order_by is not None, limit=limit, **reads)
         entry = Evidence(heading, spelled=spelled)
         items = list(result.items)
-        if all(isinstance(item, Fact) for item in items):
-            items.sort(key=lambda fact: fact.at, reverse=True)
-        of = resolved.get("articles") if source == "facts" else None
-        entry.items = [self.fact(thing, of, result) if isinstance(thing, Fact) else
+        entry.items = [self.fact(thing, result) if isinstance(thing, Fact) else
                        self.admitted(self.counted(_item(thing), thing), thing) for thing in items]
         if source in LOGS:
             entry.counted = [_item(row) for row in (self.others_row(source, row) for row in items) if row]
         unread = result.count - len(items)
         if unread > 0 and limit is not None:
-            entry.notes.append(f"filtered by what this entry names and kept by its limit the newest {len(items)} of "
-                               f"the {result.count} it matched, so {unread} were not read")
+            entry.notes.append(f"filtered by what this entry names and kept by its limit the "
+                               f"{'best' if result.best_first else 'newest'} {len(items)} of the {result.count} it "
+                               f"matched, so {unread} were not read")
         elif unread > 0:
             entry.notes.append(f"{unread} more matched and were not returned: query with a narrower filter to read "
                                "them")
@@ -1253,8 +1203,8 @@ class _Gatherer:
         shown = {k: v for k, v in args.items() if not (k == "latest" and every)}
         spelled = "facts" + (f", {_describe(shown)}" if shown else "") + (
             ", every revision of each record" if every else "")
-        entry = self.query(n, line, "facts", {"articles": "this", **args}, spelled)
-        if "articles" not in args and self.this is not None:
+        entry = self.query(n, line, "facts", args, spelled)
+        if args.get("about") == "this" and self.this is not None:
             entry.notes += self.retired(self.this)
         return entry
 
@@ -1266,11 +1216,11 @@ class _Gatherer:
         article = store.article(article_id) if store is not None else None
         if article is None or extraction is None or not article.properties:
             return []
-        linked = extraction.facts(ids=store.facts_of(article_id))
-        standing = {(f.record, f.field) for f in linked if f.field and f.status == "current"}
+        linked = reads(store, extraction, article_id, latest=None)
+        standing = {(f.record, f.field) for f in linked if f.field and f.status in LIVE}
         gone: dict[tuple[str, str], Fact] = {}
         for fact in sorted(linked, key=lambda f: f.at):
-            if fact.kind == FIELD_KIND and fact.field in article.properties and fact.status != "current" and \
+            if fact.kind == FIELD_KIND and fact.field in article.properties and fact.status not in LIVE and \
                     (fact.record, fact.field) not in standing:
                 gone[(fact.record, fact.field)] = fact
         return [f"retired: {fact.text} Its record no longer gives the field {fact.field}, so this fact no longer "
@@ -1310,9 +1260,8 @@ class _Gatherer:
                     continue
                 entry.items.append(self.front_and_text(article, own))
                 if not text_only:
-                    facts = self.lookup.query(self.caller, "facts", {"articles": id})
-                    entry.items += [self.fact(f, id, facts)
-                                    for f in sorted(facts.items, key=lambda f: f.at, reverse=True)]
+                    facts = self.lookup.query(self.caller, "facts", {"about": id})
+                    entry.items += [self.fact(f, facts) for f in facts.items]
         return self.keep(n, line, entry, articles) if "keep" in line.options else entry
 
     def keep(self, n: int, line: EvidenceLine, entry: Evidence, articles: list[Article]) -> Evidence:
@@ -1459,7 +1408,7 @@ class _Gatherer:
                     f"{head}\n\nWhy it left: {why}.\n\n{json.dumps(_front(article), sort_keys=True, default=str)}")
             entry.items.append(Item(f"left:{id}", text, [Citation("article", id, id)], left=f"articles/{id}.md"))
         count = len(entry.items)
-        on = f" on {_day(then.astimezone(self.zone))}" if then is not None else ""
+        on = f" on {_day(pinned(then.astimezone(self.zone)))}" if then is not None else ""
         read = ", read as of that run" if then is not None else ", read as of now"
         entry.heading = (f"Left since the last run{on}, query {spelled}: {count} article{'' if count == 1 else 's'} it "
                          f"returned then that it no longer returns{read}, each as it stands now with why it left")
@@ -1604,13 +1553,13 @@ class _Gatherer:
 
     # -- sql: what one read-only query of a database source gives
 
-    def sql(self, n: int, line: EvidenceLine, sources: Mapping[str, Connector]) -> Evidence:
+    def sql(self, n: int, line: EvidenceLine) -> Evidence:
         args = line.args if isinstance(line.args, dict) else {}
         name, query = args.get("source"), args.get("query")
         if set(args) != {"source", "query"} or not isinstance(name, str) or not isinstance(query, str):
             raise self.fail(n, line, "it takes source and query alone: write - sql: { source: warehouse, query: "
                                      '"select kind, count(*) from things group by kind" }')
-        source = sources.get(name)
+        source = self.sources.get(name)
         if source is None:
             raise SqlError(f"{self.name}: evidence {n}, sql: the workspace has no source {name}: add sources/{name}.yaml "
                            "with kind: database, or name a source it has")

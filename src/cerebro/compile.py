@@ -2,7 +2,8 @@
 
 A run is due when anything it reads moved: the digest of its evidence is kept once it finishes and stamped on what
 it writes, so the same evidence does not run it again. A run, or a gather, that failed on the same evidence waits,
-30 seconds doubling to an hour. A scheduled compile runs even when nothing moved.
+30 seconds doubling to an hour. A scheduled compile runs even when nothing moved, and so does one of an article
+that cites what a caller took back since its agent last ran there, as for a change.
 
 Every run goes through `run_agent`, so each is held to the cap and leaves its spend and its `agent-runs` row. An
 editor (`ground.Editor`) scores each sentence a run hands in against what it read, and the run is told, once, of
@@ -57,10 +58,10 @@ from .article import (
     pieces,
     protected,
 )
-from .budget import LOG, BudgetSpent, Held, HeldForRoom, Ledger, Stopped, stopping, under
+from .budget import SPENDING, BudgetSpent, Held, Ledger, Spending, Stopped, stopping, under
 from .caller import Caller
 from .clean import label, land_heading, underlined_as_atx, unlabeled
-from .clock import Clock, stamp, system_clock
+from .clock import Clock, pinned, stamp, system_clock
 from .connector import Connector
 from .errors import CerebroError
 from .evidence import (
@@ -74,15 +75,13 @@ from .evidence import (
     Starter,
     _front,
     digest,
-    digest_of,
-    fingerprint,
     gather,
 )
 from .facts import Fact
 from .ground import FLOOR, Editor, Judge, Verdict, citation_of, fields_of, own_sides, quote_line, tallied, unmarked
 from .identity import in_working_set
 from .lookup import LINKED, MAX_READ, Lookup
-from .models import Decider, ModelSpec, TokenCount, cost, price_of, read_model
+from .models import Decider, ModelSpec, read_model
 from .records import RETRACTS, decided_by_caller, proposals, retracted_records, was_retracted
 from .reply import outside
 from .run import (
@@ -97,7 +96,6 @@ from .run import (
     Usage,
     masked,
     new_run_id,
-    tokens,
 )
 from .secrets import MARK
 from .store import PropertyError, Store, StoreError, check_value, own_key, update_state
@@ -105,9 +103,8 @@ from .tokens import MASKED
 from .workspace import Workspace
 
 __all__ = ["CompileError", "CompileRefused", "Compiled", "agent_surface", "birth", "compile_article", "drop_material",
-           "fixed", "keep_judge", "material_key", "run_agent", "targets"]
+           "fixed", "keep_judge", "material_key", "retracted_of", "run_agent", "targets"]
 
-ARTICLE_ID = re.compile(r"[\w.@-]+(?:/[\w.@-]+)+")  # a collection and a name, as notes/weekly
 MAX_VALUE = 4096  # bytes of one value `override` sets, as JSON: long text belongs in the article
 DRAFTS = "What your subagents returned"
 BY_TOOL = "Facts you read through your tools"
@@ -157,24 +154,29 @@ def agent_surface(lookup: Lookup, caller: Caller, seen: list[Fact | Article] | N
     is added to `seen`, when given: a run may cite what its tools returned, as it may its evidence."""
 
     def query(source: str, filters: dict[str, Any] | None = None, limit: int = 50) -> dict[str, Any]:
-        """Search or filter the articles of a collection, the facts, or a log, by their fields. A fact or an
-        article it returns may be cited by its id, as evidence is."""
-        result = lookup.query(caller, source, filters, limit=limit)
+        """Search or filter the articles of a collection, the facts, or a log, by their fields. On facts, about names
+        what they are about: an article's path, a list or a glob of paths, or keys such as {"project": "Atlas"}, and
+        source one source or a list. matching ranks what the filters keep by what it discusses, best first, and
+        drops nothing. A fact or an article it returns may be cited by its id, as evidence is."""
+        filters = dict(filters or {})
+        matching = filters.pop("matching", None)
+        result = lookup.query(caller, source, filters, matching=None if matching is None else str(matching),
+                              limit=limit)
         if seen is not None:
             seen.extend(item for item in result.items if isinstance(item, (Fact, Article)))
         return outside(result)
 
-    def read(ids: list[str], about: str | None = None) -> dict[str, Any]:
+    def read(ids: list[str], matching: str | None = None) -> dict[str, Any]:
         """Articles whole, each as its text with the ids it cites in place and the facts learned since it was last
         written, and facts asked for by id, for up to 20 ids: read a fact by the id an article's text names for its
-        words. about gives an article's facts that hold its words. An article or a fact whose id it returns may be
-        cited by it."""
-        got = lookup.read(caller, ids, about, linked=False)
+        words. matching gives an article's facts, those that discuss its words first, and drops none. An article or
+        a fact whose id it returns may be cited by it."""
+        got = lookup.read(caller, ids, matching, linked=False)
         shown = outside(got)
         if seen is not None:
             said = json.dumps(shown)
             seen.extend(got.articles)
-            seen.extend(f for f in lookup.read(caller, ids, about).facts if f.id in said)
+            seen.extend(f for f in lookup.read(caller, ids, matching).facts if f.id in said)
         return shown
 
     return [query, read]
@@ -217,8 +219,8 @@ def _inbox(store: Store, agent: Agent, article: str) -> list[Evidence]:
         what = f"the curator's {what}, context and never a source," if p.by.kind == "agent" and \
             p.kind == "article.instruct" else what
         record = p.cites[0] if p.kind == "article.instruct" and p.by.kind == "person" and p.cites else ""
-        shown = f"[^{record}]" if record else f"[{p.id}]"
-        text = f"- {shown} {what} from {p.by.name} ({p.by.kind}), {p.at[:10]}: {said}"
+        shown = f"[^{record}] " if record else ""  # only what may be cited carries an id
+        text = f"- {shown}{what} from {p.by.name} ({p.by.kind}), {p.at[:10]}: {said}"
         cites = [Citation("record", record, record, said)] if record else []
         items.append(Item(f"proposal:{p.id}:{p.status}", text, cites))
     return [Evidence(INBOX, [item.text for item in items], [c for item in items for c in item.citations], items=items,
@@ -302,8 +304,8 @@ def _tools(agent: Agent, lookup: Lookup, agent_tools: dict[str, Callable[..., An
 
 
 def field_refused(article: str, name: str, value: Any) -> str:
-    """Why a writer may not set the front matter field `name` to `value` on `article`, or "" when it may:
-    the guard an article's agents and its curator write under alike. A protected field is the system's."""
+    """Why a writer may not set the frontmatter field `name` to `value` on `article`, or "" when it may. A
+    protected field is the system's, and `linked` is what an act states."""
     if not name:
         return "a field with no name is not yours to set: name the field, such as level"
     if kept := protected(name):
@@ -311,12 +313,8 @@ def field_refused(article: str, name: str, value: Any) -> str:
                 "stands: write what you would change in the article")
     if len(json.dumps(value, default=str).encode()) > MAX_VALUE:
         return f"the value of {name} is over {MAX_VALUE} bytes: put long text in the article"
-    if name == LINKED and value is not None and not (isinstance(value, list) and all(
-            isinstance(v, str) and ARTICLE_ID.fullmatch(v) and not v.lower().endswith(".md")
-            and not v.lower().startswith("articles/")
-            and all(part.strip(".") for part in v.split("/")) for v in value)):
-        return (f'{LINKED} is a list of article ids, such as ["projects/atlas"], and '
-                f"{json.dumps(value, default=str)[:200]} is not: give each id alone, with no brackets, link, articles/ or .md")
+    if name == LINKED:
+        return f"{LINKED} is set by the act that admits or edits the article, not yours to set: its curator links it"
     try:
         check_value(article, name, value)
     except PropertyError as error:
@@ -334,10 +332,10 @@ class _Writes:
     def tools(self) -> list[Callable[..., Any]]:
         def override(field: str, value: str | bool | int | float | list[str] | None,  # noqa: PYI041
                      cites: list[str] | None = None) -> str | dict[str, str]:
-            """Set one front matter field of the article you write, such as level, citing the evidence ids it rests
+            """Set one frontmatter field of the article you write, such as level, citing the evidence ids it rests
             on, or drop it with a null value. It lands with the text you hand in. Every field of what the article
             holds is yours to set or drop, but the ones the wiki keeps itself: id, title, status, compiled_at,
-            identity, keys and in_source. A call it refuses answers with refused and why."""
+            identity, keys, aliases and linked. A call it refuses answers with refused and why."""
             name = field.strip()
             if why := field_refused(self.article, name, value):
                 return {"refused": f"override: {why}"}  # as a refused call answers, so it counts as one
@@ -364,8 +362,9 @@ class _Writes:
 
 def _by_tool(read: list[Fact | Article]) -> list[Evidence]:
     """The facts a run read through its tools, as one more entry of its evidence, so what it cites of them is checked
-    as any evidence is, and its digest moves when one of those facts does. Empty when it read no fact that way."""
-    facts = [f for f in read if isinstance(f, Fact)]
+    as any evidence is, and its digest moves when one of those facts does. A retracted fact is none of them: a
+    citation of it backs nothing, as one of a fact the run never read. Empty when it read no other fact that way."""
+    facts = [f for f in read if isinstance(f, Fact) and f.status != "retracted"]
     if not facts:
         return []
     entry = Evidence(BY_TOOL)
@@ -664,9 +663,10 @@ class _Grounding:
         if decider is not None and self.ledger is not None and self.decision is not None:
             decider = Held(decider, self.ledger, "compilation", self.decision, self.clock, run)
             self.judges.append(decider)
-        judge = Judge(decider, self.article, _workspace(self.root), f"{self.clock().astimezone(self.zone):%Y-%m-%d}")
+        today = pinned(self.clock().astimezone(self.zone))
+        judge = Judge(decider, self.article, _workspace(self.root), f"{today:%Y-%m-%d}")
 
-        def found(ids: list[str]) -> dict[str, dict[str, Any]]:
+        def found(ids: list[str]) -> dict[str, dict[str, Any] | None]:
             entries = reads()
             citable = _citable(entries)
             facts = {f.id: f for f in self.linked()}
@@ -680,10 +680,21 @@ class _Grounding:
             stale, sides = self.stale(cited), own_sides(self.lookup.store.record, cited.values())
             return {id: fields_of(id, citable.get(id), cited.get(id), texts.get(id, ""), stale.get(id, ""),
                                   sides.get(cited[id].record) if id in cited else None) or {"text": ""}
-                    for id in ids if id in citable or id in cited}
+                    for id in ids if id in citable or id in cited} | dict.fromkeys(
+                retracted_of(self.lookup, [id for id in ids if id not in citable and id not in cited]))
 
         floor = agent.min_grounding if agent.min_grounding is not None else self.floor
         return Editor(judge, found, floor, self.known, agent.output[0] if agent.role == "subagent" else "", run)
+
+
+def retracted_of(lookup: Lookup, ids: list[str]) -> set[str]:
+    """Of `ids`, each that names a retracted fact, or a record a retract took back, as `was_retracted` says: a
+    citation of it backs nothing, and the judge, the run's line and the article's copy say it was retracted, where an
+    id that names nothing is not found."""
+    found = lookup.extraction.facts(ids=ids) if ids and lookup.extraction is not None else []
+    taken = retracted_records(lookup.store) if ids else {}
+    records = {id for id in ids if id in taken and was_retracted(lookup.store.record(id), taken)}
+    return {f.id for f in found if f.status == "retracted"} | records
 
 
 def _workspace(root: Path) -> str:
@@ -712,7 +723,8 @@ def _copy(store: Store, article_id: str, article: Article | None, root: Path, gr
     if article is None:
         return ""
     try:
-        mirror(article, root, facts=grounding.linked(), zone=grounding.zone)
+        mirror(article, root, facts=grounding.linked(), zone=grounding.zone,
+               retracted=partial(retracted_of, grounding.lookup))
     except OSError as error:
         unmirrored(store, article_id, True)
         return (f"{article_id} is stored, and its copy articles/{article_id}.md was not written ({error.strerror or error}): fix "
@@ -739,7 +751,7 @@ def compile_article(agent: Agent, *, lookup: Lookup, store: Store, agent_run: Ag
                     starter: Starter | None = None, sources: Mapping[str, Connector] | None = None,
                     descriptions: Mapping[str, str] | None = None, only: str = "",
                     hold: Callable[[list[str]], str] | None = None, by_hand: bool = False,
-                    min_grounding: float = FLOOR) -> Compiled:
+                    min_grounding: float = FLOOR, taken_back: bool = False) -> Compiled:
     """Run `agent` on the article it writes, if anything it reads has moved, score what it hands in, and land it.
 
     `this` names the article, for an agent that writes many. `subagents` are the loaded agents a composer's names are
@@ -748,7 +760,9 @@ def compile_article(agent: Agent, *, lookup: Lookup, store: Store, agent_run: Ag
     `by_hand`, a person's ask, runs only what moved, but at once after a failure. `only`, a subagent's id, runs that
     subagent of a composed article as `scheduled` would, and the agent that lists it after it. `hold`, serve's
     cooldown, is asked only when what moved is the evidence of the agents it is handed: a line that says why that
-    rebuild waits, or empty to run it.
+    rebuild waits, or empty to run it. `taken_back` says the article cites what a caller took back since its agent
+    last ran there: it runs as for a change though nothing it reads moved, every subagent of a composed one with it,
+    so the cut takes the line out.
 
     With a `decider`, grounding and the keep judge of an `articles` line ask the decision model, priced on
     `decision` and held to the compilation cap. `min_grounding` is the workspace's floor, which an agent file's own
@@ -767,7 +781,7 @@ def compile_article(agent: Agent, *, lookup: Lookup, store: Store, agent_run: Ag
     c = _Compile(lookup=lookup, store=store, agent_run=agent_run, root=root, functions=functions,
                  agent_tools=agent_tools, workspace=workspace, ledger=ledger, model=model, clock=clock, grounding=grounding,
                  scheduled=scheduled, hold=hold, by_hand=by_hand, starter=starter, zone=zone, sources=sources,
-                 judge=keep_judge(decider, store, clock, ledger, decision, root))
+                 judge=keep_judge(decider, store, clock, ledger, decision, root), taken_back=taken_back)
     if agent.role == "composer":
         compiled = _Composing(c, agent, article, _subagents(agent, subagents), subagents, only).compose()
     else:
@@ -808,6 +822,7 @@ class _Compile:
     zone: tzinfo
     sources: Mapping[str, Connector] | None  # the connectors a `sql` line reads
     judge: DecisionKeepJudge | None  # what cuts an `articles` line with `keep`
+    taken_back: bool  # the article cites what a caller took back since its agent last ran there
 
     def gather(self, agent: Agent, article: str, writers: list[str], now: datetime) -> list[Evidence]:
         """What a run reads: the agent's evidence on `article`, then what people left for it, which counts in its digest
@@ -839,7 +854,8 @@ def _single(c: _Compile, agent: Agent, article: str, descriptions: Mapping[str, 
         raise CompileError(f"{_name(agent)} writes articles/{article}.md, which does not exist: its collection's curator "
                            "admits it, so compile one of the articles targets lists")
     owned = current is not None and any(s.by == agent.id for s in current.compilations)
-    status, why = due(agent, article, store, stamp_, clock(), fresh=unmoved(store, agent, article, stamp_),
+    status, why = due(agent, article, store, stamp_, clock(),
+                      fresh=unmoved(store, agent, article, stamp_) and not c.taken_back,
                       scheduled=c.scheduled, by_hand=c.by_hand, hold=c.hold)
     if status == "cooling down":
         return Compiled(None, current, skipped=True, waiting=why)  # what rendered: names, the pass's rendering writes
@@ -882,8 +898,8 @@ def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], ow
 
     def read() -> None:
         if ended:  # read, whatever lands: the same evidence does not run it again
-            store.set_state(_read(agent, article),
-                            _land_own(c, article, [agent.id], agent, evidence, writes, run.ended_at) or stamp_)
+            writes.land(run.ended_at)
+            store.set_state(_read(agent, article), stamp_)
 
     lands = _lands(run, bool(text))  # land what it handed in
     if not lands or not text:
@@ -896,7 +912,7 @@ def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], ow
                 after_ = store.article(article)
                 notes.append(KEPT if after_ is not None and any(s.by == agent.id for s in after_.compilations)
                              else NONE_LEFT)
-        if drew or ended and (gone or writes.sets):  # what changed the article, so its copy follows
+        if drew or ended and (gone or writes.sets or c.taken_back):  # what changed it or its footnotes: the copy follows
             _copy(store, article, store.article(article), c.root, grounding)
         return Compiled(run, None, dropped=dropped, runs=[run], notes=notes)
     if fixed(agent):
@@ -908,9 +924,6 @@ def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], ow
         read()
         if not ended:  # a run cut short lands what it set, and is not done reading: the next pass runs it
             writes.land(run.ended_at)
-        elif (seen := store.state(_read(agent, article))) != stamp_:  # its part read what its own writes moved too
-            store.write_compilation(replace(next(s for s in store.article(article).compilations if s.by == agent.id),
-                                            digest=seen))
         _drop_material_of(store, article, orphans)
         _keep_left(store, agent, article, evidence, run.started_at)
         rendered.place(store, agent, article)
@@ -926,23 +939,6 @@ def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], ow
         if run.status == "done" else []
     return _finish(store, article, c.root, Compiled(run, None, dropped=dropped, runs=[run], notes=[*short, *noted],
                                                     cleaned=again), grounding)
-
-
-def _land_own(c: _Compile, article: str, writers: list[str], agent: Agent, evidence: list[Evidence], writes: _Writes,
-              at: str) -> str | None:
-    """Land the fields one agent's run set, at when it ended, and give the digest of what it has read: what it read,
-    with what its own writes alone moved in it taken in, measured as a curator's acts are. None when it set none."""
-    from .curate import _Measure, store_lines  # curate runs its agents through this module
-
-    if not writes.sets:
-        return None
-    measure = _Measure(c.store, agent, partial(gather, store_lines(agent, c.functions), c.lookup, {}, c.workspace,
-                                               this=article, writers=writers, root=c.root, now=c.clock(), zone=c.zone,
-                                               last=_last_sets(c.store, agent, article)),
-                       getattr(c.lookup, "extraction", None))
-    measure.stored = fingerprint(agent, evidence)
-    measure(partial(writes.land, at))
-    return digest_of(measure.stored)
 
 
 FAILED_WAIT = 30  # seconds after a first failed run, one pass under serve's default: each failure on the same
@@ -1133,6 +1129,7 @@ def _scored(store: Store, run: Run, editor: Editor) -> None:
 SUB_FAILED = "a subagent's run failed, so nothing of the article's run lands"
 # What a composed article holds when none of its subagents' content stood, nor anything its agent handed in.
 NONE_STAND = "nothing of its subagents' content stood, so the article holds none of their text now"
+REFUSED_PART = "{}: did not start under the cap ("  # how a note opens for a run refused before it started
 
 
 def _no_model_row(store: Store, agent: Agent, article: str, status: str, at: str, note: str) -> None:
@@ -1244,8 +1241,8 @@ def _returned(subs: list[Agent], held: list[dict[str, Any]]) -> list[str]:
 
 
 def _not_run(agent: Agent, article: str, error: BudgetSpent | Stopped, clock: Clock) -> Run:
-    """A run refused before it started, with why: held for room under the cap, the cap spent, or serve stopping."""
-    status = STOPPED if isinstance(error, Stopped) else "held" if isinstance(error, HeldForRoom) else "budget spent"
+    """A run refused before it started, with why: the cap spent, a model with no price, or serve stopping."""
+    status = STOPPED if isinstance(error, Stopped) else "budget spent"
     return Run("", agent.id, article, status, note=str(error), started_at=stamp(clock()), ended_at=stamp(clock()))
 
 
@@ -1347,7 +1344,7 @@ class _Composing:
                                "curator admits it, so compile one of the articles targets lists")
         self.own_read = digest(composer, self.lead + _read_before(c.lookup, store, composer, article))
         own_stamp = _stamp_of(self.own_read, *_returned(subs, self.held))
-        stale = [n for n, sub in enumerate(subs) if (sub.id == self.only if self.only else c.scheduled or
+        stale = [n for n, sub in enumerate(subs) if (sub.id == self.only if self.only else c.scheduled or c.taken_back or
                                                      self.held[n].get("digest") != self.stamps[n])]
         due = self.instructed and (c.scheduled and not self.only or store.state(_read(composer, article)) != own_stamp)
         waits = not c.scheduled and not c.by_hand
@@ -1408,8 +1405,8 @@ class _Composing:
                                 for line in run.note.split("; ") if line.startswith((SUMMARY_NOTE, FAILED_AFTER))]
         for n in self.failed:
             if n in self.holds:
-                self.compiled.notes.append(f"{subs[n].id}: held for room under the cap ({self.ran[n].note}), so what "
-                                           "it returned before stands, and it runs when there is room")
+                self.compiled.notes.append(REFUSED_PART.format(subs[n].id) + f"{self.ran[n].note}), so what it "
+                                           "returned before stands")
         for n, run in self.ran.items():
             if n not in self.holds:
                 self.returned(n, run, seen[n], editors[n])
@@ -1489,7 +1486,7 @@ class _Composing:
             store.set_state(_tool_reads(composer, article), sorted({f.id for f in self.own_seen
                                                                   if isinstance(f, Fact)}))
             _tried(store, composer, article, _stamp_of(digest(composer, self.lead), *_returned(subs, self.held)),
-                   c.clock(), own.status not in ("done", WROTE_NOTHING, "budget spent", "held"))
+                   c.clock(), own.status not in ("done", WROTE_NOTHING, "budget spent"))
             if own.status == "failed":  # nothing of the article's run lands, as for a subagent's failure: what the
                 compiled.run = own  # subagents returned is kept, not landed, for the run that runs again
                 return compiled
@@ -1521,7 +1518,9 @@ class _Composing:
                            and not self.held[n].get("kept")}
             self.drafted, self.composed = bool(self.drafts), not self.drafts
         elif own is not None and own.status not in ("done", WROTE_NOTHING):
-            self.compiled.notes.append(f"{composer.id} did not run to its end, since its run {own.status}"
+            self.compiled.notes.append(REFUSED_PART.format(composer.id) + f"{own.note}), so what it wrote before "
+                                       "stands" if not own.id and own.status == "budget spent" else
+                                       f"{composer.id} did not run to its end, since its run {own.status}"
                                        + (f" ({own.note})" if own.note else ""))
             self.leave = any(s.by == composer.id for s in (current.compilations if current is not None else []))
         elif self.instructed and own is None:  # nothing it reads moved: its article stands
@@ -1578,17 +1577,14 @@ class _Composing:
             store.set_state(_read(composer, article), _stamp_of(self.own_read, *_returned(self.subs, self.held)))
 
     def land_sets(self) -> None:
-        """Land the fields each run set that lands as `_lands` says, each agent taking in as read what its own writes
-        alone moved in what it reads. Another agent's write stays news to it."""
-        c, article, own = self.c, self.article, self.own
+        """Land the fields each run set that lands as `_lands` says."""
+        own = self.own
         for n, run in self.ran.items():
-            if _lands(run, self.subs[n].id in self.stood) and (read := _land_own(
-                    c, article, self.writers, self.subs[n], self.reads[n], self.sub_writes[n], run.ended_at)) \
-                    and self.held[n].get("digest") == self.stamps[n]:  # one not done reading runs again
-                self.held[n]["digest"] = _stamp_of(read, self.composer.context)
+            if _lands(run, self.subs[n].id in self.stood):
+                self.sub_writes[n].land(run.ended_at)
         if own is not None and _lands(own, self.composer.id in self.stood):
-            self.own_read = _land_own(c, article, self.writers, self.composer, self.lead, self.writes,
-                                      own.ended_at) or digest(self.composer, self.lead)
+            self.writes.land(own.ended_at)
+            self.own_read = digest(self.composer, self.lead)
 
     def unlanded(self) -> Compiled:
         """Nothing of the run lands: the article stays as it was, less the lines whose facts were withdrawn, and
@@ -1611,7 +1607,7 @@ class _Composing:
             _wrote_nothing(store, own, [])
         else:
             compiled.notes.append(NONE_STAND)
-        if gone or self.writes.sets or any(w.sets for w in self.sub_writes.values()):
+        if gone or self.writes.sets or any(w.sets for w in self.sub_writes.values()) or c.taken_back:
             _copy(store, article, store.article(article), c.root, c.grounding)
         return compiled
 
@@ -1664,29 +1660,6 @@ class _Composing:
         return _finish(store, article, c.root, compiled, c.grounding)
 
 
-ESTIMATE_MARGIN = 2.0  # a run is held at this many times what the agent's last run spent
-# A first run is held at its opening read this many times, as a run sends it again on each turn, and a reply of
-# FIRST_REPLY tokens.
-FIRST_TURNS = 4
-FIRST_REPLY = 4_000
-
-
-def _estimate(store: Store, agent: Agent, evidence: list[Evidence], model: ModelSpec | None) -> float | None:
-    """What a run of `agent` is held at against the caps: `ESTIMATE_MARGIN` times what its last run spent, or for an
-    agent with no run that spent anything yet, its opening read `FIRST_TURNS` times and a reply, priced on `model`.
-    None, its whole token budget, when neither can be priced."""
-    last = next((row.data["run"] for row in reversed(store.rows("agent-runs", {"agent": agent.id}))
-                 if row.data.get("run")), "")
-    spent = store.total(LOG, "usd", {"run": last}) if last else 0.0
-    if spent > 0:
-        return spent * ESTIMATE_MARGIN
-    if model is None or price_of(model.provider, model.model) is None:
-        return None
-    opening = tokens(agent.prompt) + sum(tokens(entry.heading) + sum(tokens(line) for line in entry.lines)
-                                         for entry in evidence)
-    return cost(model.provider, model.model, TokenCount(opening * FIRST_TURNS, FIRST_REPLY))
-
-
 def _cut(text: str, scrub: Callable[[str], str] | None, most: int) -> str:
     """`text` masked by `scrub`, then cut to `most` characters, never inside a mask: cut first, a secret across the
     cut would no longer match its mask."""
@@ -1703,27 +1676,29 @@ def _cut(text: str, scrub: Callable[[str], str] | None, most: int) -> str:
 def run_agent(agent: Agent, evidence: list[Evidence], tools: list[Callable[..., Any]], *, agent_run: AgentRun,
               store: Store, ledger: Ledger | None = None, model: ModelSpec | None = None,
               clock: Clock = system_clock, review: Callable[[str], str] | None = None, run_id: str = "") -> Run:
-    """The part every agent's run shares, a writer's, a subagent's, a composer's or a curator's: reserve what the run
-    may spend under the compilation cap, as `_estimate` gives it, run the agent with its tools on its evidence, its
+    """The part every agent's run shares, a writer's, a subagent's, a composer's or a curator's: check the compilation
+    cap before the run starts and before each of its model calls, run the agent with its tools on its evidence, its
     first hand-in shown to `review`, under `run_id` when its editor minted one, and in every outcome, a run that fails
-    or raises included, record what it spent in the ledger and a row in the `agent-runs` log, then let the reservation
-    go. Raises `BudgetSpent` before the run when the cap is reached, or runs under way already hold what is left of
-    it, as `HeldForRoom`."""
+    or raises included, record what it spent in the ledger and a row in the `agent-runs` log. Raises `BudgetSpent`
+    before the run when the cap is reached; a run the cap meets under way ends as `budget spent`."""
     if stopping(store):
         raise Stopped(f"serve is stopping, so {agent.id} does not run: it runs on a later pass")
-    ticket = ledger.reserve("compilation", clock(), model, agent.budget.tokens_per_run,
-                            usd=_estimate(store, agent, evidence, model)) if ledger is not None else None
+    if ledger is not None:
+        ledger.check("compilation", clock(), model)
+    spending = Spending(ledger, "compilation", model, clock) if ledger is not None else None
     run: Run | None = None
+    began = stamp(clock())  # by the workspace's clock, which a curator's next run reads decisions after
     interrupted = False  # an interrupt goes on up as itself, not as a stop of serve
     try:
         try:
-            reviewing, minted = REVIEW.set(review), RUN_ID.set(run_id)
+            reviewing, minted, held = REVIEW.set(review), RUN_ID.set(run_id), SPENDING.set(spending)
             try:
                 with under(store):
                     run = agent_run.run(agent, evidence, tools, agent.budget)
             finally:
                 REVIEW.reset(reviewing)
                 RUN_ID.reset(minted)
+                SPENDING.reset(held)
         except BaseException as stopped:  # an interrupt: the turns it made before it count
             run, interrupted = getattr(stopped, "partial_run", None), True
             raise
@@ -1732,16 +1707,18 @@ def run_agent(agent: Agent, evidence: list[Evidence], tools: list[Callable[..., 
         return run
     finally:
         spent = run.usage if run else Usage()
-        if ledger is not None and model is not None:
-            ledger.record("compilation", clock(), model, spent, run.id if run else "")
-        if ledger is not None and ticket is not None:
-            ledger.release(ticket)  # settled: what it spent is in the ledger now
+        try:
+            if ledger is not None and model is not None:
+                ledger.record("compilation", clock(), model, spent, run.id if run else "")
+        finally:
+            if spending is not None:
+                spending.close()  # its spend is recorded now, or never will be
         store.append("agent-runs", {
             "run": run.id if run else "", "agent": agent.id, "target": agent.target,
             "status": run.status if run else "failed", "provider": model.provider if model else "",
             "model": model.model if model else spent.model, "requests": spent.requests,
             "tool_calls": spent.tool_calls, "input_tokens": spent.input_tokens, "output_tokens": spent.output_tokens,
-            "ended_at": run.ended_at if run else stamp(clock()),
+            "started_at": began, "ended_at": run.ended_at if run else stamp(clock()),
             **({"note": _kept_note(store, run.note)} if run and run.note else {}),
             **({"refused": len(run.refused), "refused_tools": run.refused} if run and run.refused else {})})
         if run is not None and run.status == STOPPED and not interrupted:

@@ -40,7 +40,7 @@ import httpx
 
 from cerebro.connector import Offer
 from cerebro.connectors.slack import SlackConnector, channel_named
-from cerebro.source import SourceFile, Window
+from cerebro.source import SourceFile
 
 CASES = Path(__file__).resolve().parents[1] / "tests" / "data" / "slack-grouping" / "cases.json"
 MIN_RECALL = 0.7  # of the channels labelled to read, the share a ticked row must take in
@@ -79,7 +79,7 @@ def stand_in(case: dict[str, Any]) -> httpx.MockTransport:
 
 def offer_for(case: dict[str, Any], ask: Any) -> Offer:
     """The connector's own offer for one case, its file listing nothing yet, so the model's ticks stand."""
-    source = SourceFile(name="chat", kind="slack", window=Window(), extract="facts", settings={"channels": []})
+    source = SourceFile(name="chat", kind="slack", extract="facts", settings={"channels": []})
     connector = SlackConnector(source, httpx.Client(transport=stand_in(case)), lambda: TOKEN,
                                base_url="https://slack.test/api/")
     return connector.offer(ask)
@@ -128,7 +128,7 @@ def lay_out_workspace(folder: Path, about: str) -> Path:
     from cerebro import cli
 
     root = folder / "wiki"
-    made = CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1", "--timezone", "UTC"])
+    made = CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1", "--compilation-daily-usd", "1", "--timezone", "UTC"])
     if made.exit_code != 0:
         raise SystemExit(made.output)
     (root / "workspace.md").write_text(about + "\n", encoding="utf-8")

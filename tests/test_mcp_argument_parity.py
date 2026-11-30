@@ -42,7 +42,7 @@ def local(workspace: Cerebro, *calls: tuple[str, dict[str, Any]]) -> list[Any]:
     return anyio.run(run)
 
 
-def test_a_decide_entry_with_no_id_answers_by_itself_and_the_call_lands_none(
+def test_a_decide_entry_with_no_id_answers_by_itself_and_the_rest_land(
         tmp_path: Path) -> None:
     workspace = waiting(workspace_at(tmp_path / "workspace"), "p_a1", "p_a2", "p_a3")
     token = workspace.make_token("desk").token
@@ -50,9 +50,9 @@ def test_a_decide_entry_with_no_id_answers_by_itself_and_the_call_lands_none(
         api = call(client, "decide", {"accept": ["p_a1", {"reason": "the second, with its id forgotten"}]}, token)
         mcp = Session(client, token).call("decide", {"reject": [{"reason": "no id"}, "p_a2"]})
     assert api.status_code == 200, api.text
-    assert api.json()["answers"] == {"p_a1": "not decided", "": "unknown"}
-    assert not mcp["isError"] and mcp["structuredContent"]["answers"] == {"": "unknown", "p_a2": "not decided"}
-    assert [p.id for p in proposals(workspace.store, WAITING)] == ["p_a1", "p_a2", "p_a3"]
+    assert api.json()["answers"] == {"p_a1": "decided", "": "unknown"}
+    assert not mcp["isError"] and mcp["structuredContent"]["answers"] == {"": "unknown", "p_a2": "decided"}
+    assert [p.id for p in proposals(workspace.store, WAITING)] == ["p_a3"]
 
 
 def test_a_key_that_differs_from_an_argument_only_in_case_is_that_argument(
@@ -100,13 +100,15 @@ def test_a_query_filter_value_that_is_a_map_a_list_or_null_is_refused_by_name(
 
 def test_cerebro_tools_refuses_each_call_an_outside_agents_call_is_refused_with_the_same_line(
         tmp_path: Path, stand_ins: None) -> None:  # noqa: F811
-    run("init", str(tmp_path), "--daily-usd", "20")
+    run("init", str(tmp_path), "--extraction-daily-usd", "20")
     workspace = ["--workspace", str(tmp_path)]
     cases = {
         "tell": [({"text": "Apollo moved.", "section": "Overview"}, 'tell: unknown field "section"')],
         "decide": [({"accept": [{"id": "p_nosuch", "when": "now"}]}, 'decide: unknown field "when"'),
                    ({"accept": [{"id": "p_nosuch", "meta": {"a": 1}}]}, 'decide: unknown field "meta"')],
         "find": [({"name": "Apollo", "bogus": 1}, 'find: unknown field "bogus"')],
+        "admit": [({"article": "projects/vega", "reason": "a call", "record": {"source": "local", "id": "n1"}},
+                   'admit: unknown field "record"')],
         "query": [({"from": "projects", "stage": {"$ne": "x"}}, f'query: filter "stage": {ONE_VALUE}')],
     }
     for tool, calls in cases.items():
@@ -142,7 +144,8 @@ ARGUMENT_CASES = [("query", {"from": "projects", "limit": "5"}, False), ("query"
          ("decide", {"accept": [{"id": "p_nosuch", "reason": None}]}, False), ("decide", {"accept": None}, False),
          ("decide", {"accept": [None, "p_nosuch"]}, False), ("tell", {"text": "   ", "target": None}, False),
          ("read", {"ids": "projects/apollo"}, False), ("read", {"ids": '["projects/apollo"]'}, False),
-         ("decide", {"accept": '["p_nosuch"]'}, False), ("read", {"ids": ["projects/apollo"], "about": None}, False),
+         ("decide", {"accept": '["p_nosuch"]'}, False), ("read", {"ids": ["projects/apollo"], "matching": None}, False),
+         ("read", {"ids": ["projects/apollo"], "about": "review"}, True),
          ("find", {"name": None}, False), ("retract", {"id": None}, False), ("tell", {"text": None}, False),
          ("read", {"ids": None}, False)]
 

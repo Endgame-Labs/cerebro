@@ -26,7 +26,7 @@ returned, in place of it.
 Start with a level-two heading, Account, and under it the account's row: a
 table under the columns Account, Stage, Amount and Close date, with the
 account linked to its article, such as [Halcyon Mills](../accounts/halcyon-mills.md).
-Copy each value as the account's front matter in your evidence holds it, and
+Copy each value as the account's frontmatter in your evidence holds it, and
 write a dash for one it does not hold: do not look for it with a tool. Stage,
 amount and close_date are those of its deal that closes next. Its pipeline is
 the open amounts by currency, such as {USD: 170000}, never one number, so it

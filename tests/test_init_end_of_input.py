@@ -47,14 +47,15 @@ def test_an_address_typed_then_ctrl_d_twice_is_kept_whole_and_nothing_more_is_as
 
 
 @pytest.mark.parametrize(("at", "typed"), [("work email", b"ab"), ("Team or organization web domain", b"not a domain"),
-                                           ("Daily budget", b"lots"), ("Time zone", b"Mars/Olympus")])
+                                           ("fact extraction", b"lots"), ("Time zone", b"Mars/Olympus")])
 def test_a_value_typed_then_ctrl_d_that_does_not_do_ends_init_with_1_and_writes_nothing(
         tmp_path: Path, at: str, typed: bytes) -> None:
     """The check's error stands when the input ended: init ends, exit 1."""
     root = tmp_path / "wiki"
     keys = [(b"Your name", 1, b"Rowan Vale\r")]
     for before, answer in (("work email", TYPED.encode() + b"\r"), ("Team or organization", b"\r"),
-                           ("Team or organization web domain", b"\r"), ("Daily budget", b"\r")):
+                           ("Team or organization web domain", b"\r"), ("fact extraction", b"\r"),
+                           ("article compilation", b"\r")):
         if before == at:
             break
         keys.append((before.encode(), 1, answer))
@@ -79,15 +80,16 @@ def test_ctrl_d_at_a_keys_view_prompt_is_no_key_and_escape_goes_back_and_the_wal
     root = tmp_path / "wiki"
     out = run_init(tmp_path, [str(root)], (
         (b"New workspace", 1, b"\r"), (b"Your name", 1, b"\r"), (b"work email", 1, b"\r"),
-        (b"Team or organization", 1, b"\r"), (b"Team or organization web domain", 1, b"\r"), (b"Daily budget", 1, b"\r"),
-        (b"Time zone", 1, b"\r"), (b"Choose providers", 1, b"\x1b"), (b"Add keys for", 1, b"\r"),
+        (b"Team or organization", 1, b"\r"), (b"Team or organization web domain", 1, b"\r"), (b"fact extraction", 1, b"\r"),
+        (b"article compilation", 1, b"\r"), (b"Time zone", 1, b"\r"), (b"Choose providers", 1, b"\x1b"), (b"Add keys for", 1, b"\r"),
         (b"Fireworks API key", 1, b"\x04", 1.0), (b"Fireworks API key", 1, b"\x1b", 0.5),
         (b"Add keys for", 2, b"\x1b", 0.5),
         (b"Pick one to connect", 1, b"\x1b"), (b"Claude Desktop", 1, b"\x1b")))
     assert "Pick one to connect" in out and "EXITED 0" in out, out[-800:]
 
 
-LINES = ("Your name", "work email", "Team or organization", "Team or organization web domain", "Daily budget", "Time zone")
+LINES = ("Your name", "work email", "Team or organization", "Team or organization web domain", "fact extraction",
+         "article compilation", "Time zone")
 
 
 @pytest.mark.parametrize("at", LINES)

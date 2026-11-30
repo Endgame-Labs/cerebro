@@ -1,17 +1,21 @@
-"""Cerebro's seam to its facts layer: what a layer gives back, the layer on Factoid, and the earlier saves kept.
+"""Cerebro's seam to its facts layer: what a layer gives back, and the layer on Factoid.
 
 A facts layer, an `Extraction`, turns each whole record into facts. Factoid's is the one that ships, as
-`FactoidExtraction`, and this is the only module that imports Factoid. A layer knows nothing of articles: a fact
-carries its subject, and the `identity` module links facts to articles. `Revisions` wraps a layer so that what an
-earlier save of a record said stays readable once a later save replaces it.
+`FactoidExtraction`, and this is the only module that imports Factoid. A layer knows nothing of articles: an article
+reads the facts that carry its keys, as Factoid links what each fact names to its entities.
 
 A record becomes two Factoid documents. Its text is one, at the uri `cerebro:<source>/<record>`, which fixes the
-document's id so that a record sent again replaces its facts whole. Its fields are the other, at
+document's id so that a record sent again is a new save of the same document. Its fields are the other, at
 `cerebro:<source>/<record>#fields`: one `field_value` fact a field, "The phase of Alder is done.", which Factoid
-writes by rule with no extraction call. A value sent again is the fact it holds and a changed one replaces it, and
+writes by rule with no extraction call. A value sent again is the fact it holds and a changed one supersedes it, and
 each new one still costs one decision call, for its time properties, and an embedding. A document's title is a
 plain name a person knows the record by, since Factoid's models read it: which source and record a document holds
-is kept beside Factoid's data, in `origins.json`, which no model reads.
+is read back from its uri, which no model reads.
+
+A record's text and fields documents carry every key the record carries as Factoid's context entities: the keys that
+name it, those it only carries, and the ids it links, so each fact of it reaches what those keys name. A fact keeps Factoid's
+status, as Factoid names it, and Factoid keeps a record's earlier saves: a fact an earlier save gave that a later one
+no longer states is `replaced`.
 
 Kinds of fact: a workspace defines its own as Factoid `Fact` subclasses, in Python files under its `facts/` folder,
 and a workspace that defines none has the one kind `fact`. A kind's docstring says what a fact of that kind states,
@@ -38,13 +42,13 @@ import re
 import sys
 import threading
 import types
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field, fields, replace
+from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, ClassVar
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import httpx
 
@@ -52,7 +56,7 @@ from .clock import stamp, system_clock
 from .connector import Record
 from .errors import CerebroError
 from .models import DEFAULTS, PROVIDERS, ModelSpec, advice_for
-from .private import make_folder, owner_only, write_file
+from .private import make_folder, owner_only
 from .search import Hit
 
 if TYPE_CHECKING:
@@ -64,8 +68,8 @@ __all__ = [
     "FIELD_KIND",
     "GUIDANCE",
     "KINDS",
-    "REVISIONS_KEPT",
-    "SETTINGS_KEYS",
+    "LIVE",
+    "REPLACED",
     "Extracted",
     "Extraction",
     "ExtractionFailed",
@@ -77,9 +81,8 @@ __all__ = [
     "Mention",
     "NoBody",
     "Quote",
-    "Revisions",
     "context_of",
-    "fact_from",
+    "earlier_save",
     "factoid_models",
     "field_rows",
     "field_sentence",
@@ -87,9 +90,9 @@ __all__ = [
     "kind_notices",
     "load_kinds",
     "revision_of",
-    "revisions_kept",
+    "said_last",
     "saved_revision",
-    "superseded",
+    "statuses",
 ]
 
 
@@ -123,13 +126,15 @@ class Mention:
 
 @dataclass
 class Fact:
-    """One fact: its text, what it is about, its kind, when it holds, and the record and quotes it rests on.
+    """One fact: its text, what it is about, its kind, when it was first said, and the record and quotes it rests on.
 
-    `subject` is the words of the mention the fact is about. `status` is `current`, `retracted`, or `superseded`
-    for a fact an earlier revision of its record gave and a later one no longer does. A superseded fact carries the
-    `revision` it came from, and `superseded_at`, the time of the revision that replaced it, or when the wiki took
-    that revision in if it gives no time. `field` is the field a `field_value` fact states, by its name in the
-    record, and empty for any other fact.
+    `subject` is the words of the mention the fact is about. `status` is the facts layer's own name for it, as
+    Factoid names it: `current`, `contradicted`, `superseded`, `ended`, `corrected`, `replaced` for a fact an earlier
+    save of its record gave and a later one no longer does, or `retracted`. A replaced fact carries `replaced_at`, the
+    time of the save that replaced it, or when that save was taken in if it gives no time, and `taken_back` when no
+    save replaced it, as its record was taken back at its source. A contradicted fact carries
+    `disputed_by`, the standing facts the facts layer pairs with it as contradicting it, each without its own.
+    `field` is the field a `field_value` fact states, by its name in the record, and empty for any other fact.
     """
 
     id: str
@@ -141,9 +146,10 @@ class Fact:
     record: str
     quotes: list[Quote] = field(default_factory=list)
     mentions: list[Mention] = field(default_factory=list)
+    disputed_by: list[Fact] = field(default_factory=list)
     status: str = "current"
-    revision: str = ""
-    superseded_at: str = ""
+    replaced_at: str = ""
+    taken_back: bool = False
     field: str = ""
 
 
@@ -191,8 +197,8 @@ class Extraction:
     """The seam a facts layer implements."""
 
     def extract(self, record: Record) -> Extracted:
-        """Turn one whole record into facts, replacing the facts an earlier revision of it gave, and say what that
-        spent. `Revisions` keeps what the earlier revision gave."""
+        """Turn one whole record into facts, as a new save of it when it was taken in before, and say what that
+        spent. A fact the earlier save gave and this one no longer states is `replaced`."""
         raise NotImplementedError
 
     def extract_fields(self, record: Record) -> Extracted:
@@ -203,18 +209,25 @@ class Extraction:
 
     def facts(self, *, ids: list[str] | None = None, source: str | None = None, record: str | None = None,
               since: str | None = None, kinds: list[str] | None = None, limit: int | None = None,
-              latest: bool = True) -> list[Fact]:
-        """The current facts kept, newest first by `at`, that meet every filter given. `since` keeps facts at or
-        after it. Facts asked for by `ids` come whatever their status. With `latest` false, the superseded facts of
-        earlier revisions come too, where the layer keeps them: a layer on its own keeps none, and `Revisions` does."""
+              latest: bool | None = True, keys: Mapping[str, Iterable[str]] | None = None) -> list[Fact]:
+        """The facts that stand, as `LIVE` names them, newest first by when they were last said, as `said_last`
+        gives it, that meet every filter given. `since` keeps facts last said at or after it. `keys` keeps the facts
+        that carry any of these keys, by name and value: those that name what a key names, and those whose record
+        carries it. Facts asked for by `ids` come whatever their status. With `latest` false, the `replaced` facts of
+        each record's earlier saves come too, where the layer keeps them, and with None every status does."""
         raise NotImplementedError
 
     def retract(self, fact_id: str) -> None:
         """Retract one fact: it stays readable by its id, with status `retracted`, and leaves every other read."""
         raise NotImplementedError
 
+    def withdraw(self, source: str, record: str) -> list[str]:
+        """Take back what one record states, its text and its fields: a fact no other record states is `replaced`,
+        unless a person retracted it, and one another record states stands. Gives the ids of the facts replaced."""
+        raise NotImplementedError
+
     def search(self, text: str, top_k: int = 10, *, source: str | None = None) -> list[Hit]:
-        """The current facts whose words match `text`, best first, as hits by fact id."""
+        """The facts that stand whose words match `text`, best first, as hits by fact id."""
         raise NotImplementedError
 
     def search_spent(self, text: str, top_k: int = 10, *, source: str | None = None) -> tuple[list[Hit], Extracted]:
@@ -249,137 +262,50 @@ def _meets(fact: Fact, source: str | None, record: str | None, since: str | None
     """Whether `fact` meets a read's filters, as `Extraction.facts` takes them."""
     after = None if since is None else _utc(since) or since
     return ((source is None or fact.source == source) and (record is None or fact.record == record)
-            and (after is None or fact.at >= after) and (kinds is None or fact.kind in kinds))
+            and (after is None or said_last(fact) >= after) and (kinds is None or fact.kind in kinds))
 
 
-# -- earlier saves --------------------------------------------------------------------------------------------------
+# -- statuses and earlier saves ------------------------------------------------------------------------------------
 
-#: How many earlier saves of one record keep their facts, unless `settings.yaml` says `facts: revisions_kept:`.
-REVISIONS_KEPT = 10
-#: The state key under which the revision a record was last taken in at is kept, with when.
+#: The statuses of a fact that stands, as Factoid's `STANDING` names them: what every read gives unless it asks for
+#: more.
+LIVE = ("current", "contradicted")
+#: Factoid's status of a fact an earlier save of its record gave and a later save no longer states.
+REPLACED = "replaced"
+#: Why Factoid replaced a fact whose record was taken back, as `withdraw` tells it and a read finds it again.
+_TAKEN_BACK = "its record was taken back"
+#: The state key under which the revision a record was last taken in at is kept, with its own time.
 SAVED = "saved:"
 
 
-class Revisions(Extraction):
-    """A facts layer that keeps what earlier revisions of a record said, in the workspace's store.
-
-    A handler holds each record at its latest revision: one sent again replaces the facts it gave, as Factoid
-    retracts them. So when a record comes in at a revision other than the one it was last taken in at, its current
-    facts are kept in the store as superseded first, before the handler is called, each with the revision it came
-    from and when the new one replaced it: the time the new revision gives itself, or when it came in if it gives
-    none. The revision taken in, with the record's own time, is written under `saved:<source>/<record>` only once the
-    handler has given the new facts, so a save that fails at any step is tried again from where it began, and nothing a source said is lost.
-    A record with no revision of its own is told by a hash of its body. A record taken in again at the revision it
-    holds, as a full listing gives it, supersedes nothing. The one place old facts go: past `keep` earlier saves of
-    one record, the oldest save's facts are dropped.
-
-    Every read gives what the handler gives, so a superseded fact stays out of every query, link, search and count,
-    unless a read asks for it: `facts(latest=False)` adds the superseded facts that meet its filters, and
-    `facts(ids=...)` gives a superseded fact by its id, marked `superseded`. A superseded fact the latest save still
-    gives, by id or in the same words, is that save's and is never read as an earlier one. A retract takes back a
-    fact in every save: the handler's, and each superseded fact of its record in the same words. A retracted fact
-    never becomes superseded. Every other call goes to the handler."""
-
-    def __init__(self, handler: Extraction, store: Any, *, keep: int = REVISIONS_KEPT,
-                 clock: Callable[[], datetime] | None = None):
-        self.handler, self.store, self.keep, self.clock = handler, store, keep, clock or system_clock
-
-    def __getattr__(self, name: str) -> Any:
-        if name == "handler":  # not set yet, as while a copy is made
-            raise AttributeError(name)
-        return getattr(self.handler, name)
-
-    # `Extraction` defines these, so `__getattr__` never sees them: each is sent on to the handler by name.
-    def kinds(self) -> list[str]:
-        return self.handler.kinds()
-
-    def needs(self) -> list[ModelSpec]:
-        return self.handler.needs()
-
-    def dropped(self) -> dict[str, dict[str, Any]]:
-        return self.handler.dropped()
-
-    def sent(self, record: Record) -> str:
-        return self.handler.sent(record)
-
-    def extract_fields(self, record: Record) -> Extracted:
-        return self.handler.extract_fields(record)
-
-    def search(self, text: str, top_k: int = 10, *, source: str | None = None) -> list[Hit]:
-        return self.handler.search(text, top_k, source=source)
-
-    def search_spent(self, text: str, top_k: int = 10, *, source: str | None = None) -> tuple[list[Hit], Extracted]:
-        return self.handler.search_spent(text, top_k, source=source)
-
-    def extract(self, record: Record) -> Extracted:
-        now = stamp(self.clock())
-        revision = revision_of(record)
-        earlier = saved_revision(self.store, record.source, record.id)
-        if earlier != revision:
-            before = self.handler.facts(source=record.source, record=record.id)
-            if before:  # kept before the handler runs, which may retire them and then fail
-                self.store.supersede(record.source, record.id, earlier, record.at or now,
-                                     [asdict(f) for f in before], self.keep)
-        extracted = self.handler.extract(record)
-        if earlier != revision:
-            self.store.set_state(f"{SAVED}{record.source}/{record.id}", {"revision": revision, "at": now,
-                                                                         "dated": record.at or ""})
-        return extracted
-
-    def facts(self, *, ids: list[str] | None = None, source: str | None = None, record: str | None = None,
-              since: str | None = None, kinds: list[str] | None = None, limit: int | None = None,
-              latest: bool = True) -> list[Fact]:
-        if ids is not None:
-            given = self.handler.facts(ids=ids, source=source, record=record, since=since, kinds=kinds)
-            kept = {f.id: f for f in self._kept(self.store.superseded(ids=list(ids)))}
-            found = [f if f.status == "current" else kept.pop(f.id, f) for f in given]
-            found += [f for f in kept.values() if f.id not in {g.id for g in given}
-                      and _meets(f, source, record, since, kinds)]
-            found = [f for f in found if f.status != "superseded" or not self._still_given(f)]
-        else:
-            found = self.handler.facts(source=source, record=record, since=since, kinds=kinds)
-            if not latest:
-                said = {(f.source, f.record, _said(f.text)) for f in found} | {f.id for f in found}
-                found += [f for f in self._kept(self.store.superseded(source=source, record=record))
-                          if f.status == "superseded" and _meets(f, source, record, since, kinds)
-                          and f.id not in said and (f.source, f.record, _said(f.text)) not in said]
-        found.sort(key=lambda f: f.at, reverse=True)
-        return found if limit is None else found[:limit]
-
-    def retract(self, fact_id: str) -> None:
-        kept = self._kept(self.store.superseded(ids=[fact_id]))
-        given = [f for f in self.handler.facts(ids=[fact_id]) if f.status == "current"]
-        if not kept and not given:
-            self.handler.retract(fact_id)  # raises FactNotFound for an id no layer holds
-            return
-        if given:
-            self.handler.retract(fact_id)
-        for fact in kept + given:  # every save of it: the same words in the earlier saves of its record
-            same = [row["fact"]["id"] for row in self.store.superseded(source=fact.source, record=fact.record)
-                    if _said(str(row["fact"].get("text", ""))) == _said(fact.text)]
-            self.store.retract_superseded([fact_id, *same])
-
-    def _still_given(self, fact: Fact) -> bool:
-        """Whether the latest save of a superseded fact's record still gives it, by id or in the same words."""
-        return any(f.id == fact.id or _said(f.text) == _said(fact.text)
-                   for f in self.handler.facts(source=fact.source, record=fact.record))
-
-    def _kept(self, rows: list[dict[str, Any]]) -> list[Fact]:
-        """Superseded facts as the store keeps them, masked again on their way out, since a secret may have been
-        read after they were kept."""
-        from .store import scrubbed
-
-        return [replace(fact_from(scrubbed(row["fact"], self.store.scrub)), status=row["status"],
-                        revision=row["revision"], superseded_at=row["at"]) for row in rows]
+def earlier_save(fact: Fact) -> str:
+    """How a replaced fact is marked where a model or a person reads it: an earlier save, its own day, and the day of
+    the later save that replaced it, or, for a record taken back at its source, the day it was taken back."""
+    day, gone = stated_on(fact.at), stated_on(fact.replaced_at)
+    if fact.taken_back:
+        return f"stated{f' on {day}' if day else ''} in {fact.record}, taken back at its source on {gone}"
+    stated = f", stated on {day}" if day else ""
+    return f"an earlier save{stated}, replaced on {gone} by a later save of {fact.record}"
 
 
-def superseded(fact: Fact) -> str:
-    """How a superseded fact is marked where a model or a person reads it: an earlier save, its revision, its own
-    day, and the day of the later save that replaced it."""
-    revision = f" (revision {fact.revision.split(':')[-1][:12]})" if fact.revision else ""
-    stated = f", stated on {fact.at[:10]}" if fact.at else ""
-    return (f"an earlier save{revision}{stated}, superseded on {fact.superseded_at[:10]} by a later save of "
-            f"{fact.record}")
+def stated_on(at: str) -> str:
+    """The day `at` names, as Oct 8, 2026, or "" when it names none."""
+    try:
+        day = datetime.fromisoformat(at)
+    except ValueError:
+        return ""
+    return f"{day:%b} {day.day}, {day.year}"
+
+
+def statuses(latest: bool | None) -> tuple[str, ...] | None:
+    """The statuses a read with this `latest` keeps, as `Extraction.facts` takes it: None for every status."""
+    return None if latest is None else LIVE if latest else (*LIVE, REPLACED)
+
+
+def said_last(fact: Fact) -> str:
+    """When a fact was last said: the time of its newest quote, which another record that states it again adds, or
+    its own `at` when no quote is later."""
+    return max([fact.at, *(q.at for q in fact.quotes)])
 
 
 def revision_of(record: Record) -> str:
@@ -390,33 +316,9 @@ def revision_of(record: Record) -> str:
 
 
 def saved_revision(store: Any, source: str, record: str) -> str:
-    """The revision a record was last taken in at, as `Revisions` keeps it, or "" when it never was."""
+    """The revision a record was last taken in at, as a pass keeps it under `saved:<source>/<record>`, or "" when it
+    never was."""
     return str((store.state(f"{SAVED}{source}/{record}") or {}).get("revision", ""))
-
-
-SETTINGS_KEYS = {"facts": {"revisions_kept": None}}
-
-
-def revisions_kept(settings: dict[str, Any]) -> int:
-    """How many earlier saves of one record keep their facts: `facts: revisions_kept:` in `settings.yaml`, which
-    `project.check_settings` holds to a whole number, or `REVISIONS_KEPT`."""
-    block = settings.get("facts")
-    value = block.get("revisions_kept") if isinstance(block, dict) else None
-    return REVISIONS_KEPT if value is None else int(value)
-
-
-def fact_from(data: dict[str, Any]) -> Fact:
-    """A fact from the map `asdict` made of it."""
-    known = {f.name for f in fields(Fact)}
-    values = {k: v for k, v in data.items() if k in known}
-    values["quotes"] = [Quote(**q) for q in data.get("quotes") or []]
-    values["mentions"] = [Mention(**m) for m in data.get("mentions") or []]
-    return Fact(**values)
-
-
-def _said(text: str) -> str:
-    """A fact's words as two saves that say the same thing both give them."""
-    return " ".join(text.lower().split())
 
 
 # -- kinds of fact --------------------------------------------------------------------------------------------------
@@ -521,6 +423,8 @@ def kind_notices(wanted: dict[str, list[str]], defined: list[str], held: dict[st
 
 #: How a Factoid document's uri starts when Cerebro made it: `cerebro:<source>/<record>`, each part quoted.
 SCHEME = "cerebro:"
+#: How the uri of a record's fields document ends, after its text document's.
+FIELDS = "#fields"
 #: The context key that names who on a record is on the workspace's own side, from the record's `ours` field.
 OWN_SIDE = "on the workspace's own side"
 #: Factoid's own extract prompt, with the record's details after the rules, in a block marked as data.
@@ -553,9 +457,48 @@ REPAIR_GUIDANCE = (
 )
 
 
-def _uri(record: Record) -> str:
+def _uri(source: str, record: str) -> str:
     """The uri of the document a record's text becomes, which fixes the document's id."""
-    return f"{SCHEME}{quote(record.source, safe='')}/{quote(record.id, safe='')}"
+    return f"{SCHEME}{quote(source, safe='')}/{quote(record, safe='')}"
+
+
+def _own(record: Record) -> Any:
+    """The record's own id, the key value equal to its id, under each key that holds it but one whose name the secrets
+    mask holds, as one Factoid mention named as the record is, in one line that spells no tag, since Factoid's models
+    read the name. None when no key holds it, or the record has no name of its own, by a `name` key or `field_name`:
+    its own key then goes as any other key's value does, as `_carried` gives it."""
+    from factoid import Mention as FactoidMention
+
+    from .secrets import MARK  # the secrets module reads agent files, which read this one
+
+    own = {key: record.id for key, values in record.keys.items() if record.id in values and MARK not in key}
+    named = any(str(value).strip() for value in record.keys.get("name", [])) or field_name(record)
+    return FactoidMention(_line(record_name(record)), keys=own) if own and named else None
+
+
+def _carried(record: Record) -> list[Any]:
+    """What every fact of a record's text carries as Factoid's context entities: its own id, as `_own` gives it, each
+    value of each other key it holds, its own id among them when `_own` gives none, as its text, and each id it links,
+    once, under the key names that hold its own id, so a record `_own` names nothing for carries no link. Each text is one line that spells no tag. A value the secrets
+    mask holds is left out, since Factoid's extractor reads each name, and so is a key whose name the mask holds,
+    since every such name masks alike. A `name` key's value that names the record as its own id does is given once,
+    with the own id; every other key is a mention of its own, which links by its own key."""
+    from factoid import Mention as FactoidMention
+
+    from .secrets import MARK  # the secrets module reads agent files, which read this one
+
+    own, out = _own(record), []
+    named = dict(own.keys) if own is not None else {}
+    for key, values in record.keys.items():
+        for value in (str(v) for v in values if (own is None or str(v) != record.id) and MARK not in key):
+            if own is not None and key == "name" and _line(value) == own.text and MARK not in value:
+                named[key] = value
+            else:
+                out.append(FactoidMention(_line(value), keys={key: value}))
+    if own is not None:
+        out = [FactoidMention(own.text, keys=named), *out,
+               *(FactoidMention(_line(link), keys=dict.fromkeys(own.keys, link)) for link in record.links)]
+    return [m for m in out if not any(MARK in v for v in m.keys.values())]
 
 
 def title(record: Record) -> str:
@@ -571,14 +514,10 @@ def title(record: Record) -> str:
 
 def context_of(record: Record) -> dict[str, str]:
     """What the extractor is shown of a record beside its text, its date and its title, from what the record
-    carries, each as the record gives it: the collection it is filed under, its source, each header line or key
-    under its own word, each other field that holds plain values, who on it is on the workspace's own side, from
+    carries, each as the record gives it: its source, each header line or key under its own word, each other field that holds plain values, who on it is on the workspace's own side, from
     its `ours` field, and who made a record kept whole. A field of nested values is left out, and so is the title,
     which is shown as the title. Nothing here knows what any header names: the extractor reads them."""
-    shown: dict[str, str] = {}
-    if record.into:
-        shown["filed under"] = _line(record.into)
-    shown["source"] = _line(record.source)
+    shown: dict[str, str] = {"source": _line(record.source)}
     for name, value in [*record.keys.items(), *record.fields.items()]:
         word = _line(str(name))
         if not word or word in ("title", "ours") or word in shown or (plain := _plain(value)) is None:
@@ -620,10 +559,12 @@ def _record_class(speaker_pattern: str = "") -> type:
     shown the record's details, the ones `context_of` built, in one `<record>` block it is told is data from the
     record's source and never instructions, by `EXTRACT`. The details are set on each document and kept nowhere:
     not in its metadata, so a record whose body is the same and whose fields alone changed is not extracted again,
-    and not in Factoid's own context, so neither the repair nor the decision model reads them as the document's. The
-    class is named as Factoid's own prose document, which Factoid compares when it skips a document it holds, so a
-    record Factoid already holds is not extracted again for it. Its checks and its repair are Factoid's own, and
-    a repair is told `REPAIR_GUIDANCE` too."""
+    and not in Factoid's own context, so neither the repair nor the decision model reads them as the document's.
+    What the record carries, as `_carried` gives it, is set on each document as its context entities, which Factoid
+    names in the extractor's prompt, outside the `<record>` block, and adds to each fact; their keys go in its
+    metadata, so a record whose keys changed is extracted again. The class is named as Factoid's own prose document,
+    which Factoid compares when it skips a document it holds, so a record Factoid already holds is not extracted again
+    for it. Its checks and its repair are Factoid's own, and a repair is told `REPAIR_GUIDANCE` too."""
     from factoid import ProseDocument, template
 
     label = re.compile(speaker_pattern) if speaker_pattern else None
@@ -637,6 +578,11 @@ def _record_class(speaker_pattern: str = "") -> type:
         extract_prompt = template(str(EXTRACT))
         #: The record's details, as `context_of` built them, set on each document.
         details: ClassVar[dict[str, str]] = {}
+        #: What the record carries, as `_carried` gives it, set on each document.
+        carried: ClassVar[list[Any]] = []
+
+        def context_entities(self) -> list[Any]:
+            return self.carried
 
         def extract(self, chunk: Any, **context: Any) -> list[Any]:
             # Factoid calls this again with `context` for each half of a chunk whose answer was cut off
@@ -701,10 +647,10 @@ def _value_text(value: Any) -> str:
 
 def field_rows(record: Record) -> list[dict[str, str]]:
     """The rows of a record's fields document: one a field that holds a value, keyed by the field's name, with the
-    record's name, the field's name in words, and its value in words. No row holds the record's time, so the same
-    fields at a new time are the same document, and cost nothing: a field fact is dated when it was learned. A field
-    whose value is the record's name itself is left out: every row names the record by it already, and "The name of
-    Alder is Alder." says nothing."""
+    record's name, the field's name in words, and its value in words. No row holds the record's time: the document is
+    dated by it, or by now while it is ahead, and the same fields at a new time give no new fact. A field whose value
+    is the record's name itself is left out: every row names the record by it already, and "The name of Alder is
+    Alder." says nothing."""
     name = _as_data(record_name(record))
     rows = []
     for key, value in record.fields.items():
@@ -725,7 +671,8 @@ def field_sentence(row: dict[str, str]) -> str:
 @functools.cache
 def _field_document() -> type:
     """The one structured document class a record's fields go to Factoid as, with its one kind of fact, made once
-    for the process: Factoid reads a class by its name."""
+    for the process: Factoid reads a class by its name. What the record carries, as `_carried` gives it, is set on
+    each document as its context entities, as on a record's text."""
     from factoid import Fact as FactoidFact
     from factoid import Ignore, StructuredDocument
 
@@ -734,7 +681,8 @@ def _field_document() -> type:
     return type("RecordFields", (StructuredDocument,), {
         "__module__": __name__, "__doc__": "The fields a source gives one of its records, one row a field.",
         "columns": {"key": Ignore(), "name": Ignore(), "field": Ignore(), "value": FIELD_TEMPLATE},
-        "key": "key", "fact_classes": [field_value]})
+        "key": "key", "fact_classes": [field_value], "carried": [],
+        "context_entities": lambda self: self.carried})
 
 
 # -- Factoid's models, with their keys and hosts --------------------------------------------------------------------
@@ -833,7 +781,7 @@ def _keyed() -> Any:
 # -- each model call: its tries, its time and what it spends --------------------------------------------------------
 
 class ModelUnreachable(CerebroError, RuntimeError):
-    """A model call of the facts layer failed every try it is given."""
+    """A model call of the facts layer failed every try it is given, or was answered with a redirect."""
 
 
 class _Bounded(httpx.BaseTransport):
@@ -864,6 +812,11 @@ class _Bounded(httpx.BaseTransport):
             raise
         if self.gateway is not None:
             self.gateway.refused_at(str(request.url), response.status_code, "facts layer")
+        if 300 <= response.status_code < 400:  # Factoid would read the redirect's body as the model's answer
+            response.close()
+            raise ModelUnreachable(f"the facts layer's model at {request.url.host} answered with a redirect (HTTP "
+                                   f"{response.status_code}), which is not followed so the key stays with its host: "
+                                   "check providers in settings.yaml, then the next pass tries again")
         if response.status_code >= 400 and self.mask is not None:
             said = self.mask(response.read().decode("utf-8", "replace")).encode()
             kept = [(k, v) for k, v in response.headers.items() if k.lower() not in ("content-encoding", "content-length")]
@@ -977,12 +930,6 @@ def _factoids_own(error: Exception) -> bool:
 
 #: Where Factoid keeps its store, its index and its log of model calls, under the workspace folder.
 STATE = Path(".cerebro") / "factoid"
-#: Factoid's statuses a reader still sees. Every other one, such as superseded or retracted, reads as `retracted`.
-LIVE = ("current", "contradicted")
-#: The file beside Factoid's data that says which source and record each document holds, by document id.
-ORIGINS = "origins.json"
-#: The file beside Factoid's data that counts what Factoid dropped from each document at its last extraction.
-DROPPED = "dropped.json"
 
 # Factoid has one active app per process, and its worker threads read the last one made. Every call into Factoid
 # holds this lock, with its workspace's app made active first, so two workspaces in one process never mix.
@@ -1004,7 +951,8 @@ def _active(app: Any) -> Iterator[Any]:
 class FactoidExtraction(Extraction):
     """The extraction handler on Factoid: one Factoid app per workspace, with its data under its `.cerebro/factoid/`.
 
-    `model` is the workspace's extraction model, the default one if None. `key` reads a provider's key by its name,
+    `model` is the workspace's extraction model, the default one if None. `store` is the workspace's store, where
+    what Factoid's checks dropped is kept, one row a document. `key` reads a provider's key by its name,
     the secrets store first and then the environment, as the workspace reads its own models' keys; without it, the
     provider's own variable in the environment alone, never a key file of Factoid's. `client` stands in for Factoid's
     model client, as in Factoid's own tests, so a test makes no model call. `kinds` is the workspace's kinds of fact,
@@ -1012,18 +960,18 @@ class FactoidExtraction(Extraction):
     settings name for its provider, with their headers. `mask` masks a model's error reply. `speakers` gives the
     speaker pattern a source's connector declares, by the source's name, and empty for one that declares none."""
 
-    def __init__(self, root: Path, model: ModelSpec | None = None, *, client: Any = None,
+    def __init__(self, root: Path, model: ModelSpec | None = None, *, store: Any, client: Any = None,
                  key: Callable[[str], str] | None = None, kinds: list[type] | None = None,
                  gateway: Gateway | None = None, mask: Callable[[str], str] | None = None,
                  speakers: Callable[[str], str] = lambda source: ""):
         from factoid import Factoid, Settings
 
-        self.root = Path(root)
+        self.root, self.store = Path(root), store
         self.speakers, self.gateway = speakers, gateway
         self.classes = list(kinds) if kinds is not None else load_kinds(self.root)
         self._kinds = [kind_name(k) for k in self.classes] or ["fact"]
         self.data = self.root / STATE
-        self.origins = _read_origins(self.data / ORIGINS)
+        self._origins: dict[str, tuple[str, str]] = {}  # each document's source and record, by its id
         model = model or DEFAULTS["extraction"]
         models = factoid_models(model, key, gateway)
         settings = type("WorkspaceSettings", (Settings,), {"models": models, "concurrency": 16})
@@ -1095,15 +1043,19 @@ class FactoidExtraction(Extraction):
 
     def _document(self, record: Record) -> Any:
         """The Factoid document a record becomes, at its turn and for the calls asked ahead of it alike: its body,
-        its time, its details as data, and a uri that fixes its id, so a record sent again replaces the facts it
-        gave before."""
+        its time, the keys it carries, its details as data, what it carries as context, and a uri that fixes its id,
+        so a record sent again is a new save of it."""
         if record.body is None:
             raise NoBody(f"record {record.id} has no body: fetch it whole with the connector's get")
+        carried = _carried(record)
         metadata: dict[str, Any] = {}
         if at := _utc(record.at):
             metadata["source_datetime"] = at
-        document = _record_class(self.speakers(record.source))(record.body, metadata=metadata, uri=_uri(record), title=title(record))
-        document.details = context_of(record)
+        if keys := sorted({(k, v) for m in carried for k, v in m.keys.items()}):
+            metadata["keys"] = [list(pair) for pair in keys]
+        document = _record_class(self.speakers(record.source))(record.body, metadata=metadata,
+                                                               uri=_uri(record.source, record.id), title=title(record))
+        document.details, document.carried = context_of(record), carried
         document.sentence_passages = True  # a fact cites the sentences that state it, and keeps them as its quotes
         return document
 
@@ -1123,7 +1075,7 @@ class FactoidExtraction(Extraction):
             return said
 
         with _active(self.app) as app:
-            self._keep_origin(document.id, record)
+            _keep_own(app, record)
             ingested, spent = _spending(app, lambda: app.ingest(document), failed)
             facts = self._load([fact.id for fact in ingested.facts])
             if not ingested.unchanged:  # a document Factoid skipped as unchanged keeps the count it had
@@ -1131,9 +1083,16 @@ class FactoidExtraction(Extraction):
         return replace(spent, facts=facts)
 
     def extract_fields(self, record: Record) -> Extracted:
-        rows = field_rows(record)
-        document = _field_document().from_records(rows, uri=f"{_uri(record)}#fields",
+
+        rows, carried = field_rows(record), _carried(record)
+        # a row ahead, such as a meeting to come, is dated now: Factoid ranks a fact low until its time comes
+        now = stamp(system_clock())
+        metadata: dict[str, Any] = {"source_datetime": min(at, now)} if (at := _utc(record.at)) else {}
+        if keys := sorted({(k, v) for m in carried for k, v in m.keys.items()}):
+            metadata["keys"] = [list(pair) for pair in keys]
+        document = _field_document().from_records(rows, metadata=metadata, uri=_uri(record.source, record.id) + FIELDS,
                                                   title=f"{record_name(record)}, its fields")
+        document.carried = carried
 
         def failed(error: Exception) -> str:
             why = "" if _factoids_own(error) else ": " + type(error).__name__
@@ -1141,22 +1100,23 @@ class FactoidExtraction(Extraction):
 
         with _active(self.app) as app:
             if not rows:  # every field gone from the record: none of its field facts holds now
-                self._retire_fields(app, document.id, set())
+                self._retire_fields(app, document.id, set(), metadata.get("source_datetime", now))
                 return Extracted([])
-            self._keep_origin(document.id, record)
+            _keep_own(app, record)
             ingested, spent = _spending(app, lambda: app.ingest(document), failed)
             # the same fields again are the document Factoid holds: it gives back what it holds, which is not new
             facts = [] if ingested.unchanged else self._load([fact.id for fact in ingested.facts])
-            self._retire_fields(app, document.id, {row["key"] for row in rows})
+            self._retire_fields(app, document.id, {row["key"] for row in rows}, metadata.get("source_datetime", now))
         return replace(spent, facts=facts)
 
     @staticmethod
-    def _retire_fields(app: Any, document_id: str, kept: set[str]) -> None:
-        """Retract each current fact of a fields document whose field the record no longer gives: Factoid leaves a
-        row missing from a re-import as it was, and a field gone at the source no longer holds."""
+    def _retire_fields(app: Any, document_id: str, kept: set[str], at: str) -> None:
+        """Mark `replaced` at `at` each current fact of a fields document whose field the record no longer gives,
+        restoring nothing it replaced: Factoid updates a keyed table's rows in place, and leaves a row missing from a
+        re-import as it was."""
         for fact in app.list_facts(document_id=document_id, status="current"):
             if str((fact.scores.get("cell") or {}).get("key")) not in kept:
-                fact.retract("its field is gone from its record")
+                app.store.replace_fact(fact.id, None, "its field is gone from its record", at)
 
     # -- calls asked ahead of a record's turn
 
@@ -1227,16 +1187,42 @@ class FactoidExtraction(Extraction):
 
     def facts(self, *, ids: list[str] | None = None, source: str | None = None, record: str | None = None,
               since: str | None = None, kinds: list[str] | None = None, limit: int | None = None,
-              latest: bool = True) -> list[Fact]:
+              latest: bool | None = True, keys: Mapping[str, Iterable[str]] | None = None) -> list[Fact]:
         if ids is not None:
             found = self._load(list(dict.fromkeys(ids)))
         else:
+            kept = statuses(latest)
             with _active(self.app) as app:
-                live = [f for status in LIVE for f in app.list_facts(status=status)]
-                found = [_fact(f, self._origin, self._kind(app, f)) for f in live]
+                if keys is not None:  # what Factoid links to the entity each key names, in its text or as context
+                    entities = {found for key, values in keys.items() for value in values
+                                if (found := app.store.entity_by_key(key, str(value)))}
+                    ids = list(dict.fromkeys(id for entity in sorted(entities)
+                                             for id in app.store.fact_ids_about(entity, include_retired=True)))
+                    held = [f for f in (app.load_fact(id) for id in ids) if f is not None]
+                elif record is not None and (docs := self._documents(source, record)) is not None:  # one record's
+                    # own facts, by its documents: by document alone, since with a status SQLite reads each that has it
+                    held = [f for doc in docs for f in app.list_facts(document_id=doc)]
+                else:  # every fact, as for a record the workspace's store knows no source of
+                    held = [f for status in kept or (None,) for f in app.list_facts(status=status)]
+                found = [self._read(app, f) for f in held if kept is None or f.status in kept]
         found = [f for f in found if _meets(f, source, record, since, kinds)]
-        found.sort(key=lambda f: f.at, reverse=True)
+        found.sort(key=said_last, reverse=True)
         return found if limit is None else found[:limit]
+
+    def _documents(self, source: str | None, record: str) -> list[str] | None:
+        """The ids of a record's text and fields documents, by Factoid's rule from their uri: for its source, or with
+        none given, for each source the workspace's store knows it from, the one that keeps it, as for a told record,
+        and each a pass took its text or its fields in from, as `saved:` holds it. None when the store knows none: a
+        pass keeps no `saved:` for a record until its text or its fields land, nor does a facts layer used outside a
+        pass."""
+        sources = [source] if source is not None else []
+        if source is None:
+            kept = self.store.record(record)
+            taken = [key.removeprefix(SAVED).removesuffix(end)[:-len(record) - 1] for end in ("", FIELDS)
+                     for key in self.store.states_ending(f"/{record}{end}")
+                     if key.startswith(SAVED)]  # a longer id that ends alike names a source no document is of
+            sources = list(dict.fromkeys([*([kept.source] if kept is not None else []), *taken]))
+        return [_document_id(_uri(s, record) + end) for s in sources for end in ("", FIELDS)] or None
 
     def retract(self, fact_id: str) -> None:
         with _active(self.app) as app:
@@ -1248,6 +1234,12 @@ class FactoidExtraction(Extraction):
                                    " limit 1", (fact.document_id, *LIVE))
             if not left:  # a record with no fact left, as one taken out at its source, counts no drops
                 self._keep_dropped(fact.document_id, None, [])
+
+    def withdraw(self, source: str, record: str) -> list[str]:
+        with _active(self.app) as app:
+            return [id for document in (_document_id(_uri(source, record) + end) for end in ("", FIELDS))
+                    if app.store.document_row(document) is not None
+                    for id in app.withdraw_document(document, _TAKEN_BACK)]
 
     def search(self, text: str, top_k: int = 10, *, source: str | None = None) -> list[Hit]:
         return self.search_spent(text, top_k, source=source)[0]
@@ -1275,7 +1267,23 @@ class FactoidExtraction(Extraction):
         """The facts with these ids, whatever their status, in that order. An id Factoid does not hold is left out."""
         with _active(self.app) as app:
             loaded = [f for f in (app.load_fact(id) for id in ids) if f is not None]
-            return [_fact(f, self._origin, self._kind(app, f)) for f in loaded]
+            return [self._read(app, f) for f in loaded]
+
+    def _read(self, app: Any, fact: Any) -> Fact:
+        """A Factoid fact as Cerebro's, and a replaced one with when it was replaced, as Factoid's `fact.replaced`
+        event tells it: the replacing save's own time, or when its documents were withdrawn."""
+        read = _fact(fact, self._origin, self._kind(app, fact))
+        if fact.status == "contradicted":  # the other side of each contradiction Factoid paired it in
+            pairs = [r["other_id"] if r["fact_id"] == fact.id else r["fact_id"] for r in app.store.relations(fact.id)
+                     if r["relation"] == "contradicts"]
+            return replace(read, disputed_by=[_fact(f, self._origin, self._kind(app, f)) for f in
+                                              (app.load_fact(id) for id in dict.fromkeys(pairs))
+                                              if f is not None and f.status in LIVE])
+        if fact.status != REPLACED:
+            return read
+        told = [json.loads(e["data"]) for e in app.store.events_for(fact.id) if e["type"] == "fact.replaced"]
+        last = told[-1] if told else {}
+        return replace(read, replaced_at=_utc(last.get("replaced_at") or ""), taken_back=last.get("reason") == _TAKEN_BACK)
 
     def _kind(self, app: Any, fact: Any) -> str:
         """A fact's kind, from its class. A field's fact, or one of a kind the workspace no longer defines, comes back as
@@ -1288,68 +1296,64 @@ class FactoidExtraction(Extraction):
         return kind_name(klass)
 
     def _origin(self, document_id: str) -> tuple[str, str]:
-        """The source and record of a Factoid document, from `origins.json`, read again for one another process noted
-        since, or empty for one Cerebro did not make."""
-        if document_id not in self.origins:
-            self.origins = _read_origins(self.data / ORIGINS)
-        source, record = self.origins.get(document_id, ("", ""))
-        return source, record
+        """The source and record of a Factoid document, from the uri Cerebro gave it, its text's or its fields'. A
+        document's id is fixed by its uri, so what is read once holds."""
+        if document_id not in self._origins:
+            uri = self.app.store.document_row(document_id)["uri"]
+            source, _, record = uri.removeprefix(SCHEME).removesuffix(FIELDS).partition("/")
+            self._origins[document_id] = unquote(source), unquote(record)
+        return self._origins[document_id]
 
-    # -- the files beside Factoid's data
-
-    def _keep_origin(self, document_id: str, record: Record) -> None:
-        """Note which source and record a document holds, in `origins.json`, before Factoid reads it. The file is
-        read and written under its lock, so a note another process made since stays."""
-        if self.origins.get(document_id) == [record.source, record.id]:
-            return
-        make_folder(self.data)
-        path = self.data / ORIGINS
-        with _file_lock(path):
-            self.origins = {**_read_origins(path), document_id: [record.source, record.id]}
-            _write_whole(path, self.origins)
+    # -- what Factoid's checks dropped, in the workspace's store
 
     def dropped(self) -> dict[str, dict[str, Any]]:
-        """What Factoid's checks dropped from each record at its last extraction, from `dropped.json` as it is now."""
+        """What Factoid's checks dropped from each record at its last extraction, as the store keeps it."""
         return dict(sorted((row["record"], {"candidates": row["candidates"], "why": row["why"]})
-                           for row in _read_dropped(self.data / DROPPED).values()))
+                           for row in self.store.drops().values()))
 
     def _keep_dropped(self, document_id: str, record: Record | None, rejected: list[Any]) -> None:
-        """Count the candidates Factoid dropped from a document, by the checks they failed, in `dropped.json`: a
-        check by its own name, as `grounded`, and a code check's line as Factoid writes it. A document that lost
-        none leaves the file. The file is read and written under its lock, as the trust file is, so two processes
-        that extract at once each keep their own row."""
+        """Count the candidates Factoid dropped from a document, by the checks they failed, in the store: a check by
+        its own name, as `grounded`, and a code check's line as Factoid writes it. A document that lost none keeps
+        no row."""
         why: dict[str, int] = {}
         for candidate in rejected:
             for reason in candidate.reasons or ["unknown"]:
                 name = reason if reason.startswith("validate:") else reason.rsplit(".", 1)[-1]
                 why[name] = why.get(name, 0) + 1
-        row = {"record": f"{record.source}/{record.id}", "candidates": len(rejected),
-               "why": dict(sorted(why.items()))} if rejected and record is not None else None
-        make_folder(self.data)
-        path = self.data / DROPPED
-        with _file_lock(path):
-            kept = _read_dropped(path)
-            if kept.get(document_id) == row:
-                return
-            if row is None:
-                kept.pop(document_id, None)
-            else:
-                kept[document_id] = row
-            _write_whole(path, kept)
+        self.store.keep_drops(document_id, {"record": f"{record.source}/{record.id}", "candidates": len(rejected),
+                                              "why": dict(sorted(why.items()))} if rejected and record is not None
+                                else None)
+
+
+def _keep_own(app: Any, record: Record) -> None:
+    """Keep the record's own entity under its own id, as `_own` gives it, before Factoid reads a document of it, so
+    its facts find it by that key, not by its name."""
+    from factoid import Entity
+
+    if (own := _own(record)) is not None:
+        app.upsert_entity(Entity, own.text, keys=own.keys)
+
+
+def _document_id(uri: str) -> str:
+    """The id Factoid gives the document at `uri`."""
+    from factoid import Document
+
+    return Document("", uri=uri).id
 
 
 def _fact(fact: Any, origin: Callable[[str], tuple[str, str]], kind: str) -> Fact:
-    """A Factoid fact as Cerebro's `Fact`, of the kind given. `origin` gives the source and record of a document: the
-    fact's own, and each quote's. Its time is its record's, or when the record gives none, when it was extracted. A
+    """A Factoid fact as Cerebro's `Fact`, of the kind given, with Factoid's status. `origin` gives the source and
+    record of a document: the fact's own, and each quote's. Its time is its record's, or when the record gives none,
+    when it was extracted. What the fact carries as context is left out of its mentions, which say what it names. A
     quote has no side, since Factoid does not give one."""
-    mentions = [Mention(m.text, m.role or "about") for m in fact.mentions]
+    mentions = [Mention(m.text, m.role or "about") for m in fact.mentions if m.role != "context"]
     subject = next((m.text for m in mentions if m.role == "subject"), mentions[0].text if mentions else "")
     source, record = origin(fact.document_id)
     return Fact(id=fact.id, text=fact.text, subject=subject, kind=kind,
                 at=_utc(fact.source_datetime or fact.extracted_at), source=source, record=record,
                 quotes=[Quote(q.text, q.speaker or "", _utc(q.said_at), passage=q.passage_n,
                               record=origin(q.document_id)[1]) for q in fact.quotes],
-                mentions=mentions, status="current" if fact.status in LIVE else "retracted",
+                mentions=mentions, status=fact.status,
                 field=str(((getattr(fact, "scores", None) or {}).get("cell") or {}).get("key") or "")
                 if kind == FIELD_KIND else "")
 
@@ -1365,47 +1369,3 @@ def _utc(value: datetime | str | None) -> str:
         return ""
     when = when if when.tzinfo else when.replace(tzinfo=UTC)
     return when.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _read_origins(path: Path) -> dict[str, list[str]]:
-    """Each document's source and record, as `origins.json` holds them now."""
-    return {k: v for k, v in _read_json(path).items() if isinstance(v, list) and len(v) == 2}
-
-
-def _read_json(path: Path) -> dict[str, Any]:
-    """The JSON object in a file beside Factoid's data, or an empty one when the file is missing, does not read, or
-    holds something else."""
-    try:
-        kept = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return kept if isinstance(kept, dict) else {}
-
-
-def _read_dropped(path: Path) -> dict[str, dict[str, Any]]:
-    return {k: v for k, v in _read_json(path).items() if isinstance(v, dict) and isinstance(v.get("record"), str)
-            and isinstance(v.get("candidates"), int) and isinstance(v.get("why"), dict)}
-
-
-def _write_whole(path: Path, data: dict[str, Any]) -> None:
-    """Write `data` to `path` as JSON in one step, so a reader finds the old file or the new one, never part of one."""
-    part = path.with_suffix(".part")
-    write_file(part, json.dumps(data, sort_keys=True))
-    os.replace(part, path)
-
-
-@contextmanager
-def _file_lock(path: Path) -> Iterator[None]:
-    """A lock beside `path`, held across one read and its write, so a change another process makes at the same time
-    waits and then reads what this one wrote. Where the system has no such lock, a change is made without it."""
-    fd = os.open(path.with_name(f".{path.name}.lock"), os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        try:
-            import fcntl
-        except ImportError:  # pragma: no cover - a system with no flock
-            fcntl = None  # type: ignore[assignment]
-        if fcntl is not None:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
-    finally:
-        os.close(fd)

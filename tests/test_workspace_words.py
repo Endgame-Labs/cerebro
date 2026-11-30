@@ -39,7 +39,7 @@ def folder_option(command: click.Command) -> click.Option | None:
 
 def made(tmp_path: Path) -> Path:
     root = tmp_path / "notes-wiki"
-    assert run("init", str(root), "--daily-usd", "1", "--timezone", "UTC").exit_code == 0
+    assert run("init", str(root), "--extraction-daily-usd", "1", "--timezone", "UTC").exit_code == 0
     return root
 
 
@@ -76,10 +76,15 @@ def test_workspace_names_the_folder_and_a_bad_one_is_refused_by_its_name(tmp_pat
 def test_init_status_trust_and_forget_on_a_small_workspace_never_say_brain(tmp_path: Path,
                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "notes-wiki"
-    said = [run("init", str(root), "--daily-usd", "1", "--timezone", "UTC")]
+    said = [run("init", str(root), "--extraction-daily-usd", "1", "--timezone", "UTC")]
     said += [run("status", "--workspace", str(root)), run("trust", str(root)), run("serve", "--once", "--workspace",
                                                                                      str(root))]
     said += [run("init", str(root)), run("trust", str(tmp_path)), run("secrets", "list", "--workspace", str(root))]
+    (root / "sources" / "warehouse.yaml").write_text("kind: database\nurl: sqlite:warehouse.sqlite\n")
+    (root / "warehouse.sqlite").write_bytes(b"")
+    said += [run("sources", "check", "warehouse", "--workspace", str(root))]
+    (root / "warehouse.sqlite").write_text("North sold 1000.\n")
+    said += [run("sources", "check", "warehouse", "--workspace", str(root))]
     monkeypatch.setattr("sys.stdin.isatty", lambda: False)
     said += [run("forget", str(root), "--yes"), run("forget")]
     for result in said:
@@ -197,8 +202,12 @@ def test_the_notes_session_instructions_and_what_a_query_of_notes_says_never_say
             too_big = await client.call_tool("note", {"text": "x" * 60_000})
             return [empty, client.instructions, kept, too_big,
                     await client.call_tool("query", {"from": "note"}),
-                    await client.call_tool("query", {"from": "note", "collection": "notes"}),
-                    await client.call_tool("query", {"from": "note", "collection": "nowhere"})]
+                    await client.call_tool("browse_notes", {"collection": "notes"}),
+                    await client.call_tool("browse_notes", {"collection": "nowhere"}),
+                    {tool.name: tool.description for tool in (await client.list_tools()).tools},
+                    await client.call_tool("delete_note", {"id": kept.structured_content["id"]}),
+                    await client.call_tool("delete_note", {"id": kept.structured_content["id"]}),
+                    await client.call_tool("delete_note", {"id": "nowhere"})]
 
     async def again() -> str | None:
         async with Client(workspace.mcp_server()) as client:
@@ -214,7 +223,9 @@ def test_the_notes_session_instructions_and_what_a_query_of_notes_says_never_say
         workspace.close()
     assert said[0] and "notes yet" in said[0] and "newest notes" in said[-3]
     assert said[3].is_error and "50 KiB" in said[3].content[0].text
-    assert "read_as" in said[4].structured_content and "listed one level" in said[5].content[0].text
+    assert "read_as" in said[4].structured_content and said[5].structured_content["recent"]
+    assert said[6].structured_content["warnings"] and "delete_note" in said[7]
+    assert said[8].structured_content["deleted"] and said[9].is_error and said[10].is_error
     assert said[-2]["warnings"] and said[-1]["warnings"]
     for item in said:
         text = item if isinstance(item, (str, dict)) else (item.content[0].text, item.structured_content)
@@ -289,15 +300,14 @@ def test_the_first_runs_checkbox_screen_never_says_brain_page_or_section(tmp_pat
         text += "\n" + "\n".join(model.render(80, 60, cursor=False))
         model.press(Key.DOWN)
     text += write_plain(lst)
-    assert "Left out (1)" in text and "Not grouped (2)" in text
+    assert "Not grouped (2)" in text
     assert not words.search(text), words.findall(text)
 
 
 def test_every_line_the_first_run_and_its_meter_spell_and_a_declined_runs_lines_never_say_brain_page_or_section(
         tmp_path: Path) -> None:
     """What the first run, its list and the meter that cuts a round spell, outside docstrings, and what a run whose
-    list was declined whole says, its next line too, with each curator's own line under its collection, the count
-    under a row of the held records its admit binds, and the line of a writer run that had nothing to cite."""
+    list was declined whole says, its next line too, with each curator's own line under its collection, and the line of a writer run that had nothing to cite."""
     import ast
 
     from test_first_run import ADMITS, Script, lay_out_workspace, open_it
@@ -308,7 +318,7 @@ def test_every_line_the_first_run_and_its_meter_spell_and_a_declined_runs_lines_
 
     words = re.compile(r"\b(brain|pages?|sections?)\b", re.IGNORECASE)
     src = Path(__file__).resolve().parents[1] / "src" / "cerebro"
-    for name in ("first_run.py", "first_run_list.py", "tree.py", "budget.py"):
+    for name in ("first_run.py", "first_run_list.py", "tree.py", "budget.py", "standing.py"):
         tree = ast.parse((src / name).read_text(encoding="utf-8"))
         docs = {id(node.body[0].value) for node in ast.walk(tree)
                 if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
@@ -321,15 +331,12 @@ def test_every_line_the_first_run_and_its_meter_spell_and_a_declined_runs_lines_
     with open_it(lay_out_workspace(tmp_path), Script({"things/curator": list(ADMITS)})) as workspace:
         out = run(workspace, choose=review_rest(workspace))  # declined whole in cerebro review
     assert out is not None and out.next
-    bound = Row("p_1", "things/curator", "things", "Alder Works", "Named twice.",
-                binds=[("local", "a.md"), ("local", "b.md")])
-    pile = Pile([Listed("things/curator", "things", [bound, Row("left-out:1", "things/curator", "things", "Kim Vale",
-                                                                "Named once.", left_out=True)],
-                        said="Left out 1: 1 named once."),
+    bound = Row("p_1", "things/curator", "things", "Alder Works", "Named twice.")
+    pile = Pile([Listed("things/curator", "things", [bound], said="Left out 1: 1 named once."),
                  Listed("parts/curator", "parts", [], said="Found nothing to weigh, so nothing was admitted.")],
                 groups=[Group([bound])])
     text = "\n".join([*out.lines, out.next, KEPT, NONE_LEFT, KEPT_LAST, *lines(pile), *lines(Pile(pile.lists, late=True))])
-    assert "Named once." in text and "2 records" in text and "parts: " not in text
+    assert "Left out 1: 1 named once." in text and "parts: " not in text
     assert not words.search(text), words.findall(text)
 
 
@@ -391,7 +398,7 @@ def test_what_the_first_runs_list_shows_says_selected_and_never_pick(tmp_path: P
     monkeypatch.setattr(cli, "open_workspace", lambda where=None: open_it(root, script))
     shown += CliRunner().invoke(cli.main, ["serve", "--once", "--yes", "--workspace", str(root)]).output.splitlines()
     text = "\n".join(shown)
-    assert "2 of 3 selected" in text and "approved  every proposed article" in text
+    assert "2 of 2 selected" in text and "approved  every proposed article" in text
     assert not pick.search(text), pick.findall(text)
 
 

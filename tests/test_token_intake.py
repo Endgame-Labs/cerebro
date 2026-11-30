@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from conftest import DESK, keyed
 from test_tokens import Session, no_network, serving  # noqa: F401  (no_network applies here too)
 
 from cerebro import Caller, Cerebro
@@ -33,7 +34,7 @@ class Seen(FakeExtraction):
 
 def a_workspace(root: Path) -> tuple[Cerebro, Seen]:
     root.mkdir()
-    (root / "settings.yaml").write_text("budget:\n  daily_usd: 20\n")
+    (root / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\n")
     seen = Seen()
     workspace = Cerebro(root, extraction=seen)
     workspace.store.create(Identity("projects/apollo", "projects", "Apollo"))
@@ -84,9 +85,10 @@ def test_a_token_in_a_source_file_is_masked_before_a_model_is_sent_it(tmp_path: 
     workspace.close()
     (root / "sources").mkdir()
     (root / "sources" / "local.yaml").write_text(
-        'kind: files\nwindow: { behind: all }\nselect:\n  - glob: "local/**/*.md"\n    extract: facts\n')
+        'kind: files\ndefault_window: all\nselect:\n  - glob: "local/**/*.md"\n    extract: facts\n')
     (root / "local").mkdir()
-    (root / "local" / "note.md").write_text(f"Apollo ships Friday.\n\nPaste for later: {pasted}\n")
+    (root / "local" / "note.md").write_text(f"Desk: all\n\nApollo ships Friday.\n\nPaste for later: {pasted}\n")
+    keyed(root, "desks/all", DESK)  # an article that reads the note
     with Cerebro(root, extraction=seen) as workspace:
         workspace.run_once(agents=False)
         assert seen.bodies and not any(pasted in body for body in seen.bodies)

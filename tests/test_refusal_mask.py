@@ -21,7 +21,7 @@ VALUE = "made-up-key-QZ7xV2pL9wK4"
 
 def made(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CEREBRO_SECRETS_STORE", "file")
-    assert CliRunner().invoke(main, ["init", str(root), "--daily-usd", "1"]).exit_code == 0
+    assert CliRunner().invoke(main, ["init", str(root), "--extraction-daily-usd", "1"]).exit_code == 0
     kept = CliRunner().invoke(main, ["secrets", "set", "vault", "--workspace", str(root)], input=VALUE + "\n")
     assert kept.exit_code == 0, kept.output
     (root / "profile.md").write_text(f"---\nidentity:\n  email: [sam@quillmoor.example]\n  {VALUE}: [a]\n  {VALUE}: [b]\n"
@@ -70,7 +70,7 @@ def windows(value: str) -> set[str]:
 
 def kept_spaced(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CEREBRO_SECRETS_STORE", "file")
-    assert CliRunner().invoke(main, ["init", str(root), "--daily-usd", "1"]).exit_code == 0
+    assert CliRunner().invoke(main, ["init", str(root), "--extraction-daily-usd", "1"]).exit_code == 0
     store = Cerebro(root, trusted=True).secrets
     assert store is not None
     for n, value in enumerate(SPACED):

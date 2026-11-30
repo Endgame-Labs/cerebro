@@ -278,7 +278,7 @@ def test_linear_reads_its_readonly_server_with_the_stored_token_through_a_reader
         tmp_path: Path) -> None:
     opened: list[Reach] = []
     session = Session(RecordedLinear())
-    root = make_workspace(tmp_path, {"work": "kind: linear\nteams: [ENG]\nwindow: { behind: all }\n"})
+    root = make_workspace(tmp_path, {"work": "kind: linear\nteams: [ENG]\ndefault_window: all\n"})
     with open_workspace(root, secrets=FakeSecrets({"linear": "lin_api_synthetic_token"})) as workspace:
         workspace.mcp_open = lambda where: opened.append(where) or session
         assert workspace.run_once().listed["work"] > 0
@@ -356,18 +356,28 @@ def test_an_mcp_source_reads_its_server_with_its_token_and_its_variables_from_th
     assert notes.command == ["notes-server", "--stdio"] and notes.env["WIKI_TOKEN"] == "notes-synthetic-value"
 
 
-def test_slack_reads_with_the_stored_token_and_only_the_channels_admitted_articles_bind(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("ingest", "line", "channels"), [
+    ("last_90_days", "", {"acme-corp-deal", "quillmoor-northwind"}),  # read wide: every channel it reads
+    ("none", "", {"acme-corp-deal"}),  # read narrow: the working set's, the archived article's left out
+    ("none", "facts: { about: { slack_channel: quillmoor-northwind } }", {"acme-corp-deal", "quillmoor-northwind"}),
+])
+def test_slack_read_wide_lists_every_channel_and_read_narrow_those_the_working_set_and_the_lines_name(
+        tmp_path: Path, ingest: str, line: str, channels: set[str]) -> None:
     slack = SlackStandIn()
     http = httpx.Client(transport=httpx.MockTransport(slack.handle))
     root = make_workspace(tmp_path, {"chat": "kind: slack\nchannels: [acme-corp-deal, quillmoor-northwind]\n"
-                                         "window: { behind: all }\n"})
+                                         f"ingest: {ingest}\ndefault_window: all\n"})
+    if line:
+        (root / "agents" / "things").mkdir(parents=True, exist_ok=True)
+        (root / "agents" / "things" / "article.md").write_text(
+            f"---\nevidence:\n  - {line}\n---\n\n# Output\n\n## Summary\n")
     with open_workspace(root, secrets=FakeSecrets({"chat": SLACK_TOKEN}), http=http) as workspace:
-        workspace.store.create(Identity("accounts/acme", "accounts", "Acme", {"slack_channels": ["acme-corp-deal"]}))
-        workspace.store.create(Identity("accounts/gone", "accounts", "Gone", {"slack_channels": ["quillmoor-northwind"]},
+        workspace.store.create(Identity("accounts/acme", "accounts", "Acme", {"slack_channel": ["acme-corp-deal"]}))
+        workspace.store.create(Identity("accounts/gone", "accounts", "Gone", {"slack_channel": ["quillmoor-northwind"]},
                                     status="archived"))
         workspace.run_once()
         listed = every_page(workspace.connectors["chat"]).records
-        assert {r.keys["slack_channels"][1] for r in listed} == {"acme-corp-deal"}
+        assert {r.keys["slack_channel"][1] for r in listed} == channels
         assert workspace.connectors["chat"].now is workspace.clock and workspace.connectors["chat"].ours is workspace.ours
         assert workspace.mask(f"token {SLACK_TOKEN}") == "token [secret]"
 

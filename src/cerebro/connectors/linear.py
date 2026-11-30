@@ -30,7 +30,7 @@ import re
 import uuid
 import zlib
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from email.utils import format_datetime
 from pathlib import Path
@@ -71,9 +71,8 @@ Call = Callable[[str, dict[str, Any]], Any]
 # The tools the connector calls, each one that reads: the app hands it a call that reaches these alone.
 READ_TOOLS = ("list_teams", "list_issues", "list_comments", "list_projects", "list_customers", "get_issue",
               "get_project", "get_status_updates", "get_user", "list_issue_labels")
-SOURCE_KEYS = ("auth", "url", "extract", "window", "teams", "owner", "freshness", "full_every")
-REFUSED_KEYS = {"into": "a linear record names no collection, it distills into facts that cite it: delete into",
-                "command": "a linear source reads linear's own server: delete command"}
+SOURCE_KEYS = ("auth", "url", "extract", "ingest", "default_window", "teams", "owner", "refresh")
+REFUSED_KEYS = {"command": "a linear source reads linear's own server: delete command"}
 PAGE_SIZE = 100
 TOOL_PAGE = 250  # list tools take 250 a page at most
 PICK_TEAMS = 250  # the most teams a person is offered to pick from
@@ -529,7 +528,6 @@ class LinearConnector(Connector):
     connecting = CONNECTING
     mcp_server: ClassVar[str] = "https://mcp.linear.app/mcp/readonly"
     mcp_probe = ("list_teams", {"limit": 1}, READ_TOOLS)
-    IDENTITY_KEYS: ClassVar[Mapping[str, int]] = {"linear_projects": 0, "linear_issues": 0}
 
     @classmethod
     def login_name(cls, source: SourceFile) -> str | None:
@@ -557,11 +555,10 @@ class LinearConnector(Connector):
         self.now = now or system_clock
         self.zone = zone  # the workspace's zone, in which a question's days are counted
         self.ours = ours  # your addresses and your company's domains, never a row's key
-        self.behind = source.behind()
+        self.depth = replace(source.depth(), zone=zone)
         self.notices: list[str] = []
         self._held_run: tuple[str, _Pass] | None = None
-        config = json.dumps([self.behind.total_seconds() if self.behind else None, source.extract, "",  # "": into
-                             sorted(t.upper() for t in self.teams)])
+        config = json.dumps([source.extract, "", sorted(t.upper() for t in self.teams)])  # "": into
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
 
     # -- talking to the server
@@ -764,7 +761,7 @@ class LinearConnector(Connector):
                 links.append(PROJECT_PREFIX + project.id)
         stamp = _stamp(changed) if changed else ""
         return Record(id=identifier, source=self.name, revision=stamp, at=stamp, url=_text(issue, "url"), keys=keys,
-                      links=links, fields=fields, extract=self._extract(), into="")
+                      links=links, fields=fields, extract=self._extract())
 
     def _project_record(self, project: dict[str, Any]) -> Record:
         name = _text(project, "name")
@@ -773,7 +770,7 @@ class LinearConnector(Connector):
         return Record(id=PROJECT_PREFIX + _text(project, "id"), source=self.name, revision=stamp, at=stamp,
                       url=_text(project, "url"), keys={"linear_projects": [name]} if name else {},
                       fields={"kind": "project", "project": name, "state": _text(project, "status")},
-                      extract=self._extract(), into="")
+                      extract=self._extract())
 
     def _update_record(self, update: dict[str, Any], project: _Project) -> Record:
         changed = _when(_text(update, "updatedAt")) or _when(_text(update, "createdAt"))
@@ -782,11 +779,11 @@ class LinearConnector(Connector):
                       url=_text(update, "url"), keys={"linear_projects": [project.name]} if project.name else {},
                       links=[PROJECT_PREFIX + project.id],
                       fields={"kind": "project_update", "project": project.name},
-                      extract=self._extract(), into="")
+                      extract=self._extract())
 
     # -- the window
     def _floor(self) -> datetime | None:
-        return self.now() - self.behind if self.behind is not None else None
+        return self.depth.reach(self.now())[0]
 
     def _since(self, arguments: dict[str, Any], floor: datetime | None) -> dict[str, Any]:
         if floor is not None:

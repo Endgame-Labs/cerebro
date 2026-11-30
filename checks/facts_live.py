@@ -45,7 +45,7 @@ def build(folder: Path, model: ModelSpec) -> FactoidExtraction:
     def key(provider: str) -> str:
         return os.environ.get(PROVIDERS[provider].variable, "") if provider in PROVIDERS else ""
 
-    return FactoidExtraction(folder, model, key=key)
+    return FactoidExtraction(folder, model, store=MemoryStore(), key=key)
 
 
 def main() -> int:

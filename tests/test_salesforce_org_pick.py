@@ -100,7 +100,7 @@ def cli_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **sf: Any) ->
     client = httpx.Client(transport=httpx.MockTransport(Org()))
     monkeypatch.setattr(cli, "open_workspace", lambda root: Cerebro(root, http=client))
     root = tmp_path / "team"
-    assert CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1"]).exit_code == 0
+    assert CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1"]).exit_code == 0
     return root
 
 

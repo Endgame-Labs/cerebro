@@ -48,6 +48,7 @@ CURATOR = Caller("knowledge/curator", "agent")
 OLD = "local/knowledge/discount-policy-2025.md"
 NEW = "local/knowledge/discount-policy-2026.md"
 CALL = "local/calls/2026-11-03-brightwater.md"
+TOPIC = {"topic": ["Discount policy"]}  # the key each record here carries, so an article that has it reads them
 OLD_BODY = ("Title: Discount policy 2025\n\nUnder the discount policy, reps may give up to 10% off list price without "
             "approval.\n\nUnder the discount policy, a discount above 10% needs the deal desk.")
 NEW_BODY = ("Title: Discount policy 2026\n\nThis discount policy replaces the 2025 discount policy from March 1, "
@@ -70,7 +71,7 @@ class PolicyWorkspace:
         """Extract a record, kept in the store as a told record is, or `listed` by a source, which the store keeps
         no copy of."""
         record = Record(id=id, source="local", revision=revision, at="2026-10-01T09:00:00Z", body=body,
-                        fields={"title": body.splitlines()[0].removeprefix("Title: ")})
+                        fields={"title": body.splitlines()[0].removeprefix("Title: ")}, keys=TOPIC)
         if not listed:
             self.store.keep(record)
         return [f.id for f in self.extraction.extract(record).facts]
@@ -120,11 +121,11 @@ def test_a_person_accepts_an_expire_and_every_reader_is_shown_its_facts_marked_o
     read = workspace.lookup.read(YOU, [OLD, NEW])
     assert read.stale == dict.fromkeys(old, line) and render_read(read).count(line) == 2
 
-    workspace.store.create(Identity("knowledge/discount-policy", "knowledge", "Discount policy"))
+    workspace.store.create(Identity("knowledge/discount-policy", "knowledge", "Discount policy", keys=TOPIC))
     writer = load_agent(GTM / "knowledge" / "article.md", GTM)
     evidence = render(gather(writer, workspace.lookup, {}, this="knowledge/discount-policy", root=workspace.root, now=NOW))
     for fact in workspace.extraction.facts(ids=old):
-        assert f"{fact.text}" in evidence and f'{OLD}) [mentions]\n  {line}' in evidence
+        assert f"{fact.text}" in evidence and f'{OLD})\n  {line}' in evidence
     assert evidence.count("stale ") == 2  # the newer policy's facts carry no line
 
 
@@ -132,7 +133,7 @@ def test_a_decision_reruns_the_writers_whose_evidence_holds_the_documents_facts(
     from cerebro.evidence import digest
 
     old, new, _ = documents(workspace)
-    workspace.store.create(Identity("knowledge/discount-policy", "knowledge", "Discount policy"))
+    workspace.store.create(Identity("knowledge/discount-policy", "knowledge", "Discount policy", keys=TOPIC))
     writer = load_agent(GTM / "knowledge" / "article.md", GTM)
 
     def read() -> str:
@@ -265,7 +266,7 @@ def test_a_curator_decides_no_expire_and_review_lists_it_for_a_caller_with_its_t
 
 def workspace_on_disk(root: Path) -> Cerebro:
     root.mkdir()
-    (root / "settings.yaml").write_text("budget:\n  daily_usd: 20\n")
+    (root / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\n")
     extraction = FakeExtraction()
     workspace = Cerebro(root, extraction=extraction, trusted=True, clock=lambda: NOW)
     record = Record(id=OLD, source="local", revision="r1", at="2026-10-01T09:00:00Z", body=OLD_BODY,
@@ -317,9 +318,7 @@ def test_an_articles_line_shows_the_facts_of_an_expired_document_marked(workspac
     from cerebro.agent import Agent
 
     old, new, _ = documents(workspace)
-    workspace.store.create(Identity("accounts/acme", "accounts", "Acme"))
-    for id in old + new:
-        workspace.store.link(id, ["accounts/acme"])
+    workspace.store.create(Identity("accounts/acme", "accounts", "Acme", keys=TOPIC))
     id = flag(workspace, old, new)
     decide(workspace.store, YOU, accept=[id], extraction=workspace.extraction, clock=lambda: NOW)
     path = workspace.root / "agents" / "risk-radar" / "subagents" / "x.md"

@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import first_run, prompts
 from .agent import Agent, refusal_of
-from .budget import LAYERS, BudgetSpent
+from .budget import BudgetSpent, UnpricedModel, spent_words
 from .clock import stamp
 from .compile import (
     DRAFTS,
@@ -59,15 +59,12 @@ from .curate import (
     _Curation,
     _curator_tools,
     _woke,
-    has_news,
     proposing,
 )
 from .errors import CerebroError
 from .evidence import DecisionKeepJudge, Evidence, Finished, Item, KeepScores, Launch, digest, gather
 from .facts import Extracted
-from .held import own_names
-from .models import PROVIDERS, TokenCount, cost, price_of
-from .project import read_ours
+from .models import PROVIDERS
 from .run import DECIDE_NOTE, NOTHING, _Room, hand_in, instructions, opening
 from .runner import (
     COOLING,
@@ -76,8 +73,8 @@ from .runner import (
     _at_once,
     _beat,
     _release,
-    compile_groups,
     curators_due,
+    due_articles,
     hold,
     ready_by_hand,
     writers_due,
@@ -96,8 +93,8 @@ __all__ = ["DRY_END", "NEXT_PASS", "SHOWN_END", "Archived", "Chosen", "Shown", "
 
 SHOWN_END = "no model called, nothing written"
 DRY_END = "Nothing was run or written."
-UNSEARCHED = ("a search by meaning on facts was not made, since it embeds its words with a model: what it would "
-              "find is left out here, and a run finds it")
+UNSEARCHED = ("a search by meaning on facts was not made, since it embeds its words with a model: the facts come "
+              "here newest first, and a run ranks them best match first")
 UNJUDGED = ("an articles line with keep was not cut, since its judge asks the decision model: it loads whole here, "
             "and a run cuts it")
 UNRANKED = ("a search was left in its own order, since the re-ranker asks the decision model: a run's order may "
@@ -116,18 +113,14 @@ NO_TOOL = "sent with tool_choice none: its opening fills the room its budget lea
 HAND_IN_ONLY = NO_TOOL + " but the two that hand in its text or say it has nothing to write"
 BY_HAND = "compile --article runs it again whether or not anything moved"
 NEXT_PASS = "What the next pass, cerebro serve --once, would run now:"
-ROOM = ("the runs before it may spend or hold what is left under the day's spending cap, so whether it runs or waits "
-        "for room is not known until they do")
 FIRST_RUN = ("The workspace is in its first run: the next cerebro serve --once runs it in place of a pass, and its "
              "curators propose what the wiki holds, which asks a model: their runs are not listed here. If none of "
-             "them proposes anything, it then builds at once, runs the writers below and may ask once more a curator "
-             "that found nothing to propose; if one does, it shows the list and runs no writer until a person "
-             "decides it")
+             "them proposes anything, it then builds at once from the facts of its preview and runs the writers "
+             "below")
 FIRST_WAITS = ("The workspace's first run waits for its list to be decided: the next cerebro serve --once shows it and "
                "runs nothing until a person decides it, then builds what was approved")
-FIRST_BUILDS = ("The workspace's first run builds what was approved: the next cerebro serve --once runs the writers "
-                "below and no curator, then may ask once more, which asks a model, a curator that found nothing to "
-                "propose at first")
+FIRST_BUILDS = ("The workspace's first run builds what was approved from the facts of its preview: the next cerebro "
+                "serve --once runs the writers below and no curator, and the pass after it reads the rest")
 SERVE_HOLDS = "a running cerebro serve holds it: "
 NOT_DUE = "not due"
 THEN = "=== a second message, in the same request"
@@ -139,9 +132,9 @@ NOT_KNOWN = {UNSEARCHED: "its evidence searches facts by meaning, which asks a m
              UNTOLD: "its evidence tells or takes back a fact, which a dry run does not do, so it cannot tell",
              UNRUN: "its evidence runs a script, which a dry run does not run, so it cannot tell"}
 WRITES = ("create", "set_identity", "write_compilation", "delete_compilation", "set_field", "drop_field", "keep", "append",
-          "set_state", "link", "unlink", "supersede", "retract_superseded")
-READS = ("article", "query", "bound", "named", "keyed", "collections", "record", "records", "rows", "latest",
-         "total", "articles_of", "ties_of", "facts_of", "superseded", "cursor", "changed_since",
+          "set_state", "keep_drops", "keep_unread")
+READS = ("article", "query", "named", "keyed", "collections", "record", "records", "unread", "rows", "latest",
+         "total", "drops", "cursor", "changed_since",
          "linking_to")
 _GONE = object()
 
@@ -169,14 +162,6 @@ class _Overlay(Store):
     def keep(self, record: Any, *, unique: Any = ()) -> Any:
         self.dropped += 1
         return record
-
-    def retract_superseded(self, ids: list[str]) -> int:
-        self.dropped += 1
-        return 0
-
-    def supersede(self, *args: Any, **kwargs: Any) -> int:
-        self.dropped += 1
-        return 0
 
     @contextlib.contextmanager
     def exclusive(self) -> Iterator[None]:
@@ -287,10 +272,10 @@ class _Reading:
         kinds = [kind for app in workspace.apps for kind in app.kinds]
         self.handle = Workspace(self.lookup, self.store, kinds, workspace.clock, mask=workspace.mask_every)
         self.overlay = _Workspace(workspace, self.store, self.facts if self.facts is not None else None)
-        self.linked: list[str] = []
         self.unrun = False
         self.capped = ""  # the cap's own line, once a daily cap stops a run
         self.unread = ""  # why a run's evidence may change before it runs, which a dry run cannot read, or empty
+        self.taken_back: dict[str, list[str]] = {}  # as the next pass's `writers_due` finds it
 
     def _unstarted(self, launch: Launch) -> Finished:
         self.unrun = True
@@ -301,8 +286,8 @@ class _Reading:
         return hits
 
     def ready(self, agent: Agent, articles: list[str]) -> None:
-        """Do first what a run by hand does first: birth a fixed agent's article and link the facts the wiki holds."""
-        self.linked += ready_by_hand(self.overlay, agent, articles)  # type: ignore[arg-type]
+        """Do first what a run by hand does first: birth a fixed agent's article."""
+        ready_by_hand(self.overlay, agent, articles)  # type: ignore[arg-type]
 
     def gather(self, agent: Agent, article: str | None, writers: list[str]) -> list[Evidence]:
         workspace = self.workspace
@@ -388,12 +373,6 @@ def status_of(store: Store, id: str) -> str | None:
     return found.identity.status if found is not None else None
 
 
-def cap_words(line: str) -> str:
-    """What a run a daily cap stopped is told, from the cap's own `line`."""
-    layer = line.split(" ", 1)[0]
-    return f"the daily {layer} budget is spent" if layer in LAYERS else "the daily budget is spent"
-
-
 def said(workspace: Cerebro, error: BaseException) -> str:
     """What `error` says, on one line and masked."""
     text = str(error) if isinstance(error, CerebroError) else f"{type(error).__name__}: {error}"
@@ -429,8 +408,6 @@ def _show(workspace: Cerebro, agent: Agent, named: str) -> Shown:
         out = _composer(workspace, reading, agent, article)
     else:
         out = _single(workspace, reading, agent, article)
-    mask = workspace.mask_every()
-    out.notes += [f"a fact did not link: {mask(line)}" for line in reading.linked]
     if isinstance(reading.store, _Overlay) and reading.store.dropped:
         out.notes.append(DROPPED)
     return out
@@ -489,7 +466,7 @@ def _composer(workspace: Cerebro, reading: _Reading, composer: Agent, article: s
 
 def _curator(workspace: Cerebro, reading: _Reading, agent: Agent) -> Shown:
     store, notes = reading.store, []
-    session = first_run._begin(reading.overlay) or first_run._state(reading.overlay)  # type: ignore[arg-type]
+    session = first_run.begin(reading.overlay) or first_run._state(reading.overlay)  # type: ignore[arg-type]
     if session is not None and session.get("status") != "done" and not session.get("read"):
         notes.append(UNREAD)
     curation, evidence = _curator_view(workspace, reading, agent)
@@ -506,9 +483,6 @@ def _curator(workspace: Cerebro, reading: _Reading, agent: Agent) -> Shown:
 def _curator_view(workspace: Cerebro, reading: _Reading, agent: Agent) -> tuple[_Curation, list[Evidence]]:
     """A curator's view as its run would read it, and the curation it was read through."""
     curation = _Curation(agent, reading.store, workspace.clock, Curated(), reading.facts)  # type: ignore[arg-type]
-    curation.ours = read_ours(workspace.root)
-    curation.sources = list(workspace.connectors)
-    curation.own = own_names(reading.store, workspace.connectors, curation.ours)
     return curation, reading.gather(agent, None, [agent.id]) + _beside(curation)
 
 
@@ -590,10 +564,12 @@ def _capped(reading: _Reading, agent: Agent, row: Row) -> Row:
     workspace = reading.workspace
     try:
         workspace.ledger.check("compilation", workspace.clock(), workspace.model_of(agent))
+    except UnpricedModel as error:  # no cap reached: the run fails, as a pass's does
+        return Row(row.article, "failed", row.agent, said(workspace, error))
     except BudgetSpent as error:
         line = said(workspace, error)
         reading.capped = reading.capped or line
-        return Row(row.article, "waiting", row.agent, cap_words(line))
+        return Row(row.article, "waiting", row.agent, spent_words("compilation"))
     return row
 
 
@@ -611,9 +587,11 @@ def _single_stale(reading: _Reading, agent: Agent, article: str, by_hand: bool, 
     if (unknown := _unknown(reading, article, [agent.id])) is not None:
         return unknown
     read = digest(agent, evidence + _read_before(reading.lookup, store, agent, article))
+    taken = article in reading.taken_back.get(agent.id, [])
     row = _row(article, agent.id, due(agent, article, store, read, reading.workspace.clock(),
-                                   fresh=unmoved(store, agent, article, read), by_hand=by_hand, scheduled=bool(woke),
-                                   hold=None if woke else _hold(overlay, agent, article, by_hand)))
+                                   fresh=unmoved(store, agent, article, read) and not taken, by_hand=by_hand,
+                                   scheduled=bool(woke),
+                                   hold=None if woke or taken else _hold(overlay, agent, article, by_hand)))
     if row.status != "stale":
         return [row]
     cause = _cause(overlay, agent, article) if by_hand and not unmoved(store, agent, article, read) else ""
@@ -640,9 +618,9 @@ def _composer_stale(reading: _Reading, composer: Agent, article: str, by_hand: b
     held = [dict(kept.get(sub.id) or {}) for sub in subs]
     own = _stamp_of(digest(composer, lead + _read_before(reading.lookup, store, composer, article)),
                     *_returned(subs, held))
-    now = workspace.clock()
+    now, taken = workspace.clock(), article in reading.taken_back.get(composer.id, [])
     rows = [_row(article, sub.id, due(sub, article, store, stamps[n], now, scheduled=bool(woke),
-                                   fresh=held[n].get("digest") == stamps[n], by_hand=by_hand))
+                                   fresh=held[n].get("digest") == stamps[n] and not taken, by_hand=by_hand))
             for n, sub in enumerate(subs)]
     if instructed:
         rows.append(_row(article, composer.id, due(composer, article, store, own, now, by_hand=by_hand,
@@ -653,7 +631,7 @@ def _composer_stale(reading: _Reading, composer: Agent, article: str, by_hand: b
     order = [s.by for s in (current.compilations if current is not None else []) if s.by in writers]
     regrouped = _regrouped(store, composer, article, subs, held, order, instructed, workspace.agents)
     moved = [row.agent for row in rows if row.status == "stale"]
-    hold = None if woke else _hold(overlay, composer, article, by_hand)
+    hold = None if woke or taken else _hold(overlay, composer, article, by_hand)
     if moved and not regrouped and hold is not None and (why := hold(moved)):
         rows = [Row(article, "cooling down", row.agent, why.removeprefix(COOLING))
                 if row.status == "stale" else row for row in rows]
@@ -759,55 +737,8 @@ def stale(workspace: Cerebro, article: str = "") -> Stale:
             _next_pass(reading, out, curators=False)
     else:
         _next_pass(reading, out)
-    _room(reading, out, side_by_side=not article)
     out.capped = reading.capped
     return out
-
-
-def _room(reading: _Reading, out: Stale, side_by_side: bool) -> None:
-    """Make `not known` each stale run that the runs before it could leave no room for under the day's caps, in the
-    order its command runs them: a pass runs its curators one at a time and then each collection's articles side by
-    side, one collection after another, as `compile_groups` gives them, and `compile --article` runs one at a time.
-    A run waits when the caps are spent before it starts, or, as `Ledger.reserve` holds it, when runs under way beside
-    it hold the room it needs. What a run spends is not known before it runs, so each is taken at the most its budget
-    lets it spend; a run that nothing could come before always starts, as the ledger lets the first run start."""
-    workspace = reading.workspace
-    caps, at = workspace.ledger.caps, workspace.clock()
-    limits = [(cap, workspace.ledger.spent(at, layer)) for cap, layer in ((caps.of("compilation"), "compilation"),
-                                                                     (caps.total, None)) if cap is not None]
-    if not limits:
-        return
-    left = min(cap - spent for cap, spent in limits)
-    found = {agent.id: agent for agent in workspace.agents}
-
-    def most(id: str) -> float:  # the most one run of `id`, and its subagents' runs, can spend
-        agent = found.get(id)
-        ids = [id, *agent.subagent_ids] if agent is not None and agent.role == "composer" else [id]
-        total = 0.0
-        for one in (found[i] for i in ids if i in found):
-            model = workspace.model_of(one)
-            if model is not None and price_of(model.provider, model.model) is not None:
-                total += cost(model.provider, model.model, TokenCount(output_tokens=one.budget.tokens_per_run))
-        return total
-
-    runs = [n for n, row in enumerate(out.rows) if row.status in ("stale", "not known") and row.agent in found]
-    curators = [n for n in runs if found[out.rows[n].agent].role == "curator"]
-    writers = [n for n in runs if n not in curators]
-    groups = [[n] for n in curators]
-    if side_by_side:
-        plan = [(found[out.rows[n].agent], None, out.rows[n].article) for n in writers]
-        groups += [[writers[i] for i in group] for group in compile_groups(reading.store, list(workspace.agents), plan)]
-    else:
-        groups += [[n] for n in writers]
-    before = 0.0
-    for group in groups:
-        spend = {n: most(out.rows[n].agent) for n in group}
-        whole = sum(spend.values())
-        for n in group:
-            worst = before + whole - spend[n]  # what may be spent or held before it starts
-            if out.rows[n].status == "stale" and worst > 0 and (worst >= left or worst + spend[n] > left):
-                out.rows[n] = replace(out.rows[n], status="not known", why=ROOM)
-        before += whole
 
 
 def _first_run(reading: _Reading) -> str:
@@ -824,17 +755,16 @@ def _first_run(reading: _Reading) -> str:
 
 
 def _held_for_first_run(reading: _Reading, first: str) -> str:
-    """Why a writer's run in the first run's build cannot be told now, or empty: the build reads the records held for
-    the first run into facts before its writers run, which asks a model, and discovery holds what it reads first."""
+    """Why a writer's run in the first run's build cannot be told now, or empty: the build reads what the sources
+    listed into facts before its writers run, which asks a model, and discovery lists the sources first."""
     overlay = reading.overlay
     session = first_run._state(overlay) or {}  # type: ignore[arg-type]
-    held = sum(len(reading.store.state(f"held:{name}") or []) for name in sorted(overlay.connectors))
     if first == FIRST_RUN and overlay.connectors and not session.get("read"):
-        return ("the first run reads the sources and holds what they list, and its build reads those records into "
-                "facts before this runs, which asks a model, so a dry run cannot tell")
-    if held:
-        return (f"the first run's build reads the {held} record{'' if held == 1 else 's'} held for it into facts "
-                "before this runs, which asks a model, so a dry run cannot tell")
+        return ("the first run reads its preview of the sources into facts before this runs, which asks a model, so "
+                "a dry run cannot tell")
+    if any(next(reading.store.unread(name), None) for name in overlay.connectors):
+        return ("the first run's build reads what the sources listed into facts before this runs, which asks a "
+                "model, so a dry run cannot tell")
     return ""
 
 
@@ -847,6 +777,7 @@ def _next_pass(reading: _Reading, out: Stale, curators: bool = True) -> None:
         writers = writers_due(overlay, result)  # type: ignore[arg-type]
     finally:
         _release(overlay, list(workspace.agents), result.token)  # type: ignore[arg-type]
+    reading.taken_back = result.taken_back
     for agent, word in due:
         reading.begin()
         try:
@@ -860,7 +791,8 @@ def _next_pass(reading: _Reading, out: Stale, curators: bool = True) -> None:
     jobs: list[tuple[Agent, list[str], str]] = []
     for agent, word in writers:
         try:
-            articles = targets(agent, reading.lookup)
+            articles = due_articles(overlay, agent, word, targets(agent, reading.lookup),  # type: ignore[arg-type]
+                                    result.taken_back.get(agent.id, []))
         except Exception as error:  # noqa: BLE001 - one agent's failure is a row, and the others go on
             out.rows.append(Row(agent.target, "failed", agent.id, said(workspace, error)))
             continue
@@ -883,7 +815,7 @@ def _curator_stale(reading: _Reading, agent: Agent, woke: str) -> Row:
     _, view = _curator_view(reading.workspace, reading, agent)
     if (unknown := _unknown(reading, agent.target, [agent.id])) is not None:
         return unknown[0]
-    if not has_news(reading.store, agent, view):
+    if reading.store.state(f"curated:{agent.id}") == digest(agent, view):
         return Row(agent.target, "fresh", agent.id)
     never = reading.store.state(f"curated:{agent.id}") is None
     return Row(agent.target, "stale", agent.id, "it never finished a run" if never else "its evidence moved")

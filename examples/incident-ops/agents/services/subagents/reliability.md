@@ -1,6 +1,6 @@
 ---
 evidence:
-  - facts: { window: last_365_days }
+  - facts: { about: this, window: last_365_days }
   - sql: { source: slo, query: "select service, target_availability_pct, budget_consumed_pct, p99_target_ms, status, updated_at from slo_budgets order by budget_consumed_pct desc" }
   - sql: { source: slo, query: "select service, ts_utc, day_of_week, hour_utc, p99_ms, error_rate_pct, burn_rate, restarts from slo_hourly where burn_rate >= 2.0 order by ts_utc desc" }
   - script: { run: scripts/flap_detector.py }

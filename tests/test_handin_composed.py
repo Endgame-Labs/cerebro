@@ -13,8 +13,9 @@ from typing import Any
 
 import pytest
 from click.testing import CliRunner
+from conftest import DESK, desk
 
-from cerebro import Cerebro, Record, cli
+from cerebro import Caller, Cerebro, Record, cli
 from cerebro.agent import Agent, Budget
 from cerebro.article import Identity
 from cerebro.cli import main
@@ -61,7 +62,8 @@ class Router(AgentRun):
 
 class Workspace:
     """A workspace on fakes, a notes source with a note on each name in `notes`, whose agents' files are `files`,
-    with each article of `admitted` admitted by hand and the notes taken in as facts before any agent runs."""
+    with each article of `admitted` admitted by hand, an article that has `DESK` so a pass reads every note, and the
+    notes taken in as facts before any agent runs."""
 
     def __init__(self, root: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str],
                  admitted: tuple[str, ...] = (), notes: tuple[str, ...] = ("yard",), broken: bool = False) -> None:
@@ -82,6 +84,7 @@ class Workspace:
         self.extraction = FakeExtraction()
         monkeypatch.setattr(cli, "open_workspace", lambda folder: self.open())
         with self.open() as opened:
+            desk(opened.store)
             for article in admitted:
                 opened.store.create(Identity(article, article.split("/")[0], article.split("/")[1].title(),
                                              {"topic": [article.split("/")[1]]}))
@@ -89,7 +92,7 @@ class Workspace:
     @staticmethod
     def note(name: str, n: int = 0) -> Record:
         return Record(id=f"n-{name}-{n}", source="notes", revision="1", at="2026-11-10T09:00:00Z",
-                      body=f"A note on {name}, number {n}.", keys={"topic": [name]})
+                      body=f"A note on {name}, number {n}.", keys={"topic": [name], **DESK})
 
     def open(self) -> Cerebro:
         return Cerebro(self.root, extraction=self.extraction, connectors=self.sources, clock=lambda: self.at[0],
@@ -101,7 +104,11 @@ class Workspace:
             opened.run_once(agents=False)
 
     def move(self) -> None:
-        """The notes go and a new one comes, so what cited the old notes no longer stands."""
+        """A person takes back the notes' facts, the notes go, and a new one comes, so what cited the old notes is
+        retracted: a record its source removes alone leaves its lines, as its facts are only replaced."""
+        with self.open() as opened:
+            for fact in opened.extraction.facts(source="notes"):
+                opened.retract(Caller("you", "person"), fact.id, "taken back")
         for id in list(self.notes.records):
             self.notes.remove(id)
         self.notes.add(self.note("yard", 9))
@@ -207,7 +214,7 @@ def test_a_pass_where_one_subagent_fails_and_another_returns_lands_nothing_and_c
 @pytest.mark.parametrize("alpha", ["fail", "write"])
 def test_agents_run_goes_past_an_article_with_nothing_to_cite_and_counts_every_failure(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, alpha: str) -> None:
-    writer = ("---\nevidence:\n  - facts: { window: last_365_days }\nheartbeat: [change]\n---\n\nWrite the thing.\n\n"
+    writer = ("---\nevidence:\n  - facts: { about: this, window: last_365_days }\nheartbeat: [change]\n---\n\nWrite the thing.\n\n"
               "# Output\n\n## Summary\n")
     w = Workspace(tmp_path / "w", monkeypatch, {"agents/things/article.md": writer,
                                                        "agents/things/curator.md": CURATOR},

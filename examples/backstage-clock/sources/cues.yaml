@@ -4,7 +4,6 @@ select:
     rows: csv
     id: "{row.revision_id}"
     at: "{row.date}"
-    into: cues
     identity: { cue_id: "{row.cue_id}" }
     extract: records
     fields:

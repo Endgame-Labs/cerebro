@@ -47,7 +47,7 @@ def owner_only(top: Path) -> bool:
 
 
 def made(root: Path) -> Path:
-    assert CliRunner().invoke(main, ["init", str(root), "--daily-usd", "1", "--timezone", "UTC"]).exit_code == 0
+    assert CliRunner().invoke(main, ["init", str(root), "--extraction-daily-usd", "1", "--timezone", "UTC"]).exit_code == 0
     return root
 
 
@@ -56,15 +56,16 @@ def test_a_pass_that_writes_facts_and_a_search_row_leaves_every_file_under_cereb
     from test_facts import on_factoid
 
     root = made(tmp_path / "desk")
-    (root / "local" / "2026-11-12-sync.md").write_text("Priya Raman moved the launch to 8 December.\n")
+    (root / "local" / "2026-11-12-sync.md").write_text("Project: Launch\n\nPriya Raman moved the launch to 8 December.\n")
     handler, _ = on_factoid(root)
     with Cerebro(root, trusted=True, extraction=handler, agent_run=ScriptedRun(lambda prompt: {})) as workspace:
+        workspace.store.create(Identity("projects/launch", "projects", "Launch", keys={"project": ["Launch"]}))
         assert workspace.run_once(agents=False).extracted == 1
         workspace.index.upsert("articles", [{"id": "projects/launch", "text": "Launch moved to 8 December."}])
         assert workspace.index.search("articles", "launch", 5)
         found = modes(root / ".cerebro")  # SQLite's side files are there while the store is open
     assert {"cerebro.sqlite", "cerebro.sqlite-wal", "cerebro.sqlite-shm", "factoid", "factoid/store.db",
-            "factoid/index.db", "factoid/calls.db", "factoid/origins.json"} <= set(found)
+            "factoid/index.db", "factoid/calls.db"} <= set(found)
     assert owner_only(root / ".cerebro"), found
     assert stat.S_IMODE(os.stat(root).st_mode) == private.FOLDER
 
@@ -132,7 +133,8 @@ def test_the_mirrored_articles_are_the_owners_alone(tmp_path: Path, open_mask: N
     path = mirror(article, root)
     os.chmod(path, 0o644)
     mirror(article, root)
-    assert owner_only(root / "articles") and path.is_file()
+    assert {rel: mode for rel, mode in modes(root / "articles").items() if (root / "articles" / rel).is_file()} == {
+        "projects/apollo.md": stat.S_IREAD}  # the owner's alone, to read
 
 
 def test_init_makes_a_new_folder_the_owners_alone(tmp_path: Path, open_mask: None) -> None:
@@ -147,7 +149,7 @@ def test_init_into_a_folder_open_to_others_says_how_to_close_it_and_changes_noth
     root = tmp_path / "shared desk"
     root.mkdir()
     os.chmod(root, 0o755)
-    result = CliRunner().invoke(main, ["init", str(root), "--daily-usd", "1", "--timezone", "UTC"])
+    result = CliRunner().invoke(main, ["init", str(root), "--extraction-daily-usd", "1", "--timezone", "UTC"])
     assert result.exit_code == 0
     said = [line for line in result.output.splitlines() if "other accounts" in line]
     assert said == [(f"notice    other accounts on this machine can read {shell_path(root)}, and so the articles under "
@@ -155,7 +157,7 @@ def test_init_into_a_folder_open_to_others_says_how_to_close_it_and_changes_noth
     assert stat.S_IMODE(os.stat(root).st_mode) == 0o755
     closed = tmp_path / "closed"
     closed.mkdir(mode=0o700)
-    quiet = CliRunner().invoke(main, ["init", str(closed), "--daily-usd", "1", "--timezone", "UTC"])
+    quiet = CliRunner().invoke(main, ["init", str(closed), "--extraction-daily-usd", "1", "--timezone", "UTC"])
     assert quiet.exit_code == 0 and "other accounts" not in quiet.output
 
 

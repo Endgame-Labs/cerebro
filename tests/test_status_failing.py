@@ -15,9 +15,10 @@ from test_thin_path import WEEKLY
 
 from cerebro import Cerebro, cli
 from cerebro.article import Identity
+from cerebro.caller import Caller
 from cerebro.cli import main
 from cerebro.fakes import FakeConnector, FakeExtraction, FakeSecrets, MemoryStore
-from cerebro.records import RETRY
+from cerebro.records import RETRY, Proposal, propose
 from cerebro.store import Store
 
 NOW = datetime(2026, 11, 19, 10, 0, tzinfo=UTC)
@@ -25,7 +26,8 @@ KEYS = {"fireworks": "fake-key-1", "typesafe": "fake-key-2"}
 CLOSING = "[!] Done with warnings. Check: "
 
 
-def lay_out_workspace(tmp_path: Path, settings: str = "budget: { daily_usd: 50 }\n", agent: str = WEEKLY) -> Path:
+def lay_out_workspace(tmp_path: Path, settings: str = "budget: { extraction_daily_usd: 50, compilation_daily_usd: 50 }\n",
+                      agent: str = WEEKLY) -> Path:
     root = tmp_path / "workspace"
     (root / "agents" / "reports").mkdir(parents=True)
     (root / "agents" / "reports" / "weekly.md").write_text(agent)
@@ -57,7 +59,7 @@ def spend(store: Store, at: str, layer: str, usd: float) -> None:
 
 def test_a_quiet_workspace_shows_its_zone_and_ends_with_no_line_to_check(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    root = lay_out_workspace(tmp_path, "id: ws-quiet\ntimezone: America/Los_Angeles\nbudget: { daily_usd: 50 }\n")
+    root = lay_out_workspace(tmp_path, "id: ws-quiet\ntimezone: America/Los_Angeles\n")
     result = status(monkeypatch, root, MemoryStore())
     lines = result.output.splitlines()
     assert lines[:3] == [f"workspace {root}", "id        ws-quiet", "timezone  America/Los_Angeles"]
@@ -133,33 +135,34 @@ def test_records_that_gave_no_facts_are_named_by_source(tmp_path: Path, monkeypa
 
 def test_a_spent_cap_leads_status_with_when_it_was_reached_and_when_calls_resume(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    root = lay_out_workspace(tmp_path, "budget: { daily_usd: 50, compilation_daily_usd: 15 }\n")
+    root = lay_out_workspace(tmp_path, "budget: { extraction_daily_usd: 25, compilation_daily_usd: 15 }\n")
     store = MemoryStore()
     spend(store, "2026-11-18T23:00:00Z", "compilation", 40.0)  # yesterday's: another day's cap
     spend(store, "2026-11-19T00:03:00Z", "compilation", 30.0)
     spend(store, "2026-11-19T00:05:00Z", "extraction", 30.0)
     result = status(monkeypatch, root, store)
     lines = result.output.splitlines()
-    assert lines[:3] == ["Daily budget: $60.00 of $50.00 spent at 00:05 UTC. Model calls resume at 00:00 UTC.",
+    assert lines[:3] == [("Daily extraction budget: $30.00 of $25.00 spent at 00:05 UTC. Extraction calls resume at "
+                          "00:00 UTC."),
                          ("Daily compilation budget: $30.00 of $15.00 spent at 00:03 UTC. Compilation calls resume at "
                           "00:00 UTC."),
                          f"workspace {root}"]
-    assert lines[-1] == (CLOSING + "the daily budget is spent: model calls resume at 00:00 UTC, or raise "
-                         "budget.daily_usd in settings.yaml (and 1 more warning above)")
+    assert lines[-1] == (CLOSING + "the daily extraction budget is spent: extraction calls resume at 00:00 UTC, or "
+                         "raise budget.extraction_daily_usd in settings.yaml (and 1 more warning above)")
     data = json.loads(status(monkeypatch, root, store, "--json").output)
     assert data["caps_reached"] == [
-        {"cap": "daily_usd", "layer": "all", "usd": 50.0, "spent": 60.0, "at": "2026-11-19T00:05:00Z",
+        {"cap": "extraction_daily_usd", "layer": "extraction", "usd": 25.0, "spent": 30.0, "at": "2026-11-19T00:05:00Z",
          "resumes": "2026-11-20T00:00:00Z"},
         {"cap": "compilation_daily_usd", "layer": "compilation", "usd": 15.0, "spent": 30.0,
          "at": "2026-11-19T00:03:00Z", "resumes": "2026-11-20T00:00:00Z"}]
 
 
 def test_the_cap_line_reads_in_the_workspaces_zone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    root = lay_out_workspace(tmp_path, "timezone: America/Los_Angeles\nbudget: { daily_usd: 50 }\n")
+    root = lay_out_workspace(tmp_path, "timezone: America/Los_Angeles\nbudget: { compilation_daily_usd: 50 }\n")
     store = MemoryStore()
     spend(store, "2026-11-19T00:05:00Z", "compilation", 52.4)
     assert status(monkeypatch, root, store).output.splitlines()[0] == (
-        "Daily budget: $52.40 of $50.00 spent at 16:05 PST. Model calls resume at 16:00 PST.")
+        "Daily compilation budget: $52.40 of $50.00 spent at 16:05 PST. Compilation calls resume at 16:00 PST.")
 
 
 MODELS = ("models:\n  extraction: { provider: fireworks, model: glm-5p3-flash }\n  decision: { provider: typesafe, "
@@ -170,24 +173,26 @@ OWN_MODEL = WEEKLY.replace("heartbeat: [change]\n", "heartbeat: [change]\nmodel:
 def test_a_model_with_no_price_under_a_cap_and_an_agents_own_missing_key_are_named(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    root = lay_out_workspace(tmp_path, "budget: { daily_usd: 50 }\n" + MODELS, OWN_MODEL)
+    root = lay_out_workspace(tmp_path, "budget: { compilation_daily_usd: 50 }\n" + MODELS, OWN_MODEL)
     result = status(monkeypatch, root, MemoryStore())
     lines = result.output.splitlines()
     assert ("key       agents/reports/weekly.md runs on openai made-up-9, and no key for it is kept or set: run cerebro "
             "secrets set openai, or export OPENAI_API_KEY") in lines
     assert ("price     models.compilation runs on fireworks made-up-8, which the model catalog has no price for, so no "
-            "call runs on it while budget.daily_usd is set: pick a priced model, or remove the cap") in lines
+            "compilation call runs on it while budget.compilation_daily_usd is set: pick a priced model, or remove the "
+            "cap") in lines
     assert ("price     agents/reports/weekly.md runs on openai made-up-9, which the model catalog has no price for, so "
-            "no call runs on it while budget.daily_usd is set: pick a priced model, or remove the cap") in lines
+            "no compilation call runs on it while budget.compilation_daily_usd is set: pick a priced model, or remove "
+            "the cap") in lines
     assert lines[-1] == CLOSING + "1 agent lacks a key for its own model: see the key lines (and 1 more warning above)"
     data = json.loads(status(monkeypatch, root, MemoryStore(), "--json").output)
     assert data["agent_keys"] == [{"agent": "reports/weekly", "provider": "openai", "model": "made-up-9",
                                    "variable": "OPENAI_API_KEY"}]
     assert data["unpriced"] == [
         {"who": "models.compilation", "provider": "fireworks", "model": "made-up-8", "layer": "compilation",
-         "cap": "daily_usd", "caps": ["daily_usd"]},
+         "cap": "compilation_daily_usd", "caps": ["compilation_daily_usd"]},
         {"who": "agents/reports/weekly.md", "provider": "openai", "model": "made-up-9", "layer": "compilation",
-         "cap": "daily_usd", "caps": ["daily_usd"]}]
+         "cap": "compilation_daily_usd", "caps": ["compilation_daily_usd"]}]
 
 
 def test_no_cap_means_no_price_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -210,6 +215,26 @@ def test_requests_and_archived_articles_are_counted(tmp_path: Path, monkeypatch:
     assert data["requests"] == {"total": 4, "hits": 3, "misses": 1} and data["archived"] == 1
 
 
+def test_an_article_whose_one_article_agent_file_is_gone_is_named_with_how_to_archive_it(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Not one whose file is there but refused, one another agent writes, or one whose archive waits for a curator."""
+    root = lay_out_workspace(tmp_path)
+    (root / "agents" / "reports" / "broken.md").write_text("---\nheartbeat: [weekly\n---\n")
+    (root / "agents" / "things").mkdir()
+    (root / "agents" / "things" / "article.md").write_text(WEEKLY)  # writes each article of things
+    (root / "agents" / "projects").mkdir()
+    (root / "agents" / "projects" / "curator.md").write_text("---\nheartbeat: [manual]\n---\n\nKeep projects.\n")
+    store = MemoryStore()
+    for id in ("reports/week", "reports/broken", "things/old", "projects/gone"):  # each as a pass births it
+        store.create(Identity(id, id.partition("/")[0], id, admitted_by=Caller(id, "agent")))
+    you = Caller("you", "person")
+    propose(store, Proposal("p_gone", "article.archive", "projects/gone", you, "2026-11-19T09:00:00Z",
+                            status="accepted", decided_by=you, decided_at="2026-11-19T09:00:00Z"))
+    lines = [line for line in status(monkeypatch, root, store).output.splitlines() if line.startswith("leftover")]
+    assert len(lines) == 1 and lines[0].startswith("leftover  reports/week: ") and \
+        lines[0].endswith("cerebro archive reports/week"), lines
+
+
 def test_the_plain_closing_line_is_the_printers_own(capsys: pytest.CaptureFixture[str]) -> None:
     from cerebro.output import Printer
 
@@ -224,7 +249,7 @@ def test_the_plain_closing_line_is_the_printers_own(capsys: pytest.CaptureFixtur
 def test_every_new_line_in_every_state_says_no_page_section_or_brain(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    root = lay_out_workspace(tmp_path, "id: ws-words\nbudget: { daily_usd: 50 }\n" + MODELS, OWN_MODEL)
+    root = lay_out_workspace(tmp_path, "id: ws-words\nbudget: { compilation_daily_usd: 50 }\n" + MODELS, OWN_MODEL)
     store = MemoryStore()
     failed_run(store, "reports/weekly", "2026-11-19T09:59:30Z", "RuntimeError: the provider timed out")
     store.set_state("failing:reports/weekly:reports/weekly", {"stamp": "s1", "times": 2, "at": "2026-11-19T09:59:30Z"})
@@ -232,6 +257,7 @@ def test_every_new_line_in_every_state_says_no_page_section_or_brain(
     spend(store, "2026-11-19T00:05:00Z", "compilation", 60.0)
     store.append("mcp-requests", {"at": "2026-11-19T09:00:00Z", "tool": "find", "result": "miss"})
     store.create(Identity("things/gone", "things", "Gone", status="archived"))
+    store.create(Identity("reports/week", "reports", "Week", admitted_by=Caller("reports/week", "agent")))
     said = status(monkeypatch, root, store).output + status(monkeypatch, root, store, "--json").output
     assert not re.search(r"\b(pages?|sections?|brains?)\b", said, re.IGNORECASE), said
 
@@ -323,10 +349,10 @@ def test_an_agents_own_key_already_named_by_a_job_is_not_named_twice(
 
 PRICE_CASES = [
     # the budget block, the agent file, the models, and the model with the layers its calls are made on
-    ({"daily_usd": 50, "compilation_daily_usd": 15}, OWN_MODEL, "", ("openai", "made-up-9"), ["compilation"]),
-    ({"daily_usd": 50}, WEEKLY, DECIDES_ON_RUNE, ("fireworks", "rune-9"),
+    ({"compilation_daily_usd": 15}, OWN_MODEL, "", ("openai", "made-up-9"), ["compilation"]),
+    ({"extraction_daily_usd": 50, "compilation_daily_usd": 50}, WEEKLY, DECIDES_ON_RUNE, ("fireworks", "rune-9"),
      ["compilation", "extraction", "evaluation"]),
-    ({"daily_usd": 50, "extraction_daily_usd": 5},
+    ({"extraction_daily_usd": 5},
      WEEKLY, MODELS.replace("glm-5p3-flash", "made-up-7"), ("fireworks", "made-up-7"), ["extraction"]),
     ({}, WEEKLY, DECIDES_ON_RUNE + "search: { rerank: true }\n", ("fireworks", "rune-9"),
      ["compilation", "extraction", "rerank", "evaluation"]),
@@ -350,7 +376,7 @@ def test_doing_what_the_price_line_says_lets_the_models_calls_run(
                 if line.startswith("price     ") and model[1] in line)
     said = line.split(": pick a priced model")[1]
     named = re.findall(r"budget\.(\w+)", line.split(": pick a priced model")[0])
-    assert said in ("", ", or remove the cap", ", or remove both caps"), line
+    assert said in ("", ", or remove the cap"), line
     if not said:  # a priced model alone lifts it: the line says why no cap can go
         assert any(key in ("evaluation_daily_usd", "rerank_daily_usd") for key in named), line
         return
@@ -398,7 +424,7 @@ def test_the_last_line_names_what_to_check_in_order(
         monkeypatch.delenv(name, raising=False)
     models = ("models:\n  extraction: { provider: fireworks, model: glm-5p3-flash }\n  decision: { provider: typesafe, "
               "model: jev-1.13.0 }\n  compilation: { provider: openai, model: made-up-9 }\n")
-    root = lay_out_workspace(tmp_path, "budget: { daily_usd: 50 }\n" + models,
+    root = lay_out_workspace(tmp_path, "budget: { compilation_daily_usd: 50 }\n" + models,
                      WEEKLY.replace("heartbeat: [change]\n", "heartbeat: [change]\nmodel: { provider: anthropic, "
                                                             "model: made-up-6 }\n"))
     (root / "agents" / "reports" / "broken.md").write_text("---\nheartbeat: [nonsense]\n---\n\n# Output\n\n## A\n")
@@ -409,7 +435,7 @@ def test_the_last_line_names_what_to_check_in_order(
     spend(store, "2026-11-19T00:05:00Z", "compilation", 60.0)
     data = json.loads(status(monkeypatch, root, store, "--json").output)
     said = [line.split(":")[0] for line in data["check"]]
-    assert said == ["the daily budget is spent", "1 model key not set", "1 agent lacks a key for its own model",
+    assert said == ["the daily compilation budget is spent", "1 model key not set", "1 agent lacks a key for its own model",
                     "2 models have no price while a cap is set", "1 agent failed its last run",
                     "1 agent run held after failing", "1 record gave no facts on its last try",
                     "1 file did not load"], data["check"]

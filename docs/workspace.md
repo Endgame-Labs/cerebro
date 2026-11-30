@@ -6,7 +6,7 @@ A workspace is one folder of plain files. You edit the files to change what Cere
 
 ```text
 team-wiki/
-├── settings.yaml        # models, daily budget, time zone
+├── settings.yaml        # models, daily budgets, time zone
 ├── workspace.md         # who the wiki is for, which every run reads
 ├── profile.md           # who you are, when you gave init your name or email
 ├── AGENTS.md            # how a coding agent should work in this folder
@@ -24,7 +24,7 @@ team-wiki/
 |---|---|---|
 | `settings.yaml`, `workspace.md`, `profile.md`, `AGENTS.md`, `agents/`, `sources/` | What you write and review | Yes |
 | `local/` | Notes you drop in | Your choice |
-| `articles/` | A copy of each article, for people to read. Cerebro writes over it after each run, so editing it changes nothing. | No |
+| `articles/` | A read-only copy of each article in the working set, rewritten after each run. An archived or merged article has none. Edits are handled via tell commands, as [docs/tell.md](tell.md) shows. | No |
 | `.cerebro/` | The store: articles, facts, logs and tokens, in one SQLite file | No |
 | The secrets store | Model keys and source logins, kept outside the folder | Never |
 
@@ -33,14 +33,15 @@ team-wiki/
 `init` writes this `settings.yaml`:
 
 ```yaml
-# The models by job, the daily budget, and the time zone. AGENTS.md says what the rest of the folder is.
+# The models by job, the daily budgets, and the time zone. AGENTS.md says what the rest of the folder is.
 id: team-wiki-6f455a   # opens this workspace's secrets store, as cerebro secrets set uses it; one id, one folder
 models:
   extraction: { provider: fireworks, model: glm-5p3-flash, effort: low }
   decision: { provider: typesafe, model: jev-1.13.0 }
   compilation: { provider: fireworks, model: glm-5p3, effort: high }
 budget:
-  daily_usd: 20   # model calls stop for the day past this
+  extraction_daily_usd: 25   # fact extraction stops for the day past this
+  compilation_daily_usd: 25   # article compilation stops for the day past this
 timezone: UTC
 ```
 
@@ -128,7 +129,7 @@ Other keys you may want, each with its own guide:
 A misspelt key stops every command with one line that names it, so a typo never goes unnoticed:
 
 ```text
-Error: settings.yaml: line 8: unknown key "dialy_usd": delete it, or fix its spelling
+Error: settings.yaml: line 8: unknown key "extration_daily_usd": delete it, or fix its spelling
 ```
 
 ## workspace.md and profile.md

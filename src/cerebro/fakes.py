@@ -12,33 +12,45 @@ import inspect
 import json
 import re
 import threading
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from copy import deepcopy
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from .agent import Agent, Budget
 from .apps import App, ToolError, evidence, mcp_tool
 from .article import Article, Compilation, Identity, Property, fields
 from .caller import Caller
-from .connector import Connector, CursorError, Listing, Record, RecordNotFound, gone
+from .connector import Connector, CursorError, Listing, QuestionError, Record, RecordNotFound, gone
+from .connectors.files import QUESTIONS as FILES_QUESTIONS
 from .evidence import Evidence
-from .facts import Extracted, Extraction, Fact, FactNotFound, Mention, NoBody, Quote
+from .facts import (
+    LIVE,
+    REPLACED,
+    Extracted,
+    Extraction,
+    Fact,
+    FactNotFound,
+    Mention,
+    NoBody,
+    Quote,
+    said_last,
+    statuses,
+)
 from .models import Answer, Choice, Decider, Decision, DecisionError, Question, Score, TokenCount, YesNo
 from .run import RUN_ID, AgentRun, Entry, Rewriter, Run, Usage
 from .search import Hit, Index
 from .secrets import Secrets, _check_value, _not_found, changed, check_name
+from .source import SourceFile
 from .store import (
-    SUBJECT,
-    TIES,
     LogRow,
     Store,
     StoreError,
     Where,
     check_id,
-    check_tie,
     check_value,
     check_where,
     compares,
@@ -47,6 +59,7 @@ from .store import (
     scrubbed,
     utc,
 )
+from .window import utc_text
 from .workspace import Workspace
 
 __all__ = ["FakeChanges", "FakeConnector", "FakeDecider", "FakeExtraction", "FakeRewriter", "FakeSecrets", "MemoryIndex", "MemoryStore", "ScriptedRun",
@@ -55,10 +68,11 @@ __all__ = ["FakeChanges", "FakeConnector", "FakeDecider", "FakeExtraction", "Fak
 
 class FakeConnector(Connector):
     """Stands in for `connector.Connector`, a source. It holds its records in memory. It logs each change, and its cursor is how far into that log a
-    listing read. A listing gives at most `page_size` records."""
+    listing read. A listing gives at most `page_size` records. `ingest` is what its source file would say it reads
+    unasked, the last 90 days when empty."""
 
-    def __init__(self, name: str, records: list[Record], page_size: int = 1000):
-        self.name = name
+    def __init__(self, name: str, records: list[Record], page_size: int = 1000, ingest: tuple[str, ...] = ()):
+        self.name, self.source = name, SourceFile(name, "", ingest=ingest)
         self.page_size = page_size
         self.log: list[tuple[str, str]] = []
         self.records: dict[str, Record] = {}
@@ -103,6 +117,34 @@ class FakeConnector(Connector):
             raise RecordNotFound(f"{self.name} has no record {id}: list the source for the ids it holds")
         return deepcopy(self.records[id])
 
+    questions: ClassVar[Mapping[str, str]] = {name: FILES_QUESTIONS[name] for name in ("header_values", "notes")}
+
+    def ask(self, question: str, params: Mapping[str, Any] | None = None, *, limit: int = 25) -> Listing:
+        """The files source's `header_values`, over every key of the records it holds: one row for each value of
+        the key `word`, with how many records carry it and their first and last date. And its `notes` with no
+        `each`: one row for each record, or each that carries the key `with`, the newest first, by its own id."""
+        if question == "notes" and set(params or {}) <= {"with"}:
+            with_ = str((params or {}).get("with") or "")
+            held = sorted((r for r in self.records.values() if not with_ or r.keys.get(with_)),
+                          key=lambda r: (r.at or "", r.id), reverse=True)
+            return Listing([Record(id=r.id, source=self.name, revision="", fields={
+                **({with_: list(r.keys[with_])} if with_ else {}), "date": (r.at or "")[:10]}) for r in held[:limit]],
+                None, [], len(held) > limit)
+        word = str((params or {}).get("word") or "")
+        if question != "header_values" or not word or set(params or {}) != {"word"}:
+            raise QuestionError(f"source {self.name} answers header_values, whose one param is word, and notes "
+                                "with no each")
+        found: dict[str, tuple[str, dict[str, str]]] = {}
+        for record in self.records.values():
+            for value in record.keys.get(word, []):
+                found.setdefault(_folded(value), (str(value), {}))[1][record.id] = record.at or ""
+        rows = [Record(id=name, source=self.name, revision="", keys={word: [name]}, fields={
+            "name": name, "files": len(ids),
+            "first": min((at[:10] for at in ids.values() if at), default=""),
+            "last": max((at[:10] for at in ids.values() if at), default="")})
+                for name, ids in sorted(found.values(), key=lambda row: max(row[1].values()), reverse=True)]
+        return Listing(rows[:limit], None, [], len(rows) > limit)
+
 
 class FakeChanges(Connector):
     """Stands in for `connector.Connector`, a source that lists changes, as `lists_changes` says. It stamps each
@@ -110,13 +152,14 @@ class FakeChanges(Connector):
     set for changes asks for what was stamped since the latest stamp the cursor saw, less `OVERLAP`, and names as
     removed only what the source says it deleted since; a listing in full reads every record in the window and asks
     after each one it no longer finds. `forget` makes the source refuse every cursor it gave, as an expired sync
-    token is. `asked` says how each listing read: "full" or "changes"."""
+    token is. `asked` says how each listing read: "full" or "changes". `ingest` is as `FakeConnector` takes it."""
 
     lists_changes = True
     OVERLAP = 300  # seconds a listing of changes reaches back before the latest stamp it saw
 
-    def __init__(self, name: str, records: list[Record], at: str = "2026-11-01T09:00:00+00:00"):
-        self.name, self.at = name, datetime.fromisoformat(at)
+    def __init__(self, name: str, records: list[Record], at: str = "2026-11-01T09:00:00+00:00",
+                 ingest: tuple[str, ...] = ()):
+        self.name, self.at, self.source = name, datetime.fromisoformat(at), SourceFile(name, "", ingest=ingest)
         self.records: dict[str, Record] = {}
         self.stamps: dict[str, datetime] = {}
         self.deleted: dict[str, datetime] = {}  # what the source says it deleted, and when
@@ -215,10 +258,9 @@ class MemoryStore(Store):
         self.kept: dict[str, Record] = {}
         self.logs: list[LogRow] = []
         self.values: dict[str, Any] = {}
-        self.links: list[tuple[str, str, str]] = []
-        self.learned: dict[tuple[str, str], str] = {}
         self.history: list[tuple[str, str]] = []
-        self.earlier: list[dict[str, Any]] = []
+        self.kept_drops: dict[str, dict[str, Any]] = {}
+        self.unread_rows: dict[str, dict[str, Record]] = {}
         self._exclusive = threading.RLock()
 
     @contextmanager
@@ -307,10 +349,6 @@ class MemoryStore(Store):
             found = present + [a for a in found if key(a)[0] == 2]
         return found[offset:None if limit is None else offset + limit]
 
-    def bound(self, key: str, value: str) -> list[str]:
-        return sorted(id for id, who in self.identities.items()
-                      if str(value).lower() in [str(v).lower() for v in who.keys.get(key, [])])
-
     def keyed(self, value: str) -> list[str]:
         return sorted(id for id, who in self.identities.items()
                       if any(str(value).lower() in [str(v).lower() for v in vs] for vs in who.keys.values()))
@@ -326,7 +364,8 @@ class MemoryStore(Store):
                         for v in (prop.value if isinstance(prop.value, list) else [prop.value]))]
 
     def named(self, name: str) -> list[str]:
-        return sorted(id for id, who in self.identities.items() if who.title.lower() == name.lower())
+        return sorted(id for id, who in self.identities.items()
+                      if name.casefold() in {n.casefold() for n in [who.title, *who.aliases]})
 
     def keep(self, record: Record, *, unique: Sequence[str] = ()) -> Record:
         self.masked(record)
@@ -342,6 +381,16 @@ class MemoryStore(Store):
 
     def records(self, source: str) -> list[Record]:
         return [deepcopy(r) for r in self.kept.values() if r.source == source]
+
+    def keep_unread(self, source: str, records: Sequence[Record], drop: Collection[str] = ()) -> None:
+        held = self.unread_rows.setdefault(source, {})
+        for id in drop:
+            held.pop(id, None)
+        held |= {record.id: self.masked(replace(deepcopy(record), body=None)) for record in records}
+
+    def unread(self, source: str) -> Iterator[Record]:
+        rows = sorted(self.unread_rows.get(source, {}).values(), key=lambda r: (utc_text(r.at), r.id), reverse=True)
+        return (deepcopy(r) for r in rows)
 
     def append(self, log: str, data: dict[str, Any]) -> LogRow:
         check_value(f"log {log}", "row", data)
@@ -372,73 +421,21 @@ class MemoryStore(Store):
     def state(self, key: str) -> Any:
         return deepcopy(self.values.get(key))
 
+    def states_ending(self, suffix: str) -> list[str]:
+        return [key for key in self.values if key.endswith(suffix)]
+
     def set_state(self, key: str, value: Any) -> None:
         check_value(f"state {key}", "value", value)
         self.values[key] = deepcopy(value)
         self.history.append(("state", key))
 
-    def link(self, fact_id: str, article_ids: list[str], at: str = "", how: str = SUBJECT) -> None:
-        check_tie(how)
-        learned = utc(at, fact_id, "learned") if at else ""
-        for article_id in article_ids:
-            first = (fact_id, article_id) not in self.learned
-            if (fact_id, article_id, how) not in self.links:
-                self.links.append((fact_id, article_id, how))
-            if first:
-                self.learned[(fact_id, article_id)] = learned
-                self.history.append(("article", article_id))
+    def keep_drops(self, document: str, drops: dict[str, Any] | None) -> None:
+        self.kept_drops.pop(document, None)
+        if drops is not None:
+            self.kept_drops[document] = deepcopy(drops)
 
-    def unlink(self, fact_id: str, article_ids: list[str], how: str | None = None) -> None:
-        for article_id in article_ids:
-            gone = [link for link in self.links if link[:2] == (fact_id, article_id) and how in (None, link[2])]
-            for link in gone:
-                self.links.remove(link)
-            if not any(link[:2] == (fact_id, article_id) for link in self.links):
-                self.learned.pop((fact_id, article_id), None)
-            if gone:
-                self.history.append(("article", article_id))
-
-    def articles_of(self, fact_id: str) -> list[str]:
-        return list(dict.fromkeys(article for fact, article, _ in self.links if fact == fact_id))
-
-    def ties_of(self, fact_id: str) -> dict[str, list[str]]:
-        found: dict[str, list[str]] = {}
-        for fact, article, how in self.links:
-            if fact == fact_id:
-                found.setdefault(article, []).append(how)
-        return {id: sorted(hows, key=TIES.index) for id, hows in found.items()}
-
-    def facts_of(self, article_id: str, since: str | None = None) -> list[str]:
-        floor = utc(since, article_id, "since") if since is not None else None
-        return list(dict.fromkeys(fact for fact, article, _ in self.links if article == article_id
-                                  and (floor is None or "" < self.learned[(fact, article)] >= floor)))
-
-    def supersede(self, source: str, record: str, revision: str, at: str, facts: list[dict[str, Any]],
-                  keep: int) -> int:
-        save, scrub = max((row["save"] for row in self.earlier), default=0) + 1, self.scrubbing()
-        held = {row["fact"]["id"] for row in self.earlier}
-        self.earlier += [{"save": save, "source": source, "record": record, "revision": revision, "at": at,
-                          "status": "superseded", "fact": deepcopy(scrubbed(fact, scrub))}
-                         for fact in facts if fact["id"] not in held]
-        saves = sorted({row["save"] for row in self.earlier if (row["source"], row["record"]) == (source, record)},
-                       reverse=True)
-        old = set(saves[max(keep, 0):])
-        kept = [row for row in self.earlier if (row["source"], row["record"]) != (source, record) or row["save"] not in old]
-        dropped, self.earlier = len(self.earlier) - len(kept), kept
-        return dropped
-
-    def superseded(self, *, source: str | None = None, record: str | None = None,
-                   ids: list[str] | None = None) -> list[dict[str, Any]]:
-        found = [row for row in self.earlier if (source is None or row["source"] == source)
-                 and (record is None or row["record"] == record) and (ids is None or row["fact"]["id"] in ids)]
-        return [deepcopy({k: v for k, v in row.items() if k != "save"})
-                for row in sorted(found, key=lambda row: -row["save"])]
-
-    def retract_superseded(self, ids: list[str]) -> int:
-        found = [row for row in self.earlier if row["fact"]["id"] in ids and row["status"] == "superseded"]
-        for row in found:
-            row["status"] = "retracted"
-        return len(found)
+    def drops(self) -> dict[str, dict[str, Any]]:
+        return deepcopy(self.kept_drops)
 
     def cursor(self) -> int:
         return len(self.history)
@@ -459,7 +456,7 @@ def _locked(write: Callable[..., Any]) -> Callable[..., Any]:
 # thread then never lands while `exclusive` copies the dicts it would roll back to
 for _write in (MemoryStore.create, MemoryStore.set_identity, MemoryStore.write_compilation, MemoryStore.delete_compilation,
                MemoryStore.set_field, MemoryStore.drop_field, MemoryStore.keep, MemoryStore.append, MemoryStore.set_state,
-               MemoryStore.link, MemoryStore.unlink, MemoryStore.supersede, MemoryStore.retract_superseded):
+               MemoryStore.keep_drops):
     setattr(MemoryStore, _write.__name__, _locked(_write))
 
 
@@ -494,6 +491,11 @@ CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz"
 HEADER = re.compile(r"(?:[A-Za-z][\w-]*: [^\n]*\n?)+")
 
 
+def _folded(value: object) -> str:
+    """A key's value as Factoid folds it: lower case, its runs of white space one space."""
+    return " ".join(str(value).lower().split())
+
+
 def fact_id(seed: str) -> str:
     """An id in the shape Factoid gives a fact, `fact_` then 18 characters of Crockford base32, here from a hash of
     `seed` so it holds from run to run. A stand-in whose ids look like no real one's hides a change of shape."""
@@ -513,17 +515,24 @@ class FakeExtraction(Extraction):
     `kinds` are the kinds of fact it gives, as a workspace's `facts/` folder would define them. With them, a paragraph
     takes the record's `kind` field if that is one of them, or else the first kind a word of whose name it holds, as
     `risk` for `risk_objection`, or else the first kind. Without them, a fact's kind is the record's `kind` field, or
-    `note`, and it does not say its kinds ahead of time. With `searches_retracted`, its search still finds a retracted
-    fact, as a facts layer whose index keeps its words may, so a caller must leave it out.
+    `note`, and it does not say its kinds ahead of time. A record sent again is a new save of it, as in Factoid: a fact
+    the earlier save gave that this one does not is `replaced`, with this one's time. With
+    `searches_retracted`, its search still finds a retracted fact, as a facts layer whose index keeps its words may, so
+    a caller must leave it out.
 
     With `names`, it gives mentions as Factoid does instead: each of those names a paragraph holds, the one it holds
-    first as the fact's `subject` and each other as `about`, and no subject when the paragraph holds none of them."""
+    first as the fact's `subject` and each other as `about`, and no subject when the paragraph holds none of them.
+
+    A fact carries its record's keys, every one, and the ids it links under the keys that hold its own id, and those
+    of its mentions, as Factoid's context entities give them, so a read by `keys` finds it by any of them, folded as
+    Factoid folds a key's value."""
 
     def __init__(self, kinds: list[str] | None = None, *, searches_retracted: bool = False,
                  names: list[str] | None = None) -> None:
         self.searches_retracted = searches_retracted  # as an index that still holds a retracted fact's words
         self.by_record: dict[str, list[Fact]] = {}
         self.field_of: dict[str, str] = {}  # the field each fact of a record's fields says
+        self.carried: dict[str, set[tuple[str, str]]] = {}  # the keys each record's facts carry, by its id
         self._kinds = list(kinds or [])
         self._names = list(names or [])
 
@@ -546,6 +555,16 @@ class FakeExtraction(Extraction):
     def kinds(self) -> list[str]:
         return list(self._kinds)
 
+    def _carry(self, record: Record) -> None:
+        own = [key for key, values in record.keys.items() if record.id in values]
+        self.carried[record.id] = {(k, _folded(v)) for k, vs in record.keys.items() for v in vs} | {
+            (k, _folded(link)) for k in own for link in record.links}
+
+    def _carries(self, fact: Fact, wanted: set[tuple[str, str]]) -> bool:
+        held = self.carried.get(fact.record, set()) | {
+            (k, _folded(v)) for m in fact.mentions for k, vs in m.keys.items() for v in vs}
+        return bool(held & wanted)
+
     def extract(self, record: Record) -> Extracted:
         if record.body is None:
             raise NoBody(f"record {record.id} has no body: fetch it whole with the connector's get")
@@ -558,17 +577,21 @@ class FakeExtraction(Extraction):
             fact.subject = next((m.text for m in fact.mentions if m.role == "subject"), "")
         earlier = [f for f in self.by_record.pop(record.id, []) if f.id not in {g.id for g in facts}]
         for fact in earlier:
-            fact.status = "retracted"  # a fact the new revision no longer gives stays readable by its id
+            if fact.status in LIVE:  # a fact the new save no longer gives stays readable by its id
+                fact.status = REPLACED
+                fact.replaced_at = record.at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.by_record[record.id] = facts + earlier
+        self._carry(record)
         return Extracted(deepcopy(facts), input_tokens=len(record.body) // 4, output_tokens=len(facts) * 20)
 
     def extract_fields(self, record: Record) -> Extracted:
         """One fact a field, as Factoid's structured document gives them: a value given again is the fact held, a
-        changed one is a new fact, the old one retracted, and a field gone retracts its fact. Kept apart from the
+        changed one is a new fact that supersedes the old one, and a field gone retracts its fact. Kept apart from the
         record's text, under `<id>#fields`."""
         from .facts import FIELD_KIND, field_rows, field_sentence
 
         held = self.by_record.setdefault(f"{record.id}#fields", [])
+        self._carry(record)
         made, rows = [], field_rows(record)
         learned = record.at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")  # with no time of its own, when learned
         for old in [f for f in held if f.status == "current" and self.field_of.get(f.id) not in {r["key"] for r in rows}]:
@@ -579,7 +602,7 @@ class FakeExtraction(Extraction):
             if any(f.text == text for f in standing):
                 continue
             for old in standing:
-                old.status = "retracted"  # a changed value replaces the old fact
+                old.status = "superseded"  # a changed value supersedes the old fact
             fact = Fact(id=fact_id(f"{record.id}#fields:{row['key']}:{text}"), text=text, subject="",  # as Factoid's
                         kind=FIELD_KIND, at=learned, source=record.source, record=record.id,
                         quotes=[Quote(row["value"], at=learned)], field=row["key"])
@@ -590,12 +613,15 @@ class FakeExtraction(Extraction):
 
     def facts(self, *, ids: list[str] | None = None, source: str | None = None, record: str | None = None,
               since: str | None = None, kinds: list[str] | None = None, limit: int | None = None,
-              latest: bool = True) -> list[Fact]:
+              latest: bool | None = True, keys: Mapping[str, Iterable[str]] | None = None) -> list[Fact]:
+        kept = statuses(latest)
+        wanted = {(k, _folded(v)) for k, vs in (keys or {}).items() for v in vs}
         found = [f for facts in self.by_record.values() for f in facts
-                 if (f.id in ids if ids is not None else f.status == "current") and (source is None or f.source == source)
-                 and (record is None or f.record == record) and (since is None or f.at >= since)
-                 and (kinds is None or f.kind in kinds)]
-        found = sorted(found, key=lambda f: f.at, reverse=True)
+                 if (f.id in ids if ids is not None else kept is None or f.status in kept)
+                 and (source is None or f.source == source)
+                 and (record is None or f.record == record) and (since is None or said_last(f) >= since)
+                 and (kinds is None or f.kind in kinds) and (keys is None or self._carries(f, wanted))]
+        found = sorted(found, key=said_last, reverse=True)
         return deepcopy(found if limit is None else found[:limit])
 
     def retract(self, fact_id: str) -> None:
@@ -603,6 +629,15 @@ class FakeExtraction(Extraction):
         if not found:
             raise FactNotFound(f"there is no fact {fact_id}: query facts for their ids")
         found[0].status = "retracted"
+
+    def withdraw(self, source: str, record: str) -> list[str]:
+        """Each fact of the record's text and fields a person has not retracted is `replaced`, as no other record
+        states a fact here."""
+        taken = [f for key in (record, f"{record}#fields") for f in self.by_record.get(key, [])
+                 if f.source == source and f.status not in ("retracted", REPLACED)]
+        for fact in taken:
+            fact.status, fact.replaced_at, fact.taken_back = REPLACED, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), True
+        return [f.id for f in taken]
 
     def search(self, text: str, top_k: int = 10, *, source: str | None = None) -> list[Hit]:
         index = MemoryIndex()

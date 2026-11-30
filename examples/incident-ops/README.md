@@ -8,12 +8,12 @@ At 3 a.m., asking why Checkout Worker restarts every Tuesday yields one cited br
 
 ```text
 examples/incident-ops/
-├── settings.yaml                  # model choices, $5 daily cap, America/Chicago time zone
+├── settings.yaml                  # model choices, $5 a day for each job, America/Chicago time zone
 ├── workspace.md                   # Kestrel Pay identity and team context
 ├── profile.md                     # Staff SRE Maya Chen
 ├── sources/
 │   ├── local.yaml                 # markdown postmortems, handoffs, and runbooks
-│   ├── ops-log.yaml               # JSONL deployment and alert rows bound by service_slug
+│   ├── ops-log.yaml               # JSONL deployment and alert rows keyed by service_slug
 │   └── slo.yaml                   # read-only SQLite database source
 ├── local/                         # 16 synthetic markdown records (including 3 noise notes)
 ├── logs/
@@ -72,7 +72,7 @@ To regenerate the bundled SQLite database from scratch, run `python3 examples/in
 | Feature | File | What it demonstrates |
 |---|---|---|
 | Markdown header keys | [sources/local.yaml](sources/local.yaml) | Extracts facts from postmortems, shift handoffs, and runbooks using `Service:`, `Incident:`, and `Date:` headers |
-| JSONL row source | [sources/ops-log.yaml](sources/ops-log.yaml) | Maps each JSONL log line into a record bound to `services` by `identity: { service_slug }` with `release_sha`, `severity`, and `alert_name` fields |
+| JSONL row source | [sources/ops-log.yaml](sources/ops-log.yaml) | Maps each JSONL log line into a record keyed by `identity: { service_slug }`, which a service's article reads, with `release_sha`, `severity`, and `alert_name` fields |
 | SQLite database and `sql` evidence | [sources/slo.yaml](sources/slo.yaml) | Read-only SQLite queries against `slo_budgets` and `slo_hourly` inside service and digest agents |
 | Executable `script` evidence | [scripts/flap_detector.py](scripts/flap_detector.py) | Scans `slo.sqlite` and alert logs to emit citable paragraphs on recurring Tuesday 03:00 UTC flaps |
 | Custom fact kinds | [facts/kinds.py](facts/kinds.py) | Defines `RootCause`, `Mitigation`, `Threshold`, `ActionItem`, and `IncidentEvent`, filtered with `classes:` in subagents |

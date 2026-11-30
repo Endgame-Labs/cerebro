@@ -1,7 +1,7 @@
 ---
 evidence:
-  - facts: { classes: [contractor_quote, seasonal_task], window: last_365_days }
-  - facts: { window: last_365_days }
+  - facts: { about: this, classes: [contractor_quote, seasonal_task], window: last_365_days }
+  - facts: { about: this, window: last_365_days }
   - due_tasks: { days: 90, system: this }
   - query: { from: contractors }
 heartbeat: [change, manual]

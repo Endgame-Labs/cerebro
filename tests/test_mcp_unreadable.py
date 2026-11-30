@@ -122,7 +122,7 @@ def test_over_stdio_a_message_nested_past_what_python_reads_gets_the_line_with_n
 
 def test_cerebro_tools_refuses_what_no_surface_reads_in_one_line_as_the_http_gate_does_and_keeps_nothing(
         tmp_path: Path, stand_ins: None) -> None:  # noqa: F811
-    run("init", str(tmp_path), "--daily-usd", "20")
+    run("init", str(tmp_path), "--extraction-daily-usd", "20")
     cases = [("find", '{"name":"\\ud800x"}', LONE), ("tell", '{"text":"Apollo moved \\ud83d","as":"fact"}', LONE),
              ("read", '{"ids":["\\ud800"]}', LONE), ("query", '{"from":"projects","limit":' + NINES + "}", LONG),
              ("query", '{"from":"projects","limit":' + NINES + ".5}", LONG),

@@ -186,7 +186,7 @@ def client_half(url: str, token: str, revoke: Any, logs: Any, store_file: Path |
     body, now, linked, began = "", was, [], time.monotonic()
     while time.monotonic() - began < WAIT:
         now, body = written(call(url, token, "read", {"ids": [ARTICLE]}))
-        linked = [f["id"] for f in call(url, token, "query", {"from": "facts", "articles": ARTICLE,
+        linked = [f["id"] for f in call(url, token, "query", {"from": "facts", "about": ARTICLE,
                                                               "limit": 200}).get("items", [])]
         if now != was and fact in linked:
             break
@@ -339,11 +339,12 @@ def api_half(url: str, token: str, origins: tuple[str, str] | None) -> None:
     tools = {tool.name: tool.model_dump(by_alias=True, mode="json", exclude_none=True)["inputSchema"]
              for tool in anyio.run(_session, url, token, [("", None)])[0].tools}
     schemas = {op["name"]: op["input_schema"] for op in listing.get("operations", [])}
-    check(set(schemas) == SIX and all(schemas[n] == tools.get(n) for n in SIX),
-          "GET /api/v1 lists the six operations with the schemas MCP gives", ", ".join(sorted(schemas)))
+    check(SIX <= set(schemas) and all(schemas[n] == tools.get(n) for n in schemas),
+          "GET /api/v1 lists the six operations and every act, each with the schema MCP gives",
+          ", ".join(sorted(schemas)))
     replies: list[httpx.Response] = []
     for op, args in (("find", {"name": "Launch"}), ("query", {"from": "facts", "limit": 5}),
-                     ("read", {"ids": [ARTICLE], "about": "launch"})):
+                     ("read", {"ids": [ARTICLE], "matching": "launch"})):
         for _ in range(3):  # a pass under serve may land between the two calls: ask both again
             over_api, over_mcp, answered = both(base, url, token, op, args)
             if over_api == over_mcp:
@@ -420,7 +421,7 @@ def local() -> int:
             return subprocess.run([CEREBRO, *args], cwd=root if root.exists() else folder, env=env, check=False,
                                   capture_output=True, text=True, timeout=600)
 
-        made = cerebro("init", str(root), "--daily-usd", "1", "--timezone", "UTC", "--domain", "example.com")
+        made = cerebro("init", str(root), "--extraction-daily-usd", "1", "--compilation-daily-usd", "1", "--timezone", "UTC", "--domain", "example.com")
         if made.returncode:
             print(f"FAIL\n- cerebro init failed: {made.stderr.strip()[-300:]}")
             return 1

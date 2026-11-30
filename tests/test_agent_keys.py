@@ -21,7 +21,7 @@ def lay_out_workspace(tmp_path: Path, files: dict[str, str]) -> Path:
     return root
 
 
-ENGINE = "articles, facts, files, held, left, query, script, sql"
+ENGINE = "articles, facts, files, left, query, script, sql"
 
 
 def unknown(id: str, line: int, kind: str, fix: str) -> str:
@@ -62,7 +62,7 @@ def lookup_web(question: str) -> str:
     return question
 
 
-CURATOR = "---\nevidence:\n  - held: {}\n---\n\nKeep the things.\n"
+CURATOR = "---\nevidence:\n  - query: { from: facts }\n---\n\nKeep the things.\n"
 
 
 def test_a_tool_an_app_of_the_workspace_gives_loads(tmp_path: Path) -> None:
@@ -156,14 +156,12 @@ REFUSED = [
      "line 4: authority: takes admit, archive, merge and split, not admitt"),
     ("reports/a.md", "rendered:\n  Contents: { kind: collections, stile: headings }\n",
      "line 3: rendered: Contents takes kind, style, show and place, not stile"),
-    ("reports/a.md", "evidence:\n  - facts:\n      window: last_90_days\n      clases: [plans]\n",
-     "line 5: evidence 1, facts takes classes, window, mentions, latest, relation, not clases"),
+    ("reports/a.md", "evidence:\n  - facts:\n      window: last_90_days\n      articles: this\n",
+     "line 5: evidence 1, facts takes about, source, window, matching, classes, latest, not articles"),
     ("reports/a.md", "evidence:\n  - sql:\n      source: warehouse\n      query: select 1\n      host: db.example\n",
      "line 6: evidence 1, sql: it names host"),
     ("reports/a.md", "evidence:\n  - script:\n      run: scripts/a.sh\n      args: [1]\n",
      "line 5: evidence 1, script takes run alone, not args"),
-    ("things/curator.md", "evidence:\n  - held:\n      limt: 20\n",
-     "line 4: evidence 1, held: it takes limit alone"),
     ("reports/a.md", "evidence:\n  - query: { from: things }\n    keeep: open ones\n",
      "line 3: evidence 1 names 2 kinds, query and keeep"),
     ("reports/a.md", "heartbeat:\n  on: [change]\n  off: [x]\n", "line 4: heartbeat: off: is no key of a heartbeat"),
@@ -175,7 +173,7 @@ REFUSED = [
      "line 3: rendered: 0x10 takes kind, style, show and place, not stile"),
     ("reports/a.md", "model: { provider: fireworks, model: x, 1: a, z: b }\n", "line 2: model: has '1', which is not a key"),
     ("reports/a.md", "evidence:\n  - script: [scripts/a.sh]\n", "line 3: evidence 1, script takes run, the script's path"),
-    ("reports/a.md", "evidence:\n  - facts: {}\n  - script:\n", "line 4: evidence 2, script takes run, the script's path"),
+    ("reports/a.md", "evidence:\n  - facts: { about: this }\n  - script:\n", "line 4: evidence 2, script takes run, the script's path"),
     ("reports/a.md", "min_grounding: high\n", "line 2: min_grounding is 'high': write a number from 0 to 1"),
 ]
 
@@ -235,8 +233,8 @@ def test_an_empty_budget_loads_on_the_default_budget(tmp_path: Path, value: str)
 
 SHAPES = {"a word": "projects", "a list": "[a, b]", "a number": "3", "null": "null", "a nested list": "[[a]]",
           "a map with an unknown key": "{ zzz: 1 }", "true": "true"}
-# The shapes a kind takes: facts, held and an app's kind read null as {}, and articles and files take a list of paths.
-TAKEN = {("facts", "null"), ("held", "null"), ("articles", "a list"), ("files", "a list"), ("usage", "null")}
+# The shapes a kind takes: facts and an app's kind read null as {}, and articles and files take a list of paths.
+TAKEN = {("facts", "null"), ("articles", "a list"), ("files", "a list"), ("usage", "null")}
 
 
 def usage(collection: str = "everything") -> list[dict[str, str]]:
@@ -256,24 +254,31 @@ def refusal(path: Path, root: Path, given: object = None) -> str:
     return refused[0] if refused else ""
 
 
-@pytest.mark.parametrize("shape", SHAPES)
-@pytest.mark.parametrize("kind", ["query", "left", "facts", "articles", "files", "sql", "held", "script", "usage"])
-def test_an_evidence_line_of_the_wrong_shape_is_refused_with_its_line(tmp_path: Path, kind: str, shape: str) -> None:
-    name, tools = ("curator", "") if kind == "held" else ("writer", "")
-    path = tmp_path / "things" / f"{name}.md"
+
+def test_a_held_line_is_refused_as_every_kind_no_one_gives_is(tmp_path: Path) -> None:
+    path = tmp_path / "things" / "curator.md"
     path.parent.mkdir()
-    path.write_text(f"---\n{tools}evidence:\n  - {kind}: {SHAPES[shape]}\n---\nWrite.\n", encoding="utf-8")
+    path.write_text("---\nevidence:\n  - held: {}\n---\nKeep the things.\n", encoding="utf-8")
+    assert refusal(path, tmp_path).startswith(
+        "agents/things/curator.md: line 3: evidence kind held is not one Cerebro or an app of this workspace gives")
+
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("kind", ["query", "left", "facts", "articles", "files", "sql", "script", "usage"])
+def test_an_evidence_line_of_the_wrong_shape_is_refused_with_its_line(tmp_path: Path, kind: str, shape: str) -> None:
+    path = tmp_path / "things" / "writer.md"
+    path.parent.mkdir()
+    path.write_text(f"---\nevidence:\n  - {kind}: {SHAPES[shape]}\n---\nWrite.\n", encoding="utf-8")
     said = refusal(path, tmp_path)
     if (kind, shape) in TAKEN:
         assert said == ""
     else:
-        assert said.startswith(f"agents/things/{name}.md: line {3 + bool(tools)}: evidence 1"), said
+        assert said.startswith("agents/things/writer.md: line 3: evidence 1"), said
 
 
 def test_an_app_kind_takes_a_map_of_the_arguments_its_function_takes(tmp_path: Path) -> None:
     path = tmp_path / "reports" / "weekly.md"
     path.parent.mkdir()
-    path.write_text("---\nheartbeat: [change]\nevidence:\n  - facts: {}\n  - usage: projects\n---\nReport.\n",
+    path.write_text("---\nheartbeat: [change]\nevidence:\n  - facts: { about: this }\n  - usage: projects\n---\nReport.\n",
                     encoding="utf-8")
     assert refusal(path, tmp_path) == refusal(path, tmp_path, ["facts", "usage"]) == (
         "agents/reports/weekly.md: line 5: evidence 2, usage takes a map of the arguments its function takes, not "
@@ -458,22 +463,6 @@ def test_a_writers_refused_file_keeps_its_heartbeat_and_material_through_the_typ
     assert {key: store.state(key) for key in kept} == kept
     assert "reports/weekly" in run("query")  # mended, it runs on its evidence as any writer does: both stay kept
     assert all(store.state(key) is not None for key in kept)
-
-
-def test_a_curators_refused_file_keeps_what_is_held_for_it(tmp_path: Path) -> None:
-    from cerebro import Record
-    from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore
-
-    root = lay_out_workspace(tmp_path, {"things/curator.md": (
-        "---\nevidence:\n  - held: {}\n  - fcats: {}\nheartbeat: [change]\n---\nAdmit things.\n")})
-    record = Record(id="r1", source="crm", revision="1", at="2026-11-12T09:00:00Z", keys={"name": ["Alder"]},
-                    fields={}, into="things")
-    store = MemoryStore()
-    with Cerebro(root, store=store, extraction=FakeExtraction(), connectors=[FakeConnector("crm", [record])],
-                 agent_run=ScriptedRun(lambda _: ""), trusted=True) as workspace:
-        assert workspace.agents == []
-        workspace.run_once()
-    assert [row["id"] for row in store.state("held:crm") or []] == ["r1"]
 
 
 USAGE = ("from cerebro import evidence\n\n\n@evidence(\"usage\")\ndef usage(collection: str, since: str = \"\") -> "

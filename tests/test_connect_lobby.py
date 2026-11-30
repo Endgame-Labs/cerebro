@@ -49,7 +49,7 @@ from cerebro.errors import CerebroError
 from cerebro.fakes import FakeRewriter
 from cerebro.models import TokenCount
 from cerebro.output import Printer, strip_escapes
-from cerebro.source import SourceFile, Window, read_source
+from cerebro.source import SourceFile, read_source
 
 CHECKS = Path(__file__).resolve().parents[1] / "checks"
 sys.path.insert(0, str(CHECKS))
@@ -99,7 +99,7 @@ class RecordedGithub:
 
 
 def github(repos: list[str] | None = None, server: RecordedGithub | None = None) -> GithubConnector:
-    source = SourceFile(name="code", kind="github", window=Window(), extract="facts",
+    source = SourceFile(name="code", kind="github", extract="facts",
                         settings={"repos": repos or []})
     client = httpx.Client(transport=httpx.MockTransport((server or RecordedGithub()).handle))
     return GithubConnector(source, client=client, token=lambda: "stand-in", base="https://github.test",
@@ -423,7 +423,7 @@ def lay_out_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, server: R
 
     monkeypatch.setattr(cli, "open_workspace", open_workspace)
     root = tmp_path / "team"
-    assert CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1"]).exit_code == 0
+    assert CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1"]).exit_code == 0
     (root / "sources" / "code.yaml").write_text("kind: github\n# what it reads\nrepos:\n  - quillmoor/api\n")
     (root / "sources" / "chat.yaml").write_text("kind: slack\n")
     (root / "sources" / "broken.yaml").write_text("kind: github\nrepos: nope\n")

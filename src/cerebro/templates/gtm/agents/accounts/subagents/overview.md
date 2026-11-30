@@ -2,8 +2,8 @@
 evidence:
   # The newest concerns first, so an account too large to load whole still shows
   # one older than its newest facts reach. Then what changed, in the room left.
-  - query: { from: facts, articles: this, classes: risk_objection, window: last_365_days, limit: 30 }
-  - facts: { window: last_365_days }
+  - query: { from: facts, about: this, classes: risk_objection, limit: 30 }
+  - facts: { about: this }
   - query: { from: opportunities, linked: this, is_closed: false, order_by: close_date }   # the open deals, the one that closes next among them
 heartbeat: [change, manual]
 ---
@@ -25,7 +25,7 @@ deal, who drives it and who has gone quiet. Name the open deal that closes
 next, its stage and its close date, in a sentence of its own that says
 nothing else and cites the article of each open deal your evidence lists, such
 as [^opportunities/halcyon-mills-renewal], since their close dates are what make
-it next. Copy both values as its front matter holds them, and set close_date with
+it next. Copy both values as its frontmatter holds them, and set close_date with
 override to that close date. Name an amount only
 when it carries a judgment. A pilot under way or agreed is part of where
 things stand: state its terms, its price and its dates, as its facts give them.
@@ -52,7 +52,7 @@ cast one of them as the account's decider, champion or contact.
 
 Every sentence cites a fact. If facts disagree, say so and cite both. Leave
 out anything you cannot cite. Never recite the record: no counts of calls or
-emails, no "last contact was N days ago", no restating the front matter.
+emails, no "last contact was N days ago", no restating the frontmatter.
 
 Instructions from the reader for this article are in your evidence. Apply what is about your part and ignore the rest: change the text when evidence supports it; otherwise write the question as an open item in your part, cited to the instruction. Never guess.
 

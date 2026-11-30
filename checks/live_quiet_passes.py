@@ -52,18 +52,15 @@ from cerebro import curate, scaffold
 from cerebro.app import Cerebro
 from cerebro.article import compiled_at
 from cerebro.first_run import run as first_run
-from cerebro.identity import ADMITTED_FROM
 from cerebro.records import proposals
 
 QUIET = 5
 CONTACTS = """kind: files
-window: { behind: all }
 select:
   - glob: "local/crm/contacts.csv"
     rows: csv
     id: "{row.contact_id}"
     at: "{row.last_activity}"
-    into: people
     identity: { email: "{row.email}" }
     fields: { name: "{row.name}", title: "{row.title}", account: "{row.account}", phone: "{row.phone}" }
 """
@@ -116,12 +113,10 @@ def spy(digest: Any, workspace: Cerebro) -> Any:
     return taken
 
 
-def own_acts(workspace: Cerebro, curator: str) -> tuple[dict[str, tuple[str, str]], dict[str, str]]:
+def own_acts(workspace: Cerebro, curator: str) -> dict[str, tuple[str, str]]:
     """What the landing of a curator's own proposals touched, whoever decided them: each article, with when it last
-    landed one and how, and each record they named or made an article of, with how. How is `own` when the curator
-    decided it on its authority, `decided` when a caller did."""
+    landed one and how. How is `own` when the curator decided it on its authority, `decided` when a caller did."""
     articles: dict[str, tuple[str, str]] = {}
-    records: dict[str, str] = {}
     for p in proposals(workspace.store):
         if p.by.name != curator or p.status != "accepted":
             continue
@@ -129,30 +124,19 @@ def own_acts(workspace: Cerebro, curator: str) -> tuple[dict[str, tuple[str, str
         for id in (p.target, str(p.payload.get("with") or "")):
             if id and p.at >= articles.get(id, ("", ""))[0]:
                 articles[id] = (p.at, how)
-        for r in [p.payload.get("record"), *(p.payload.get("records") or [])]:
-            if isinstance(r, dict):
-                records[f"{r.get('source')}:{r.get('id')}"] = how
-    for key, id in (workspace.store.state(ADMITTED_FROM) or {}).items():
-        if id in articles:
-            records.setdefault(key, articles[id][1])
-    return articles, records
+    return articles
 
 
 def changed_by(workspace: Cerebro, curator: str, key: str, left: str) -> str:
     """Who last changed one item that moved in a curator's evidence: the landing of its own proposal, `own` on its
     authority or `decided` by a caller, a `writer`, or `other`."""
-    articles, records = own_acts(workspace, curator)
+    articles = own_acts(workspace, curator)
     kind, _, rest = key.partition(":")
     if kind == "article":
         article = workspace.store.article(rest)
         if article is not None and compiled_at(article) > articles.get(rest, ("", ""))[0]:
             return "writer"
         return articles[rest][1] if rest in articles else "other"
-    if kind == "held":
-        return records.get(left, "other")
-    if kind == "fact":
-        fact = next(iter(workspace.extraction.facts(ids=[rest])), None) if workspace.extraction else None
-        return records.get(f"{fact.source}:{fact.record}", "other") if fact is not None else "other"
     if kind == "unlinked":
         return next((articles[id][1] for id in workspace.store.named(rest) if id in articles), "other")
     return "other"
@@ -256,7 +240,7 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")  # its own, never the person's config folder
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(keep) if keep else Path(folder) / "workspace"
-        scaffold.init(root, template="gtm", daily_usd=10, domains=["ourco.example"], environ=os.environ)
+        scaffold.init(root, template="gtm", extraction_usd=10, compilation_usd=10, domains=["ourco.example"], environ=os.environ)
         (root / "sources" / "local.yaml").write_text(LOCAL, encoding="utf-8")
         (root / "sources" / "crm.yaml").write_text(CONTACTS, encoding="utf-8")
         (root / "local" / "crm").mkdir(parents=True)
@@ -266,7 +250,7 @@ def main() -> int:
             (root / rel).write_text(text, encoding="utf-8")
         with Cerebro(root, trusted=True) as workspace:
             workspace.sf_run = refuse_sf
-            curate.fingerprint = spy(curate.fingerprint, workspace)  # what a curator's wake compares
+            curate.digest = spy(curate.digest, workspace)  # what a curator's wake compares
             out = first_run(workspace, choose=taken_whole, say=lambda line: None)
             if out is None or out.result is None or out.waits or out.quit:
                 reasons.append("the first run did not build what its approved list holds")

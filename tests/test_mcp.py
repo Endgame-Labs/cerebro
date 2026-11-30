@@ -30,17 +30,16 @@ def workspace_at(root: Path) -> Cerebro:
     """A workspace with two projects, one with a compilation, and a record whose three paragraphs are facts of
     Apollo."""
     root.mkdir()
-    (root / "settings.yaml").write_text("budget:\n  daily_usd: 20\n")
+    (root / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\n")
     extraction = FakeExtraction()
-    facts = extraction.extract(Record(id="memo-1", source="notes", revision="1", at="2026-11-01T09:00:00Z",
-                                      body="The review moved.\n\nVega leads it.\n\nThe budget is set.")).facts
+    extraction.extract(Record(id="memo-1", source="notes", revision="1", at="2026-11-01T09:00:00Z",
+                              body="The review moved.\n\nVega leads it.\n\nThe budget is set."))
     workspace = Cerebro(root, store=MemoryStore(), extraction=extraction)
     for id, title, stage in (("projects/apollo", "Apollo", "open"), ("projects/vega", "Vega", "closed")):
         workspace.store.create(Identity(id, "projects", title))
         workspace.store.set_field(id, "stage", Property(stage, YOU, "2026-11-01T09:00:00Z"))
     workspace.store.write_compilation(Compilation("projects/apollo", "Overview", "It moved.", by="projects/article",
                                       at="2026-11-02T09:00:00Z"))
-    workspace.store.link(facts[0].id, ["projects/apollo"])
     return workspace
 
 
@@ -53,6 +52,25 @@ def over_mcp(workspace: Cerebro, calls: Callable[[Client], Awaitable[Any]], **op
     return anyio.run(run)
 
 
+
+def test_a_fact_an_article_reads_by_key_shows_its_source_record_time_status_and_own_side_over_mcp(tmp_path: Path) -> None:
+    from conftest import DESK, desk
+
+    from cerebro.fakes import FakeConnector
+
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    note = Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z", keys=DESK,
+                  fields={"subject": "Kim Vale", "ours": ["Kim Vale"]}, body="Kim Vale sends the plan.")
+    workspace = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), connectors=[FakeConnector("notes", [note])])
+    workspace.run_once(agents=False)
+
+    async def calls(client: Client) -> Any:
+        return await client.call_tool("query", {"from": "facts", "about": "desks/all"})
+
+    [item] = over_mcp(workspace, calls).structured_content["items"]
+    assert item["of_this_workspaces_own_side"] == "Kim Vale"
+    assert (item["source"], item["record"], item["at"], item["status"]) == ("notes", "n1", note.at, "current")
+
 def test_an_outside_agent_sees_each_tool_with_the_arguments_and_wording_the_docs_give(tmp_path: Path) -> None:
     async def listed(client: Client) -> dict[str, Any]:
         return {tool.name: tool for tool in (await client.list_tools()).tools}
@@ -61,10 +79,10 @@ def test_an_outside_agent_sees_each_tool_with_the_arguments_and_wording_the_docs
     assert tools["query"].description.startswith("Search or filter: which articles or lines, and how many?")
     assert tools["find"].description.startswith("Which article is this?")
     assert tools["read"].description.startswith("What's in these articles?")
-    assert {"from", "limit", "offset", "window"} <= set(tools["query"].input_schema["properties"])
+    assert {"from", "limit", "offset", "window", "about", "source"} <= set(tools["query"].input_schema["properties"])
     assert "required" not in tools["query"].input_schema  # from is optional: matching alone searches everything
     assert tools["query"].input_schema["additionalProperties"] is True
-    assert set(tools["read"].input_schema["properties"]) == {"ids", "about"}
+    assert set(tools["read"].input_schema["properties"]) == {"ids", "matching"}
     assert set(tools["find"].input_schema["properties"]) == {"name"}
 
 
@@ -126,22 +144,55 @@ def test_the_request_log_keeps_each_argument_sent_and_cuts_a_long_one_at_one_kib
     assert zero == {"from": "projects", "limit": 0}
 
 
+def test_read_with_matching_gives_an_articles_facts_the_search_found_first_over_mcp_and_the_json_api(
+        tmp_path: Path) -> None:
+    workspace = workspace_at(tmp_path / "workspace")
+    workspace.store.create(Identity("projects/orion", "projects", "Orion", {"project": ["orion"]}))
+    workspace.extraction.extract(Record(id="memo-2", source="notes", revision="1", at="2026-11-03T09:00:00Z",
+                                        body="Orion ships in May.\n\nThe Orion budget is set.\n\nOrion hires two.",
+                                        keys={"project": ["orion"]}))
+    args = {"ids": ["projects/orion"], "matching": "budget"}
+
+    async def calls(client: Client) -> Any:
+        return await client.call_tool("read", args)
+
+    for reply in (over_mcp(workspace, calls).structured_content, workspace.call(YOU, "read", args)):
+        texts = [f["text"] for f in reply["facts"]]
+        assert texts[0] == "The Orion budget is set." and len(texts) == 3, texts  # the rest after, none dropped
+
+
+def test_a_facts_query_takes_about_as_keys_and_source_as_a_list_and_reads_all_time_with_no_window(
+        tmp_path: Path) -> None:
+    workspace = workspace_at(tmp_path / "workspace")
+    for id, source, at, keys in (("call-1", "calls", "2026-11-10T09:00:00Z", {"project": ["Atlas"]}),
+                                 ("mail-1", "mail", "2026-04-01T09:00:00Z", {})):
+        workspace.extraction.extract(Record(id=id, source=source, revision="1", at=at, body=f"The {id} said so.",
+                                            keys=keys))
+
+    async def calls(client: Client) -> list[Any]:
+        return [await client.call_tool("query", {"from": "facts", **filters}) for filters in (
+            {"about": {"project": "Atlas"}}, {"source": ["calls", "mail"]}, {"source": "mail"})]
+
+    keyed, listed, old = (sorted(i["record"] for i in reply.structured_content["items"])
+                          for reply in over_mcp(workspace, calls))
+    assert keyed == ["call-1"] and listed == ["call-1", "mail-1"] and old == ["mail-1"]  # 230 days back
+
+
 def test_a_facts_query_that_matches_nothing_names_the_filters_that_left_none(tmp_path: Path) -> None:
     async def calls(client: Client) -> list[Any]:
         return [await client.call_tool("query", {"from": "facts", **filters}) for filters in (
-            {"kind": "decision"}, {"articles": "projects/vega"}, {"articles": "projects/apollo", "window": "next_7_days"},
+            {"classes": "decision"}, {"about": "projects/vega"}, {"about": "projects/apollo", "window": "next_7_days"},
             {"dew": "next_30_days"}, {"since": "last_7_days"},
-            {"latest": False, "mentions": True, "articles": "projects/orion"})]
+            {"latest": False, "about": "projects/vega"})]
 
     workspace = workspace_at(tmp_path / "workspace")
     replies = over_mcp(workspace, calls)
     assert [reply.structured_content["warnings"] for reply in replies] == [
-        ["no fact matches kind: decision"], ["no fact matches articles: projects/vega"],
-        ["no fact matches articles: projects/apollo, window: next_7_days"], ["no fact has a field dew: check its name"],
-        ["no fact matches since: last_7_days"], ["no fact matches latest: false, mentions: true, articles: projects/orion"]]
-    assert workspace.query(YOU, "facts", {"articles": ["projects/vega", "projects/orion"]}).warnings == [
-        "no fact matches articles: projects/vega, projects/orion"]
-    assert workspace.query(YOU, "facts", {"articles": []}).warnings == ["no fact matches articles: []"]
+        ["no fact matches classes: decision"], ["no fact matches about: projects/vega"],
+        ["no fact matches about: projects/apollo, window: next_7_days"], ["no fact has a field dew: check its name"],
+        ["no fact matches since: last_7_days"], ["no fact matches latest: false, about: projects/vega"]]
+    assert workspace.query(YOU, "facts", {"about": ["projects/vega", "projects/orion"]}).warnings == [
+        "no fact matches about: projects/vega, projects/orion"]
     (tmp_path / "bare").mkdir()
     (tmp_path / "bare" / "settings.yaml").write_text("{}\n")
     with Cerebro(tmp_path / "bare", store=MemoryStore(), extraction=FakeExtraction()) as bare:
@@ -275,6 +326,24 @@ def test_a_client_that_names_itself_as_a_curator_is_the_local_caller_and_decides
     assert [row.data["caller"] for row in workspace.store.rows("mcp-requests")] == ["mcp", "mcp"]
 
 
+def test_a_read_of_a_retracted_record_says_it_was_retracted_and_nothing_else(tmp_path: Path) -> None:
+    workspace = workspace_at(tmp_path / "workspace")
+    told = workspace.tell(YOU, "The launch moved to Monday.", None, "fact").record
+    workspace.retract(YOU, told, "It did not.")
+    assert render_read(workspace.read(YOU, [told])) == f"warning: record {told} was retracted"
+
+
+def test_a_query_of_the_request_log_labels_a_retracted_tell_and_gives_none_of_its_words(tmp_path: Path) -> None:
+    async def calls(client: Client) -> Any:
+        told = await client.call_tool("tell", {"text": "The launch moved to Monday.", "as": "fact"})
+        await client.call_tool("retract", {"id": told.structured_content["record"], "reason": "It did not."})
+        return await client.call_tool("query", {"from": "mcp-requests"})
+
+    log = over_mcp(workspace_at(tmp_path / "workspace"), calls)
+    [tell] = [row for row in log.structured_content["items"] if row["tool"] == "tell"]
+    assert tell["retracted"] is True and tell["args"] == {"as": "fact"} and "Monday" not in log.content[0].text
+
+
 def test_a_caller_takes_back_anyones_record_by_a_tell_of_a_retract_kind(tmp_path: Path) -> None:
     workspace = workspace_at(tmp_path / "workspace")
     said = workspace.tell(Caller("you", "person"), "The review moved.", "projects/apollo", "fact").record
@@ -295,7 +364,7 @@ def test_no_reply_or_error_of_any_tool_echoes_a_token_a_client_sent(tmp_path: Pa
     asked = [("find", {"name": token}), ("read", {"ids": [token]}), ("query", {"from": token}),
              ("query", {"from": "projects", token: "open"}), ("decide", {"accept": [token]}),
              ("retract", {"id": token}), ("tell", {"text": "x", "as": token}),
-             ("query", {"from": "mcp-requests", "limit": token}), ("read", {"ids": [token], "about": {"a": token}}),
+             ("query", {"from": "mcp-requests", "limit": token}), ("read", {"ids": [token], "matching": {"a": token}}),
              ("nosuch", {"x": token})]
 
     async def calls(client: Client) -> list[Any]:

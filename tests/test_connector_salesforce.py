@@ -18,7 +18,6 @@ import pytest
 from suites.connector import *
 from suites.connector import every_page
 
-from cerebro.article import markdown
 from cerebro.connector import Ours, QuestionError, Record, RecordNotFound
 from cerebro.connectors.salesforce import (
     CursorError,
@@ -30,7 +29,8 @@ from cerebro.connectors.salesforce import (
     record_text,
     website_domain,
 )
-from cerebro.source import SourceError, SourceFile, Window, source_of
+from cerebro.records import _slug
+from cerebro.source import SourceError, SourceFile, source_of
 
 DATA = Path(__file__).parent / "data" / "salesforce"
 NOW = datetime(2026, 10, 11, 12, 0, tzinfo=UTC)
@@ -253,20 +253,21 @@ def expected() -> list[Record]:
     """The records a first listing gives, whole, the texts word for word."""
     records = json.loads((DATA / "records.json").read_text())
     for r in records:  # a deal's facts are not about its owner
-        if r.get("into") == "opportunities":
+        if r["id"].startswith("006"):
             r["links"] = r["links"][:1]
     return [Record(**{k: v.replace("<instance>", INSTANCE) if isinstance(v, str) else v for k, v in r.items()})
             for r in records]
 
 
 def salesforce_source(**settings: Any) -> SourceFile:
-    behind = settings.pop("behind", "")
-    return SourceFile(name="crm", kind="salesforce", window=Window(behind=behind), settings={"org": "work", **settings})
+    depth = settings.pop("depth", "")
+    return SourceFile(name="crm", kind="salesforce", ingest=(depth,) if depth else (), default_window=(depth,) if depth else (), settings={"org": "work", **settings})
 
 
 def landed() -> list[str]:
-    """The ids of the records that land on an article of their own, each handed in as an admitted article's key."""
-    return [r.id for r in expected() if r.into]
+    """The ids of the records an article of their own may have, each handed in as an admitted article's key: the
+    accounts, contacts, users and deals."""
+    return [r.id for r in expected() if r.id[:3] in ("001", "003", "005", "006")]
 
 
 def make(org: FakeOrg, source: SourceFile | None = None, admitted: list[str] | None = None,
@@ -314,7 +315,7 @@ def remove(org: FakeOrg) -> Callable[[str], None]:
 
 def test_each_records_text_is_rendered_as_its_golden_body(connector: SalesforceConnector) -> None:
     golden = {r.id: r.body for r in expected() if r.extract == "facts"}
-    assert len(golden) == 6
+    assert len(golden) == 7
     for id, text in golden.items():
         assert connector.get(id).body == text
 
@@ -323,30 +324,29 @@ def test_a_task_is_a_logged_activity_bound_to_its_account_and_contact(connector:
     task = connector.get(sf_id("00T", 1))
     assert task.body.startswith("Logged activity: Call about the renewal\n")
     assert task.fields == {"kind": "logged_activity", "subject": "Call about the renewal"}
-    assert task.keys == {"salesforce_id": [ACME, sf_id("003", 1)]}
-    assert task.links == [ACME, sf_id("003", 1), ME]
-    assert task.at == "2026-10-01T00:00:00Z" and task.extract == "facts" and task.into == ""
+    assert task.keys == {"salesforce_id": [task.id, ACME, sf_id("003", 1)]}  # its own id too
+    assert task.links == [ACME, sf_id("003", 1)]  # never its owner, whom its facts are not about
+    assert task.at == "2026-10-01T00:00:00Z" and task.extract == "facts"
     assert task.url == f"{INSTANCE}/lightning/r/Task/{task.id}/view"
 
 
-def test_an_email_binds_by_its_addresses_and_an_opportunity_by_its_own_id_too(connector: SalesforceConnector) -> None:
+def test_an_email_holds_its_parties_addresses_and_an_opportunity_its_own_id_too(connector: SalesforceConnector) -> None:
     email = connector.get(sf_id("02s", 1))
-    assert email.keys == {"salesforce_id": [ACME], "email": ["jane.doe@vandelay.example", "wile@acme.example"],
+    assert email.keys == {"salesforce_id": [email.id, ACME], "email": ["jane.doe@vandelay.example", "wile@acme.example"],
                           "domain": ["acme.example", "vandelay.example"]}
     assert email.fields == {"kind": "email"}
     ours = make(FakeOrg(seed()), ours=Ours(("jane.doe@vandelay.example",), ("vandelay.example",)))
-    assert ours.get(sf_id("02s", 1)).keys == {"salesforce_id": [ACME], "email": ["wile@acme.example"],
+    assert ours.get(sf_id("02s", 1)).keys == {"salesforce_id": [email.id, ACME], "email": ["wile@acme.example"],
                                               "domain": ["acme.example"]}  # the login's own address is never a key
     deal = connector.get(sf_id("006", 1))
-    assert deal.keys == {"salesforce_id": [deal.id]} and deal.into == "opportunities" and deal.links == [ACME]
+    assert deal.keys == {"salesforce_id": [deal.id]} and deal.links == [ACME]
 
 
 def test_accounts_contacts_and_users_land_by_the_mapping(connector: SalesforceConnector) -> None:
     acme = connector.get(ACME)
-    assert acme.keys == {"salesforce_id": [ACME], "name": ["Acme Corp"], "aliases": ["acme.example"]}
-    assert acme.fields == {"owner": "me", "industry": "Manufacturing", "website": "https://www.acme.example/",
-                           "domain": "acme.example"}
-    assert acme.into == "accounts" and acme.extract == "records" and acme.links == [ME]
+    assert acme.keys == {"salesforce_id": [ACME], "name": ["Acme Corp"], "domain": ["acme.example"]}
+    assert acme.fields == {"owner": "me", "industry": "Manufacturing", "website": "https://www.acme.example/"}
+    assert acme.extract == "records" and acme.links == [ME]
     assert acme.revision.startswith("2026-10-06T12:00:00.000+0000+") and acme.at == "2026-10-06T12:00:00Z"
     initech = connector.get(INITECH)
     assert initech.fields["owner"] == "john.roe@vandelay.example"
@@ -365,7 +365,7 @@ def test_a_landed_record_changes_revision_when_what_it_lands_changes(org: FakeOr
 def test_an_id_handed_in_is_read_by_itself_with_what_is_logged_on_it_and_nothing_else(org: FakeOrg) -> None:
     quote = org.add("Task", {"Subject": "Quote sent", "WhatId": sf_id("006", 1), "ActivityDate": "2026-10-10"})
     deal = {r.id: r for r in every_page(make(org, admitted=[sf_id("006", 1)])).records}
-    assert set(deal) == {sf_id("006", 1), quote} and deal[quote].keys == {"salesforce_id": [sf_id("006", 1)]}
+    assert set(deal) == {sf_id("006", 1), quote} and deal[quote].keys == {"salesforce_id": [quote, sf_id("006", 1)]}
     alone = {r.id for r in every_page(make(org, admitted=[ACME])).records}  # none of its contacts, deals or owner
     assert alone == {ACME, sf_id("00T", 1), sf_id("00U", 1), sf_id("02s", 1)}
     nothing = SalesforceConnector(salesforce_source(), http=httpx.Client(transport=httpx.MockTransport(org)),
@@ -387,13 +387,35 @@ def test_a_listing_reads_the_window_and_then_only_what_the_org_stamped_since(org
     assert asked and all(cut in q for q in asked)
 
 
-@pytest.mark.parametrize(("behind", "listed"), [("", False), ("all", True)])
-def test_the_window_bounds_the_first_read_and_all_asks_for_no_date(org: FakeOrg, behind: str, listed: bool) -> None:
-    connector = make(org, source=salesforce_source(behind=behind))
+@pytest.mark.parametrize(("depth", "listed"), [("", False), ("all", True)])
+def test_the_depth_bounds_the_first_read_and_all_asks_for_no_date(org: FakeOrg, depth: str, listed: bool) -> None:
+    connector = make(org, source=salesforce_source(depth=depth))
     ids = {r.id for r in every_page(connector).records}
     assert (sf_id("00T", 2) in ids) is listed
     if listed:
         assert not any("ActivityDate >=" in q for q in org.queries)
+
+
+def test_read_wide_an_account_untouched_for_120_days_is_read_through_a_line_about_its_article_for_all_time(
+        org: FakeOrg, tmp_path: Path) -> None:
+    from cerebro.app import Cerebro
+    from cerebro.article import Identity
+    from cerebro.fakes import FakeExtraction, FakeSecrets, MemoryStore
+    from cerebro.reach import keyed, wide
+
+    acme = sf_id("001", 1)
+    org.find(acme).update(SystemModstamp="2026-06-13T12:00:00.000+0000")  # 120 days before the clock
+    (tmp_path / "agents" / "accounts").mkdir(parents=True)
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    (tmp_path / "agents" / "accounts" / "article.md").write_text(
+        "---\nevidence:\n  - facts: { about: this, window: all }\n---\n\n# Output\n\n## Summary\n")
+    crm, extraction = make(org), FakeExtraction()
+    with Cerebro(tmp_path, store=MemoryStore(), extraction=extraction, secrets=FakeSecrets(), connectors=[crm],
+                 clock=lambda: NOW) as workspace:
+        crm.admitted, crm.wide = lambda: keyed(workspace, "crm", "salesforce_id"), lambda: wide(workspace, "crm")
+        workspace.store.create(Identity("accounts/acme", "accounts", "Acme Corp", {"salesforce_id": [acme]}))
+        assert workspace.run_once(agents=False).failed == {}
+    assert extraction.facts(record=acme)
 
 
 def test_a_listing_follows_every_page_the_org_hands_back(org: FakeOrg) -> None:
@@ -414,7 +436,7 @@ def test_the_cursor_keeps_no_text_of_a_record(org: FakeOrg) -> None:
 
 def test_a_changed_source_file_lists_everything_again(org: FakeOrg) -> None:
     cursor = every_page(make(org)).cursor
-    again = every_page(make(org, source=salesforce_source(behind="30d")), cursor)
+    again = every_page(make(org, source=salesforce_source(opportunities={"default_currency": "EUR"})), cursor)
     assert len(again.records) > 5
 
 
@@ -476,6 +498,22 @@ def test_a_refused_login_says_to_log_in_again(org: FakeOrg) -> None:
         plain.get(ACME)
 
 
+def test_a_pass_asks_the_cli_for_its_login_once_and_again_only_when_the_org_refuses_it(org: FakeOrg) -> None:
+    logins: list[str] = []
+
+    def login() -> tuple[str, str]:  # each call is the CLI asked, about a second on a real one
+        logins.append(TOKEN)
+        return TOKEN, INSTANCE
+
+    connector = SalesforceConnector(salesforce_source(), http=httpx.Client(transport=httpx.MockTransport(org)),
+                                    login=login, admitted=landed, now=lambda: NOW, page_size=3)
+    assert len(every_page(connector).records) == len(expected())  # one listing of many pages
+    assert [connector.get(id).id for id in landed()] == landed()
+    assert len(logins) == 1
+    org.refuse = lambda soql: (401, "INVALID_SESSION_ID", "Session expired") if len(logins) == 1 else None
+    assert connector.get(ACME).id == ACME and len(logins) == 2  # its session lapsed: the CLI is asked once more
+
+
 def test_an_org_without_email_message_reads_the_rest_and_says_so_once(org: FakeOrg) -> None:
     org.no_email = True
     connector = make(org)
@@ -498,12 +536,11 @@ def test_any_other_refusal_names_its_status_and_code(org: FakeOrg) -> None:
 # -- the source file
 
 @pytest.mark.parametrize(("settings", "message"), [
-    ({"objects": {"Opportunity": {"into": "deals", "identity": {"salesforce_id": "Id"}}}},
+    ({"objects": {"Opportunity": { "identity": {"salesforce_id": "Id"}}}},
      "objects.Opportunity: the connector maps Account, Contact, User"),
-    ({"objects": {"Account": {"into": "accounts", "identity": {"name": "Name"}}}}, "needs salesforce_id"),
-    ({"objects": {"Account": {"into": "accounts", "identity": {"salesforce_id": "Id"},
+    ({"objects": {"Account": { "identity": {"name": "Name"}}}}, "needs salesforce_id"),
+    ({"objects": {"Account": { "identity": {"salesforce_id": "Id"},
                               "fields": {"tier": "Tier__c; DELETE"}}}}, "is not a field this connector reads"),
-    ({"objects": {"Account": {"identity": {"salesforce_id": "Id"}}}}, "into is required"),
 ])
 def test_a_mapping_that_does_not_read_is_refused_with_one_line(org: FakeOrg, settings: dict, message: str) -> None:
     with pytest.raises(SourceError, match=re.escape(message)) as refused:
@@ -512,7 +549,7 @@ def test_a_mapping_that_does_not_read_is_refused_with_one_line(org: FakeOrg, set
 
 
 def test_an_edited_mapping_reads_only_what_it_names(org: FakeOrg) -> None:
-    source = salesforce_source(objects={"Account": {"into": "companies", "identity": {"salesforce_id": "Id"},
+    source = salesforce_source(objects={"Account": { "identity": {"salesforce_id": "Id"},
                                                     "fields": {"stage": "Industry", "sector": "Industry"}}})
     connector = make(org, source=source)
     ids = {r.id for r in every_page(connector).records}
@@ -615,6 +652,17 @@ def test_a_record_of_any_kind_deleted_since_is_removed(org: FakeOrg) -> None:
     assert sorted(every_page(connector, cursor).removed) == sorted(gone)
 
 
+@pytest.mark.parametrize("handed", [[ME], []])  # only the user, or nothing, as in a new workspace
+def test_read_wide_a_record_no_article_keys_is_removed_once_deleted(org: FakeOrg, handed: list[str]) -> None:
+    connector = make(org, wide=lambda: True)
+    connector.admitted = lambda: handed
+    cursor = every_page(connector).cursor
+    gone = [sf_id("003", 1), sf_id("00T", 1)]
+    for id in gone:
+        org.delete(id)
+    assert sorted(every_page(connector, cursor).removed) == sorted(gone)
+
+
 def test_a_task_with_no_date_is_dated_when_it_was_made_and_an_event_with_no_start_by_its_day(org: FakeOrg) -> None:
     task = org.add("Task", {"Subject": "Note", "AccountId": ACME})
     event = org.add("Event", {"Subject": "Lunch", "AccountId": ACME, "ActivityDate": "2026-10-09"})
@@ -648,9 +696,9 @@ def test_a_subject_cannot_forge_a_header_line() -> None:
 
 
 def test_extract_reaches_the_records_read_for_extraction(org: FakeOrg) -> None:
-    quiet = make(org, replace(salesforce_source(), extract="none"))
+    quiet = make(org, replace(salesforce_source(), extract="records"))
     task = quiet.get(next(r.id for r in expected() if r.fields.get("kind") == "logged_activity"))
-    assert task.extract == "none"
+    assert task.extract == "records"
 
 
 def test_a_sender_name_beyond_ascii_is_written_as_an_encoded_word() -> None:
@@ -679,7 +727,7 @@ JOHN = "005000000000002AAA"
 def test_a_deal_lands_in_opportunities_bound_by_its_own_id_with_its_properties_typed(
         connector: SalesforceConnector) -> None:
     deal = connector.get(RENEWAL)
-    assert deal.into == "opportunities" and deal.keys == {"salesforce_id": [RENEWAL]} and deal.extract == "facts"
+    assert deal.keys == {"salesforce_id": [RENEWAL]} and deal.extract == "facts"
     assert deal.fields == {"name": "Acme Corp renewal", "stage": "Proposal/Price Quote", "amount": 50000,
                            "currency": "USD", "close_date": "2026-11-10", "probability": 60,
                            "type": "Existing Business", "owner": "me", "created": "2026-08-12T12:00:00Z",
@@ -742,7 +790,7 @@ def test_an_org_with_one_currency_is_asked_again_without_it_and_says_so_once(org
                                if "CurrencyIsoCode" in soql else None)
     connector = make(org, source=salesforce_source(opportunities={"default_currency": "EUR"}))
     listed = every_page(connector)
-    assert {r.fields["currency"] for r in listed.records if r.into == "opportunities"} == {"EUR"}
+    assert {r.fields["currency"] for r in listed.records if r.id.startswith("006")} == {"EUR"}
     assert [n for n in connector.notices if "one currency" in n] == [(
         "salesforce source crm: this org has one currency, so every deal's currency is EUR, as "
         "opportunities.default_currency says")]
@@ -766,7 +814,7 @@ def test_opportunities_i_own_are_the_open_deals_the_login_owns_nearest_close_fir
     answer = make(org).ask("opportunities_i_own")
     assert [r.id for r in answer.records] == [RENEWAL, EXPANSION]  # the pilot is closed, the platform is John's
     row = answer.records[0]
-    assert row.keys == {"salesforce_id": [RENEWAL]} and row.into == "opportunities" and row.body is None
+    assert row.keys == {"salesforce_id": [RENEWAL]} and row.body is None
     assert row.fields["account"] == ACME and row.fields["account_name"] == "Acme Corp"
     assert row.fields["domain"] == "acme.example" and row.fields["stage"] == "Proposal/Price Quote"
     assert row.links == [] and row.extract == "" and not answer.more
@@ -836,7 +884,7 @@ def test_the_people_questions_give_contacts_where_the_login_owns_has_a_role_or_n
     org.rows["OpportunityContactRole"] = [{"Id": sf_id("00K", n), "ContactId": who, "OpportunityId": deal,
                                            "Role": role, "IsDeleted": False} for n, (who, deal, role) in enumerate(roles)]
     mine = connector.ask("contacts_on_my_accounts").records
-    assert [r.id for r in mine][:2] == [ada, wile] and mine[1].into == "people" and mine[1].body is None
+    assert [r.id for r in mine][:2] == [ada, wile] and mine[1].body is None
     assert mine[1].keys["email"] == ["wile@acme.example"] and mine[1].fields["name"] == "Wile Coyote"
     assert mine[1].fields["account_name"] == "Acme Corp" and mine[1].fields["domain"] == "acme.example"
     assert connector.ask("contacts_on_my_accounts", limit=1).more
@@ -911,7 +959,7 @@ class _Admits:
         if not self.asked:
             self.asked.append(by_name["fetch"](source="crm", question="opportunities_i_own"))
             for row in self.asked[0]["rows"]:
-                by_name["admit"](name=row["name"], keys=row["keys"], reason="an open deal you own")
+                by_name["admit"](article=f"opportunities/{_slug(row["name"])}", frontmatter={"title": row["name"], "identity": row["keys"]}, reason="an open deal you own")
         return Run(id=f"run_{len(self.asked)}", agent=agent.id, target=agent.target, status="done",
                    usage=Usage(model="scripted"))
 
@@ -958,55 +1006,14 @@ def test_a_curator_admits_two_open_deals_and_a_pass_writes_none_of_their_fields_
     assert {r.method for r in org.requests} == {"GET"} and all(q.startswith("SELECT ") for q in org.queries)
 
 
-def test_a_deals_fields_land_on_the_deal_alone_and_a_fact_of_its_text_links_to_the_deal_and_its_account(
-        connector: SalesforceConnector) -> None:
-    from cerebro.article import Identity
-    from cerebro.facts import Fact
-    from cerebro.fakes import MemoryStore
-    from cerebro.identity import link, own_articles
-
-    store, deal = MemoryStore(), connector.get(RENEWAL)
-    for id, collection, title, key in (("opportunities/acme-corp-renewal", "opportunities", "Acme renewal", RENEWAL),
-                                       ("accounts/acme-corp", "accounts", "Acme Corp", ACME),
-                                       ("people/you", "people", "You", ME)):
-        store.create(Identity(id, collection, title, {"salesforce_id": [key]}))
-    assert own_articles(store, deal) == ["opportunities/acme-corp-renewal"]  # its stage lands here, never on Acme
-    fact = Fact("fact_1", "The renewal waits on a revised quote.", "renewal", "fact", "", "crm", RENEWAL)
-    assert sorted(link(store, fact, deal)) == ["accounts/acme-corp", "opportunities/acme-corp-renewal"]  # not its owner
-
-
-def test_a_deal_deleted_at_the_source_archives_its_article_unless_a_persons_word_stands_on_it(
-        tmp_path: Path, org: FakeOrg) -> None:
-    from cerebro.caller import Caller
-    from cerebro.records import tell
-
-    clock = [NOW]
-    workspace = _deal_workspace(tmp_path, org, clock)
-    workspace.run_once()
-    tell(workspace.store, None, Caller("you", "person"), "Lead with the signed order form.",
-         "opportunities/acme-corp-renewal", as_="proposal")  # a person's instruction is their word on it
-    clock[0] = org.clock = NOW + timedelta(hours=1)
-    org.delete(RENEWAL)
-    org.delete(EXPANSION)
-    done = workspace.run_once()
-    renewal = workspace.store.article("opportunities/acme-corp-renewal")
-    assert renewal.identity.status == "active" and renewal.identity.in_source is False
-    assert "in_source: false" in markdown(renewal)
-    assert workspace.store.article("opportunities/acme-corp-expansion").identity.status == "archived"
-    assert any("acme-corp-expansion" in line and "archived" in line for line in done.notices)
 
 
 # -- a deal's currency, close date, account domain and the bounds of a deal question
 
-def test_a_deal_names_its_own_currency_and_a_closed_one_changed_inside_the_window_is_extracted(org: FakeOrg) -> None:
+def test_a_deal_names_its_own_currency(org: FakeOrg) -> None:
     org.find(RENEWAL)["CurrencyIsoCode"] = "EUR"
-    org.find(PILOT).update(LastModifiedDate="2026-10-01T12:00:00.000+0000", SystemModstamp="2026-10-01T12:00:00.000+0000")
-    connector = make(org)
-    listed = {r.id: r for r in every_page(connector).records}
-    assert listed[RENEWAL].fields["currency"] == "EUR" and listed[PILOT].extract == "facts"
-    assert connector.get(PILOT).extract == "facts"
-    whole = make(FakeOrg(seed()), source=salesforce_source(behind="all"))
-    assert whole.get(PILOT).extract == "facts"  # with no window every deal is read for extraction
+    listed = {r.id: r for r in every_page(make(org)).records}
+    assert listed[RENEWAL].fields["currency"] == "EUR"
 
 
 def test_a_deal_with_no_close_date_has_a_null_one_and_comes_last_in_an_answer(org: FakeOrg) -> None:
@@ -1060,15 +1067,15 @@ SALESFORCE_FILE = SALESFORCE_FILE[:SALESFORCE_FILE.index("```")]
 
 def test_the_salesforce_file_the_docs_give_loads() -> None:
     source = source_of("salesforce", SALESFORCE_FILE)
-    assert source.settings["objects"]["Account"]["into"] == "accounts"
+    assert source.settings["objects"]["Account"]["identity"]["salesforce_id"] == "Id"
 
 
 @pytest.mark.parametrize(("old", "new", "line"), [
     ("    fields: { owner: OwnerId", "    feilds: { owner: OwnerId",
-     ("line 12: objects.Account.feilds is not a key a source of kind salesforce reads: delete it, or fix its "
-      "spelling (into, identity, fields)")),
+     ("line 11: objects.Account.feilds is not a key a source of kind salesforce reads: delete it, or fix its "
+      "spelling (identity, fields)")),
     ("    fields: { account: AccountId", "    feilds: { account: AccountId",
-     "line 16: objects.Contact.feilds is not a key a source of kind salesforce reads"),
+     "line 14: objects.Contact.feilds is not a key a source of kind salesforce reads"),
     ("  default_currency: USD", "  default_curency: USD", "line 7: opportunities.default_curency is not a key"),
 ])
 def test_a_misspelt_key_under_objects_or_opportunities_is_refused_at_load(old: str, new: str,

@@ -89,21 +89,21 @@ def test_a_pass_on_a_fresh_gtm_workspace_is_quiet_and_extracts_nothing(tmp_path:
 def test_the_documented_file_reads_as_the_file_the_template_laid_down_before(tmp_path: Path) -> None:
     (tmp_path / "salesforce.yaml").write_text(documented(), encoding="utf-8")
     source = read_source(tmp_path / "salesforce.yaml")
-    assert source.kind == "salesforce" and source.window.behind == "90d"
+    assert source.kind == "salesforce" and source.ingest == ("last_90_days",)
     assert source.settings["org"] == "work"
     assert source.settings["opportunities"] == {"default_currency": "USD"}
     assert sorted(source.settings["objects"]) == ["Account", "Contact", "User"]
 
 
-def _workspace(root: Path, text: str, run: ScriptedRun) -> tuple[Cerebro, Any]:
+def _workspace(root: Path, text: str, run: ScriptedRun, rows: dict[str, Any] | None = None) -> tuple[Cerebro, Any]:
     """A gtm workspace with `sources/salesforce.yaml` written as `text`, its curators taken out so the articles below
-    stand for what they admit, and the stand-in org in place of the CLI's login."""
+    stand for what they admit, and the stand-in org, holding `rows` or its seed, in place of the CLI's login."""
     scaffold.init(root, template="gtm", environ={})
     (root / "sources" / "salesforce.yaml").write_text(text, encoding="utf-8")
     for curator in (root / "agents").glob("*/curator.md"):
         curator.unlink()
     shutil.rmtree(root / "agents" / "digests")  # it lists the other collections, and reads no record
-    crm = make(FakeOrg(seed()), source=read_source(root / "sources" / "salesforce.yaml"))
+    crm = make(FakeOrg(rows or seed()), source=read_source(root / "sources" / "salesforce.yaml"))
     workspace = Cerebro(root, store=MemoryStore(), extraction=FakeExtraction(), secrets=FakeSecrets(),
                         connectors=[crm], clock=lambda: NOW, agent_run=run)
     workspace.sf_run = refuse_sf
@@ -128,14 +128,13 @@ def test_once_a_person_adds_the_documented_file_a_pass_is_clean_and_writes_no_so
 def test_a_file_with_its_kind_alone_reads_the_defaults_and_gives_no_account_a_summary(tmp_path: Path) -> None:
     workspace, crm = _workspace(tmp_path, "kind: salesforce\n", ScriptedRun(cited))
     source = read_source(tmp_path / "sources" / "salesforce.yaml")
-    assert source.settings == {} and source.behind().days == 90 and crm.org == ""
+    assert source.settings == {} and source.floor() == ("last_90_days",) and crm.org == ""
     assert crm.currency == "USD"
-    assert {name: (m.into, m.identity, m.fields) for name, m in crm.objects.items()} == {
-        "Account": ("accounts", {"salesforce_id": "Id", "name": "Name", "aliases": "Website"},
+    assert {name: (m.identity, m.fields) for name, m in crm.objects.items()} == {
+        "Account": ({"salesforce_id": "Id", "name": "Name", "domain": "Website"},
                     {"owner": "OwnerId", "industry": "Industry", "website": "Website"}),
-        "Contact": ("people", {"salesforce_id": "Id", "name": "Name", "email": "Email"},
-                    {"account": "AccountId", "title": "Title"}),
-        "User": ("people", {"salesforce_id": "Id", "name": "Name", "email": "Email"}, {"title": "Title"})}
+        "Contact": ({"salesforce_id": "Id", "name": "Name", "email": "Email"}, {"account": "AccountId", "title": "Title"}),
+        "User": ({"salesforce_id": "Id", "name": "Name", "email": "Email"}, {"title": "Title"})}
     with workspace:
         assert workspace.run_once().failed == {}
         assert workspace.store.article("opportunities/acme-corp-renewal").properties == {}
@@ -175,10 +174,13 @@ class Keeping(Recording):
         return done
 
 
-def test_once_a_person_adds_the_documented_file_the_deal_agent_keeps_its_fields_and_the_report_sees_the_deals(
+def test_with_the_documented_file_and_default_window_all_a_deal_keeps_its_fields_however_old_and_the_report_sees_it(
         tmp_path: Path) -> None:
     run = Keeping()
-    workspace, _ = _workspace(tmp_path, documented(), run)
+    rows = seed()
+    platform = next(row for row in rows["Opportunity"] if row["Name"] == "Initech platform")
+    platform["LastModifiedDate"] = platform["SystemModstamp"] = "2025-09-01T12:00:00.000+0000"  # over a year untouched
+    workspace, _ = _workspace(tmp_path, documented() + "default_window: all\n", run, rows)  # as the page says to
     for id, _, _ in ARTICLES[2:]:  # each deal linked to its account, as its curator admits it
         account = INITECH if "initech" in id else ACME
         workspace.store.set_field(id, "linked", Property([account], YOU, "2026-10-01T00:00:00Z"))

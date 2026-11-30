@@ -23,6 +23,7 @@ from cerebro.cli import main
 from cerebro.clock import stamp
 from cerebro.facts import ExtractionFailed
 from cerebro.fakes import FakeExtraction
+from cerebro.lookup import reads
 from cerebro.records import CLAIMED, RETRY, TOLD
 
 HOLDER = """
@@ -168,7 +169,7 @@ def test_a_clock_set_back_an_hour_leaves_a_live_holder_its_claim_and_takes_a_dea
 
 
 @pytest.mark.parametrize("finished", [True, False])
-def test_a_holder_that_lost_its_claim_while_stopped_neither_links_nor_takes_back_another_holders_fact(
+def test_a_holder_that_lost_its_claim_while_stopped_neither_keeps_its_facts_nor_takes_back_another_holders_fact(
         tmp_path: Path, finished: bool) -> None:
     harbor(tmp_path)
     teller = holder(tmp_path, "", 1.0)
@@ -193,7 +194,7 @@ def test_a_holder_that_lost_its_claim_while_stopped_neither_links_nor_takes_back
             layer._load()
             if finished:
                 assert [f.text for f in layer.facts(record=id)] == [SAID]
-            assert len(workspace.store.facts_of("projects/harbor")) == (1 if finished else 0)
+            assert len(reads(workspace.store, layer, "projects/harbor")) == (1 if finished else 0)
             assert workspace.store.state(RETRY) == ([] if finished else [id])
             assert (workspace.store.state(CLAIMED) or {}).get(id, {}).get("by") in (None if finished else "a pass",)
     finally:
@@ -268,7 +269,7 @@ def taken_over(workspace: Any, layer: Any) -> None:
     extract_told(workspace.store, layer, workspace.store.record(id), stamp(workspace.clock()))
 
 
-@pytest.mark.parametrize("when", ["in the model call", "before the model call", "before the linking write"])
+@pytest.mark.parametrize("when", ["in the model call", "before the model call", "before the settling write"])
 def test_a_holder_whose_claim_was_taken_over_leaves_the_new_holders_facts_alone_and_none_of_its_own(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, when: str) -> None:
     from contextlib import contextmanager
@@ -297,7 +298,6 @@ def test_a_holder_whose_claim_was_taken_over_leaves_the_new_holders_facts_alone_
     result = workspace.tell(YOU, TWO, "projects/harbor", "fact")
     current = layer.facts(record=result.record)
     assert sorted(f.text for f in current) == sorted(TWO.split("\n\n"))
-    assert sorted(workspace.store.facts_of("projects/harbor")) == sorted(f.id for f in current)
     assert layer.n == (1 if when == "before the model call" else 2)
     assert result.notes == [(f"Kept {result.record}; its extraction was held up past its claim, so another process "
                              "took it over and gave its facts.")]
@@ -312,7 +312,35 @@ def test_a_record_taken_back_while_its_holder_was_held_up_past_its_claim_keeps_n
     workspace = in_memory(tmp_path, layer)
     layer.before = lambda: retract(workspace.store, layer, YOU, lapsed(workspace), "said in error")
     result = workspace.tell(YOU, TWO, "projects/harbor", "fact")
-    assert layer.facts(record=result.record) == [] and workspace.store.facts_of("projects/harbor") == []
+    assert layer.facts(record=result.record) == []
     assert result.notes == [(f"Kept {result.record}; its extraction was held up past its claim, and it was taken "
                              "back meanwhile, so none of its facts stand.")]
     assert workspace.store.state(RETRY) == [] and not workspace.store.state(CLAIMED)
+
+
+def test_a_holder_whose_claim_was_taken_takes_back_no_fact_another_record_states(tmp_path: Path) -> None:
+    from cerebro.facts import Extracted, Quote
+
+    class Restates(FakeExtraction):  # the tell says again what a note said, and the layer gives back the note's fact
+        before: Any = None
+
+        def extract(self, record: Record) -> Any:
+            if record.source != TOLD:
+                return super().extract(record)
+            self.before()
+            [said] = self.by_record["n1"]
+            said.quotes.append(Quote(record.body or "", at=record.at, record=record.id))
+            return Extracted([said])
+
+    layer = Restates()
+    layer.extract(Record(id="n1", source="notes", revision="1", at="2026-11-01T09:00:00Z", body=SAID))
+    workspace = in_memory(tmp_path, layer)
+
+    def taken() -> None:  # another pass holds the claim now, and has not extracted the record yet
+        id = workspace.store.state(RETRY)[-1]
+        workspace.store.set_state(CLAIMED, {id: {"by": "a pass", "host": "elsewhere.example", "pid": 1,
+                                                 "until": stamp(workspace.clock() + timedelta(minutes=20))}})
+
+    layer.before = taken
+    workspace.tell(YOU, SAID, "projects/harbor", "fact")
+    assert [f.status for f in layer.by_record["n1"]] == ["current"]

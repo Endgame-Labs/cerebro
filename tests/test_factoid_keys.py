@@ -15,6 +15,7 @@ import pytest
 
 from cerebro.connector import Record
 from cerebro.facts import ExtractionFailed, FactoidExtraction
+from cerebro.fakes import MemoryStore
 from cerebro.models import ModelSpec
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "checks"))
@@ -57,7 +58,7 @@ def _call(handler: FactoidExtraction) -> None:
 
 BUILDERS: dict[str, Callable[[Path], Any]] = {
     "checks/facts_live.py": lambda folder: facts_live.build(folder, SPEC),
-    "FactoidExtraction with no key reader": lambda folder: FactoidExtraction(folder, SPEC),
+    "FactoidExtraction with no key reader": lambda folder: FactoidExtraction(folder, SPEC, store=MemoryStore()),
 }
 
 

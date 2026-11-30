@@ -36,11 +36,11 @@ def _refused(tmp_path: Path, text: str) -> str:
     ("port: 1e3\n", ("port",), 1000),
     ("port: 0o17\n", ("port",), 15),
     ("port: 017\n", ("port",), 15),
-    ("budget: { daily_usd: 1e3 }\n", ("budget", "daily_usd"), 1000.0),
-    ("budget: { daily_usd: 0o17 }\n", ("budget", "daily_usd"), 15),
+    ("budget: { extraction_daily_usd: 1e3 }\n", ("budget", "extraction_daily_usd"), 1000.0),
+    ("budget: { extraction_daily_usd: 0o17 }\n", ("budget", "extraction_daily_usd"), 15),
     ("budget: { first_run_usd: 1e3 }\n", ("budget", "first_run_usd"), 1000.0),
-    ("budget: { daily_usd: 1_000 }\n", ("budget", "daily_usd"), 1000),
-    ("budget: { daily_usd: 0x10 }\n", ("budget", "daily_usd"), 16),
+    ("budget: { extraction_daily_usd: 1_000 }\n", ("budget", "extraction_daily_usd"), 1000),
+    ("budget: { extraction_daily_usd: 0x10 }\n", ("budget", "extraction_daily_usd"), 16),
     ("compile: { concurrency: 017 }\n", ("compile", "concurrency"), 17),
     ("compile: { concurrency: +8 }\n", ("compile", "concurrency"), 8),
     ("timezone: ''\n", ("timezone",), None),
@@ -48,10 +48,10 @@ def _refused(tmp_path: Path, text: str) -> str:
     ("schedule: { sources: ~, articles: null }\n", ("schedule", "sources"), None),
     ("schedule: { articles: '15m ' }\n", ("schedule", "articles"), "15m "),
     ("timezone:\tUTC\n", ("timezone",), "UTC"),
-    ("budget: { daily_usd:\t5 }\n", ("budget", "daily_usd"), 5),
-    ("budget:\n  daily_usd:\t5\n", ("budget", "daily_usd"), 5),
+    ("budget: { extraction_daily_usd:\t5 }\n", ("budget", "extraction_daily_usd"), 5),
+    ("budget:\n  extraction_daily_usd:\t5\n", ("budget", "extraction_daily_usd"), 5),
     ("timezone: UTC\t# the zone\n", ("timezone",), "UTC"),
-    ("caps: &c { daily_usd: 5 }\n", None, None),
+    ("caps: &c { extraction_daily_usd: 5 }\n", None, None),
     (JOBS.replace("effort: low", "effort: ''"), ("models", "extraction", "effort"), None),
     ("min_grounding: 0.75\n", ("min_grounding",), 0.75),
     ("search: { rerank: off }\n", ("search", "rerank"), False),
@@ -78,8 +78,8 @@ def test_a_merge_key_brings_in_the_keys_of_its_map_and_the_keys_beside_it_win(tm
         "models:\n  extraction: &e { provider: fireworks, model: glm-5p3-flash, effort: low }\n"
         "  decision: { provider: fireworks, model: rune }\n  compilation: { <<: *e, model: glm-5p3, effort: high }\n")
     assert load(tmp_path, trusted=True).models["compilation"].model == "glm-5p3"
-    found = _settings(tmp_path, "budget: { <<: [ { daily_usd: 1 }, { daily_usd: 2, first_run_usd: 3 } ] }\n")
-    assert found["budget"] == {"daily_usd": 1, "first_run_usd": 3}
+    found = _settings(tmp_path, "budget: { <<: [ { extraction_daily_usd: 1 }, { extraction_daily_usd: 2, first_run_usd: 3 } ] }\n")
+    assert found["budget"] == {"extraction_daily_usd": 1, "first_run_usd": 3}
 
 
 @pytest.mark.parametrize(("text", "line", "says"), [
@@ -87,8 +87,8 @@ def test_a_merge_key_brings_in_the_keys_of_its_map_and_the_keys_beside_it_win(tm
     ("compile: { concurrency: 0x10 }\n", 1, "compile.concurrency is '0x10': write a whole number from 1 to 64"),
     ("compile: { concurrency: 1_0 }\n", 1, "compile.concurrency is '1_0': write a whole number from 1 to 64"),
     ("compile: { concurrency: 0b101 }\n", 1, "compile.concurrency is '0b101': write a whole number from 1 to 64"),
-    ("budget: { daily_usd: 1e400 }\n", 1, "budget.daily_usd is '1e400'"),
-    ("budget: { daily_usd: yes }\n", 1, "budget.daily_usd is 'yes'"),
+    ("budget: { extraction_daily_usd: 1e400 }\n", 1, "budget.extraction_daily_usd is '1e400'"),
+    ("budget: { extraction_daily_usd: yes }\n", 1, "budget.extraction_daily_usd is 'yes'"),
     ("timezone: 2024-01-01\n", 1, "timezone is '2024-01-01', which is no time zone"),
     ("schedule: { sources: '15m ' }\n", 1, "schedule.sources: '15m ' is not a duration"),
     ("schedule: { sources: 106752d }\n", 1, "schedule.sources: '106752d' is longer than a duration can be"),
@@ -113,7 +113,7 @@ def test_the_longest_duration_loads() -> None:
 
 
 @pytest.mark.parametrize(("text", "line"), [("id: w-1\ntimezone:\tUTC\n", 2), ("store: { path:\tx.db }\n", 1),
-                                            ("id: w-1\nbudget: { <<: { daily_usd: 5 } }\n", 2)])
+                                            ("id: w-1\nbudget: { <<: { extraction_daily_usd: 5 } }\n", 2)])
 def test_a_file_the_trust_check_cannot_read_is_refused_while_it_names_an_id_or_a_store(
         tmp_path: Path, text: str, line: int) -> None:
     said = _refused(tmp_path, text)
@@ -122,8 +122,8 @@ def test_a_file_the_trust_check_cannot_read_is_refused_while_it_names_an_id_or_a
 
 
 def test_a_tab_after_a_colon_loads_in_a_file_with_no_id_or_store(tmp_path: Path) -> None:
-    assert _settings(tmp_path, "timezone:\tUTC\nbudget: { daily_usd:\t5 }\n") == {"timezone": "UTC",
-                                                                                 "budget": {"daily_usd": 5}}
+    assert _settings(tmp_path, "timezone:\tUTC\nbudget: { extraction_daily_usd:\t5 }\n") == {"timezone": "UTC",
+                                                                                 "budget": {"extraction_daily_usd": 5}}
 
 
 @pytest.mark.parametrize(("text", "value"), [("id: 017\n", 15), ("id: w-1\n", "w-1"), ("store: { path: 017 }\n", 15)])
@@ -134,13 +134,13 @@ def test_id_and_store_keep_the_value_the_trust_check_reads(tmp_path: Path, text:
 
 # Of a key given twice and other faults, the first named is the one the checks reach first.
 @pytest.mark.parametrize(("text", "line", "says"), [
-    ("port: abc\nbudget: { daily_usd: 5, daily_usd: 6 }\n", 1, "port is 'abc'"),
-    ("budget: { daily_usd: 5, daily_usd: 6 }\nport: abc\n", 1, 'the key "daily_usd" is given twice, first on line 1'),
-    ("budget: { daily_usd: 0 }\nport: 1\nport: 2\n", 3, 'the key "port" is given twice, first on line 2: keep one'),
+    ("port: abc\nbudget: { extraction_daily_usd: 5, extraction_daily_usd: 6 }\n", 1, "port is 'abc'"),
+    ("budget: { extraction_daily_usd: 5, extraction_daily_usd: 6 }\nport: abc\n", 1, 'the key "extraction_daily_usd" is given twice, first on line 1'),
+    ("budget: { extraction_daily_usd: 0 }\nport: 1\nport: 2\n", 3, 'the key "port" is given twice, first on line 2: keep one'),
     ("bogus: 1\nport: 1\nport: 2\n", 1, 'unknown key "bogus": delete it, or fix its spelling'),
     ("timezone: UTC\nport: 1\nport: 2\ntimezone: UTC\n", 4, 'the key "timezone" is given twice'),
-    ("budget: { daily_usd: 5, daily_usd: 6 }\ncompile: { concurrency: 0 }\n", 2, "compile.concurrency is 0"),
-    ("compile: { concurrency: 0 }\nbudget: { daily_usd: 5, daily_usd: 6 }\n", 1, "compile.concurrency is 0"),
+    ("budget: { extraction_daily_usd: 5, extraction_daily_usd: 6 }\ncompile: { concurrency: 0 }\n", 2, "compile.concurrency is 0"),
+    ("compile: { concurrency: 0 }\nbudget: { extraction_daily_usd: 5, extraction_daily_usd: 6 }\n", 1, "compile.concurrency is 0"),
     ("schedule: { sources: 15m, sources: 1h, settle: soon }\n", 1, 'the key "sources" is given twice'),
     ("schedule:\n  settle: soon\n  sources: { a: 1, a: 2 }\n", 2, "schedule.settle: 'soon'"),
     ("port: abc\nschedule: { sources: 1m, sources: 2m }\n", 1, "port is 'abc'"),
@@ -157,7 +157,7 @@ def test_a_key_given_twice_is_named_in_order_with_the_other_faults(tmp_path: Pat
     ("schedule:\n  sources:\n    x: 1\n", 3, "schedule.sources:"),
     ("schedule:\n  articles:\n    - 4h\n", 3, "schedule.articles:"),
     ("compile:\n  concurrency:\n    - 4\n", 3, "compile.concurrency is [4]"),
-    ("budget:\n  daily_usd:\n    x: 1\n", 3, "budget.daily_usd is {'x': 1}"),
+    ("budget:\n  extraction_daily_usd:\n    x: 1\n", 3, "budget.extraction_daily_usd is {'x': 1}"),
     ("models:\n  extraction:\n    - a\n", 3, "models.extraction is not a map"),
     ("timezone:\n  - UTC\n", 1, "timezone is ['UTC']"),
     ("compile:\n  - 4\n", 1, "compile is not a map"),
@@ -169,11 +169,11 @@ def test_a_list_or_a_map_where_a_value_goes_is_named_at_the_line_of_its_key(
 
 @pytest.mark.parametrize(("text", "line", "says"), [
     ("timezone: &z UTC\nport: *z\n", 1, "port is 'UTC'"),
-    ("compile: &c\n  concurrency: x\nbudget:\n  daily_usd: *c\n", 2, "compile.concurrency is 'x'"),
+    ("compile: &c\n  concurrency: x\nbudget:\n  extraction_daily_usd: *c\n", 2, "compile.concurrency is 'x'"),
     ("caps: &c { concurrency: x }\n", 1, 'unknown key "caps": delete it, or fix its spelling'),
     ("x: &a abc\nschedule:\n  sources: *a\n", 1, 'unknown key "x": delete it, or fix its spelling'),
-    ("budget: &b { daily_usd: 5 }\ncompile: *b\n", 1, 'unknown key "daily_usd": delete it, or fix its spelling'),
-    ("budget: &b\n  daily_usd: 5\n  first_run_usd: 5\nschedule: *b\n", 2, 'unknown key "daily_usd": delete it, or fix its spelling'),
+    ("budget: &b { extraction_daily_usd: 5 }\ncompile: *b\n", 1, 'unknown key "extraction_daily_usd": delete it, or fix its spelling'),
+    ("budget: &b\n  extraction_daily_usd: 5\n  first_run_usd: 5\nschedule: *b\n", 2, 'unknown key "extraction_daily_usd": delete it, or fix its spelling'),
     ("schedule: &s { sources: 15m }\nmodels:\n  extraction: *s\n", 1, 'unknown key "sources": delete it, or fix its spelling'),
     ("serve: &v { interval: 30 }\ncompile:\n  <<: *v\n", 1, 'unknown key "interval": delete it, or fix its spelling'),
 ])
@@ -187,7 +187,7 @@ def test_a_tab_in_the_indent_is_named_on_its_own_line(tmp_path: Path) -> None:
     assert said == "settings.yaml is not YAML at line 3: a tab stands where YAML wants a space: write a space in place of the tab", said
 
 
-@pytest.mark.parametrize("text", ["port: " + "9" * 5000 + "\n", "budget: { daily_usd: " + "9" * 5000 + " }\n",
+@pytest.mark.parametrize("text", ["port: " + "9" * 5000 + "\n", "budget: { extraction_daily_usd: " + "9" * 5000 + " }\n",
                                   "schedule: { sources: " + "9" * 5000 + "d }\n"])
 def test_a_number_of_any_length_is_refused_in_one_line(tmp_path: Path, text: str) -> None:
     said = _refused(tmp_path, text)
@@ -232,10 +232,10 @@ def test_a_value_its_tag_does_not_fit_is_named_at_its_line(tmp_path: Path, text:
 
 
 @pytest.mark.parametrize(("text", "path", "value"), [
-    ("budget: { daily_usd: !!null 5 }\n", ("budget", "daily_usd"), None),
+    ("budget: { first_run_usd: !!null 5 }\n", ("budget", "first_run_usd"), None),
     ("compile: { concurrency: !!null 4747 }\n", ("compile", "concurrency"), None),
     ("compile: { concurrency: !!int 5 }\n", ("compile", "concurrency"), 5),
-    ("budget: { daily_usd: !!float 5 }\n", ("budget", "daily_usd"), 5.0),
+    ("budget: { extraction_daily_usd: !!float 5 }\n", ("budget", "extraction_daily_usd"), 5.0),
     ("timezone: !!str UTC\n", ("timezone",), "UTC"),
     ("timezone: !!str\tUTC\n", ("timezone",), "UTC"),
 ])
@@ -246,7 +246,7 @@ def test_a_tagged_value_reads_as_its_tag_says(tmp_path: Path, text: str, path: t
     assert found == value and type(found) is type(value)
 
 
-@pytest.mark.parametrize("text", ["schedule: { settle: !!bool 1 }\n", "port: !!int x-\n", "budget: { daily_usd: !!int x }\n"])
+@pytest.mark.parametrize("text", ["schedule: { settle: !!bool 1 }\n", "port: !!int x-\n", "budget: { extraction_daily_usd: !!int x }\n"])
 def test_a_tag_yaml_1_1_cannot_build_is_refused_in_one_line(tmp_path: Path, text: str) -> None:
     assert _refused(tmp_path, text).startswith("settings.yaml: line 1: ")
 
@@ -289,7 +289,7 @@ def test_the_line_is_named_for_a_nested_anchor_a_models_list_and_a_key_that_is_n
 
 
 @pytest.mark.parametrize(("text", "says"), [
-    ("budget: &b\n  daily_usd: 5\n  <<: *b\n", "settings.yaml is not YAML at line 3: an anchor holds itself"),
+    ("budget: &b\n  extraction_daily_usd: 5\n  <<: *b\n", "settings.yaml is not YAML at line 3: an anchor holds itself"),
     ("port: 1\x00\n", "settings.yaml is not YAML"),
     ("schedule:\n  articles: |\n    \t4h\n", "settings.yaml is not YAML at line 3: found a tab character where an indentation"),
 ])
@@ -298,13 +298,13 @@ def test_a_file_that_does_not_read_is_refused_in_plain_words(tmp_path: Path, tex
     assert said.startswith(says) and "YAML at it" not in said and "YAML at its" not in said, said
 
 
-@pytest.mark.parametrize(("block", "line"), [("budget: { daily_usd: *s }\n", 3), ("budget:\n  first_run_usd: *s\n", 4),
+@pytest.mark.parametrize(("block", "line"), [("budget:\n  first_run_usd: *s\n", 4),
                                             ("compile:\n  concurrency:\n    *s\n", 5)])
 def test_a_number_read_from_its_own_node_is_named_at_the_alias(tmp_path: Path, block: str, line: int) -> None:
     said = _refused(tmp_path, "models:\n  extraction: { provider: fireworks, model: &s soon }\n" + block)
     assert said.startswith(f"settings.yaml: line {line}: "), said
 
 
-@pytest.mark.parametrize("text", ["port: &n 50\nbudget: { daily_usd: *n }\n", "port: &n 5\ncompile: { concurrency: *n }\n"])
+@pytest.mark.parametrize("text", ["port: &n 50\nbudget: { extraction_daily_usd: *n }\n", "port: &n 5\ncompile: { concurrency: *n }\n"])
 def test_a_good_number_behind_an_alias_is_taken(tmp_path: Path, text: str) -> None:
     assert _settings(tmp_path, text)

@@ -6,7 +6,7 @@ A lifetime owner's manual and maintenance wiki for homeowners restoring a 1924 c
 
 ```text
 home-stewardship/
-├── settings.yaml              # models, $5 daily cap, America/Los_Angeles time zone
+├── settings.yaml              # models, $5 a day for each job, America/Los_Angeles time zone
 ├── workspace.md               # property context for 418 Cedar Hill Road
 ├── profile.md                 # homeowner profile for Nora Takahashi
 ├── extensions.py              # loads the bundled chores app
@@ -58,7 +58,7 @@ To rebuild the bundled SQLite database from scratch, run `python3 scripts/build_
 | Curators that filter out noise | `agents/systems/curator.md`, `agents/contractors/curator.md`, `agents/garden/curator.md` |
 | Composed articles from subagents | `agents/systems/article.md` and `agents/systems/subagents/` |
 | Custom fact kinds with extraction guidance | `facts/kinds.py` |
-| CSV row source with `into:`, `identity:`, and `fields:` | `sources/registry.yaml`, `registry/appliances.csv`, `registry/meter-readings.csv` |
+| CSV row source with `identity:` and `fields:` | `sources/registry.yaml`, `registry/appliances.csv`, `registry/meter-readings.csv` |
 | Read-only SQLite `database` source and `sql` evidence | `sources/expenses.yaml`, `agents/systems/subagents/service-history.md`, `agents/digests/seasonal-calendar.md` |
 | Custom app with `@mcp_tool`, `@evidence`, and custom record kind | `apps/chores/app.py`, `extensions.py` |
 | Front matter `override` queried with `next_30_days` and `order_by:` | `agents/systems/subagents/upcoming-work.md`, `agents/digests/seasonal-calendar.md` |

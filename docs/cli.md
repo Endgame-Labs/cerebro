@@ -10,7 +10,7 @@ cerebro status --workspace ~/wikis/team-wiki
 
 | Command | What it does |
 |---|---|
-| `cerebro init [folder]` | Makes a workspace. `--template gtm` starts from the [gtm template](templates/gtm.md). |
+| `cerebro init [folder]` | Makes a workspace. It asks for a daily budget for fact extraction and one for article compilation, $25 each, or takes them from `--extraction-daily-usd` and `--compilation-daily-usd`. `--template gtm` starts from the [gtm template](templates/gtm.md). With no options at a terminal, once your keys are set and it has something to read, it asks last how many days the first run previews before you approve its list, 14 by default, then runs the first pass. With any option it does not ask: `--preview-days 30` sets the days, a whole number from 1 to 36500, and with none the first run previews 14 days. |
 | `cerebro trust [folder]` | Trusts a workspace you cloned or copied, so Cerebro will run it |
 | `cerebro secrets set <name>` | Keeps a key, such as `fireworks`, asking for it without showing it |
 | `cerebro secrets list` | Lists the names of the keys kept, never the values |
@@ -47,9 +47,9 @@ cerebro status --workspace ~/wikis/team-wiki
 | Command | What it does |
 |---|---|
 | `cerebro serve` | Keeps the wiki current and serves it over HTTP |
-| `cerebro serve --once` | Runs one pass, then stops |
+| `cerebro serve --once` | Runs one pass, then stops. On a first run, it writes what you approved from the preview, and the next pass reads the rest |
 | `cerebro mcp` | Serves the wiki to one MCP client that starts it |
-| `cerebro status` | Shows what the wiki holds, each agent's last run, and what today cost |
+| `cerebro status` | Shows what the wiki holds, what each source reads, each agent's last run, and what today cost |
 
 [Runs](runs.md) and [MCP](mcp.md) have the details.
 
@@ -59,8 +59,8 @@ cerebro status --workspace ~/wikis/team-wiki
 |---|---|
 | `cerebro review` | Opens what agents propose at a terminal, to approve what you select or reject one. With `--plain`, asks about each |
 | `cerebro review --accept-from <curator file>` | Accepts everything one curator proposed, and asks nothing |
-| `cerebro admit <collection>/<name>` | Asks for an article in a collection that has a curator. Its curator makes it on its next run. |
-| `cerebro archive <collection>/<name>` | Asks to take an article out. Its curator archives it on its next run, and `cerebro admit` brings it back. |
+| `cerebro admit <collection>/<slug> --title "<name>"` | Adds an article at once, at a path in slug form such as `projects/atlas`. `--identity project=Atlas` gives it a key, and can repeat. |
+| `cerebro archive <collection>/<slug>` | Takes an article out at once. `cerebro admit` brings it back. |
 
 ## Connect agents
 
@@ -106,6 +106,12 @@ questions:
 $ cerebro eval atlas.yaml --no-model
 atlas: questions, 2 cases, judge none: rules alone, score 1.00
 evaluation: 0 decision calls, 0 input and 0 output tokens, $0.0000, 0.0s
+```
+
+Cerebro reads the suite's path from the folder you run the command in, not from the workspace. From another folder, give the suite's full path along with `--workspace`:
+
+```sh
+cerebro eval ~/wikis/team-wiki/atlas.yaml --workspace ~/wikis/team-wiki
 ```
 
 Without `--no-model`, the decision model judges each answer against `judge`. Evals have their own daily cap, $2 unless `settings.yaml` says otherwise.

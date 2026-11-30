@@ -1,17 +1,18 @@
-"""One live run of the gtm accounts curator on real models, to see that it binds the keys its sources issue: a gtm
-workspace in a temporary folder with a daily cap of $1, three accounts already in the working set, one of them with a
-wrong channel, the curator's admits landing on its own, and stand-in
-Slack, GitHub and Linear sources that answer fetch from made-up rows. Nothing outside this machine is contacted but the
-models. Not part of the test suite: it calls real models and costs some cents.
+"""One live run of the gtm accounts curator on real models, to see that it gives accounts the keys its sources issue: a
+gtm workspace in a temporary folder with a cap of $1 a day for each job, three accounts already in the working set, one
+of them with a wrong channel, the curator's admits landing on its own, and stand-in Slack, GitHub and Linear sources
+that answer fetch from made-up rows. Nothing outside this machine is contacted but the models. Not part of the test
+suite: it calls real models and costs some cents.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_keys.py
 
 The rows are a labelled set: a channel, a repository
-and a project that each belong to one account, a repository that belongs to two, and rows that belong to several
-accounts or to none. Halvorsen Marine starts with the random channel, which the set expects taken off. It prints each
-fetch and admit the curator made and each bind its proposals hold, then the binds right, wrong and missed, the wrong
-values taken off, admits and links refused, and what the run cost, then PASS, or FAIL with every reason. It passes only
-when every bind the set expects is proposed and no other, and the wrong value is gone. It never prints a key.
+and a project that each belong to one account, a repository that belongs to two, which both accounts take as a key,
+and rows that belong to several accounts or to none. Halvorsen Marine starts with the random channel, which the set
+expects taken off. It reads each account's keys as the run leaves them, whatever acts gave them, and prints each fetch
+the curator made and each source key an account has, then the keys right, wrong and missed, the wrong values taken
+off, the curator's acts refused, and what the run cost, then PASS, or FAIL with every reason. It passes only when each
+account has every key the set gives it and no other source key, and the wrong value is gone. It never prints a key.
 """
 
 from __future__ import annotations
@@ -35,7 +36,6 @@ from cerebro.caller import Caller
 from cerebro.connector import Listing, QuestionError, Record
 from cerebro.connectors import github, linear, slack
 from cerebro.fakes import FakeConnector
-from cerebro.records import proposals
 
 ACCOUNTS = {"accounts/halvorsen-marine": ("Halvorsen Marine", "halvorsen.example"),
             "accounts/pellucid-bio": ("Pellucid Bio", "pellucid.example"),
@@ -56,15 +56,14 @@ PROJECTS = [  # name, description, the account it belongs to or ""
     ("Pellucid onboarding", "Getting the Pellucid Bio lab live on the platform", "accounts/pellucid-bio"),
     ("Q3 infra", "Database upgrades and the new build cache", ""),
 ]
-KEYS = ("slack_channels", "github_repos", "linear_projects", "linear_issues")
-WRONG = ("accounts/halvorsen-marine", "slack_channels", "C03RAND")  # the random channel, on an account from the start
+KEYS = ("slack_channel", "github_repos", "linear_projects", "linear_issues")
+WRONG = ("accounts/halvorsen-marine", "slack_channel", "C03RAND")  # the random channel, on an account from the start
 
 
-def standin(name: str, kind: Any, keys: Mapping[str, int], rows: dict[str, list[Record]]) -> FakeConnector:
-    """A source of `name` that answers the questions of `kind`'s module it has rows for, and issues `keys`."""
+def standin(name: str, kind: Any, rows: dict[str, list[Record]]) -> FakeConnector:
+    """A source of `name` that answers the questions of `kind`'s module it has rows for."""
 
     class Standin(FakeConnector):
-        IDENTITY_KEYS: ClassVar[Mapping[str, int]] = keys
         questions: ClassVar[Mapping[str, str]] = {q: kind.QUESTIONS[q] for q in rows}
 
         def ask(self, question: str, params: Mapping[str, Any] | None = None, *, limit: int = 25) -> Listing:
@@ -80,24 +79,24 @@ def sources() -> list[FakeConnector]:
         return Record(id=id, source="", revision="", keys={key: values}, fields=fields)
 
     return [
-        standin("slack", slack, slack.SlackConnector.IDENTITY_KEYS, {"channels": [
-            row(id, "slack_channels", [id, name], name=name, topic=topic, purpose=purpose, shared=False)
+        standin("slack", slack, {"channels": [
+            row(id, "slack_channel", [id, name], name=name, topic=topic, purpose=purpose, shared=False)
             for id, name, topic, purpose, _ in CHANNELS]}),
-        standin("github", github, github.GithubConnector.IDENTITY_KEYS, {"repositories": [
+        standin("github", github, {"repositories": [
             row(repo, "github_repos", [repo], name=repo, description=text, archived=False)
             for repo, text, _ in REPOS]}),
-        standin("linear", linear, linear.LinearConnector.IDENTITY_KEYS, {"projects": [
+        standin("linear", linear, {"projects": [
             row(f"project:{name}", "linear_projects", [name], name=name, description=text, state="started")
             for name, text, _ in PROJECTS]}),
     ]
 
 
 def expected() -> dict[tuple[str, str], set[str]]:
-    """Each bind the set expects, as (account, key) with the spellings of the one value that make it."""
+    """Each key the set gives an account, as (account, key) with the spellings of the one value that make it."""
     want: dict[tuple[str, str], set[str]] = {}
     for id, name, _, _, account in CHANNELS:
         if account:
-            want[(account, "slack_channels:" + id)] = {id.casefold(), name.casefold()}
+            want[(account, "slack_channel:" + id)] = {id.casefold(), name.casefold()}
     for repo, _, accounts in REPOS:
         for account in accounts:
             want[(account, "github_repos:" + repo)] = {repo.casefold()}
@@ -107,20 +106,12 @@ def expected() -> dict[tuple[str, str], set[str]]:
     return want
 
 
-def binds(workspace: Cerebro) -> list[tuple[str, str, str]]:
-    """Each source key value the curator's proposals bind to an account, as (account, key, value): what an admit
-    holds, and what a link added."""
+def keyed(workspace: Cerebro) -> list[tuple[str, str, str]]:
+    """Each source key value an account in the working set has as the run leaves it, as (account, key, value)."""
     found = []
-    for row in proposals(workspace.store):
-        if row.kind == "article.link":
-            added = (row.applied.get("keys") or {}).get("added") or {}
-            found += [(row.target, key, str(v).strip().lstrip("#").casefold())
-                      for key, values in added.items() if key in KEYS for v in values]
-        if row.kind != "article.admit":
-            continue
-        for article in row.payload.get("articles") or [row.target]:
-            found += [(article, key, str(v).strip().lstrip("#").casefold())
-                      for key, values in (row.payload.get("keys") or {}).items() if key in KEYS for v in values]
+    for article in workspace.store.query("accounts"):
+        found += [(article.identity.id, key, str(v).strip().lstrip("#").casefold())
+                  for key, values in article.identity.keys.items() if key in KEYS for v in values]
     return sorted(set(found))
 
 
@@ -135,7 +126,7 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")  # its own, never the person's config folder
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(folder) / "workspace"
-        scaffold.init(root, template="gtm", daily_usd=1, domains=["ourco.example"], environ=os.environ)
+        scaffold.init(root, template="gtm", extraction_usd=1, compilation_usd=1, domains=["ourco.example"], environ=os.environ)
         for collection in (root / "agents").iterdir():
             if collection.name != "accounts":
                 shutil.rmtree(collection)
@@ -152,24 +143,26 @@ def main() -> int:
             refused = 0
             if done.run is not None:
                 fetches(done.run)
-                refused = sum(1 for e in done.run.transcript if e.role == "tool" and e.tool in ("admit", "link")
+                refused = sum(1 for e in done.run.transcript if e.role == "tool"
+                              and e.tool in ("admit", "link", "edit", "merge", "split")
                               and ("refused" in e.text or "validation" in e.text.lower()))
             else:
                 reasons.append("the curator did not run")
-            got = binds(workspace)
-            for bind in got:
-                print(f"bind  {bind[0]}  {bind[1]} {bind[2]}")
+            got = keyed(workspace)
+            for item in got:
+                print(f"key   {item[0]}  {item[1]} {item[2]}")
             want = expected()
             right = {item for item, spelled in want.items()
                      if any(a == item[0] and k == item[1].split(":")[0] and v in spelled for a, k, v in got)}
-            wrong = [b for b in got if not any(b[0] == a and b[1] == k.split(":")[0] and b[2] in spelled
-                                               for (a, k), spelled in want.items())]
+            wrong = [g for g in got if not any(g[0] == a and g[1] == k.split(":")[0] and g[2] in spelled
+                                               for (a, k), spelled in want.items())
+                     and g != (WRONG[0], WRONG[1], WRONG[2].casefold())]
             missed = sorted(set(want) - right)
             kept = workspace.store.article(WRONG[0]).identity.keys.get(WRONG[1], [])
             off = int(WRONG[2].casefold() not in {str(v).casefold() for v in kept})
             spent = workspace.ledger.spent(workspace.clock())
             print(f"\nright {len(right)} of {len(want)}, wrong {len(wrong)}, wrong values taken off {off} of 1, "
-                  f"admits and links refused {refused}, "
+                  f"acts refused {refused}, "
                   f"spent ${spent:.4f}, {time.monotonic() - started:.0f}s")
             reasons += [f"missed {account} {key}" for account, key in missed]
             reasons += [f"wrong {account} {key} {value}" for account, key, value in wrong]

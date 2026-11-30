@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import quote, quote_plus
 
 import pytest
+from conftest import DESK, desk
 from pydantic import BaseModel
 from pydantic_ai.exceptions import ModelHTTPError, UnexpectedModelBehavior
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
@@ -359,6 +360,52 @@ def test_the_keep_judge_a_rerank_the_request_log_and_the_runs_log_mask_before_th
     assert all(MARK in text for text in seen.values())
 
 
+@pytest.mark.parametrize("name", CUT_NAMES)
+def test_a_fact_kept_before_its_secret_was_saved_reaches_an_agent_masked_across_its_quote_and_label_cuts(
+        tmp_path: Path, name: str) -> None:
+    from cerebro.agent import load_agent
+    from cerebro.article import Property
+    from cerebro.evidence import TITLE_CAP, gather, render
+    from cerebro.fakes import MemoryStore
+    from cerebro.ground import QUOTE_BOUND
+    from cerebro.lookup import StoreLookup
+
+    secret, store, extraction = SECRETS[name], MemoryStore(), FakeExtraction()
+    things = []
+    for n, (quoted, titled) in enumerate(zip(offsets(QUOTE_BOUND, secret), offsets(TITLE_CAP, secret), strict=True)):
+        store.create(Identity(f"things/t{n}", "things", "x" * titled + secret + " and the rest of it",
+                              keys={"thing": [f"t{n}"]}))
+        extraction.extract(Record(id=f"r{n}.md", source="local", revision="1", keys={"thing": [f"t{n}"]},
+                                  body="x" * quoted + secret + " and the rest of it"))
+        things.append(f"things/t{n}")
+    store.create(Identity("parts/one", "parts", "One"))
+    store.set_field("parts/one", "linked", Property(things, YOU, "2026-11-01T00:00:00Z"))
+    store.masks = lambda: scrubber(FakeSecrets(SECRETS))  # saved after each was kept
+    (tmp_path / "agents" / "parts").mkdir(parents=True)
+    (tmp_path / "agents" / "parts" / "article.md").write_text(
+        "---\nevidence:\n  - query: { from: facts, about: this.linked }\n---\n\nWrite it.\n")
+    reader = load_agent(tmp_path / "agents" / "parts" / "article.md", tmp_path / "agents")
+    shown = render(gather(reader, StoreLookup(store, extraction), {}, this="parts/one"))
+    text = scrubber(FakeSecrets(SECRETS))(shown)  # as a run masks what it sends
+    assert MARK in text and not leaks(secret, text), leaks(secret, text)
+
+
+@pytest.mark.parametrize("name", CUT_NAMES)
+def test_an_agents_read_of_an_apps_record_kept_before_its_secret_was_saved_names_it_masked_across_the_cut(
+        name: str) -> None:
+    from cerebro.fakes import MemoryStore
+    from cerebro.lookup import StoreLookup
+
+    secret, store = SECRETS[name], MemoryStore()
+    ids = [store.keep(Record(id=f"r{n}", source="thing", revision="1", at="2026-11-10T09:00:00Z",
+                             fields={"name": "x" * start + secret + " and the rest of it"})).id
+           for n, start in enumerate(offsets(200, secret))]
+    store.masks = lambda: scrubber(FakeSecrets(SECRETS))  # saved after each was kept
+    read = StoreLookup(store, FakeExtraction(), kinds=["thing"]).read(Caller("parts/article", "agent"), ids)
+    text = scrubber(FakeSecrets(SECRETS))("\n".join(read.warnings))  # as the reply is masked
+    assert MARK in text and not leaks(secret, text), leaks(secret, text)
+
+
 @pytest.mark.parametrize("name", NAMES)
 def test_the_mask_finds_a_secret_a_source_already_escaped_or_folded_onto_one_line(name: str) -> None:
     secret = SECRETS[name]
@@ -370,11 +417,11 @@ def test_the_mask_finds_a_secret_a_source_already_escaped_or_folded_onto_one_lin
 # -- a first run says and returns no part of a secret a source or a curator echoes
 
 
-CURATES = "---\nevidence:\n  - held: {}\nheartbeat: [daily]\n---\n\nKeep the things.\n"
+CURATES = "---\nevidence:\n  - query: { from: facts }\nheartbeat: [daily]\n---\n\nKeep the things.\n"
 WRITES = ("---\nevidence:\n  - query: { from: facts, source: desk }\nheartbeat: [change]\n---\n\nWrite the thing.\n\n"
           "# Output\n\n## Summary\n")
 ITEMS = [Record(id=f"d{n}", source="desk", revision="1", at="2026-11-10T09:00:00Z", keys={"name": [name]},
-                fields={"name": name}, body=f"{name} moved to the new rack.", into="things")
+                fields={"name": name}, body=f"{name} moved to the new rack.")
          for n, name in enumerate(["Juniper", "Maple"])]
 
 
@@ -402,7 +449,8 @@ class Curator(AgentRun):
         if self.fails if agent.role == "curator" else not self.writes:
             raise RuntimeError(f"the provider said: {self.said}")
         calls = [] if agent.role != "curator" or self.done else [
-            ("admit", {"record": {"source": "desk", "id": r.id}, "reason": "It moved.", "group": "desk"})
+            ("admit", {"article": f"things/{r.keys['name'][0].lower()}",
+                       "frontmatter": {"title": r.keys["name"][0], "identity": dict(r.keys)}, "reason": "It moved. (desk)"})
             for r in ITEMS]
         self.done = self.done or agent.role == "curator"
         return ScriptedRun(lambda prompt: {} if agent.role == "curator" else "It moved.", calls,
@@ -451,6 +499,47 @@ def test_a_first_run_says_and_returns_no_part_of_a_secret_a_source_or_a_curator_
     text = "\n".join([*lines, *returned])
     assert "RuntimeError" in text
     assert not leaks(secret, text), leaks(secret, text)
+
+
+@pytest.mark.parametrize("name", CUT_NAMES)
+@pytest.mark.parametrize("way", ["run", "preview"])
+def test_what_was_kept_before_its_secret_was_saved_reaches_a_curator_masked_across_each_cut(
+        tmp_path: Path, way: str, name: str) -> None:
+    from pydantic_ai.messages import TextPart
+
+    from cerebro.curate import NOTE_CAP
+    from cerebro.preview import show
+    from cerebro.records import Proposal, propose
+
+    secret, secrets, sent, at = SECRETS[name], FakeSecrets(), [], "2026-11-10T09:00:00Z"
+
+    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        sent.extend(strings(messages))
+        return ModelResponse(parts=[TextPart("Done.")])
+
+    def said(start: int) -> str:
+        return "x" * start + secret + " and the rest of it"
+
+    root = first_workspace(tmp_path / "ws")
+    (root / "agents" / "things" / "curator.md").write_text(CURATES.replace("}\n", "}\n  - query: { from: things }\n", 1))
+    with Cerebro(root, trusted=True, agent_run=PydanticRun(FunctionModel(model)), extraction=FakeExtraction(),
+                 secrets=secrets, connectors=[FakeConnector("desk", [])], clock=lambda: DAY) as workspace:
+        agent, store = workspace.agent("things/curator"), workspace.store
+        # each kept while the secrets store held nothing: an accepted admit's reasons, an admit's reason
+        for n, start in enumerate(offsets(NOTE_CAP, secret)):
+            propose(store, Proposal(f"p_d{n}", "article.admit", f"things/d{n}", YOU, at, {"title": f"D{n}"},
+                                    status="accepted", decided_by=YOU, decided_at=at, decision_reason=said(start)))
+            propose(store, Proposal(f"p_r{n}", "article.admit", f"things/r{n}", YOU, at, {"title": f"R{n}"},
+                                    reason=said(start), status="accepted", decided_by=YOU, decided_at=at))
+        for n, start in enumerate(offsets(200, secret)):
+            store.create(Identity(f"things/a{n}", "things", f"A{n}", admitted_by=YOU, admitted_at=at,
+                                  admitted_reason=said(start)))
+        secrets.set("DESK_TOKEN", secret)
+        if way == "run":
+            workspace.curate(agent)
+        else:
+            sent.append(show(workspace, agent).opening)
+    assert [s for s in sent if MARK in s] and not [s for s in sent if leaks(secret, s)]
 
 
 # -- a script's error, an app's tool, a reply of any type, and forms too short to mask
@@ -731,7 +820,7 @@ def test_a_record_left_out_for_its_id_is_listed_again_each_pass_and_lands_once_t
 
     def doc(id: str) -> Record:
         return Record(id=id, source="desk", revision="1", at="2026-11-16T09:00:00Z", fields={"title": id},
-                      body=f"{id} says the review moved.")
+                      body=f"{id} says the review moved.", keys=DESK)
 
     first = [doc(f"doc-{n}") for n in range(3)]
     source = FakeConnector("desk", first, page_size=2) if kind == "log" else FakeChanges("desk", first)
@@ -741,6 +830,7 @@ def test_a_record_left_out_for_its_id_is_listed_again_each_pass_and_lands_once_t
     (root / "settings.yaml").write_text("timezone: UTC\n")
     with Cerebro(root, trusted=True, extraction=Recording(), secrets=secrets, connectors=[source],
                  clock=lambda: clock[0]) as workspace:
+        desk(workspace.store)
 
         def run() -> list[str]:
             clock[0] += timedelta(hours=1)
@@ -772,15 +862,16 @@ def test_a_file_left_out_for_its_path_is_never_marked_seen_and_lands_once_the_st
     root = tmp_path / "ws"
     (root / "sources").mkdir(parents=True)
     (root / "settings.yaml").write_text("timezone: UTC\n")
-    (root / "sources" / "local.yaml").write_text('kind: files\nwindow: { behind: all }\nselect:\n  - glob: "local/*.md"\n')
+    (root / "sources" / "local.yaml").write_text('kind: files\ndefault_window: all\nselect:\n  - glob: "local/*.md"\n')
     (root / "local").mkdir()
     for name in ("a", "b"):
-        (root / "local" / f"{name}.md").write_text(f"Note {name} says the review moved.\n")
+        (root / "local" / f"{name}.md").write_text(f"Desk: all\n\nNote {name} says the review moved.\n")
     secrets = FakeSecrets({"site": value})
     with Cerebro(root, trusted=True, extraction=Recording(), secrets=secrets) as workspace:
+        desk(workspace.store)
         workspace.run_once()
-        (root / "local" / f"c-{value}.md").write_text("Note c says the review moved.\n")
-        (root / "local" / "d.md").write_text("Note d says the review moved.\n")
+        (root / "local" / f"c-{value}.md").write_text("Desk: all\n\nNote c says the review moved.\n")
+        (root / "local" / "d.md").write_text("Desk: all\n\nNote d says the review moved.\n")
         refused = [workspace.run_once().warnings, workspace.run_once().warnings]
         seen = workspace.connectors["local"].inner._seen(workspace.store.state("cursor:local"))[0]
         secrets.delete("site")
@@ -791,7 +882,7 @@ def test_a_file_left_out_for_its_path_is_never_marked_seen_and_lands_once_the_st
     assert sorted(sent) == ["local/a.md", "local/b.md", f"local/c-{value}.md", "local/d.md"]
 
 
-def test_a_record_deleted_at_its_source_after_its_id_came_to_hold_a_stored_value_takes_its_facts_and_article_with_it(
+def test_a_record_deleted_at_its_source_after_its_id_came_to_hold_a_stored_value_takes_its_facts_and_says_no_id(
         tmp_path: Path) -> None:
     later = "Lv4laterKey88"
     ids = {"things/doc-98": f"doc-98-{later}", "things/doc-99": f"doc-99-{later}"}
@@ -806,20 +897,12 @@ def test_a_record_deleted_at_its_source_after_its_id_came_to_hold_a_stored_value
         for article, id in ids.items():
             workspace.store.create(Identity(article, "things", article, keys={"desk_id": [id]}))
         workspace.run_once()
-        workspace.tell(YOU, "Lead with the signing.", "things/doc-98", as_="proposal")  # a caller's word on it
         secrets.set("later", later)
         for id in ids.values():
             source.remove(id)
         done = workspace.run_once()
-        kept = workspace.store.article("things/doc-98")
-        archived = workspace.store.article("things/doc-99").identity.status
-    assert archived == "archived" and not [f for id in ids.values() for f in extraction.facts(record=id)]
-    assert kept.identity.status == "active" and kept.identity.in_source is False
-    assert sorted(n for n in done.notices if "removed" in n) == [
-        ("things/doc-98: sources/desk removed the record it is bound to, whose id holds a value the secrets store "
-         "keeps, and a caller's word stands on the article, so it stays, with in_source false"),
-        ("things/doc-99: sources/desk removed the record it is bound to, whose id holds a value the secrets store "
-         "keeps, so the article is archived: admit it to bring it back")]
+        kept = [workspace.store.article(article).identity.status for article in ids]  # type: ignore[union-attr]
+    assert kept == ["active", "active"] and not [f for id in ids.values() for f in extraction.facts(record=id)]
     assert not leaks(later, json.dumps([done.notices, done.warnings, done.failed]))
 
 
@@ -876,35 +959,28 @@ def test_an_id_handed_back_over_mcp_or_a_call_is_the_id_itself_though_a_stored_v
 
 
 @pytest.mark.parametrize("name", ["plain", "spaced", "short"])
-def test_a_title_a_curators_model_writes_with_a_stored_value_in_it_makes_no_id_or_title_that_holds_it(
+def test_a_title_a_curators_model_writes_with_a_stored_value_in_it_is_refused_and_makes_no_article(
         tmp_path: Path, name: str) -> None:
-    import re
-
     from pydantic_ai.messages import TextPart
 
     secret = {**SECRETS, "short": "prodkey01"}[name]
     root = first_workspace(tmp_path / "ws")
-    (root / "agents" / "things" / "curator.md").write_text(CURATES.replace("held: {}", "query: { from: facts }"))
-
-    named: list[str] = []  # the accepted proposals the curator's next run carries out
+    (root / "agents" / "things" / "curator.md").write_text(CURATES)
+    said: list[str] = []
 
     def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         if not any(isinstance(m, ModelResponse) for m in messages):
-            return ModelResponse(parts=[ToolCallPart("admit", {"name": f"Juniper {secret}", "reason": "It moved.",
-                                                               "proposals": named})])
+            return ModelResponse(parts=[ToolCallPart("admit", {"article": "things/juniper", "frontmatter": {
+                "title": f"Juniper {secret}"}, "reason": "It moved."})])
+        said.append(str(messages[-1]))
         return ModelResponse(parts=[TextPart("Done.")])
 
     with Cerebro(root, trusted=True, extraction=FakeExtraction(), secrets=FakeSecrets({"vault": secret}),
                  decider=FakeDecider(), agent_run=PydanticRun(FunctionModel(model)), clock=lambda: DAY) as workspace:
         workspace.curate(workspace.agent("things/curator"))
-        waiting = [p["id"] for p in workspace.call(YOU, "query", {"from": "proposals"})["items"]]
-        workspace.decide(YOU, accept=waiting)
-        named += waiting
-        workspace.curate(workspace.agent("things/curator"))
-        made = [(a.identity.id, a.identity.title) for a in workspace.store.query("things")]
-    slug = re.sub(r"[^a-z0-9]+", "-", secret.lower())
-    assert [title for _, title in made] == [f"Juniper {MARK}"]
-    assert not [id for id, _ in made if any(slug[i:i + 6] in id for i in range(len(slug) - 5))], made
+        rows = workspace.call(YOU, "query", {"from": "proposals"}).get("items", [])
+        made = workspace.store.query("things")
+    assert rows == [] and made == [] and "its name holds a value the secrets store keeps" in said[0], said
 
 
 HELD_IN_ID = [f"Juniper {SECRETS['spaced']}", "Juniper quarzite7_VELLUM9.drifted", f"Juniper {SECRETS['plain']}",
@@ -915,13 +991,14 @@ HELD_IN_ID = [f"Juniper {SECRETS['spaced']}", "Juniper quarzite7_VELLUM9.drifted
 def test_an_admit_whose_id_would_hold_a_stored_value_however_slugged_is_refused_and_keeps_nothing(
         tmp_path: Path, typed: str) -> None:
     from cerebro.errors import CerebroError
-    from cerebro.records import admit_by_hand
+    from cerebro.records import _slug
 
     root = first_workspace(tmp_path / "ws")
     with Cerebro(root, trusted=True, extraction=FakeExtraction(), secrets=FakeSecrets(SECRETS),
                  decider=FakeDecider(), clock=lambda: DAY) as workspace:
         lines = []
-        for admit in (lambda: admit_by_hand(workspace.store, workspace.extraction, YOU, "things", typed),
+        for admit in (lambda: workspace.act(YOU, "admit", {"article": f"things/{_slug(typed)}", "reason": "by hand",
+                                                           "frontmatter": {"title": typed}}),
                       lambda: workspace.tell(YOU, "Admit it.", f"things/{typed}", kind="article.admit")):
             with pytest.raises(CerebroError) as refused:
                 admit()
@@ -935,23 +1012,35 @@ def test_an_admit_whose_id_would_hold_a_stored_value_however_slugged_is_refused_
     assert made == [] and rows == [] and "juniper" not in kept.lower()
 
 
-def test_an_agents_admit_whose_id_would_hold_a_stored_value_the_mask_misses_is_refused(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("tool", "asked", "refused"), [
+    ("admit", {"article": "things/juniper-quarzite7-vellum9-drifted", "frontmatter": {"title": HELD_IN_ID[1]}},
+     "its name holds"),
+    ("admit", {"article": "things/birch", "frontmatter": {"identity": {"code": [SECRETS["plain"]]}}}, "its code key holds"),
+    ("admit", {"article": "parts/birch", "frontmatter": {"identity": {"code": [SECRETS["plain"]]}}}, "its code key holds"),
+    ("edit", {"article": "things/juniper", "frontmatter": {"identity": {"code": [SECRETS["plain"]]}}},
+     "its code key holds")])
+def test_an_agents_admit_whose_id_would_hold_a_stored_value_the_mask_misses_or_whose_key_holds_one_is_refused(
+        tmp_path: Path, tool: str, asked: dict[str, Any], refused: str) -> None:
     from pydantic_ai.messages import TextPart
 
     said: list[str] = []
     root = first_workspace(tmp_path / "ws")
+    (root / "agents" / "parts").mkdir()
+    (root / "agents" / "parts" / "curator.md").write_text(CURATES)
 
     def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         if not any(isinstance(m, ModelResponse) for m in messages):
-            return ModelResponse(parts=[ToolCallPart("admit", {"name": HELD_IN_ID[1], "reason": "It moved."})])
+            return ModelResponse(parts=[ToolCallPart(tool, asked | {"reason": "It moved."})])
         said.append(str(messages[-1]))
         return ModelResponse(parts=[TextPart("Done.")])
 
     with Cerebro(root, trusted=True, extraction=FakeExtraction(), secrets=FakeSecrets(SECRETS),
                  decider=FakeDecider(), agent_run=PydanticRun(FunctionModel(model)), clock=lambda: DAY) as workspace:
+        workspace.store.create(Identity("things/juniper", "things", "Juniper", {"code": [SECRETS["angle"]]}))
+        workspace.store.create(Identity("parts/juniper", "parts", "Juniper", {"code": [SECRETS["angle"]]}))
         workspace.curate(workspace.agent("things/curator"))
         rows = workspace.call(YOU, "query", {"from": "proposals"}).get("items", [])
-    assert rows == [] and "its name holds a value the secrets store keeps" in said[0]
+    assert rows == [] and f"{refused} a value the secrets store keeps" in said[0], said
 
 
 # -- what an error says, with its causes, and replies of every shape
@@ -1152,7 +1241,7 @@ def test_a_store_that_cannot_be_read_stops_the_pass_says_why_in_one_line_and_is_
         return nothing()
 
     record = Record(id="d1", source="desk", revision="1", at="2026-11-10T09:00:00Z", keys={"name": ["Juniper"]},
-                    fields={"name": "Juniper"}, body=f"Juniper pasted the key {secret} into the note.", into="things")
+                    fields={"name": "Juniper"}, body=f"Juniper pasted the key {secret} into the note.")
     with Cerebro(root, trusted=True, extraction=FakeExtraction(), secrets=store, decider=FakeDecider(),
                  connectors=[FakeConnector("desk", [record])], agent_run=PydanticRun(FunctionModel(model)),
                  clock=lambda: DAY) as workspace:
@@ -1657,7 +1746,7 @@ def _record_with(values: dict[str, str]) -> Record:
                   keys={"name": ["Juniper"], f"badge {v['key_name']}": ["b1"], "email": [f"{v['keys']}@desk.example"]},
                   links=[f"d-{v['links']}"], fields={"name": "Juniper", f"note {v['field_name']}": "yes",
                                                      "owner": {"said": f"key {v['field_value']}", "n": [1, 2.5, None]}},
-                  body=f"Juniper moved. The key is {v['body']}.", into="things")
+                  body=f"Juniper moved. The key is {v['body']}.")
 
 
 def test_every_part_of_a_record_but_its_id_is_masked_and_one_without_a_stored_value_is_as_it_was() -> None:
@@ -1681,12 +1770,12 @@ def test_every_part_of_a_record_but_its_id_is_masked_and_one_without_a_stored_va
 def _rest_workspace(root: Path, top: str, title: str) -> None:
     (root / "local").mkdir(parents=True)
     (root / "settings.yaml").write_text("timezone: UTC\n")
-    (root / "agents" / "things").mkdir(parents=True)  # a curator keeps `things`, so a record waits for it
+    (root / "agents" / "things").mkdir(parents=True)
     (root / "agents" / "things" / "curator.md").write_text(
         "---\nevidence:\n  - query: { from: facts }\nheartbeat: [daily]\n---\n\nKeep the things.\n")
     (root / "sources").mkdir()
     (root / "sources" / "local.yaml").write_text(
-        "kind: files\nwindow: { behind: all }\nselect:\n  - glob: \"local/**/*.md\"\n    extract: facts\n")
+        "kind: files\ndefault_window: all\nselect:\n  - glob: \"local/**/*.md\"\n    extract: facts\n")
     (root / "local" / "wifi.md").write_text(f"Token: {top}\nDate: 2026-11-10\n\nThe office wifi moved.\n")
     (root / "local" / "plan.md").write_text(f"---\ntitle: Plan {title}\n---\n\nThe plan moved.\n")
 
@@ -1743,8 +1832,8 @@ def test_a_workspace_holding_unmasked_parts_lists_extracts_and_asks_nothing_agai
     def rows() -> list[tuple[Any, ...]]:
         with sqlite3.connect(root / ".cerebro" / "cerebro.sqlite") as db:
             return [*db.execute("select id, source, body from records order by id"),
-                    *db.execute("select key, value from state where key like 'keys:%' or key like 'held:%' "
-                                "order by key")]
+                    *db.execute("select source, id, body from unread order by source, id"),
+                    *db.execute("select key, value from state where key like 'keys:%' order by key")]
 
     desk, decider = FakeConnector("desk", records), FakeDecider()
     with monkeypatch.context() as old:
@@ -1752,16 +1841,11 @@ def test_a_workspace_holding_unmasked_parts_lists_extracts_and_asks_nothing_agai
         with opened() as workspace:
             workspace.run_once(agents=False)
     kept, extracted, asked = rows(), list(sent), len(decider.asked)
-    assert {row[0] for row in kept} >= {"held:desk", "keys:local"} and extracted
+    assert extracted  # read, its parts unmasked
     with opened() as workspace:
         result = workspace.run_once(agents=False)
-    assert (sum(result.listed.values()), result.extracted, sent[len(extracted):]) == (0, 0, [])
-    for record in records:  # the source lists each record again, as it was
-        desk.add(record)
-    with opened() as workspace:
-        result = workspace.run_once(agents=False)
-    assert result.listed.get("desk") == 3 and not result.listed.get("local")
-    assert (sent[len(extracted):], len(decider.asked) - asked, result.extracted) == ([], 0, 0)
+    assert (sum(result.listed.values()), result.extracted, sent[len(extracted):], len(decider.asked)) == (0, 0, [],
+                                                                                                         asked)
     assert rows() == kept
 
 
@@ -1827,7 +1911,7 @@ def test_a_record_with_no_revision_listed_again_behind_a_refusal_is_extracted_ag
 
     def doc(id: str, said: str = "the review moved") -> Record:
         return Record(id=id, source="desk", revision="", at="2026-11-16T09:00:00Z", fields={"title": id},
-                      body=f"{id} says {said}.")
+                      body=f"{id} says {said}.", keys=DESK)
 
     first = [doc(f"doc-{n}") for n in range(3)]
     source = FakeConnector("desk", first, page_size=2) if kind == "log" else FakeChanges("desk", first)
@@ -1837,6 +1921,7 @@ def test_a_record_with_no_revision_listed_again_behind_a_refusal_is_extracted_ag
     (root / "settings.yaml").write_text("timezone: UTC\n")
     with Cerebro(root, trusted=True, extraction=Recording(), secrets=secrets, connectors=[source],
                  clock=lambda: clock[0]) as workspace:
+        desk(workspace.store)
 
         def run() -> None:
             clock[0] += timedelta(hours=1)
