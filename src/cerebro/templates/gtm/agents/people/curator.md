@@ -1,6 +1,6 @@
 ---
 authority: { admit: true, archive: false, merge: false, split: false }   # what this curator does on its own; a kind set false, or left out, waits for you in cerebro review
-evidence:
+evidence:   # what this curator sifts to find the articles to admit; a change here wakes this curator, not a writer
   - query: { from: calls, start: next_30_days }         # who is on your calendar soon
   - query: { from: opportunities, is_closed: false, order_by: close_date }    # the roles people hold on open deals
   - query: { from: accounts }                           # the accounts kept, so a person is placed at one

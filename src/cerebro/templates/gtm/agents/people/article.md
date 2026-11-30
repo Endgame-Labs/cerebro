@@ -1,5 +1,5 @@
 ---
-subagents:                       # files under subagents/ beside this one, in article order
+subagents:                       # files under subagents/ beside this one, in article order; each part reads the evidence its own file lists
   - overview
   - activity
 ---
