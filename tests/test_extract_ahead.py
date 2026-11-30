@@ -161,6 +161,16 @@ def test_no_call_is_asked_ahead_once_the_cap_is_met(tmp_path: Path) -> None:
     assert calls["n"] == 0
 
 
+def test_once_the_cap_is_met_mid_record_no_further_call_of_it_starts_and_it_waits(tmp_path: Path) -> None:
+    """A record's calls at its turn are each checked before they start, as calls asked ahead are."""
+    workspace, _ = _workspace(tmp_path / "ws", 1, 1, "budget: { extraction_daily_usd: 0.000000001 }\n")
+    with workspace:
+        calls = slow_models.install(workspace, 0)
+        result = run_pass(workspace, agents=False)
+    assert (result.unread, result.failed, result.extracted) == ({"notes": 1}, {}, 0), result.failed
+    assert calls["n"] == 1, calls  # the first call met the cap, and Factoid asks it alone
+
+
 def _sized(n: int, lines: int, at: str) -> Record:
     return Record(id=f"r{n:03d}", source="notes", revision="1", at=at, keys=DESK, fields={},
                   body="\n\n".join(f"{NAMES[j % 6]} holds {j * 7 + n} units of part {j} of thing {n}."

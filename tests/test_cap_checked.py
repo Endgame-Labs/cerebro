@@ -174,28 +174,39 @@ def test_a_metered_call_waiting_behind_one_under_way_is_checked_when_it_starts()
 
 def test_once_the_cap_is_met_an_agent_run_under_way_makes_no_further_model_call(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    """Its first reply meets the cap before the run ends and is recorded: its next call is refused, and it ends as
-    budget spent, its spend recorded."""
+    """Its first reply meets the cap before the run ends: its next call is refused, a call another process on the
+    workspace would start meanwhile is refused too, and the run ends as budget spent, its reply counted once."""
     from pydantic_ai.messages import ModelResponse, ToolCallPart
     from pydantic_ai.models.function import FunctionModel
-    from suites.agent_run import AGENT, EVIDENCE, lookup_tool
+    from suites.agent_run import AGENT, EVIDENCE
 
     from cerebro.compile import run_agent
     from cerebro.run import PydanticRun
 
     calls: list[int] = []
+    store = SQLiteStore()
+    ledger, beside = Ledger(store, Caps(compilation=1.0)), Ledger(store, Caps(compilation=1.0))  # beside: another
+    refused: list[str] = []  # process's ledger, which sees only what the store holds
 
     def reply(messages: object, info: object) -> ModelResponse:  # a run that would look things up all day
         calls.append(1)
-        return ModelResponse(parts=[ToolCallPart("lookup_tool", {"id": f"n{len(calls)}"})])
+        return ModelResponse(parts=[ToolCallPart("look", {})])
+
+    def look() -> str:
+        """Look one thing up."""
+        try:
+            beside.check("compilation", NOW, DEFAULTS["compilation"])
+        except BudgetSpent as error:
+            refused.append(str(error))
+        return "nothing more"
 
     monkeypatch.setattr("cerebro.run.cost", lambda *args: 1.0)  # each reply costs the whole cap
-    store = SQLiteStore()
-    ledger = Ledger(store, Caps(compilation=1.0))
-    run = run_agent(AGENT, EVIDENCE, [lookup_tool], agent_run=PydanticRun(FunctionModel(reply)), store=store,
+    run = run_agent(AGENT, EVIDENCE, [look], agent_run=PydanticRun(FunctionModel(reply)), store=store,
                     ledger=ledger, model=DEFAULTS["compilation"], clock=lambda: NOW)
     assert len(calls) == 1 and run.status == "budget spent", (len(calls), run.status, run.note)
-    assert "compilation spent $1.00 of its $1 cap" in run.note and ledger.under_way == []
+    assert "compilation spent $1.00 of its $1 cap" in run.note
+    assert refused, "another process started a call while the run under way had met the cap"
+    assert store.total(LOG, "usd", {"run": run.id}) == 1.0
 
 
 def test_a_try_that_failed_counts_whether_its_connection_dropped_or_the_server_erred() -> None:
