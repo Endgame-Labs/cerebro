@@ -12,9 +12,8 @@ prints a key. It passes only when:
 - a search whose answer only a fact holds, one the article does not state, returns that fact;
 - a fact linked to an article in a reply is folded under it and never listed on its own as well;
 - each item's id, and each folded fact's, reads back with `read`;
-- a query of the facts with `matching` gives every fact, the one that holds the answer first, and says how many
-  of them the facts layer's search found when it found fewer, as the same search finds them, for words the workspace
-  holds and for words it does not;
+- a query of the facts with `matching` gives every fact the workspace holds, the one that holds the answer first,
+  for words the workspace holds and for words it does not;
 - what the searches spent, by Factoid's own meter, is in the ledger.
 
 Its agent is `live_pass.py`'s, told to leave out the budget, so that one fact holds what the article does not.
@@ -88,20 +87,14 @@ def search(workspace: Cerebro, words: str, reasons: list[str]) -> tuple[list[dic
 
 
 def facts_search(workspace: Cerebro, words: str, reasons: list[str]) -> list[str]:
-    """Ask the facts with `matching`, print the reply, and check it says how many facts the search found, as the facts
-    layer's own search finds them, whenever it found fewer than the reply gives. Gives the facts' texts in order."""
+    """Ask the facts with `matching`, print the reply, and check it gives every fact the workspace holds, since a
+    search ranks and drops none. Gives the facts' texts in order."""
     text, data = call(workspace, "query", {"from": "facts", "matching": words})
     print(f'\nquery {{ "from": "facts", "matching": "{words}" }}\n\n{text}\n')
-    given = [item["id"] for item in data.get("items", [])]
-    hits = len({hit.id for hit in workspace.extraction.search(words, TOP)} & set(given))
-    said = [w for w in data.get("warnings", []) if w.startswith(f"matching {words!r} found")]
-    print(f"the search found {hits} of the {len(given)} facts the reply gives")
-    if hits == len(given) and said:
-        reasons.append(f"{words!r}: the search found every fact, and the reply says {said}")
-    if hits < len(given) and not any((f"found {hits} of the {len(given)} facts" if hits else "found none of the "
-                                      f"{len(given)} facts") in w for w in said):
-        reasons.append(f"{words!r}: the search found {hits} of the {len(given)} facts, and the reply does not say so: "
-                       f"{data.get('warnings', [])}")
+    held, hits = len(workspace.extraction.facts()), len(workspace.extraction.search(words, TOP))
+    print(f"the reply gives {data.get('count')} of the {held} facts, and the search found {hits}")
+    if data.get("count") != held:
+        reasons.append(f"{words!r} on facts: the reply gives {data.get('count')} of the {held} facts")
     return [item["text"] for item in data.get("items", [])]
 
 
