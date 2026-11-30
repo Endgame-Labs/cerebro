@@ -13,6 +13,10 @@ Example wikis built with Cerebro, one folder each. Each folder is a whole worksp
 | [`tabletop-lore/`](tabletop-lore/) | Creative | Campaign canon, faction ledgers, oaths, betrayals, and dockside rumors for a tabletop RPG game master and players | $2.71 |
 | [`research-vessel/`](research-vessel/) | Science | Voyage operations and sensor wiki for chief scientists and deck engineers aboard a North Atlantic survey ship | $1.00 |
 | [`little-compiler/`](little-compiler/) | Software | A compiler maintainer’s wiki of behavior, design reasons, and regression investigations | $1.70 |
+| [`northwind-sales/`](northwind-sales/) | Sales | A sales team's wiki on the `gtm` template: accounts, deals, people, calls, and a weekly pipeline report | $1.95 |
+| [`product-feedback/`](product-feedback/) | Product | A product team's roadmap-review wiki of customer requests by feature and theme, with both sides of opposite requests | $0.98 |
+| [`field-deployments/`](field-deployments/) | Engineering | A forward-deployed engineering team's wiki of a data platform rollout at three customers, read before a sync | $1.03 |
+| [`campaign-room/`](campaign-room/) | Marketing | A marketing team's wiki of campaigns, personas, content and competitors, with this quarter's campaigns and a pricing watch | $0.69 |
 
 The cost is what one real run spent on the default models.
 
