@@ -15,7 +15,7 @@ import json
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +24,7 @@ import yaml
 from .agent import read_yaml
 from .connector import Connector
 from .errors import CerebroError
-from .window import ALL, FISCAL, Depth, is_window
+from .window import ALL, Depth, WindowError, is_window, ranges
 
 __all__ = [
     "Build",
@@ -446,7 +446,7 @@ def load_sources(root: Path, kinds: Mapping[str, Build]) -> Sources:
     """
     from .project import fiscal_now  # the project module reads source files
 
-    found = Sources()
+    found, fiscal = Sources(), fiscal_now(root)[0]
     folder = root / "sources"
     paths = sorted(folder.glob("*.yaml")) if folder.is_dir() else []
     for path in paths:
@@ -454,11 +454,12 @@ def load_sources(root: Path, kinds: Mapping[str, Build]) -> Sources:
             continue
         try:
             source = read_source(path)
-            for key, names in (("ingest", source.ingest), ("default_window", source.default_window)):
-                if (fiscal := next((n for n in names if n in FISCAL), None)) and fiscal_now(root)[0] is None:
-                    raise SourceError(f"sources/{path.name}: {key}: {fiscal} needs the fiscal year's start, and "
-                                      "workspace.md states none: add a rule such as \"The fiscal year starts February "
-                                      "1.\", or write another range")
+            for key, names in (("ingest", source.floor()), ("default_window", source.default())):
+                try:
+                    ranges(names, datetime.now(UTC), UTC, fiscal)
+                except WindowError as error:
+                    raise SourceError(f"sources/{path.name} line {_line(path.read_text(encoding='utf-8'), (key,))}: "
+                                      f"{key}: {error}, or write another range") from None
             found.files.append(source)
             build = kinds.get(source.kind)
             if build is None:

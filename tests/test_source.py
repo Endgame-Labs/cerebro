@@ -114,7 +114,7 @@ def test_a_fiscal_range_is_refused_while_workspace_md_states_no_fiscal_year(tmp_
     (tmp_path / "sources").mkdir()
     (tmp_path / "sources" / "notes.yaml").write_text("kind: files\ningest: this_fiscal_year\n")
     assert load_sources(tmp_path, {"files": lambda source, root: None}).refused == [(
-        "sources/notes.yaml: ingest: this_fiscal_year needs the fiscal year's start, and workspace.md states none: add "
+        "sources/notes.yaml line 2: ingest: this_fiscal_year needs the fiscal year's start, and workspace.md states none: add "
         "a rule such as \"The fiscal year starts February 1.\", or write another range")]
     (tmp_path / "workspace.md").write_text("The fiscal year starts February 1.\n")
     assert load_sources(tmp_path, {"files": lambda source, root: None}).refused == []
