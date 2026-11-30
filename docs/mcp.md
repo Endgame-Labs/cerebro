@@ -109,7 +109,7 @@ each line says what it is, an article or a fact, then its id: read takes either 
 | `about` | On facts, keeps the facts of an article, by its path: those on its keys, and those told to it. It also takes a list of paths, a glob such as `projects/*`, or keys. | `"about": { "project": "Atlas" }` |
 | `source` | On facts, keeps those of one source, or of a list | `"source": ["local", "gong"]` |
 | `linked` | On a collection, keeps the articles that [link to](agents.md#links-between-articles) one article, or to any of a list | `"linked": "projects/atlas"` |
-| Any other key | Filters by a field your articles have, such as one an agent sets | `"status": "archived"` |
+| Any other key | Filters by a field your articles have, such as one an agent sets | `"launch_date": "2026-12-09"` |
 | `limit`, `offset` | Pages through long results | `"limit": 10, "offset": 10` |
 
 Time ranges include `last_30_days`, `next_30_days`, `last_12_weeks`, `this_quarter` and `last_quarter`. A fiscal range such as `this_fiscal_year` works once `workspace.md` says when your fiscal year starts, as [Workspace](workspace.md#workspacemd-and-profilemd) shows.
