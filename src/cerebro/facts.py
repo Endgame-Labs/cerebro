@@ -76,7 +76,6 @@ __all__ = [
     "Fact",
     "FactNotFound",
     "FactoidExtraction",
-    "FactsSettingsError",
     "KindError",
     "Mention",
     "NoBody",
@@ -183,10 +182,6 @@ class ExtractionFailed(CerebroError, RuntimeError):
     def __init__(self, message: str, spent: Extracted | None = None):
         super().__init__(message)
         self.spent = spent or Extracted([])
-
-
-class FactsSettingsError(CerebroError, ValueError):
-    """The workspace's extraction model is one Factoid cannot call."""
 
 
 class KindError(CerebroError, ValueError):
@@ -707,9 +702,6 @@ def factoid_models(spec: ModelSpec, key: Callable[[str], str] | None = None,
     Either way each model reads its key through that reader when Factoid makes a call: Factoid's own provider, which
     loads its key files into the process environment first, is never asked. `gateway` sends each to the host
     settings name for its provider, with their headers."""
-    if spec.provider not in EMBED:
-        raise FactsSettingsError(f"models: extraction is on {spec.provider}, which Factoid cannot call: set its "
-                                 f"provider to {' or '.join(EMBED)}")
     params = {"reasoning_effort": spec.effort} if spec.effort else {}
     read = key or _environment_key
     def make(workload: str, name: str, **p: Any) -> Any:
