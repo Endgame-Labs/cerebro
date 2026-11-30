@@ -392,12 +392,6 @@ class MemoryStore(Store):
         rows = sorted(self.unread_rows.get(source, {}).values(), key=lambda r: (utc_text(r.at), r.id), reverse=True)
         return (deepcopy(r) for r in rows if not since or not utc_text(r.at) or utc_text(r.at) >= since)
 
-    def age_unread(self, source: str, before: str) -> int:
-        held = self.unread_rows.setdefault(source, {})
-        for id in [id for id, r in held.items() if utc_text(r.at) and utc_text(r.at) < before]:
-            del held[id]
-        return len(held)
-
     def append(self, log: str, data: dict[str, Any]) -> LogRow:
         check_value(f"log {log}", "row", data)
         self.history.append(("log", log))

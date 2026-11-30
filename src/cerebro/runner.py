@@ -132,7 +132,7 @@ from .lookup import OperationError
 from .models import ModelSpec, cost
 from .private import make_file, make_folder
 from .project import checked_settings, read_ours, read_schedule, zone_of
-from .reach import Reach, reach_of
+from .reach import Reach, kept_since, reach_of
 from .records import (
     ACCEPTED,
     RETRACTS,
@@ -150,7 +150,7 @@ from .rendered import descriptions
 from .run import WROTE_NOTHING, Run
 from .source import read_source, span
 from .store import Store, own_key, update_state
-from .window import utc_text
+from .window import inside, utc_text
 
 if TYPE_CHECKING:
     from .app import Cerebro
@@ -1477,13 +1477,19 @@ class _Early:
 
 def _queue(workspace: Cerebro, sources: list[_Listed]) -> tuple[Iterator[tuple[Record, _Listed]], dict[str, int]]:
     """Every source's records as one stream, newest first, an undated one last: those it listed and those kept unread
-    since, but for those its listing says are gone, once each source's rows older than its depth are dropped. With
-    how many records of each source it holds."""
+    since, but for those its listing says are gone, once each source's rows older than its depth reaches are dropped.
+    With how many records of each source it holds."""
     now, streams, totals = workspace.clock(), [], {}
     for listed in sources:
         name, fresh = listed.connector.name, {record.id for record in listed.records} | set(listed.removed)
-        start = getattr(listed.connector, "inner", listed.connector).depth.reach(now)[0]
-        kept = workspace.store.age_unread(name, utc_text(start) if start is not None else "")
+        depth = getattr(listed.connector, "inner", listed.connector).depth
+        since, aged, kept = kept_since(depth, now), [], 0
+        for record in workspace.store.unread(name):
+            if inside(since, record.at, depth.zone):
+                kept += 1
+            else:
+                aged.append(record.id)
+        workspace.store.keep_unread(name, [], aged)
         totals[name] = kept + len(listed.records)
         rows = workspace.store.unread(name)  # each stream holds its own source, read as the queue reaches it
         streams += [((record, of) for of, skip, kept in [(listed, fresh, rows)] for record in kept

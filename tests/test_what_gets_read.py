@@ -161,7 +161,7 @@ def test_a_record_listed_behind_many_waits_until_a_line_reaches_it_and_its_row_g
     (tmp_path / "agents" / "things" / "article.md").write_text(WRITER.format(line="facts: { about: this }"))
     clock = [NOW]
     many = [Record(id=f"r{n:04d}", source="notes", revision="1", at="2026-11-20", body="A note.") for n in range(2500)]
-    keyed = Record(id="r9999", source="notes", revision="1", at="2026-09-10", body="The one.", keys={"topic": ["one"]})
+    keyed = Record(id="r9999", source="notes", revision="1", at="2026-09-01", body="The one.", keys={"topic": ["one"]})
     extraction = FakeExtraction()
     workspace = Cerebro(tmp_path, store=MemoryStore(), extraction=extraction, clock=lambda: clock[0],
                         connectors=[FakeConnector("notes", [*many, keyed], ingest=("none",))])

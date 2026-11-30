@@ -443,11 +443,6 @@ class Store:
         page at a time: those dated `since`, a time as `utc_text` gives it, or after, and every undated one."""
         raise NotImplementedError
 
-    def age_unread(self, source: str, before: str) -> int:
-        """Drop the rows of `source` dated before `before`, a time as `utc_text` gives it, an undated one kept, and
-        give how many rows it keeps."""
-        raise NotImplementedError
-
     # -- logs and state
     def append(self, log: str, data: dict[str, Any]) -> LogRow:
         """Append a row of JSON data to a named log."""
@@ -1277,11 +1272,6 @@ class SQLiteStore(Store):
                                 (source, last[0], last[0], last[1], since, since)):
             yield from (record_from(json.loads(body)) for _, _, body in page)
             last = page[-1][:2]
-
-    def age_unread(self, source: str, before: str) -> int:
-        with self._tx() as db:
-            db.execute("delete from unread where source = ? and at != '' and at < ?", (source, before))
-            return db.execute("select count(*) from unread where source = ?", (source,)).fetchone()[0]
 
     # -- logs and state
     def append(self, log: str, data: dict[str, Any]) -> LogRow:

@@ -31,7 +31,7 @@ from .window import ALL, FISCAL, Depth, Span, inside, is_window, ranges
 if TYPE_CHECKING:
     from .app import Cerebro
 
-__all__ = ["Line", "Reach", "depth_of", "keyed", "lines_of", "reach_of", "reads_line", "reads_of",
+__all__ = ["Line", "Reach", "depth_of", "kept_since", "keyed", "lines_of", "reach_of", "reads_line", "reads_of",
            "source_of", "wide"]
 
 ONWARD = datetime.max.replace(tzinfo=UTC)  # the end of a range open ahead: what is dated after its start is in it
@@ -157,6 +157,13 @@ def depth_of(workspace: Cerebro, connector: Connector) -> Depth:
     windows = _windows(workspace, connector.name, fiscal)
     return replace(source.depth(), names=tuple(dict.fromkeys([*source.depth().names, *windows])),
                    zone=zone_of(workspace.settings), fiscal_start=fiscal)
+
+
+def kept_since(depth: Depth, now: datetime) -> tuple[Span, ...] | None:
+    """The range an unread row's own time must fall in at `now` for the row to stay, as `inside` reads it in the
+    depth's zone: from the earliest its source's depth reaches, onward. None, every time, for a depth with no start."""
+    start = depth.reach(now)[0]
+    return None if start is None else (Span("depth", start, ONWARD),)
 
 
 def reads_of(workspace: Cerebro, connector: Connector) -> dict[str, str]:
