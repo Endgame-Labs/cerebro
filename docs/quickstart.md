@@ -148,7 +148,7 @@ identity:
 compiled_at: '2026-11-20T06:38:14Z'
 ---
 
-<!-- This is a read-only copy, rewritten after each run. Edits are handled via tell commands. Learn more at docs/tell.md. -->
+<!-- A read-only copy, rewritten after each run. To change it, tell Cerebro what to change: see docs/tell.md in the Cerebro repository. -->
 
 ## Where it stands
 
