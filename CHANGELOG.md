@@ -48,6 +48,7 @@ What changed in each release, newest first.
 - **A backlog of records stops your writers too.** `daily_usd`, the one cap on all spend, is gone, and each job has only its own daily cap. `init` asks for a daily budget for fact extraction and one for article compilation, $25 each, and writes `extraction_daily_usd` and `compilation_daily_usd`. `--daily-usd` gives way to `--extraction-daily-usd` and `--compilation-daily-usd`.
 - **A run is held for room while others under way may spend what is left under a cap.** Each model call, each turn of an agent's run included, is now checked against its job's cap before it starts, and nothing is held for what runs beside it may spend. A day can end past a cap by the model calls already under way when it is reached. `compile --dry-run` no longer marks such a run `not known`.
 - **A writer on a model with no price is told the budget is spent.** Under a cap, `compile --dry-run`, `compile --article` and `agents run` now say its run, a composer's own too, does not start for want of a price, as a pass does.
+- **An `article.md` with subagents takes no `heartbeat` or `tools` of its own.** With instructions of its own it is now a writer like any other. It reads its subagents' drafts beside its own evidence, and keeps, rewrites or drops them, writes something new across them, or hands in nothing so the drafts land as they are. Its heartbeat says when the article runs, and with none, its subagents' heartbeats do.
 
 ### Upgrading
 

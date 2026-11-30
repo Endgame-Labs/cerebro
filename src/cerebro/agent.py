@@ -326,7 +326,8 @@ def _words(file: _File, key: str, value: Any) -> list[str]:
 
 
 def _heartbeat(file: _File, value: Any, composes: bool, curates: bool) -> tuple[list[str], str | None]:
-    """The words that wake the agent and its cooldown, from the list form or the map form."""
+    """The words that wake the agent and its cooldown, from the list form or the map form. An agent with subagents
+    that names no word of its own is woken by theirs."""
     if value is None:
         return ([] if composes else ["change"]), None
     cooldown, is_map, on_set = None, isinstance(value, dict), False
@@ -351,20 +352,13 @@ def _heartbeat(file: _File, value: Any, composes: bool, curates: bool) -> tuple[
     for word in value:
         if word not in HEARTBEAT_WORDS:
             raise file.fail(f"heartbeat word {word!r} is not one of {', '.join(HEARTBEAT_WORDS)}: use one of those")
-    if composes:
-        if value or on_set:
-            raise file.fail("it lists subagents, so its run wakes when theirs would: leave out the heartbeat words, "
-                            "which belong in a subagent, and write heartbeat: { cooldown: 3h } to make new evidence "
-                            "wait that long after a rebuild")
-        if not cooldown:
-            raise file.fail("heartbeat: the map says nothing: write heartbeat: { cooldown: 3h }, or delete the "
-                            "heartbeat: line")
-    elif is_map and not on_set:
+    if is_map and not on_set:
         if not cooldown:
             raise file.fail("heartbeat: the map says nothing: write heartbeat: { on: [change], cooldown: 3h }, or "
                             "delete the heartbeat: line")
-        raise file.fail(f"heartbeat: on: is missing: name what wakes the agent, as heartbeat: {{ on: [change], "
-                        f"cooldown: {cooldown} }}")
+        if not composes:
+            raise file.fail(f"heartbeat: on: is missing: name what wakes the agent, as heartbeat: {{ on: [change], "
+                            f"cooldown: {cooldown} }}")
     elif not value:
         raise file.fail(f"heartbeat is empty: name at least one of {', '.join(HEARTBEAT_WORDS)}, such as [change]")
     if cooldown is not None:
@@ -374,7 +368,7 @@ def _heartbeat(file: _File, value: Any, composes: bool, curates: bool) -> tuple[
         if curates:
             raise file.fail("heartbeat: cooldown makes new evidence wait after an agent rebuilds an article, and a "
                             "curator runs on no article: delete cooldown")
-        if not composes and "change" not in value:
+        if value and "change" not in value:
             raise file.fail(f"heartbeat: cooldown makes new evidence wait after a rebuild, and on: [{', '.join(value)}]"
                             " has no change, so new evidence never wakes the agent: add change to on:, or delete "
                             "cooldown")
@@ -864,12 +858,8 @@ def load_agent(path: Path, agents_dir: Path) -> Agent:
                             "the subagents: key")
         if last == "curator":
             raise file.fail("a curator decides which articles exist and composes none: move subagents: to article.md")
-        for key, set_ in (("tools", tools), ("authority", authority)):
-            if set_:
-                raise file.fail(f"it lists subagents, so its run wakes when theirs would and takes the ordinary read "
-                                f"tools after them: leave out {key}, which belongs in a subagent")
         if not own:
-            for key in ("evidence", "model", "budget", "min_grounding"):
+            for key in ("evidence", "tools", "model", "budget", "min_grounding"):
                 if front.get(key) is not None:
                     raise file.fail(f"it joins its subagents' content with no model, so nothing reads {key}: move it "
                                     "to the subagent that needs it, or write its own instructions after a level-one "

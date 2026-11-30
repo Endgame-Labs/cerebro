@@ -167,8 +167,8 @@ def test_an_agent_with_subagents_resolves_them_and_runs_only_with_instructions_o
     (folder / "subagents" / "risks.md").write_text("---\nevidence:\n  - facts: {}\n---\nbody")
     (folder / "subagents" / "stray.md").write_text("---\nheading: Loose ends\n---\nbody")
     (tmp_path / "board" / "subagents").mkdir(parents=True)
-    (tmp_path / "board" / "deck.md").write_text("---\nsubagents: [risks]\nevidence:\n  - facts: {}\n---\nShared."
-                                                "\n\n# Composing\n\nWrite the deck.\n\n# Output\n\n## Lead\n")
+    (tmp_path / "board" / "deck.md").write_text("---\nsubagents: [risks]\nevidence:\n  - facts: {}\ntools: [query]\n---\n"
+                                                "Shared.\n\n# Composing\n\nWrite the deck.\n\n# Output\n\n## Lead\n")
     (tmp_path / "board" / "subagents" / "risks.md").write_text("---\nheartbeat: [change]\n---\nbody")
     agents, refused = load_agents(tmp_path)
     assert refused == []
@@ -181,6 +181,7 @@ def test_an_agent_with_subagents_resolves_them_and_runs_only_with_instructions_o
     deck = next(a for a in agents if a.id == "board/deck")
     assert (deck.role, deck.target, deck.subagent_ids) == ("composer", "board/deck", ["board/subagents/risks"])
     assert deck.own == "# Composing\n\nWrite the deck." and deck.output == ["Lead"] and deck.context == "Shared."
+    assert deck.tools == ["query"]  # a writer of its own, it takes tools as any writer does
     assert next(a for a in agents if a.id == "briefs/subagents/risks").composers == ["briefs/article"]
 
 
@@ -226,6 +227,7 @@ def test_a_level_one_heading_is_seen_after_a_tab_and_one_with_nothing_under_it_i
                                          "its own instructions after a level-one heading")),
     ("model: { provider: fireworks, model: glm-5p3 }\n", "", "so nothing reads model"),
     ("budget: { tool_calls: 4 }\n", "", "so nothing reads budget"),
+    ("tools: [query]\n", "", "so nothing reads tools"),
     ("min_grounding: 0.5\n", "", "so nothing reads min_grounding"),
     ("", "\n# Output\n\n## Lead\n", ("# Output says what a model writes, and this file joins its subagents' content "
                                      "with no model: delete # Output, or write its own instructions after a level-one "

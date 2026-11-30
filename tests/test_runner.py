@@ -78,6 +78,27 @@ def test_a_weekly_agent_runs_once_a_week_in_the_workspaces_zone_and_not_on_chang
     assert cerebro.run_once().compiled == ["reports/weekly"]
 
 
+def test_an_article_agent_with_subagents_and_instructions_runs_on_its_own_heartbeat_in_place_of_theirs(
+        tmp_path: Path) -> None:
+    hands, notes, store = Hands(datetime(2026, 11, 16, 9, tzinfo=UTC)), FakeConnector("notes", NOTES), desk()
+    folder = tmp_path / "agents" / "things"
+    (folder / "subagents").mkdir(parents=True)
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    (folder / "article.md").write_text("---\nsubagents: [early]\nheartbeat: [weekly]\n---\n\nOne thing.\n\n"
+                                       "# Instructions\n\nWrite it from the draft.\n")
+    (folder / "subagents" / "early.md").write_text("---\nevidence:\n  - query: { from: facts, source: notes }\n"
+                                                   "heartbeat: [change]\n---\n\n# Output\n\n## Summary\n")
+    store.create(Identity("things/first", "things", "First"))
+    cerebro = Cerebro(tmp_path, store=store, extraction=FakeExtraction(), clock=hands, connectors=[notes],
+                      agent_run=ScriptedRun(cited, clock=hands))
+    first = cerebro.run_once()
+    assert first.compiled == ["things/first"] and first.due["things/article"] == "weekly, and it never ran"
+    notes.add(Record(id="n7", source="notes", revision="1", at="2026-11-16T09:00:00Z", body="A new note.", keys=WEEKLY))
+    hands.move(days=1)  # its subagent's evidence moved, and the article waits for its week
+    waits = cerebro.run_once()
+    assert waits.compiled == [] and waits.skipped["things/article"].startswith("heartbeat is weekly: it ran this period")
+
+
 def test_under_serve_an_edited_agent_file_runs_on_the_next_pass_on_each_article_whatever_its_schedule(
         tmp_path: Path) -> None:
     """With no restart: the curator, and the writer on each article it wrote from the old file, though its week is

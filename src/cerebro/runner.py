@@ -398,8 +398,8 @@ def _beat(workspace: Cerebro, agent: Agent) -> _Beat:
 
 
 def _words(workspace: Cerebro, agent: Agent) -> list[str]:
-    """The words that wake an agent: its own, or for a composer, which has none, every word of its subagents."""
-    if agent.role != "composer":
+    """The words that wake an agent: its own, or for a composer that names none, every word of its subagents."""
+    if agent.heartbeat or agent.role != "composer":
         return agent.heartbeat
     subs = [a for a in workspace.agents if a.id in agent.subagent_ids]
     return list(dict.fromkeys(word for sub in subs for word in sub.heartbeat))

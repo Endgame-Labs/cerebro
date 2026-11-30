@@ -210,7 +210,7 @@ projects/atlas is a new article in the working set.
 
 ## Build an article from parts
 
-An `article.md` can hand each part of the article to a subagent of its own. Each subagent gathers its own evidence and writes one part, and only a part whose evidence changed runs again:
+An `article.md` can hand each part of the article to a subagent of its own. Each subagent gathers its own evidence and drafts one part, and only a part whose evidence changed runs again:
 
 ```markdown
 ---
@@ -225,7 +225,27 @@ with what changed.
 
 Each part lands under its subagent's name as a heading, so `risks.md` writes "Risks". The text above is what every subagent is told. With nothing more, Cerebro joins the parts in order with no extra model call.
 
-To have a model write the article from the parts, add a heading and a prompt after that text, such as `# Composing` followed by what to write. The agent then runs after its subagents, with their parts as its material.
+Add a level-one heading and instructions after that text, and the `article.md` writes the article itself. It runs after its subagents, with their drafts in its evidence beside its own. Its instructions say what to hand in: keep a draft, rewrite it, leave it out, or write something new across them.
+
+```markdown
+---
+subagents: [overview, risks]
+evidence:
+  - query: { from: projects, linked: this }   # the projects this team works on
+heartbeat: { on: [change, weekly], cooldown: 3h }
+---
+
+A team article is a briefing for someone about to work with the team.
+
+# Instructions
+
+Write the briefing as one text from the drafts, the most serious risk first.
+Say each thing once, and leave out a draft that adds nothing.
+```
+
+- **`evidence`, `model`, `budget`, `min_grounding` and `heartbeat`** work as on any writer. Its heartbeat says when the article runs, and with none, its subagents' heartbeats do.
+- **When it hands in nothing,** the drafts land as they are. When its budget runs out before it hands in, the text it wrote last stands, or the drafts land if it has none.
+- **It hands in the whole article,** so each run can change all of it. To keep the drafts as they are, tell it when to hand in nothing.
 
 ## Article fields
 

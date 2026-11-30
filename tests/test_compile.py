@@ -326,14 +326,15 @@ def test_only_a_subagent_whose_evidence_moved_runs_again_and_the_others_parts_st
     assert body(store.article("briefs/alder")).startswith("## Risks\n\nRisks 3 [^r0].")
 
 
-def test_an_agent_with_instructions_of_its_own_runs_after_its_subagents_with_their_content_and_its_text_is_the_article(
+def test_an_agent_with_instructions_of_its_own_runs_after_its_subagents_on_their_content_and_its_own_evidence(
         tmp_path: Path) -> None:
-    agents, _store, items, common = briefs(tmp_path)
+    agents, _store, items, common = briefs(tmp_path, BRIEF.replace("---\n\nA brief", "evidence:\n  - terms: {}\n---\n\nA brief"))
+    common["functions"]["terms"] = lambda: [{"id": "t0", "text": "Alder renews in March."}]
     seen: dict[str, str] = {}
 
     def compose(prompt: str) -> str:
         seen["composer"] = prompt
-        return "## Verdict\n\nAlder holds [^r0]."
+        return "## Verdict\n\nAlder holds [^r0]. It renews in March [^t0]."
 
     drafts = {id: ScriptedRun(lambda p, h=h: {h: f"{h} returned [^r0]."})
               for id, h in (("briefs/subagents/risks", "Risks"), ("briefs/subagents/people", "People"))}
@@ -346,9 +347,10 @@ def test_an_agent_with_instructions_of_its_own_runs_after_its_subagents_with_the
     assert run.ran[-1] == "briefs/article" and DRAFTS in seen["composer"]
     assert "### People, from briefs/subagents/people" in seen["composer"] and "People returned [^r0]." in seen["composer"]
     assert "Write a verdict." in seen["composer"] and "Write a verdict." not in drafts_prompt(run, agents, common)
+    assert "Alder renews in March." in seen["composer"]  # its own evidence, beside the drafts
     assert [(s.heading, s.by, s.whole) for s in compiled.article.compilations] == [
         ("briefs/article", "briefs/article", True)]
-    assert body(compiled.article) == "## Verdict\n\nAlder holds [^r0]."
+    assert body(compiled.article) == "## Verdict\n\nAlder holds [^r0]. It renews in March [^t0]."
     assert "not yours to set" in [e.text for e in compiled.run.transcript if e.role == "tool"][1]
     assert compiled.article.properties["level"].value == "high"
     assert compiled.article.properties["level"].by.name == "briefs/article"
