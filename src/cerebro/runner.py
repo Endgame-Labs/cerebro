@@ -1486,16 +1486,21 @@ def _queue(workspace: Cerebro, sources: list[_Listed]) -> tuple[Iterator[tuple[R
         depth = getattr(listed.connector, "inner", listed.connector).depth
         since, aged[name], kept = kept_since(depth, now), set(), 0
         for record in workspace.store.unread(name):
-            if inside(since, record.at, depth.zone):
-                kept += 1
-            else:
+            if not inside(since, record.at, depth.zone):
                 aged[name].add(record.id)
+            elif record.id not in fresh:
+                kept += 1
         totals[name] = kept + len(listed.records)
-        rows = workspace.store.unread(name)  # each stream holds its own source, read as the queue reaches it
-        streams += [((record, of) for of, skip, kept in [(listed, fresh | aged[name], rows)] for record in kept
-                     if record.id not in skip),
+        streams += [_rows(workspace, listed, fresh | aged[name]),
                     sorted(((record, listed) for record in listed.records), key=_newest, reverse=True)]
     return heapq.merge(*streams, key=_newest, reverse=True), totals, aged
+
+
+def _rows(workspace: Cerebro, listed: _Listed, skip: set[str]) -> Iterator[tuple[Record, _Listed]]:
+    """A source's unread rows but those in `skip`, newest first, read a page at a time as the queue reaches them."""
+    for record in workspace.store.unread(listed.connector.name):
+        if record.id not in skip:
+            yield record, listed
 
 
 def _newest(pair: tuple[Record, _Listed]) -> str:

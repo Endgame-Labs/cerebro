@@ -607,9 +607,12 @@ def test_a_record_waiting_on_its_retry_list_and_listed_again_counts_once(tmp_pat
     space.store.set_state("failed:things", ["t3"])  # it failed on an earlier pass, and is listed again
     space.store.keep_unread("things", [replace(space.things.get("t3"), body=None)])
     space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
-    result = space.open().run_once(agents=False)
+    totals: list[int] = []
+    result = space.open().run_once(agents=False, on=lambda event: totals.append(event.total)
+                                   if event.kind == "count" else None)
     assert sorted(r.id for r in space.store.unread("things")) == ["t3", "t4"] and space.store.state("failed:things") == ["t3"]
     assert result.stops == ["Daily extraction budget: $60.00 of $50.00 spent at 00:05 UTC. 2 records wait."]
+    assert totals == [2, 2]  # the live row's count too
 
 
 def first_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, paid: bool) -> Any:
