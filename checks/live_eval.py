@@ -25,7 +25,7 @@ SUITE = """\
 context: A launch the workspace's notes describe, for an eval of its article.
 questions:
   - id: launch-date
-    ask: When does the Halcyon launch happen now?
+    ask: When does the Brindlewick launch happen now?
     read: projects/launch
     expect:
       article: projects/launch

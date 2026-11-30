@@ -41,7 +41,7 @@ risk a newer fact resolves is gone.
 
 Admit a brief about each account in your evidence that warrants one and has
 none: admit with frontmatter linked set to the account's path, the name of the account
-followed by risk brief as the brief's name, such as "Halcyon Mills risk brief",
+followed by risk brief as the brief's name, such as "Brindlewick Mills risk brief",
 a reason that gives the
 account's close date, such as "close Nov 20, the security review is open",
 ending in "(closing in 60 days)", and instructions for its writers: one or two
@@ -54,7 +54,7 @@ Propose an archive of a brief you keep, with a reason as below, when:
 
 - its account's deal closed, won or lost: when the account has no open deal
   among those in your evidence, call query with source opportunities and
-  filters { linked: <the account's path> }, such as accounts/halcyon-mills,
+  filters { linked: <the account's path> }, such as accounts/brindlewick-mills,
   and give the closed deal's stage and close date, such as "deal closed won
   Nov 20";
 - its account's close moved past your 60 days, so the account left your
