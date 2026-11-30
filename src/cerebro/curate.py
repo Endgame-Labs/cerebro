@@ -135,16 +135,17 @@ def in_scope(store: Store, record: Record) -> bool:
 
 
 def _reads(agent: Agent) -> set[str]:
-    """The collections an agent's evidence reads by name: a `query` or `left` from one, and an `articles` line's
-    paths and folders, each by its first part."""
+    """The collections an agent's evidence reads by name: a `query` or `left` from one, and the paths and globs of an
+    `articles` line or of a facts line's `about`, each by its first part."""
     read: set[str] = set()
     for line in agent.evidence:
         args = line.args if isinstance(line.args, dict) else {}
         if line.kind in ("query", "left") and isinstance(args.get("from"), str):
             read.add(args["from"].removeprefix("articles/"))
-        elif line.kind == "articles":
-            paths = line.args if isinstance(line.args, list) else [line.args]
-            read |= {str(p).removeprefix("articles/").split("/")[0] for p in paths if isinstance(p, str)}
+        paths = line.args if line.kind == "articles" else args.get("about") if line.kind in ("facts", "query") else None
+        if isinstance(paths, (str, list)):
+            read |= {p.removeprefix("articles/").split("/")[0] for p in (paths if isinstance(paths, list) else [paths])
+                     if isinstance(p, str)}
     return read
 
 

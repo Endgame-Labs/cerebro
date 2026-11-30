@@ -312,9 +312,11 @@ def test_a_runs_own_lines_on_its_hand_in_and_its_room_say_no_section_brain_or_pa
     it writes, the note on a reply taken as text, on a run that handed in nothing at each ending, the step and the
     pass's line of a run that ran and wrote nothing, with its cost split into writing and checks, the line to decide
     now, the note before a curator's turn, and what a curator out of room or calls is told, which never asks it to
-    hand in text, since it hands in none."""
+    hand in text, since it hands in none, and the texts of its own query and read tools."""
     from types import SimpleNamespace
 
+    from cerebro.compile import agent_surface
+    from cerebro.lookup import StoreLookup
     from cerebro.run import (
         CUT_NOTHING,
         DECIDE_NOTE,
@@ -333,14 +335,15 @@ def test_a_runs_own_lines_on_its_hand_in_and_its_room_say_no_section_brain_or_pa
     from cerebro.runner import _compiled_line, _compiled_step
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
+    tools = [tool.__doc__ or "" for tool in agent_surface(StoreLookup(MemoryStore()), Caller("things/article", "agent"))]
     floor = _Room(100_000, "", 40, deciding=True, decisions=["admit", "reject"]).floor_line()
     ran = SimpleNamespace(skipped=False, article=None, runs=[], checks=0.01,
                           run=SimpleNamespace(status=WROTE_NOTHING, note=HANDED_NOTHING))
     step = _compiled_step(SimpleNamespace(id="things/article"), ran)["text"]
     told = _compiled_line(SimpleNamespace(), "things/article", ran)
     lines = [WRITES, TOOK_REPLY, HANDED_NOTHING, SPENT_NOTHING, CUT_NOTHING, STANDS, step, told, DECIDE_NOTE, floor,
-             NO_ROOM, NO_CALLS, NO_ROOM_DECIDING, NO_CALLS_DECIDING]
-    assert not [line for line in lines if words.search(line) or WORDS.search(line)]
+             NO_ROOM, NO_CALLS, NO_ROOM_DECIDING, NO_CALLS_DECIDING, *tools]
+    assert all(tools) and not [line for line in lines if words.search(line) or WORDS.search(line)]
     assert "admit or reject" in floor and "(writing $" in told
     assert not [line for line in (DECIDE_NOTE, floor, NO_ROOM_DECIDING, NO_CALLS_DECIDING) if "hand in" in line.lower()]
 
@@ -995,7 +998,12 @@ def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_
     cerebro = kept_notes(tmp_path, Racing())
     cerebro.handle.keep(you, "note", "The gate opens at six.", {"collection": "notes"})
     said += [line for line in cerebro.run_once().notices if "retracted" in line]
-    assert len(said) == 14 and not [line for line in said if words.search(line) or WORDS.search(line)], said
+    searched = FakeExtraction()  # a search that finds one fact of two, and one that finds none
+    for body in ("The gate opens at five.", "The roof leaks."):
+        searched.extract(Record(id=body[4:8], source="notes", revision="1", body=body))
+    said += [w for words_ in ("gate", "pricing") for w in StoreLookup(MemoryStore(), searched).query(
+        you, "facts", matching=words_).warnings]
+    assert len(said) == 16 and not [line for line in said if words.search(line) or WORDS.search(line)], said
 
 
 def test_the_first_runs_nothing_to_propose_row_and_the_late_lists_line_say_no_section_brain_or_page() -> None:
@@ -1116,7 +1124,7 @@ def test_the_lines_reading_by_key_brings_say_no_section_brain_page_pin_or_bind(t
     github.list(repos=["octo/elsewhere"])  # a value no repository of the file gives: it reads nothing
 
     (tmp_path / "reports").mkdir()
-    (tmp_path / "reports" / "a.md").write_text("---\nevidence:\n  - query: { from: facts, mentions: true }\n---\nWrite.\n")
+    (tmp_path / "reports" / "a.md").write_text("---\nevidence:\n  - query: { from: facts, about: [] }\n---\nWrite.\n")
     with pytest.raises(AgentFileError) as refused:
         load_agent(tmp_path / "reports" / "a.md", tmp_path)
     lines = [READ_ONLY, *PROTECTED.values(), *GONE.values(), str(refused.value), own_label('"Kim Vale"'),

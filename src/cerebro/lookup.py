@@ -103,7 +103,7 @@ MAX_LISTED = 1000  # values one filter's list may hold
 LINK = re.compile(r"[a-z0-9][a-z0-9_-]*/[^/\s]+")
 OWN = ("id", "status", "compiled_at")  # what a collection's filter reads from an article itself, not a property
 LINKED = "linked"  # the field that links an article to others: a list of their ids
-FACT_FIELDS = ("id", "text", "subject", "kind", "at", "source", "record", "status", "replaced_at")
+FACT_FIELDS = ("id", "text", "subject", "at", "source", "record", "status", "replaced_at")  # a fact's class is `classes`
 
 MASKED = ("a value the workspace's secrets store holds was masked in what you sent, before anything was kept or a "
           "model read it")
@@ -360,22 +360,27 @@ def named(store: Store, about: Any, own: Sequence[Article] = ()) -> Named:
     """What an `about:` value names, the one reading of it: keys, a map such as `{ project: Atlas }`, or one or a list
     of `this`, a field of it such as `this.linked`, an article's path, or a glob of paths such as `things/*`. `this`
     names `own`, the articles an agent writes, and `this.<field>` the articles their field links to. Each path is
-    followed through merges, and only an article of the working set is named."""
+    followed through merges. A path written out names its article, archived too, and a glob or a field names the
+    articles of the working set it reaches."""
     if isinstance(about, dict):
         return Named([], {str(key): [str(v) for v in _listed(values) or []] for key, values in about.items()})
-    moved, ids = redirects(store), []
+    moved, written, reached = redirects(store), [], []
     for one in _listed(about) or []:
         head, dot, name = one.strip().partition(".")
         if head == "this":
-            ids += [a.identity.id for a in own] if not dot else [id for a in own for id in links(a, name)]
+            written += [] if dot else [a.identity.id for a in own]
+            reached += [id for a in own for id in links(a, name)] if dot else []
         elif wild := GLOB.search(pattern := _path(one)):
             start = pattern[:wild.start()]  # only the collections this reaches can hold a match
-            ids += [a.identity.id for c in store.collections() if f"{c}/".startswith(start) or start.startswith(f"{c}/")
-                    for a in store.query(c) if fnmatchcase(a.identity.id, pattern)]
+            reached += [a.identity.id for c in store.collections() if f"{c}/".startswith(start) or
+                        start.startswith(f"{c}/") for a in store.query(c) if fnmatchcase(a.identity.id, pattern)]
         else:
-            ids.append(_path(one))
-    found = [a for id in dict.fromkeys(follow(id, moved) for id in ids)
-             if (a := store.article(id)) is not None and in_working_set(a.identity)]
+            written.append(_path(one))
+    wrote = {follow(id, moved): True for id in written}
+    for id in reached:
+        wrote.setdefault(follow(id, moved), False)
+    found = [a for id, out in wrote.items()
+             if (a := store.article(id)) is not None and (out or in_working_set(a.identity))]
     keys: dict[str, list[str]] = {}
     for article in found:
         for key, values in article.identity.keys.items():
@@ -460,6 +465,17 @@ def _found_first(items: list[Any], place: dict[str, int], key: Callable[[Any], s
     """Every item, those a search found first, best first when `ranked`, and the rest after in their own order: a
     search ranks and drops nothing."""
     return sorted(items, key=lambda item: (key(item) not in place, place.get(key(item), 0) if ranked else 0))
+
+
+def _found(words: str, hits: int, total: int, what: str, first: str, rest: str) -> str:
+    """What a reply ranked by `matching` says of the `total` items it gives when the search found fewer: how many it
+    found, which come `first`, and how the rest follow. Nothing when it found every one."""
+    if not hits and total:
+        return f"matching {words!r} found none of the {total} {what}, so they come {rest}: try other words"
+    if hits < total:
+        return (f"matching {words!r} found {hits} of the {total} {what}: they come first, {first}, and the rest "
+                f"follow {rest}")
+    return ""
 
 
 def _facts_in(item: Any) -> list[Fact]:
@@ -730,12 +746,16 @@ class StoreLookup(Lookup):
             return item.id if isinstance(item, Fact) else item.identity.id
 
         kept = _found_first(found.items, place, key, ranked=order_by is None)
-        result = QueryResult(source, kept, len(kept), said + found.warnings + notes, best_first=order_by is None)
-        if found.items and not any(key(item) in place for item in kept):
-            what = "facts" if source == "facts" else f"articles of {source}"
-            narrowed = " that the other filters keep" if filters or where else ""
-            result.warnings.append(f"matching {words!r} matched none of the {len(found.items)} {what}{narrowed}: try "
-                                   "other words, or fewer filters")
+        hits = sum(1 for item in kept if key(item) in place)
+        result = QueryResult(source, kept, len(kept), said + found.warnings + notes,
+                             best_first=order_by is None and hits > 0)
+        what = ("facts" if source == "facts" else f"articles of {source}") + (
+            " that the other filters keep" if filters or where else "")
+        first = "best match first" if order_by is None else f"by {order_by}"
+        rest = f"by {order_by}" if order_by else "newest first" if source == "facts" else \
+            f"newest first by {found.ordered_by}" if found.ordered_by else "by id"
+        if found_line := _found(words, hits, len(kept), what, first, rest):
+            result.warnings.append(found_line)
         return result
 
     def _everything(self, matching: str, filters: dict[str, Any], where: list[Where] | None,
@@ -1126,8 +1146,13 @@ class StoreLookup(Lookup):
             words, result.warnings = self._searched(_search_words(matching, "read"))
             place = self._places(words, result.warnings)
 
-        def ranked(facts: list[Fact]) -> list[Fact]:
-            return facts if place is None else _found_first(facts, place, lambda f: f.id)
+        def ranked(facts: list[Fact], of: str) -> list[Fact]:
+            if place is None:
+                return facts
+            if found_line := _found(words, sum(1 for f in facts if f.id in place), len(facts), f"facts of {of}",
+                                    "best match first", "newest first"):
+                result.warnings.append(found_line)
+            return _found_first(facts, place, lambda f: f.id)
 
         shown: set[str] = set()  # the ids of the facts the reply holds
         moved, taken = redirects(self.store), retracted_records(self.store)
@@ -1145,7 +1170,8 @@ class StoreLookup(Lookup):
                 result.articles.append(article)
                 mine = reads(self.store, self.extraction, article.identity.id) if self.extraction else []
                 if linked or place is not None:
-                    result.linked[article.identity.id] = [f.id for f in _show_once(result, ranked(mine), shown)]
+                    result.linked[article.identity.id] = [f.id for f in _show_once(result, ranked(
+                        mine, article.identity.id), shown)]
                 if compiled := compiled_at(article):
                     result.compiled_at[article.identity.id] = self._in_zone(compiled)
                     since = reads(self.store, self.extraction, article.identity.id,  # type: ignore[arg-type]
@@ -1161,7 +1187,7 @@ class StoreLookup(Lookup):
             if retracted := record is not None and was_retracted(record, taken):
                 result.warnings.append(f"record {record.id} was retracted")
             if facts:
-                _show_once(result, ranked(facts), shown)
+                _show_once(result, ranked(facts, id.strip()), shown)
             elif not retracted:
                 result.missing.append(id)
         every = result.facts + [f for fs in result.since_written.values() for f in fs]

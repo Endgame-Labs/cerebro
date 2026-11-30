@@ -72,11 +72,12 @@ def test_matching_ranks_a_collections_articles_best_first_with_the_same_filters_
 def test_matching_says_why_it_matched_nothing_and_leaves_out_an_archived_article(store: Store) -> None:
     lookup = StoreLookup(store, clock=lambda: NOW)
     none = lookup.query(YOU, "projects", matching="pricing")
-    assert none.count == 3 and none.warnings == [
-        "matching 'pricing' matched none of the 3 articles of projects: try other words, or fewer filters"]
+    assert none.count == 3 and not none.best_first and none.warnings == [
+        ("matching 'pricing' found none of the 3 articles of projects, so they come newest first by compiled_at: try "
+        "other words")]
     narrowed = lookup.query(YOU, "projects", {"stage": "closed"}, matching="launch")
-    assert narrowed.warnings == [("matching 'launch' matched none of the 1 articles of projects that the other "
-                                 "filters keep: try other words, or fewer filters")]
+    assert narrowed.warnings == [("matching 'launch' found none of the 1 articles of projects that the other filters "
+                                 "keep, so they come newest first by compiled_at: try other words")]
     store.set_identity(Identity("projects/orion", "projects", "Orion", status="archived"))
     assert ids(lookup.query(YOU, "projects", matching="budget")) == ["projects/apollo", "projects/vega"]
     assert ids(lookup.query(YOU, "projects", {"status": "archived"}, matching="budget")) == ["projects/orion"]
@@ -89,7 +90,9 @@ def test_matching_on_a_first_run_leaves_out_a_proposed_stand_in_instead_of_faili
     lookup = StoreLookup(store, clock=lambda: NOW)
     assert any(isinstance(item, dict) for item in lookup.query(YOU, "projects").items)  # the listing gives it
     found = lookup.query(YOU, "projects", matching="budget")  # it has no text, so it matches no words
-    assert ids(found) == ["projects/orion", "projects/apollo", "projects/vega"] and found.warnings == []
+    assert ids(found) == ["projects/orion", "projects/apollo", "projects/vega"]
+    assert found.warnings == [("matching 'budget' found 2 of the 3 articles of projects: they come first, best match "
+                              "first, and the rest follow newest first by compiled_at")]
 
 
 def test_the_index_follows_the_store_with_no_other_call(store: Store) -> None:
@@ -126,9 +129,11 @@ def test_matching_on_facts_hands_off_to_the_facts_layers_search_and_keeps_its_fi
     assert texts[0] == "The launch budget is set." and len(texts) == 4
     kept = lookup.query(YOU, "facts", {"source": "notes"}, matching="budget")  # the search finds 2 of its 3
     assert [f.text for f in kept.items][2] == "The launch moved." and kept.count == 3  # the one it did not, after
+    assert kept.warnings == [("matching 'budget' found 2 of the 3 facts that the other filters keep: they come "
+                              "first, best match first, and the rest follow newest first")]
     none = lookup.query(YOU, "facts", {"source": "calls"}, matching="launch")
-    assert none.count == 1 and none.warnings == [("matching 'launch' matched none of the 1 facts that the other "
-                                                 "filters keep: try other words, or fewer filters")]
+    assert none.count == 1 and none.warnings == [("matching 'launch' found none of the 1 facts that the other filters "
+                                                 "keep, so they come newest first: try other words")]
     with pytest.raises(OperationError, match="needs a facts layer"):
         StoreLookup(MemoryStore()).query(YOU, "facts", matching="budget")
 
@@ -182,6 +187,9 @@ def test_query_with_matching_passes_through_mcp_and_renders(tmp_path: Path) -> N
     reply = anyio.run(calls)
     assert reply.structured_content["count"] == 2
     assert reply.content[0].text.splitlines() == ["2 matches in projects, best match first; 1 to 2 shown",
+                                                  ("warning: matching 'budget' found 1 of the 2 articles of projects "
+                                                  "that the other filters keep: they come first, best match first, "
+                                                  "and the rest follow newest first by compiled_at"),
                                                   "- projects/apollo: Apollo (size: 3; stage: open)",
                                                   "- projects/vega: Vega (size: 8; stage: open)"]
 

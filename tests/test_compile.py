@@ -1035,7 +1035,7 @@ def test_what_subagents_returned_is_kept_as_material_that_no_query_read_search_l
 
     lookup, you = StoreLookup(store, FakeExtraction()), Caller("you", "person")
     assert lookup.query(you, "", matching="Zebrafish Quokka").items == []
-    assert lookup.query(you, "briefs", matching="Zebrafish").warnings[0].startswith("matching 'Zebrafish' matched none")
+    assert lookup.query(you, "briefs", matching="Zebrafish").warnings[0].startswith("matching 'Zebrafish' found none")
     shown = [outside(lookup.query(you, "briefs")), outside(lookup.read(you, ["briefs/alder"]))]
     shown += [[row.data for row in store.rows(log)] for log in LOGS]
     reader = workspace(tmp_path, {"digests/index.md": "---\nevidence:\n  - articles: [briefs]\n---\n\nList them.\n"})

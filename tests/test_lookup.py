@@ -58,8 +58,8 @@ def test_a_query_of_facts_keeps_a_speaker_by_the_whole_name_and_says_why_a_side_
     assert lookup.query(YOU, "facts", {"speaker_side": "unknown"}).count == 3  # a quote with no side is unknown
     with pytest.raises(OperationError, match="speaker_side takes one of yours, theirs, unknown"):
         lookup.query(YOU, "facts", {"speaker_side": ["yours", "theirs"]})
-    assert [f.record for f in lookup.query(YOU, "facts", {"record": "call-2", "kind": "note"}).items] == ["call-2"]
-    assert lookup.query(YOU, "facts", {"kind": "risk"}).count == 0
+    kind = lookup.query(YOU, "facts", {"record": "call-2", "kind": "note"})  # classes is how a fact's class is kept
+    assert kind.items == [] and kind.warnings == ["no fact has a field kind: check its name"]
     assert [f.record for f in lookup.query(YOU, "facts", {"text": "he asked for a demo."}).items] == ["call-3"]
     words = lookup.query(YOU, "facts", {"about": "case"})  # words are a path that names no article
     assert words.count == 0 and words.warnings[0].startswith("about case names no article")

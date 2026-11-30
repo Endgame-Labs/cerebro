@@ -1476,6 +1476,8 @@ class PydanticRun(AgentRun):
                     self._failed(result, error)
             except RoundCut as error:  # its meter's cap was reached: stopped, keeping what it spent
                 result.status, result.note = "cut", str(error)
+            except BudgetSpent as error:  # a tool's call at its cap, such as a search with matching: it waits
+                takes.spent(result, str(error))
             except (UsageLimitExceeded, _OverBudget) as error:
                 answer = next((m for m in reversed(messages) if isinstance(m, ModelResponse)), None)
                 plain = isinstance(error, _OverBudget) and writes and answer is not None and not _calls(answer) \

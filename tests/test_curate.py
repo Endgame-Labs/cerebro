@@ -181,6 +181,18 @@ def test_a_merge_keeps_the_first_article_named_and_a_merge_after_a_callers_split
     assert f"a caller split people/jane-doe in {split}" in said(back)[-1]
 
 
+def test_a_curator_whose_facts_line_is_about_another_collection_runs_after_that_collections_curator(
+        tmp_path: Path) -> None:
+    from cerebro.agent import load_agents
+    from cerebro.curate import curator_order
+
+    for collection, line in (("parts", "  - facts: { about: things/* }\n"), ("things", "  - facts: {}\n")):
+        (tmp_path / "agents" / collection).mkdir(parents=True)
+        (tmp_path / "agents" / collection / "curator.md").write_text(f"---\nevidence:\n{line}---\n\nKeep them.\n")
+    curators, _ = load_agents(tmp_path / "agents")
+    assert [a.id for a in curator_order(curators)] == ["things/curator", "parts/curator"]
+
+
 def test_the_working_set_a_connector_is_bounded_by_is_the_one_a_pass_extracts_by() -> None:
     from cerebro.curate import working_set
 

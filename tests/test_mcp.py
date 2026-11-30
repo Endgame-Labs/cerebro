@@ -144,6 +144,25 @@ def test_the_request_log_keeps_each_argument_sent_and_cuts_a_long_one_at_one_kib
     assert zero == {"from": "projects", "limit": 0}
 
 
+def test_read_with_matching_gives_an_articles_facts_the_search_found_first_over_mcp_and_the_json_api(
+        tmp_path: Path) -> None:
+    workspace = workspace_at(tmp_path / "workspace")
+    workspace.store.create(Identity("projects/orion", "projects", "Orion", {"project": ["orion"]}))
+    workspace.extraction.extract(Record(id="memo-2", source="notes", revision="1", at="2026-11-03T09:00:00Z",
+                                        body="Orion ships in May.\n\nThe Orion budget is set.\n\nOrion hires two.",
+                                        keys={"project": ["orion"]}))
+    args = {"ids": ["projects/orion"], "matching": "budget"}
+
+    async def calls(client: Client) -> Any:
+        return await client.call_tool("read", args)
+
+    for reply in (over_mcp(workspace, calls).structured_content, workspace.call(YOU, "read", args)):
+        texts = [f["text"] for f in reply["facts"]]
+        assert texts[0] == "The Orion budget is set." and len(texts) == 3, texts  # the rest after, none dropped
+        assert reply["warnings"] == [("matching 'budget' found 1 of the 3 facts of projects/orion: they come first, "
+                                     "best match first, and the rest follow newest first")]
+
+
 def test_a_facts_query_takes_about_as_keys_and_source_as_a_list_and_reads_all_time_with_no_window(
         tmp_path: Path) -> None:
     workspace = workspace_at(tmp_path / "workspace")
@@ -164,14 +183,14 @@ def test_a_facts_query_takes_about_as_keys_and_source_as_a_list_and_reads_all_ti
 def test_a_facts_query_that_matches_nothing_names_the_filters_that_left_none(tmp_path: Path) -> None:
     async def calls(client: Client) -> list[Any]:
         return [await client.call_tool("query", {"from": "facts", **filters}) for filters in (
-            {"kind": "decision"}, {"about": "projects/vega"}, {"about": "projects/apollo", "window": "next_7_days"},
+            {"classes": "decision"}, {"about": "projects/vega"}, {"about": "projects/apollo", "window": "next_7_days"},
             {"dew": "next_30_days"}, {"since": "last_7_days"},
             {"latest": False, "about": "projects/vega"})]
 
     workspace = workspace_at(tmp_path / "workspace")
     replies = over_mcp(workspace, calls)
     assert [reply.structured_content["warnings"] for reply in replies] == [
-        ["no fact matches kind: decision"], ["no fact matches about: projects/vega"],
+        ["no fact matches classes: decision"], ["no fact matches about: projects/vega"],
         ["no fact matches about: projects/apollo, window: next_7_days"], ["no fact has a field dew: check its name"],
         ["no fact matches since: last_7_days"], ["no fact matches latest: false, about: projects/vega"]]
     assert workspace.query(YOU, "facts", {"about": ["projects/vega", "projects/orion"]}).warnings == [

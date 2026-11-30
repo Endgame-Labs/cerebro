@@ -94,8 +94,8 @@ __all__ = ["DRY_END", "NEXT_PASS", "SHOWN_END", "Archived", "Chosen", "Shown", "
 
 SHOWN_END = "no model called, nothing written"
 DRY_END = "Nothing was run or written."
-UNSEARCHED = ("a search by meaning on facts was not made, since it embeds its words with a model: what it would "
-              "find is left out here, and a run finds it")
+UNSEARCHED = ("a search by meaning on facts was not made, since it embeds its words with a model: the facts come "
+              "here newest first, and a run ranks them best match first")
 UNJUDGED = ("an articles line with keep was not cut, since its judge asks the decision model: it loads whole here, "
             "and a run cuts it")
 UNRANKED = ("a search was left in its own order, since the re-ranker asks the decision model: a run's order may "

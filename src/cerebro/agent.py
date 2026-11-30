@@ -33,7 +33,7 @@ from .article import atx
 from .errors import CerebroError
 from .models import ENTRY_KEYS, ModelSettingsError, read_model
 from .store import LOGS
-from .window import is_window, shaped
+from .window import ALL, is_window, shaped
 
 __all__ = [
     "HEARTBEAT_WORDS", "Agent", "AgentFileError", "Authority", "Budget", "EvidenceLine", "Render",
@@ -386,9 +386,15 @@ def _anchored(value: Any) -> bool:
     return isinstance(value, str) and (value == "this" or value.startswith("this."))
 
 
-def _named(value: Any) -> bool:
-    """Whether a value names something: text that is not blank, or a whole number."""
-    return (isinstance(value, str) and bool(value.strip())) or (isinstance(value, int) and not isinstance(value, bool))
+def _window(value: Any) -> bool:
+    """What `window:` takes: a window, or `all`."""
+    return is_window(value) or (isinstance(value, str) and value.strip().lower() == ALL)
+
+
+def _matching(file: _File, where: str, value: Any) -> None:
+    """Refuse a line's `matching` that holds no words to search by."""
+    if not isinstance(value, str) or not value.strip():
+        raise file.fail(f"{where} matching is the words to search by, and it is empty: write matching: <words>")
 
 
 def _on_facts(file: _File, where: str, key: str, value: Any) -> bool:
@@ -396,8 +402,10 @@ def _on_facts(file: _File, where: str, key: str, value: Any) -> bool:
     glob, `this` or a field of it, a list of them, or keys, each a value or a list of them; `source`, one source or a
     list; `classes`, one class or a list."""
     if key == "about":
-        keys = isinstance(value, dict) and bool(value) and all(
-            _named(v) or (isinstance(v, list) and bool(v) and all(map(_named, v))) for v in value.values())
+        values = [one for held in value.values() for one in (held or [None] if isinstance(held, list) else [held])] \
+            if isinstance(value, dict) else []  # each key's value, or each item of its list: none may be empty
+        keys = bool(values) and all((isinstance(v, str) and bool(v.strip())) or (isinstance(v, int) and not isinstance(
+            v, bool)) for v in values)
         paths = isinstance(value, list) and bool(value) and all(isinstance(v, str) and v.strip() for v in value)
         if not (keys or paths or (isinstance(value, str) and value.strip())):
             raise file.fail(f"{where} about is not a path, a list of them or a map of keys: write about: this, "
@@ -425,6 +433,8 @@ def _query(file: _File, n: int, kind: str, value: Any, curates: bool) -> None:
     for key, filter_value in filters.items():
         if source == "facts" and _on_facts(file, where, key, filter_value):
             continue
+        if key == "matching":
+            _matching(file, where, filter_value)
         if isinstance(filter_value, (dict, list)):
             raise file.fail(f"{where} filter {key} takes one value, not a list or a map: write {key}: <value>")
         if str(key).lower() == "limit":
@@ -433,12 +443,9 @@ def _query(file: _File, n: int, kind: str, value: Any, curates: bool) -> None:
                                 " what it left out: narrow the query with a filter or a window instead")
             if isinstance(filter_value, bool) or not isinstance(filter_value, int) or filter_value < 1:
                 raise file.fail(f"{where} limit {filter_value!r} is not a whole number of at least 1: write limit: 30")
-        if (key == "window" or shaped(filter_value)) and not is_window(filter_value):
+        if (key == "window" or shaped(filter_value)) and not (_window if key == "window" else is_window)(filter_value):
             raise file.fail(f"{where} {key} {filter_value!r} is no window: write one such as last_30_days, "
                             "next_14_days, before_last_365_days, this_quarter or this_fiscal_year")
-        if source == "facts" and str(key).lower() in ("mentions", "relation"):
-            raise file.fail(f"{where} from facts takes no {key}: a fact reaches an article by the keys it carries, "
-                            f"so delete {key}")
         if source == "facts" and str(key).lower() == "speaker_side":
             if str(filter_value).lower() not in ("yours", "theirs", "unknown"):
                 raise file.fail(f"{where} speaker_side {filter_value!r} is not yours, theirs or unknown: use one")
@@ -522,14 +529,13 @@ def _evidence(file: _File, value: Any, curates: bool) -> list[EvidenceLine]:
             if not isinstance(args, dict):
                 raise file.fail(f"evidence {n}, facts takes {', '.join(FACTS_KEYS)}: write - facts: "
                                 "{ about: this, window: last_90_days }")
-            if "window" in args and not is_window(args["window"]):
+            if "window" in args and not _window(args["window"]):
                 raise file.fail(f"evidence {n}, facts window {args['window']!r} is no window: write one such as "
                                 "last_30_days, this_quarter or all")
             for key, held in args.items():
                 _on_facts(file, f"evidence {n}, facts", key, held)
-            if "matching" in args and not (isinstance(args["matching"], str) and args["matching"].strip()):
-                raise file.fail(f"evidence {n}, facts matching is the words to search by, and it is empty: write "
-                                "matching: <words>")
+            if "matching" in args:
+                _matching(file, f"evidence {n}, facts", args["matching"])
             if "latest" in args and not isinstance(args["latest"], bool):
                 raise file.fail(f"evidence {n}, facts latest is {args['latest']!r}: write true or false")
         elif kind in ("articles", "files"):

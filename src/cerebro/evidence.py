@@ -64,7 +64,7 @@ from .errors import CerebroError
 from .facts import FIELD_KIND, LIVE, REPLACED, Fact, earlier_save, said_last, stated_on
 from .file import File
 from .identity import follow, redirects
-from .lookup import Lookup, QueryResult, links, own_label, reads
+from .lookup import Lookup, QueryResult, links, named, own_label, reads
 from .models import Decider, DecisionError, DecisionTooLarge, ModelSpec, YesNo, wire_id
 from .records import WAITING, proposal_from, set_by
 from .rendered import MARK
@@ -1161,18 +1161,21 @@ class _Gatherer:
             if str(key).lower() == "limit":
                 limit = value
                 continue
-            listed = value if isinstance(value, list) else [value]  # such as about: [this, this.linked]
-            anchored = [self.anchor(n, line, v) if isinstance(v, str) else None for v in listed]
-            ids = [id for v, found in zip(listed, anchored) for id in (found if found is not None else [v])]
-            if all(found is None for found in anchored):
+            if source == "facts" and key == "about":  # keys go to the lookup as they are: they name no article
+                own = [a] if self.this is not None and (a := self.this_article(n, line)) is not None else []
+                store = self.lookup.store  # type: ignore[attr-defined]
+                ids = None if isinstance(value, dict) else named(store, value, own).articles
+            else:
+                ids = self.anchor(n, line, value) if isinstance(value, str) else None
+            if ids is None:
                 resolved[key] = value
             elif not ids:
                 entry = Evidence(spelled[:1].upper() + spelled[1:], spelled=spelled)
-                shown = ", ".join(map(str, listed))
+                shown = ", ".join(map(str, value)) if isinstance(value, list) else value
                 entry.notes.append(f"{key} {shown} names no article, so the query matches nothing")
                 return entry
             else:
-                resolved[key] = ids[0] if len(ids) == 1 and not isinstance(value, list) else ids
+                resolved[key] = ids if source == "facts" and key == "about" else ids[0] if len(ids) == 1 else ids
         windowed = any(is_window(v) for v in filters.values())
         on = f", as of {_day(pinned(self.now))}" if windowed and self.now else ""
         heading = spelled[:1].upper() + spelled[1:] + on

@@ -317,3 +317,33 @@ def test_each_try_of_a_writing_models_call_is_checked_against_the_cap_before_it_
     assert len(sent) == 1, f"{len(sent)} tries started; the second after the cap was met"
     paid = [r for r in store.rows(LOG, {"layer": "extraction"}) if r.data["run"] != "side by side"]
     assert len(paid) == 1 and paid[0].data["usd"] > 0  # the try that failed counts, at what it sent
+
+
+@pytest.mark.parametrize(("name", "args"), [("query", {"source": "facts", "filters": {"matching": "budget"}}),
+                                            ("read", {"ids": ["memo"], "matching": "budget"})])
+def test_a_writers_own_search_at_the_extraction_cap_ends_its_run_as_budget_spent(name: str, args: dict[str, Any]) -> None:
+    from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+    from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+    from cerebro.agent import Agent, Budget
+    from cerebro.caller import Caller
+    from cerebro.compile import agent_surface
+    from cerebro.fakes import MemoryStore
+    from cerebro.lookup import StoreLookup
+    from cerebro.run import PydanticRun
+
+    store, extraction = MemoryStore(), FakeExtraction()
+    extraction.extract(Record(id="memo", source="notes", revision="1", at="2026-11-01T09:00:00Z", body="Budget is set."))
+    ledger = Ledger(store, Caps(extraction=0.01))
+    ledger.record("extraction", NOW, FLASH, Extracted([], input_tokens=10_000_000))
+    writer = Agent(id="reports/weekly", path=Path("agents/reports/weekly.md"), role="writer", target="reports/weekly",
+                   prompt="Write it.\n\n# Output\n\n## Summary", output=["Summary"])
+    tools = agent_surface(StoreLookup(store, Metered(extraction, ledger, FLASH, lambda: NOW)), Caller(writer.id, "agent"))
+
+    def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        asked = any(isinstance(m, ModelResponse) for m in messages)
+        return ModelResponse(parts=[ToolCallPart("nothing_to_write", {"reason": "none"}) if asked else
+                                    ToolCallPart(name, args)])
+
+    done = PydanticRun(FunctionModel(reply)).run(writer, [], list(tools), Budget())
+    assert done.status == "budget spent" and "extraction spent" in done.note  # it waits for the cap, as no failure

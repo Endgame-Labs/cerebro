@@ -164,8 +164,6 @@ REFUSED = [
      "line 5: evidence 1, script takes run alone, not args"),
     ("reports/a.md", "evidence:\n  - query: { from: things }\n    keeep: open ones\n",
      "line 3: evidence 1 names 2 kinds, query and keeep"),
-    ("reports/a.md", "evidence:\n  - query: { from: facts, mentions: true }\n",
-     "line 3: evidence 1, query from facts takes no mentions: a fact reaches an article by the keys it carries"),
     ("reports/a.md", "heartbeat:\n  on: [change]\n  off: [x]\n", "line 4: heartbeat: off: is no key of a heartbeat"),
     ("reports/a.md", "heartbeat: { yes: [change] }\n", "line 2: heartbeat: yes: is no key of a heartbeat"),
     ("reports/a.md", "heartbeat: { on: [change], 1: x }\n", "line 2: heartbeat: 1: is no key of a heartbeat"),

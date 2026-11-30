@@ -184,6 +184,8 @@ def test_a_tie_keeps_the_search_order_and_a_collection_and_the_facts_are_reranke
     assert ids(lookup.query(YOU, "projects", matching="budget"), word) == ["projects/alder", "projects/cedar",
                                                                                 "projects/birch"]
     assert ids(lookup.query(YOU, "facts", matching="budget"), word) == ["Alder", "Birch", "lunch"]  # Birch is first unranked
+    lookup, word, _ = reranked(fill(desk()), ByWord({"finance": 0.9}))
+    assert ids(lookup.query(YOU, "facts", matching="budget"), word)[:2] == ["Birch", "Alder"]  # the re-rank's order
 
 
 # -- the cap and the ledger ------------------------------------------------------------------------------------------
