@@ -50,7 +50,6 @@ CURATOR = Caller("accounts/curator", "agent")
 SEEDED = "2026-10-01T09:00:00Z"
 KEEP = ("accounts", "people")  # the curated collections this check runs; every other agent folder goes
 LOCAL = """kind: files
-window: { behind: all }
 select:
   - glob: "local/crm/**/*.md"
     extract: facts

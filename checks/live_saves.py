@@ -46,7 +46,6 @@ from cerebro.runner import PassResult
 DOC = "local/knowledge/discount-policy.md"
 TOPIC = "knowledge/discount-policy"
 SOURCE = """kind: files
-window: { behind: all }
 select:
   - glob: "local/knowledge/**/*.md"
     extract: facts

@@ -1,5 +1,5 @@
 kind: files
-window: { behind: all }
+ingest: all
 select:
   - glob: register/documents.json
     rows: json

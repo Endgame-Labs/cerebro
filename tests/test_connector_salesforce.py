@@ -30,7 +30,7 @@ from cerebro.connectors.salesforce import (
     website_domain,
 )
 from cerebro.records import _slug
-from cerebro.source import SourceError, SourceFile, Window, source_of
+from cerebro.source import SourceError, SourceFile, source_of
 
 DATA = Path(__file__).parent / "data" / "salesforce"
 NOW = datetime(2026, 10, 11, 12, 0, tzinfo=UTC)
@@ -261,7 +261,7 @@ def expected() -> list[Record]:
 
 def salesforce_source(**settings: Any) -> SourceFile:
     behind = settings.pop("behind", "")
-    return SourceFile(name="crm", kind="salesforce", window=Window(behind=behind), settings={"org": "work", **settings})
+    return SourceFile(name="crm", kind="salesforce", ingest=(behind,) if behind else (), default_window=(behind,) if behind else (), settings={"org": "work", **settings})
 
 
 def landed() -> list[str]:
@@ -324,19 +324,19 @@ def test_a_task_is_a_logged_activity_bound_to_its_account_and_contact(connector:
     task = connector.get(sf_id("00T", 1))
     assert task.body.startswith("Logged activity: Call about the renewal\n")
     assert task.fields == {"kind": "logged_activity", "subject": "Call about the renewal"}
-    assert task.keys == {"salesforce_id": [ACME, sf_id("003", 1)]}
-    assert task.links == [ACME, sf_id("003", 1), ME]
+    assert task.keys == {"salesforce_id": [task.id, ACME, sf_id("003", 1)]}  # its own id too
+    assert task.links == [ACME, sf_id("003", 1)]  # never its owner, whom its facts are not about
     assert task.at == "2026-10-01T00:00:00Z" and task.extract == "facts"
     assert task.url == f"{INSTANCE}/lightning/r/Task/{task.id}/view"
 
 
 def test_an_email_holds_its_parties_addresses_and_an_opportunity_its_own_id_too(connector: SalesforceConnector) -> None:
     email = connector.get(sf_id("02s", 1))
-    assert email.keys == {"salesforce_id": [ACME], "email": ["jane.doe@vandelay.example", "wile@acme.example"],
+    assert email.keys == {"salesforce_id": [email.id, ACME], "email": ["jane.doe@vandelay.example", "wile@acme.example"],
                           "domain": ["acme.example", "vandelay.example"]}
     assert email.fields == {"kind": "email"}
     ours = make(FakeOrg(seed()), ours=Ours(("jane.doe@vandelay.example",), ("vandelay.example",)))
-    assert ours.get(sf_id("02s", 1)).keys == {"salesforce_id": [ACME], "email": ["wile@acme.example"],
+    assert ours.get(sf_id("02s", 1)).keys == {"salesforce_id": [email.id, ACME], "email": ["wile@acme.example"],
                                               "domain": ["acme.example"]}  # the login's own address is never a key
     deal = connector.get(sf_id("006", 1))
     assert deal.keys == {"salesforce_id": [deal.id]} and deal.links == [ACME]
@@ -365,7 +365,7 @@ def test_a_landed_record_changes_revision_when_what_it_lands_changes(org: FakeOr
 def test_an_id_handed_in_is_read_by_itself_with_what_is_logged_on_it_and_nothing_else(org: FakeOrg) -> None:
     quote = org.add("Task", {"Subject": "Quote sent", "WhatId": sf_id("006", 1), "ActivityDate": "2026-10-10"})
     deal = {r.id: r for r in every_page(make(org, admitted=[sf_id("006", 1)])).records}
-    assert set(deal) == {sf_id("006", 1), quote} and deal[quote].keys == {"salesforce_id": [sf_id("006", 1)]}
+    assert set(deal) == {sf_id("006", 1), quote} and deal[quote].keys == {"salesforce_id": [quote, sf_id("006", 1)]}
     alone = {r.id for r in every_page(make(org, admitted=[ACME])).records}  # none of its contacts, deals or owner
     assert alone == {ACME, sf_id("00T", 1), sf_id("00U", 1), sf_id("02s", 1)}
     nothing = SalesforceConnector(salesforce_source(), http=httpx.Client(transport=httpx.MockTransport(org)),
@@ -414,7 +414,7 @@ def test_the_cursor_keeps_no_text_of_a_record(org: FakeOrg) -> None:
 
 def test_a_changed_source_file_lists_everything_again(org: FakeOrg) -> None:
     cursor = every_page(make(org)).cursor
-    again = every_page(make(org, source=salesforce_source(behind="30d")), cursor)
+    again = every_page(make(org, source=salesforce_source(opportunities={"default_currency": "EUR"})), cursor)
     assert len(again.records) > 5
 
 

@@ -5,16 +5,15 @@
 - **Curate.** Each due curator decides what its collection holds before anything is extracted, so what it admits is
   in scope for this pass. Curators run one at a time, in `curate.curator_order`, so a pass admits the same whatever
   the timing. Only writers run side by side.
-- **Keep the listing.** A listed record out of scope, one no article in the working set has a key of or was admitted
-  from, is not read: its listing is kept without a body under `held:<source>`, and tested again each pass, so it is
-  read once an article gets one of its keys. At most `HELD_MAX` are kept per source.
-- **Extract.** A record its source removed is withdrawn, so a fact only it stated is replaced, and the articles
-  that read its facts become due. Each record in scope is fetched whole and handed to the facts layer, held to the
-  extraction cap and its cost kept, unless its source extracts it into `records` or `none`. Its fields go to the facts
-  layer too, one fact a field. A record that fails is reported and tried again next pass. A source's cursor moves
-  once its records were handed over.
-- **Kept records.** Each record an app kept or revised since the last pass is extracted the same way, a revision
-  replacing what the record gave before.
+- **Read.** Tells and the records an app kept or revised since the last pass are read first. Then a record its
+  source removed is withdrawn, so a fact only it stated is replaced, and the articles that read its facts become
+  due. Then every source's records, those listed and those left unread before, are one queue, newest first. A
+  record is read when its time falls in its source's floor or a line of an agent file reaches it, as `reach` says:
+  it is fetched whole and handed to the facts layer, held to the extraction cap and its cost kept, unless its
+  source extracts it into `records`, and its fields go to the facts layer too, one fact a field. Any other record,
+  one that waits for the cap, and one whose read failed stay in the store's unread records, and are tested again
+  each pass until they are older than their source's depth. A source's cursor moves once its records were handed
+  over.
 - **Compile.** Each article a due writer writes compiles through the app, side by side up to `compile.concurrency`,
   one collection at a time in the order `collection_order` gives. One article's failure stops no other.
 - **Render.** Last, each writer's `rendered:` parts are written by code, with no model, and its copy is written.
@@ -99,14 +98,12 @@ from .curate import (
     close_moot,
     curator_order,
     in_own_first_run,
-    in_scope,
     left_first_run,
     new_yes,
     proposing,
     yes_left,
 )
 from .errors import CerebroError
-from .evidence import IN_FIRST_BUILD, RECENT_DAYS
 from .facts import (
     FIELDS,
     LIVE,
@@ -121,8 +118,6 @@ from .facts import (
 from .ground import counted
 from .held import (
     OWN_WEIGHED,
-    before_cut,
-    first_run_since,
     keep_own,
     pass_first_run,
     reweigh_own,
@@ -133,6 +128,7 @@ from .lookup import OperationError
 from .models import ModelSpec, cost
 from .private import make_file, make_folder
 from .project import read_ours, read_schedule, zone_of
+from .reach import Reach, aged_out, reach_of
 from .records import (
     ACCEPTED,
     RETRACTS,
@@ -149,13 +145,14 @@ from .records import (
 from .rendered import descriptions
 from .run import WROTE_NOTHING, Run
 from .source import read_source, span
-from .store import Store, own_key, record_from, update_state
+from .store import Store, own_key, update_state
+from .window import read_time
 
 if TYPE_CHECKING:
     from .app import Cerebro
 
-__all__ = ["CHECKED", "FULL", "Ahead", "Decision", "LeaseHeld", "PassResult", "ahead_of", "checks", "decide", "first_list",
-           "first_list_line", "fulls", "held_runs", "hold", "hold_sources", "left_by_hand", "let_go", "past_bound", "ran_by_hand",
+__all__ = ["CHECKED", "FULL", "Decision", "LeaseHeld", "PassResult", "checks", "decide", "first_list",
+           "first_list_line", "fulls", "held_runs", "hold", "left_by_hand", "let_go", "ran_by_hand",
            "run_curators", "run_forever", "run_pass", "waits_by_hand"]
 
 SCHEDULES = ("hourly", "daily", "weekly")
@@ -195,7 +192,6 @@ class PassResult:
 
     listed: dict[str, int] = field(default_factory=dict)
     from_start: set[str] = field(default_factory=set)  # each source listed with no cursor kept: its whole window
-    older: set[str] = field(default_factory=set)  # each source/id a first run's build held as older than its cut
     read: int = 0
     extracted: int = 0
     retracted: int = 0
@@ -217,7 +213,6 @@ class PassResult:
     waiting_runs: list[str] = field(default_factory=list)
     crossed: dict[str, dict[str, Any]] = field(default_factory=dict)  # by layer, the crossing its first refusal met
     tried: dict[str, list[str]] = field(default_factory=dict)  # each retry list the pass tried, as it began
-    paused: set[str] = field(default_factory=set)  # each source a daily cap stopped reading, at its first model record
     grounding: dict[str, dict[str, int]] = field(default_factory=dict)  # what grounding did, by the run's key and kind
     cleaned: dict[str, int] = field(default_factory=dict)  # the things landing made safe, by the run's key
     taken_back: dict[str, list[str]] = field(default_factory=dict)  # by writer, its articles citing what a caller took back
@@ -264,7 +259,7 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
              agents: bool = True, say: Callable[[str], None] | None = None, curators: bool = True,
              on: Callable[[Progress], None] | None = None, articles: Collection[str] | None = None) -> PassResult:
     """One pass over `workspace`: list, curate, extract, compile, each agent only when it is due. `scheduled`, as
-    under `serve`, checks only the sources whose freshness window has passed; otherwise every source is checked now,
+    under `serve`, checks only the sources whose refresh: has passed; otherwise every source is checked now,
     or the one named `only`. With `agents` false, as `distill` runs it, no agent runs. With `curators` false, as the
     first run builds what a person approved, no curator runs and the writers do. With `articles`, only those are
     compiled, and every other one due stays due."""
@@ -288,10 +283,10 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
             result.tell("stage     extract: reading what the sources listed into facts")
             if workspace.extraction is not None:
                 _leave_no_retract_half_done(workspace, result)
-            _extract_all(workspace, sources, result)
-            _extract_kept(workspace, result)
-            if workspace.lookup.extraction is not None:
+            if workspace.lookup.extraction is not None:  # tells and app records first, then the sources' one queue
                 _retry_told(workspace, result)
+            _extract_kept(workspace, result)
+            _extract_all(workspace, sources, result)
     if workspace.extraction is not None:
         result.notices += workspace.class_notices()
     if agents:
@@ -929,14 +924,15 @@ class _Listed:
     full: str = ""  # when a listing in full began, for a source that lists changes, kept once its records are taken in
     again: bool = False  # listed from a cursor kept back for a record left out, as `AGAIN` says
     back: list[str | None] = field(default_factory=list)  # the cursor a page that left a record out was listed from
+    depth: list[str] = field(default_factory=list)  # the ranges it was listed to, kept with its cursor
+    relisted: bool = False  # listed from the start, since its depth changed
 
 
 CHECKED = own_key("checked", "")  # + a source's name: when it was last checked, whether that check finished, when next
 FULL = own_key("full", "")  # + a source's name: when it was last listed in full, kept once its records were taken in
-FULL_EVERY = timedelta(hours=24)  # how often a source that lists changes is listed in full, when its file says not
-ALWAYS = "always"  # full_every: always lists a source that lists changes in full at every check, by choice
+FULL_EVERY = timedelta(hours=24)  # how often a source that lists changes is listed in full
 AGAIN = own_key("again", "")  # + a source's name: its cursor is kept back to list again a record left out for its id
-HELD_MAX = 2000  # held records kept per source: past it the oldest are let go, until their source lists them again
+DEPTH = own_key("depth", "")  # + a source's name: the ranges its cursor was listed to
 
 
 def checks(workspace: Cerebro) -> dict[str, dict[str, Any]]:
@@ -946,21 +942,21 @@ def checks(workspace: Cerebro) -> dict[str, dict[str, Any]]:
             if not c.lists_nothing}
 
 
-def _freshness(workspace: Cerebro, name: str) -> timedelta:
-    """How often a source is checked under `serve`: its file's `freshness:`, else `schedule.sources`."""
+def _refresh(workspace: Cerebro, name: str) -> timedelta:
+    """How often a source is checked under `serve`: its file's `refresh:`, else `schedule.sources`."""
     path = workspace.root / "sources" / f"{name}.yaml"
     try:
-        given = read_source(path).freshness if path.is_file() else ""
+        given = read_source(path).refresh if path.is_file() else ""
         return span(given) if given else read_schedule(workspace.settings).sources
     except (CerebroError, ValueError):
         return read_schedule(workspace.settings).sources
 
 
 def _checked(workspace: Cerebro, name: str, connector: Connector, finished: bool) -> None:
-    """Keep when a source was checked and when it is next due: after its freshness window, or, for a files source
+    """Keep when a source was checked and when it is next due: once its `refresh:` has passed, or, for a files source
     that left a file still being written, once that file has settled."""
     now = workspace.clock()
-    due = now + _freshness(workspace, name)
+    due = now + _refresh(workspace, name)
     inner = getattr(connector, "inner", connector)
     if isinstance(inner, FilesConnector) and inner.unsettled_until is not None:
         due, finished = min(due, inner.unsettled_until), False
@@ -969,58 +965,36 @@ def _checked(workspace: Cerebro, name: str, connector: Connector, finished: bool
 
 def fulls(workspace: Cerebro) -> dict[str, dict[str, Any]]:
     """Each listing source's cursor, as the store keeps it: whether it holds one, whether it lists only what changed
-    since one, whether its file asks for a listing in full at every check, and when it was last listed in full, ""
-    for never or for a source that does not list changes."""
+    since one, and when it was last listed in full, "" for never or for a source that does not list changes."""
     out = {}
     for name, connector in sorted(workspace.connectors.items()):
         if connector.lists_nothing:
             continue
         changes = getattr(connector, "inner", connector).lists_changes
         out[name] = {"cursor": workspace.store.state(f"cursor:{name}") is not None, "changes": changes,
-                     "always": changes and _full_every(workspace, name) is None,
                      "full": (workspace.store.state(FULL + name) or {}).get("at", "") if changes else ""}
     return out
 
 
-def _full_every(workspace: Cerebro, name: str) -> timedelta | None:
-    """How often a source that lists changes is listed in full: its file's `full_every:`, else 24 hours, or None for
-    `full_every: always`, at every check."""
-    path = workspace.root / "sources" / f"{name}.yaml"
-    try:
-        given = read_source(path).full_every if path.is_file() else ""
-        if given == ALWAYS:
-            return None
-        return span(given) if given else FULL_EVERY
-    except (CerebroError, ValueError):
-        return FULL_EVERY
-
-
 def _full_due(workspace: Cerebro, name: str, cursor: str | None) -> bool:
     """Whether a source that lists changes is listed in full this pass: with no cursor, never listed in full, last
-    listed in full `full_every:` ago or more, by the app's clock, or at a time that clock has not reached yet, and
-    at every check with `full_every: always`."""
+    listed in full a day ago or more, by the app's clock, or at a time that clock has not reached yet."""
     last = (workspace.store.state(FULL + name) or {}).get("at")
-    every = _full_every(workspace, name)
-    if cursor is None or not last or every is None:
+    if cursor is None or not last:
         return True
     now = workspace.clock()
     try:
         at = datetime.fromisoformat(last)
     except ValueError:
         return True
-    if at > now:  # stamped by a clock that ran ahead and was set back: waiting for it would wait that long
-        return True
-    try:
-        return now >= at + every
-    except OverflowError:  # a span past the calendar's end: never due by time
-        return False
+    return at > now or now >= at + FULL_EVERY  # a clock that ran ahead and was set back would wait that long
 
 
 def _list(workspace: Cerebro, result: PassResult, scheduled: bool = False, only: str | None = None) -> list[_Listed]:
     """List each source that is due, as `_list_one` lists one, and keep its check for `status`. A source that fails
     keeps what it listed before the failure.
 
-    `scheduled`, as under `serve`, checks a source only once its freshness window has passed since its last check,
+    `scheduled`, as under `serve`, checks a source only once its `refresh:` has passed since its last check,
     and reads a file only once it has been left alone for `schedule.settle`. Otherwise every source is checked now,
     as `serve --once` does, or the one named `only`. A check that stopped on an error, a rate limit among them, is
     tried again after its window, never at the next pass."""
@@ -1042,13 +1016,15 @@ def _list(workspace: Cerebro, result: PassResult, scheduled: bool = False, only:
                                                  "is: plug in an extraction handler")
             continue
         listed = _Listed(connector, cursor=workspace.store.state(f"cursor:{name}"),
-                         again=bool(workspace.store.state(AGAIN + name)))
+                         again=bool(workspace.store.state(AGAIN + name)), depth=list(inner.depth.names))
+        if listed.cursor is not None and workspace.store.state(DEPTH + name) not in (None, listed.depth):
+            listed.cursor, listed.relisted = None, True  # a depth that changed lists the source again from the start
         out.append(listed)
         result.step("check", "start", name)
         finished = _list_one(workspace, name, listed, result)
         if not finished:
             listed.full = ""  # a listing in full that stopped is not one: the next pass lists in full again
-        if listed.again:
+        if listed.again or listed.relisted:
             _taken_again(workspace, listed, name, result)
         _checked(workspace, name, connector, finished)
         result.step("check", "end", name, mark="done" if finished else "failed",
@@ -1115,12 +1091,11 @@ def _articles(connector: Connector, listed: _Listed, name: str, result: PassResu
 
 
 def _taken_again(workspace: Cerebro, listed: _Listed, name: str, result: PassResult) -> None:
-    """Of what a source listed again from a cursor kept back, drop each record already taken in as it stands, as
-    `_taken_as_it_is` tells, and each that waits for another try, which a pass fetches anyway. A record the listing
-    gave twice is kept once, as it was given last. So none is extracted twice."""
-    waiting = set(workspace.store.state(f"failed:{name}") or [])
+    """Of what a source listed again, from a cursor kept back or from the start once its depth changed, drop each
+    record already taken in as it stands, as `_taken_as_it_is` tells. A record the listing gave twice is kept once, as
+    it was given last. So none is fetched or extracted twice."""
     last = {r.id: r for r in listed.records}
-    fresh = [r for r in last.values() if r.id not in waiting and not _taken_as_it_is(workspace, listed.connector, r)]
+    fresh = [r for r in last.values() if not _taken_as_it_is(workspace, listed.connector, r)]
     if name in result.listed:
         result.listed[name] -= len(listed.records) - len(fresh)
     listed.records = fresh
@@ -1145,38 +1120,10 @@ def _keep_cursor(workspace: Cerebro, listed: _Listed, name: str) -> None:
     if not listed.moved:
         return
     workspace.store.set_state(f"cursor:{name}", listed.back[0] if listed.back else listed.cursor)
+    if workspace.store.state(DEPTH + name) != listed.depth:
+        workspace.store.set_state(DEPTH + name, listed.depth)
     if bool(listed.back) != listed.again:
         workspace.store.set_state(AGAIN + name, True if listed.back else None)
-
-
-def hold_sources(workspace: Cerebro, result: PassResult, scheduled: bool = False) -> int:
-    """List every source now and hold every record it lists, extracting none, as a first run reads its sources before
-    anything is decided: each listing is kept without a body under `held:<source>`, as a pass holds a record out of
-    scope, and the source's cursor moves. A later pass tests each held record again and extracts those in scope then.
-    Gives how many records were listed. Another process that lists the sources now leaves this one to it.
-    `scheduled`, as under `serve`, checks a source only once its freshness window has passed."""
-    if _sources_held(workspace, result):
-        return 0
-    _take_ours(workspace, result)
-    with _holding(workspace, [_Reader()], result.token):  # type: ignore[list-item]
-        _own_names_follow(workspace, result)
-        sources = _list(workspace, result, scheduled)
-        for listed in sources:
-            name, held_key = listed.connector.name, f"held:{listed.connector.name}"
-            gone, fresh = set(listed.removed), {record.id for record in listed.records}
-            now = stamp(workspace.clock())
-            keep_own(workspace.store, name, listed.records, workspace.ours, gone)
-            with workspace.store.exclusive():
-                was = workspace.store.state(held_key) or []
-                first = {row["id"]: row.get("listed_at") or now for row in was}
-                kept = [row for row in was if row["id"] not in gone and row["id"] not in fresh]
-                kept += [asdict(replace(record, body=None)) | {"listed_at": first.get(record.id, now)}
-                         for record in listed.records]
-                workspace.store.set_state(held_key, kept[-HELD_MAX:])
-                _keep_cursor(workspace, listed, name)
-                if listed.full:
-                    workspace.store.set_state(FULL + name, {"at": listed.full})
-    return sum(len(listed.records) for listed in sources)
 
 
 def _take_ours(workspace: Cerebro, result: PassResult) -> None:
@@ -1401,80 +1348,38 @@ def _settle_curated(workspace: Cerebro, agent: Agent, curated: Any, why: str, re
 # -- what a pass does with a record --------------------------------------------------------------------------------
 
 
-TAKE, HOLD, DROP, NOTHING, REFUSE = "take", "hold", "drop", "nothing", "refuse"
-FIRST_HOLD = "the first run holds it until its list is decided"  # why a record is held while the first run is undecided
-OLDER_HOLD = f"the first run's build reads the last {RECENT_DAYS} days: a later pass reads it"
+TAKE, HOLD, NOTHING, REFUSE = "take", "hold", "nothing", "refuse"
+READ, LEFT, NOT_READ = "read", "left", "not read"  # how a record of the queue ends its turn
 
 
 @dataclass(frozen=True)
 class Decision:
     """What a pass does with one record, and why, in words a person reads. `act` is TAKE, get it and read it into
-    facts; HOLD; DROP, an id left to try again that its source says is gone; NOTHING, a record its source reads for
-    nothing, `records` or `none`; or REFUSE, the cap, which `error` is."""
+    facts; HOLD, keep it unread; NOTHING, read its fields alone, as its source extracts it into `records`; or REFUSE,
+    the cap, which `error` is."""
 
     act: str
     why: str = ""
     error: BudgetSpent | None = field(default=None, compare=False)
 
 
-@dataclass(frozen=True)
-class Ahead:
-    """What a pass reads of one source before it decides its records: the ids its listing says are gone, whether the
-    first run holds what was held before, the ids held before, and, while a first run's build runs, the first day it
-    reads and the records an admit a person accepted names, by source and id."""
-
-    gone: Collection[str]
-    discovering: bool
-    first: Collection[str] = ()
-    since: str = ""
-    asked: Collection[tuple[str, str]] = ()
-
-
-def ahead_of(workspace: Cerebro) -> Ahead:
-    """What a pass reads once before it decides any record: whether the first run holds what was held before, as it
-    does while a first-run session is stored and not done, and, while a first run's build runs, the first day it reads
-    and the records a person asked for."""
-    session = workspace.store.state(FIRST_RUN_KEY)
-    since = first_run_since(workspace.store) if IN_FIRST_BUILD.get() else ""
-    yes = [p for p in (proposals(workspace.store, ACCEPTED) if since else [])
-           if p.kind == "article.admit" and p.decided_by is not None and p.decided_by.kind == "person"]
-    asked = {(str(ref.get("source")), str(ref.get("id"))) for p in yes
-             if isinstance(ref := p.payload.get("record"), dict)}
-    return Ahead((), isinstance(session, dict) and session.get("status") != "done", since=since, asked=asked)
-
-
-def decide(workspace: Cerebro, record: Record | Any, ahead: Ahead | None = None) -> Decision:
-    """What a pass does with one record, changing nothing. Anything but a record is the id of one the last pass left to try again: dropped
-    when its source says it is gone, else got and read. A record listed, or held before, is held while the first run
-    holds it or while it is out of scope, lands only its fields when its source reads it for that or for nothing,
-    is held while a first run's build runs when it is dated before the first day the build reads and no admit a
-    person accepted names it, and is got and read otherwise. With no `ahead` the record is one the pass got whole: its source reads it for nothing,
-    the extraction cap refuses it, or it is read into facts."""
-    if not isinstance(record, Record):
-        return Decision(DROP) if ahead is not None and record in ahead.gone else Decision(TAKE)
-    if ahead is None:
-        if record.extract in ("records", "none"):  # its source maps fields or reads it for nothing; no facts come of it
-            return Decision(NOTHING, f"its source extracts it into {record.extract}")
-        try:
-            workspace.ledger.check("extraction", workspace.clock(), workspace.models["extraction"])
-        except BudgetSpent as error:
-            return Decision(REFUSE, f"{type(error).__name__}: {error}", error)
-        return Decision(TAKE)
-    if ahead.discovering and record.id in ahead.first:  # held for the first run's discovery: it waits for the decision
-        return Decision(HOLD, FIRST_HOLD)
-    if not in_scope(workspace.store, record):
-        return Decision(HOLD)
-    if record.extract in ("records", "none"):
-        return Decision(NOTHING, f"its source extracts it into {record.extract}")
-    if before_cut(record.at, ahead.since) and (record.source, record.id) not in ahead.asked:
-        return Decision(HOLD, OLDER_HOLD)
+def decide(workspace: Cerebro, record: Record, reach: Reach | None = None) -> Decision:
+    """What a pass does with one record, changing nothing. With `reach`, a record listed or kept unread: held unread
+    while nothing `reach` reads reaches it, its fields alone when its source extracts it into records, and got and read
+    otherwise. With no `reach`, a record the pass got whole: its fields alone, refused at the extraction cap, or read
+    into facts."""
+    if reach is not None:
+        if not (why := reach.reads(record)):
+            return Decision(HOLD)
+        return Decision(NOTHING, "its source extracts it into records") if record.extract == "records" else \
+            Decision(TAKE, why)
+    if record.extract == "records":
+        return Decision(NOTHING, "its source extracts it into records")
+    try:
+        workspace.ledger.check("extraction", workspace.clock(), workspace.models["extraction"])
+    except BudgetSpent as error:
+        return Decision(REFUSE, f"{type(error).__name__}: {error}", error)
     return Decision(TAKE)
-
-
-def past_bound(held: list[Any]) -> list[Any]:
-    """The held records a pass lets go, the oldest first: those past `HELD_MAX`. Each comes back when its source lists
-    it again."""
-    return held[:-HELD_MAX] if len(held) > HELD_MAX else []
 
 
 # -- extract and link ----------------------------------------------------------------------------------------------
@@ -1493,43 +1398,44 @@ class _Early:
     starts; what it billed is a row of the ledger, under its record, the moment it ends, so every spender sees it. A
     pass can so end over a cap by the calls under way when the cap was met, as a cap is a soft limit."""
 
-    def __init__(self, workspace: Cerebro, connector: Connector) -> None:
-        self.workspace, self.connector = workspace, connector
+    def __init__(self, workspace: Cerebro) -> None:
+        self.workspace = workspace
         self.handler = getattr(workspace.extraction, "prepare", None) and workspace.extraction
         self.model = workspace.models["extraction"]
         width = max(1, int((workspace.settings.get("compile") or {}).get("concurrency") or 8))
         self.lead = width if self.handler and width > 1 else 0
         self.pool = ThreadPoolExecutor(max_workers=self.lead) if self.lead else None
-        self.started: dict[str, tuple[Record, Any]] = {}  # by record id: the record got, and its calls ahead
-        self.order: dict[str, int] = {}  # each record's place in the pass
-        self.tried: set[str] = set()
+        self.started: dict[tuple[str, str], tuple[Record, Any]] = {}  # by source and id: the record, its calls ahead
+        self.order: dict[tuple[str, str], int] = {}  # each record's place in the pass
+        self.tried: set[tuple[str, str]] = set()
         self.stopped = False  # the pass stops, or a cap is met: no call goes ahead
 
-    def ahead(self, going: list[Record], at: int, ahead: Ahead) -> None:
+    def ahead(self, going: list[tuple[Record, _Listed]], at: int, reach: Reach) -> None:
         """At the turn of `going[at]`, ask the calls of the next records the pass will extract, up to the width, a
         record whose calls are done counting until its turn takes it."""
         if self.pool is None:
             return
         if not self.order:
-            self.order = {record.id: n for n, record in enumerate(going)}
-        for id in [id for id in self.started if self.order.get(id, -1) < at]:
-            self.started.pop(id)[1].exception()  # its turn passed without it
-        for record in going[at + 1:]:
+            self.order = {(listed.connector.name, record.id): n for n, (record, listed) in enumerate(going)}
+        for key in [key for key in self.started if self.order.get(key, -1) < at]:
+            self.started.pop(key)[1].exception()  # its turn passed without it
+        for record, listed in going[at + 1:]:
             if self.stopped or len(self.started) >= self.lead:
                 return
-            if record.id in self.tried:
+            key = (listed.connector.name, record.id)
+            if key in self.tried:
                 continue
-            self.tried.add(record.id)
-            if record.extract in ("records", "none") or decide(self.workspace, record, ahead).act != TAKE:
+            self.tried.add(key)
+            if record.extract == "records" or decide(self.workspace, record, reach).act != TAKE:
                 continue
             try:
-                whole = self.connector.get(record.id)
+                whole = listed.connector.get(record.id)
             except Exception:  # noqa: BLE001, S112 - its turn gets it again, and says what failed
                 continue
-            if whole.extract in ("records", "none"):
+            if whole.extract == "records":
                 continue
             hooks = _Hooks(self._check, lambda name, given, taken, id=record.id: self._billed(id, name, given, taken))
-            self.started[record.id] = (whole, self.pool.submit(self.handler.prepare, whole, hooks))
+            self.started[key] = (whole, self.pool.submit(self.handler.prepare, whole, hooks))
 
     def _check(self, _: dict[str, Any]) -> None:
         """Before a call ahead: none starts once the pass stops or a cap is met."""
@@ -1549,16 +1455,16 @@ class _Early:
             self.workspace.ledger.record_extracted(self.workspace.clock(), self.model,
                                                    Extracted([], given, taken, models={name: (given, taken)}), id)
 
-    def take(self, id: str) -> Record | None:
+    def take(self, source: str, id: str) -> Record | None:
         """The record got ahead of its turn, once its calls asked ahead are done, or None when none was."""
-        found = self.started.get(id)
+        found = self.started.get((source, id))
         if found is None:
             return None
         found[1].exception()  # waits for it: what it raised is asked, and said, at the turn
         return found[0]
 
-    def done(self, id: str) -> None:
-        self.started.pop(id, None)
+    def done(self, source: str, id: str) -> None:
+        self.started.pop((source, id), None)
 
     def close(self) -> None:
         """Stop asking ahead, and wait for the calls under way, each of which keeps what it billed."""
@@ -1569,123 +1475,122 @@ class _Early:
             self.pool = None
 
 
+def _queue(workspace: Cerebro, sources: list[_Listed],
+           zone: tzinfo) -> tuple[list[tuple[Record, _Listed]], dict[str, set[str]]]:
+    """Every source's records in one queue, newest first, an undated one last: those it listed and those kept unread
+    since, but for those its listing says are gone. With each source's name, the ids of its unread rows that go: gone,
+    or older than its depth."""
+    now, queue, going = workspace.clock(), [], {}
+    for listed in sources:
+        name, fresh = listed.connector.name, {record.id for record in listed.records}
+        kept = workspace.store.unread(name)
+        depth = getattr(listed.connector, "inner", listed.connector).depth
+        going[name] = set(listed.removed) | {r.id for r in kept if aged_out(r, depth, now, zone)}
+        queue += [(record, listed) for record in kept if record.id not in going[name] and record.id not in fresh]
+        queue += [(record, listed) for record in listed.records]
+    return sorted(queue, key=lambda pair: _newest(pair[0], zone)), going
+
+
+def _newest(record: Record, zone: tzinfo) -> tuple[bool, float]:
+    """Where a record stands in the queue: the newest first, by its own time, and an undated one last."""
+    read = read_time(record.at, zone)
+    return (False, -read[0].timestamp()) if read is not None else (True, 0.0)
+
+
 def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult) -> list[tuple[Fact, Record]]:
-    """Retract what each source removed, extract what it listed that is in scope, what failed before, and what it
-    held before that is in scope now, then keep its cursor, the records that wait for another try, and those held.
-    While a workspace's first run is undecided, every record held before stays held, listed again or not: the first
-    run holds them until its list is decided, and only a record listed new is tested for scope."""
-    once = ahead_of(workspace)
-    landed: list[tuple[Fact, Record]] = []
+    """Retract what each source removed, then read every source's records as one queue, newest first, each as `decide`
+    says, and keep each source's cursor and what is left unread: a record nothing the pass reads reaches, one that
+    waits for the extraction cap, and one whose read failed, which goes on `failed:<source>` too."""
+    reach, landed = reach_of(workspace), []
     result.step("distill", "open", total=len(sources))
     for listed in sources:
-        _extract_source(workspace, listed, replace(once, gone=set(listed.removed)), result, landed)
+        result.step("distill", "start", listed.connector.name)
+        for id in dict.fromkeys(listed.removed):
+            _retract(workspace, listed.connector.name, id, result)
+    queue, going = _queue(workspace, sources, reach.zone)
+    names = [listed.connector.name for listed in sources]
+    left: dict[str, list[Record]] = {name: [] for name in names}
+    failed: dict[str, list[str]] = {name: [] for name in names}
+    counts = {name: [0, sum(of is listed for _, of in queue), 0, 0] for name, listed in zip(names, sources, strict=True)}
+    early = _Early(workspace)  # what is asked ahead is let go however the turns end
+    try:
+        for at, (record, listed) in enumerate(queue):
+            name, before = listed.connector.name, (result.read, result.extracted)
+            count = counts[name]  # done, total, read and facts of its source, for the row that turns while it runs
+            if result.on is not None:
+                result.step("distill", "count", name, total=count[1], done=count[0], text=_n(count[3], "fact"))
+            count[0] += 1
+            if (ended := _read_one(workspace, record, listed, at, queue, reach, early, result, landed)) != READ:
+                left[name].append(replace(record, body=None))
+                failed[name] += [record.id] if ended == NOT_READ else []
+            count[2], count[3] = count[2] + result.read - before[0], count[3] + result.extracted - before[1]
+    finally:
+        early.close()
+    for name, listed in zip(names, sources, strict=True):
+        _keep_extracted(workspace, listed, going[name] | {r.id for r, of in queue if of is listed}, left[name],
+                        failed[name])
+        result.tried.setdefault(f"unread:{name}", [])
+        waiting = len(result.waiting.get(f"unread:{name}", [])) + len(failed[name])
+        result.step("distill", "end", name, mark="warning" if waiting else "done",
+                    text=f"{_n(counts[name][2], 'record')} • {_n(counts[name][3], 'fact')}",
+                    why=f"{_n(waiting, 'record')} wait for another try" if waiting else "")
     return landed
 
 
-def _extract_source(workspace: Cerebro, listed: _Listed, ahead: Ahead, result: PassResult,
-                    landed: list[tuple[Fact, Record]]) -> None:
-    """Retract what one source removed, then extract what failed before, what it held before and what it listed,
-    each as `decide` says, and keep what waits for another try and what is held."""
-    name, connector = listed.connector.name, listed.connector
-    read, facts = result.read, result.extracted
-    result.step("distill", "start", name)
-    for id in dict.fromkeys(listed.removed):
-        _retract(workspace, name, id, result)
-    tried = list(workspace.store.state(f"failed:{name}") or [])
-    result.tried[f"failed:{name}"] = tried
-    waiting = [id for id in tried if decide(workspace, id, ahead).act != DROP
-               and not _extract(workspace, connector, id, result, landed)]
-    fresh = {record.id for record in listed.records}
-    was_held = workspace.store.state(f"held:{name}") or []
-    now = stamp(workspace.clock())
-    first = {row["id"]: row.get("listed_at") or now for row in was_held}  # when a pass first held each
-    held = {row["id"]: record_from(row) for row in was_held if row["id"] not in ahead.gone and row["id"] not in fresh}
-    handled = {*tried, *ahead.gone, *fresh, *(row["id"] for row in was_held)}
-    ahead = replace(ahead, first=first)
-    going = [*held.values(), *listed.records]
-    early = _Early(workspace, connector)  # what is asked ahead is let go however the turns end
-    try:
-        for done, record in enumerate(going, 1):
-            if result.on is not None:  # how far the pass is through its records, for the row that turns while it runs
-                result.step("distill", "count", name, total=len(going), done=done - 1,
-                            text=_n(result.extracted - facts, "fact"))
-            decision = decide(workspace, record, ahead)
-            if decision.act == HOLD:
-                held[record.id] = replace(record, body=None)
-                if decision.why == OLDER_HOLD:
-                    result.older.add(f"{name}/{record.id}")
-                continue
-            held.pop(record.id, None)
-            _keep_ours(workspace, name, record)
-            if decision.act == NOTHING:  # its text is read for nothing: its fields, as listed, still go
-                if not _extract_fields(workspace, name, record, result, landed):
-                    waiting.append(record.id)
-                continue
-            early.ahead(going, done - 1, ahead)  # the next records' calls that read them alone, beside this one
-            if not _extract(workspace, connector, record.id, result, landed, early):
-                waiting.append(record.id)
-    finally:
-        early.close()
-    rows = {id: asdict(record) | {"listed_at": first.get(record.id, now)} for id, record in held.items()}
-    _keep_extracted(workspace, listed, handled, waiting, rows, result)
-    result.step("distill", "end", name, mark="warning" if waiting else "done",
-                text=f"{_n(result.read - read, 'record')} • {_n(result.extracted - facts, 'fact')}",
-                why=f"{_n(len(waiting), 'record')} wait for another try" if waiting else "")
-
-
-def _keep_extracted(workspace: Cerebro, listed: _Listed, handled: set[str], waiting: list[str],
-                    rows: dict[str, dict[str, Any]], result: PassResult) -> None:
-    """Keep a source's cursor once its records were handed over, the records that wait for another try, and the rows
-    held, by id, at most `HELD_MAX`. What another pass added meanwhile stays: only what this one `handled` changes."""
+def _read_one(workspace: Cerebro, record: Record, listed: _Listed, at: int, queue: list[tuple[Record, _Listed]],
+              reach: Reach, early: _Early, result: PassResult, landed: list[tuple[Fact, Record]]) -> str:
+    """Read one record of the queue as `decide` says, adding its facts to `landed`: READ; LEFT when no floor or line
+    reaches it, or it waits for the extraction cap, as every record after it does; or NOT_READ when its read failed."""
     name = listed.connector.name
-    failed_key, held_key = f"failed:{name}", f"held:{name}"
+    decision = decide(workspace, record, reach)
+    if decision.act == HOLD:
+        return LEFT
+    if _paused(workspace, "extraction", result, model=workspace.models["extraction"]):
+        _waits(result, f"unread:{name}", record.id)
+        return LEFT
+    _keep_ours(workspace, name, record)
+    if decision.act == NOTHING:  # its text is read for nothing: its fields, as listed, still go
+        done = _extract_fields(workspace, name, record, result, landed)
+    else:
+        early.ahead(queue, at, reach)  # the next records' calls that read them alone, beside this one
+        done = _extract(workspace, listed.connector, record.id, result, landed, early)
+    return READ if done else LEFT if record.id in result.waiting.get(f"unread:{name}", []) else NOT_READ
+
+
+def _keep_extracted(workspace: Cerebro, listed: _Listed, handled: set[str], left: list[Record],
+                    failed: list[str]) -> None:
+    """Keep a source's cursor once its records were handed over, the records left unread, and those whose read
+    failed, one whose last read failed and was left unread since included. What another pass added meanwhile stays:
+    only what this one `handled` changes."""
+    name, unread = listed.connector.name, {record.id for record in left}
     with workspace.store.exclusive():
         _keep_cursor(workspace, listed, name)
         if listed.full:  # only once its records were taken in, as the cursor is
             workspace.store.set_state(FULL + name, {"at": listed.full})
-        failed_now = workspace.store.state(failed_key) or []
-        workspace.store.set_state(failed_key, list(dict.fromkeys(
-            [*(id for id in failed_now if id not in handled), *waiting])))
-        kept = [*(row for row in workspace.store.state(held_key) or []
-                  if row["id"] not in handled and row["id"] not in rows), *rows.values()]
-        workspace.store.set_state(held_key, kept)
-        if past := past_bound(kept):
-            result.notices.append(f"sources/{name}: {len(past)} unread records past the bound of "
-                                  f"{HELD_MAX} were let go, the oldest first: each comes back when its source "
-                                  "lists it again")
-            workspace.store.set_state(held_key, kept[len(past):])
+        update_state(workspace.store, f"failed:{name}", lambda now: list(dict.fromkeys(
+            [*(id for id in now or [] if id not in handled or id in unread), *failed])))
+        workspace.store.keep_unread(name, left, handled - {record.id for record in left})
 
 
 def _extract(workspace: Cerebro, connector: Connector, id: str, result: PassResult,
              landed: list[tuple[Fact, Record]], early: _Early | None = None) -> bool:
     """Fetch one record whole and extract it, adding its facts to `landed`. False, with the reason on the pass, if it
-    failed, or if it waits for a daily cap. The cap is checked once a record is known to need the model, and at the
-    first such record it holds, the source is read no further this pass: that record and every one after it wait unread,
-    one that needs no model included. Once serve is stopping, none is fetched: each waits for the next pass, as a
-    failure does."""
+    failed, or if it waits for the extraction cap. Once serve is stopping, none is fetched: each waits for the next
+    pass, as a failure does."""
     if stopping(workspace.store):
         return False
-    if connector.name in result.paused:
-        _waits(result, f"failed:{connector.name}", id)
-        return False
     try:
-        record = (early.take(id) if early is not None else None) or connector.get(id)
-        if record.extract not in ("records", "none") and _paused(workspace, "extraction", result,
-                                                                 model=workspace.models["extraction"]):
-            result.paused.add(connector.name)
-            _waits(result, f"failed:{connector.name}", id)
-            return False
+        record = (early.take(connector.name, id) if early is not None else None) or connector.get(id)
         try:
             return _extract_whole(workspace, record, result, landed, fields=True)
         finally:
             if early is not None:
-                early.done(id)
+                early.done(connector.name, id)
     except Stopped:
         return False
     except Exception as error:  # noqa: BLE001 - one record's failure is reported, and the rest go on
         if _paused(workspace, "extraction", result, error):
-            result.paused.add(connector.name)
-            _waits(result, f"failed:{connector.name}", id)
+            _waits(result, f"unread:{connector.name}", id)
         else:
             result.failed[f"sources/{connector.name}/{id}"] = f"{type(error).__name__}: {error}"
         return False
@@ -1723,9 +1628,10 @@ def _extract_whole(workspace: Cerebro, record: Record, result: PassResult, lande
 
 def _extract_fields(workspace: Cerebro, name: str, record: Record, result: PassResult,
                     landed: list[tuple[Fact, Record]]) -> bool:
-    """Hand the fields a source gives a record in scope to the facts layer, one fact a field, each value as the
-    source gave it, held to the extraction cap and its cost kept, and add their facts to `landed`. A failure is
-    reported and gives False, so the record waits for the next pass, and the pass goes on."""
+    """Hand the fields a source gives a record the pass reads to the facts layer, one fact a field, each value as the
+    source gave it, held to the extraction cap and its cost kept, and add their facts to `landed`. False when it
+    waits for the cap, or failed, which is reported: the record stays unread for the next pass, and the pass goes
+    on."""
     if workspace.extraction is None:
         return True
     if not record.fields:  # nothing to say, and a field fact standing from before no longer holds: no model call
@@ -1744,7 +1650,10 @@ def _extract_fields(workspace: Cerebro, name: str, record: Record, result: PassR
         result.failed[f"sources/{name}/{record.id}#fields"] = f"{type(error).__name__}: {error}"
         return False
     except Exception as error:  # noqa: BLE001 - one record's failure is reported, and the rest go on
-        result.failed[f"sources/{name}/{record.id}#fields"] = f"{type(error).__name__}: {error}"
+        if _paused(workspace, "extraction", result, error):
+            _waits(result, f"unread:{name}", record.id)
+        else:
+            result.failed[f"sources/{name}/{record.id}#fields"] = f"{type(error).__name__}: {error}"
         return False
     finally:
         workspace.ledger.record_extracted(workspace.clock(), model, extracted, record.id)
@@ -1782,7 +1691,7 @@ def _extract_kept(workspace: Cerebro, result: PassResult) -> list[tuple[Fact, Re
             if not _withdraw_retracted(workspace, record, result):
                 waiting.append(id)
             continue
-        if record.extract not in ("records", "none") and "extraction" in result.stopped:  # it checks the ledger
+        if record.extract != "records" and "extraction" in result.stopped:  # it checks the ledger
             _waits(result, KEPT_FAILED, id)
             waiting.append(id)
             continue
@@ -2848,12 +2757,12 @@ def _read_caps(workspace: Cerebro, kept: dict[str, Any], say: Callable[[str], No
 
 KNOWN = own_key("known")  # the agents and sources the last pass knew, so the state of one that went is let go
 AGENT_STATE = ("heartbeat:", "curated:", WAITS)
-SOURCE_STATE = ("held:", "failed:")  # its cursor and its records' keys stay: its facts do, and it may come back
+SOURCE_STATE = ("failed:",)  # its cursor and its records' keys stay: its facts do, and it may come back
 
 
 def _forget_gone(workspace: Cerebro) -> None:
     """Let go of the state of each agent and each source the last pass knew that is gone now: an agent's heartbeat
-    and what its curator read, and a source's held records and those that wait for another try."""
+    and what its curator read, and a source's unread records and those whose read failed."""
     files = {path.stem for path in (workspace.root / "sources").glob("*.yaml") if not path.name.startswith(".")}
     now = {"agents": sorted({a.id for a in workspace.agents} | refused_ids(workspace.refused)),
            "sources": sorted({*workspace.connectors, *files})}
@@ -2870,4 +2779,6 @@ def _forget_gone(workspace: Cerebro) -> None:
             for key in (prefix + name for name in sorted(gone) for prefix in prefixes):
                 if workspace.store.state(key) is not None:
                     workspace.store.set_state(key, None)
+        for name in sorted(set(known.get("sources", [])) - set(now["sources"])):
+            workspace.store.keep_unread(name, [], [record.id for record in workspace.store.unread(name)])
         workspace.store.set_state(KNOWN, now)

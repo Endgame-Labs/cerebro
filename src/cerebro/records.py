@@ -1334,10 +1334,9 @@ def _tell_as(store: Store, extraction: Extraction | None, caller: Caller, text: 
 
 
 def _targets_keys(article: Article | None) -> dict[str, Any]:
-    """The keys a tell carries: its target article's, as the article holds them when told, each one it only carries,
-    so its facts reach what they reach and it names nothing. A tell with no target carries none."""
-    keys = {key: list(values) for key, values in (article.identity.keys if article is not None else {}).items()}
-    return {"keys": keys, "carried": list(keys)}
+    """The keys a tell carries: its target article's, as the article holds them when told, so its facts reach what
+    they reach. A tell with no target carries none."""
+    return {"keys": {key: list(values) for key, values in (article.identity.keys if article is not None else {}).items()}}
 
 
 def _count(n: int) -> str:

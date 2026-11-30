@@ -110,7 +110,6 @@ FACTS = ".planted-facts.json"
 WAKE = "daily"
 # the workspace's files source: notes, email and CRM rows as the template reads them
 LOCAL = """kind: files
-window: { behind: all }
 select:
   - glob: "local/crm/**/*.md"
     extract: facts

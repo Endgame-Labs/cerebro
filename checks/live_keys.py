@@ -56,8 +56,8 @@ PROJECTS = [  # name, description, the account it belongs to or ""
     ("Pellucid onboarding", "Getting the Pellucid Bio lab live on the platform", "accounts/pellucid-bio"),
     ("Q3 infra", "Database upgrades and the new build cache", ""),
 ]
-KEYS = ("slack_channels", "github_repos", "linear_projects", "linear_issues")
-WRONG = ("accounts/halvorsen-marine", "slack_channels", "C03RAND")  # the random channel, on an account from the start
+KEYS = ("slack_channel", "github_repos", "linear_projects", "linear_issues")
+WRONG = ("accounts/halvorsen-marine", "slack_channel", "C03RAND")  # the random channel, on an account from the start
 
 
 def standin(name: str, kind: Any, rows: dict[str, list[Record]]) -> FakeConnector:
@@ -80,7 +80,7 @@ def sources() -> list[FakeConnector]:
 
     return [
         standin("slack", slack, {"channels": [
-            row(id, "slack_channels", [id, name], name=name, topic=topic, purpose=purpose, shared=False)
+            row(id, "slack_channel", [id, name], name=name, topic=topic, purpose=purpose, shared=False)
             for id, name, topic, purpose, _ in CHANNELS]}),
         standin("github", github, {"repositories": [
             row(repo, "github_repos", [repo], name=repo, description=text, archived=False)
@@ -96,7 +96,7 @@ def expected() -> dict[tuple[str, str], set[str]]:
     want: dict[tuple[str, str], set[str]] = {}
     for id, name, _, _, account in CHANNELS:
         if account:
-            want[(account, "slack_channels:" + id)] = {id.casefold(), name.casefold()}
+            want[(account, "slack_channel:" + id)] = {id.casefold(), name.casefold()}
     for repo, _, accounts in REPOS:
         for account in accounts:
             want[(account, "github_repos:" + repo)] = {repo.casefold()}

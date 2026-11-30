@@ -220,7 +220,7 @@ def test_off_a_terminal_and_in_status_the_latest_runs_counts_are_said(
 PARTS = "---\nsubagents: [alpha, beta]\n---\n\nA brief on one thing.\n"
 PART = ("---\nevidence:\n  - query: {{ from: facts, source: {source} }}\nheartbeat: [change]\n---\n\n"
         "# Instructions\n\nDraft it.\n\n# Output\n\n## {heading}\n")
-OTHER = "kind: files\nwindow: { behind: all }\nselect:\n  - glob: \"other/**/*.md\"\n    extract: facts\n"
+OTHER = "kind: files\ndefault_window: all\nselect:\n  - glob: \"other/**/*.md\"\n    extract: facts\n"
 
 
 class Parts(AgentRun):

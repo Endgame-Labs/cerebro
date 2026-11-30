@@ -210,5 +210,8 @@ Anthropic API key:
 
 [38;2;57;154;255m↑↓[0m[38;2;88;114;146m move[0m   [38;2;57;154;255m⏎[0m[38;2;88;114;146m select[0m   [38;2;57;154;255mesc[0m[38;2;88;114;146m done[0m
 
--- the first run: cerebro serve --once starts, with no question --
+-- asked --
+How many days should the first run preview before you approve its list? [14]: 
+
+-- the first run: cerebro serve --once starts --
 

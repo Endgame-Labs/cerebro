@@ -256,12 +256,12 @@ def test_a_caller_takes_back_a_fact_whatever_its_status_but_retracted(store: Sto
     assert facts.facts(ids=told.facts)[0].status == "retracted"
 
 
-def test_a_tell_carries_its_targets_keys_as_keys_it_only_carries(store: Store) -> None:
+def test_a_tell_carries_its_targets_keys(store: Store) -> None:
     told = tell(store, FakeExtraction(), YOU, "The review moved.", "projects/apollo", as_="fact")
     kept = store.record(told.record)
-    assert kept is not None and (kept.keys, kept.carried) == ({"code": ["apollo"]}, ["code"])
+    assert kept is not None and kept.keys == {"code": ["apollo"]}
     alone = store.record(tell(store, FakeExtraction(), YOU, "Orion signed the plan.", as_="fact").record)
-    assert alone is not None and (alone.keys, alone.carried) == ({}, [])
+    assert alone is not None and alone.keys == {}
 
 
 def test_each_kind_of_caller_reads_whole_in_a_line() -> None:

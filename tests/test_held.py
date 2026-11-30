@@ -554,7 +554,7 @@ def test_a_curator_rejects_only_another_curators_proposals_on_its_collection(tmp
 def test_a_proposal_of_an_article_the_other_collection_holds_already_is_refused_toward_edit(tmp_path: Path) -> None:
     agents, store = write_workspace(tmp_path), MemoryStore()
     store.create(Identity("people/pat-quill", "people", "Pat Quill", {"email": ["pat@alder.example"],
-                                                                      "slack_channels": ["C1"]}, "active"))
+                                                                      "slack_channel": ["C1"]}, "active"))
     done, _ = curate(store, curator(agents, "things"), [
         ("admit", {"article": "people/pat-quill", "reason": "the lead on the Alder project"}),
         ("admit", {"article": "people/p-quill", "frontmatter": {"identity": {"email": ["pat@alder.example"]}},

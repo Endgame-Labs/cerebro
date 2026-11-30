@@ -5,8 +5,8 @@ as a run would. Not part of the test suite: it needs the workspaces a real run k
     PYTHONPATH=src uv run python checks/examples_on_fakes.py --from <folder>
 
 `<folder>` holds a kept workspace for each example, by the example's name, such as the ones `cerebro serve --once`
-left. The check copies each example afresh, gives it the kept articles with their keys and the records they were
-admitted from, runs one pass that reads the sources into facts, and gathers each article's writer's evidence. It
+left. The check copies each example afresh, gives it the kept articles with their keys, runs one pass that reads the
+sources into facts, and gathers each article's writer's evidence. It
 fails an article whose evidence holds no fact. It skips, and names, an article whose writer reads only by search,
 since the fakes search for nothing, and an example with no kept workspace. It prints PASS, or FAIL with every reason.
 """
@@ -24,18 +24,17 @@ from cerebro.app import Cerebro
 from cerebro.article import Identity
 from cerebro.evidence import gather, render
 from cerebro.fakes import FakeExtraction, FakeSecrets, ScriptedRun
-from cerebro.identity import ADMITTED_FROM, in_working_set
+from cerebro.identity import in_working_set
 from cerebro.store import DEFAULT_PATH, SQLiteStore
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 FACT = re.compile(r"\[\^fact_\w+\]")
 
 
-def kept(root: Path) -> tuple[list[Identity], dict[str, str]]:
-    """The articles in the working set of the workspace a real run kept, and the records each was admitted from."""
+def kept(root: Path) -> list[Identity]:
+    """The articles in the working set of the workspace a real run kept."""
     with SQLiteStore(root / DEFAULT_PATH) as store:
-        found = [a.identity for c in store.collections() for a in store.query(c) if in_working_set(a.identity)]
-        return found, dict(store.state(ADMITTED_FROM) or {})
+        return [a.identity for c in store.collections() for a in store.query(c) if in_working_set(a.identity)]
 
 
 def reads_facts(agent: object) -> bool:
@@ -49,7 +48,7 @@ def check(example: Path, from_: Path, reasons: list[str]) -> None:
     if not (from_ / example.name / DEFAULT_PATH).is_file():
         print(f"skipped   {example.name}: no kept workspace at {from_ / example.name}")
         return
-    articles, admitted = kept(from_ / example.name)
+    articles = kept(from_ / example.name)
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder) / example.name
         shutil.copytree(example, root, ignore=shutil.ignore_patterns(".cerebro", "articles"))
@@ -57,7 +56,6 @@ def check(example: Path, from_: Path, reasons: list[str]) -> None:
                      agent_run=ScriptedRun(lambda prompt: {})) as w:
             for who in articles:
                 w.store.create(Identity(who.id, who.collection, who.title, dict(who.keys)))
-            w.store.set_state(ADMITTED_FROM, admitted)
             w.run_once(agents=False)
             print(f"example   {example.name}: {len(articles)} articles, {len(w.extraction.facts())} facts")
             for who in articles:

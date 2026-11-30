@@ -127,14 +127,15 @@ def test_many_records_at_a_width_lose_no_fact_and_keep_none_twice(tmp_path: Path
 
 def test_what_calls_ahead_bill_is_in_the_ledger_the_moment_each_ends_whether_or_not_its_record_lands(
         tmp_path: Path) -> None:
-    from cerebro.runner import _Early, ahead_of
+    from cerebro.reach import reach_of
+    from cerebro.runner import _Early, _Listed
 
     workspace, connector = _workspace(tmp_path / "ws", 4, 4)
     with workspace:
         slow_models.install(workspace, 0.01)
-        early = _Early(workspace, connector)
-        early.ahead(_records(4), 0, ahead_of(workspace))
-        asked = sorted(early.started)
+        early = _Early(workspace)
+        early.ahead([(record, _Listed(connector)) for record in _records(4)], 0, reach_of(workspace))
+        asked = sorted(id for _, id in early.started)
         for _, calls in early.started.values():
             calls.exception()
         seen = sorted({r.data["run"] for r in workspace.store.rows("spend")})  # before any record's turn
@@ -144,15 +145,16 @@ def test_what_calls_ahead_bill_is_in_the_ledger_the_moment_each_ends_whether_or_
 
 def test_no_call_is_asked_ahead_once_the_cap_is_met(tmp_path: Path) -> None:
     from cerebro.models import TokenCount
-    from cerebro.runner import _Early, ahead_of
+    from cerebro.reach import reach_of
+    from cerebro.runner import _Early, _Listed
 
     workspace, connector = _workspace(tmp_path / "ws", 4, 4, "budget: { extraction_daily_usd: 0.01 }\n")
     with workspace:
         calls = slow_models.install(workspace, 0.01)
         workspace.ledger.record("extraction", workspace.clock(), workspace.models["extraction"],
                                 TokenCount(1_000_000, 0), "before")
-        early = _Early(workspace, connector)
-        early.ahead(_records(4), 0, ahead_of(workspace))
+        early = _Early(workspace)
+        early.ahead([(record, _Listed(connector)) for record in _records(4)], 0, reach_of(workspace))
         for _, asked in early.started.values():
             asked.exception()
         early.close()

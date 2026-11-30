@@ -169,7 +169,7 @@ def test_each_fact_carries_every_key_its_record_holds_and_its_own_id_is_an_entit
 
     record = Record(id="acme-1", source="crm", revision="1", body="Vega signs the plan.\n\nOrion leads the review.",
                     keys={"crm_id": ["acme-1"], "domain": ["acme.example"], "email": ["ada@acme.example"],
-                          "name": ["Acme"]}, links=["opp-7"], carried=["email"], fields={"stage": "open"})
+                          "name": ["Acme"]}, links=["opp-7"], fields={"stage": "open"})
     layer = handler(tmp_path, ScriptedModels())
     with layer.app.active():
         namesake = Entity.create("Acme")  # another thing of that name, with no key
@@ -187,6 +187,17 @@ def test_each_fact_carries_every_key_its_record_holds_and_its_own_id_is_an_entit
     with layer.app.active() as app:
         assert not app.store.query("select 1 from entity_keys where value = ?", ("opp-8",))  # no own id, no link
     layer.close()
+
+
+def test_a_record_with_no_name_of_its_own_is_about_no_id_and_its_details_give_its_own_key(tmp_path: Path) -> None:
+    models = ScriptedModels()
+    layer = handler(tmp_path, models)
+    layer.extract(Record(id="c1:1700", source="chat", revision="1", body="Vega ships the parts.",
+                         keys={"thread": ["c1:1700"], "room": ["c1"]}))
+    layer.close()
+    filed = next(p for p in models.seen if p.startswith("Extract facts"))
+    about = next((line for line in filed.splitlines() if line.startswith("This Record is about ")), "")
+    assert "c1:1700" not in about and "- thread: c1:1700" in filed
 
 
 def test_a_record_whose_keys_changed_with_the_same_body_is_read_again_and_its_facts_carry_the_new_keys(

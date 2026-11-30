@@ -178,13 +178,13 @@ def test_a_source_scaffold_reads_as_written_and_a_bad_one_leaves_no_file(tmp_pat
     made = scaffold.new_source(tmp_path, "meeting-notes")
     source = read_source(tmp_path / made.path)
     assert [s.glob for s in source.select] == ["meeting-notes/**/*.md"] and (tmp_path / "meeting-notes").is_dir()
-    two = scaffold.new_source(tmp_path, "exports", ["exports/*.md", "more/*.txt"], extract="documents")
+    two = scaffold.new_source(tmp_path, "exports", ["exports/*.md", "more/*.txt"], extract="records")
     assert two.next == "put files in the folders the globs name, then cerebro serve --once"
     assert not (tmp_path / "exports").exists()
     (tmp_path / "notes").mkdir()
     assert scaffold.new_source(tmp_path, "notes").next == "put files in notes, then cerebro serve --once"
     assert [(s.glob, s.extract) for s in read_source(tmp_path / two.path).select] == [
-        ("exports/*.md", "documents"), ("more/*.txt", "documents")]
+        ("exports/*.md", "records"), ("more/*.txt", "records")]
     for name, kwargs, said in [("Notes", {}, "lower case"), ("x", {"extract": "all"}, "--extract"),
                                ("meeting-notes", {}, "already exists")]:
         with pytest.raises(ScaffoldError, match=said):

@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import carries_key
 from suites.connector import *
 from suites.connector import every_page
 from test_fetch import Asking, curate
@@ -39,10 +40,9 @@ from cerebro.connectors.linear import (
     ReadOnlyError,
     ToolError,
 )
-from cerebro.curate import in_scope
 from cerebro.fakes import MemoryStore
 from cerebro.fetch import fetch_tool
-from cerebro.source import SourceFile, Window
+from cerebro.source import SourceFile
 
 DATA = Path(__file__).parent / "data" / "linear"
 NOW = datetime(2026, 11, 17, 12, 0, tzinfo=UTC)
@@ -243,7 +243,7 @@ class RecordedLinear:
 
 
 def linear_source(teams: list[str] | None = None, behind: str = "all") -> SourceFile:
-    return SourceFile(name="linear", kind="linear", window=Window(behind=behind),
+    return SourceFile(name="linear", kind="linear", ingest=(behind,) if behind else (), default_window=(behind,) if behind else (),
                       settings={"teams": ["ENG"] if teams is None else teams})
 
 
@@ -420,7 +420,7 @@ def test_a_team_key_no_team_carries_is_named(server: RecordedLinear) -> None:
 def test_the_window_asks_from_its_floor_and_a_record_that_ages_out_is_dropped_not_removed(
         server: RecordedLinear) -> None:
     clock = [NOW]
-    connector = LinearConnector(linear_source(behind="30d"), server, now=lambda: clock[0])
+    connector = LinearConnector(linear_source(behind="last_30_days"), server, now=lambda: clock[0])
     first = every_page(connector)
     assert {a["updatedAt"] for a in server.asked("list_issues")} == {"2026-10-18T12:00:00Z"}
     assert sorted(r.id for r in first.records) == ["ENG-107", "ENG-108", "project:P-ENG-12", "project:P-ENG-15",
@@ -430,13 +430,9 @@ def test_the_window_asks_from_its_floor_and_a_record_that_ages_out_is_dropped_no
     assert later.records == [] and later.removed == []  # linear still holds it: it only left the window
 
 
-def test_a_cursor_of_another_source_or_another_window_starts_over(server: RecordedLinear) -> None:
-    connector = make(server)
+def test_a_cursor_of_another_source_starts_over(server: RecordedLinear) -> None:
     with pytest.raises(CursorError, match="list with no cursor to start over"):
-        connector.list(since="files1.abc")
-    cursor = every_page(connector).cursor
-    wider = make(server, linear_source(behind="365d"))
-    assert len(every_page(wider, cursor).records) == 6
+        make(server).list(since="files1.abc")
 
 
 # -- what goes wrong
@@ -620,7 +616,7 @@ def test_a_curator_asks_for_projects_admits_one_and_its_issues_and_update_are_th
         server: RecordedLinear, tmp_path: Path) -> None:
     linear, store = make(server), MemoryStore()
     issue = linear.get("ENG-107")
-    assert not in_scope(store, issue)
+    assert not carries_key(store, issue)
     asked: list[dict[str, Any]] = []
 
     def script(tools: dict[str, Callable[..., Any]]) -> None:
@@ -637,8 +633,8 @@ def test_a_curator_asks_for_projects_admits_one_and_its_issues_and_update_are_th
     assert done.admitted == ["accounts/acme-corp"]
     for id in ("ENG-107", "ENG-108", "project:P-ENG-15", f"update:{UPDATE}"):
         record = linear.get(id)
-        assert in_scope(store, record)
-    assert not in_scope(store, linear.get("project:P-ENG-12"))
+        assert carries_key(store, record)
+    assert not carries_key(store, linear.get("project:P-ENG-12"))
 
 
 def test_a_customer_request_on_an_issue_puts_that_issue_in_scope_with_the_account_admitted_from_it(
@@ -652,7 +648,7 @@ def test_a_customer_request_on_an_issue_puts_that_issue_in_scope_with_the_accoun
         tools["admit"](article="accounts/name-4", frontmatter={"title": "name 4", "identity": row["keys"]}, reason="asked for ENG-107")
 
     assert curate(store, Asking(script), {"linear": linear}, tmp_path).admitted == ["accounts/name-4"]
-    assert in_scope(store, linear.get("ENG-107")) and not in_scope(store, linear.get("ENG-108"))
+    assert carries_key(store, linear.get("ENG-107")) and not carries_key(store, linear.get("ENG-108"))
 
 
 def test_projects_gives_the_listed_teams_projects_the_latest_changed_first_and_nothing_of_their_text(
@@ -907,8 +903,8 @@ def test_a_colleagues_source_answers_with_no_rows_and_a_line_and_asks_linear_not
 def test_a_source_file_that_did_not_change_keeps_the_config_its_cursor_was_given_under() -> None:
     from cerebro.source import source_of
 
-    text = "kind: linear\nteams: [ENG]\nwindow: { behind: 30d }\n"
-    assert LinearConnector(source_of("work", text), lambda *a, **k: None)._config == "cdc6229b9e769400"
+    text = "kind: linear\nteams: [ENG]\ndefault_window: last_30_days\n"
+    assert LinearConnector(source_of("work", text), lambda *a, **k: None)._config == "d171743ac7017bf7"
 
 
 def test_a_body_and_a_comment_are_cut_on_bytes_and_masked_before_while_the_mask_is_held() -> None:

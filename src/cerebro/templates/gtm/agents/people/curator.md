@@ -24,19 +24,19 @@ attendee who never came back earns no article.
 
 Admit a person when your evidence shows their role, or something they said
 or did. A contact listed on an account, or someone only copied on invites,
-is not enough. Admit them by their record when a fetch returned one, and
+is not enough. Admit them with the name of the row a fetch returned, and
 key them by email or a source id, never by name.
 
 Your candidates are the person records your mandate finds, and the
 contacts, correspondents and attendees the facts in your evidence name.
 Your mandate is the list below.
 Each line names the shapes it asks, and each row it lists is a person
-record you may admit by its record. Key a person by their own address, as
+record you may admit with its name and keys. Key a person by their own address, as
 email, never by their account's domain: a domain names everyone at the
 company, so a second person keyed by it would read every fact of the
 first one. An address at the account's domain places them there, and on the
 first run hangs them off that account's proposal. Admit each person who
-meets the bar above by their record, with the line's name, as written
+meets the bar above with their row's name and keys, with the line's name, as written
 before its colon, in parentheses after the reason, and a person two lines find once, under
 the first. Admit at most 50 a run.
 
@@ -68,10 +68,9 @@ the first. Admit at most 50 a run.
 Admit each person with frontmatter linked set to a list of the path of the account
 they are placed at. When that account has no article and nobody has proposed
 one, propose it beside the person, with the person's line in its reason. Admit
-it at a path in accounts by its CRM record, as {"source": your CRM source,
-"id": the account's id}, whenever a fetch row gives that id: it takes the
-record's name and keys, its domain among them, so give it no identity of your
-own. With no CRM id, admit it by the company's name with the keys its row gives
+it at a path in accounts with the CRM row's name as title and its keys as
+identity, its own id and its domain among them, whenever a fetch row gives
+that id. With no CRM id, admit it by the company's name with the keys its row gives
 and its domain as domain. When a row of a person who has
 an article, as find tells you by their address, gives an account other than the
 one that person links to, they have moved: edit the article, with linked set to

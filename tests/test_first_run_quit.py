@@ -12,6 +12,7 @@ from click.testing import CliRunner
 from test_first_run import (
     ADMITS,
     CURATOR,
+    LATER,
     TOPIC,
     Script,
     articles,
@@ -30,7 +31,7 @@ QUIT = 'Nothing recorded. Run again when you are ready, or admit one with cerebr
 def late_list_left(root: Path, script: Script) -> tuple[list[str], object]:
     """A first run whose list is approved and whose late list is left with Escape: what it said, and the outcome."""
     said: list[str] = []
-    workspace = open_it(lay_out_workspace(root, knowledge=True), script)
+    workspace = open_it(lay_out_workspace(root, knowledge=True), script, LATER)
     out = run(workspace, choose=lambda pile: None if pile.late else Choices.starter(pile), say=said.append)
     workspace.close()
     return said, out
@@ -51,7 +52,7 @@ def test_after_escape_on_a_late_list_the_next_run_at_a_terminal_shows_it_again(
     script = Script({"things/curator": list(ADMITS), "topics/curator": list(TOPIC)})
     late_list_left(tmp_path, script)
     monkeypatch.setattr(first_run, "_at_a_terminal", lambda: True)
-    with open_it(tmp_path, script) as workspace:
+    with open_it(tmp_path, script, LATER) as workspace:
         shown: list[Pile] = []
         ran = len(script.ran)
         out = run(workspace, choose=lambda pile: shown.append(pile))

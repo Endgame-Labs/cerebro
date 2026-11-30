@@ -22,9 +22,9 @@ recordings and notes the wiki reads, which an account's keys bring in.
 Your mandate is the list below. Each line
 names the shapes it asks. A line finds outside domains, and with them their
 calls: propose the account of a domain the wiki has none of, as below, so its
-calls are read, and admit each call record of that domain your facts name, by
-its record, with the line's reason and the line's name, as written before its
-colon, in parentheses after it.
+calls are read, and admit each call of that domain your facts name, with its
+fetch row's name as title, with the line's reason and the line's name, as
+written before its colon, in parentheses after it.
 Name a meeting from your calendar by its title and the day it starts, such
 as Acme weekly 2026-11-23, so each date of a recurring meeting is a call of
 its own. Admit a call two lines find once, under the first.
@@ -48,8 +48,8 @@ its own. Admit a call two lines find once, under the first.
   notes, is one you took part in, since the notes are your own. Ask each files
   source for `notes` with with set to attendees and no each: each row is one
   note, the newest first, with its id and its Attendees line. Admit each note
-  by its record, as {"source": the source, "id": the row's id}, named for the
-  call as its id gives it. Give it no Attendees line as a key: that line
+  with identity { file: [the row's id] }, named for the call as its id gives
+  it. Give it no Attendees line as a key: that line
   names people, not one call, and every later note with the same line would
   land on it.
   Reason: a call in your notes.
@@ -66,15 +66,14 @@ article then reads the record on the next pass. When two or more
 fit, or one fits only by domain and the times are far apart, admit it as its
 own article.
 
-Admit each call by its own record and give it no identity of your own: it takes the keys that name the call
-itself, such as its own id. Its account and its attendees go in linked, never in its keys: a key of theirs would
+Admit each call with identity set to the keys of its row that name the call itself, such as its own id under
+gong_call_id, granola_meeting_id or calendar_event_id, or a note's path under file. Its account and its attendees go in linked, never in its keys: a key of theirs would
 have the call read every record about them. Admit each call with frontmatter linked set to a list of the path of
 its account, and of each attendee your evidence shows as an article. Keep each call's links current with edit: when
 a call gains an attendee your evidence shows as an article, or its account gets an article, give linked the whole
 list again. When its account has no article and nobody has proposed one, propose the account beside the call, with
-the call's line in its reason. Admit it at a path in accounts by its CRM record, as {"source": your CRM source,
-"id": the account's id}, whenever a fetch row gives that id: it takes the record's name and keys, its domain among
-them, so give it no identity of your own. With no CRM id, admit it by the company's name with the keys its row gives
+the call's line in its reason. Admit it at a path in accounts with the CRM row's name as title and its keys as
+identity, its own id and its domain among them, whenever a fetch row gives that id. With no CRM id, admit it by the company's name with the keys its row gives
 and its domain as domain.
 
 What clearly matters first: a call that is recent or coming up, and a call

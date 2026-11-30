@@ -1,0 +1,194 @@
+"""What a pass reads: each source's floor, and the records the facts lines of agent files reach, and nothing else.
+
+A source's floor is its `ingest:`: every record it lists whose own time falls in one of those ranges is read, with
+no agent and no article. A facts line, `- facts:` or a query from facts, in any agent file, a curator's too, due or
+not, reaches the records of its `source:`, or of every source when it names none, that fall in its `window:`, or in
+each source's `default_window:` when it names none. Among those it reaches what its `about:` names, as `lookup.named`
+reads it: every record when it names nothing, else each one that carries one of the keys it names. Each line reaches
+for itself, and an article's keys reach a record only through a line that names them. A record with no time of its
+own is inside every range. While the workspace's first run is undecided, a pass reads only the records of its preview
+days, and an undated one, until a person approves its list.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta, tzinfo
+from typing import TYPE_CHECKING, Any
+
+from .agent import Agent
+from .article import Article
+from .compile import targets
+from .connector import Connector, Record
+from .held import first_run_open, preview_since
+from .lookup import named
+from .project import fiscal_now, zone_of
+from .source import SourceFile
+from .window import ALL, FISCAL, Depth, Span, inside, is_window, ranges, read_time
+
+if TYPE_CHECKING:
+    from .app import Cerebro
+
+__all__ = ["Line", "Reach", "aged_out", "depth_of", "keyed", "lines_of", "reach_of", "reads_line", "reads_of",
+           "source_of", "wide"]
+
+
+def source_of(connector: Connector) -> SourceFile:
+    """The source file a connector reads, or one of no kind, which takes the defaults, for a connector handed in."""
+    found = getattr(getattr(connector, "inner", connector), "source", None)
+    return found if isinstance(found, SourceFile) else SourceFile(connector.name, "")
+
+
+@dataclass(frozen=True)
+class Line:
+    """One facts line of an agent file, as it reaches records: the sources it names, empty for every source; the
+    window it names, empty for each source's default; and its `about:`, None when it names nothing."""
+
+    agent: Agent
+    sources: tuple[str, ...]
+    window: str
+    about: Any
+
+    def reaches(self, source: str) -> bool:
+        return not self.sources or source in self.sources
+
+
+def lines_of(agents: list[Agent]) -> Iterator[Line]:
+    """Every facts line of `agents`: each `- facts:` line and each query from facts."""
+    for agent in agents:
+        for line in agent.evidence:
+            args = line.args if isinstance(line.args, dict) else {}
+            if line.kind == "facts" or (line.kind == "query" and args.get("from") == "facts"):
+                given, window = args.get("source"), args.get("window")
+                yield Line(agent, tuple(given if isinstance(given, list) else [given] if given else []),
+                           str(window) if window == ALL or is_window(window) else "", args.get("about"))
+
+
+def wide(workspace: Cerebro, name: str) -> bool:
+    """Whether a source is read wide, so it lists everything in its depth: its floor reads something, or a line that
+    names nothing reaches it."""
+    return bool(source_of(workspace.connectors[name]).floor()) or any(
+        line.about is None and line.reaches(name) for line in lines_of(workspace.agents))
+
+
+def keyed(workspace: Cerebro, name: str, key: str) -> list[str]:
+    """The values of `key` a source read narrow lists by: those of the working set's keys and those its lines name."""
+    from .curate import working_set  # curate reads the pass's own modules
+
+    found = [value for who in working_set(workspace.store) for value in who.keys.get(key, [])]
+    for line in lines_of(workspace.agents):
+        if line.about is not None and line.reaches(name):
+            found += named(workspace.store, line.about, own_articles(workspace, line.agent)).keys.get(key, [])
+    return sorted(set(found))
+
+
+def own_articles(workspace: Cerebro, agent: Agent) -> list[Article]:
+    """The articles `this` names for an agent: those it writes, as `compile.targets` gives them, its composer's for a
+    subagent, and none for a curator, which writes none."""
+    if agent.role == "curator":
+        return []
+    writer = next((a for a in workspace.agents if agent.id in a.subagent_ids), agent) if agent.role == "subagent" \
+        else agent
+    return [a for id in targets(writer, workspace.lookup) if (a := workspace.store.article(id)) is not None]
+
+
+@dataclass
+class Reach:
+    """What one pass reads, as `reads` tests a record: by source, its floor as spans, and each line that reaches it,
+    with the keys it names, None for every record, and its window's spans; and the first day a first run's preview
+    reads, "" past it."""
+
+    floors: dict[str, tuple[Span, ...] | None] = field(default_factory=dict)
+    lines: dict[str, list[tuple[set[tuple[str, str]] | None, tuple[Span, ...] | None]]] = field(default_factory=dict)
+    zone: tzinfo | None = None
+    preview: str = ""
+
+    def reads(self, record: Record) -> str:
+        """Why a pass reads a record: `floor` when its time falls in its source's floor, `line` when a line reaches
+        it, or "" when nothing does, or the first run's preview holds it."""
+        if self.preview and record.at and record.at[:10] < self.preview:
+            return ""
+        if (spans := self.floors.get(record.source, ())) != () and inside(spans, record.at, self.zone):
+            return "floor"
+        carried = {(key, str(value).strip().casefold()) for key, values in record.keys.items() for value in values}
+        for keys, spans in self.lines.get(record.source, []):
+            if (keys is None or keys & carried) and inside(spans, record.at, self.zone):
+                return "line"
+        return ""
+
+
+def reach_of(workspace: Cerebro) -> Reach:
+    """What a pass over `workspace` reads now, read once before it decides any record."""
+    now, zone, fiscal = workspace.clock(), zone_of(workspace.settings), fiscal_now(workspace.root)[0]
+    sources = {name: source_of(c) for name, c in workspace.connectors.items()}
+    reach = Reach({name: ranges(s.floor(), now, zone, fiscal) for name, s in sources.items()}, {}, zone,
+                  preview_since(workspace.store) if first_run_open(workspace.store) else "")
+    for line in _readable(workspace, fiscal):
+        keys = None if line.about is None else {
+            (key, value.strip().casefold()) for key, values in named(
+                workspace.store, line.about, own_articles(workspace, line.agent)).keys.items() for value in values}
+        for name, source in sources.items():
+            if line.reaches(name):
+                spans = ranges([line.window] if line.window else source.default(), now, zone, fiscal)
+                reach.lines.setdefault(name, []).append((keys, spans))
+    return reach
+
+
+def _readable(workspace: Cerebro, fiscal: int | None) -> Iterator[Line]:
+    """The lines whose window can be read now: one with a fiscal window reaches nothing until workspace.md says when
+    the fiscal year starts, as its agent's run says."""
+    return (line for line in lines_of(workspace.agents) if fiscal is not None or line.window not in FISCAL)
+
+
+def _windows(workspace: Cerebro, name: str, fiscal: int | None) -> list[str]:
+    """The window of each line that reaches the source `name`, and can be read now."""
+    return [line.window for line in _readable(workspace, fiscal) if line.window and line.reaches(name)]
+
+
+def depth_of(workspace: Cerebro, connector: Connector) -> Depth:
+    """How far back and ahead a source lists: as far as the longest of its floor, its default window and the window
+    of each line that reaches it, read in the workspace's zone."""
+    source, fiscal = source_of(connector), fiscal_now(workspace.root)[0]
+    windows = _windows(workspace, connector.name, fiscal)
+    return replace(source.depth(), names=tuple(dict.fromkeys([*source.depth().names, *windows])),
+                   zone=zone_of(workspace.settings), fiscal_start=fiscal)
+
+
+def reads_of(workspace: Cerebro, connector: Connector) -> dict[str, str]:
+    """What a source reads, by the first day of each, `all` for all of it: `floor`, what it reads unasked, left out
+    for `ingest: none`; `evidence`, how far back agent evidence reaches on it, its default window and the window of
+    each line that reaches it; and `default`, its default window alone."""
+    source, zone, fiscal = source_of(connector), zone_of(workspace.settings), fiscal_now(workspace.root)[0]
+    windows = _windows(workspace, connector.name, fiscal)
+
+    def since(names: tuple[str, ...]) -> str:
+        start = Depth(names, zone, fiscal).reach(workspace.clock())[0]
+        return start.astimezone(zone).date().isoformat() if start is not None else "all"
+
+    out = {"evidence": since(tuple(dict.fromkeys([*source.default(), *windows]))), "default": since(source.default())}
+    return {"floor": since(source.floor()), **out} if source.floor() else out
+
+
+def reads_line(name: str, reads: dict[str, str]) -> str:
+    """The line `status` gives a source, from `reads_of`: everything since its floor's first day, and what agent
+    evidence reaches when that reaches further back."""
+    floor, evidence = reads.get("floor"), reads["evidence"]
+    reaches = "what agent evidence reaches" + ("" if evidence == "all" else f" since {evidence}")
+    if floor == "all":
+        return f"{name}: everything"
+    if floor is None:
+        return f"{name}: {reaches}"
+    if evidence != "all" and evidence >= floor:
+        return f"{name}: everything since {floor}"
+    return f"{name}: everything since {floor}, and {reaches}"
+
+
+def aged_out(record: Record, depth: Depth, now: datetime, zone: tzinfo) -> bool:
+    """Whether a record is older than its source's depth reaches at `now`, so its unread row goes: an undated one
+    never is."""
+    start, read = depth.reach(now)[0], read_time(record.at, zone)
+    if start is None or read is None:
+        return False
+    moment, whole = read
+    return moment + timedelta(days=1) <= start if whole else moment < start

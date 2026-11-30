@@ -49,7 +49,7 @@ from cerebro.errors import CerebroError
 from cerebro.fakes import FakeRewriter
 from cerebro.models import TokenCount
 from cerebro.output import Printer, strip_escapes
-from cerebro.source import SourceFile, Window, read_source
+from cerebro.source import SourceFile, read_source
 
 CHECKS = Path(__file__).resolve().parents[1] / "checks"
 sys.path.insert(0, str(CHECKS))
@@ -99,7 +99,7 @@ class RecordedGithub:
 
 
 def github(repos: list[str] | None = None, server: RecordedGithub | None = None) -> GithubConnector:
-    source = SourceFile(name="code", kind="github", window=Window(), extract="facts",
+    source = SourceFile(name="code", kind="github", extract="facts",
                         settings={"repos": repos or []})
     client = httpx.Client(transport=httpx.MockTransport((server or RecordedGithub()).handle))
     return GithubConnector(source, client=client, token=lambda: "stand-in", base="https://github.test",

@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -109,7 +110,8 @@ def test_a_pass_at_the_cap_fails_nothing_says_what_waits_and_exits_1_with_nothin
     assert "Daily budget: $60.00 of $50.00 spent at 00:05 UTC. 2 records and 1 agent run wait." in lines
     assert lines[-1] == "Done."
     assert space.called == []
-    assert space.store.state("failed:things") == ["t3", "t4"]  # each waits for the next pass
+    assert [r.id for r in space.store.unread("things")] == ["t3", "t4"]  # each waits for the next pass
+    assert not space.store.state("failed:things")
     assert space.store.state("failing:reports/weekly:reports/weekly") is None  # no back off for having waited
     shown = space.cli(monkeypatch, "status")
     assert shown.output.splitlines()[0] == ("Daily budget: $60.00 of $50.00 spent at 00:05 UTC. 2 records and 1 agent "
@@ -340,25 +342,6 @@ class Counted(FakeExtraction):
         return super().extract(record)
 
 
-def test_at_the_cap_a_record_that_needs_no_model_lands_and_one_that_does_waits(tmp_path: Path) -> None:
-    """The budget is checked once a record is known to need the model: a record whose source
-    maps it to fields alone is fetched and leaves its retry list, and one that needs the model is handed to none."""
-    space = Workspace(tmp_path, "budget: { daily_usd: 50 }\n")
-    space.extraction = Counted()
-    space.things = FakeConnector("things", [
-        Record(id="r1", source="things", revision="1", at="2026-11-10T09:00:00Z", body="Row.", extract="records", keys=DESK),
-        Record(id="t9", source="things", revision="1", at="2026-11-10T09:00:00Z", body="Thing 9.", keys=DESK)])
-    space.clock.at = DAY - timedelta(days=1)
-    space.open().run_once(agents=False)
-    space.clock.at = DAY
-    space.store.set_state("failed:things", ["r1", "t9"])  # each one's fetch failed on an earlier pass
-    space.extraction.handed.clear()
-    space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
-    result = space.open().run_once(agents=False)
-    assert space.store.state("failed:things") == ["t9"] and space.extraction.handed == [] and result.failed == {}
-    assert result.stops == ["Daily budget: $60.00 of $50.00 spent at 00:05 UTC. 1 record waits."]
-
-
 def test_at_the_cap_a_records_fields_go_to_no_model(tmp_path: Path) -> None:
     class Fielded(FakeExtraction):
         def __init__(self) -> None:
@@ -377,8 +360,9 @@ def test_at_the_cap_a_records_fields_go_to_no_model(tmp_path: Path) -> None:
                                                    body="Row.", extract="records")])
     space.store.create(Identity("things/one", "things", "One", {"domain": ["one.example"]}))
     space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
-    space.open().run_once(agents=False)
-    assert space.extraction.fielded == []
+    result = space.open().run_once(agents=False)
+    assert space.extraction.fielded == [] and [r.id for r in space.store.unread("things")] == ["r1"]
+    assert result.stops == ["Daily budget: $60.00 of $50.00 spent at 00:05 UTC. 1 record waits."]
 
 
 class Runs(ScriptedRun):
@@ -626,9 +610,10 @@ def test_a_record_waiting_on_its_retry_list_and_listed_again_counts_once(tmp_pat
     space = Workspace(tmp_path, "budget: { daily_usd: 50 }\n")
     space.primed()
     space.store.set_state("failed:things", ["t3"])  # it failed on an earlier pass, and is listed again
+    space.store.keep_unread("things", [replace(space.things.get("t3"), body=None)])
     space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
     result = space.open().run_once(agents=False)
-    assert space.store.state("failed:things") == ["t3", "t4"]
+    assert [r.id for r in space.store.unread("things")] == ["t3", "t4"] and space.store.state("failed:things") == ["t3"]
     assert result.stops == ["Daily budget: $60.00 of $50.00 spent at 00:05 UTC. 2 records wait."]
 
 
@@ -667,6 +652,26 @@ def test_a_first_run_the_cap_left_with_nothing_done_exits_1(tmp_path: Path, monk
     """A command that did nothing before its stop fails, with the cap as the fix."""
     ran = first_run(tmp_path, monkeypatch, paid=False)
     assert "Daily budget: $60.00 of $50.00 spent at 00:05 UTC." in ran.output and ran.exit_code == 1, ran.output
+
+
+def test_a_first_run_whose_late_curator_the_compilation_cap_holds_says_the_stop(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its curator has no fact before the build, which reads the records past the preview, and the cap holds it
+    after: the run says so as a pass does."""
+    space = Workspace(tmp_path, "budget: { compilation_daily_usd: 5 }\n")
+    (space.root / "agents" / "reports" / "weekly.md").unlink()
+    (space.root / "agents" / "things").mkdir(parents=True)
+    (space.root / "agents" / "things" / "curator.md").write_text(
+        "---\nevidence:\n  - query: { from: facts, source: things }\n---\n\nAdmit what the facts name.\n")
+    space.spent("2026-11-19T00:05:00Z", "compilation", 6.0)
+    older = [replace(record, at="2026-10-10T09:00:00Z") for record in space.things.records.values()]
+    monkeypatch.setattr(space, "open", lambda folder=None: Cerebro(
+        space.root, store=space.store, extraction=space.extraction, clock=space.clock, secrets=FakeSecrets(KEYS),
+        connectors=[Mute("things", older)], agent_run=ScriptedRun(cited)))
+    ran = space.cli(monkeypatch, "serve", "--once", "--plain", "--yes")
+    assert "Daily compilation budget: $6.00 of $5.00 spent at 00:05 UTC. 1 agent run waits." in ran.output.splitlines(), \
+        ran.output
+    assert ran.exit_code == 0, ran.output
 
 
 def test_a_first_run_whose_curator_paid_before_the_cap_exits_0(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -895,7 +900,7 @@ def test_serve_says_the_next_days_stop_and_a_stop_that_changes_back(
     printed(workspace.run_once(scheduled=False))  # 2 records and 1 agent run
     space.things.add(Record(id="t9", source="things", revision="1", at="2026-11-20T09:00:00Z", body="Nine.", keys=DESK))
     printed(workspace.run_once(scheduled=False))  # 3 records
-    space.store.set_state("failed:things", ["t3", "t4"])  # one left the retry list, as another process read it
+    space.store.keep_unread("things", [], drop={"t9"})  # one was read by another process
     back = workspace.run_once(scheduled=False)  # 2 records again
     printed(back)
     stops = [line for line in said if line.startswith("Daily budget:")]

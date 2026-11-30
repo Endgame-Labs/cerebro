@@ -19,6 +19,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
+from conftest import carries_key
 from suites.connector import *
 from suites.connector import every_page
 from test_fetch import Asking, curate
@@ -35,10 +36,9 @@ from cerebro.connectors.granola import (
     WriteRefused,
 )
 from cerebro.connectors.granola_parse import ReplyError, parse_meetings, parse_people, parse_time, parse_transcript
-from cerebro.curate import in_scope
 from cerebro.fakes import MemoryStore
 from cerebro.fetch import fetch_tool
-from cerebro.source import Select, SourceError, SourceFile, Window
+from cerebro.source import Select, SourceError, SourceFile
 
 DATA = Path(__file__).parent / "data" / "granola"
 WORLD = json.loads((DATA / "meetings.json").read_text())
@@ -165,7 +165,7 @@ class StandIn:
 
 def granola_source(*folders: str, behind: str = "", extract: str = "") -> SourceFile:
     return SourceFile(name="granola", kind="granola", auth="keychain: granola", extract=extract,
-                      window=Window(behind=behind), select=[Select(folders=list(folders))] if folders else [])
+                      ingest=(behind,) if behind else (), default_window=(behind,) if behind else (), select=[Select(folders=list(folders))] if folders else [])
 
 
 def expected_records() -> list[Record]:
@@ -222,7 +222,6 @@ def test_a_record_carries_what_a_later_merge_with_another_sources_call_needs(con
     assert notes.fields["calendar_event_id"] == "cal-acme-1" and notes.keys["calendar_event_id"] == ["cal-acme-1#20261112"]
     assert notes.fields["outside"] == ["jane.doe@acme.example"]
     assert notes.keys["email"] == ["jane.doe@acme.example"] and notes.keys["domain"] == ["acme.example"]
-    assert notes.carried == ["email", "domain"]  # its parties' keys point at them: they never name the meeting
     assert (notes.extract, notes.url) == ("facts", "https://notes.granola.ai/d/11111111-1111-4111-8111-111111111111")
 
 
@@ -279,7 +278,7 @@ def test_a_check_reads_only_what_changed_and_a_transcript_that_arrives_later_is_
 
 def test_the_window_lists_by_start_and_a_meeting_that_ages_out_is_dropped_not_removed(server: StandIn) -> None:
     clock = [NOW]
-    connector = GranolaConnector(granola_source(behind="7d"), server, now=lambda: clock[0])
+    connector = GranolaConnector(granola_source(behind="last_7_days"), server, now=lambda: clock[0])
     first = every_page(connector)
     assert server.calls[0] == ("list_meetings", {"time_range": "custom", "custom_start": "2026-11-10T12:00:00Z",
                                                   "custom_end": "2026-11-17T12:00:00Z"})
@@ -462,7 +461,7 @@ def test_a_curator_asks_for_meetings_admits_a_domain_and_that_domains_notes_and_
         server: StandIn, tmp_path: Path) -> None:
     connector, store = asking(server), MemoryStore()
     notes, transcript = connector.get(f"notes:{ACME_RENEWAL}"), connector.get(f"transcript:{ACME_RENEWAL}")
-    assert not in_scope(store, notes)
+    assert not carries_key(store, notes)
     server.calls.clear()
     asked: list[dict[str, Any]] = []
 
@@ -481,8 +480,8 @@ def test_a_curator_asks_for_meetings_admits_a_domain_and_that_domains_notes_and_
                     "last": "2026-11-12"}}]
     assert done.admitted == ["accounts/acme"]
     # the domain of its parties, a key it only carries, puts the meeting in scope with the account
-    assert in_scope(store, notes) and in_scope(store, transcript)
-    assert not in_scope(store, connector.get(f"notes:{GLOBEX_REVIEW}"))
+    assert carries_key(store, notes) and carries_key(store, transcript)
+    assert not carries_key(store, connector.get(f"notes:{GLOBEX_REVIEW}"))
     assert [tool for tool, _ in server.calls[:1]] == ["list_meetings"]  # the question itself read no note
 
 

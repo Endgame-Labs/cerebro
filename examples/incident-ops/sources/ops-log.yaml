@@ -1,6 +1,6 @@
 # Structured deployment and alert-firing logs, one record per JSONL row.
 kind: files
-window: { behind: 90d }
+ingest: last_90_days
 select:
   - glob: "logs/deployments-and-alerts.jsonl"
     rows: jsonl

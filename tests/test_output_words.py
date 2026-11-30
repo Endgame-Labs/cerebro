@@ -1132,3 +1132,18 @@ def test_the_lines_reading_by_key_brings_say_no_section_brain_page_pin_or_bind(t
     assert github.notices and "of this workspace's own side" in lines[-2]
     barred = re.compile(r"\b(sections?|brains?|pages?|pin(s|ned)?|bind(s|ing)?|bound)\b", re.IGNORECASE)
     assert not [line for line in lines if barred.search(line)]
+
+
+def test_what_each_source_reads_the_preview_and_the_checks_ranges_say_no_section_brain_page_pin_or_bind() -> None:
+    from cerebro import guided, sources_check
+    from cerebro.first_run import _read_line
+    from cerebro.reach import reads_line
+    from cerebro.runner import PassResult
+
+    lines = [guided.PREVIEW, guided.READY, _read_line(PassResult(listed={"notes": 3}, read=2), {"days": 7}),
+             sources_check.FACTS, sources_check.TRIED, sources_check.UNHELD, sources_check.REFUSED,
+             *(reads_line("notes", reads) for reads in ({"floor": "all", "evidence": "all"},
+                                                         {"evidence": "2026-09-01"},
+                                                         {"floor": "2026-09-01", "evidence": "2025-11-30"}))]
+    barred = re.compile(r"\b(sections?|brains?|pages?|pin(s|ned)?|bind(s|ing)?|bound)\b", re.IGNORECASE)
+    assert not [line for line in lines if barred.search(line)]

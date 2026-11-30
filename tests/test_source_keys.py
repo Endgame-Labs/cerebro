@@ -19,7 +19,7 @@ SRC = Path(cerebro.__file__).parent
 PACKAGE = SRC / "connectors"
 DOCS = SRC.parent.parent / "docs"
 # The fields of a source that name it or are not keys of its file.
-NOT_KEYS = {"name", "kind", "path", "settings", "behind"}
+NOT_KEYS = {"name", "kind", "path", "settings", "depth"}
 SELECT_FIELDS = {f.name for f in fields(Select)}
 
 
@@ -56,8 +56,8 @@ def _reads(tree: ast.AST, names: set[str]) -> tuple[set[str], set[str], list[tup
     calls: list[tuple[str, int]] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and _is_source(node.value, names) and not _refusal(node, parents):
-            if node.attr == "behind":
-                keys.add("window")
+            if node.attr == "depth":  # the ranges a listing reaches: its floor and its default window
+                keys |= {"ingest", "default_window"}
             elif node.attr not in NOT_KEYS:
                 keys.add(node.attr)
         if isinstance(node, ast.Attribute) and node.attr in SELECT_FIELDS and not _refusal(node, parents) and (
@@ -129,8 +129,7 @@ def _modules(kind: str) -> list[Path]:
 
 def read_by(kind: str) -> tuple[set[str], set[str]]:
     """The keys of a source file the code reads for `kind`, and of a select entry: what its modules read, what the
-    app reads building it, and what the runner reads of every source that lists, `freshness:`, and of every source
-    that lists by changes, `full_every:`."""
+    app reads building it, and what the runner reads of every source that lists, `refresh:`."""
     keys: set[str] = set()
     entry: set[str] = set()
     for path in _modules(kind):
@@ -138,8 +137,7 @@ def read_by(kind: str) -> tuple[set[str], set[str]]:
         keys |= found | _engine_reads(calls)
         entry |= selected
     built = CONNECTORS[kind]
-    keys |= set() if built.lists_nothing else {"freshness"}
-    keys |= {"full_every"} if built.lists_changes else set()
+    keys |= set() if built.lists_nothing else {"refresh"}
     return keys - set(ENGINE_KEYS), entry
 
 
@@ -172,7 +170,7 @@ def test_a_module_no_kind_owns_reads_nothing_of_a_source() -> None:
 @pytest.mark.parametrize(("text", "line"), [
     ("kind: files\nselect:\n  - glob: a/*.md\nscope: private\n",
      ("sources/s.yaml line 4: scope is not a key a source of kind files reads: delete it, or fix its spelling (kind, "
-      "extract, window, select, notes, freshness)")),
+      "extract, ingest, default_window, select, notes, refresh)")),
     ("kind: slack\n# the team\nurl: https://x.example/mcp\n",
      ("sources/s.yaml line 3: url: a slack source reads Slack's Web API and takes no url or command, so the token "
       "is not sent anywhere else: delete url")),
@@ -185,16 +183,16 @@ def test_a_module_no_kind_owns_reads_nothing_of_a_source() -> None:
     ("kind: files\nowner: me\n",
      "sources/s.yaml line 2: owner belongs to a source of kind calendar, github, gmail, granola, linear or slack"),
     ("kind: calendar\nrepos: [a/b]\n", "sources/s.yaml line 2: repos belongs to a source of kind github: delete it"),
-    ("kind: gong\nfull_every: 6h\n",
-     "sources/s.yaml line 2: full_every belongs to a source of kind github, gmail, linear or salesforce: delete it"),
+    ("kind: gong\nfull_every: 6h\n", "sources/s.yaml line 2: full_every is not a key a source of kind gong reads"),
     ("kind: github\nselect:\n  - glob: a/*.md\n",
      "sources/s.yaml line 2: select belongs to a source of kind files, granola or mcp: delete it"),
     ("kind: files\ninto: things\nselect:\n  - glob: a/*.md\n", "sources/s.yaml line 2: into: a record lands in no collection, and an article reads the records that carry its keys: delete into"),
     ("kind: files\nselect:\n  - glob: a/*.md\n    into: things\n", "sources/s.yaml line 4: select[0].into: a record lands in no collection, and an article reads the records that carry its keys: delete into"),
     ("kind: salesforce\nobjects:\n  Account:\n    into: accounts\n", "sources/s.yaml line 4: objects.Account.into: a record lands in no collection, and an article reads the records that carry its keys: delete into"),
-    ("kind: calendar\nwindow: { behind: 30d }\nselect: { folders: [x] }\n",
+    ("kind: calendar\ndefault_window: last_30_days\nselect: { folders: [x] }\n",
      "line 3: select: a calendar reads its whole feed"),
-    ("kind: database\nurl: sqlite:a.sqlite\nwindow: { behind: 30d }\n", "sources/s.yaml line 3: window belongs to"),
+    ("kind: database\nurl: sqlite:a.sqlite\ndefault_window: last_30_days\n",
+     "sources/s.yaml line 3: default_window belongs to"),
     ("kind: files\nselect:\n  - glob: a/*.md\n    extract: facts\n    globb: b\n",
      "sources/s.yaml line 5: select[0].globb is not a key a select entry of a source of kind files reads"),
     ("kind: mcp\ncommand: run\nbinding: contract\nselect:\n  - glob: \"a-*\"\n    rows: csv\n",
@@ -203,7 +201,6 @@ def test_a_module_no_kind_owns_reads_nothing_of_a_source() -> None:
     ("kind: granola\nselect:\n  - glob: a\n",
      "sources/s.yaml line 2: select: a granola source reads folders alone, never a glob"),
     ("kind: files\nselect: { folders: [x] }\n", "sources/s.yaml line 2: select: a source of kind files takes select:"),
-    ("kind: files\nwindow: { behind: 30d, after: 2d }\n", "sources/s.yaml line 2: window.after is not a key"),
     ("kind: github\nrepos: [things-org/parts]\nteams: [ENG]\n", "line 3: teams belongs to a source of kind linear"),
     ("kind: gong\nchannels: [x]\n", "line 2: channels belongs to a source of kind slack"),
     ("kind: linear\ncommand: run\n", "line 2: command: a linear source reads linear's own server: delete command"),
@@ -222,8 +219,8 @@ def test_a_key_a_kind_does_not_read_is_refused_with_the_file_the_line_and_the_ke
 
 
 @pytest.mark.parametrize(("kind", "text"), [
-    ("github", "owner: pat@colleague.example\nrepos: [octo-org/api]\nbots: include\nfull_every: 6h\n"),
-    ("linear", "owner: me\nteams: [ENG]\nurl: https://mcp.linear.app/mcp\nauth: oauth\nfull_every: always\n"),
+    ("github", "owner: pat@colleague.example\nrepos: [octo-org/api]\nbots: include\nrefresh: 6h\n"),
+    ("linear", "owner: me\nteams: [ENG]\nurl: https://tracker.example/mcp\nauth: oauth\ningest: none\n"),
     ("slack", "owner: me\nchannels: [general]\nbots: exclude\nauth: { keychain: team }\n"),
     ("granola", "owner: me\nselect: { folders: [Projects] }\n"),
     ("files", "select:\n  - glob: a/*.csv\n    rows: csv\n    id: \"{row.id}\"\nnotes: { each: Project, with: Crew }\n"),
@@ -326,8 +323,8 @@ def test_an_identity_or_field_name_or_a_long_key_that_may_be_a_token_is_never_pr
     assert NOT_A_WORD in str(refused.value)
 
 
-def test_a_window_key_fault_is_named_in_the_same_line_as_the_others() -> None:
+def test_a_key_fault_is_named_in_the_same_line_as_the_others() -> None:
     with pytest.raises(SourceError) as refused:
-        source_of("s", "kind: files\nbogus: 1\nwindow: { nope: 1 }\nselect:\n  - glob: a\n    zzz: 1\n")
+        source_of("s", "kind: files\nbogus: 1\nwindow: { behind: all }\nselect:\n  - glob: a\n    zzz: 1\n")
     said = str(refused.value)
-    assert "line 2: bogus " in said and "; line 3: window.nope " in said and "; line 6: select[0].zzz " in said
+    assert "line 2: bogus " in said and "; line 3: window " in said and "; line 6: select[0].zzz " in said

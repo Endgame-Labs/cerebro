@@ -7,6 +7,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -1241,7 +1242,7 @@ def test_a_first_run_whose_curators_propose_nothing_builds_no_run_the_dry_run_di
     w.model = Refuses()
 
 
-def test_records_held_for_the_first_run_make_its_builds_writers_not_known(tmp_path: Path,
+def test_records_left_unread_for_the_first_run_make_its_builds_writers_not_known(tmp_path: Path,
                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
     from cerebro.held import FIRST_RUN_KEY
 
@@ -1250,8 +1251,7 @@ def test_records_held_for_the_first_run_make_its_builds_writers_not_known(tmp_pa
     assert w.run("agents", "run", "reports/weekly").exit_code == 0  # it ran: nothing it reads moved since
     with w.open() as workspace:
         workspace.store.set_state(FIRST_RUN_KEY, SESSION)  # discovered, and nothing of its list waits
-        workspace.store.set_state("held:notes", [{"id": f"n{n}", "source": "notes", "revision": "1", "body": "A thing.",
-                                              "at": "2026-11-16T08:00:00Z"} for n in (1, 2)])
+        workspace.store.keep_unread("notes", [replace(note(f"n{n}", "A thing."), body=None) for n in (1, 2)])
     rows = dry_rows(w.run("compile", "--dry-run").output)
     assert rows[("reports/weekly", "reports/weekly")] == "not known", rows
     assert set(rows.values()) == {"not known", "stale"}, rows  # one never written runs whatever the build reads

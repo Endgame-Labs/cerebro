@@ -83,7 +83,7 @@ def make_workspace(root: Path) -> Path:
 
 LOCAL = """\
 kind: files
-window: { behind: all }
+default_window: all
 select:
   - glob: "local/**/*.md"
     extract: facts

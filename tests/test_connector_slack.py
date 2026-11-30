@@ -21,7 +21,7 @@ from suites.connector import every_page
 from cerebro.connector import Ours, QuestionError, Record, RecordNotFound
 from cerebro.connectors.slack import READS, SlackConnector, SlackCursorError, SlackError, SlackLoginError, plain_text
 from cerebro.fetch import NOTE, fetch_tool
-from cerebro.source import SourceError, SourceFile, Window
+from cerebro.source import SourceError, SourceFile
 
 DATA = Path(__file__).parent / "data" / "slack"
 WORLD = json.loads((DATA / "world.json").read_text())
@@ -207,7 +207,7 @@ class StandIn:
 
 
 def slack_source(channels: list[str] | None = None, behind: str = "", **settings) -> SourceFile:
-    return SourceFile(name="slack", kind="slack", window=Window(behind=behind), extract="facts",
+    return SourceFile(name="slack", kind="slack", ingest=(behind,) if behind else (), default_window=(behind,) if behind else (), extract="facts",
                       settings={"channels": LISTED if channels is None else channels, "bots": "include", **settings})
 
 
@@ -239,7 +239,6 @@ def held_records() -> list[Record]:
                 setattr(record, word, value)
         m = raw[record.id]
         record.revision = "sha256:" + hashlib.sha256((m["text"] + "\x00" + m.get("edited", "")).encode()).hexdigest()
-        record.carried = [k for k in ("email", "domain") if k in record.keys]
         records.append(record)
     return records
 
@@ -338,7 +337,7 @@ def test_a_bots_post_goes_by_the_bots_name_and_bots_exclude_drops_it(slack: Stan
                      subtype="bot_message")
     record = make(slack).get(app)
     assert record.fields["from"] == "Ship It" and "From: Ship It (bot)\n" in record.body
-    assert record.keys == {"slack_channels": [ACME, "acme-corp-deal"]}
+    assert record.keys == {"slack_channel": [ACME, "acme-corp-deal"], "slack_thread": [app]}  # no email: a bot's
     connector = make(slack, slack_source(bots="exclude"))
     assert {f"{ACME}:1791648000.000000", app} & {r.id for r in every_page(connector).records} == set()
     with pytest.raises(RecordNotFound):
@@ -366,7 +365,7 @@ def test_a_workspace_whose_every_list_comes_in_small_pages_is_read_whole(slack: 
 def test_the_window_reads_back_from_now_and_a_message_that_ages_out_is_forgotten_not_removed(
         slack: StandIn) -> None:
     clock = [NOW]
-    connector = make(slack, slack_source(behind="1d"), clock=clock)
+    connector = make(slack, slack_source(behind="last_1_days"), clock=clock)
     first = every_page(connector)
     assert [r.id for r in first.records] == [f"{ACME}:{t}" for t in
                                              (ROOT, REPLY, LATER_REPLY, "1791648000.000000", "1791684000.000000")]
@@ -522,13 +521,13 @@ def test_channels_gives_each_listed_channel_you_belong_to_with_its_keys_and_a_sh
         slack: StandIn) -> None:
     answer = asking(slack).ask("channels")
     assert [(r.id, r.keys, r.fields) for r in answer.records] == [
-        (ACME, {"slack_channels": [ACME, "acme-corp-deal"]},
+        (ACME, {"slack_channel": [ACME, "acme-corp-deal"]},
          {"name": "acme-corp-deal", "topic": "Acme Corp account room", "purpose": "Deal room for Acme Corp",
           "shared": False}),
-        (NORTHWIND, {"slack_channels": [NORTHWIND, "quillmoor-northwind"]},
+        (NORTHWIND, {"slack_channel": [NORTHWIND, "quillmoor-northwind"]},
          {"name": "quillmoor-northwind", "topic": "Northwind rollout", "purpose": "Shared with Northwind Traders",
           "shared": True, "outside_domains": ["northwind.example"]}),
-        (GLOBEX, {"slack_channels": [GLOBEX, "shared-ops"]},
+        (GLOBEX, {"slack_channel": [GLOBEX, "shared-ops"]},
          {"name": "shared-ops", "topic": "", "purpose": "Ops with Globex and Acme", "shared": True,
           "outside_domains": ["acme.example", "globex.example"]})]
     assert all(r.body is None and r.source == "slack" and r.revision == "" for r in answer.records)
@@ -544,7 +543,7 @@ def test_channels_gives_each_listed_channel_you_belong_to_with_its_keys_and_a_sh
 
 
 def test_the_channels_an_article_binds_come_first(slack: StandIn) -> None:
-    answer = asking(slack, bound=lambda: ["#Shared-Ops"]).ask("channels", limit=2)
+    answer = asking(slack, admitted=lambda: ["#Shared-Ops"]).ask("channels", limit=2)
     assert [r.id for r in answer.records] == [GLOBEX, ACME] and answer.more  # fetch names the article under bound
 
 
@@ -593,7 +592,7 @@ def test_a_shared_channels_members_are_read_up_to_the_bound_and_the_row_says_so(
 
 
 def test_the_questions_send_only_methods_that_read_and_never_write(slack: StandIn) -> None:
-    connector = asking(slack, bound=lambda: ["acme-corp-deal"])
+    connector = asking(slack, admitted=lambda: ["acme-corp-deal"])
     connector.ask("channels")
     for word in ("acme", "north", "ops"):
         connector.ask("channels_named", {"name": word})
@@ -605,14 +604,15 @@ def test_the_questions_send_only_methods_that_read_and_never_write(slack: StandI
 
 def test_a_curator_asks_channels_named_admits_the_channel_and_its_messages_then_come_into_scope(
         slack: StandIn, tmp_path: Path) -> None:
+    from conftest import carries_key
     from test_fetch import Asking, curate
 
-    from cerebro.curate import in_scope, working_set
+    from cerebro.curate import working_set
     from cerebro.fakes import MemoryStore
 
     store = MemoryStore()
     connector = asking(slack, bound=lambda: [v for page in working_set(store)
-                                             for v in page.keys.get("slack_channels", [])])
+                                             for v in page.keys.get("slack_channel", [])])
     assert every_page(connector).records == []  # no article binds a channel yet, so none is read
     asked: list[dict] = []
 
@@ -626,13 +626,13 @@ def test_a_curator_asks_channels_named_admits_the_channel_and_its_messages_then_
     done = curate(store, run, {"chat": connector}, tmp_path)
     assert "fetch" in run.offered and done.admitted == ["accounts/northwind"]
     assert asked[0]["rows"] == [{"id": NORTHWIND, "name": "quillmoor-northwind",
-                                 "keys": {"slack_channels": [NORTHWIND, "quillmoor-northwind"]},
+                                 "keys": {"slack_channel": [NORTHWIND, "quillmoor-northwind"]},
                                  "fields": {"topic": "Northwind rollout",
                                             "purpose": "Shared with Northwind Traders", "shared": True,
                                             "outside_domains": ["northwind.example"]}}]
     records = every_page(connector).records
     assert records and {r.id.split(":")[0] for r in records} == {NORTHWIND}
-    assert all(in_scope(store, r) for r in records)
+    assert all(carries_key(store, r) for r in records)
 
 
 def test_a_long_topic_and_purpose_each_come_back_as_one_line_of_at_most_about_200_characters(slack: StandIn) -> None:
@@ -648,7 +648,7 @@ def test_a_long_topic_and_purpose_each_come_back_as_one_line_of_at_most_about_20
 
 def test_no_row_ever_carries_a_messages_words_and_no_message_is_ever_asked_for(slack: StandIn) -> None:
     words = [m["text"] for ms in WORLD["messages"].values() for m in ms if len(m["text"]) > 12]
-    connector = asking(slack, bound=lambda: LISTED)
+    connector = asking(slack, admitted=lambda: LISTED)
     asked = [connector.ask("channels"), *(connector.ask("channels_named", {"name": n}) for n in ("acme", "ops"))]
     reply = fetch_tool({"chat": asking(slack)})(source="chat", question="channels")
     seen = repr(asked) + json.dumps(reply)

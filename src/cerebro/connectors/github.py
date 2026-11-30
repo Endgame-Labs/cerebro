@@ -10,7 +10,7 @@ calls it now. Its revision is when it last changed, its url opens it on GitHub, 
 `github_repos`, and its links are the issues a pull request closes. A bot's issue or pull request is left out
 unless the file says `bots: include`.
 
-The first read of a repository reaches back over the file's window, 90 days by default, whole days counted in the
+The first read of a repository reaches back as far as the source's depth, 90 days by default, counted in the
 caller's zone, and `all` for its whole history. Each read after it asks for what changed since the last one began,
 and a light scan of the window's numbers finds what was deleted or aged out. Pull requests and issues come whole
 through GraphQL, 40 or 50 a request, and releases from REST. A listing page is one page from GitHub. A repository
@@ -34,7 +34,7 @@ import re
 import time
 import zlib
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import asdict
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
@@ -69,7 +69,7 @@ __all__ = ["API", "QUESTIONS", "AnswerError", "CursorError", "GithubConnector", 
            "TokenRefused", "Unreachable", "parse_id"]
 
 API = "https://api.github.com"
-SOURCE_KEYS = ("auth", "extract", "window", "repos", "bots", "owner", "freshness", "full_every")
+SOURCE_KEYS = ("auth", "extract", "ingest", "default_window", "repos", "bots", "owner", "refresh")
 KEY = "github_repos"
 PULLS_PAGE = 40
 ISSUES_PAGE = 50
@@ -467,13 +467,13 @@ class GithubConnector(Connector):
         self.name = source.name
         self.source = source
         self.repos, self.bots = _settings(source)
-        self.behind = source.behind()
+        self.depth = replace(source.depth(), zone=zone)
         self.now = now or system_clock
         self.zone = zone
         self.page_size = max(1, page_size) if page_size else None
         self.notices: list[str] = []
         self._api = _Api(source.name, client, token, base, sleep, self.now)
-        config = json.dumps([asdict(source.window), source.extract, "", self.bots], sort_keys=True)  # "": into, never set
+        config = json.dumps([source.extract, "", self.bots], sort_keys=True)  # "": into, never set
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
 
     # -- what is read
@@ -487,13 +487,8 @@ class GithubConnector(Connector):
         return [r for r in self.repos if r.lower() in asked]
 
     def _floor(self) -> datetime | None:
-        if self.behind is None:
-            return None
-        now = self.now()
-        if self.behind % timedelta(days=1) == timedelta(0):
-            here = now.astimezone(self.zone)
-            return (here - self.behind).astimezone(UTC)  # calendar days in the zone, as wall time
-        return now - self.behind
+        floor = self.depth.reach(self.now())[0]
+        return floor.astimezone(UTC) if floor is not None else None
 
     def _page(self, default: int) -> int:
         return self.page_size or default

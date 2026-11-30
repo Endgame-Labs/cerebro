@@ -107,6 +107,8 @@ def test_cerebro_tools_refuses_each_call_an_outside_agents_call_is_refused_with_
         "decide": [({"accept": [{"id": "p_nosuch", "when": "now"}]}, 'decide: unknown field "when"'),
                    ({"accept": [{"id": "p_nosuch", "meta": {"a": 1}}]}, 'decide: unknown field "meta"')],
         "find": [({"name": "Apollo", "bogus": 1}, 'find: unknown field "bogus"')],
+        "admit": [({"article": "projects/vega", "reason": "a call", "record": {"source": "local", "id": "n1"}},
+                   'admit: unknown field "record"')],
         "query": [({"from": "projects", "stage": {"$ne": "x"}}, f'query: filter "stage": {ONE_VALUE}')],
     }
     for tool, calls in cases.items():

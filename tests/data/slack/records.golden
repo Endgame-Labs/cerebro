@@ -3,7 +3,8 @@ url: https://quillmoor.slack.example/archives/C03GXSHARED/p1791540000000000
 at: 2026-10-09T10:00:00Z
 key domain: globex.example
 key email: vikram.sondhi@globex.example
-key slack_channels: C03GXSHARED, shared-ops
+key slack_channel: C03GXSHARED, shared-ops
+key slack_thread: C03GXSHARED:1791540000.000000
 field channel: C03GXSHARED
 field from: vikram.sondhi@globex.example
 extract: facts
@@ -18,7 +19,8 @@ url: https://quillmoor.slack.example/archives/C02NWSHARED/p1791612000000000
 at: 2026-10-10T06:00:00Z
 key domain: northwind.example
 key email: mia.chen@northwind.example
-key slack_channels: C02NWSHARED, quillmoor-northwind
+key slack_channel: C02NWSHARED, quillmoor-northwind
+key slack_thread: C02NWSHARED:1791612000.000000
 field channel: C02NWSHARED
 field from: mia.chen@northwind.example
 extract: facts
@@ -33,7 +35,8 @@ url: https://quillmoor.slack.example/archives/C01ACMEDEAL/p1791633600000000
 at: 2026-10-10T12:00:00Z
 key domain: quillmoor.example
 key email: sam.rivera@quillmoor.example
-key slack_channels: C01ACMEDEAL, acme-corp-deal
+key slack_channel: C01ACMEDEAL, acme-corp-deal
+key slack_thread: C01ACMEDEAL:1791633600.000000
 field channel: C01ACMEDEAL
 field from: me
 field thread: 1791633600.000000
@@ -49,7 +52,8 @@ url: https://quillmoor.slack.example/archives/C01ACMEDEAL/p1791637200000001?thre
 at: 2026-10-10T13:00:00.000001Z
 key domain: quillmoor.example
 key email: morgan.lee@quillmoor.example
-key slack_channels: C01ACMEDEAL, acme-corp-deal
+key slack_channel: C01ACMEDEAL, acme-corp-deal
+key slack_thread: C01ACMEDEAL:1791633600.000000
 link: C01ACMEDEAL:1791633600.000000
 field channel: C01ACMEDEAL
 field from: morgan.lee@quillmoor.example
@@ -64,7 +68,8 @@ Procurement wants net 60 terms on the renewal.
 == C01ACMEDEAL:1791640800.000002
 url: https://quillmoor.slack.example/archives/C01ACMEDEAL/p1791640800000002?thread_ts=1791633600.000000&cid=C01ACMEDEAL
 at: 2026-10-10T14:00:00.000002Z
-key slack_channels: C01ACMEDEAL, acme-corp-deal
+key slack_channel: C01ACMEDEAL, acme-corp-deal
+key slack_thread: C01ACMEDEAL:1791633600.000000
 link: C01ACMEDEAL:1791633600.000000
 field channel: C01ACMEDEAL
 field from: Robin Vale
@@ -79,7 +84,8 @@ Legal signs off on Friday.
 == C01ACMEDEAL:1791648000.000000
 url: https://quillmoor.slack.example/archives/C01ACMEDEAL/p1791648000000000
 at: 2026-10-10T16:00:00Z
-key slack_channels: C01ACMEDEAL, acme-corp-deal
+key slack_channel: C01ACMEDEAL, acme-corp-deal
+key slack_thread: C01ACMEDEAL:1791648000.000000
 field channel: C01ACMEDEAL
 field from: Deal Desk
 extract: facts
@@ -94,7 +100,8 @@ url: https://quillmoor.slack.example/archives/C01ACMEDEAL/p1791684000000000
 at: 2026-10-11T02:00:00Z
 key domain: quillmoor.example
 key email: morgan.lee@quillmoor.example
-key slack_channels: C01ACMEDEAL, acme-corp-deal
+key slack_channel: C01ACMEDEAL, acme-corp-deal
+key slack_thread: C01ACMEDEAL:1791684000.000000
 field channel: C01ACMEDEAL
 field from: morgan.lee@quillmoor.example
 extract: facts
