@@ -1104,7 +1104,8 @@ class SalesforceConnector(Connector):
             try:
                 if key:
                     return self._chunked(session, OPPORTUNITY, key, fields, ids or [], where)
-                return self._query(session, f"SELECT {', '.join(fields)} FROM {OPPORTUNITY} WHERE {where} ORDER BY Id")
+                return self._query(session, f"SELECT {', '.join(fields)} FROM {OPPORTUNITY}"
+                                            + (f" WHERE {where}" if where else "") + " ORDER BY Id")
             except Refused as refused:
                 if self.one_currency or refused.code != "INVALID_FIELD" or CURRENCY not in str(refused):
                     raise

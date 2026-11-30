@@ -166,7 +166,7 @@ def _setup(root: Path, *, kind: str = "facts", was: str = "facts", lister: str =
         reader.unlink()
     with Cerebro(root, connectors=[source]) as workspace:
         if first_run:
-            workspace.store.set_state(FIRST_RUN_KEY, {"status": "proposing", "days": 14})
+            workspace.store.set_state(FIRST_RUN_KEY, {"status": "proposing", "at": "2026-11-02T09:00:00Z", "days": 14})
         assert workspace.store.state(f"failed:{NAME}") or was != "facts", "a record waits to be tried again"
         assert workspace.store.unread(NAME), "a record is unread"
     if cap:

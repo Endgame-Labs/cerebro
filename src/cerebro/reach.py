@@ -14,24 +14,27 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, tzinfo
+from datetime import UTC, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any
 
 from .agent import Agent
 from .article import Article
+from .clock import pinned
 from .compile import targets
 from .connector import Connector, Record
 from .held import FIRST_RUN_KEY, first_run_open
 from .lookup import named
 from .project import fiscal_now, zone_of
 from .source import SourceFile
-from .window import ALL, FISCAL, Depth, Span, inside, is_window, ranges, span
+from .window import ALL, FISCAL, Depth, Span, inside, is_window, ranges
 
 if TYPE_CHECKING:
     from .app import Cerebro
 
 __all__ = ["Line", "Reach", "aged_out", "depth_of", "keyed", "lines_of", "reach_of", "reads_line", "reads_of",
            "source_of", "wide"]
+
+ONWARD = datetime.max.replace(tzinfo=UTC)  # the end of a range open ahead: what is dated after its start is in it
 
 
 def source_of(connector: Connector) -> SourceFile:
@@ -120,8 +123,10 @@ def reach_of(workspace: Cerebro) -> Reach:
     """What a pass over `workspace` reads now, read once before it decides any record."""
     now, zone, fiscal = workspace.clock(), zone_of(workspace.settings), fiscal_now(workspace.root)[0]
     sources = {name: source_of(c) for name, c in workspace.connectors.items()}
-    session = workspace.store.state(FIRST_RUN_KEY)
-    preview = (_onward(span(f"last_{session['days']}_days", now, zone)),) if first_run_open(workspace.store) else None
+    session, preview = workspace.store.state(FIRST_RUN_KEY), None
+    if first_run_open(workspace.store):  # the days before the first run began, and what is dated since
+        began = pinned(datetime.fromisoformat(session["at"]).astimezone(zone))
+        preview = (Span("preview", began - timedelta(days=session["days"]), ONWARD),)
     reach = Reach({name: ranges(s.floor(), now, zone, fiscal) for name, s in sources.items()}, {}, zone, preview)
     for line in _readable(workspace, fiscal):
         keys = None if line.about is None else {
@@ -187,9 +192,4 @@ def aged_out(record: Record, depth: Depth, now: datetime, zone: tzinfo) -> bool:
     """Whether a record is older than its source's depth reaches at `now`, so its unread row goes: an undated one
     never is."""
     start = depth.reach(now)[0]
-    return start is not None and not inside((_onward(Span("depth", start, now)),), record.at, zone)
-
-
-def _onward(opening: Span) -> Span:
-    """A range from its start on: what is dated after it, as a record listed after the pass began is, is in it."""
-    return replace(opening, end=datetime.max.replace(tzinfo=UTC))
+    return start is not None and not inside((Span("depth", start, ONWARD),), record.at, zone)

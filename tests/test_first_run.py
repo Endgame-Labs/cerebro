@@ -523,6 +523,20 @@ def test_the_first_run_previews_its_days_and_reads_the_rest_once_its_list_is_app
         assert {f.record for f in workspace.extraction.facts()} == {"001A", "001O"}
 
 
+def test_a_list_left_waiting_a_day_still_reads_the_days_before_the_first_run_began(tmp_path: Path) -> None:
+    clock = [NOW]
+    crm = FakeConnector("crm", [account("001A", "Alder Works", "alder.example", at="2026-11-15T09:00:00Z")])
+    script = Script({"things/curator": ADMITS[:1]})
+    with Cerebro(lay_out_workspace(tmp_path), agent_run=script, extraction=FakeExtraction(), clock=lambda: clock[0],
+                 connectors=[crm]) as workspace:
+        script.store = workspace.store
+        assert run(workspace, choose=None).waits
+        clock[0] = NOW + timedelta(days=1)
+        crm.add(account("001L", "Birch Yard", "birch.example", at="2026-11-04T21:00:00Z"))  # 13.5 days before it began
+        workspace.run_once()
+        assert {f.record for f in workspace.extraction.facts()} == {"001A", "001L"}
+
+
 def test_a_first_run_begun_with_its_days_keeps_them_with_its_session(tmp_path: Path) -> None:
     with open_it(lay_out_workspace(tmp_path), Script({"things/curator": ADMITS[:1]})) as workspace:
         from cerebro.first_run import begin

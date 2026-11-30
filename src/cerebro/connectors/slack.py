@@ -24,7 +24,7 @@ listed, and the next listing goes on from there.
 A curator may ask `channels` and `channels_named`: the listed
 channels the token's user belongs to, each with its id and name as the keys an article reads them by, its topic and
 purpose from the channel list, each one line, whether it is shared with another company and the outside domains of its
-members when it is, the ones an article binds first. They read the channel list and the members of a shared channel,
+members when it is, by name. They read the channel list and the members of a shared channel,
 never a message, and nothing of a channel the file does not list. Only your own source answers them: one whose `owner:`
 names a colleague gives no rows, with a line that says so.
 
@@ -86,7 +86,7 @@ READS = ("auth.test", "users.list", "users.info", "conversations.list", "convers
          "conversations.replies", "conversations.members")
 # The questions a curator may ask the source with `ask`, each with the params it takes. Neither reads a message.
 QUESTIONS = {
-    "channels": "the channels the source file lists that you belong to, the ones an article has a key of first, then by name, "
+    "channels": "the channels the source file lists that you belong to, by name, "
                 "each with its id and name as the slack_channel keys, its topic and purpose, whether it is shared "
                 "with another company, "
                 "the outside domains of its members when it is; params: none",
