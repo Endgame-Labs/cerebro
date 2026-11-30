@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from conftest import carries_key
+from conftest import reached
 from suites.connector import *
 from suites.connector import every_page
 from test_fetch import Asking, curate
@@ -462,7 +462,7 @@ def test_a_curator_asks_for_meetings_admits_a_domain_and_the_meetings_of_that_do
         events: dict[str, str], tmp_path: Path) -> None:
     connector, store = make(Feed(*events.values())), MemoryStore()
     qbr, offsite = connector.get("acme-qbr@fixture.example"), connector.get("acme-offsite@fixture.example")
-    assert not carries_key(store, qbr)
+    assert not reached(store, qbr)
     asked: list[dict] = []
 
     def script(tools: dict[str, Callable[..., object]]) -> None:
@@ -478,9 +478,9 @@ def test_a_curator_asks_for_meetings_admits_a_domain_and_the_meetings_of_that_do
                                 "last": "2026-11-17"}}]
     assert done.admitted == ["accounts/acme"]
     # its people's domain, a key it only carries, puts a meeting in scope with the account
-    assert carries_key(store, qbr) and carries_key(store, offsite)
+    assert reached(store, qbr) and reached(store, offsite)
     sync = connector.get("northwind-sync@fixture.example#20261117T140000Z")
-    assert not carries_key(store, sync)
+    assert not reached(store, sync)
 
 
 def test_a_row_tells_how_you_took_part_whether_invites_went_both_ways_and_whether_a_machine_sent_them() -> None:

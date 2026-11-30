@@ -197,7 +197,7 @@ def test_its_parts_facts_claims_keys_and_runs_stay_and_its_copy_goes(
         assert article.identity.status == "archived" and [s.by for s in article.compilations] == ["things/article"]
         assert set(told.facts) <= {f.id for f in reads(workspace.store, workspace.extraction, "things/blue-widget")}
         assert article.properties["colour"].value == "blue"
-        assert workspace.store.bound("code", "bw-1") == ["things/blue-widget"]
+        assert article.identity.keys["code"] == ["bw-1"]
         assert workspace.store.rows("agent-runs")[0].data["agent"] == "things/article"
         assert workspace.store.query("things")[0].identity.id == "things/blue-widget"  # the store keeps it in its index
 

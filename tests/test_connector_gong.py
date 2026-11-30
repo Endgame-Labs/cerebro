@@ -23,7 +23,7 @@ from typing import Any
 
 import httpx
 import pytest
-from conftest import carries_key
+from conftest import reached
 from suites.connector import *
 from suites.connector import every_page
 from test_fetch import Asking, curate
@@ -597,7 +597,7 @@ def test_a_curator_asks_for_the_calls_with_a_domain_admits_it_and_that_domains_c
         connector: GongConnector, server: StandIn, tmp_path: Path) -> None:
     store = MemoryStore()
     acme, globex = connector.get(ACME_CALL), connector.get(GLOBEX_CALL)
-    assert not carries_key(store, acme)
+    assert not reached(store, acme)
     server.requests.clear()
     asked: list[dict[str, Any]] = []
 
@@ -613,7 +613,7 @@ def test_a_curator_asks_for_the_calls_with_a_domain_admits_it_and_that_domains_c
     assert [r["id"] for r in asked[0]["rows"]] == ["acme.example", "vandelay.example"]
     assert done.admitted == ["accounts/acme-corp"]
     # the call's parties' domain, a key it only carries, puts it in scope with the account
-    assert carries_key(store, acme) and not carries_key(store, globex)
+    assert reached(store, acme) and not reached(store, globex)
     assert {path for _, path, _ in server.requests} == {"/v2/calls/extensive"}  # no transcript was asked for
 
 

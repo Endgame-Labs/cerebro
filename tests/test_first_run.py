@@ -525,7 +525,10 @@ def test_the_first_run_previews_its_days_and_reads_the_rest_once_its_list_is_app
 
 def test_a_first_run_begun_with_its_days_keeps_them_with_its_session(tmp_path: Path) -> None:
     with open_it(lay_out_workspace(tmp_path), Script({"things/curator": ADMITS[:1]})) as workspace:
-        run(workspace, choose=None, days=7)
+        from cerebro.first_run import begin
+
+        begin(workspace, 7)  # as init begins it with the days it asked
+        run(workspace, choose=None)
         assert workspace.store.state(KEY)["days"] == 7 and {f.record for f in workspace.extraction.facts()} == set()
 
 

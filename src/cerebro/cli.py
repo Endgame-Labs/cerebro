@@ -46,7 +46,6 @@ from .compile import Compiled, keep_grounding, left_alone, made_safe, out_of_wor
 from .connector import one_line
 from .errors import CerebroError
 from .forget import Outside, claims_file, left_behind, of_workspace, remove, there
-from .held import PREVIEW_DAYS
 from .models import PROVIDERS
 from .reach import reads_line
 from .run import WROTE_NOTHING
@@ -713,9 +712,16 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
                          + printer.dim(" or ") + printer.link("profile.md", str(target / "profile.md"))
                          + printer.dim(" to set custom instructions."))
     ctx = click.get_current_context()
+
+    def first(days: int) -> None:  # the first run's session begins with the days init asked it to preview
+        from . import first_run
+
+        with open_workspace(target) as workspace:
+            first_run.begin(workspace, days)
+        ctx.invoke(serve, root=target, once=True, port=None, host=None, allowed=(), under_init=True)
+
     checks, then = guided.Walk(target, screen, open_workspace, lobby=lambda: _lobby(target, printer, end=False),
-                               first_run=lambda days: ctx.invoke(serve, root=target, once=True, port=None, host=None,
-                                                                 allowed=(), under_init=True, preview=days),
+                               first_run=first,
                                home=_client_home(), command=_own_command(), environ=_client_environ(),
                                run_tool=_claude(), prove=_prove_on(target), mark=printer.mark, new=new).all()
     if new and (line := _public_mail(you.email, you.org, you.domains)):
@@ -3653,8 +3659,7 @@ def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[
                    "exactly. Repeat for more. The default is settings.yaml's serve: allowed_origins:, else none.")
 @_refusing
 def serve(root: Path | None, once: bool, port: int | None, host: str | None, allowed: tuple[str, ...],
-          origins: tuple[str, ...] = (), yes: bool = False, plain: bool = False, under_init: bool = False,
-          preview: int = PREVIEW_DAYS) -> None:
+          origins: tuple[str, ...] = (), yes: bool = False, plain: bool = False, under_init: bool = False) -> None:
     """Run a pass, then serve the wiki over MCP on localhost. With --once, run one pass and exit.
 
     A new workspace's first pass proposes what the wiki should hold and writes nothing until you decide: with --once
@@ -3668,7 +3673,7 @@ def serve(root: Path | None, once: bool, port: int | None, host: str | None, all
         with open_workspace(root) as workspace, _masked_errors(workspace):
             if not under_init:  # init's run step goes on under the walk's summaries, which name the workspace
                 _echo(f"workspace {workspace.root}", cap=None)
-            _serve_once(workspace, yes, plain, under_init, preview)
+            _serve_once(workspace, yes, plain, under_init)
         return
     early = _settings_first(root)
     taken = [_port_first(early, host, port, allowed, origins)] if early is not None else []
@@ -3718,10 +3723,9 @@ def _masked_errors(workspace: Cerebro) -> Iterator[None]:
         sys.stderr = kept
 
 
-def _serve_once(workspace: Cerebro, yes: bool, plain: bool, under_init: bool = False,
-                preview: int = PREVIEW_DAYS) -> None:
+def _serve_once(workspace: Cerebro, yes: bool, plain: bool, under_init: bool = False) -> None:
     """`serve --once`: the first run's list, or one pass. A pass that fails with an error says so in one line, masked
-    as every line is, and exits 1. A first run begun here previews `preview` days, as init asked."""
+    as every line is, and exits 1."""
     from . import first_run
 
     asking = _asking() and not plain and not yes
@@ -3736,7 +3740,7 @@ def _serve_once(workspace: Cerebro, yes: bool, plain: bool, under_init: bool = F
     try:
         workspace.files_read()  # the first run too stops on a workspace.md or profile.md that does not read
         try:
-            out = first_run.run(workspace, choose=choose, say=told, ask_more=ask_more, on=screen, days=preview)
+            out = first_run.run(workspace, choose=choose, say=told, ask_more=ask_more, on=screen)
         except KeyboardInterrupt:
             _stopped(screen, workspace)
         except BaseException:  # what failed before it stopped is said all the same

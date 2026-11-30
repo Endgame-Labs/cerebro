@@ -112,7 +112,7 @@ def test_the_cap_in_a_later_round_names_the_cut_curators_and_keeps_them_to_ask(t
 
     from cerebro import Cerebro
     from cerebro.fakes import FakeConnector, FakeExtraction
-    from cerebro.first_run import KEY, _begin, _save, discover
+    from cerebro.first_run import KEY, _save, begin, discover
     from cerebro.models import TokenCount, cost
 
     root = _four(tmp_path, "{}\n")
@@ -123,7 +123,7 @@ def test_the_cap_in_a_later_round_names_the_cut_curators_and_keeps_them_to_ask(t
     said: list[str] = []
     with Cerebro(root, agent_run=Turns(10, 100_000, usd), extraction=FakeExtraction(),
                  connectors=[FakeConnector("src", [])]) as workspace:
-        session = _begin(workspace)
+        session = begin(workspace)
         session.update(read=True, rounds=1)  # round 1 is behind it: a later round, as after a proposal woke them
         _save(workspace, session)
         pile = discover(workspace, say=said.append, ask_more=lambda spent, more: False)

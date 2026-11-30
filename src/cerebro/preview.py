@@ -138,7 +138,7 @@ NOT_KNOWN = {UNSEARCHED: "its evidence searches facts by meaning, which asks a m
              UNRUN: "its evidence runs a script, which a dry run does not run, so it cannot tell"}
 WRITES = ("create", "set_identity", "write_compilation", "delete_compilation", "set_field", "drop_field", "keep", "append",
           "set_state", "keep_drops", "keep_unread")
-READS = ("article", "query", "bound", "named", "keyed", "collections", "record", "records", "unread", "rows", "latest",
+READS = ("article", "query", "named", "keyed", "collections", "record", "records", "unread", "rows", "latest",
          "total", "drops", "cursor", "changed_since",
          "linking_to")
 _GONE = object()
@@ -477,7 +477,7 @@ def _composer(workspace: Cerebro, reading: _Reading, composer: Agent, article: s
 
 def _curator(workspace: Cerebro, reading: _Reading, agent: Agent) -> Shown:
     store, notes = reading.store, []
-    session = first_run._begin(reading.overlay) or first_run._state(reading.overlay)  # type: ignore[arg-type]
+    session = first_run.begin(reading.overlay) or first_run._state(reading.overlay)  # type: ignore[arg-type]
     if session is not None and session.get("status") != "done" and not session.get("read"):
         notes.append(UNREAD)
     curation, evidence = _curator_view(workspace, reading, agent)

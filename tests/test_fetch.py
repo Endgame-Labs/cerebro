@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
-from conftest import GTM, Mute, carries_key
+from conftest import GTM, Mute, reached
 from test_connector_salesforce import ACME, INITECH, ME, FakeOrg, make, seed, sf_id
 
 from cerebro.agent import Agent, Authority, Budget, load_agent
@@ -89,7 +89,7 @@ def test_a_curator_asks_the_salesforce_stand_in_admits_two_accounts_and_their_re
     crm = make(org)
     crm.admitted = lambda: [v for who in working_set(store) for v in who.keys.get("salesforce_id", [])]
     acme, globex, task = crm.get(ACME), crm.get(GLOBEX), crm.get(sf_id("00T", 1))
-    assert not carries_key(store, acme) and not carries_key(store, task)
+    assert not reached(store, acme) and not reached(store, task)
     asked: list[dict[str, Any]] = []
 
     def script(tools: dict[str, Callable[..., Any]]) -> None:
@@ -109,7 +109,7 @@ def test_a_curator_asks_the_salesforce_stand_in_admits_two_accounts_and_their_re
     assert asked[0]["note"] == NOTE and asked[0]["count"] == 2
     assert done.admitted == ["accounts/acme-corp", "accounts/northwind-traders"]
 
-    assert carries_key(store, acme) and carries_key(store, task) and not carries_key(store, globex)
+    assert reached(store, acme) and reached(store, task) and not reached(store, globex)
     listed = {r.id for r in crm.list().records}  # the next pass reads what the admits' keys reach, and nothing else
     assert {ACME, NORTHWIND, task.id} <= listed and GLOBEX not in listed and INITECH not in listed
     assert not any("fetch" in note for note in done.notes)
@@ -135,7 +135,7 @@ def test_a_notes_id_goes_whole_however_long_since_an_admit_takes_it(tmp_path: Pa
 def test_a_curator_finds_notes_no_article_reads_with_fetch_and_an_admit_by_a_header_line_reads_every_note_with_it(
         tmp_path: Path) -> None:
     files, store = notes(tmp_path, NOTES), MemoryStore()
-    assert not any(carries_key(store, files.get(id)) for id in NOTES)
+    assert not any(reached(store, files.get(id)) for id in NOTES)
     answer = fetch_tool({"notes": files})(source="notes", question="header_values", params={"word": "Topic"})
     assert [(r["name"], r["keys"], r["fields"]["files"]) for r in answer["rows"]] == [
         ("Apollo", {"topic": ["Apollo"]}, 2), ("Borealis", {"topic": ["Borealis"]}, 1)]
@@ -143,8 +143,8 @@ def test_a_curator_finds_notes_no_article_reads_with_fetch_and_an_admit_by_a_hea
     run = Asking(lambda tools: tools["admit"](article="accounts/apollo", frontmatter={
         "title": "Apollo", "identity": answer["rows"][0]["keys"]}, reason="two notes"))
     assert curate(store, run, {"notes": files}, tmp_path).admitted == ["accounts/apollo"]
-    assert all(carries_key(store, files.get(id)) for id in ("notes/kickoff.md", "notes/review.md"))
-    assert not carries_key(store, files.get("notes/plain.md"))
+    assert all(reached(store, files.get(id)) for id in ("notes/kickoff.md", "notes/review.md"))
+    assert not reached(store, files.get("notes/plain.md"))
 
 
 def test_search_accounts_finds_an_account_by_name_whoever_owns_it() -> None:

@@ -1369,10 +1369,10 @@ def decide(workspace: Cerebro, record: Record, reach: Reach | None = None) -> De
     otherwise. With no `reach`, a record the pass got whole: its fields alone, refused at the extraction cap, or read
     into facts."""
     if reach is not None:
-        if not (why := reach.reads(record)):
+        if not reach.reads(record):
             return Decision(HOLD)
         return Decision(NOTHING, "its source extracts it into records") if record.extract == "records" else \
-            Decision(TAKE, why)
+            Decision(TAKE)
     if record.extract == "records":
         return Decision(NOTHING, "its source extracts it into records")
     try:

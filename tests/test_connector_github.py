@@ -19,7 +19,7 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
-from conftest import carries_key
+from conftest import reached
 from suites.connector import *
 from suites.connector import every_page
 from test_fetch import Asking, curate
@@ -783,7 +783,7 @@ def test_a_curator_asks_for_repositories_admits_the_account_one_names_and_its_re
         stand_in: StandIn, tmp_path: Path) -> None:
     github, store = make(stand_in, github_source(SAMPLE_REPOS)), MemoryStore()
     pull = github.get("quillmoor/initech-connector#12")
-    assert not carries_key(store, pull)
+    assert not reached(store, pull)
     asked: list[dict[str, Any]] = []
 
     def script(tools: dict[str, Callable[..., Any]]) -> None:
@@ -802,8 +802,8 @@ def test_a_curator_asks_for_repositories_admits_the_account_one_names_and_its_re
                                               "default_branch": "main", "open_issues": 0, "open_pull_requests": 1}}
     assert done.admitted == ["accounts/initech"]
     for record in every_page(github).records:
-        assert carries_key(store, record) == (record.fields["repo"] == "quillmoor/initech-connector")
-    assert carries_key(store, pull)
+        assert reached(store, record) == (record.fields["repo"] == "quillmoor/initech-connector")
+    assert reached(store, pull)
 
 
 def test_repositories_names_one_renamed_as_the_file_writes_it_and_one_the_token_cannot_read_gives_no_row(

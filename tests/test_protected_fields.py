@@ -89,7 +89,7 @@ def test_every_other_field_lands_as_the_model_set_it() -> None:
     front = _front_matter(store, "things/b")
     assert "stage: won" in front and "domain: gamma.test" in front and "- beta.test" in front
     assert json.loads(_front_text(article)) == {"domain": "gamma.test", "stage": "won", "title": "Beta"}
-    assert store.bound("domain", "gamma.test") == []  # it binds nothing
+    assert "gamma.test" not in article.identity.keys.get("domain", [])  # it gives no key
 
 
 def test_a_writers_override_of_linked_is_refused_so_only_an_act_links_an_article() -> None:

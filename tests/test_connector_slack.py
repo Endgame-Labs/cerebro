@@ -604,7 +604,7 @@ def test_the_questions_send_only_methods_that_read_and_never_write(slack: StandI
 
 def test_a_curator_asks_channels_named_admits_the_channel_and_its_messages_then_come_into_scope(
         slack: StandIn, tmp_path: Path) -> None:
-    from conftest import carries_key
+    from conftest import reached
     from test_fetch import Asking, curate
 
     from cerebro.curate import working_set
@@ -632,7 +632,7 @@ def test_a_curator_asks_channels_named_admits_the_channel_and_its_messages_then_
                                             "outside_domains": ["northwind.example"]}}]
     records = every_page(connector).records
     assert records and {r.id.split(":")[0] for r in records} == {NORTHWIND}
-    assert all(carries_key(store, r) for r in records)
+    assert all(reached(store, r) for r in records)
 
 
 def test_a_long_topic_and_purpose_each_come_back_as_one_line_of_at_most_about_200_characters(slack: StandIn) -> None:

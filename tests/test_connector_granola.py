@@ -19,7 +19,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
-from conftest import carries_key
+from conftest import reached
 from suites.connector import *
 from suites.connector import every_page
 from test_fetch import Asking, curate
@@ -461,7 +461,7 @@ def test_a_curator_asks_for_meetings_admits_a_domain_and_that_domains_notes_and_
         server: StandIn, tmp_path: Path) -> None:
     connector, store = asking(server), MemoryStore()
     notes, transcript = connector.get(f"notes:{ACME_RENEWAL}"), connector.get(f"transcript:{ACME_RENEWAL}")
-    assert not carries_key(store, notes)
+    assert not reached(store, notes)
     server.calls.clear()
     asked: list[dict[str, Any]] = []
 
@@ -480,8 +480,8 @@ def test_a_curator_asks_for_meetings_admits_a_domain_and_that_domains_notes_and_
                     "last": "2026-11-12"}}]
     assert done.admitted == ["accounts/acme"]
     # the domain of its parties, a key it only carries, puts the meeting in scope with the account
-    assert carries_key(store, notes) and carries_key(store, transcript)
-    assert not carries_key(store, connector.get(f"notes:{GLOBEX_REVIEW}"))
+    assert reached(store, notes) and reached(store, transcript)
+    assert not reached(store, connector.get(f"notes:{GLOBEX_REVIEW}"))
     assert [tool for tool, _ in server.calls[:1]] == ["list_meetings"]  # the question itself read no note
 
 

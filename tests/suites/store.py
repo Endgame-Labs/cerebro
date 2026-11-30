@@ -152,8 +152,6 @@ def test_keys_titles_and_aliases_find_their_articles_whatever_the_case_in_any_sc
     store.create(Identity("projects/apollo", "projects", "Apollo", {"email": ["Team@Apollo.example"]}))
     store.create(Identity("teams/apollo", "teams", "Apollo"))
     store.create(Identity("teams/emile", "teams", "Émile Works", aliases=["Émile"]))
-    assert store.bound("email", "team@apollo.example") == ["projects/apollo"]
-    assert store.bound("domain", "apollo.example") == []
     assert store.named("apollo") == ["projects/apollo", "teams/apollo"]
     assert store.named("émile works") == store.named("ÉMILE") == ["teams/emile"]
 
@@ -262,8 +260,8 @@ def test_an_identity_can_change_after_birth(store: Store) -> None:
     store.set_identity(Identity("projects/apollo", "projects", "Apollo Launch", {"domain": ["apollo.example"]},
                                 "archived", YOU, T2))
     assert store.article("projects/apollo").identity.status == "archived"
-    assert store.bound("email", "old@apollo.example") == [] and store.named("apollo") == []
-    assert store.bound("domain", "apollo.example") == store.named("apollo launch") == ["projects/apollo"]
+    assert store.article("projects/apollo").identity.keys == {"domain": ["apollo.example"]}
+    assert store.named("apollo") == [] and store.named("apollo launch") == ["projects/apollo"]
     with pytest.raises(StoreError):
         store.set_identity(Identity("projects/apollo", "teams"))
 
@@ -335,7 +333,7 @@ def test_an_identity_change_is_a_change_and_one_to_an_article_that_is_not_there_
     mark = store.cursor()
     store.set_identity(Identity("projects/apollo", "projects", "Apollo", {"email": ["A@x.example"]}))
     assert store.changed_since(mark)[0] == [("article", "projects/apollo")]
-    assert store.bound("email", "a@X.example") == ["projects/apollo"]
+    assert store.article("projects/apollo").identity.keys == {"email": ["A@x.example"]}
     with pytest.raises(StoreError):
         store.set_identity(Identity("projects/none", "projects"))
     assert store.article("projects/none") is None
