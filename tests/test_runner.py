@@ -370,6 +370,26 @@ def test_a_record_that_waits_at_the_cap_stays_unread_and_is_read_after_a_newer_o
     assert sorted(f.record for f in extraction.facts()) == ["a", "c"] and second.waiting == {"unread:notes": ["b"]}
 
 
+def test_at_the_cap_a_tell_is_read_first_then_the_newest_record_whichever_source_lists_it(tmp_path: Path) -> None:
+    from cerebro import Caller
+
+    (tmp_path / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 0.000000001\n")  # one record a day
+    hands = Hands(datetime(2026, 11, 17, 9, tzinfo=UTC))
+    alpha = FakeConnector("alpha", [Record(id="old", source="alpha", revision="1", at="2026-01-21", body="Old.")],
+                          ingest=("all",))
+    zulu = FakeConnector("zulu", [Record(id="new", source="zulu", revision="1", at="2026-11-16", body="New.")])
+    extraction = FakeExtraction()
+    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=extraction, clock=hands, connectors=[alpha, zulu])
+    cerebro.store.create(Identity("reports/alder", "reports", "Alder"))
+    cerebro.store.append("spend", {"at": "2026-11-17T08:00:00Z", "day": "2026-11-17", "layer": "extraction", "usd": 1.0})
+    told = cerebro.tell(Caller("you", "person"), "The renewal moved to March.", "reports/alder", as_="fact")
+    for _ in range(2):  # a new day each, under the cap
+        hands.move(days=1)
+        cerebro.run_once(agents=False)
+    assert [f.record for f in extraction.facts()] == [told.record, "new"]
+    assert [r.id for r in cerebro.store.unread("alpha")] == ["old"]
+
+
 def test_a_workspace_past_its_compilation_cap_calls_no_model(tmp_path: Path) -> None:
     from datetime import UTC, datetime
 
@@ -942,7 +962,7 @@ class Counting(FakeConnector):
         return super().list(since)
 
 
-def test_under_serve_a_source_is_checked_on_its_freshness_window_and_a_quiet_pass_costs_nothing(
+def test_under_serve_a_source_is_checked_on_its_refresh_and_a_quiet_pass_costs_nothing(
         tmp_path: Path) -> None:
     hands = Hands(datetime(2026, 11, 18, 9, tzinfo=UTC))
     notes = Counting("notes", NOTES)
@@ -960,6 +980,10 @@ def test_under_serve_a_source_is_checked_on_its_freshness_window_and_a_quiet_pas
     hands.move(minutes=15)
     cerebro.run_once(scheduled=True)
     assert notes.asked == 3
+    (tmp_path / "sources").mkdir()
+    (tmp_path / "sources" / "notes.yaml").write_text("kind: github\nrefresh: 1h\n")  # read for its refresh
+    cerebro.run_once()
+    assert cerebro.checks()["notes"]["next"] == "2026-11-18T10:15:30Z"
 
 
 def test_under_serve_a_file_seen_first_is_read_at_once_and_a_change_waits_until_seen_unchanged_for_the_settle_time(

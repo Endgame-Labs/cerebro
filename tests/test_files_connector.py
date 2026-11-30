@@ -346,6 +346,13 @@ def test_the_notes_question_lists_the_newest_files_with_no_words_and_groups_with
         ("Apollo", 2), ("Vega", 1)]
 
 
+def test_a_question_reads_every_file_the_source_selects_whatever_its_ranges(root: Path) -> None:
+    (root / "notes" / "old.md").write_text("Date: 2026-05-01\nTopic: Vega\n\nAn old note.\n")
+    connector = make(root, replace(files_source(), ingest=("none",), default_window=("last_30_days",)))
+    assert "notes/old.md" in [r.id for r in connector.ask("notes").records]
+    assert "Vega" in [r.id for r in connector.ask("header_values", {"word": "topic"}).records]
+
+
 def test_a_source_file_notes_of_another_shape_is_refused(root: Path) -> None:
     from cerebro.source import SourceError
 

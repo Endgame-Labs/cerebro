@@ -41,7 +41,6 @@ from cerebro import scaffold
 from cerebro.app import Cerebro
 
 SOURCE = """kind: files
-default_window: all
 select:
   - glob: "local/calls/**/*.md"
     extract: facts

@@ -44,7 +44,6 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Mapping
-from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
@@ -197,10 +196,6 @@ def gather(agent: Agent, lookup: Lookup, functions: dict[str, Callable[..., Any]
                 raise EvidenceError(f"{gatherer.name}: evidence kind {line.kind!r} is not one Cerebro or an app "
                                     f"gives: use one of {', '.join(BUILTIN)}, or an @evidence name")
     return preload(out, agent.budget)
-
-
-RECENT_DAYS = 14  # a first run and its build read the records of these last days before the first run began
-IN_FIRST_BUILD: ContextVar[bool] = ContextVar("in_first_build", default=False)  # while a first run's build runs
 
 
 def _ordered(filters: dict[str, Any]) -> tuple[dict[str, Any], str | None]:

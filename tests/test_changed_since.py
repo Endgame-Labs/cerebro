@@ -266,6 +266,21 @@ def _cuts(org: object) -> set[str]:
     return {m for q in asked for m in re.findall(r"SystemModstamp >= (\S+)", q)}
 
 
+def test_salesforce_read_wide_lists_what_no_article_has_and_then_asks_only_for_what_the_org_stamped_since() -> None:
+    from suites.connector import every_page
+    from test_connector_salesforce import FakeOrg, make, seed, sf_id
+
+    org, none = FakeOrg(seed()), [sf_id("001", 99)]  # no article has an id the org holds
+    narrow = every_page(make(org, admitted=none)).records
+    connector = make(org, admitted=none, wide=lambda: True)
+    first = every_page(connector, connector.cursor_for(None, full=True))
+    assert {r.id[:3] for r in first.records} >= {"001", "00T"} and not {r.id[:3] for r in narrow} & {"001", "00T"}
+    org.queries.clear()
+    again = every_page(connector, connector.cursor_for(first.cursor, full=False))
+    asked = [q for q in org.queries if "IsDeleted = true" not in q and "Id IN (" not in q]  # an article's id: whole
+    assert again.records == [] and asked and all("SystemModstamp >= " in q for q in asked), asked
+
+
 def test_salesforce_asks_for_what_the_org_stamped_since_its_own_latest_stamp_less_five_minutes() -> None:
     from datetime import timedelta
 

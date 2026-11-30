@@ -38,7 +38,7 @@ On a terminal, `serve --once` shows each article as it is written, with its time
 
 1. **Read.** Each source lists what changed since last time.
 2. **Curate.** Each curator decides which articles its collection holds.
-3. **Extract.** New and changed records that an article reads become facts. An article reads a record that carries one of its keys, or the one it was admitted from.
+3. **Extract.** The records each source reads become facts: those its `ingest:` holds, and those a line of an agent file reaches, as [Sources](sources.md#common-settings) says. The newest go first. A record nothing reaches waits unread until a line reaches it.
 4. **Write.** Each agent whose evidence changed writes its articles. Cerebro checks each sentence against its facts before it lands.
 
 The pass prints a line for each thing it did:
@@ -65,7 +65,13 @@ When two collections read each other, `cerebro status` shows `compile order: par
 
 ## The first run
 
-The first pass on a new workspace with curators writes nothing until you agree. Each curator starts from what your sources hold of the last 14 days, and proposes what clearly matters to its collection. Later passes fill in the rest. You see the proposals as one tree:
+The first pass on a new workspace with curators writes nothing until you agree. It reads the records of the last 14 days, or the days you gave `init`, and each curator proposes from their facts what clearly matters to its collection:
+
+```text
+read      12 records from 2 sources, of the last 14 days: the rest is read once you approve the list
+```
+
+You see the proposals as one tree:
 
 ```text
 $ cerebro serve --once
@@ -102,13 +108,7 @@ Done: 15 written.
 9 more are waiting. Run cerebro review, or ask your agent what is waiting.
 ```
 
-What you approve is written once, from the same 14 days and from any older line you tick. When older records wait, a line says how many:
-
-```text
-notice    The wiki starts from the last 14 days. cerebro serve reads 30 older records on its next passes and rewrites the articles they change.
-```
-
-Leave `cerebro serve` running and the wiki fills in.
+Once you approve, Cerebro reads everything your sources and agents declare, and writes what you approved. Leave `cerebro serve` running and the wiki fills in.
 
 Your agent can list and decide what waits, as you can. Off a terminal, the whole list waits:
 
@@ -139,7 +139,7 @@ serve:
 
 The four-hour wait means a busy afternoon of notes gives one rewrite, not twenty. Set `articles: 0` to rewrite on every pass. A new article, or a change to the agent's file, skips the wait. An agent woken only by a schedule writes a new article in its next period, as [When it runs](agents.md#when-it-runs) says.
 
-To give one source or one agent its own timing, set `freshness: 1h` in the source's file, or `heartbeat: { on: [change], cooldown: 30m }` in the agent's.
+To give one source or one agent its own timing, set `refresh: 1h` in the source's file, or `heartbeat: { on: [change], cooldown: 30m }` in the agent's. A source that lists what changed also lists in full once a day.
 
 ## Cap what it spends
 

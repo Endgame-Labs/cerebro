@@ -10,7 +10,7 @@ cerebro status --workspace ~/wikis/team-wiki
 
 | Command | What it does |
 |---|---|
-| `cerebro init [folder]` | Makes a workspace. `--template gtm` starts from the [gtm template](templates/gtm.md). |
+| `cerebro init [folder]` | Makes a workspace. `--template gtm` starts from the [gtm template](templates/gtm.md). At a terminal, it asks how many days the first run previews before you approve its list, 14 by default. |
 | `cerebro trust [folder]` | Trusts a workspace you cloned or copied, so Cerebro will run it |
 | `cerebro secrets set <name>` | Keeps a key, such as `fireworks`, asking for it without showing it |
 | `cerebro secrets list` | Lists the names of the keys kept, never the values |
@@ -22,7 +22,7 @@ cerebro status --workspace ~/wikis/team-wiki
 | Command | What it does |
 |---|---|
 | `cerebro sources new <name>` | Writes a source that reads a folder of files |
-| `cerebro sources check <name>` | Shows what a source will read on the next pass, and keeps nothing |
+| `cerebro sources check <name>` | Shows what a source will read on the next pass, and the ranges it lists, and keeps nothing |
 | `cerebro connect <name>` | Gets, checks and keeps the login a source needs |
 | `cerebro connect salesforce --org <alias>` | Connects the Salesforce org you logged in to as `<alias>`, and asks nothing |
 | `cerebro distill` | Reads every source now and turns new records into facts, with no agent run |
@@ -49,7 +49,7 @@ cerebro status --workspace ~/wikis/team-wiki
 | `cerebro serve` | Keeps the wiki current and serves it over HTTP |
 | `cerebro serve --once` | Runs one pass, then stops |
 | `cerebro mcp` | Serves the wiki to one MCP client that starts it |
-| `cerebro status` | Shows what the wiki holds, each agent's last run, and what today cost |
+| `cerebro status` | Shows what the wiki holds, what each source reads, each agent's last run, and what today cost |
 
 [Runs](runs.md) and [MCP](mcp.md) have the details.
 

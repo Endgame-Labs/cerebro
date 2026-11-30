@@ -38,7 +38,6 @@ from cerebro.run import Run
 MAX_PASSES = 4
 SOURCE = """# The notes of this check, one record per file, each unread until a curator admits its account.
 kind: files
-default_window: all
 select:
   - glob: "local/**/*.md"
     extract: facts

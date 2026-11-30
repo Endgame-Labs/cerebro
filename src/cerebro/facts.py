@@ -465,13 +465,15 @@ def _uri(source: str, record: str) -> str:
 def _own(record: Record) -> Any:
     """The record's own id, the key value equal to its id, under each key that holds it but one whose name the secrets
     mask holds, as one Factoid mention named as the record is, in one line that spells no tag, since Factoid's models
-    read the name. None when no key holds it."""
+    read the name. None when no key holds it, or the record has no name of its own, by a `name` key or `field_name`:
+    its own key is then in its details alone, so none of its facts is said to be about its id."""
     from factoid import Mention as FactoidMention
 
     from .secrets import MARK  # the secrets module reads agent files, which read this one
 
     own = {key: record.id for key, values in record.keys.items() if record.id in values and MARK not in key}
-    return FactoidMention(_line(record_name(record)), keys=own) if own else None
+    named = any(str(value).strip() for value in record.keys.get("name", [])) or field_name(record)
+    return FactoidMention(_line(record_name(record)), keys=own) if own and named else None
 
 
 def _carried(record: Record) -> list[Any]:

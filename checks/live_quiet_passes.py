@@ -56,7 +56,6 @@ from cerebro.records import proposals
 
 QUIET = 5
 CONTACTS = """kind: files
-default_window: all
 select:
   - glob: "local/crm/contacts.csv"
     rows: csv

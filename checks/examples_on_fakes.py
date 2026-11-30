@@ -5,8 +5,8 @@ as a run would. Not part of the test suite: it needs the workspaces a real run k
     PYTHONPATH=src uv run python checks/examples_on_fakes.py --from <folder>
 
 `<folder>` holds a kept workspace for each example, by the example's name, such as the ones `cerebro serve --once`
-left. The check copies each example afresh, gives it the kept articles with their keys and the records they were
-admitted from, runs one pass that reads the sources into facts, and gathers each article's writer's evidence. It
+left. The check copies each example afresh, gives it the kept articles with their keys, runs one pass that reads the
+sources into facts, and gathers each article's writer's evidence. It
 fails an article whose evidence holds no fact. It skips, and names, an article whose writer reads only by search,
 since the fakes search for nothing, and an example with no kept workspace. It prints PASS, or FAIL with every reason.
 """
