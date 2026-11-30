@@ -260,8 +260,8 @@ def expected() -> list[Record]:
 
 
 def salesforce_source(**settings: Any) -> SourceFile:
-    behind = settings.pop("behind", "")
-    return SourceFile(name="crm", kind="salesforce", ingest=(behind,) if behind else (), default_window=(behind,) if behind else (), settings={"org": "work", **settings})
+    depth = settings.pop("depth", "")
+    return SourceFile(name="crm", kind="salesforce", ingest=(depth,) if depth else (), default_window=(depth,) if depth else (), settings={"org": "work", **settings})
 
 
 def landed() -> list[str]:
@@ -387,9 +387,9 @@ def test_a_listing_reads_the_window_and_then_only_what_the_org_stamped_since(org
     assert asked and all(cut in q for q in asked)
 
 
-@pytest.mark.parametrize(("behind", "listed"), [("", False), ("all", True)])
-def test_the_window_bounds_the_first_read_and_all_asks_for_no_date(org: FakeOrg, behind: str, listed: bool) -> None:
-    connector = make(org, source=salesforce_source(behind=behind))
+@pytest.mark.parametrize(("depth", "listed"), [("", False), ("all", True)])
+def test_the_depth_bounds_the_first_read_and_all_asks_for_no_date(org: FakeOrg, depth: str, listed: bool) -> None:
+    connector = make(org, source=salesforce_source(depth=depth))
     ids = {r.id for r in every_page(connector).records}
     assert (sf_id("00T", 2) in ids) is listed
     if listed:
@@ -647,9 +647,9 @@ def test_a_subject_cannot_forge_a_header_line() -> None:
 
 
 def test_extract_reaches_the_records_read_for_extraction(org: FakeOrg) -> None:
-    quiet = make(org, replace(salesforce_source(), extract="none"))
+    quiet = make(org, replace(salesforce_source(), extract="records"))
     task = quiet.get(next(r.id for r in expected() if r.fields.get("kind") == "logged_activity"))
-    assert task.extract == "none"
+    assert task.extract == "records"
 
 
 def test_a_sender_name_beyond_ascii_is_written_as_an_encoded_word() -> None:
@@ -968,7 +968,7 @@ def test_a_deal_names_its_own_currency_and_a_closed_one_changed_inside_the_windo
     listed = {r.id: r for r in every_page(connector).records}
     assert listed[RENEWAL].fields["currency"] == "EUR" and listed[PILOT].extract == "facts"
     assert connector.get(PILOT).extract == "facts"
-    whole = make(FakeOrg(seed()), source=salesforce_source(behind="all"))
+    whole = make(FakeOrg(seed()), source=salesforce_source(depth="all"))
     assert whole.get(PILOT).extract == "facts"  # with no window every deal is read for extraction
 
 

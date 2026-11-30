@@ -267,8 +267,8 @@ def test_carrying_out_a_persons_own_ask_ends_proposal_mode_for_neither_the_curat
 
 
 def test_the_engine_neither_refuses_nor_hides_the_workspaces_own_side(tmp_path: Path) -> None:
-    """A collection about the workspace's own members: a member admitted by name or by record lands with the own
-    address it is keyed by."""
+    """A collection about the workspace's own members: a member admitted by name or by a row's keys lands with the
+    own address it is keyed by."""
     from test_held import ALL, CURATOR
 
     (tmp_path / "agents" / "members").mkdir(parents=True)

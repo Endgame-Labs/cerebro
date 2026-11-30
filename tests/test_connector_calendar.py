@@ -33,8 +33,8 @@ COMPANY = "vandelay.example"
 JANE = f"ORGANIZER;CN=Jane Doe:mailto:{ME}\nATTENDEE;CN=Jane Doe;PARTSTAT=ACCEPTED:mailto:{ME}\n"
 
 
-def calendar_source(behind: str = "", ahead: str = "", **settings: object) -> SourceFile:
-    ranges = tuple(name for name in (behind, ahead) if name)
+def calendar_source(depth: str = "", ahead: str = "", **settings: object) -> SourceFile:
+    ranges = tuple(name for name in (depth, ahead) if name)
     return SourceFile(name="calendar", kind="calendar", ingest=ranges, default_window=ranges, settings=dict(settings))
 
 
@@ -264,7 +264,7 @@ def test_a_timed_meeting_reads_in_the_workspaces_zone_and_an_all_day_one_keeps_i
 # -- the window and changes
 def test_a_meeting_is_listed_again_when_it_ends_and_is_dropped_not_removed_when_it_ages_out(events) -> None:
     clock = [NOW]
-    connector = CalendarConnector(calendar_source(behind="last_7_days"), lambda: wrap(*events.values()),
+    connector = CalendarConnector(calendar_source(depth="last_7_days"), lambda: wrap(*events.values()),
                                   now=lambda: clock[0], ours=Ours((ME,), (COMPANY,)))
     first = every_page(connector)
     clock[0] = datetime(2026, 11, 18, 18, 30, tzinfo=UTC)
@@ -274,12 +274,12 @@ def test_a_meeting_is_listed_again_when_it_ends_and_is_dropped_not_removed_when_
     assert later.removed == []  # the meeting happened: it left the window, and its facts stay
 
 
-def test_the_window_reaches_ahead_fourteen_days_unless_the_file_says_and_behind_may_be_all() -> None:
+def test_a_calendar_lists_fourteen_days_ahead_unless_its_file_says_and_its_depth_may_be_all() -> None:
     text = wrap("UID:near\nDTSTART:20261201T100000Z\nATTENDEE:mailto:a@b.example",
                 "UID:far\nDTSTART:20261202T100000Z\nATTENDEE:mailto:a@b.example",
                 "UID:old\nDTSTART:20200101T100000Z\nATTENDEE:mailto:a@b.example")
     assert [r.id for r in make(text).list().records] == ["near"]
-    assert [r.id for r in make(text, calendar_source(behind="all", ahead="next_20_days")).list().records] == [
+    assert [r.id for r in make(text, calendar_source(depth="all", ahead="next_20_days")).list().records] == [
         "far", "near", "old"]
 
 

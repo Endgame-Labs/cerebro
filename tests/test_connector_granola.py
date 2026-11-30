@@ -163,9 +163,9 @@ class StandIn:
         return Reply("\n".join(lines))
 
 
-def granola_source(*folders: str, behind: str = "", extract: str = "") -> SourceFile:
+def granola_source(*folders: str, depth: str = "", extract: str = "") -> SourceFile:
     return SourceFile(name="granola", kind="granola", auth="keychain: granola", extract=extract,
-                      ingest=(behind,) if behind else (), default_window=(behind,) if behind else (), select=[Select(folders=list(folders))] if folders else [])
+                      ingest=(depth,) if depth else (), default_window=(depth,) if depth else (), select=[Select(folders=list(folders))] if folders else [])
 
 
 def expected_records() -> list[Record]:
@@ -278,7 +278,7 @@ def test_a_check_reads_only_what_changed_and_a_transcript_that_arrives_later_is_
 
 def test_the_window_lists_by_start_and_a_meeting_that_ages_out_is_dropped_not_removed(server: StandIn) -> None:
     clock = [NOW]
-    connector = GranolaConnector(granola_source(behind="last_7_days"), server, now=lambda: clock[0])
+    connector = GranolaConnector(granola_source(depth="last_7_days"), server, now=lambda: clock[0])
     first = every_page(connector)
     assert server.calls[0] == ("list_meetings", {"time_range": "custom", "custom_start": "2026-11-10T12:00:00Z",
                                                   "custom_end": "2026-11-17T12:00:00Z"})
@@ -288,7 +288,7 @@ def test_the_window_lists_by_start_and_a_meeting_that_ages_out_is_dropped_not_re
     clock[0] = datetime(2026, 11, 20, 12, tzinfo=UTC)
     later = every_page(connector, first.cursor)
     assert later.removed == [] and later.records == []  # granola still holds it: it only left the window
-    whole = every_page(GranolaConnector(granola_source(behind="all"), server, now=lambda: NOW))
+    whole = every_page(GranolaConnector(granola_source(depth="all"), server, now=lambda: NOW))
     assert "notes:55555555-5555-4555-8555-555555555555" in [r.id for r in whole.records]
 
 

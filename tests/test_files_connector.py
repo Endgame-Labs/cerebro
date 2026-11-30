@@ -33,8 +33,8 @@ NOTES = {
 }
 
 
-def files_source(*select: Select, behind: str = "") -> SourceFile:
-    return SourceFile(name="local", kind="files", ingest=(behind,) if behind else (), default_window=(behind,) if behind else (),
+def files_source(*select: Select, depth: str = "") -> SourceFile:
+    return SourceFile(name="local", kind="files", ingest=(depth,) if depth else (), default_window=(depth,) if depth else (),
                       select=list(select) or [Select(glob="notes/**/*")])
 
 
@@ -132,7 +132,7 @@ def test_the_header_lines_at_the_top_of_a_note_are_its_keys_and_prose_below_is_n
 
 def test_the_window_lists_by_each_notes_own_date_and_one_that_ages_out_is_forgotten(root: Path) -> None:
     clock = [NOW]
-    source = files_source(behind="last_20_days")
+    source = files_source(depth="last_20_days")
     connector = FilesConnector(source, root, now=lambda: clock[0], home=root.parent / "home")
     first = every_page(connector)
     assert [r.id for r in first.records] == ["notes/deep/retro.md", "notes/kickoff.md", "notes/review.txt"]
@@ -143,7 +143,7 @@ def test_the_window_lists_by_each_notes_own_date_and_one_that_ages_out_is_forgot
 
 def test_cerebro_today_moves_the_day_the_window_counts_back_from(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CEREBRO_TODAY", "2026-11-17")
-    year_on = FilesConnector(files_source(behind="last_20_days"), root, now=lambda: datetime(2027, 11, 17, tzinfo=UTC),
+    year_on = FilesConnector(files_source(depth="last_20_days"), root, now=lambda: datetime(2027, 11, 17, tzinfo=UTC),
                              home=root.parent / "home")
     assert [r.id for r in every_page(year_on).records] == ["notes/deep/retro.md", "notes/kickoff.md", "notes/review.txt"]
     assert [r.id for r in year_on.ask("header_values", {"word": "topic"}).records] == ["Apollo"]  # a curator's question
@@ -465,7 +465,7 @@ def test_a_row_reads_its_time_from_at_and_the_window_applies_to_it(root: Path) -
     (root / "rows").mkdir()
     (root / "rows" / "t.csv").write_text(text)
     entry = Select(glob="rows/t.csv", rows="csv", id="{row.id}", at="{row.day}")
-    listing = every_page(make(root, files_source(entry, behind="last_90_days")))
+    listing = every_page(make(root, files_source(entry, depth="last_90_days")))
     assert [(r.id, r.at) for r in listing.records] == [("new", "2026-11-01T00:00:00Z"), ("none", "")]
 
 
@@ -523,12 +523,12 @@ def test_a_rows_file_left_alone_settles_before_it_is_read(root: Path) -> None:
 # -- rows, case by case
 
 
-def table(root: Path, files: dict[str, bytes | str], *entries: Select, behind: str = "all",
+def table(root: Path, files: dict[str, bytes | str], *entries: Select, depth: str = "all",
           **options) -> FilesConnector:
     for path, data in files.items():
         (root / path).parent.mkdir(parents=True, exist_ok=True)
         (root / path).write_bytes(data if isinstance(data, bytes) else data.encode())
-    return make(root, files_source(*entries, behind=behind), **options)
+    return make(root, files_source(*entries, depth=depth), **options)
 
 
 def test_a_rows_file_has_no_size_cap_and_growing_past_it_removes_nothing(root: Path) -> None:
@@ -551,7 +551,7 @@ def test_a_row_with_a_byte_that_is_not_utf8_fails_alone(root: Path) -> None:
 
 def test_the_later_row_of_an_id_wins_before_the_window_and_list_and_get_agree(root: Path) -> None:
     connector = table(root, {"d/a.csv": "id,day\nX,2026-11-10\n", "d/b.csv": "id,day\nX,2020-01-01\n"},
-                      Select(glob="d/*.csv", rows="csv", id="{row.id}", at="{row.day}"), behind="last_90_days")
+                      Select(glob="d/*.csv", rows="csv", id="{row.id}", at="{row.day}"), depth="last_90_days")
     assert connector.list().records == [] and connector.get("X").url == "d/b.csv#L2"
 
 

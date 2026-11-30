@@ -206,8 +206,8 @@ class StandIn:
         self.messages[channel] = [m for m in self.messages[channel] if m["ts"] != at]
 
 
-def slack_source(channels: list[str] | None = None, behind: str = "", **settings) -> SourceFile:
-    return SourceFile(name="slack", kind="slack", ingest=(behind,) if behind else (), default_window=(behind,) if behind else (), extract="facts",
+def slack_source(channels: list[str] | None = None, depth: str = "", **settings) -> SourceFile:
+    return SourceFile(name="slack", kind="slack", ingest=(depth,) if depth else (), default_window=(depth,) if depth else (), extract="facts",
                       settings={"channels": LISTED if channels is None else channels, "bots": "include", **settings})
 
 
@@ -365,7 +365,7 @@ def test_a_workspace_whose_every_list_comes_in_small_pages_is_read_whole(slack: 
 def test_the_window_reads_back_from_now_and_a_message_that_ages_out_is_forgotten_not_removed(
         slack: StandIn) -> None:
     clock = [NOW]
-    connector = make(slack, slack_source(behind="last_1_days"), clock=clock)
+    connector = make(slack, slack_source(depth="last_1_days"), clock=clock)
     first = every_page(connector)
     assert [r.id for r in first.records] == [f"{ACME}:{t}" for t in
                                              (ROOT, REPLY, LATER_REPLY, "1791648000.000000", "1791684000.000000")]

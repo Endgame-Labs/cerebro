@@ -238,7 +238,7 @@ def test_a_contradicted_fact_stands_in_a_search_a_read_and_an_articles_count() -
     assert "1 fact from notes" in markdown(lookup.store.article("things/alder"), extraction.facts(ids=[fact.id]))
 
 
-# -- what an article reads: its keys, the record it was admitted from, and the tells to it
+# -- what an article reads: its keys, and the tells to it
 
 def test_a_read_with_a_limit_of_one_gives_the_fact_said_last() -> None:
     from cerebro.lookup import reads

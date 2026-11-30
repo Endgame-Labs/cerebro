@@ -59,8 +59,8 @@ OTHERS = {
 }
 
 
-def gmail_source(behind: str = "", **settings) -> SourceFile:
-    return SourceFile(name="gmail", kind="gmail", ingest=(behind,) if behind else (), default_window=(behind,) if behind else (), owner="me", **settings)
+def gmail_source(depth: str = "", **settings) -> SourceFile:
+    return SourceFile(name="gmail", kind="gmail", ingest=(depth,) if depth else (), default_window=(depth,) if depth else (), owner="me", **settings)
 
 
 def revision(standin: StandIn, msgid: int) -> str:
@@ -229,7 +229,7 @@ def test_bulk_mail_and_mail_older_than_the_window_are_no_records(standin: StandI
     for id in ("104", "0101", "18446744073709551616"):
         with pytest.raises(RecordNotFound):
             make(standin).get(id)
-    assert [r.id for r in every_page(make(standin, gmail_source(behind="all"))).records] == ["101", "102", "103",
+    assert [r.id for r in every_page(make(standin, gmail_source(depth="all"))).records] == ["101", "102", "103",
                                                                                               "105"]
 
 
@@ -333,7 +333,7 @@ def test_the_read_only_gate_refuses_a_fetch_that_would_mark_mail_read_before_it_
 
 def test_a_message_deleted_at_gmail_is_listed_as_removed_and_one_that_aged_out_is_not(standin: StandIn) -> None:
     clock = [NOW]
-    connector = GmailConnector(gmail_source(behind="last_6_days"), lambda: standin, ours=OWN, now=lambda: clock[0])
+    connector = GmailConnector(gmail_source(depth="last_6_days"), lambda: standin, ours=OWN, now=lambda: clock[0])
     first = every_page(connector)
     assert [r.id for r in first.records] == ["102", "103"]
     clock[0] = datetime(2026, 11, 18, 12, tzinfo=UTC)

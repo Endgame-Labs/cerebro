@@ -514,20 +514,6 @@ def test_a_cursor_that_does_not_read_is_cleared_with_a_notice_and_the_next_pass_
     assert cerebro.run_once().listed == {"notes": 3}
 
 
-def test_a_held_record_is_extracted_once_its_article_is_admitted(tmp_path: Path) -> None:
-    from cerebro.article import Identity
-
-    (tmp_path / "agents" / "notes").mkdir(parents=True)
-    (tmp_path / "agents" / "notes" / "curator.md").write_text("---\nauthority: { admit: true, archive: true, merge: true, split: true }\n---\nKeep notes.\n")
-    notes = FakeConnector("notes", [Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z",
-                                           body="Beta shipped.", keys={"topic": ["beta"]})], ingest=("none",))
-    cerebro = workspace(tmp_path, extraction=FakeExtraction(), notes=notes, line=ABOUT_NOTES)
-    assert cerebro.run_once().extracted == 0 and [r.id for r in cerebro.store.unread("notes")] == ["n1"]
-    cerebro.store.create(Identity("notes/beta", "notes", "Beta", {"topic": ["beta"]}))
-    again = cerebro.run_once()
-    assert again.listed == {"notes": 0} and again.extracted == 1 and cerebro.store.unread("notes") == []
-
-
 def test_a_tell_whose_extraction_failed_is_kept_and_extracted_by_a_later_pass(tmp_path: Path) -> None:
     from cerebro import Caller
     from cerebro.article import Identity
@@ -576,14 +562,6 @@ def curated_notes(tmp_path: Path, records: list[Record], **options: Any) -> Cere
 def note(id: str, topic: str, body: str = "A note.", **fields: Any) -> Record:
     return Record(id=id, source="notes", revision="1", at="2026-11-10T09:00:00Z", body=body,
                   keys={"topic": [topic]}, fields=dict(fields))
-
-
-def test_a_record_held_ahead_of_a_bound_one_holds_back_nothing_of_its_source(tmp_path: Path) -> None:
-    from cerebro.article import Identity
-
-    cerebro = curated_notes(tmp_path, [note("n0", "gamma"), note("n1", "beta")], extraction=FakeExtraction())
-    cerebro.store.create(Identity("notes/beta", "notes", "Beta", {"topic": ["beta"]}))
-    assert cerebro.run_once().extracted == 1 and [f.record for f in cerebro.extraction.facts()] == ["n1"]
 
 
 def test_a_daily_agent_runs_once_each_local_day(tmp_path: Path) -> None:
@@ -644,37 +622,6 @@ def test_a_pass_with_concurrency_left_null_runs_at_the_default_width(tmp_path: P
     cerebro.decider = FakeDecider()
     result = cerebro.run_once()
     assert result.extracted == len(NOTES) and not result.failed
-
-
-def test_a_note_no_article_has_a_key_of_stays_unread_with_no_curator_and_is_read_once_an_article_gets_its_key(
-        tmp_path: Path) -> None:
-    from cerebro.caller import Caller
-
-    (tmp_path / "agents" / "projects").mkdir(parents=True)
-    (tmp_path / "settings.yaml").write_text("{}\n")
-    (tmp_path / "agents" / "projects" / "launch.md").write_text(
-        "---\nevidence:\n  - facts: { about: projects/*, window: last_90_days }\nheartbeat: [change]\n---\n\n"
-        "# Output\n\n## Summary\n")
-    note = Record(id="local/sync.md", source="local", revision="1", at="2026-11-12", keys={"project": ["Launch"]},
-                  body="Priya Raman moved the launch.")
-    other = Record(id="local/other.md", source="local", revision="1", at="2026-11-12", keys={"project": ["Orion"]},
-                   body="Orion hired a designer.")
-    seen: list[str] = []
-    hands = Hands(datetime(2026, 11, 18, 9, tzinfo=UTC))
-    store = MemoryStore()
-    store.create(Identity("projects/launch", "projects", "Launch", keys={"project": ["Launch"]}))
-    cerebro = Cerebro(tmp_path, store=store, extraction=FakeExtraction(), clock=hands,
-                      connectors=[FakeConnector("local", [note, other], ingest=("none",))],
-                      agent_run=ScriptedRun(lambda prompt: seen.append(prompt) or cited(prompt), clock=hands))
-    first = cerebro.run_once()
-    assert first.compiled == ["projects/launch"] and "Priya Raman moved the launch." in seen[0]
-    assert first.extracted == 1 and cerebro.extraction.facts(record=other.id) == []  # no article has its key
-    hands.move(hours=1)
-    assert cerebro.run_once().compiled == [] and len(seen) == 1  # nothing moved, so nothing runs
-    cerebro.store.create(Identity("projects/orion", "projects", "Orion", keys={"project": ["Orion"]}))
-    assert cerebro.run_once().extracted == 1  # its listing was kept, so it is read once an article has its key
-    read = cerebro.lookup.query(Caller("you", "person"), "facts", {"about": "projects/orion"}).items
-    assert [f.text for f in read] == ["Orion hired a designer."]
 
 
 def test_a_fact_a_run_read_through_its_query_tool_may_be_cited_and_moves_its_digest(tmp_path: Path) -> None:

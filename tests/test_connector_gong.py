@@ -164,8 +164,8 @@ class StandIn:
         return [path for _, path, _ in self.requests]
 
 
-def gong_source(behind: str = "", **lines: Any) -> SourceFile:
-    return SourceFile(name="gong", kind="gong", auth="api_key", ingest=(behind,) if behind else (), default_window=(behind,) if behind else (), **lines)
+def gong_source(depth: str = "", **lines: Any) -> SourceFile:
+    return SourceFile(name="gong", kind="gong", auth="api_key", ingest=(depth,) if depth else (), default_window=(depth,) if depth else (), **lines)
 
 
 @pytest.fixture
@@ -287,8 +287,8 @@ def test_the_connector_keeps_no_transcript_and_its_cursor_holds_none(connector: 
 
 def test_a_listing_asks_from_the_window_and_all_asks_from_no_time(server: StandIn, time_: Time) -> None:
     every_page(make(server, time_))
-    every_page(make(server, time_, gong_source(behind="last_30_days")))
-    every_page(make(server, time_, gong_source(behind="all")))
+    every_page(make(server, time_, gong_source(depth="last_30_days")))
+    every_page(make(server, time_, gong_source(depth="all")))
     froms = [body["filter"].get("fromDateTime") for _, path, body in server.requests
              if "cursor" not in body and path == "/v2/calls/extensive"]
     assert [f and f[:16] for f in froms] == ["2026-08-19T12:00", "2026-10-18T12:00", None]  # throttle waits move secs
@@ -305,8 +305,8 @@ def test_a_call_that_ages_out_of_the_window_is_dropped_and_never_removed(server:
 
 def test_a_changed_source_file_lists_every_call_again(server: StandIn, time_: Time) -> None:
     cursor = every_page(make(server, time_)).cursor
-    again = every_page(make(server, time_, gong_source(extract="none")), cursor)
-    assert len(again.records) == 3 and {r.extract for r in again.records} == {"none"} and again.removed == []
+    again = every_page(make(server, time_, gong_source(extract="records")), cursor)
+    assert len(again.records) == 3 and {r.extract for r in again.records} == {"records"} and again.removed == []
 
 
 def test_gongs_404_for_no_calls_is_an_empty_listing(time_: Time) -> None:
