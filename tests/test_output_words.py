@@ -2,7 +2,7 @@
 hands in its text: that is the run's own business. The three hand-in names reach only the model, in the tool list it
 is given, and the one refusal of a file that lists one of them. The command line's help, the MCP surface, the
 bundled prompts as `cerebro prompts` shows them, the gtm template's agent files, a read, and every message the
-framework's code spells are held to it."""
+framework's code spells are held to it, and each writes frontmatter as one word."""
 
 from __future__ import annotations
 
@@ -26,7 +26,8 @@ from cerebro.cli import main
 from cerebro.fakes import FakeExtraction, MemoryStore
 from cerebro.reply import outside
 
-WORDS = re.compile(r"\bsections?\b|write_section|write_article|return_content|nothing_to_write", re.IGNORECASE)
+WORDS = re.compile(r"\bsections?\b|\bfront[\s-]+matter\b|write_section|write_article|return_content|nothing_to_write",
+                   re.IGNORECASE)
 ASK = re.compile(r"\b(?:an|the|our|their|your) asks?\b", re.IGNORECASE)  # ask is a verb: what is asked is a request
 SRC = Path(__file__).resolve().parents[1] / "src" / "cerebro"
 # What code spells that no person or outside agent sees, or that must name what it names, by file.
