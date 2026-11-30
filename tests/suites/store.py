@@ -515,3 +515,13 @@ def test_an_unread_row_keeps_a_records_fields_masked(store: Store) -> None:
     store.keep_unread("notes", [Record(id="n1", source="notes", revision="1", at="2026-11-02",
                                        fields={"note": "the key is tok_qzvxmplrw"})])
     assert [record.fields for record in store.unread("notes")] == [{"note": "the key is [secret]"}]
+
+
+def test_unread_rows_come_back_once_each_newest_first_and_undated_last_across_pages(store: Store) -> None:
+    tied = [Record(id=f"t{n:03d}", source="notes", revision="1", at="2026-11-20T09:00:00Z") for n in range(700)]
+    store.keep_unread("notes", [Record(id="u1", source="notes", revision="1"), *tied,  # more than a page share a time
+                                Record(id="new", source="notes", revision="1", at="2026-11-21"),
+                                Record(id="u2", source="notes", revision="1")])
+    got = [record.id for record in store.unread("notes")]
+    assert len(got) == 703 and set(got) == {"new", "u1", "u2", *(r.id for r in tied)}
+    assert got[0] == "new" and set(got[-2:]) == {"u1", "u2"}

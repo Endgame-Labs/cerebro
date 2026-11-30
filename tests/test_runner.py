@@ -371,6 +371,23 @@ def test_a_record_that_waits_at_the_cap_stays_unread_and_is_read_after_a_newer_o
     assert sorted(f.record for f in extraction.facts()) == ["a", "c"] and second.waiting == {"unread:notes": ["b"]}
 
 
+def test_at_the_cap_a_source_listed_oldest_first_is_read_newest_first_and_the_rest_wait_unread(tmp_path: Path) -> None:
+    (tmp_path / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 0.000000001\n")  # one record a day
+    notes = FakeConnector("notes", [Record(id=id, source="notes", revision="1", at=at, body=f"Note {id}.",
+                                           fields={"stage": "open"})
+                                    for id, at in (("undated", ""), ("old", "2026-11-10"), ("new", "2026-11-14"))],
+                          ingest=("all",))
+    extraction, hands = FakeExtraction(), Hands(datetime(2026, 11, 17, 9, tzinfo=UTC))
+    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=extraction, clock=hands, connectors=[notes])
+    cerebro.run_once(agents=False)
+    assert {f.record for f in extraction.facts()} == {"new"}  # its text met the cap, and its fields wait too
+    assert cerebro.store.state("failed:notes") == []
+    assert sorted(r.id for r in cerebro.store.unread("notes")) == ["new", "old", "undated"]
+    notes.remove("old")
+    cerebro.run_once(agents=False)
+    assert sorted(r.id for r in cerebro.store.unread("notes")) == ["new", "undated"]
+
+
 def test_at_the_cap_a_tell_is_read_first_then_the_newest_record_whichever_source_lists_it(tmp_path: Path) -> None:
     from cerebro import Caller
 
