@@ -936,10 +936,9 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
     if not no_cap:
         scaffold.check_answers(extraction_usd, compilation_usd, None)
     days = None if preview_days is None else scaffold.check_days(preview_days)
-    if days is not None and template is None:
-        raise click.ClickException("--preview-days sets how many days the first run previews, and a workspace with no "
-                                   "template has no curator, so no first run: add --template gtm, or drop "
-                                   "--preview-days")
+    if days is not None and not scaffold.has_curator(template):
+        raise click.ClickException("--preview-days sets the days a first run previews, and only a workspace with a "
+                                   "curator has a first run: add --template gtm, or drop --preview-days")
     if _asking():
         from . import guided
 
@@ -3657,10 +3656,10 @@ def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[
     fails = _pass_fails(out.result, agents, admitted=sum(len(applied.accepted) for applied in out.applied))
     if screen is not None:  # what waits is said once: by the last line, or above a last line that says it failed
         _print_end(screen, _masked(out.result, root), fails, said=screen.lines_said | set([] if fails else waiting),
-                   built=getattr(out, "built", ""))
+                   built=out.built)
     else:
         _print(_masked(out.result, root))
-    for line in [*after, *([out.built] if screen is None and getattr(out, "built", "") else [])]:  # after the summary
+    for line in [*after, *([out.built] if screen is None and out.built else [])]:  # after the summary
         _echo(line)
     if fails:
         raise SystemExit(1)

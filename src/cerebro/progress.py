@@ -395,7 +395,7 @@ def _words(line: str, width: int, cut_long: bool = False) -> list[str]:
 
 # The lines of a first run's `say` the screen shows in their own place, on a step or in the region: what the pass and
 # discovery say as each step happens. Any other line is said as it comes.
-SHOWN_ON_STEPS = ("stage ", "listed ", "read ", "proposed ", "failed ", "stopped ", "ran ", "One more list: ")
+SHOWN_ON_STEPS = ("stage ", "listed ", "read ", "proposed ", "failed ", "stopped ", "ran ")
 
 
 def _and(names: list[str]) -> str:

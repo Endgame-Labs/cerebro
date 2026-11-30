@@ -26,8 +26,9 @@ library call (`Cerebro.run_once`) never begins one: `serve --once` and the loop 
 - **Build.** A yes makes its article at once. Once anything is approved, or nothing waits, a pass with no curator
   compiles each article once from the facts the preview read, reading nothing past it, and the first run is done.
   The next pass reads everything the sources and lines declare, and the writers run again as their evidence changes,
-  as on any day. A curator still in its own first run runs on those passes in proposal mode: its list waits for
-  `cerebro review`.
+  as on any day. A curator still in its own first run runs on those passes in proposal mode, when its heartbeat makes
+  it due or a person runs it: at a terminal the next `serve --once` shows its list (`_late_waits`), and otherwise the
+  list waits for `cerebro review`.
 - **The cap.** Discovery spends at most `budget.first_run_usd`, $10 when the key is left out, counted from the ledger
   by the curators' run ids, and every model call of discovery is metered against it: once it is reached the runs under
   way stop at their next call. A run's spend lands whole when it ends, so the cap is checked before each curator
@@ -174,7 +175,6 @@ class Pile:
     lists: list[Listed] = field(default_factory=list)
     stopped: str = ""
     late: bool = False
-    asked: list[str] | None = None  # the curators a late list was asked of, so it is decided as it was given
     review: bool = False  # `cerebro review`'s list, where a row can be rejected
     groups: list[Group] = field(default_factory=list)  # the top-level groups in order, each with what sits under it
     note: str = ""  # why the tree is the plain one, when a model call was asked to arrange it and was not taken
@@ -272,8 +272,7 @@ class LocalApproval(Approval):
         states = session.get("lists") or {}
         cut = set(session.get("cut") or [])
         offered = set(session.get("offered") or [])
-        pile = Pile(stopped=str(session.get("stopped") or "") if not self.late else "", late=self.late,
-                    asked=[a.id for a in self.agents] if self.agents_given else None)
+        pile = Pile(stopped=str(session.get("stopped") or "") if not self.late else "", late=self.late)
         asked = {a.id for a in self.agents}
         keeper = {a.target: a for a in self.every}
         rows_of: dict[str, list[Row]] = {}
@@ -1058,7 +1057,7 @@ def _run(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None, sa
             said = "Nothing approved" if declined or shown else "Nothing to propose"
             return replace(out, lines=[*out.lines, f"{said}: the wiki starts empty; add with {form}.",
                                        *held_lines(workspace)], next=form)
-        out.lines.append(f"Nothing to propose: the wiki starts empty; add with {form}.")
+        out.lines.append(f"Nothing to propose: add with {form}.")
         out.lines += [f"  {line}" for line in said_lines(pile)]
     out.lines += failures  # a curator that failed beside a list that went on: each a line to check
     out.result = _build(workspace, say)

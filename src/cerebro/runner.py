@@ -38,7 +38,7 @@ A subagent is never due on its own: it runs inside its composer's. What ran when
 
 Two rules hold across every stage. A lease lets one process at a time run an agent, or list the sources. And work
 a daily cap keeps from starting waits for a later pass and is no failure: `_paused` tells a cap reached, and
-`keep_stop` keeps what waits for `status`.
+`_keep_stop` keeps what waits for `status`.
 """
 from __future__ import annotations
 
@@ -155,9 +155,9 @@ from .window import Span, inside, utc_text
 if TYPE_CHECKING:
     from .app import Cerebro
 
-__all__ = ["CHECKED", "FULL", "Decision", "LeaseHeld", "PassResult", "checks", "decide", "first_list",
-           "first_list_line", "fulls", "hold", "keep_stop", "left_by_hand", "let_go", "ran_by_hand", "refusal",
-           "run_curators", "run_forever", "run_pass", "waits_by_hand"]
+__all__ = ["CHECKED", "FULL", "Decision", "LeaseHeld", "PassResult", "checks", "decide", "first_list", "fulls",
+           "hold", "left_by_hand", "let_go", "ran_by_hand", "refusal", "run_curators", "run_forever", "run_pass",
+           "waits_by_hand"]
 
 SCHEDULES = ("hourly", "daily", "weekly")
 WRITERS = ("writer", "article", "composer", "query")
@@ -300,7 +300,7 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
         if (not isinstance(session, dict) or session.get("status") == "done") and not _first_waits(workspace):
             pass_first_run(workspace.store, stamp(workspace.clock()))  # nothing of a first run holds it or waits
     _render(workspace, result)
-    keep_stop(workspace, result, runs=agents)
+    _keep_stop(workspace, result, runs=agents)
     if workspace.gateway.said:  # a host refused a call: no model call started after it, as at a cap
         result.stops.insert(0, workspace.gateway.said)
     return result
@@ -2566,7 +2566,7 @@ def waits_by_hand(workspace: Cerebro, error: BaseException, runs: list[str]) -> 
     result = PassResult()
     _paused(workspace, "compilation", result, error)
     result.waiting_runs = runs
-    keep_stop(workspace, result, runs=True, writer={run.split(" on ")[0] for run in runs})
+    _keep_stop(workspace, result, runs=True, writer={run.split(" on ")[0] for run in runs})
     return spent_words("compilation"), result.stops
 
 
@@ -2614,7 +2614,7 @@ def _waits(result: PassResult, kept: str, id: str) -> None:
     result.waiting.setdefault(kept, []).append(id)  # each record comes once in a pass
 
 
-def keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: set[str] | None = None) -> None:
+def _keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: set[str] | None = None) -> None:
     """Keep, for `status`, what waits for a daily cap, and give the pass its stop lines: for each cap whose refusal held
     work of this pass, at the crossing the first refusal met, the counts of what waits under it: every record on a retry
     list that waits for the cap, and with `runs`, the agent runs this pass did not start. Each cap holds one kind of

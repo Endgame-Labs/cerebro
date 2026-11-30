@@ -355,11 +355,14 @@ def test_init_with_preview_days_begins_the_first_run_with_them(tmp_path: Path, s
         assert workspace.store.state(KEY)["days"] == 30 and workspace.store.state(KEY)["status"] == "discovering"
 
 
-@pytest.mark.parametrize("days", ["0", "two", "1.5", "99999999"])
-def test_init_refuses_preview_days_that_are_no_whole_number_a_date_can_hold(tmp_path: Path, stand_ins: None,
-                                                                            days: str) -> None:
-    refused = run("init", str(tmp_path / "w"), "--template", "gtm", "--no-cap", "--preview-days", days)
-    assert refused.exit_code != 0 and "write a whole number from 1 to 36500, such as 14" in refused.output
+@pytest.mark.parametrize(("template", "days", "said"), [
+    *((["--template", "gtm"], days, "write a whole number from 1 to 36500, such as 14")
+      for days in ["0", "two", "1.5", "99999999"]),
+    ([], "14", "only a workspace with a curator has a first run")])  # no template, no curator
+def test_init_refuses_preview_days_it_cannot_use(tmp_path: Path, stand_ins: None, template: list[str], days: str,
+                                                 said: str) -> None:
+    refused = run("init", str(tmp_path / "w"), *template, "--no-cap", "--preview-days", days)
+    assert refused.exit_code != 0 and said in refused.output
     assert not (tmp_path / "w").exists()  # nothing is written
 
 

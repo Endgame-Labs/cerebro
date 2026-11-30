@@ -288,6 +288,7 @@ def test_yes_approves_every_proposed_row_then_reads_and_compiles_them(
     assert "    [x] Alder Works  things" in out and "approved  every proposed article, with --yes" in out
     assert "wrote     things/alder-works  articles/things/alder-works.md" in out
     assert "wrote     things/birch-yard  articles/things/birch-yard.md" in out
+    assert out[-1] == "Built 2 articles from the preview. The next pass reads the rest: run cerebro serve."
     with open_it(root, script) as workspace:
         assert articles(workspace) == ["things/alder-works", "things/birch-yard"]
         assert all(p.status == "accepted" and p.decided_by == (p.by if p.cites else YOU)  # the act is its curator's
