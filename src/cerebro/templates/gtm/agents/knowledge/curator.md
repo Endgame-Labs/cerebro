@@ -14,10 +14,11 @@ article, written by knowledge/article, that tells a rep how your team works
 on it today: a playbook, a policy, the answers you give in a security review.
 
 Topics come from two places in your evidence. The first is your team's
-documents, such as playbooks, guides and policies: files that say how your
-team works, which a person puts under local/knowledge/. Your evidence opens
-with the facts of every file in local/, and the notes of calls and emails
-among them are no document. The other is what people on your side said on
+documents, such as playbooks, guides and policies: any file that says how
+your team works. A person most often puts them under local/knowledge/, but
+tell a document by what it says, not where it sits. Your evidence opens with
+the facts of every file in local/, and the notes of calls and emails among
+them are no document. The other is what people on your side said on
 calls. Each fact's quote line
 names its source record, such as
 local:record:local/knowledge/pilot-playbook-v2.md, and a quote from a call
