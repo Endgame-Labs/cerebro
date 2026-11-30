@@ -831,6 +831,7 @@ class _Session:
     token: str
     version: str
     me: str
+    kept: bool = False  # its login was kept from an earlier use, not read from the CLI just now
 
 
 def _short(revision: str) -> str:
@@ -962,6 +963,7 @@ class SalesforceConnector(Connector):
         self._versions: dict[str, str] = {}
         self._me: dict[str, str] = {}
         self._held: tuple[tuple[str, tuple[str, ...]], list[_Found]] | None = None  # this pass's read of the org
+        self._kept: Any = None  # the login last read, asked of the CLI again only once the org refuses it
         config = json.dumps([source.settings], sort_keys=True, default=str)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
 
@@ -970,8 +972,9 @@ class SalesforceConnector(Connector):
         return f"salesforce source {self.name}: {text}"
 
     def _session(self) -> _Session:
+        kept = self._kept is not None
         try:
-            got = self.login()
+            got = self._kept if kept else self.login()
             token, instance = (got.token, got.instance) if isinstance(got, SfLogin) else got
             parts = urlsplit(instance or "")
         except CliTrouble as trouble:  # a pass names it as the login it could not read
@@ -987,7 +990,9 @@ class SalesforceConnector(Connector):
                 parts.scheme == "https" or (parts.scheme == "http" and local)):
             raise NotLoggedIn(self._say("the login handed over an instance url that is not https: log in again, "
                                         "then list again"))
-        session = _Session(instance.rstrip("/"), token, self._versions.get(instance, ""), self._me.get(instance, ""))
+        self._kept = got
+        session = _Session(instance.rstrip("/"), token, self._versions.get(instance, ""), self._me.get(instance, ""),
+                           kept)
         if not session.version:
             versions = self._get(session, "/services/data/")
             numbers = [v.get("version", "") for v in versions if isinstance(v, dict)] if isinstance(versions, list) \
@@ -1054,6 +1059,11 @@ class SalesforceConnector(Connector):
             self._limited = (self.now() + LIMIT_PAUSE, why)
             raise RequestLimit(self._say(f"the org's api request limit is reached ({why}): this pass stops, and the "
                                          f"next waits its turn"))
+        if session.kept and (reply.status_code == 401 or code == "INVALID_SESSION_ID"):  # the kept login lapsed
+            self._kept = None
+            fresh = self._session()
+            session.instance, session.token, session.kept = fresh.instance, fresh.token, False
+            return self._get(session, path)
         if reply.status_code in (401, 403) or code == "INVALID_SESSION_ID":
             raise self._refused_login(reply.status_code, code, message)
         raise Refused(self._say(f"the org refused a request with status {reply.status_code}"
