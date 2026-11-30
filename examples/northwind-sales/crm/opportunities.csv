@@ -1,0 +1,6 @@
+Id,Name,Account,StageName,Amount,Currency,CloseDate,Owner,NextStep,IsClosed,IsWon,LastModifiedDate
+006KF00001,Kettleby Freight first order,Kettleby Freight,Closed Won,30000,USD,2026-04-28,Jonah Pell,,true,true,2026-04-28
+006KF00002,Kettleby Freight expansion,Kettleby Freight,Proposal,42000,USD,2026-12-18,Jonah Pell,Send the order form before the 8 December review,false,false,2026-11-24
+006QH00001,Quarry Hill Foods new business,Quarry Hill Foods,Negotiation,64000,USD,2026-12-15,Jonah Pell,Security review on 3 December,false,false,2026-11-10
+006SC00001,Saltmarsh Clinics platform,Saltmarsh Clinics,Closed Won,51000,USD,2026-10-30,Theo Marsh,,true,true,2026-10-30
+006BO00001,Brackenridge Outfitters pilot,Brackenridge Outfitters,Evaluation,18000,USD,2026-11-20,Jonah Pell,Pilot scope call with Sol Navarro,false,false,2026-10-14

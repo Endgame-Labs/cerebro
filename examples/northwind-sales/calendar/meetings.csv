@@ -1,0 +1,4 @@
+EventId,Title,Account,Start,Attendees,Agenda
+saltmarsh-status-2026-12-03,Saltmarsh rollout status,Saltmarsh Clinics,2026-12-03T10:00:00-06:00,"Lena Ortiz <lena.ortiz@saltmarsh.example>, Theo Marsh <theo@northwind.example>",The weekly Thursday status call: the Marrow Bay go-live and the ERP export due 4 December
+quarry-hill-security-review-2026-12-03,Quarry Hill security review,Quarry Hill Foods,2026-12-03T13:00:00-06:00,"Desmond Achebe <desmond.achebe@quarryhill.example>, Mara Quill <mara.quill@quarryhill.example>, Odile Varga <odile@northwind.example>",Walk through the SOC 2 report and the single sign-on setup
+kettleby-expansion-review-2026-12-08,Kettleby expansion review,Kettleby Freight,2026-12-08T09:00:00-06:00,"Wren Adair <wren.adair@kettleby.example>, Ilse Moreno <ilse.moreno@kettleby.example>, Jonah Pell <jonah@northwind.example>",Ilse Moreno reviews the expansion order form for the Dallas and Reno hubs

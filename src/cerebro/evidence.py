@@ -425,6 +425,17 @@ def _describe(args: dict[str, Any]) -> str:
     return ", ".join(f"{k} {shown(v)}" for k, v in args.items())
 
 
+def _window_in_force(defaults: dict[str, tuple[str, ...]], named: Any) -> str:
+    """What a facts line that names no window reads, for its heading: the default window of each source it reads,
+    once when they share one, as `window last_30_days (its default)`."""
+    read = [name for name in ([named] if isinstance(named, str) else named or defaults) if name in defaults]
+    shown = {name: defaults[name][0] if len(defaults[name]) == 1 else f"[{', '.join(defaults[name])}]" for name in read}
+    if len(set(shown.values())) == 1:
+        whose = "its" if len(shown) == 1 else "each source's"
+        return f", window {next(iter(shown.values()))} ({whose} default)"
+    return ", window each source's default: " + ", ".join(f"{n} {w}" for n, w in shown.items()) if shown else ""
+
+
 def _id(value: str) -> str:
     return value.strip().removeprefix("articles/").removesuffix(".md")
 
@@ -1176,8 +1187,9 @@ class _Gatherer:
         if source == "facts":  # a line with no window reaches each source's default_window:, as a pass reads it
             from .reach import source_of  # reach reads compile, which reads this module
 
-            reads = {"this": self.this, "default_window": {
-                name: source_of(connector).default() for name, connector in self.sources.items()}}
+            defaults = {name: source_of(connector).default() for name, connector in self.sources.items()}
+            reads = {"this": self.this, "default_window": defaults}
+            heading += "" if "window" in filters else _window_in_force(defaults, filters.get("source"))
         result = self.lookup.query(self.caller, source, resolved, matching=None if matching is None else str(matching),
                                    order_by=order_by, descending=order_by is not None, limit=limit, **reads)
         entry = Evidence(heading, spelled=spelled)
