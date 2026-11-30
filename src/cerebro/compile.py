@@ -219,8 +219,8 @@ def _inbox(store: Store, agent: Agent, article: str) -> list[Evidence]:
         what = f"the curator's {what}, context and never a source," if p.by.kind == "agent" and \
             p.kind == "article.instruct" else what
         record = p.cites[0] if p.kind == "article.instruct" and p.by.kind == "person" and p.cites else ""
-        shown = f"[^{record}]" if record else f"[{p.id}]"
-        text = f"- {shown} {what} from {p.by.name} ({p.by.kind}), {p.at[:10]}: {said}"
+        shown = f"[^{record}] " if record else ""  # only what may be cited carries an id
+        text = f"- {shown}{what} from {p.by.name} ({p.by.kind}), {p.at[:10]}: {said}"
         cites = [Citation("record", record, record, said)] if record else []
         items.append(Item(f"proposal:{p.id}:{p.status}", text, cites))
     return [Evidence(INBOX, [item.text for item in items], [c for item in items for c in item.citations], items=items,

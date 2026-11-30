@@ -580,7 +580,7 @@ def test_a_persons_instruction_is_cited_by_its_record_and_an_agents_waiting_ask_
 
     def write(prompt: str) -> dict[str, str]:
         asked = re.search(r"\[\^(\S+?)\] instruction from you", prompt)
-        assert "- [prop_agent1] waiting archive from reports/curator" in prompt  # shown, with no id to cite
+        assert "- waiting archive from reports/curator" in prompt and "prop_agent1" not in prompt  # no id to cite
         return {"Summary": f"The risk leads [^{asked.group(1)}]. It lost its owner [^prop_agent1]."}  # type: ignore[union-attr]
 
     compiled = compile_article(AGENT, agent_run=ScriptedRun(write), **common)
