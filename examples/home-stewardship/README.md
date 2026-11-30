@@ -38,7 +38,7 @@ cerebro trust --new-id examples/home-stewardship
 cd examples/home-stewardship
 cerebro secrets set fireworks
 cerebro secrets set typesafe
-cerebro serve --once --yes --see-first "Hydronic Boiler and Basement Zones, Main Electrical Panel, South Slope Orchard"
+cerebro serve --once --yes
 ```
 
 After the first pass, you can log a completed check-in through the bundled `chores` app, run one more pass to update the seasonal calendar, and run the eval suite:
