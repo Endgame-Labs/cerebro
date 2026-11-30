@@ -25,7 +25,7 @@ from .held import first_run_open, preview_since
 from .lookup import named
 from .project import fiscal_now, zone_of
 from .source import SourceFile
-from .window import FISCAL, Depth, Span, inside, is_window, ranges, read_time
+from .window import ALL, FISCAL, Depth, Span, inside, is_window, ranges, read_time
 
 if TYPE_CHECKING:
     from .app import Cerebro
@@ -62,7 +62,7 @@ def lines_of(agents: list[Agent]) -> Iterator[Line]:
             if line.kind == "facts" or (line.kind == "query" and args.get("from") == "facts"):
                 given, window = args.get("source"), args.get("window")
                 yield Line(agent, tuple(given if isinstance(given, list) else [given] if given else []),
-                           str(window) if is_window(window) else "", args.get("about"))
+                           str(window) if window == ALL or is_window(window) else "", args.get("about"))
 
 
 def wide(workspace: Cerebro, name: str) -> bool:

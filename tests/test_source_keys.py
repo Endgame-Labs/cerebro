@@ -220,7 +220,7 @@ def test_a_key_a_kind_does_not_read_is_refused_with_the_file_the_line_and_the_ke
 
 @pytest.mark.parametrize(("kind", "text"), [
     ("github", "owner: pat@colleague.example\nrepos: [octo-org/api]\nbots: include\nrefresh: 6h\n"),
-    ("linear", "owner: me\nteams: [ENG]\nurl: https://mcp.linear.app/mcp\nauth: oauth\ningest: none\n"),
+    ("linear", "owner: me\nteams: [ENG]\nurl: https://tracker.example/mcp\nauth: oauth\ningest: none\n"),
     ("slack", "owner: me\nchannels: [general]\nbots: exclude\nauth: { keychain: team }\n"),
     ("granola", "owner: me\nselect: { folders: [Projects] }\n"),
     ("files", "select:\n  - glob: a/*.csv\n    rows: csv\n    id: \"{row.id}\"\nnotes: { each: Project, with: Crew }\n"),
