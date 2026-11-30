@@ -125,7 +125,7 @@ async def over_mcp(workspace: Cerebro) -> list[Any]:
         return [names, await client.call_tool("find", {"name": "Weekly"}),
                 await client.call_tool("query", {"from": "facts", "window": "last_30_days"}),
                 await client.call_tool("read", {"ids": ["reports/weekly", "reports/none"]}),
-                await client.call_tool("read", {"ids": ["local/kickoff.md"], "about": "vega"}),
+                await client.call_tool("read", {"ids": ["local/kickoff.md"], "matching": "vega"}),
                 await client.call_tool("query", {"from": "reports"})]
 
 
@@ -176,7 +176,7 @@ def test_one_pass_on_the_real_pieces_compiles_an_article_an_outside_agent_reads_
         assert served["missing"] == ["reports/none"] and served["articles"][0]["id"] == "reports/weekly"
         assert all(f"[^{c.id}]" in served["articles"][0]["text"] for c in summary.citations)
         assert served["articles"][0]["compiled_at"] and "facts_since_written" not in served["articles"][0]
-        assert [f["text"] for f in about.structured_content["facts"]] == ["Vega leads the review."]
+        assert about.structured_content["facts"][0]["text"] == "Vega leads the review."
         assert [a["id"] for a in query.structured_content["items"]] == ["reports/weekly"]
         logged = [(row.data["tool"], row.data["result"], row.data["caller"]) for row in workspace.store.rows("mcp-requests")]
         assert logged == [("find", "hit", "mcp"), ("query", "hit", "mcp"), ("read", "hit", "mcp"),

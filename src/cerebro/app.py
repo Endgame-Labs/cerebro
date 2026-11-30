@@ -1057,10 +1057,11 @@ class Cerebro:
         """See `Lookup.query` for `where`, `matching`, `order_by`, `descending`, `limit`, and `offset`."""
         return self.lookup.query(caller, source, filters, **options)
 
-    def read(self, caller: Caller, ids: list[str] | str, about: str | None = None) -> ReadResult:
-        """Articles whole, each with the facts learned since it was last written, and facts asked for by id. `about`
-        brings an article's linked facts that hold its words. An article's other facts are read by their ids."""
-        return self.lookup.read(caller, ids, about, linked=False)
+    def read(self, caller: Caller, ids: list[str] | str, matching: str | None = None) -> ReadResult:
+        """Articles whole, each with the facts learned since it was last written, and facts asked for by id.
+        `matching` brings an article's linked facts, those that discuss its words first. An article's other facts are
+        read by their ids."""
+        return self.lookup.read(caller, ids, matching, linked=False)
 
     def tell(self, caller: Caller, text: str, target: str | None = None, as_: str | None = None,
              kind: str | None = None) -> TellResult:
@@ -1128,8 +1129,8 @@ class Cerebro:
                 shaped = QueryArguments.model_validate(args).model_dump_one_level()
                 return self.query(caller, shaped["source"], shaped["filters"], **shaped["options"])
             if name == "read":
-                _takes(name, args, "ids", "about", need=("ids",))
-                return self.read(caller, args["ids"], args.get("about"))
+                _takes(name, args, "ids", "matching", need=("ids",))
+                return self.read(caller, args["ids"], args.get("matching"))
             if name == "tell":
                 told = TellArguments.model_validate(args).model_dump_one_level()
                 return self.tell(caller, told["text"], told["target"], told["lane"], told["kind"])

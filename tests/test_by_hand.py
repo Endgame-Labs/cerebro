@@ -17,7 +17,7 @@ def _fill(workspace: Path, id: str) -> None:
     """Fill the skeleton `agents new` wrote, its heartbeat left as the skeleton has it."""
     path = workspace / "agents" / f"{id}.md"
     text = path.read_text()
-    assert "facts: { window: last_90_days }" in text and "heartbeat: [manual]" in text
+    assert "facts: { about: this, window: last_90_days }" in text and "heartbeat: [manual]" in text
     path.write_text(text.replace("Say what this agent writes", "Write where the Otter launch stands. Say what"))
 
 

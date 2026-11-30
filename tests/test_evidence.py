@@ -125,7 +125,7 @@ def test_each_line_is_a_thin_call_onto_the_lookup_as_the_agent_with_windows_pass
         ("query", me, "facts", {"about": "things/alder"}, None),
         ("query", me, "facts", {"about": "people/jane"}, None),
         ("query", me, "calls", {"account": "things/alder", "starts": "last_90_days"}, None),
-        ("query", me, "facts", {"about": "meetings/qbr", "window": "last_365_days", "classes": ["timeline"]}, None)]
+        ("query", me, "facts", {"window": "last_365_days", "classes": ["timeline"]}, None)]
     assert lookup.orders[2:4] == [("starts", True), (None, False)]  # order_by orders the line, newest first
     assert [e.heading for e in evidence] == [
         "Articles this.account, this.attendees, this.sponsor",
@@ -163,14 +163,50 @@ def test_a_query_line_on_facts_takes_a_list_for_classes_about_and_source(tmp_pat
     from cerebro.lookup import StoreLookup
 
     extraction = FakeExtraction(kinds=["alpha", "beta", "gamma"])
-    for kind in ("alpha", "beta", "gamma"):
-        extraction.extract(Record(id=kind, source="local", revision="1", body=f"A {kind} fact.", fields={"kind": kind}))
-    reader = agent(tmp_path, "parts/article.md", "evidence:\n  - query: { from: facts, classes: [alpha, beta] }\n"
+    for kind, source in (("alpha", "notes"), ("beta", "mail"), ("gamma", "calls")):
+        extraction.extract(Record(id=kind, source=source, revision="1", body=f"A {kind} fact.", fields={"kind": kind}))
+    reader = agent(tmp_path, "parts/article.md", "evidence:\n  - query: { from: facts, classes: [alpha, gamma] }\n"
+                   "  - query: { from: facts, source: [notes, mail] }\n"
                    "  - query: { from: facts, about: [things/a, things/b], source: [notes, mail] }\n")
-    both = gather(reader, StoreLookup(MemoryStore(), extraction), {}, this="parts/one")[0]
-    assert sorted(c.source for c in both.citations) == ["alpha", "beta"]
+    classes, sources, _ = gather(reader, StoreLookup(MemoryStore(), extraction), {}, this="parts/one")
+    assert sorted(c.source for c in classes.citations) == ["alpha", "gamma"]
+    assert sorted(c.source for i in sources.items for c in i.citations) == ["alpha", "beta"]  # and not calls
     with pytest.raises(AgentFileError, match=r"evidence 1, query filter kind takes one value, not a list"):
         agent(tmp_path, "parts/article.md", "evidence:\n  - query: { from: facts, kind: [gamma] }\n")
+
+
+def test_each_form_of_about_reads_the_facts_of_what_it_names_and_no_other(tmp_path: Path) -> None:
+    from cerebro.connector import Record
+    from cerebro.fakes import FakeExtraction, MemoryStore
+    from cerebro.lookup import StoreLookup
+
+    store, extraction = MemoryStore(), FakeExtraction()
+    for id, keys in (("things/a", {"project": ["Atlas"]}), ("things/b", {"project": ["Vega"]}),
+                     ("parts/x", {"code": ["P1"]})):
+        store.create(Identity(id, id.split("/")[0], id, keys))
+    store.set_field("things/a", "linked", Property(["parts/x"], Caller("you", "person"), "2026-11-01T09:00:00Z"))
+    for id, keys in (("atlas", {"project": ["Atlas"]}), ("vega", {"project": ["Vega"]}), ("p1", {"code": ["P1"]}),
+                     ("loose", {})):
+        extraction.extract(Record(id=id, source="notes", revision="1", at="2026-11-01T09:00:00Z",
+                                  body=f"The {id} note.", keys=keys))
+    lookup = StoreLookup(store, extraction)
+
+    def read(line: str) -> tuple[list[str], list[str]]:
+        [entry] = gather(agent(tmp_path, "things/subagents/part.md", f"evidence:\n  - {line}\n"), lookup, {},
+                         this="things/a")
+        return sorted(c.source for c in entry.citations if c.kind == "fact"), entry.lines
+
+    assert read("facts: { about: this }")[0] == ["atlas"]
+    assert read("facts: {}")[0] == ["atlas", "loose", "p1", "vega"]  # about nothing named: everything
+    assert read("facts: { about: things/b }")[0] == ["vega"]
+    assert read("facts: { about: [things/b, parts/x] }")[0] == ["p1", "vega"]
+    assert read("facts: { about: things/* }")[0] == ["atlas", "vega"]
+    assert read("facts: { about: this.linked }")[0] == ["p1"]
+    assert read("facts: { about: { project: Vega } }")[0] == ["vega"]
+    assert read("query: { from: facts, about: [this, this.linked] }")[0] == ["atlas", "p1"]
+    assert read("articles: [things/b]")[0] == ["vega"]  # an articles line gives each article's facts
+    nothing, said = read("facts: { about: things/none }")
+    assert nothing == [] and said[-1].startswith("about things/none names no article")
 
 
 def test_an_article_about_another_reads_it_its_fields_and_its_summary_and_a_limit_is_said(tmp_path: Path) -> None:
@@ -314,7 +350,7 @@ def test_files_load_whole_and_a_line_with_no_article_to_run_on_is_refused(tmp_pa
     entry = gather(reader, StandIn([], {}), {}, root=tmp_path)[0]
     assert entry.lines == ["### File workspace.md\n\nWho this workspace is for.",
                            "### File skills/prep/SKILL.md\n\nPrepare a call."]
-    writer = agent(tmp_path, "things/article.md", "evidence:\n  - facts: {}\n")
+    writer = agent(tmp_path, "things/article.md", "evidence:\n  - facts: { about: this }\n")
     with pytest.raises(EvidenceError, match="was given none: run it on an article"):
         gather(writer, StandIn([], {}), {})
     odd = agent(tmp_path, "notes/weekly.md", "evidence:\n  - usage: { account: this }\n")

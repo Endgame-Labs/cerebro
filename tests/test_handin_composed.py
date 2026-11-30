@@ -214,7 +214,7 @@ def test_a_pass_where_one_subagent_fails_and_another_returns_lands_nothing_and_c
 @pytest.mark.parametrize("alpha", ["fail", "write"])
 def test_agents_run_goes_past_an_article_with_nothing_to_cite_and_counts_every_failure(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, alpha: str) -> None:
-    writer = ("---\nevidence:\n  - facts: { window: last_365_days }\nheartbeat: [change]\n---\n\nWrite the thing.\n\n"
+    writer = ("---\nevidence:\n  - facts: { about: this, window: last_365_days }\nheartbeat: [change]\n---\n\nWrite the thing.\n\n"
               "# Output\n\n## Summary\n")
     w = Workspace(tmp_path / "w", monkeypatch, {"agents/things/article.md": writer,
                                                        "agents/things/curator.md": CURATOR},

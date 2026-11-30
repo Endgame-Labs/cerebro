@@ -29,7 +29,7 @@ YOU = Caller("you", "person")
 AGENT = """\
 ---
 evidence:
-  - facts: {}
+  - facts: { about: this }
 heartbeat: [change]
 ---
 

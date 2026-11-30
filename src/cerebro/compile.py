@@ -155,24 +155,29 @@ def agent_surface(lookup: Lookup, caller: Caller, seen: list[Fact | Article] | N
     is added to `seen`, when given: a run may cite what its tools returned, as it may its evidence."""
 
     def query(source: str, filters: dict[str, Any] | None = None, limit: int = 50) -> dict[str, Any]:
-        """Search or filter the articles of a collection, the facts, or a log, by their fields. A fact or an
-        article it returns may be cited by its id, as evidence is."""
-        result = lookup.query(caller, source, filters, limit=limit)
+        """Search or filter the articles of a collection, the facts, or a log, by their fields. On facts, about names
+        what they are about: an article's path, a list or a glob of paths, or keys such as {"project": "Atlas"}, and
+        source one source or a list. matching ranks what the filters keep by what it discusses, best first, and
+        drops nothing. A fact or an article it returns may be cited by its id, as evidence is."""
+        filters = dict(filters or {})
+        matching = filters.pop("matching", None)
+        result = lookup.query(caller, source, filters, matching=None if matching is None else str(matching),
+                              limit=limit)
         if seen is not None:
             seen.extend(item for item in result.items if isinstance(item, (Fact, Article)))
         return outside(result)
 
-    def read(ids: list[str], about: str | None = None) -> dict[str, Any]:
+    def read(ids: list[str], matching: str | None = None) -> dict[str, Any]:
         """Articles whole, each as its text with the ids it cites in place and the facts learned since it was last
         written, and facts asked for by id, for up to 20 ids: read a fact by the id an article's text names for its
-        words. about gives an article's facts that hold its words. An article or a fact whose id it returns may be
-        cited by it."""
-        got = lookup.read(caller, ids, about, linked=False)
+        words. matching gives an article's facts, those that discuss its words first, and drops none. An article or
+        a fact whose id it returns may be cited by it."""
+        got = lookup.read(caller, ids, matching, linked=False)
         shown = outside(got)
         if seen is not None:
             said = json.dumps(shown)
             seen.extend(got.articles)
-            seen.extend(f for f in lookup.read(caller, ids, about).facts if f.id in said)
+            seen.extend(f for f in lookup.read(caller, ids, matching).facts if f.id in said)
         return shown
 
     return [query, read]

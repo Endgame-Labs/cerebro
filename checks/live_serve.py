@@ -343,7 +343,7 @@ def api_half(url: str, token: str, origins: tuple[str, str] | None) -> None:
           "GET /api/v1 lists the six operations with the schemas MCP gives", ", ".join(sorted(schemas)))
     replies: list[httpx.Response] = []
     for op, args in (("find", {"name": "Launch"}), ("query", {"from": "facts", "limit": 5}),
-                     ("read", {"ids": [ARTICLE], "about": "launch"})):
+                     ("read", {"ids": [ARTICLE], "matching": "launch"})):
         for _ in range(3):  # a pass under serve may land between the two calls: ask both again
             over_api, over_mcp, answered = both(base, url, token, op, args)
             if over_api == over_mcp:

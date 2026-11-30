@@ -175,7 +175,7 @@ REFUSED = [
      "line 3: rendered: 0x10 takes kind, style, show and place, not stile"),
     ("reports/a.md", "model: { provider: fireworks, model: x, 1: a, z: b }\n", "line 2: model: has '1', which is not a key"),
     ("reports/a.md", "evidence:\n  - script: [scripts/a.sh]\n", "line 3: evidence 1, script takes run, the script's path"),
-    ("reports/a.md", "evidence:\n  - facts: {}\n  - script:\n", "line 4: evidence 2, script takes run, the script's path"),
+    ("reports/a.md", "evidence:\n  - facts: { about: this }\n  - script:\n", "line 4: evidence 2, script takes run, the script's path"),
     ("reports/a.md", "min_grounding: high\n", "line 2: min_grounding is 'high': write a number from 0 to 1"),
 ]
 
@@ -280,7 +280,7 @@ def test_an_evidence_line_of_the_wrong_shape_is_refused_with_its_line(tmp_path: 
 def test_an_app_kind_takes_a_map_of_the_arguments_its_function_takes(tmp_path: Path) -> None:
     path = tmp_path / "reports" / "weekly.md"
     path.parent.mkdir()
-    path.write_text("---\nheartbeat: [change]\nevidence:\n  - facts: {}\n  - usage: projects\n---\nReport.\n",
+    path.write_text("---\nheartbeat: [change]\nevidence:\n  - facts: { about: this }\n  - usage: projects\n---\nReport.\n",
                     encoding="utf-8")
     assert refusal(path, tmp_path) == refusal(path, tmp_path, ["facts", "usage"]) == (
         "agents/reports/weekly.md: line 5: evidence 2, usage takes a map of the arguments its function takes, not "

@@ -103,7 +103,7 @@ show at work gets one article here, keyed by their own address as email. Nobody 
 """
 TEAM_ARTICLE = """---
 evidence:
-  - facts: { window: last_90_days }
+  - facts: { about: this, window: last_90_days }
 ---
 
 Write what this colleague did lately and what they owe, from their facts.

@@ -450,10 +450,9 @@ def test_a_query_takes_its_filters_and_reads_its_top_articles_and_says_when_it_r
     assert report.scored[0].read == ["projects/brightpine"] and report.score == 1.0
     both = run(stand_in(), replace(suite, probes=[replace(open_only, filters={}, top=2)]), clock=lambda: NOW)
     assert len(both.scored[0].read) == 2
-    none = run(stand_in(), replace(suite, probes=[replace(open_only, matching="pricing", filters={})]),
-               clock=lambda: NOW)
-    assert none.scored[0].misses[0].why == ("query of projects read no article: matching 'pricing' matched none of "
-                                            "the 3 articles of projects: try other words, or fewer filters")
+    none = run(stand_in(), replace(suite, probes=[replace(open_only, filters={"stage": "won"})]), clock=lambda: NOW)
+    assert none.scored[0].misses[0].why.startswith("query of projects read no article: no article of projects holds "
+                                                   "stage: won")
     missing = run(stand_in(), replace(suite, probes=[replace(suite.probes[4], target=["projects/nope"])]),
                   clock=lambda: NOW)
     assert missing.scored[0].misses[0].why == "read projects/nope gave no article: missing projects/nope"

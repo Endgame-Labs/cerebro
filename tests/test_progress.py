@@ -70,7 +70,7 @@ class _PaidJudge(FakeDecider):
 
 COMPOSER = ("---\nmodel: { provider: fireworks, model: kimi-k3 }\nsubagents: [risks]\n---\n\n"
             "A brief on the Otter launch.\n\n# Composing\n\nJoin the parts as they stand.\n")
-RISKS = ("---\nevidence:\n  - facts: { window: last_90_days }\nheartbeat: [change]\n---\n\n"
+RISKS = ("---\nevidence:\n  - facts: { about: this, window: last_90_days }\nheartbeat: [change]\n---\n\n"
          "Name the risks to the Otter launch.\n\n# Output\n\n## Risks\n")
 
 

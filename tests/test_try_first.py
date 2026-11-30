@@ -433,7 +433,7 @@ def test_a_run_by_hand_links_the_facts_first_and_both_commands_do_the_same(tmp_p
     told = Record(id="n1", source="notes", revision="1", at="2026-11-16T08:00:00Z",
                   body="Alpha shipped its first part.", fields={"subject": "Alpha"}, keys={"thing": ["alpha"]})
     w = Workspace(tmp_path, monkeypatch, told)
-    agent_file(tmp_path, "things/article", "  - facts: {}\n", "Sum up each thing.")
+    agent_file(tmp_path, "things/article", "  - facts: { about: this }\n", "Sum up each thing.")
     before = w.snapshot()
     shown_ = w.run("agents", "run", "things/article", "alpha", "--show-prompt")
     dry = w.run("compile", "--dry-run", "--article", "things/alpha")

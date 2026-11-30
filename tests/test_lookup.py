@@ -42,12 +42,11 @@ def _spoken() -> tuple[StoreLookup, FakeExtraction]:
     return StoreLookup(MemoryStore(), extraction, clock=lambda: NOW), extraction
 
 
-def test_read_ranks_a_word_said_whole_before_one_it_starts_before_a_speakers_name() -> None:
+def test_read_with_matching_gives_an_articles_facts_best_first_and_drops_none() -> None:
     lookup, _ = _spoken()
     lookup.store.create(Identity("deals/renewal", "deals", "Renewal", DESK))
-    read = lookup.read(YOU, "deals/renewal", about="case")
-    assert [f.record for f in read.facts] == ["call-2", "call-1", "call-3"]  # whole, then casework, then by name
-    assert [f.record for f in lookup.read(YOU, "deals/renewal", about="prices").facts] == ["call-1"]  # pric-
+    read = lookup.read(YOU, "deals/renewal", matching="casework")
+    assert [f.record for f in read.facts] == ["call-1", "call-3", "call-2"]  # what it found, then the rest, newest first
 
 
 def test_a_query_of_facts_keeps_a_speaker_by_the_whole_name_and_says_why_a_side_matched_nothing() -> None:

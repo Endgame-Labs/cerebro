@@ -51,7 +51,7 @@ EDIT = ("local/2026-11-16-launch-risks.md",
         "Tomas Weber said both refund issues are fixed, and the payments review was signed off on 17 November.\n")
 AGENT = """---
 evidence:
-  - facts: { window: last_90_days }
+  - facts: { about: this, window: last_90_days }
 heartbeat: [change]
 ---
 

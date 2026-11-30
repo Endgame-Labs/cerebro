@@ -611,7 +611,7 @@ def test_a_note_no_article_has_a_key_of_stays_unread_with_no_curator_and_is_read
     (tmp_path / "agents" / "projects").mkdir(parents=True)
     (tmp_path / "settings.yaml").write_text("{}\n")
     (tmp_path / "agents" / "projects" / "launch.md").write_text(
-        "---\nevidence:\n  - facts: { window: last_90_days }\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n")
+        "---\nevidence:\n  - facts: { about: this, window: last_90_days }\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n")
     note = Record(id="local/sync.md", source="local", revision="1", at="2026-11-12", keys={"project": ["Launch"]},
                   carried=["project"], body="Priya Raman moved the launch.")
     other = Record(id="local/other.md", source="local", revision="1", at="2026-11-12", keys={"project": ["Orion"]},
@@ -878,7 +878,7 @@ def test_a_record_deleted_at_its_source_leaves_its_article_in_the_working_set_an
     (tmp_path / "agents" / "things").mkdir(parents=True)
     (tmp_path / "settings.yaml").write_text("{}\n")
     (tmp_path / "agents" / "things" / "article.md").write_text(
-        "---\nevidence:\n  - facts: {}\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n")
+        "---\nevidence:\n  - facts: { about: this }\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n")
     part = Record(id="P1", source="parts", revision="1", at="2026-11-10T09:00:00Z", body="Alder ships in May.",
                   keys={"part_id": ["P1"]})
     source, runs = FakeConnector("parts", [part]), []
@@ -1395,7 +1395,7 @@ def test_a_field_its_record_no_longer_gives_is_shown_retired_to_the_articles_wri
 
     (tmp_path / "settings.yaml").write_text("{}\n")
     (tmp_path / "agents" / "things").mkdir(parents=True)
-    (tmp_path / "agents" / "things" / "article.md").write_text("---\nevidence:\n  - facts: {}\n---\n\nWrite it.\n")
+    (tmp_path / "agents" / "things" / "article.md").write_text("---\nevidence:\n  - facts: { about: this }\n---\n\nWrite it.\n")
     part = Record(id="P1", source="parts", revision="1", at="2026-11-10T09:00:00Z", body=None,
                   keys={"part_id": ["P1"]}, fields={"phase": "draft", "owner": "Ada"}, extract="records")
     source = FakeConnector("parts", [part])
@@ -1606,7 +1606,7 @@ def test_a_record_an_article_a_curator_admits_mid_pass_has_a_key_of_is_read_befo
     (tmp_path / "agents" / "people" / "curator.md").write_text(
         CURATOR.format(authority=ALL, extra="", prompt="Keep the people.").replace("[change]", "[daily]"))
     (tmp_path / "agents" / "people" / "article.md").write_text(
-        "---\nevidence:\n  - facts: {}\nheartbeat: [change]\n---\n\nWrite it.\n\n# Output\n\n## Summary\n")
+        "---\nevidence:\n  - facts: { about: this }\nheartbeat: [change]\n---\n\nWrite it.\n\n# Output\n\n## Summary\n")
     note = Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z", keys={"email": ["kim@vale.example"]},
                   carried=["email"], body="Kim Vale sends the plan.")
     notes, run = FakeConnector("notes", [note] if when == "listed before" else []), Both()

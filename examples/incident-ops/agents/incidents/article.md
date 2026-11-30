@@ -1,6 +1,6 @@
 ---
 evidence:
-  - facts: { window: last_365_days }
+  - facts: { about: this, window: last_365_days }
 heartbeat: [change, manual]
 ---
 

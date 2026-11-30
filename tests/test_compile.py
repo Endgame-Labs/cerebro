@@ -657,6 +657,22 @@ def test_a_composer_stopped_by_the_cap_leaves_the_paid_drafts_standing(tmp_path:
     assert compiled.run.status == "budget spent" and "did not run to its end" in compiled.notes[0]
 
 
+def test_a_matching_line_at_the_extraction_cap_waits_and_is_no_failed_run(tmp_path: Path) -> None:
+    from cerebro.budget import BudgetSpent, Caps, Ledger, Metered
+    from cerebro.facts import Extracted
+    from cerebro.models import ModelSpec
+
+    now, model = datetime(2026, 11, 16, 9, 0, tzinfo=UTC), ModelSpec("fireworks", "glm-5p3-flash")
+    store, _, _, common = setup(tmp_path)
+    ledger = Ledger(store, Caps(extraction=0.01))
+    ledger.record("extraction", now, model, Extracted([], input_tokens=10_000_000))
+    common["lookup"] = StoreLookup(store, Metered(FakeExtraction(), ledger, model, lambda: now))
+    searcher = replace(AGENT, evidence=[EvidenceLine("facts", {"matching": "budget"})])
+    with pytest.raises(BudgetSpent):
+        compile_article(searcher, agent_run=ScriptedRun(lambda p: {"Summary": "s"}), clock=lambda: now, **common)
+    assert store.rows("agent-runs") == []  # it waits for the cap, with no failed gather to back off from
+
+
 def test_an_agents_override_replaces_the_value_its_field_held_its_curators_too(tmp_path: Path) -> None:
     from cerebro.article import Property
 
@@ -1019,7 +1035,7 @@ def test_what_subagents_returned_is_kept_as_material_that_no_query_read_search_l
 
     lookup, you = StoreLookup(store, FakeExtraction()), Caller("you", "person")
     assert lookup.query(you, "", matching="Zebrafish Quokka").items == []
-    assert lookup.query(you, "briefs", matching="Zebrafish").items == []
+    assert lookup.query(you, "briefs", matching="Zebrafish").warnings[0].startswith("matching 'Zebrafish' matched none")
     shown = [outside(lookup.query(you, "briefs")), outside(lookup.read(you, ["briefs/alder"]))]
     shown += [[row.data for row in store.rows(log)] for log in LOGS]
     reader = workspace(tmp_path, {"digests/index.md": "---\nevidence:\n  - articles: [briefs]\n---\n\nList them.\n"})

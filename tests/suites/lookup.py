@@ -184,9 +184,7 @@ def test_retract_takes_back_a_tell_and_what_it_gave(parts: tuple[Lookup, Store])
 
 def test_query_with_matching_ranks_by_what_the_items_discuss(lookup: Lookup) -> None:
     result = lookup.query(YOU, "projects", matching="moved")
-    assert result.items[0].identity.id == "projects/apollo"
-    assert result.count == 1 and lookup.query(YOU, "projects", {"stage": "open"}, matching="moved").count == 1
-    assert lookup.query(YOU, "projects", {"stage": "closed"}, matching="moved").count == 0
+    assert result.items[0].identity.id == "projects/apollo" and result.count == lookup.query(YOU, "projects").count
 
 
 def test_query_with_matching_and_no_from_searches_articles_and_facts_as_one_list(lookup: Lookup) -> None:
@@ -223,20 +221,6 @@ def test_read_gives_each_article_the_facts_it_reads_with_quotes_and_when_it_was_
     assert result.compiled_at == {"projects/vega": "2026-10-30T09:00:00+00:00",
                                   "projects/apollo": "2026-10-30T09:00:00+00:00"}
     assert result.facts_since_compiled == {"projects/vega": 1, "projects/apollo": 1}  # said after both were written
-
-
-def test_read_with_about_keeps_the_facts_that_hold_its_words(parts: tuple[Lookup, Store]) -> None:
-    lookup, _ = parts
-    fact = lookup.query(YOU, "facts", {"record": "memo-1"}).items[0]
-    assert lookup.read(YOU, ["projects/apollo"], about="the reviews").facts == [fact]
-    missed = lookup.read(YOU, ["projects/apollo"], about="rev")
-    assert missed.facts == [] and missed.linked == {"projects/apollo": []}
-    assert missed.warnings == [("about 'rev' did not match the one fact of projects/apollo, which holds 'review': "
-                                "about matches a word of three letters whole, and a longer word by its start")]
-    assert "holds no word to search by" in lookup.read(YOU, [fact.id], about="AI").warnings[0]
-    assert lookup.read(YOU, [fact.id], about="budget").warnings == [f"about 'budget' did not match fact {fact.id}"]
-    assert lookup.read(YOU, ["projects/apollo"], about="moved").warnings == []
-    assert lookup.read(YOU, ["memo-1"], about="march").facts == [fact]  # a record's facts, by its id
 
 
 def test_a_date_field_takes_a_window_and_a_collection_comes_newest_first_by_it(parts: tuple[Lookup, Store]) -> None:

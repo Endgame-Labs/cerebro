@@ -1,6 +1,6 @@
 ---
 evidence:
-  - facts: {}   # every fact of this deal, whatever its date: a deal untouched for a year still gives its fields
+  - facts: { about: this, window: all }   # every fact of this deal, whatever its date: a deal untouched for a year still gives its fields
 heartbeat: [change, manual]
 ---
 

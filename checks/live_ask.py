@@ -48,7 +48,7 @@ NOTES = {
 # The agent's own words lead its model to answer in its reply, not with its hand-in, so the run reaches the ask.
 AGENT = """---
 evidence:
-  - facts: { window: last_90_days }
+  - facts: { about: this, window: last_90_days }
 heartbeat: [change]
 ---
 

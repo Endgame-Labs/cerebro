@@ -1,6 +1,6 @@
 ---
 evidence:
-  - facts: { classes: [goal, use_case, next_step, action_item, timeline], window: last_180_days }
+  - facts: { about: this, classes: [goal, use_case, next_step, action_item, timeline], window: last_180_days }
 heartbeat: [change, manual]
 ---
 

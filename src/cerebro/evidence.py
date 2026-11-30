@@ -1,9 +1,9 @@
 """Evidence: what code gathers for an agent from its file's evidence lines, before the model starts.
 
-Each line is one entry, read through `Lookup` as that agent. `query` and `facts` are queries, `facts` of the article
-the run writes. `articles` reads articles by path, a collection by its folder, or the article `this` or a field of
-it names, each with its facts, or as its `summary` or `text_only`. `left` gives the articles a query
-returned at the agent's last kept write and returns no more. `files` reads whole files of the workspace, `script`
+Each line is one entry, read through `Lookup` as that agent. `query` and `facts` are queries, `facts` of the facts
+of what its `about` names, or of every fact with none. `articles` reads articles by path, a collection by its folder,
+or the article `this` or a field of it names, each with its facts, or as its `summary` or `text_only`. `left` gives
+the articles a query returned at the agent's last kept write and returns no more. `files` reads whole files of the workspace, `script`
 what a program in its folder prints, `sql` the rows of one read-only query of a database source, whose address and
 login live in the source's file and the secrets store, never in the agent file. `held` lists the records held for a
 curator. An app adds a kind with `@evidence("name")`. A window word such as `last_14_days` goes to the lookup as
@@ -422,7 +422,11 @@ def _marked(item: Item, mark: str | None) -> Item:
 
 
 def _describe(args: dict[str, Any]) -> str:
-    return ", ".join(f"{k} {', '.join(map(str, v)) if isinstance(v, list) else v}" for k, v in args.items())
+    def shown(value: Any) -> str:
+        return ", ".join(map(str, value)) if isinstance(value, list) else json.dumps(value) if isinstance(value, dict) \
+            else str(value)
+
+    return ", ".join(f"{k} {shown(v)}" for k, v in args.items())
 
 
 def _id(value: str) -> str:
@@ -1151,6 +1155,7 @@ class _Gatherer:
     def query(self, n: int, line: EvidenceLine, source: str, filters: dict[str, Any], spelled: str) -> Evidence:
         limit = None
         filters, order_by = _ordered(filters)
+        matching = filters.pop("matching", None)
         resolved: dict[str, Any] = {}
         for key, value in filters.items():
             if str(key).lower() == "limit":
@@ -1171,8 +1176,8 @@ class _Gatherer:
         windowed = any(is_window(v) for v in filters.values())
         on = f", as of {_day(pinned(self.now))}" if windowed and self.now else ""
         heading = spelled[:1].upper() + spelled[1:] + on
-        result = self.lookup.query(self.caller, source, resolved, order_by=order_by, descending=order_by is not None,
-                                   limit=limit)
+        result = self.lookup.query(self.caller, source, resolved, matching=None if matching is None else str(matching),
+                                   order_by=order_by, descending=order_by is not None, limit=limit)
         entry = Evidence(heading, spelled=spelled)
         items = list(result.items)
         entry.items = [self.fact(thing, result) if isinstance(thing, Fact) else
@@ -1181,8 +1186,9 @@ class _Gatherer:
             entry.counted = [_item(row) for row in (self.others_row(source, row) for row in items) if row]
         unread = result.count - len(items)
         if unread > 0 and limit is not None:
-            entry.notes.append(f"filtered by what this entry names and kept by its limit the newest {len(items)} of "
-                               f"the {result.count} it matched, so {unread} were not read")
+            entry.notes.append(f"filtered by what this entry names and kept by its limit the "
+                               f"{'best' if result.best_first else 'newest'} {len(items)} of the {result.count} it "
+                               f"matched, so {unread} were not read")
         elif unread > 0:
             entry.notes.append(f"{unread} more matched and were not returned: query with a narrower filter to read "
                                "them")
@@ -1195,8 +1201,8 @@ class _Gatherer:
         shown = {k: v for k, v in args.items() if not (k == "latest" and every)}
         spelled = "facts" + (f", {_describe(shown)}" if shown else "") + (
             ", every revision of each record" if every else "")
-        entry = self.query(n, line, "facts", {"about": "this", **args}, spelled)
-        if args.get("about", "this") == "this" and self.this is not None:
+        entry = self.query(n, line, "facts", args, spelled)
+        if args.get("about") == "this" and self.this is not None:
             entry.notes += self.retired(self.this)
         return entry
 

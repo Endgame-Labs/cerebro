@@ -91,7 +91,7 @@ def test_an_agents_read_it_cannot_answer_comes_back_as_a_refusal_and_the_run_goe
     from cerebro.run import answered
 
     _, read = agent_surface(workspace.lookup, Caller("accounts/subagents/stakeholders", "agent"), [])
-    assert answered(read, [], about="Tidewater Freight") == {
+    assert answered(read, [], matching="Tidewater Freight") == {
         "refused": "read: ids is empty: pass at least one article id, such as notes/weekly"}
 
 

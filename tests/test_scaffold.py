@@ -238,6 +238,6 @@ def test_a_workspace_that_holds_the_how_to_skills_loads(
         (root / "skills" / name / "SKILL.md").write_text((DOCS / "skills" / name / "SKILL.md").read_text())
     (root / "agents" / "projects").mkdir(parents=True)
     (root / "agents" / "projects" / "harbor.md").write_text(
-        "---\nevidence:\n  - facts: { window: last_90_days }\n---\n\nWrite it.\n\n# Output\n\n## Now\n")
+        "---\nevidence:\n  - facts: { about: this, window: last_90_days }\n---\n\nWrite it.\n\n# Output\n\n## Now\n")
     project = load(root)
     assert project.refused == [] and [a.id for a in project.agents] == ["projects/harbor"]

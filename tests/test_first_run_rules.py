@@ -597,7 +597,7 @@ def test_a_list_that_would_make_an_article_while_its_collection_compiles_decides
 
     root = lay_out_workspace(tmp_path)
     (root / "agents" / "things" / "article.md").write_text(
-        "---\nevidence:\n  - facts: { window: last_90_days }\n---\n\n# Instructions\n\nWrite it.\n")
+        "---\nevidence:\n  - facts: { about: this, window: last_90_days }\n---\n\n# Instructions\n\nWrite it.\n")
     script = Script({"things/curator": [by_record("T1"), by_record("T2")], "parts/curator": []})
     with open_it(root, script) as workspace:
         run(workspace, choose=None, say=lambda line: None)

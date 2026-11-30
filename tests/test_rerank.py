@@ -123,7 +123,8 @@ def test_with_no_search_setting_a_search_makes_no_decider_call_and_keeps_its_sea
     result = made.lookup.query(YOU, "", matching="budget")
     assert made.lookup.rerank is None and decider.asked == []
     assert ids(result, word) == FUSED and result.warnings == []
-    assert ids(made.lookup.query(YOU, "projects", matching="budget"), word) == ["projects/cedar", "projects/alder"]
+    assert ids(made.lookup.query(YOU, "projects", matching="budget"), word) == ["projects/cedar", "projects/alder",
+                                                                                "projects/birch"]
     assert decider.asked == []
 
 
@@ -180,8 +181,9 @@ def test_a_tie_keeps_the_search_order_and_a_collection_and_the_facts_are_reranke
     assert ids(lookup.query(YOU, "", matching="budget"), word) == FUSED  # every score ties
     store = fill(desk())
     lookup, word, _ = reranked(store, ByWord({"March": 0.9, "closed": 0.1, "third": 0.9}))
-    assert ids(lookup.query(YOU, "projects", matching="budget"), word) == ["projects/alder", "projects/cedar"]
-    assert ids(lookup.query(YOU, "facts", matching="budget"), word) == ["Alder", "Birch"]  # Birch is first unranked
+    assert ids(lookup.query(YOU, "projects", matching="budget"), word) == ["projects/alder", "projects/cedar",
+                                                                                "projects/birch"]
+    assert ids(lookup.query(YOU, "facts", matching="budget"), word) == ["Alder", "Birch", "lunch"]  # Birch is first unranked
 
 
 # -- the cap and the ledger ------------------------------------------------------------------------------------------
@@ -269,7 +271,8 @@ def test_a_failing_decision_and_a_broken_one_each_give_the_search_order_with_a_n
         assert ids(result, word) == FUSED and len(decider.asked) == 1
         assert result.warnings[0].startswith("the best matches are in search order, not re-ranked: the decision "
                                              "model failed: ") and said in result.warnings[0]
-        assert ids(lookup.query(YOU, "projects", matching="budget"), word) == ["projects/cedar", "projects/alder"]
+        assert ids(lookup.query(YOU, "projects", matching="budget"), word) == [
+            "projects/cedar", "projects/alder", "projects/birch"]
 
 
 def test_a_passage_left_unscored_leaves_the_search_order_with_a_note() -> None:
@@ -599,4 +602,4 @@ def test_the_json_api_and_mcp_give_one_re_ranked_order_for_one_search(tmp_path: 
         over_api = client.post("/api/v1/query", json=args, headers={"Authorization": f"Bearer {token}"}).json()
         over_mcp = Session(client, token).call("query", args)["structuredContent"]
     order = [item["id"] for item in over_api["items"]]
-    assert over_api == over_mcp and order == ["projects/cedar", "projects/alder"]  # the model's order, not the search's
+    assert over_api == over_mcp and order[:2] == ["projects/cedar", "projects/alder"]  # the model's order, not the search's

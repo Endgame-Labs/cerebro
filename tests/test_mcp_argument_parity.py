@@ -142,7 +142,8 @@ ARGUMENT_CASES = [("query", {"from": "projects", "limit": "5"}, False), ("query"
          ("decide", {"accept": [{"id": "p_nosuch", "reason": None}]}, False), ("decide", {"accept": None}, False),
          ("decide", {"accept": [None, "p_nosuch"]}, False), ("tell", {"text": "   ", "target": None}, False),
          ("read", {"ids": "projects/apollo"}, False), ("read", {"ids": '["projects/apollo"]'}, False),
-         ("decide", {"accept": '["p_nosuch"]'}, False), ("read", {"ids": ["projects/apollo"], "about": None}, False),
+         ("decide", {"accept": '["p_nosuch"]'}, False), ("read", {"ids": ["projects/apollo"], "matching": None}, False),
+         ("read", {"ids": ["projects/apollo"], "about": "review"}, True),
          ("find", {"name": None}, False), ("retract", {"id": None}, False), ("tell", {"text": None}, False),
          ("read", {"ids": None}, False)]
 

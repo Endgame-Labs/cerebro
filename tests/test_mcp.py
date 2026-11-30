@@ -79,10 +79,10 @@ def test_an_outside_agent_sees_each_tool_with_the_arguments_and_wording_the_docs
     assert tools["query"].description.startswith("Search or filter: which articles or lines, and how many?")
     assert tools["find"].description.startswith("Which article is this?")
     assert tools["read"].description.startswith("What's in these articles?")
-    assert {"from", "limit", "offset", "window"} <= set(tools["query"].input_schema["properties"])
+    assert {"from", "limit", "offset", "window", "about", "source"} <= set(tools["query"].input_schema["properties"])
     assert "required" not in tools["query"].input_schema  # from is optional: matching alone searches everything
     assert tools["query"].input_schema["additionalProperties"] is True
-    assert set(tools["read"].input_schema["properties"]) == {"ids", "about"}
+    assert set(tools["read"].input_schema["properties"]) == {"ids", "matching"}
     assert set(tools["find"].input_schema["properties"]) == {"name"}
 
 
@@ -142,6 +142,23 @@ def test_the_request_log_keeps_each_argument_sent_and_cuts_a_long_one_at_one_kib
     cut, zero = (row.data["args"] for row in workspace.store.rows("mcp-requests"))
     assert cut["name"].endswith("… (1800 bytes)") and len(cut["name"].split("…")[0].encode()) == 1024
     assert zero == {"from": "projects", "limit": 0}
+
+
+def test_a_facts_query_takes_about_as_keys_and_source_as_a_list_and_reads_all_time_with_no_window(
+        tmp_path: Path) -> None:
+    workspace = workspace_at(tmp_path / "workspace")
+    for id, source, at, keys in (("call-1", "calls", "2026-11-10T09:00:00Z", {"project": ["Atlas"]}),
+                                 ("mail-1", "mail", "2026-04-01T09:00:00Z", {})):
+        workspace.extraction.extract(Record(id=id, source=source, revision="1", at=at, body=f"The {id} said so.",
+                                            keys=keys))
+
+    async def calls(client: Client) -> list[Any]:
+        return [await client.call_tool("query", {"from": "facts", **filters}) for filters in (
+            {"about": {"project": "Atlas"}}, {"source": ["calls", "mail"]}, {"source": "mail"})]
+
+    keyed, listed, old = (sorted(i["record"] for i in reply.structured_content["items"])
+                          for reply in over_mcp(workspace, calls))
+    assert keyed == ["call-1"] and listed == ["call-1", "mail-1"] and old == ["mail-1"]  # 230 days back
 
 
 def test_a_facts_query_that_matches_nothing_names_the_filters_that_left_none(tmp_path: Path) -> None:
@@ -330,7 +347,7 @@ def test_no_reply_or_error_of_any_tool_echoes_a_token_a_client_sent(tmp_path: Pa
     asked = [("find", {"name": token}), ("read", {"ids": [token]}), ("query", {"from": token}),
              ("query", {"from": "projects", token: "open"}), ("decide", {"accept": [token]}),
              ("retract", {"id": token}), ("tell", {"text": "x", "as": token}),
-             ("query", {"from": "mcp-requests", "limit": token}), ("read", {"ids": [token], "about": {"a": token}}),
+             ("query", {"from": "mcp-requests", "limit": token}), ("read", {"ids": [token], "matching": {"a": token}}),
              ("nosuch", {"x": token})]
 
     async def calls(client: Client) -> list[Any]:
