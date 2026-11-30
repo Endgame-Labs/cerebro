@@ -514,8 +514,10 @@ def test_the_first_run_previews_its_days_and_reads_the_rest_once_its_list_is_app
     older = account("001O", "Alder Works", "alder.example", at="2026-10-19T09:00:00Z")  # 30 days before
     script = Script({"things/curator": ADMITS[:1]})
     with open_it(lay_out_workspace(tmp_path), script, [recent, older]) as workspace:
-        assert run(workspace, choose=None).waits  # off a terminal, the list waits
+        events: list[Any] = []
+        assert run(workspace, choose=None, on=events.append).waits  # off a terminal, the list waits
         assert {f.record for f in workspace.extraction.facts()} == {"001A"} and script.shown["things/curator"]
+        assert [e.total for e in events if (e.stage, e.kind) == ("read", "end")] == [1]  # what it read, of 2 listed
         workspace.run_once()  # a pass while the list waits reads the preview alone
         assert [r.id for r in workspace.store.unread("crm")] == ["001O"]
         LocalApproval(workspace).apply(Choices([[row.id] for row in LocalApproval(workspace).pile().rows()]))

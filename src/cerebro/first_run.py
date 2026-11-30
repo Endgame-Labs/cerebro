@@ -746,7 +746,7 @@ def _discover(workspace: Cerebro, session: dict[str, Any], tell: Callable[[str],
              "compiled until you decide")
         _emit(workspace, "read", "start")
         result = run_pass(workspace, agents=False, on=_heard(workspace))
-        _emit(workspace, "read", "end", total=sum(result.listed.values()))
+        _emit(workspace, "read", "end", total=result.read)  # what the preview read, not all that was listed
         for name, listed in result.listed.items():
             tell(f"listed    {name}: {_n(listed, 'record')}")
         for name, why in result.failed.items():
