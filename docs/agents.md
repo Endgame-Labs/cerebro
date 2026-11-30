@@ -109,9 +109,9 @@ rendered:
 |---|---|
 | `this` | Those of the article being written: those that carry one of its keys, and those told to it |
 | `projects/atlas` | Those of one article, by its path, even an archived one |
-| `[projects/atlas, projects/vega]` | Those of each article in the list |
-| `projects/*` | Those of each article in the collection |
-| `this.linked` | Those of each article a field of this one links to |
+| `[projects/atlas, projects/vega]` | Those of each article in the list, even an archived one |
+| `projects/*` | Those of each article in the collection, except an archived one |
+| `this.linked` | Those of each article a field of this one links to, except an archived one |
 | `{ project: Atlas }` | Those that carry the key |
 
 With no `about:`, a line reads every fact of its sources. In any other value, `this` means the article being written, as in `linked: this`, and `this.<field>` the articles a field of it names.
