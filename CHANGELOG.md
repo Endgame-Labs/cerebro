@@ -64,6 +64,7 @@ What changed in each release, newest first.
 - In each agent file, `articles:` on a facts line is `about:`, and an `about:` that held words is `matching:`. A writer's `- facts:` gains `about: this`.
 - A facts line with no `window:` reaches each source's default window, so write `window: all` for all time. Name the `source:` of a facts line with no `about:`, a curator's too, or it reads every source, even one under `ingest: none`.
 - Over MCP and the JSON API, `articles` is `about`, and `read`'s `about` is `matching`.
+- `record: document` in a query of facts, over MCP, the JSON API or an agent file, now finds only a record named `document`. The gtm knowledge curator's first line is now `- query: { from: facts, source: local, window: all }`, and its prompt tells a document from a call's notes.
 - A curator prompt that admits by record admits with the fetch row's name as `title` and its keys as `identity`. `slack_channels` is `slack_channel` in prompts and scripts.
 - In `settings.yaml`, `daily_usd` becomes `extraction_daily_usd` and `compilation_daily_usd`. Cerebro refuses `daily_usd` as an unknown key. A script that ran `cerebro init --daily-usd` passes `--extraction-daily-usd` and `--compilation-daily-usd`.
 

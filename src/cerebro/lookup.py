@@ -10,8 +10,7 @@ seam, and `StoreLookup` answers it over a store, the facts layer, and the kinds 
   a value, and a value may be a window, read at the lookup's clock in its time zone (see `window`). Matches come
   newest first, `count` counts them all, and `limit` and `offset` page through them. A query of `facts` holds each
   record at its latest revision, unless it says `latest: false`: then the facts earlier saves gave come too, each
-  marked `replaced`, with when a later save replaced it. `record: document` names the kind, not a record: it keeps
-  the facts of every document, as `Documents` tells one, whatever their date.
+  marked `replaced`, with when a later save replaced it.
 - `read` gives up to 20 articles whole, or facts by id or by record. An outside caller and an agent get an article's
   text and the facts last said since it was written, never all of its facts: `query` with `from: facts` and
   `about: <id>` gives those, as `reads` reads them. `matching` ranks the facts it gives by what they discuss.
@@ -495,62 +494,6 @@ def _facts_of(record: Record, mask: Callable[[str], str] | None) -> str:
                     if record.fields.get(k))
     return (f"{record.id} is a {record.source} record{named}, kept {record.at}: its text is not for agents, and its "
             f"facts are reached with query from: facts, record: {record.id}")
-
-
-# -- documents: which records a `record: document` query keeps -----------------------------------------------------
-
-DOCUMENT = "document"  # a facts query's `record: document`: the kind of record, never a record's name
-KIND_FOLDERS = {"calls": False, "emails": False, "knowledge": True, "documents": True, "docs": True}
-DOCUMENT_HEAD = 16 << 10  # how much of a file its top is read from: an email's header block, a call's first lines
-
-
-class Documents:
-    """Which records are documents, each source's kind read once.
-
-    A document is a file of a `files` source, or of a source with no file under `sources/`, cited by its path under
-    the workspace folder, that is there now. The nearest folder on its path that `KIND_FOLDERS` names, whole and in any
-    case, tells its kind: a call's notes under `calls`, an email under `emails`, a document under `knowledge`,
-    `documents` or `docs`. Any other file is told by its top: one whose header lines hold `From:` opens like an email,
-    and one that holds `Attendees:` or `Participants:` like a call's notes, and neither is a document. A record of a
-    connector, such as a call or a database row, of an app, or told to the workspace, is none."""
-
-    def __init__(self, root: Path | None):
-        self.root = root.resolve() if root is not None else None
-        self._files: dict[str, bool] = {}
-
-    def holds(self, source: str, record: str) -> bool:
-        if self.root is None or not record or not self._of_files(source):
-            return False
-        parts = record.split("/")
-        if record.startswith("/") or ".." in parts or "" in parts:
-            return False
-        path = self.root / record
-        if not path.is_file():
-            return False
-        for folder in reversed(parts[:-1]):
-            if folder.lower() in KIND_FOLDERS:
-                return KIND_FOLDERS[folder.lower()]
-        from .connectors.files import header_lines
-
-        try:
-            with path.open(encoding="utf-8", errors="replace") as file:
-                top = header_lines(file.read(DOCUMENT_HEAD))
-        except OSError:
-            return False
-        return not ({"from", "attendees", "participants"} & set(top))
-
-    def _of_files(self, source: str) -> bool:
-        """Whether a source's records take the rule of a files source: its file says `kind: files`, or there is
-        none, or it does not read."""
-        if source not in self._files:
-            from .agent import read_yaml
-
-            try:
-                data, _ = read_yaml((self.root / "sources" / f"{source}.yaml").read_text(encoding="utf-8"))  # type: ignore[operator]
-            except (OSError, UnicodeDecodeError):
-                data = None
-            self._files[source] = not isinstance(data, dict) or data.get("kind") in (None, "files")
-        return self._files[source]
 
 
 class StoreLookup(Lookup):
@@ -1081,9 +1024,8 @@ class StoreLookup(Lookup):
             raise OperationError(f"query: speaker_side takes one of {', '.join(SIDES)}, and got {side!r}: pass one")
         passed = ("record", "since")  # handed to the facts layer
         given = {k: rest.pop(k) for k in passed if k in rest and k not in windows}
-        documents = str(given.get("record", "")).strip().lower() == DOCUMENT
         read = {"source": sources[0] if sources and len(sources) == 1 else None,
-                "record": None if documents else given.get("record"), "since": given.get("since"),
+                "record": given.get("record"), "since": given.get("since"),
                 "kinds": _listed(classes), "latest": not _false(latest)}
         if about is None:
             found = self.extraction.facts(**read)
@@ -1097,9 +1039,6 @@ class StoreLookup(Lookup):
                             "article's path, a glob of paths or keys, and search by words with matching")
         if sources:
             found = [f for f in found if f.source in sources]
-        if documents:
-            told = Documents(self.root)
-            found = [f for f in found if told.holds(f.source, f.record)]
         found = [f for f in found
                  if all(inside((w,), said_last(f), self.zone) if k == "window" else holds(w, _fact_fields(f).get(k),
                                                                                            self.zone)

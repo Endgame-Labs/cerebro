@@ -1,7 +1,7 @@
 ---
 authority: { admit: false, archive: false, merge: false, split: false }   # what this curator does on its own; a kind set false, or left out, waits for you in cerebro review
 evidence:
-  - query: { from: facts, source: local, record: document, window: all }   # your documents: the facts of each file you dropped in that is no call's notes or email, whatever its date, as its latest revision gives them, loaded first
+  - query: { from: facts, source: local, window: all }   # the facts of every file in local/, whatever its date, as its latest revision gives them, loaded first
   - query: { from: facts, source: [local, gong, granola, gmail, salesforce], window: last_90_days, speaker_side: yours, limit: 80 }   # what your side said on calls and emails in the last 90 days, at most 80, the newest of each group with logged activities last, so the room stays for the turn that decides
   - query: { from: knowledge }                                    # the topics kept already, each with its name and aliases
 heartbeat: [weekly]
@@ -14,8 +14,11 @@ article, written by knowledge/article, that tells a rep how your team works
 on it today: a playbook, a policy, the answers you give in a security review.
 
 Topics come from two places in your evidence. The first is your team's
-documents, such as playbooks, guides and policies, distilled into facts. The
-other is what people on your side said on calls. Each fact's quote line
+documents, such as playbooks, guides and policies: files that say how your
+team works, which a person puts under local/knowledge/. Your evidence opens
+with the facts of every file in local/, and the notes of calls and emails
+among them are no document. The other is what people on your side said on
+calls. Each fact's quote line
 names its source record, such as
 local:record:local/knowledge/pilot-playbook-v2.md, and a quote from a call
 names who spoke. Your side is the people at the domains workspace.md lists,
