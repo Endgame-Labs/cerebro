@@ -282,7 +282,8 @@ def _session(workspace):  # type: ignore[no-untyped-def]
     return workspace.store.state(KEY) or {}
 
 
-def test_a_list_declined_with_decide_between_runs_starts_afresh_and_builds_nothing(tmp_path: Path) -> None:
+def test_a_list_declined_with_decide_between_runs_starts_afresh_builds_nothing_and_a_pass_runs_meanwhile(
+        tmp_path: Path) -> None:
     from cerebro.caller import Caller
     from cerebro.records import proposals
 
@@ -295,6 +296,7 @@ def test_a_list_declined_with_decide_between_runs_starts_afresh_and_builds_nothi
         assert out is not None and out.result is None and workspace.store.article("things/alder-works") is None
         assert 'Nothing approved: the wiki starts empty; add with cerebro admit things/<slug> --title "<name>".' in out.lines
         assert _session(workspace).get("status") == "declined"
+        workspace.run_once(agents=False)  # cerebro distill, before the next run begins a new list
         asked = script.ran.count("things/curator")
         run(workspace, choose=None, say=lambda line: None)
         assert script.ran.count("things/curator") > asked  # the next run asks the curators again

@@ -63,6 +63,7 @@ from .curate import (
 )
 from .errors import CerebroError
 from .held import (
+    DECLINED,
     PREVIEW_DAYS,
     own_names,
     own_side,
@@ -107,7 +108,6 @@ __all__ = [
 ]
 
 KEY = FIRST_RUN_KEY
-DECLINED = "declined"  # a session whose list a person declined whole: the next run begins a new one
 CLOSED_OVER = 10  # a group of more rows than this starts closed, and the plain list shows its first rows
 SHOWN_ROWS = 5  # rows the plain list shows of a closed group
 NOTE_CAP = 300  # characters of a curator's note, or of a line the list writes under a row; a reason shows whole
