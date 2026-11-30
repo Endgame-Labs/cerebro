@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, replace
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -20,7 +20,6 @@ from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore, ScriptedRu
 from cerebro.lookup import StoreLookup
 from cerebro.records import Decision, _slug, decide, proposals
 from cerebro.run import AgentRun, Run
-from cerebro.store import record_from
 
 NOW = datetime(2026, 11, 17, 9, tzinfo=UTC)
 SECRET = "Pricing is 40k and the buyer is unhappy."  # a body: it must never reach a curator
@@ -61,11 +60,6 @@ def contact(id: str, name: str, email: str, at: str = "2026-11-12T09:00:00Z") ->
                   fields={"name": name, "title": "Director of Operations"}, body=SECRET)
 
 
-def hold(store: MemoryStore, *records: Record, source: str = "crm") -> None:
-    """Records held as the runner keeps them: listings without bodies under held:<source>."""
-    store.set_state(f"held:{source}", [asdict(Record(**{**asdict(r), "body": None, "by": None})) for r in records])
-
-
 class PerAgent(AgentRun):
     """Each curator's scripted calls, by its id, and every prompt it was shown."""
 
@@ -104,15 +98,13 @@ class Carries(PerAgent):
 
 
 def curate(store: MemoryStore, agent: Agent, calls: list[tuple[str, dict[str, Any]]],
-           sources: tuple[str, ...] = ("crm",), at: datetime = NOW) -> tuple[Curated, list[str]]:
+           records: tuple[Record, ...] = (), at: datetime = NOW) -> tuple[Curated, list[str]]:
     prompts: list[str] = []
     run = ScriptedRun(lambda prompt: prompts.append(prompt) or {}, calls)
     root = agent.path.parent.parent.parent
     done = run_curator(agent, lookup=StoreLookup(store, FakeExtraction(), clock=lambda: at, root=root), store=store,
                        agent_run=run, root=root, functions={}, agent_tools={},
-                       clock=lambda: at, sources={name: FakeConnector(name, [record_from(row) for row in
-                                                                              store.state(f"held:{name}") or []])
-                                                   for name in sources})
+                       clock=lambda: at, sources={"crm": FakeConnector("crm", list(records))})
     return done, prompts
 
 
@@ -143,11 +135,11 @@ def a_thing(store: MemoryStore) -> None:
 def test_the_people_curator_reading_an_account_admits_a_person_into_people(tmp_path: Path) -> None:
     agents, store = write_workspace(tmp_path), MemoryStore()
     a_thing(store)
-    hold(store, contact("003P", "Pat Quill", "pat@alder.example"))
     people = curator(agents, "people")
     done, prompts = curate(store, people, [("admit", {
         "article": "people/pat-quill", "frontmatter": {"title": "Pat Quill", "identity": {"email": ["pat@alder.example"]}},
-        "reason": "Director of Operations at Alder, the lead on its project"})])
+        "reason": "Director of Operations at Alder, the lead on its project"})],
+        records=(contact("003P", "Pat Quill", "pat@alder.example"),))
     assert "Alder" in prompts[0]  # it read the thing
     assert done.admitted == ["people/pat-quill"]
     assert store.article("people/pat-quill").identity.keys == {"email": ["pat@alder.example"]}
