@@ -708,8 +708,8 @@ def composed(tmp_path: Path) -> Workspace:
 
 
 def test_the_parts_the_cap_refused_run_once_and_a_paid_part_does_not_run_again(tmp_path: Path) -> None:
-    """The first subagent's run reaches the cap; once it is raised, each refused part and each composer runs
-    once that day, and the paid part does not run again."""
+    """The first subagent's run reaches the cap; once it is raised, each refused part runs once that day, the paid
+    part does not run again, and the article agent, whose drafts came back as they were, does not run."""
     space = composed(tmp_path)
     run = Logged(space, cross_at=1)
     opened = opener(space, run)
@@ -720,7 +720,7 @@ def test_the_parts_the_cap_refused_run_once_and_a_paid_part_does_not_run_again(t
         opened().run_once()
     ran = {(agent, target): n for (d, agent, target), n in run.by.items() if d == "2026-11-19"}
     want = {(agent, article): 1 for article in ("things/a", "things/b")
-            for agent in ("things/subagents/risks", "things/subagents/people", "things/article")}
+            for agent in ("things/subagents/risks", "things/subagents/people")}
     assert ran == want
 
 

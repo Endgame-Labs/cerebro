@@ -26,7 +26,6 @@ DOC_AGENTS = {
     ("agents.md", 0): "projects/atlas.md",
     ("agents.md", 1): "parts/curator.md",
     ("agents.md", 2): "teams/article.md",
-    ("agents.md", 3): "teams/article.md",
     ("quickstart.md", 0): "projects/atlas.md",
 }
 

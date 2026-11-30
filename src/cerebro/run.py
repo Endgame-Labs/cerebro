@@ -19,7 +19,7 @@ The file follows the parts of a run:
   which takes one retry of its own. A reply that hands in nothing is asked once to hand in. With nothing to land, a
   run that declined wrote nothing, which is no failure, as did a subagent's that ended normally or that its budget
   stopped after a reply in plain text, and any other fails, so it runs again. A curator decides with its tools and
-  hands in nothing. A composer that adds nothing leaves its subagents' content standing. An error on any request
+  hands in nothing. An error on any request
   fails the run, once its tries are spent: a held hand-in lands however the run ends after it. A request to a
   provider is streamed, so it fails only when its reply has not started in `FIRST_BYTE` seconds or then goes
   `STALL` seconds with nothing new, and a timeout, a rate limit or a server error is tried again up to the model's
@@ -418,11 +418,6 @@ def _told(agent: Agent) -> dict[str, str]:
                         "the wiki adds above it." + cite + ENDS,
                 NOTHING: "Hand in no content, when your evidence gives you nothing to write: say why in one line. What"
                          " you returned before stays while its evidence still holds it."}
-    if agent.subagents:
-        return {WRITE: "Hand in the whole article, once, in place of your subagents' content: its text in markdown, "
-                       "each part under a ## heading." + cite + ENDS,
-                NOTHING: "Add nothing: your subagents' content stands as they returned it, joined in the order they "
-                         "are listed. Say why in one line. This is one short call."}
     return {WRITE: "Hand in your whole article, once, when you are done: its text in markdown, each part under a ## "
                    "heading." + cite + ENDS,
             NOTHING: "Hand in no article, when your evidence gives you nothing to write: say why in one line. What "
@@ -436,7 +431,6 @@ HANDED_NOTHING = "it handed in nothing, also after the turn that asked for it"
 UNMARKED = "no reply held text under a heading it was given"  # so no reply is its article
 SPENT_NOTHING = "its room or tool calls were spent, and it handed in nothing, not even in its last turn, without tools"
 CUT_NOTHING = "its reply reached its output limit and was cut, and it handed in nothing, not even in that turn"
-STANDS = "it added nothing, so its subagents' content stands"
 DECIDED_SPENT = "its room or tool calls were spent, so the run ended with what it had decided by then"
 DECIDED_CUT = "its reply reached its output limit and was cut, so the run ended with what it had decided by then"
 DECIDED_EMPTY = "it ended with an empty reply"  # a curator's, which hands in nothing: what it decided has landed
@@ -453,9 +447,8 @@ def _marked(agent: Agent, text: str, last: bool = False) -> str:
     to the article holds none, so it is never the article and never replaces one. The turn a spent or cut run ends on,
     `last`, is its final word, so it is read more loosely: an agent of one heading, or a subagent, takes text under no
     heading it names as that heading's, the text under its first heading or all of it, and an agent that names none
-    takes the whole reply. A composer takes nothing: its hand-in replaces the whole article, so a part of a reply
-    cannot land beside its subagents' content. A curator decides with its tools, so it takes nothing either."""
-    if agent.subagents or agent.role == "curator":
+    takes the whole reply. A curator decides with its tools, so it takes nothing."""
+    if agent.role == "curator":
         return ""
     if headed := _headed(agent, text):
         return headed
@@ -584,24 +577,21 @@ class _Candidates:
                 self.land(run, got)
             else:
                 run.status = WROTE_NOTHING
-                run.note = (f"{STANDS}: " if self.agent.subagents
-                            else "it said there is nothing to write: ") + _cut(output.reason.strip(), 300, mask)
+                run.note = "it said there is nothing to write: " + _cut(output.reason.strip(), 300, mask)
         elif not self.writes and self.replies and (self.replies[0].cut or not self.replies[0].offered):
             run.note = DECIDED_CUT if self.replies[0].cut else DECIDED_SPENT
 
     def ended(self, run: Run, mask: Callable[[str], str] | None, cut: bool = False, error: str = "") -> None:
         """End the run on its replies that handed in nothing: it lands its latest candidate that carries the mark,
         else a hand-in it holds. With none, the run fails, so it runs again, but a curator's ends with what it
-        decided, a composer's leaves its subagents' content standing, and a subagent's wrote nothing, so its part
-        stands, but for one whose room or calls were spent or whose reply was cut."""
+        decided, and a subagent's wrote nothing, so its part stands, but for one whose room or calls were spent or
+        whose reply was cut."""
         cut = cut or any(reply.cut for reply in self.replies)
         last = CUT_NOTHING if cut else "" if not self.replies or self.replies[0].offered else SPENT_NOTHING
         if (got := self.latest()) is not None:
             self.land(run, got)
         elif self.held is not None:
             run.result = self.held
-        elif self.agent.subagents:  # adding nothing is a composer's choice: its subagents' content stands
-            run.status, run.note = WROTE_NOTHING, STANDS
         elif not self.writes and last:  # an empty verdict is no failure
             run.note = DECIDED_CUT if cut else DECIDED_SPENT
         elif not last:  # a subagent's failure fails its whole article, so its part stands instead

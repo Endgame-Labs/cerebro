@@ -19,7 +19,6 @@ from cerebro.run import (
     DECIDED_SPENT,
     HANDED_NOTHING,
     SPENT_NOTHING,
-    STANDS,
     TOOK_REPLY,
     WROTE_NOTHING,
     PydanticRun,
@@ -29,8 +28,6 @@ ARTICLE = "## Summary\n\nThe review moved to March [^f_1]."
 SHORT = "I wrote it in my reply above."
 SUB = replace(AGENT, id="things/subagents/risks", path=Path("agents/things/subagents/risks.md"), role="subagent",
               target="things", prompt="Name the risks.", output=["Risks"])
-COMPOSER = replace(AGENT, id="things/article", path=Path("agents/things/article.md"), role="composer",
-                   target="things", subagents=["risks"], output=[])
 SPENT = Budget(tool_calls=1)
 
 
@@ -90,11 +87,6 @@ def test_unheaded_text_before_the_ask_is_not_taken_for_a_writer_or_a_subagent() 
     assert headed.result is None
     own = PydanticRun(_said("## Risks\n\n" + said, "Done.")).run(SUB, EVIDENCE, [], Budget())
     assert _taken(own) == said
-
-
-def test_a_composer_takes_nothing_from_its_reply_before_the_ask_and_its_subagents_content_stands() -> None:
-    run = PydanticRun(_said(ARTICLE, "Done.")).run(COMPOSER, EVIDENCE, [], Budget())
-    assert run.status == WROTE_NOTHING and run.result is None and run.note == STANDS
 
 
 def test_calls_spent_then_the_article_then_a_short_line_takes_the_article() -> None:

@@ -328,7 +328,7 @@ def test_only_a_subagent_whose_evidence_moved_runs_again_and_the_others_parts_st
 
 def test_an_agent_with_instructions_of_its_own_runs_after_its_subagents_on_their_content_and_its_own_evidence(
         tmp_path: Path) -> None:
-    agents, _store, items, common = briefs(tmp_path, BRIEF.replace("---\n\nA brief", "evidence:\n  - terms: {}\n---\n\nA brief"))
+    agents, _store, _items, common = briefs(tmp_path, BRIEF.replace("---\n\nA brief", "evidence:\n  - terms: {}\n---\n\nA brief"))
     common["functions"]["terms"] = lambda: [{"id": "t0", "text": "Alder renews in March."}]
     seen: dict[str, str] = {}
 
@@ -356,12 +356,6 @@ def test_an_agent_with_instructions_of_its_own_runs_after_its_subagents_on_their
     assert compiled.article.properties["level"].by.name == "briefs/article"
     run.ran.clear()
     assert compile_article(composer, agent_run=run, this="briefs/alder", **common).skipped and run.ran == []
-    items.append("two")  # every subagent's evidence moved: each runs again, and then the agent itself
-    stands = ByAgent({**drafts, "briefs/article": ScriptedRun(lambda p: "")})  # it returns nothing: what it composed
-    compiled = compile_article(composer, agent_run=stands, this="briefs/alder", **common)  # last gives way to the
-    assert stands.ran[-1] == "briefs/article" and compiled.run.status == "wrote nothing"  # drafts
-    assert body(common["store"].article("briefs/alder")) == ("## Risks\n\nRisks returned [^r0].\n\n"
-                                                             "## People\n\nPeople returned [^r0].")
 
 
 def test_a_writer_of_many_articles_a_composer_and_its_subagents_are_told_the_article_they_write_and_a_curator_none(

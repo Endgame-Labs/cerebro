@@ -398,11 +398,17 @@ def _beat(workspace: Cerebro, agent: Agent) -> _Beat:
 
 
 def _words(workspace: Cerebro, agent: Agent) -> list[str]:
-    """The words that wake an agent: its own, or for a composer that names none, every word of its subagents."""
-    if agent.heartbeat or agent.role != "composer":
-        return agent.heartbeat
+    """The words that wake an agent's run: its own, and for one with subagents, each of theirs, since each agent of
+    the run wakes on its own heartbeat."""
     subs = [a for a in workspace.agents if a.id in agent.subagent_ids]
-    return list(dict.fromkeys(word for sub in subs for word in sub.heartbeat))
+    return list(dict.fromkeys([*agent.heartbeat, *(word for sub in subs for word in sub.heartbeat)]))
+
+
+def due_periods(words: list[str], beat: _Beat, now: datetime, zone: tzinfo) -> tuple[str, ...]:
+    """The schedule words of `words` whose period began since the last scheduled run `beat` keeps, or never ran."""
+    local, scheduled = now.astimezone(zone), _when(beat.scheduled)
+    return tuple(word for word in words if word in SCHEDULES and (
+        scheduled is None or scheduled < _period(word, local)[0] or scheduled > now))
 
 
 def _wake(agent: Agent, words: list[str], beat: _Beat, moved: bool, now: datetime,
@@ -416,13 +422,10 @@ def _wake(agent: Agent, words: list[str], beat: _Beat, moved: bool, now: datetim
     if all(word == "manual" for word in words):
         return None, "", "heartbeat is manual: run it by hand"
     local, scheduled = now.astimezone(zone), _when(beat.scheduled)
-    nexts = []
-    for word in (w for w in words if w in SCHEDULES):
-        start, after = _period(word, local)
-        if scheduled is None or scheduled < start or scheduled > now:
-            last = f"it last ran {scheduled.astimezone(zone):%Y-%m-%d %H:%M}" if scheduled else "it never ran"
-            return word, f"{word}, and {last}", ""
-        nexts.append(after)
+    if due := due_periods(words, beat, now, zone):
+        last = f"it last ran {scheduled.astimezone(zone):%Y-%m-%d %H:%M}" if scheduled else "it never ran"
+        return due[0], f"{due[0]}, and {last}", ""
+    nexts = [_period(word, local)[1] for word in words if word in SCHEDULES]
     if "change" in words:
         return None, "change", ""
     if moved:
@@ -2178,7 +2181,9 @@ def _compile_one(workspace: Cerebro, result: PassResult, agent: Agent, word: str
     result.step("compile", "start", article)
     try:
         taken = article in result.taken_back.get(agent.id, [])  # it runs at once, its cooldown or not
-        compiled = workspace.compile(agent, this=article, scheduled=not change and not parts,
+        due = () if change or parts else due_periods(_words(workspace, agent), _beat(workspace, agent),
+                                                     workspace.clock(), zone_of(workspace.settings))
+        compiled = workspace.compile(agent, this=article, scheduled=due,
                                  hold=_hold(workspace, agent, article, served) if change and not taken else None,
                                  only=_marked(workspace, agent, article) if parts else "", taken_back=taken)
     except Stopped:
@@ -2267,7 +2272,7 @@ def _settle_ran(workspace: Cerebro, turn: _Turn, article: str, compiled: Any, cu
     run, shown = compiled.run, _shown(compiled)
     if run is not None:  # a stop at its budget with nothing landed waits, as a failed run does in compile
         _waited(workspace, agent, article, spent=_budget_key(run) if run.status == "budget spent" and run.id
-                and compiled.article is None else "")  # a run the day's cap refused has no id: it never ran
+                and (compiled.article is None or not run.result) else "")  # one the day's cap refused has no id
     result.runs += compiled.runs or ([run] if run is not None else [])
     if compiled.article is not None or shown is not None and shown.status == WROTE_NOTHING:
         turn.wrote.append(article)  # its clock moves; a failed run keeps it

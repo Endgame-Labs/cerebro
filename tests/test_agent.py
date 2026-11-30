@@ -163,7 +163,7 @@ def test_heartbeat_forms_and_cooldowns_read_as_the_docs_write_them(tmp_path: Pat
 def test_an_agent_with_subagents_resolves_them_and_runs_only_with_instructions_of_its_own(tmp_path: Path) -> None:
     folder = tmp_path / "briefs"
     (folder / "subagents").mkdir(parents=True)
-    (folder / "article.md").write_text("---\nsubagents: [risks]\nheartbeat: { cooldown: 3h }\n---\nShared.\n")
+    (folder / "article.md").write_text("---\nsubagents: [risks]\n---\nShared.\n")
     (folder / "subagents" / "risks.md").write_text("---\nevidence:\n  - facts: {}\n---\nbody")
     (folder / "subagents" / "stray.md").write_text("---\nheading: Loose ends\n---\nbody")
     (tmp_path / "board" / "subagents").mkdir(parents=True)
@@ -178,7 +178,7 @@ def test_an_agent_with_subagents_resolves_them_and_runs_only_with_instructions_o
         "agents/briefs/subagents/stray.md: no composer lists it, so it does not run: list stray under subagents: in "
         "agents/briefs/article.md, where its heading goes")]
     joins = next(a for a in agents if a.id == "briefs/article")
-    assert (joins.own, joins.context, joins.cooldown, joins.heartbeat, joins.warnings) == ("", "Shared.", "3h", [], [])
+    assert (joins.own, joins.context, joins.heartbeat, joins.warnings) == ("", "Shared.", [], [])
     deck = next(a for a in agents if a.id == "board/deck")
     assert (deck.role, deck.target, deck.subagent_ids) == ("composer", "board/deck", ["board/subagents/risks"])
     assert deck.own == "# Composing\n\nWrite the deck." and deck.output == ["Lead"] and deck.context == "Shared."
@@ -227,15 +227,17 @@ def test_a_level_one_heading_is_seen_after_a_tab_and_one_with_nothing_under_it_i
 
 
 @pytest.mark.parametrize(("front", "rest", "says"), [
-    ("evidence:\n  - facts: {}\n", "", ("so nothing reads evidence: move it to the subagent that needs it, or write "
-                                         "its own instructions after a level-one heading")),
+    ("evidence:\n  - facts: {}\n", "", ("line 3: it joins its subagents' drafts with no model, so nothing reads "
+                                         "evidence: write its instructions after a level-one heading, or move evidence "
+                                         "to the subagent that needs it")),
     ("model: { provider: fireworks, model: glm-5p3 }\n", "", "so nothing reads model"),
     ("budget: { tool_calls: 4 }\n", "", "so nothing reads budget"),
     ("tools: [query]\n", "", "so nothing reads tools"),
-    ("heartbeat: [daily]\n", "", "so their heartbeats wake it: move the heartbeat words to the subagent"),
+    ("heartbeat: []\n", "", "so nothing reads heartbeat"),
+    ("heartbeat: { on: [weekly], cooldown: 3h }\n", "", "so nothing reads heartbeat"),
     ("min_grounding: 0.5\n", "", "so nothing reads min_grounding"),
-    ("", "\n# Output\n\n## Lead\n", ("# Output says what a model writes, and this file joins its subagents' content "
-                                     "with no model: delete # Output, or write its own instructions after a level-one "
+    ("", "\n# Output\n\n## Lead\n", ("# Output says what a model writes, and this file joins its subagents' drafts "
+                                     "with no model: delete # Output, or write its instructions after a level-one "
                                      "heading")),
     ("rewrite: true\n", "", "frontmatter key rewrite is not one an agent file takes"),
 ])
@@ -266,8 +268,6 @@ BAD = [  # (path under agents/, text, words the refusal must hold)
     ("reports/bad.md", "---\non: [change]\n---\nbody", "key on"),
     ("reports/bad.md", "---\nheartbeat: [sometimes]\n---\nbody", "sometimes"),
     ("reports/bad.md", "---\nheartbeat: { on: [manual], cooldown: 3h }\n---\nbody", "add change"),
-    ("reports/article.md", "---\nsubagents: [x]\nheartbeat: { on: [weekly], cooldown: 3h }\n---\nShared.\n\n# Own\n\nWrite.\n",
-     "add change"),
     ("reports/bad.md", "---\nheartbeat: { cooldown: 3h }\n---\nbody", "on: is missing"),
     ("reports/bad.md", "---\nheartbeat: { on: [change], cooldown: 20s }\n---\nbody", "20s"),
     ("reports/bad.md", "---\nheartbeat: { on: [change], at_most: 3h }\n---\nbody", "at_most"),

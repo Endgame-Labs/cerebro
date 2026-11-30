@@ -49,7 +49,7 @@ What changed in each release, newest first.
 - **`init` offers Anthropic for fact extraction, which then fails.** Extraction runs through Factoid, which calls Fireworks or OpenAI, so `init` offers only those. A `settings.yaml` that sets Anthropic for extraction is refused with a line that says to use fireworks or openai.
 - **A run is held for room while others under way may spend what is left under a cap.** Each model call, each turn of an agent's run included, is now checked against its job's cap before it starts, and nothing is held for what runs beside it may spend. A day can end past a cap by the model calls already under way when it is reached. `compile --dry-run` no longer marks such a run `not known`.
 - **A writer on a model with no price is told the budget is spent.** Under a cap, `compile --dry-run`, `compile --article` and `agents run` now say its run, a composer's own too, does not start for want of a price, as a pass does.
-- **An `article.md` with subagents takes no `heartbeat` or `tools` of its own.** With instructions of its own it is now a writer like any other. It reads its subagents' drafts beside its own evidence, and keeps, rewrites or drops them, or writes something new across them. When it hands in nothing, the drafts land if one is new since its last text, and otherwise that text stands. Its heartbeat says when the article runs, and with none, its subagents' heartbeats do. On its own schedule a part runs again only when its evidence moved.
+- **An `article.md` with subagents is neither a writer nor a joiner.** With instructions of its own it is now a writer like any other: it takes a writer's keys but `rendered`, its heartbeat defaults to `[change]`, and its subagents' drafts are part of its evidence. It and each subagent run on their own heartbeats, and `cerebro agents run` runs every part again. When it has nothing to write, it says so and its last text stands, or the drafts land in order if it has none. With no instructions, no model runs, and `evidence`, `tools`, `model`, `budget`, `heartbeat` or `min_grounding` on it is an error that says what to do.
 
 ### Upgrading
 
@@ -71,6 +71,7 @@ What changed in each release, newest first.
 - Over MCP and the JSON API, `articles` is `about`, and `read`'s `about` is `matching`.
 - A curator prompt that admits by record admits with the fetch row's name as `title` and its keys as `identity`. `slack_channels` is `slack_channel` in prompts and scripts.
 - In `settings.yaml`, `daily_usd` becomes `extraction_daily_usd` and `compilation_daily_usd`. Cerebro refuses `daily_usd` as an unknown key. A script that ran `cerebro init --daily-usd` passes `--extraction-daily-usd` and `--compilation-daily-usd`.
+- Delete `heartbeat:` from an `article.md` that lists subagents and has no instructions of its own. Each subagent's own heartbeat says when it runs.
 
 ## 0.1.4
 

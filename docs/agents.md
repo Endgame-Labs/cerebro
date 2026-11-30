@@ -211,42 +211,26 @@ projects/atlas is a new article in the working set.
 
 ## Build an article from parts
 
-An `article.md` can hand each part of the article to a subagent of its own. Each subagent gathers its own evidence and drafts one part, and only a part whose evidence changed runs again:
+An `article.md` can hand each part of the article to a subagent of its own. Each subagent drafts its part from its own evidence, and only a part whose evidence changed runs again:
 
 ```markdown
 ---
-subagents:          # files under subagents/ beside this one, in article order
-  - overview
-  - risks
----
-
-A team article is a briefing for someone about to work with the team. Lead
-with what changed.
-```
-
-Each part lands under its subagent's name as a heading, so `risks.md` writes "Risks". The text above is what every subagent is told. With nothing more, Cerebro joins the parts in order with no extra model call.
-
-Add a level-one heading and instructions after that text, and the `article.md` writes the article itself. It runs after its subagents, with their drafts in its evidence beside its own. Its instructions say what to hand in: keep a draft, rewrite it, leave it out, or write something new across them.
-
-```markdown
----
-subagents: [overview, risks]
+subagents: [overview, risks]   # files under subagents/ beside this one, in article order
 evidence:
   - query: { from: projects, linked: this }   # the projects this team works on
-heartbeat: { on: [change, weekly], cooldown: 3h }
+heartbeat: [change, weekly]
 ---
 
 A team article is a briefing for someone about to work with the team.
 
 # Instructions
 
-Write the briefing as one text from the drafts, the most serious risk first.
-Say each thing once, and leave out a draft that adds nothing.
+Write the briefing from the drafts, the most serious risk first. Say each thing once.
 ```
 
-- **`evidence`, `tools`, `model`, `budget`, `min_grounding` and `heartbeat`** work as on any writer. Its heartbeat says when the article runs, and with none, its subagents' heartbeats do.
-- **When it hands in nothing,** the drafts land as they are if one is new since its last text, and otherwise its last text stands. When its budget runs out before it hands in, its last text stands, or the drafts land if it has none.
-- **It hands in the whole article,** so each run can change all of it.
+The text before the first level-one heading is what every subagent is told. The `article.md` is a writer like any other: it takes a writer's keys but `rendered`, its subagents' drafts are part of its evidence, and it and each subagent run on their own heartbeats. When it has nothing to write, its last text stands, or the drafts land in order if it has none.
+
+With no instructions of its own, no model runs. The drafts land in order, each under its subagent's name, so `risks.md` writes "Risks", and a key only a model reads, such as `evidence` or `heartbeat`, is an error.
 
 ## Article fields
 
