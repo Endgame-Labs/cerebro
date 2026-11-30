@@ -44,8 +44,16 @@ The articles land in `articles/`. Each example's README has its own command and 
 | A custom app with an `@mcp_tool` | `home-stewardship/`, `tabletop-lore/` |
 | Custom fact kinds in `facts/` | `lantern-lease/`, `incident-ops/`, `vet-clinic/` |
 | Evidence from a script | `incident-ops/`, `little-compiler/` |
-| Subagents that compose an article | `incident-ops/`, `vet-clinic/` |
+| Subagents that compose an article | `incident-ops/`, `vet-clinic/`, `northwind-sales/` |
 | Articles that link across collections | `lit-review/`, `tabletop-lore/` |
 | Review before an archive, merge, or split | `lantern-lease/`, `tabletop-lore/` |
 | CSV or JSON Lines rows as records | `research-vessel/`, `tabletop-lore/`, `little-compiler/` |
-| A daily or weekly digest | `research-vessel/`, `little-compiler/` |
+| A daily or weekly digest | `research-vessel/`, `little-compiler/`, `northwind-sales/` |
+| The `gtm` template on file sources | `northwind-sales/` |
+| Each source's own `ingest:` and `default_window:` | `product-feedback/`, `field-deployments/`, `campaign-room/` |
+| One narrow line that reads further back than its source | `northwind-sales/`, `field-deployments/`, `campaign-room/` |
+| Facts ranked by meaning with `matching` | `product-feedback/`, `field-deployments/`, `campaign-room/` |
+| A report on this quarter, with `this_quarter` | `northwind-sales/`, `campaign-room/` |
+| What left a query since the last report, with `left` | `incident-ops/`, `northwind-sales/` |
+| An agent querying the facts over MCP | `product-feedback/`, `field-deployments/`, `campaign-room/` |
+| A later record that ends or replaces what earlier facts said | `product-feedback/`, `field-deployments/`, `campaign-room/` |
