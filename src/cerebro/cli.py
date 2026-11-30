@@ -936,10 +936,9 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
     if not no_cap:
         scaffold.check_answers(extraction_usd, compilation_usd, None)
     days = None if preview_days is None else scaffold.check_days(preview_days)
-    if days is not None and template is None:
-        raise click.ClickException("--preview-days sets how many days the first run previews, and a workspace with no "
-                                   "template has no curator, so no first run: add --template gtm, or drop "
-                                   "--preview-days")
+    if days is not None and not scaffold.has_curator(template):
+        raise click.ClickException("--preview-days sets the days a first run previews, and only a workspace with a "
+                                   "curator has a first run: add --template gtm, or drop --preview-days")
     if _asking():
         from . import guided
 

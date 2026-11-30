@@ -308,6 +308,11 @@ def _bundled_files(template: str | None) -> dict[str, Traversable]:
     return out
 
 
+def has_curator(template: str | None) -> bool:
+    """Whether the workspace init makes with `template` has a curator, which a first run needs."""
+    return any(re.fullmatch(r"agents/[^/]+/curator\.md", path) for path in _bundled_files(template))
+
+
 def workspace_id(root: Path) -> str:
     """A new id for the workspace in `root`: its folder's name as letters, digits and dashes, then six random hex
     digits, so two workspaces whose folders share a name never share an id."""
