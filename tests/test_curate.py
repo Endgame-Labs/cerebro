@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, replace
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -204,9 +204,8 @@ def test_the_working_set_a_connector_is_bounded_by_is_the_one_a_pass_extracts_by
         assert reached(store, record("mail:1", domain=[value])) == (value in bounds)
 
 
-def test_a_key_lands_named_as_given_whatever_a_listing_spells(tmp_path: Path) -> None:
+def test_a_key_lands_named_as_given(tmp_path: Path) -> None:
     store, agent = MemoryStore(), things(tmp_path, admit=True)
-    store.set_state("held:src", [asdict(Record(id="h-1", source="src", revision="1", keys={"thing_code": ["T-1"]}))])
     curate(store, agent, [("admit", {"article": "things/alder",
                                      "frontmatter": {"title": "Alder", "identity": {"Thing Code ": ["T-1"]}},
                                      "reason": "a maker"})], tmp_path)

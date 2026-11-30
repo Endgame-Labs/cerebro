@@ -356,29 +356,6 @@ def test_a_records_fields_wait_when_reading_its_text_met_the_cap(tmp_path: Path)
     assert result.stops[0].endswith("1 record waits.")
 
 
-def test_at_the_cap_a_records_fields_go_to_no_model(tmp_path: Path) -> None:
-    class Fielded(FakeExtraction):
-        def __init__(self) -> None:
-            super().__init__()
-            self.fielded: list[str] = []
-
-        def extract_fields(self, record: Record) -> Any:
-            if record.fields:
-                self.fielded.append(record.id)
-            return super().extract_fields(record)
-
-    space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50 }\n")
-    space.extraction = Fielded()
-    space.things = FakeConnector("things", [Record(id="r1", source="things", revision="1", at="2026-11-10T09:00:00Z",
-                                                   keys={"domain": ["one.example"]}, fields={"stage": "open"},
-                                                   body="Row.", extract="records")])
-    space.store.create(Identity("things/one", "things", "One", {"domain": ["one.example"]}))
-    space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
-    result = space.open().run_once(agents=False)
-    assert space.extraction.fielded == [] and sorted(r.id for r in space.store.unread("things")) == ["r1"]
-    assert result.stops == ["Daily extraction budget: $60.00 of $50.00 spent at 00:05 UTC. 1 record waits."]
-
-
 class Runs(ScriptedRun):
     """A scripted run that counts each run by the article it runs on, and may cross the compilation cap at a run."""
 

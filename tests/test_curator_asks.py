@@ -43,12 +43,10 @@ def agent(collection: str) -> Agent:
 
 
 def curate(store: Store, curator: Agent, calls: list[tuple[str, dict[str, Any]]], root: Path,
-           prompts: list[str] | None = None, sources: tuple[str, ...] = ()) -> tuple[Curated, list[Any]]:
+           prompts: list[str] | None = None) -> tuple[Curated, list[Any]]:
     run = ScriptedRun(lambda prompt: (prompts.append(prompt) if prompts is not None else None) or {}, calls)
     done = run_curator(curator, lookup=StoreLookup(store, FakeExtraction(), clock=lambda: NOW), store=store,
-                       agent_run=run, root=root, functions={}, agent_tools={}, clock=lambda: NOW,
-                       sources={name: FakeConnector(name, [Record(**row) for row in store.state(f"held:{name}") or []])
-                                for name in sources})
+                       agent_run=run, root=root, functions={}, agent_tools={}, clock=lambda: NOW)
     assert done.run is not None
     return done, [ast.literal_eval(e.text) if e.text.startswith("{") else e.text for e in done.run.transcript
                   if e.role == "tool"]

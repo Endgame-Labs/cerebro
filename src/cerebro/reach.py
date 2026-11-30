@@ -162,8 +162,8 @@ def depth_of(workspace: Cerebro, connector: Connector) -> Depth:
 
 def reads_of(workspace: Cerebro, connector: Connector) -> dict[str, str]:
     """What a source reads, by the first day of each, `all` for all of it: `floor`, what it reads unasked, left out
-    for `ingest: none`; `evidence`, how far back agent evidence reaches on it, its default window and the window of
-    each line that reaches it; and `default`, its default window alone."""
+    for `ingest: none`, and `evidence`, how far back agent evidence reaches on it, its default window and the window
+    of each line that reaches it."""
     source, zone, fiscal = source_of(connector), zone_of(workspace.settings), fiscal_now(workspace.root)[0]
     windows = _windows(workspace, connector.name, fiscal)
 
