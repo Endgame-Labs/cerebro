@@ -255,18 +255,23 @@ def test_a_line_with_no_window_reaches_each_sources_default_window_and_a_writers
     for id, source, days in (("mail-60", "mail", 60), ("mail-120", "mail", 120), ("undated", "mail", None),
                              ("note-300", "notes", 300), ("tell-200", TOLD, 200)):
         extraction.extract(Record(id=id, source=source, revision="1", at=stamp(NOW - timedelta(days=days)) if days
-                                  else "", body=f"The {id} record."))
+                                  else "", body=f"The {id} record.", keys={"code": ["C1"]}))
     notes = FakeConnector("notes", [])
     notes.source = SourceFile("notes", "files")  # a files source reaches all time by default
-    lookup = StoreLookup(MemoryStore(), extraction, clock=lambda: NOW)
-    reader = agent(tmp_path, "digests/index.md", "evidence:\n  - facts: {}\n  - facts: { window: all }\n")
-    windowless, every = gather(reader, lookup, {}, sources={"mail": FakeConnector("mail", []), "notes": notes})
+    store = MemoryStore()
+    store.create(Identity("digests/index", "digests", "Index", {"code": ["C1"]}))
+    lookup = StoreLookup(store, extraction, clock=lambda: NOW)
+    reader = agent(tmp_path, "digests/index.md", "evidence:\n  - facts: {}\n  - facts: { window: all }\n"
+                   "  - facts: { about: this, matching: \"pricing\" }\n")
+    windowless, every, searched = gather(reader, lookup, {}, this="digests/index",
+                                         sources={"mail": FakeConnector("mail", []), "notes": notes})
 
     def read(entry: Evidence) -> list[str]:
         return sorted(c.source for item in entry.items for c in item.citations)
 
     assert read(windowless) == ["mail-60", "note-300", "tell-200", "undated"]  # mail's last 90 days, and no tell's
     assert read(every) == ["mail-120", "mail-60", "note-300", "tell-200", "undated"]
+    assert read(searched) == read(windowless)  # a search reads the run's own article in the same windows
     query, _ = agent_surface(lookup, Caller("digests/index", "agent"))
     assert "mail-120" in {fact["record"] for fact in query("facts")["items"]}  # a live query reads all time
 
