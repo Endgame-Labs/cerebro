@@ -396,6 +396,28 @@ def test_the_depth_bounds_the_first_read_and_all_asks_for_no_date(org: FakeOrg, 
         assert not any("ActivityDate >=" in q for q in org.queries)
 
 
+def test_read_wide_an_account_untouched_for_120_days_is_read_through_a_line_about_its_article_for_all_time(
+        org: FakeOrg, tmp_path: Path) -> None:
+    from cerebro.app import Cerebro
+    from cerebro.article import Identity
+    from cerebro.fakes import FakeExtraction, FakeSecrets, MemoryStore
+    from cerebro.reach import keyed, wide
+
+    acme = sf_id("001", 1)
+    org.find(acme).update(SystemModstamp="2026-06-13T12:00:00.000+0000")  # 120 days before the clock
+    (tmp_path / "agents" / "accounts").mkdir(parents=True)
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    (tmp_path / "agents" / "accounts" / "article.md").write_text(
+        "---\nevidence:\n  - facts: { about: this, window: all }\n---\n\n# Output\n\n## Summary\n")
+    crm, extraction = make(org), FakeExtraction()
+    with Cerebro(tmp_path, store=MemoryStore(), extraction=extraction, secrets=FakeSecrets(), connectors=[crm],
+                 clock=lambda: NOW) as workspace:
+        crm.admitted, crm.wide = lambda: keyed(workspace, "crm", "salesforce_id"), lambda: wide(workspace, "crm")
+        workspace.store.create(Identity("accounts/acme", "accounts", "Acme Corp", {"salesforce_id": [acme]}))
+        assert workspace.run_once(agents=False).failed == {}
+    assert extraction.facts(record=acme)
+
+
 def test_a_listing_follows_every_page_the_org_hands_back(org: FakeOrg) -> None:
     org.page_size = 1
     assert len(every_page(make(org)).records) == len(expected())
@@ -961,15 +983,10 @@ def test_a_curator_admits_two_open_deals_and_a_pass_writes_none_of_their_fields_
 
 # -- a deal's currency, close date, account domain and the bounds of a deal question
 
-def test_a_deal_names_its_own_currency_and_a_closed_one_changed_inside_the_window_is_extracted(org: FakeOrg) -> None:
+def test_a_deal_names_its_own_currency(org: FakeOrg) -> None:
     org.find(RENEWAL)["CurrencyIsoCode"] = "EUR"
-    org.find(PILOT).update(LastModifiedDate="2026-10-01T12:00:00.000+0000", SystemModstamp="2026-10-01T12:00:00.000+0000")
-    connector = make(org)
-    listed = {r.id: r for r in every_page(connector).records}
-    assert listed[RENEWAL].fields["currency"] == "EUR" and listed[PILOT].extract == "facts"
-    assert connector.get(PILOT).extract == "facts"
-    whole = make(FakeOrg(seed()), source=salesforce_source(depth="all"))
-    assert whole.get(PILOT).extract == "facts"  # with no window every deal is read for extraction
+    listed = {r.id: r for r in every_page(make(org)).records}
+    assert listed[RENEWAL].fields["currency"] == "EUR"
 
 
 def test_a_deal_with_no_close_date_has_a_null_one_and_comes_last_in_an_answer(org: FakeOrg) -> None:
