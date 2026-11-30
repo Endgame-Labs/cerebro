@@ -636,6 +636,15 @@ def test_a_record_of_any_kind_deleted_since_is_removed(org: FakeOrg) -> None:
     assert sorted(every_page(connector, cursor).removed) == sorted(gone)
 
 
+def test_read_wide_a_record_no_article_keys_is_removed_once_deleted(org: FakeOrg) -> None:
+    connector = make(org, admitted=[ME], wide=lambda: True)  # only the user is handed in
+    cursor = every_page(connector).cursor
+    gone = [sf_id("003", 1), sf_id("00T", 1)]
+    for id in gone:
+        org.delete(id)
+    assert sorted(every_page(connector, cursor).removed) == sorted(gone)
+
+
 def test_a_task_with_no_date_is_dated_when_it_was_made_and_an_event_with_no_start_by_its_day(org: FakeOrg) -> None:
     task = org.add("Task", {"Subject": "Note", "AccountId": ACME})
     event = org.add("Event", {"Subject": "Lunch", "AccountId": ACME, "ActivityDate": "2026-10-09"})

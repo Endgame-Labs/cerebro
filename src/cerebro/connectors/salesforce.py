@@ -1251,9 +1251,10 @@ class SalesforceConnector(Connector):
             found += self._records(session, object, rows)
         return found
 
-    def _deleted(self, session: _Session, ids: list[str], since: str) -> list[tuple[str, str]]:
-        """The ids, with their stamps, of the records of `ids`, and of what is logged on them, deleted since a time.
-        A User is never deleted, only made inactive, and has no IsDeleted to ask."""
+    def _deleted(self, session: _Session, ids: list[str] | None, since: str) -> list[tuple[str, str]]:
+        """The ids, with their stamps, of the records of `ids`, and of what is logged on them, or with no ids of every
+        record of its objects, deleted since a time. A User is never deleted, only made inactive, and has no IsDeleted
+        to ask."""
         where = f"IsDeleted = true AND SystemModstamp >= {since}"
         asks = [*((object, "Id") for object in OWN_ID if object != USER), (TASK, LOGGED), (EVENT, LOGGED),
                 (EMAIL, "RelatedToId")]
@@ -1261,7 +1262,7 @@ class SalesforceConnector(Connector):
         for object, key in asks:
             if (object in MAPPED and object not in self.objects) or (object == EMAIL and self.no_email):
                 continue
-            among = [i for i in ids if PREFIXES.get(i[:3]) == object] if key == "Id" else ids
+            among = [i for i in ids if PREFIXES.get(i[:3]) == object] if key == "Id" and ids is not None else ids
             for row in self._chunked(session, object, key, ("Id", "SystemModstamp"), among, where, deleted=True):
                 gone.append((id18(_text(row, "Id")), _text(row, "SystemModstamp")))
         return [(id, stamp) for id, stamp in gone if id]
@@ -1269,7 +1270,7 @@ class SalesforceConnector(Connector):
     def _scan(self, session: _Session, state: _State, scope: list[str]) -> list[_Found]:
         """Every record a pass from the state reads, in the order they land: read wide, every record of its own
         objects and what is logged that the org stamped since the last pass, or inside the depth on a listing in
-        full, the ids handed in among them; read narrow, the records of the ids handed in, users, accounts, contacts
+        full; read narrow, the records of the ids handed in, users, accounts, contacts
         then opportunities, and then the tasks, events and emails logged on any of them."""
         floor = self.depth.reach(self.now())[0]
         found: list[_Found] = []
@@ -1337,11 +1338,10 @@ class SalesforceConnector(Connector):
         if not held:  # a pass reads the org once, and its later pages list from what it read
             self._held = ((state.began, tuple(scope)), self._scan(session, state, scope))
         found = self._held[1]
-        removed = []
+        removed, wide = [], self.wide()
         deleted = _deleted_since(state)
-        asked = scope if state.mark is not None and not held and deleted else []  # admitted since the last pass too
-        if asked:
-            for id, stamp in self._deleted(session, asked, deleted):
+        if state.mark is not None and not held and deleted and (wide or scope):  # read wide, what no article keys too
+            for id, stamp in self._deleted(session, None if wide else scope, deleted):
                 if state.seen.get(id, [""])[0] != _GONE:
                     removed.append(id)
                 state.seen[id] = [_GONE, stamp]
