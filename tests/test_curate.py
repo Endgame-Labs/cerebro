@@ -20,12 +20,11 @@ from cerebro.connector import Record
 from cerebro.curate import Curated, in_scope, run_curator
 from cerebro.evidence import gather, render
 from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore, ScriptedRun
-from cerebro.identity import ADMITTED_FROM, redirects
+from cerebro.identity import redirects
 from cerebro.lookup import StoreLookup
-from cerebro.records import Decision, Proposal, _slug, decide, proposals, propose, tell
+from cerebro.records import TOLD, Decision, Proposal, _slug, decide, proposals, propose, tell
 from cerebro.review import held_lines
 from cerebro.runner import collection_order
-from cerebro.store import update_state
 from cerebro.tree import Group, Row, tree
 
 NOW = datetime(2026, 11, 17, 9, tzinfo=UTC)
@@ -78,18 +77,17 @@ def told(store: MemoryStore, kind: str, target: str, text: str, at: datetime, by
 
 
 def dated(store: MemoryStore, layer: FakeExtraction, article: str, at: datetime) -> None:
-    """A record dated `at`, kept in the store as an app keeps one and taken in by the facts layer, that `article` was
-    admitted from, so it reads the record's facts."""
-    record = store.keep(Record(id=f"r-{article}-{stamp(at)}", source="src", revision="1", at=stamp(at),
-                               body=f"{article} news."))
+    """A tell to `article` dated `at`, kept in the store and taken in by the facts layer, so the article reads its
+    facts."""
+    record = store.keep(Record(id=f"r-{article}-{stamp(at)}", source=TOLD, revision="1", at=stamp(at),
+                               fields={"target": article}, body=f"{article} news."))
     layer.extract(record)
-    update_state(store, ADMITTED_FROM, lambda now: {**(now or {}), f"{record.source}:{record.id}": [article]})
 
 
 def held(store: MemoryStore, code: str, at: datetime) -> None:
-    """A record of `src`, dated `at`, held for things, that the key code `code` binds."""
-    store.set_state("held:src", [*(store.state("held:src") or []), asdict(Record(
-        id=f"h-{code}-{stamp(at)}", source="src", revision="1", at=stamp(at), keys={"code": [code]}))])
+    """A record of `src`, dated `at`, left unread, that carries the key code `code`."""
+    store.keep_unread("src", [Record(id=f"h-{code}-{stamp(at)}", source="src", revision="1", at=stamp(at),
+                                     keys={"code": [code]})])
 
 
 def record(id: str, **keys: list[str]) -> Record:
@@ -288,7 +286,8 @@ def test_the_engine_neither_refuses_nor_hides_the_workspaces_own_side(tmp_path: 
         ("admit", {"article": "members/kim-vale",
                    "frontmatter": {"title": "Kim Vale", "identity": {"email": ["kim@ourco.example"]}},
                    "reason": "A member."}),
-        ("admit", {"article": "members/bo-lin", "record": {"source": "notes", "id": "u1"},
+        ("admit", {"article": "members/bo-lin",
+                   "frontmatter": {"title": "Bo Lin", "identity": {"email": ["bo@ourco.example"]}},
                    "reason": "A member, by their own record."})]
     with Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(names=["Kim Vale", "Ann Ross"]),
                  clock=lambda: NOW, connectors=[FakeConnector("notes", [user, note])], agent_run=run) as workspace:

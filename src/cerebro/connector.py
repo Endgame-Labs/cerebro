@@ -25,6 +25,7 @@ import yaml
 
 from .caller import Caller
 from .errors import CerebroError
+from .window import Depth
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -45,11 +46,6 @@ class Record:
     `keys` are the values an article reads the record's facts by, such as `{"email": ["ada@example.com"]}`. `links`
     are the ids of related records. `body` is None in a listing. A first-party record is kept whole, with `by`, who
     made it. `extract` is what the record distills into, as its source file says, such as `facts`.
-
-    `carried` names the keys the record only carries: values that point at something else, such as the addresses of
-    a record's parties and their organisations' domains, and never name the record itself. An article admitted from
-    the record does not take a key it only carries, though an article that has one reads the record's facts by it.
-    Every other key names it.
     """
 
     id: str
@@ -63,7 +59,6 @@ class Record:
     body: str | None = None
     by: Caller | None = None
     extract: str = ""
-    carried: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -499,12 +494,15 @@ class Connector:
     """The seam every source implements. `name` is the source's name, as its file under `sources/` gives it."""
 
     name: str = ""
+    # How far back, and ahead, a listing reaches: the ranges of the source's floor, its default window and the window
+    # of each line of an agent file that reaches it, as the app sets them once the agents load.
+    depth: Depth = Depth(())
     # Why a source lists nothing by design, such as one an agent reads by a query of its own, or empty for one that
     # lists. Cerebro says it once when it loads, and a pass does not list such a source.
     lists_nothing: ClassVar[str] = ""
     # True for a source whose listing from a cursor can ask the source for only what changed since it. The runner
-    # then hands each cursor through `cursor_for` before it lists, lists the source in full every `full_every:` of its
-    # file, 24 hours by default, and at once when the source refuses its cursor.
+    # then hands each cursor through `cursor_for` before it lists, lists the source in full once a day, and at once
+    # when the source refuses its cursor.
     lists_changes: ClassVar[bool] = False
     # A regular expression that matches the label at the start of a line of a record's body that says who speaks, with
     # the name in a group named `speaker`; empty for a source whose lines mark no speaker.

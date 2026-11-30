@@ -94,7 +94,8 @@ _ASKS = ("", "changes", "full")
 # How long the org's request limit holds every request back once it refused one.
 LIMIT_PAUSE = timedelta(minutes=15)
 MAX_BODY = 64 << 20
-SOURCE_KEYS = ("org", "objects", "opportunities", "extract", "window", "freshness", "full_every")
+SOURCE_KEYS = ("org", "objects", "opportunities", "extract", "ingest", "default_window", "refresh")
+DEFAULT_WINDOW = ("last_90_days", "next_14_days")  # a task or an event may be set for the days ahead
 _CURSOR = "sf1."
 CURRENCY = "CurrencyIsoCode"  # an org with one currency has no such field, and names that currency nowhere
 DEAL_SETTINGS = ("default_currency",)
@@ -946,7 +947,7 @@ class SalesforceConnector(Connector):
         self.notices: list[str] = []
         self.objects = _mapping(source)
         self.currency = _deal_settings(source)
-        self.behind = source.behind()
+        self.depth = replace(source.depth(), zone=zone)
         self.no_email = False
         self.one_currency = False  # the org refused CurrencyIsoCode once, so it has one currency
         self._limited: tuple[datetime, str] | None = None
@@ -954,7 +955,7 @@ class SalesforceConnector(Connector):
         self._versions: dict[str, str] = {}
         self._me: dict[str, str] = {}
         self._held: tuple[tuple[str, tuple[str, ...]], list[_Found]] | None = None  # this pass's read of the org
-        config = json.dumps([source.settings, asdict(source.window)], sort_keys=True, default=str)
+        config = json.dumps([source.settings], sort_keys=True, default=str)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
 
     # -- reaching the org
@@ -1175,8 +1176,7 @@ class SalesforceConnector(Connector):
         stamp = _text(row, "SystemModstamp")
         record = Record(id=id, source=self.name, revision=stamp, at=_record_at(object, row),
                         url=self._url(session, object, id), keys=keys, links=_unique(refs), fields=fields,
-                        body=record_text(object, row), extract=self.source.extract or "facts",
-                        carried=[k for k in ("email", "domain") if k in keys])
+                        body=record_text(object, row), extract=self.source.extract or "facts")
         return _Found(record, stamp)
 
     def _deal(self, session: _Session, row: dict[str, Any], floor: datetime | None = None) -> _Found | None:
@@ -1264,7 +1264,7 @@ class SalesforceConnector(Connector):
     def _scan(self, session: _Session, state: _State, scope: list[str]) -> list[_Found]:
         """Every record a pass from the state reads, in the order they land: the records of the ids handed in, users,
         accounts, contacts then opportunities, and then the tasks, events and emails logged on any of them."""
-        floor = self.now() - self.behind if self.behind is not None else None
+        floor = self.depth.reach(self.now())[0]
         found: list[_Found] = []
         for object in OWN_ID:  # each read whole every pass, so it is remembered whatever its stamp
             if object not in MAPPED or object in self.objects:
@@ -1558,7 +1558,7 @@ class SalesforceConnector(Connector):
         if not object or (object in MAPPED and object not in self.objects):
             raise RecordNotFound(self._say(f"{id!r} is not the id of a record this source reads: list the source "
                                            f"for the ids it holds"))
-        found = self._own(self._session(), object, [full], self.now() - self.behind if self.behind is not None else None)
+        found = self._own(self._session(), object, [full], self.depth.reach(self.now())[0])
         if not found:
             raise RecordNotFound(self._say(f"the login reads no {object} {full}: it was deleted, or the login "
                                            f"cannot see it"))

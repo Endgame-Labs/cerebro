@@ -565,7 +565,7 @@ def test_each_postgres_type_comes_back_as_the_sqlite_source_gives_a_value(root: 
      "dsn is not a key"),
     ("kind: database\nurl: postgres\nauth: { keychain: warehouse-dsn }\nserver: db.example\n",
      "line 4: server is not a key a source of kind database reads"),
-    ("kind: database\nurl: postgres\nauth: { keychain: warehouse-dsn }\nwindow: { behind: 30d }\n",
+    ("kind: database\nurl: postgres\nauth: { keychain: warehouse-dsn }\ndefault_window: last_30_days\n",
      "line 4: window belongs to a source of kind"),
     ("kind: database\nurl: postgres\nauth: { keychain: warehouse-dsn }\nextract: facts\n", "extract belongs to a source of kind"),
 ])

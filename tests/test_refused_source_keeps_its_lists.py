@@ -12,7 +12,7 @@ from cerebro.facts import ExtractionFailed
 from cerebro.fakes import FakeExtraction, MemoryStore
 from cerebro.runner import PassResult, _extract_all, _forget_gone, _list
 
-SOURCE = ('kind: files\nwindow: { behind: all }\nselect:\n  - glob: "notes/*.md"\n    extract: facts\n'
+SOURCE = ('kind: files\ndefault_window: all\nselect:\n  - glob: "notes/*.md"\n    extract: facts\n'
           '  - glob: "held/*.md"\n    extract: facts\n')
 
 

@@ -66,25 +66,27 @@ PATHS = {"T1": "things/alder-works", "T2": "things/birch-hall", "T3": "things/t3
          "P2": "parts/loose-pin", "P5": "parts/p5"}
 
 
+def stated(id: str) -> dict[str, Any]:
+    """The frontmatter an admit of a record's thing states: its name as the title, and its keys."""
+    found = next(r for r in RECORDS if r.id == id)
+    return {"title": found.fields["name"], "identity": dict(found.keys)}
+
+
 def by_record(id: str, reason: str = "Named on two lists this month.", path: str = "") -> tuple[str, dict[str, Any]]:
-    return ("admit", {"article": path or PATHS[id], "record": {"source": "src", "id": id},
+    return ("admit", {"article": path or PATHS[id], "frontmatter": stated(id),
                       "reason": f"{reason} (named in your sources)"})
 
 
 # -- stand-ins -----------------------------------------------------------------------------------------------------
 
 
-def test_an_admit_from_a_held_record_keeps_its_ref_and_stands_in_for_its_article_until_the_list_is_decided(
-        tmp_path: Path) -> None:
+def test_a_pending_admit_stands_in_for_its_article_until_the_list_is_decided(tmp_path: Path) -> None:
     script = Script({"things/curator": [by_record("T1")], "parts/curator": []})
     with open_it(lay_out_workspace(tmp_path), script) as workspace:
         run(workspace, choose=None)
         [standing] = stand_ins(workspace.store)
         assert (standing.collection, standing.article, standing.name) == ("things", "things/alder-works", "Alder Works")
-        assert standing.record == ("src", "T1") and standing.by == "things/curator"
-        assert standing.keys["code"] == ["t-alder"]
-        [filed] = proposals(workspace.store, "waiting")
-        assert filed.payload["record"] == {"source": "src", "id": "T1"}
+        assert standing.by == "things/curator" and standing.keys["code"] == ["t-alder"]
         run(workspace, choose=Choices.starter)
         assert workspace.store.state(KEY)["status"] == "done" and stand_ins(workspace.store) == []  # decided: none stand in
 
@@ -93,7 +95,7 @@ def test_an_admit_from_a_held_record_keeps_its_ref_and_stands_in_for_its_article
 
 
 def parent_of(record: str, reason: str = "Alder Gear belongs to it.") -> tuple[str, dict[str, Any]]:
-    return ("admit", {"article": PATHS.get(record, f"things/{record.lower()}"), "record": {"source": "src", "id": record},
+    return ("admit", {"article": PATHS.get(record, f"things/{record.lower()}"), "frontmatter": stated(record),
                       "reason": f"{reason} (parents of your parts)"})
 
 
@@ -110,7 +112,6 @@ def test_a_curator_proposing_the_parent_of_what_it_found_files_a_row_of_that_col
         alder = [p for p in waiting if p.target == "things/alder-works"]
         assert sorted(p.by.name for p in alder) == ["parts/curator", "parts/curator", "things/curator"]
         filed = next(p for p in alder if p.by.name == "parts/curator")
-        assert filed.payload["record"] == {"source": "src", "id": "T1"}
         assert filed.payload["frontmatter"]["identity"]["code"] == ["t-alder"]
         pile = LocalApproval(workspace).pile()
         things = next(listed for listed in pile.lists if listed.collection == "things")
@@ -190,7 +191,8 @@ def test_a_curator_run_by_hand_on_a_new_workspace_reads_the_sources_first_and_di
         agent = workspace.agent("things/curator")
         with by_hand(workspace, agent, said.append) as count, workspace.hold(agent):  # as cerebro agents run does
             count(workspace.curate(agent).run)
-        assert said == ["read      4 records from 1 source, held until you decide the first run's list"]
+        assert said == ["read      4 records from 1 source, of the last 14 days: the rest is read once you approve "
+                        "the list"]
         assert [p.target for p in proposals(workspace.store, "waiting")] == ["things/alder-works"]  # it had the records
         assert workspace.store.state(KEY)["read"] is True
         told: list[str] = []
@@ -235,8 +237,7 @@ def test_a_query_of_a_collection_on_a_first_run_gives_its_pending_admits_as_mark
         found = workspace.lookup.query(curator, "things")
         assert found.items == [{"id": "things/alder-works", "title": "Alder Works", "proposed": True,
                                 "proposal": admit.id, "proposed_by": "agents/things/curator.md",
-                                "keys": admit.payload["frontmatter"]["identity"],
-                                "record": {"source": "src", "id": "T1"}}]
+                                "keys": admit.payload["frontmatter"]["identity"]}]
         assert found.count == 1 and "proposed on the workspace's first run and not made yet" in found.warnings[0]
         assert workspace.lookup.query(curator, "things", {"title": "Alder Works"}).items == []  # a filtered query: none
         run(workspace, choose=Choices.starter)

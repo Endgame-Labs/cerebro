@@ -30,7 +30,7 @@ import re
 import uuid
 import zlib
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from email.utils import format_datetime
 from pathlib import Path
@@ -71,7 +71,7 @@ Call = Callable[[str, dict[str, Any]], Any]
 # The tools the connector calls, each one that reads: the app hands it a call that reaches these alone.
 READ_TOOLS = ("list_teams", "list_issues", "list_comments", "list_projects", "list_customers", "get_issue",
               "get_project", "get_status_updates", "get_user", "list_issue_labels")
-SOURCE_KEYS = ("auth", "url", "extract", "window", "teams", "owner", "freshness", "full_every")
+SOURCE_KEYS = ("auth", "url", "extract", "ingest", "default_window", "teams", "owner", "refresh")
 REFUSED_KEYS = {"command": "a linear source reads linear's own server: delete command"}
 PAGE_SIZE = 100
 TOOL_PAGE = 250  # list tools take 250 a page at most
@@ -555,11 +555,10 @@ class LinearConnector(Connector):
         self.now = now or system_clock
         self.zone = zone  # the workspace's zone, in which a question's days are counted
         self.ours = ours  # your addresses and your company's domains, never a row's key
-        self.behind = source.behind()
+        self.depth = replace(source.depth(), zone=zone)
         self.notices: list[str] = []
         self._held_run: tuple[str, _Pass] | None = None
-        config = json.dumps([self.behind.total_seconds() if self.behind else None, source.extract, "",  # "": into
-                             sorted(t.upper() for t in self.teams)])
+        config = json.dumps([source.extract, "", sorted(t.upper() for t in self.teams)])  # "": into
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
 
     # -- talking to the server
@@ -784,7 +783,7 @@ class LinearConnector(Connector):
 
     # -- the window
     def _floor(self) -> datetime | None:
-        return self.now() - self.behind if self.behind is not None else None
+        return self.depth.reach(self.now())[0]
 
     def _since(self, arguments: dict[str, Any], floor: datetime | None) -> dict[str, Any]:
         if floor is not None:

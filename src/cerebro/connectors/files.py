@@ -58,7 +58,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, quote_plus
 
-from ..clock import pinned, system_clock
+from ..clock import system_clock
 from ..connector import (
     Connector,
     CursorError,
@@ -77,7 +77,8 @@ from .questions import Text, asked
 
 __all__ = ["CursorError", "FilesConnector", "content", "header_lines"]
 
-SOURCE_KEYS = ("extract", "window", "select", "notes", "freshness")
+SOURCE_KEYS = ("extract", "ingest", "default_window", "select", "notes", "refresh")
+INGEST = DEFAULT_WINDOW = ("all",)  # what you drop into a folder you mean to read
 SELECT_KEYS = ("glob", "extract", "rows", "id", "url", "identity", "fields", "at")
 TEXT_TYPES = (".md", ".markdown", ".txt")
 QUOTE_IN_VALUE = 'a quote in a value that is not quoted (quote the value and double the quote: "a ""b"" c")'
@@ -94,15 +95,15 @@ _TEMPLATE = re.compile(r"\{([^{}]*)\}")
 _PATH_SAFE = "$&+:=@"  # what a path segment of a url keeps unescaped, past letters, digits and -._~
 # The question a curator may ask the source with `ask`, with the params it takes.
 QUESTIONS = {
-    "header_values": "one row for each value of the header line `word`, such as topic, in the files the source "
-                     "reads, the same in any case, with how many files carry it and their first and last date, the "
-                     "value of the newest file first; params: word (required)",
-    "notes": "one row for each value of the header line `each` in the files the source reads, the same in any case, "
-             "with the values of the header line `with` in the files that carry it, the line as written when it "
-             "gives an address beside a name, how many files carry it and their first and last date, the most files "
-             "first; with no `each`, one row for each file, or each that carries `with`, the newest first, its id the "
-             "one an admit by record takes, with that line's values and the file's date; params: each and with, the "
-             "source file's notes: words when left out",
+    "header_values": "one row for each value of the header line `word`, such as topic, in every file the source "
+                     "selects, whatever its date, the same in any case, with how many files carry it and their first "
+                     "and last date, the value of the newest file first; params: word (required)",
+    "notes": "one row for each value of the header line `each` in every file the source selects, whatever its date, "
+             "the same in any case, with the values of the header line `with` in the files that carry it, the line "
+             "as written when it gives an address beside a name, how many files carry it and their first and last "
+             "date, the most files first; with no `each`, one row for each file, or each that carries `with`, the "
+             "newest first, its id the path its file key holds, with that line's values and the file's date; params: "
+             "each and with, the source file's notes: words when left out",
 }
 TAKES = {"header_values": {"word": Text("topic", required=True, what="the header line to read")},
          "notes": {"each": Text("topic", what="the header line each row is a value of"),
@@ -747,10 +748,9 @@ class FilesConnector(Connector):
         self.page_size = max(1, page_size)
         self.max_bytes = max_bytes
         self.now = now or system_clock
-        self.behind = source.behind()
+        self.depth = source.depth()
         self.notes = _notes(source)
-        config = json.dumps([asdict(source.window), source.extract, [asdict(e) for e in source.select]],
-                            sort_keys=True)
+        config = json.dumps([source.extract, [asdict(e) for e in source.select]], sort_keys=True)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
         self.settle: timedelta | None = None  # under serve: a file is read once left alone this long
         self.unsettled_until: datetime | None = None  # after a listing: when the first file it left will have settled
@@ -959,12 +959,10 @@ class FilesConnector(Connector):
                                          if (read := parties(value, self.ours)) is not None and read[0]}
                                   for word, values in keys.items()}
         self._parties(keys, fields)
-        carried = [key for key in keys if key not in file.entry.identity]  # header lines name what it hangs off
         _, at = self._time(written, file.path, None, said, mask, midnight=False)
         return Record(id=file.id, source=self.name, revision=revision, at=at, url=mask(url),
                       keys={k: [mask(v) for v in vs] for k, vs in keys.items()}, fields=_masked_fields(fields, mask),
-                      body=content(text, masked=True), extract=file.entry.extract or self.source.extract or "facts",
-                      carried=carried)
+                      body=content(text, masked=True), extract=file.entry.extract or self.source.extract or "facts")
 
     @staticmethod
     def _time(written: str, path: str, line: int | None, said: _Said, mask: Callable[[str], str], *,
@@ -1101,7 +1099,7 @@ class FilesConnector(Connector):
         """Read every file once into an index, the window read by the clock and, with `now`, the settle time."""
         said, mask = _Said(), self._mask()
         clock = self.now()
-        floor = pinned(clock) - self.behind if self.behind is not None else None
+        floor = self.depth.reach(clock)[0]
         if now is not None:
             self.unsettled_until = None
         entries: dict[str, tuple[str, bool, _Spot]] = {}
@@ -1220,17 +1218,16 @@ class FilesConnector(Connector):
     questions = QUESTIONS
 
     def _current(self) -> list[Record]:
-        """Every record inside the window, without its body, a later record of an id winning."""
-        floor = pinned(self.now()) - self.behind if self.behind is not None else None
+        """Every record the source selects, whatever its date, without its body, a later record of an id winning."""
         records: dict[str, Record] = {}
         for record, _ in self._each(_Said(), self._mask(), full=True):
             records.pop(record.id, None)
             records[record.id] = record
-        return [record for record in records.values() if self._inside(record, floor)]
+        return list(records.values())
 
     def ask(self, question: str, params: Mapping[str, Any] | None = None, *, limit: int = 25) -> Listing:
-        """A curator's question, as `QUESTIONS` lists it: one row for each value of a header line in the files the
-        source reads within its window, its key that header word, so an article admitted with it reads every file
+        """A curator's question, as `QUESTIONS` lists it: one row for each value of a header line in every file the
+        source selects, whatever its date, its key that header word, so an article admitted with it reads every file
         that carries the line. It reads the files as `list` does, and keeps nothing."""
         read = asked(f"files source {self.name}", QUESTIONS, TAKES, question, params, limit)
         if question == "notes":

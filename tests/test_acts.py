@@ -57,17 +57,6 @@ def test_a_callers_admit_into_a_collection_with_no_curator_makes_the_article_in_
         assert keys(w, "things/alder") == {"code": ["a1"]} and w.store.article("things/alder").identity.title == "Alder"
 
 
-def test_a_callers_admit_by_a_record_its_source_lists_takes_the_records_name(tmp_path: Path) -> None:
-    from cerebro import Record
-
-    with workspace(tmp_path) as w:
-        w.connectors["src"].add(Record(id="r1", source="src", revision="1", keys={"code": ["a1"]},
-                                       fields={"name": "Alder Works"}, body="Alder moved."))
-        act(w, "admit", article="things/alder", record={"source": "src", "id": "r1"})
-        made = w.store.article("things/alder").identity  # type: ignore[union-attr]
-        assert (made.title, made.keys) == ("Alder Works", {"code": ["a1"]})
-
-
 def test_a_curators_admit_its_authority_holds_back_waits_and_a_callers_yes_makes_it_with_no_agent_run(
         tmp_path: Path) -> None:
     with workspace(tmp_path, admit=False, calls=[]) as w:

@@ -44,7 +44,7 @@ from cerebro.connectors.gong import (
 from cerebro.curate import in_scope
 from cerebro.fakes import MemoryStore
 from cerebro.fetch import fetch_tool
-from cerebro.source import SourceError, SourceFile, Window
+from cerebro.source import SourceError, SourceFile
 
 DATA = Path(__file__).parent / "data" / "gong"
 NOW = datetime(2026, 11, 17, 12, 0, tzinfo=UTC)
@@ -165,7 +165,7 @@ class StandIn:
 
 
 def gong_source(behind: str = "", **lines: Any) -> SourceFile:
-    return SourceFile(name="gong", kind="gong", auth="api_key", window=Window(behind=behind), **lines)
+    return SourceFile(name="gong", kind="gong", auth="api_key", ingest=(behind,) if behind else (), default_window=(behind,) if behind else (), **lines)
 
 
 @pytest.fixture
@@ -204,7 +204,7 @@ def held() -> list[Record]:
     calls = {c["metaData"]["id"]: c for c in load("calls.json")}
     return [Record(id=id, source="gong", revision=revision(calls[id]), at=want["at"], url=want["url"],
                    keys=want["keys"], links=want["links"], fields=want["fields"], body="\n".join(want["body"]),
-                   extract="facts", carried=want.get("carried", []))
+                   extract="facts")
             for id, want in load("expected.json").items()]
 
 
@@ -287,7 +287,7 @@ def test_the_connector_keeps_no_transcript_and_its_cursor_holds_none(connector: 
 
 def test_a_listing_asks_from_the_window_and_all_asks_from_no_time(server: StandIn, time_: Time) -> None:
     every_page(make(server, time_))
-    every_page(make(server, time_, gong_source(behind="30d")))
+    every_page(make(server, time_, gong_source(behind="last_30_days")))
     every_page(make(server, time_, gong_source(behind="all")))
     froms = [body["filter"].get("fromDateTime") for _, path, body in server.requests
              if "cursor" not in body and path == "/v2/calls/extensive"]

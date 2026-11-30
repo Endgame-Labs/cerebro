@@ -17,7 +17,7 @@ from test_connector_salesforce import FakeOrg, seed
 from cerebro.connectors import salesforce
 from cerebro.connectors.connecting import KeyRefused, KeyUnproven
 from cerebro.connectors.salesforce import CliTrouble, NotLoggedIn, SalesforceConnector, run_sf, sf_login
-from cerebro.source import SourceFile, Window
+from cerebro.source import SourceFile
 
 
 class Org(FakeOrg):
@@ -41,7 +41,7 @@ def login(org: str = "work") -> tuple[salesforce.SfLogin, list[str]]:
 
 
 def source(org: str = "work") -> SourceFile:
-    return SourceFile(name="salesforce", kind="salesforce", window=Window(), settings={"org": org} if org else {})
+    return SourceFile(name="salesforce", kind="salesforce", settings={"org": org} if org else {})
 
 
 class CheckedWorkspace:

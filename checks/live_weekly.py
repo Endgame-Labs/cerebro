@@ -39,7 +39,7 @@ from cerebro.connectors.calendar import CalendarConnector
 from cerebro.fakes import FakeConnector
 from cerebro.lookup import reads
 from cerebro.records import proposals
-from cerebro.source import SourceFile, Window
+from cerebro.source import SourceFile
 
 OURS = Ours((YOU,), ("ourco.example",))
 FIRST = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=26)
@@ -90,7 +90,6 @@ def recording(id: str, meeting: datetime, minutes: int, event: str, said: str) -
         fields["calendar_event_id"] = event
         keys["calendar_event_id"] = [event_key(event, started)]
     record = Record(id=id, source="gong", revision="1", at=stamp(started), keys=keys, fields=fields, body=said, extract="facts")
-    record.carried = ["email", "domain"]
     return meeting, record
 
 
@@ -119,7 +118,7 @@ def trial(root: Path, n: int, no_rule: bool) -> dict[str, float]:
         file.unlink()
     if no_rule:
         drop_rule(root)
-    calendar = CalendarConnector(SourceFile(name="calendar", kind="calendar", window=Window("30d", "14d")),
+    calendar = CalendarConnector(SourceFile(name="calendar", kind="calendar", ingest=("last_30_days", "next_14_days"), default_window=("last_30_days", "next_14_days")),
                                  lambda: FEED, ours=OURS)
     recorder = FakeConnector("gong", [])
     with Cerebro(root, trusted=True, connectors=[calendar, recorder]) as workspace:

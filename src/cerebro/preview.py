@@ -137,8 +137,8 @@ NOT_KNOWN = {UNSEARCHED: "its evidence searches facts by meaning, which asks a m
              UNTOLD: "its evidence tells or takes back a fact, which a dry run does not do, so it cannot tell",
              UNRUN: "its evidence runs a script, which a dry run does not run, so it cannot tell"}
 WRITES = ("create", "set_identity", "write_compilation", "delete_compilation", "set_field", "drop_field", "keep", "append",
-          "set_state", "keep_drops")
-READS = ("article", "query", "bound", "named", "keyed", "collections", "record", "records", "rows", "latest",
+          "set_state", "keep_drops", "keep_unread")
+READS = ("article", "query", "bound", "named", "keyed", "collections", "record", "records", "unread", "rows", "latest",
          "total", "drops", "cursor", "changed_since",
          "linking_to")
 _GONE = object()
@@ -494,7 +494,6 @@ def _curator(workspace: Cerebro, reading: _Reading, agent: Agent) -> Shown:
 def _curator_view(workspace: Cerebro, reading: _Reading, agent: Agent) -> tuple[_Curation, list[Evidence]]:
     """A curator's view as its run would read it, and the curation it was read through."""
     curation = _Curation(agent, reading.store, workspace.clock, Curated(), reading.facts)  # type: ignore[arg-type]
-    curation.sources = dict(workspace.connectors)
     return curation, reading.gather(agent, None, [agent.id]) + _beside(curation)
 
 
@@ -817,9 +816,9 @@ def _held_for_first_run(reading: _Reading, first: str) -> str:
     overlay = reading.overlay
     session = first_run._state(overlay) or {}  # type: ignore[arg-type]
     if first == FIRST_RUN and overlay.connectors and not session.get("read"):
-        return ("the first run reads the sources and holds what they list, and its build reads those records into "
-                "facts before this runs, which asks a model, so a dry run cannot tell")
-    if any(reading.store.state(f"held:{name}") for name in overlay.connectors):
+        return ("the first run reads its preview of the sources into facts, and its build reads the rest before "
+                "this runs, which asks a model, so a dry run cannot tell")
+    if any(reading.store.unread(name) for name in overlay.connectors):
         return ("the first run's build reads what the sources listed into facts before this runs, which asks a "
                 "model, so a dry run cannot tell")
     return ""

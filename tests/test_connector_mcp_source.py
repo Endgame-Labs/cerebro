@@ -29,7 +29,7 @@ from suites.connector import every_page
 from cerebro.connector import Record, RecordNotFound
 from cerebro.connectors.mcp_source import CursorError, JsonPath, McpSource, ReplyError
 from cerebro.connectors.mcp_source_client import McpClient, McpError, Reach, ToolNotOffered, ToolRefused, reach
-from cerebro.source import Select, SourceError, SourceFile, Window, read_source
+from cerebro.source import Select, SourceError, SourceFile, read_source
 
 SOURCES = Path(__file__).parent / "data" / "mcp_source" / "sources"
 NOW = datetime(2026, 11, 17, 12, 0, tzinfo=UTC)
@@ -252,8 +252,6 @@ def test_a_tool_the_server_does_not_mark_read_only_is_refused_unless_the_file_vo
 
 
 @pytest.mark.parametrize(("change", "line"), [
-    ({"window": Window(behind="30d")},
-     "window: binding.list.args never name {since}, so this source reads everything the server lists"),
     ({"capabilities": ["incremental_since"]}, "capabilities incremental_since: binding.list.args never name {since}"),
     ({"capabilities": ["bulk_export"]}, "capabilities bulk_export is not read by an mcp source: delete it"),
     ({"capabilities": ["fetch_everything"]}, "capabilities fetch_everything: write enumerate_history, fetch_by_id"),
@@ -489,7 +487,7 @@ def test_with_no_revision_path_a_record_goes_by_a_hash_of_its_reply_and_lands_as
         warehouse: Warehouse) -> None:
     binding = source_file("changes").settings["binding"]
     get = {k: v for k, v in binding["get"].items() if k != "revision"}
-    source = source_file("changes", extract="records", window=Window(behind="all"),
+    source = source_file("changes", extract="records", ingest=("all",), default_window=("all",),
                          settings={"read_only": ["execute_sql"], "binding": {**binding, "get": get}})
     record = make(warehouse, source).get("acct-1")
     text = as_text({"rows": [warehouse.rows["acct-1"]]})

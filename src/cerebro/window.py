@@ -18,14 +18,17 @@ as `last_month`, is an error that names the windows it reads, never text that qu
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, tzinfo
 
 from .clock import pinned
 from .errors import CerebroError
 
-__all__ = ["NAMES", "Span", "WindowError", "holds", "is_window", "read_time", "shaped", "span"]
+__all__ = ["ALL", "NAMES", "Depth", "Span", "WindowError", "holds", "inside", "is_window", "ranges", "read_time", "shaped",
+           "span"]
 
+ALL = "all"  # the range that holds every time
 NAMES = ("last_N_days, next_N_days or before_last_N_days for a whole N from 1 to 999999, this_quarter, last_quarter "
          "or next_quarter, or this_fiscal_quarter, last_fiscal_quarter, next_fiscal_quarter, this_fiscal_year, "
          "last_fiscal_year or next_fiscal_year")
@@ -117,6 +120,38 @@ def read_time(value: object, zone: tzinfo) -> tuple[datetime, bool] | None:
     except ValueError:
         return None
     return (moment if moment.tzinfo else moment.replace(tzinfo=zone)), False
+
+
+def ranges(names: Iterable[str], now: datetime, zone: tzinfo, fiscal_start: int | None = None) -> tuple[Span, ...] | None:
+    """The spans the ranges `names` hold at `now`, or None when one is `all`, which holds every time."""
+    names = tuple(names)
+    if ALL in names:
+        return None
+    return tuple(span(name, now, zone, fiscal_start) for name in names)
+
+
+def inside(spans: tuple[Span, ...] | None, value: object, zone: tzinfo) -> bool:
+    """Whether a time falls in one of `spans`, as `ranges` gives them: every time does in None, and so does a value
+    that is no date or time, since an undated record is inside every range."""
+    return spans is None or read_time(value, zone) is None or any(holds(one, value, zone) for one in spans)
+
+
+@dataclass(frozen=True)
+class Depth:
+    """The ranges a source lists, by name, read in `zone` with the fiscal year starting in `fiscal_start`."""
+
+    names: tuple[str, ...]
+    zone: tzinfo = UTC
+    fiscal_start: int | None = None
+
+    def reach(self, now: datetime) -> tuple[datetime | None, datetime]:
+        """How far back and how far ahead a listing reaches at `now`: the earliest start of its ranges, None for no
+        start, and their latest end, now at the least."""
+        spans = ranges(self.names, now, self.zone, self.fiscal_start)
+        if spans is None:
+            return None, now
+        start = None if not spans or any(one.start is None for one in spans) else min(one.start for one in spans)
+        return start, max([now, *(one.end for one in spans)])
 
 
 def holds(window: Span, value: object, zone: tzinfo) -> bool:

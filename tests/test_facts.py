@@ -422,13 +422,13 @@ def test_a_workspace_given_no_handler_extracts_through_factoid_and_closes_it(tmp
 def test_a_note_from_a_folder_gives_facts_of_every_line_of_its_body_and_none_of_its_header_lines(
         tmp_path: Path) -> None:
     from cerebro.connectors.files import FilesConnector
-    from cerebro.source import Select, SourceFile, Window
+    from cerebro.source import Select, SourceFile
 
     note = tmp_path / "workspace" / "local" / "2026-11-12-launch-sync.md"
     note.parent.mkdir(parents=True)
     note.write_text("Project: Launch\nDate: 2026-11-12\n\nPriya Raman moved the launch to 8 December.\n"
                     "Tomas Weber owns the payments review.\n")  # a lone line break ends it, as an editor saves it
-    source = SourceFile(name="local", kind="files", window=Window(behind="all"),
+    source = SourceFile(name="local", kind="files", ingest=("all",), default_window=("all",),
                         select=[Select(glob="local/**/*.md", extract="facts")])
     record = FilesConnector(source, tmp_path / "workspace").get("local/2026-11-12-launch-sync.md")
     handler, _ = on_factoid(tmp_path / "workspace")
@@ -775,7 +775,7 @@ def test_an_article_reads_a_note_headed_with_its_key_when_an_entity_of_that_name
     handler, _ = on_factoid(tmp_path)
     handler.extract(Record(id="n1", source="notes", revision="1", at="2026-11-09T09:00:00Z", body="Atlas moved."))
     handler.extract(Record(id="n2", source="notes", revision="1", at="2026-11-10T09:00:00Z",
-                           keys={"project": ["Atlas"]}, carried=["project"], body="Rook ships the valve."))
+                           keys={"project": ["Atlas"]}, body="Rook ships the valve."))
     store = MemoryStore()
     store.create(Identity("projects/atlas", "projects", "Atlas", {"project": ["Atlas"]}))
     assert "Rook ships the valve." in [f.text for f in reads(store, handler, "projects/atlas")]
@@ -786,9 +786,9 @@ def test_a_fact_another_record_says_again_later_comes_first_in_a_read_by_that_re
     handler, models = on_factoid(tmp_path)
     handler.extract(Record(id="a", source="notes", revision="1", at="2026-09-01T09:00:00Z", body="Vega leads the review."))
     handler.extract(Record(id="c", source="notes", revision="1", at="2026-10-15T09:00:00Z",
-                           keys={"project": ["Atlas"]}, carried=["project"], body="Rook ships the valve."))
+                           keys={"project": ["Atlas"]}, body="Rook ships the valve."))
     models.pairs = "duplicate"  # the last record states the first one's fact again
     handler.extract(Record(id="b", source="notes", revision="1", at="2026-11-20T09:00:00Z",
-                           keys={"project": ["Atlas"]}, carried=["project"], body="Vega leads the review, as agreed."))
+                           keys={"project": ["Atlas"]}, body="Vega leads the review, as agreed."))
     assert [f.record for f in handler.facts(keys={"project": ["Atlas"]}, limit=1)] == ["a"]
     handler.close()

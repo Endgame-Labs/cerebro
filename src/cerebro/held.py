@@ -1,7 +1,7 @@
 """The first run's state, and who on a source's records is the workspace's own side.
 
-A record a source lists that no model reads yet is kept as a listing without a body under `held:<source>` in the
-store's state, and tested again each pass. A record on the workspace's own side is one whose keys hold one of your
+A record a source lists that no model reads yet is kept as a listing without a body in the store's unread records,
+and tested again each pass. A record on the workspace's own side is one whose keys hold one of your
 addresses or an address or domain at the workspace's own domains, as `profile.md` and `workspace.md` give them, or
 that marks its own name as yours.
 """
@@ -10,36 +10,33 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Collection, Iterable
-from dataclasses import asdict, dataclass, replace
+from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
 from . import clock
 from .connector import Ours, Record
-from .evidence import RECENT_DAYS
 from .identity import OWN_WEIGHED
 from .records import Proposal, proposals
-from .store import Store, own_key, record_from, update_state
+from .store import Store, own_key, update_state
 
 __all__ = [
     "FIRST_RUN_KEY",
     "FIRST_RUN_PASSED",
     "OWN_SIDE",
     "OWN_WEIGHED",
+    "PREVIEW_DAYS",
     "StandIn",
-    "before_cut",
     "first_run_open",
-    "first_run_since",
     "keep_own",
     "one_of_ours",
-    "own_held",
     "own_names",
-    "own_record",
     "own_side",
     "pass_first_run",
     "passed_first_run",
     "pinned",
+    "preview_since",
     "reweigh_own",
     "same_name",
     "spoken",
@@ -53,6 +50,7 @@ FIRST_RUN_KEY = own_key("first-run")  # the workspace's first run, as `first_run
 # When a run went past the workspace's first run: kept apart from the session row,
 # so a workspace that loses that row is still past it.
 FIRST_RUN_PASSED = own_key("first-run-passed")
+PREVIEW_DAYS = 14  # the days a first run previews, when nobody chose how many
 NAME_FIELDS = ("name", "title", "subject")  # where a listing names its record, when its keys do not
 DOMAIN = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}")  # a key's value that is a domain, such as alder.example
 STOPS = frozenset(" \t\n\r<>()[]{},;\"'")  # what ends an address written with a name
@@ -63,15 +61,13 @@ BRACKETS = re.compile(r"[<>()\[\]{}]")
 class StandIn:
     """A pending admit of a workspace's first run, which stands in for the article it would make until a person
     decides it, read beside the working set: the proposal's id, the collection
-    and the article id it would make, its name and keys, the held record it came from as (source, id) or None, the
-    curator that filed it."""
+    and the article id it would make, its name and keys, and the curator that filed it."""
 
     id: str
     collection: str
     article: str
     name: str
     keys: dict[str, list[str]]
-    record: tuple[str, str] | None
     by: str
 
 
@@ -92,20 +88,15 @@ def first_run_open(store: Store) -> bool:
     return isinstance(session, dict) and session.get("status") != "done"
 
 
-def first_run_since(store: Store) -> str:
-    """The first day the workspace's first run and its build read: `RECENT_DAYS` days before its session began, or ""
-    with no session."""
+def preview_since(store: Store) -> str:
+    """The first day the workspace's first run previews: its preview days before its session began, or "" with no
+    session."""
     session = store.state(FIRST_RUN_KEY)
     began = session.get("at") if isinstance(session, dict) else None
     if not began:
         return ""
-    return (clock.pinned(datetime.fromisoformat(began)) - timedelta(days=RECENT_DAYS)).date().isoformat()
-
-
-def before_cut(at: str, since: str) -> bool:
-    """Whether a record dated `at` is older than `since`, the first day a first run reads. An undated record never
-    is, and with no `since` none is."""
-    return bool(since and at and at[:10] < since)
+    days = int(session.get("days") or PREVIEW_DAYS)
+    return (clock.pinned(datetime.fromisoformat(began)) - timedelta(days=days)).date().isoformat()
 
 
 def pinned(store: Store) -> set[str] | None:
@@ -133,12 +124,9 @@ def stand_in(proposal: Proposal) -> StandIn | None:
     if not collection:
         return None
     slug = proposal.target.rpartition("/")[2]
-    ref = payload.get("record")
-    record = (str(ref["source"]), str(ref["id"])) if isinstance(ref, dict) and ref.get("source") and ref.get("id") \
-        else None
     front = dict(payload.get("frontmatter") or {})
     keys = {str(k): [str(v) for v in vs] for k, vs in dict(front.get("identity") or {}).items() if isinstance(vs, list)}
-    return StandIn(proposal.id, collection, f"{collection}/{slug}", str(front.get("title") or slug), keys, record,
+    return StandIn(proposal.id, collection, f"{collection}/{slug}", str(front.get("title") or slug), keys,
                    proposal.by.name)
 
 
@@ -263,26 +251,6 @@ def same_name(name: str, mine: set[str]) -> bool:
     return _folded_name(name) in mine or bool(made) and made in {_file_name(n) for n in mine}
 
 
-def _held(store: Store, sources: Iterable[str], only: Collection[tuple[str, str]] | None = None) \
-        -> list[tuple[Any, dict[str, Any]]]:
-    """Each record `sources` hold, with its row, or those of `only`, by source and id, read from no other row."""
-    return [(record_from(row), row) for source in dict.fromkeys(sources) for row in store.state(f"held:{source}") or []
-            if only is None or (row.get("source"), row.get("id")) in only]
-
-
-def own_record(record: Record, ours: Ours) -> bool:
-    """Whether a record is about someone on the workspace's own side: its keys hold one of your addresses or one at
-    the workspace's own domains, or it marks its own name as yours under `ours`, as a 1:1 note named for one of
-    your people does, whose own address its source keeps out of its keys."""
-    keys = {str(k): [str(v) for v in vs] for k, vs in record.keys.items()}
-    name = _folded_name(_name(keys, record.fields))
-    return own_side(keys, ours) or bool(name) and name in own_of(record, ours)
-
-
-def own_held(store: Store, sources: Iterable[str], ours: Ours) -> set[tuple[str, str]]:
-    """The held records on the workspace's own side, as `own_record` tells them, by source and id."""
-    return {(record.source, record.id) for record, _ in _held(store, sources) if own_record(record, ours)}
-
 
 def own_of(record: Record, ours: Ours) -> list[str]:
     """The names, folded, a record gives as people on the workspace's own side: its own name when it is about one
@@ -317,30 +285,29 @@ def weighed(ours: Ours) -> dict[str, list[str]]:
 
 def reweigh_own(store: Store, source: str, records: Iterable[Record], ours: Ours) -> None:
     """Read again who each record of a source's listing in full names as the workspace's own, by `ours`: the names
-    `keep_own` keeps, and those the record's held listing and its record read already keep, under `held:<source>`
-    and `ours:<source>`. So a domain made the workspace's own, or no longer its own, reaches the names of a record
-    listed before the change."""
+    `keep_own` keeps, and those the record's unread row and its record read already keep, under `ours:<source>`. So
+    a domain made the workspace's own, or no longer its own, reaches the names of a record listed before the
+    change."""
     fresh = {record.id: record for record in records}
     keep_own(store, source, fresh.values(), ours)
     marked = {id: [str(n) for n in record.fields.get("ours") or [] if str(n).strip()] for id, record in fresh.items()}
     if set(store.state(f"ours:{source}") or {}) & set(fresh):
         update_state(store, f"ours:{source}", lambda now: {
             k: marked.get(k, v) for k, v in (now or {}).items() if k not in fresh or marked[k]})
-    if any(row.get("id") in fresh for row in store.state(f"held:{source}") or []):
-        update_state(store, f"held:{source}", lambda now: [
-            asdict(replace(fresh[row["id"]], body=None)) | {"listed_at": row.get("listed_at") or ""}
-            if row.get("id") in fresh else row for row in now or []])
+    if unread := [fresh[record.id] for record in store.unread(source) if record.id in fresh]:
+        store.keep_unread(source, unread)
 
 
 def own_names(store: Store, sources: Iterable[str], ours: Ours) -> set[str]:
     """The names, folded, of the people on the workspace's own side, which their labels read, as `own_of` reads
     them from a record: from each record a source listed, which a pass keeps under
-    `own:<source>` as soon as it lists and before any curator runs, from each held record, and from each record
+    `own:<source>` as soon as it lists and before any curator runs, from each unread record, and from each record
     read already, whose marked names the runner keeps under `ours:<source>`. So the set is whole before the
     first curator of any pass, a first run's discovery among them, and before any fact exists."""
     out: set[str] = set()
-    for record, _ in _held(store, sources):
-        out |= set(own_of(record, ours))
+    for source in dict.fromkeys(sources):
+        for record in store.unread(source):
+            out |= set(own_of(record, ours))
     for source in dict.fromkeys(sources):
         for kept in (store.state(f"own:{source}") or {}, store.state(f"ours:{source}") or {}):
             for names in kept.values():

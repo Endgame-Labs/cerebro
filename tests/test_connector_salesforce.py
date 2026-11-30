@@ -30,7 +30,7 @@ from cerebro.connectors.salesforce import (
     website_domain,
 )
 from cerebro.records import _slug
-from cerebro.source import SourceError, SourceFile, Window, source_of
+from cerebro.source import SourceError, SourceFile, source_of
 
 DATA = Path(__file__).parent / "data" / "salesforce"
 NOW = datetime(2026, 10, 11, 12, 0, tzinfo=UTC)
@@ -261,7 +261,7 @@ def expected() -> list[Record]:
 
 def salesforce_source(**settings: Any) -> SourceFile:
     behind = settings.pop("behind", "")
-    return SourceFile(name="crm", kind="salesforce", window=Window(behind=behind), settings={"org": "work", **settings})
+    return SourceFile(name="crm", kind="salesforce", ingest=(behind,) if behind else (), default_window=(behind,) if behind else (), settings={"org": "work", **settings})
 
 
 def landed() -> list[str]:
@@ -414,7 +414,7 @@ def test_the_cursor_keeps_no_text_of_a_record(org: FakeOrg) -> None:
 
 def test_a_changed_source_file_lists_everything_again(org: FakeOrg) -> None:
     cursor = every_page(make(org)).cursor
-    again = every_page(make(org, source=salesforce_source(behind="30d")), cursor)
+    again = every_page(make(org, source=salesforce_source(behind="last_30_days")), cursor)
     assert len(again.records) > 5
 
 

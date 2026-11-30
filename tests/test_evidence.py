@@ -330,7 +330,6 @@ def test_real_gtm_template_agent_files_gather_through_the_real_lookup_and_store(
 
     from cerebro.connector import Record
     from cerebro.fakes import FakeExtraction
-    from cerebro.identity import ADMITTED_FROM
     from cerebro.lookup import StoreLookup
     from cerebro.store import SQLiteStore
 
@@ -340,12 +339,12 @@ def test_real_gtm_template_agent_files_gather_through_the_real_lookup_and_store(
                     body="Acme worries about the security review.", keys=acme),
              Record(id="calls/2", source="local", revision="1", at="2024-01-01T09:00:00Z", body="Acme was a lead.",
                     keys=acme),
-             Record(id="docs/3", source="local", revision="1", at=recent, body="The pilot playbook says start small.")]
+             Record(id="docs/3", source="local", revision="1", at=recent, body="The pilot playbook says start small.",
+                    keys={"file": ["docs/3"]})]
     extraction = FakeExtraction()
     with SQLiteStore(tmp_path / "cerebro.sqlite") as store:
         store.create(Identity("accounts/acme", "accounts", "Acme", acme))
-        store.create(Identity("knowledge/pilot-playbook", "knowledge", "Pilot playbook"))
-        store.set_state(ADMITTED_FROM, {"local:docs/3": ["knowledge/pilot-playbook"]})  # the document it was admitted from
+        store.create(Identity("knowledge/pilot-playbook", "knowledge", "Pilot playbook", {"file": ["docs/3"]}))
         for record in notes:
             extraction.extract(record)
         lookup = StoreLookup(store, extraction, clock=lambda: NOW)

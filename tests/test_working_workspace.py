@@ -32,7 +32,7 @@ from cerebro.run import AgentRun, Run
 NOW = datetime(2026, 11, 17, 9, tzinfo=UTC)
 YOU = Caller("you", "person")
 SOURCE = """kind: files
-window: { behind: all }
+default_window: all
 select:
   - glob: "local/**/*.md"
     extract: facts

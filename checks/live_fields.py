@@ -46,7 +46,7 @@ from cerebro.caller import Caller
 YOU, NAME = "you@ourco.example", "Robin Vale"
 MAX_PASSES = 4
 SOURCE = """kind: files
-window: { behind: all }
+default_window: all
 select:
   - glob: "exports/accounts.csv"
     rows: csv

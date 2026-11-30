@@ -48,7 +48,7 @@ from .connector import Record
 from .errors import ArgumentsRefused
 from .expiry import marks
 from .facts import LIVE, Extraction, Fact, Quote, said_last
-from .identity import ADMITTED_FROM, follow, in_working_set, redirects
+from .identity import follow, in_working_set, redirects
 from .models import Decider, ModelSpec
 from .records import (
     TOLD,
@@ -429,18 +429,14 @@ def _side(quote: Quote) -> str:
 def reads(store: Store, extraction: Extraction, ids: str | list[str], **filters: Any) -> list[Fact]:
     """The facts the articles `ids` read, each the one an id names or a merge led it to, that meet `filters` as
     `Extraction.facts` takes them, each once, newest first by when it was last said: those that carry one of an
-    article's keys, those of each record an admit made it of, and those of each tell to it, its target the caller's
-    own word. Nothing reaches an article by its name."""
+    article's keys, and those of each tell to it, its target the caller's own word. Nothing reaches an article by its
+    name."""
     moved = redirects(store)
     articles = [found for id in sorted({follow(id, moved) for id in ([ids] if isinstance(ids, str) else ids)})
                 if (found := store.article(id)) is not None]
     wanted = {a.identity.id for a in articles}
     source, record, limit = filters.pop("source", None), filters.pop("record", None), filters.pop("limit", None)
     found = [f for a in articles if a.identity.keys for f in extraction.facts(keys=a.identity.keys, **filters)]
-    for made, into in (store.state(ADMITTED_FROM) or {}).items():
-        if any(follow(str(one), moved) in wanted for one in into):
-            src, _, rec = made.partition(":")
-            found += extraction.facts(source=src, record=rec, **filters)
     for told in store.records(TOLD):
         if follow(str(told.fields.get("target") or ""), moved) in wanted:
             found += extraction.facts(source=TOLD, record=told.id, **filters)
@@ -887,15 +883,14 @@ class StoreLookup(Lookup):
     def _standing(self, source: str, filters: dict[str, Any], where: list[Where] | None) -> list[dict[str, Any]]:
         """On a workspace's first run, the pending admits of the collection `source` that stand in for the articles
         they would make, for a query that lists the collection with no filter and no matching: each marked `proposed`, with the
-        proposal that would make it, who proposed it, and the keys and record it gives. None once the first run is
+        proposal that would make it, who proposed it, and the keys it gives. None once the first run is
         decided, and none an article of the working set already is."""
         from .held import stand_ins  # imported here: held reaches this module through evidence
 
         if filters or where:
             return []
         return [{"id": s.article, "title": s.name, "proposed": True, "proposal": s.id,
-                 "proposed_by": f"agents/{s.by}.md", "keys": s.keys,
-                 "record": {"source": s.record[0], "id": s.record[1]} if s.record else None}
+                 "proposed_by": f"agents/{s.by}.md", "keys": s.keys}
                 for s in stand_ins(self.store) if s.collection == source and self.store.article(s.article) is None]
 
     def _collection(self, source: str, filters: dict[str, Any], windows: dict[str, Span], where: list[Where] | None,

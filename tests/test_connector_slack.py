@@ -21,7 +21,7 @@ from suites.connector import every_page
 from cerebro.connector import Ours, QuestionError, Record, RecordNotFound
 from cerebro.connectors.slack import READS, SlackConnector, SlackCursorError, SlackError, SlackLoginError, plain_text
 from cerebro.fetch import NOTE, fetch_tool
-from cerebro.source import SourceError, SourceFile, Window
+from cerebro.source import SourceError, SourceFile
 
 DATA = Path(__file__).parent / "data" / "slack"
 WORLD = json.loads((DATA / "world.json").read_text())
@@ -207,7 +207,7 @@ class StandIn:
 
 
 def slack_source(channels: list[str] | None = None, behind: str = "", **settings) -> SourceFile:
-    return SourceFile(name="slack", kind="slack", window=Window(behind=behind), extract="facts",
+    return SourceFile(name="slack", kind="slack", ingest=(behind,) if behind else (), default_window=(behind,) if behind else (), extract="facts",
                       settings={"channels": LISTED if channels is None else channels, "bots": "include", **settings})
 
 
@@ -239,7 +239,6 @@ def held_records() -> list[Record]:
                 setattr(record, word, value)
         m = raw[record.id]
         record.revision = "sha256:" + hashlib.sha256((m["text"] + "\x00" + m.get("edited", "")).encode()).hexdigest()
-        record.carried = [k for k in ("email", "domain") if k in record.keys]
         records.append(record)
     return records
 
@@ -366,7 +365,7 @@ def test_a_workspace_whose_every_list_comes_in_small_pages_is_read_whole(slack: 
 def test_the_window_reads_back_from_now_and_a_message_that_ages_out_is_forgotten_not_removed(
         slack: StandIn) -> None:
     clock = [NOW]
-    connector = make(slack, slack_source(behind="1d"), clock=clock)
+    connector = make(slack, slack_source(behind="last_1_days"), clock=clock)
     first = every_page(connector)
     assert [r.id for r in first.records] == [f"{ACME}:{t}" for t in
                                              (ROOT, REPLY, LATER_REPLY, "1791648000.000000", "1791684000.000000")]

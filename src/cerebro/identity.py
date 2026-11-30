@@ -1,18 +1,16 @@
-"""Which article: the working set, merges, and the records admits made articles of.
+"""Which article: the working set and merges.
 
-A fact reaches an article by the keys it carries, as Factoid links them, the record an admit made the article of, and
-the tells to it, as `lookup.reads` reads them: Cerebro keeps no link of its own from a fact to an article. An
+A fact reaches an article by the keys it carries, as Factoid links them, and the tells to it, as `lookup.reads` reads
+them: Cerebro keeps no link of its own from a fact to an article. An
 article merged into another is followed to its survivor, as the latest `redirect` row of the `merges` log says.
 """
 
 from __future__ import annotations
 
 from .article import Identity
-from .connector import Record
 from .store import Store, own_key
 
-__all__ = ["ADMITTED_FROM", "OWN_WEIGHED", "admitted_from", "follow", "in_working_set",
-           "naming_keys", "redirects", "working"]
+__all__ = ["OWN_WEIGHED", "follow", "in_working_set", "redirects", "working"]
 
 
 def in_working_set(who: Identity) -> bool:
@@ -46,18 +44,5 @@ def follow(id: str, moved: dict[str, str]) -> str:
     return id
 
 
-def naming_keys(record: Record) -> dict[str, list[str]]:
-    """The keys that name a record: all but those it only carries, as `Record.carried` says, which point at
-    something else, such as a part's parties."""
-    carried = set(record.carried or ())
-    return {key: values for key, values in record.keys.items() if key not in carried}
-
-
-ADMITTED_FROM = own_key("admitted-from")  # the articles admits made of each record, by `<source>:<id>`
 OWN_WEIGHED = own_key("own-side")  # with `:<source>`, who was on the workspace's own side when its names were read
 
-
-def admitted_from(store: Store, record: Record) -> list[str]:
-    """Each article an admit made of this record, as `curate` keeps them when the admit lands: each reads the
-    record's facts whatever keys either holds."""
-    return list((store.state(ADMITTED_FROM) or {}).get(f"{record.source}:{record.id}") or [])

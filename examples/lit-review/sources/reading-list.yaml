@@ -1,7 +1,7 @@
 # The reading list, one record per row, keyed by the paper it names. Its columns become facts of that paper, such as
 # its venue and whether it has been read.
 kind: files
-window: { behind: all }
+ingest: all
 select:
   - glob: "lists/reading-list.csv"
     rows: csv

@@ -42,7 +42,7 @@ from cerebro.connectors.linear import (
 from cerebro.curate import in_scope
 from cerebro.fakes import MemoryStore
 from cerebro.fetch import fetch_tool
-from cerebro.source import SourceFile, Window
+from cerebro.source import SourceFile
 
 DATA = Path(__file__).parent / "data" / "linear"
 NOW = datetime(2026, 11, 17, 12, 0, tzinfo=UTC)
@@ -243,7 +243,7 @@ class RecordedLinear:
 
 
 def linear_source(teams: list[str] | None = None, behind: str = "all") -> SourceFile:
-    return SourceFile(name="linear", kind="linear", window=Window(behind=behind),
+    return SourceFile(name="linear", kind="linear", ingest=(behind,) if behind else (), default_window=(behind,) if behind else (),
                       settings={"teams": ["ENG"] if teams is None else teams})
 
 
@@ -420,7 +420,7 @@ def test_a_team_key_no_team_carries_is_named(server: RecordedLinear) -> None:
 def test_the_window_asks_from_its_floor_and_a_record_that_ages_out_is_dropped_not_removed(
         server: RecordedLinear) -> None:
     clock = [NOW]
-    connector = LinearConnector(linear_source(behind="30d"), server, now=lambda: clock[0])
+    connector = LinearConnector(linear_source(behind="last_30_days"), server, now=lambda: clock[0])
     first = every_page(connector)
     assert {a["updatedAt"] for a in server.asked("list_issues")} == {"2026-10-18T12:00:00Z"}
     assert sorted(r.id for r in first.records) == ["ENG-107", "ENG-108", "project:P-ENG-12", "project:P-ENG-15",
@@ -435,7 +435,7 @@ def test_a_cursor_of_another_source_or_another_window_starts_over(server: Record
     with pytest.raises(CursorError, match="list with no cursor to start over"):
         connector.list(since="files1.abc")
     cursor = every_page(connector).cursor
-    wider = make(server, linear_source(behind="365d"))
+    wider = make(server, linear_source(behind="last_365_days"))
     assert len(every_page(wider, cursor).records) == 6
 
 
@@ -907,7 +907,7 @@ def test_a_colleagues_source_answers_with_no_rows_and_a_line_and_asks_linear_not
 def test_a_source_file_that_did_not_change_keeps_the_config_its_cursor_was_given_under() -> None:
     from cerebro.source import source_of
 
-    text = "kind: linear\nteams: [ENG]\nwindow: { behind: 30d }\n"
+    text = "kind: linear\nteams: [ENG]\ndefault_window: last_30_days\n"
     assert LinearConnector(source_of("work", text), lambda *a, **k: None)._config == "cdc6229b9e769400"
 
 

@@ -169,7 +169,7 @@ def test_each_fact_carries_every_key_its_record_holds_and_its_own_id_is_an_entit
 
     record = Record(id="acme-1", source="crm", revision="1", body="Vega signs the plan.\n\nOrion leads the review.",
                     keys={"crm_id": ["acme-1"], "domain": ["acme.example"], "email": ["ada@acme.example"],
-                          "name": ["Acme"]}, links=["opp-7"], carried=["email"], fields={"stage": "open"})
+                          "name": ["Acme"]}, links=["opp-7"], fields={"stage": "open"})
     layer = handler(tmp_path, ScriptedModels())
     with layer.app.active():
         namesake = Entity.create("Acme")  # another thing of that name, with no key

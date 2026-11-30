@@ -176,56 +176,19 @@ def test_admit_instructions_wait_with_an_admit_a_caller_decides(store: Store, tm
     assert line.endswith("Weigh the open security review first.")
 
 
-# -- admit by a record -----------------------------------------------------------------------------------------------
+# -- an article with no keys -----------------------------------------------------------------------------------------
 
-def listed(store: Store, *records: Any, at: str = "", carried: tuple[str, ...] = ()) -> None:
-    """The records the source `crm` lists, as a pass keeps those no article reads yet."""
-    from dataclasses import asdict
-
-    store.set_state("held:crm", [asdict(Record(id=id, source="crm", revision="1", keys=keys, at=at,
-                                               carried=[k for k in carried if k in keys]))
-                                 for id, keys in records])
-
-
-def test_an_admit_by_record_takes_its_name_and_the_keys_that_name_it_never_one_it_only_carries(
-        store: Store, tmp_path: Path) -> None:
-    listed(store, ("003A", {"name": ["Nessa Torvik"], "email": ["nessa@acme.example"], "domain": ["acme.example"]}),
-           carried=("domain",))
-    _, replies = curate(store, agent("people"), [
-        ("admit", {"article": "people/nessa", "record": {"source": "crm", "id": "003A"},
-                   "reason": "VP of Operations, on three calls"})], tmp_path, sources=("crm",))
-    assert replies[0]["article"] == "people/nessa", replies
-    nessa = store.article("people/nessa").identity
-    assert (nessa.title, nessa.keys) == ("Nessa Torvik", {"name": ["Nessa Torvik"], "email": ["nessa@acme.example"]})
-
-
-def test_a_keyless_article_admitted_from_a_note_with_no_header_lines_reads_that_notes_facts_and_no_other(
-        store: Store, tmp_path: Path) -> None:
+def test_a_keyless_article_reads_a_tell_to_it_and_no_records_facts(store: Store, tmp_path: Path) -> None:
     from cerebro.lookup import reads
+    from cerebro.records import tell
 
-    listed(store, ("003A", {}), ("003B", {}))
     _, replies = curate(store, agent("people"), [("admit", {
-        "article": "people/kim-vale", "record": {"source": "crm", "id": "003A"}, "frontmatter": {"title": "Kim Vale"},
-        "reason": "on three calls"})], tmp_path, sources=("crm",))
+        "article": "people/kim-vale", "frontmatter": {"title": "Kim Vale"}, "reason": "on three calls"})], tmp_path)
     assert replies[0]["article"] == "people/kim-vale" and store.article("people/kim-vale").identity.keys == {}
     extraction = FakeExtraction()
-    for id, body in (("003A", "Kim Vale moved the review."), ("003B", "Lee Park moved the launch.")):
-        extraction.extract(Record(id=id, source="crm", revision="1", body=body))
-    assert [f.text for f in reads(store, extraction, "people/kim-vale")] == ["Kim Vale moved the review."]
-
-
-def test_a_record_two_admits_were_made_from_is_read_by_both_articles(store: Store, tmp_path: Path) -> None:
-    from cerebro.lookup import reads
-
-    listed(store, ("003A", {}))
-    for name in ("Kim Vale", "Lee Park"):
-        curate(store, agent("people"), [("admit", {
-            "article": f"people/{name.lower().replace(' ', '-')}", "record": {"source": "crm", "id": "003A"},
-            "frontmatter": {"title": name}, "reason": "on the call"})], tmp_path, sources=("crm",))
-    extraction = FakeExtraction()
     extraction.extract(Record(id="003A", source="crm", revision="1", body="Kim Vale moved the review."))
-    assert [[f.text for f in reads(store, extraction, f"people/{id}")] for id in ("kim-vale", "lee-park")] == [
-        ["Kim Vale moved the review."]] * 2
+    tell(store, extraction, YOU, "Kim Vale leads the review.", "people/kim-vale", as_="fact")
+    assert [f.text for f in reads(store, extraction, "people/kim-vale")] == ["Kim Vale leads the review."]
 
 
 # -- what woke the run ----------------------------------------------------------------------------------------------

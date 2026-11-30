@@ -41,7 +41,7 @@ import json
 import time
 import zlib
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any, ClassVar
@@ -86,9 +86,6 @@ PROOF = "/v2/calls"  # the GET connect then proves the key reads calls with
 PROOF_DAYS = 30
 # The reads Gong takes as a POST, with a filter in the body. Every other POST, and any PUT, PATCH or DELETE, writes.
 READS = frozenset({("POST", CALLS), ("POST", TRANSCRIPTS)})
-# The keys a call only carries, which point at its parties and the CRM account it is linked to: its `gong_call_id`
-# and its event's `calendar_event_id` name it.
-CARRIED = ("email", "domain", "salesforce_id")
 PER_WINDOW = 3
 WINDOW_SECONDS = 1.1
 WAIT_SHOWN = 3600
@@ -116,7 +113,7 @@ TAKES = {"calls": {"days": _DAYS, "took_part": _TOOK_PART},
          "calls_with": {"domain": Text("acme.example"), "account": Text("Acme Corp"), "days": _DAYS},
          "calls_by_domain": {"days": _DAYS, "took_part": _TOOK_PART}}
 _AUTHS = ("", "api_key")
-SOURCE_KEYS = ("auth", "url", "extract", "window", "freshness")
+SOURCE_KEYS = ("auth", "url", "extract", "ingest", "default_window", "refresh")
 
 
 class GongKeyMissing(CerebroError, LookupError):
@@ -421,8 +418,8 @@ class GongConnector(Connector):
         self.zone = zone  # the workspace's zone, in which a question's days are counted
         self.throttle = throttle or Throttle()
         self.notices: list[str] = []
-        self.behind = source.behind()
-        config = json.dumps([asdict(source.window), source.extract, self.base], sort_keys=True)
+        self.depth = replace(source.depth(), zone=zone)
+        config = json.dumps([source.extract, self.base], sort_keys=True)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
         self._refused: GongRateLimited | None = None
         self._until: datetime | None = None
@@ -687,8 +684,7 @@ class GongConnector(Connector):
             fields["ours"] = mine  # who on it is the workspace's own, by `_ours`: never a key
         return Record(id=id, source=self.name, revision=_revision(call, transcript), at=_stamp(when) if when else "",
                       url=_text(meta.get("url")), keys=keys, links=links, fields=fields,
-                      extract=self.source.extract or "facts",
-                      carried=[k for k in CARRIED if k in keys])
+                      extract=self.source.extract or "facts")
 
     # -- the cursor
     def _cursor(self, seen: dict[str, str], current: _Pass | None) -> str:
@@ -712,7 +708,8 @@ class GongConnector(Connector):
         return seen, current, state.get("config") == self._config
 
     def _floor(self) -> str:
-        return "" if self.behind is None else _stamp((self.now() - self.behind).astimezone(UTC).replace(microsecond=0))
+        floor = self.depth.reach(self.now())[0]
+        return "" if floor is None else _stamp(floor.astimezone(UTC).replace(microsecond=0))
 
     # -- the contract
     def list(self, since: str | None = None) -> Listing:

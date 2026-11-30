@@ -449,8 +449,8 @@ class Curator(AgentRun):
         if self.fails if agent.role == "curator" else not self.writes:
             raise RuntimeError(f"the provider said: {self.said}")
         calls = [] if agent.role != "curator" or self.done else [
-            ("admit", {"article": f"things/{r.keys['name'][0].lower()}", "record": {"source": "desk", "id": r.id},
-                       "reason": "It moved. (desk)"})
+            ("admit", {"article": f"things/{r.keys['name'][0].lower()}",
+                       "frontmatter": {"title": r.keys["name"][0], "identity": dict(r.keys)}, "reason": "It moved. (desk)"})
             for r in ITEMS]
         self.done = self.done or agent.role == "curator"
         return ScriptedRun(lambda prompt: {} if agent.role == "curator" else "It moved.", calls,
@@ -862,7 +862,7 @@ def test_a_file_left_out_for_its_path_is_never_marked_seen_and_lands_once_the_st
     root = tmp_path / "ws"
     (root / "sources").mkdir(parents=True)
     (root / "settings.yaml").write_text("timezone: UTC\n")
-    (root / "sources" / "local.yaml").write_text('kind: files\nwindow: { behind: all }\nselect:\n  - glob: "local/*.md"\n')
+    (root / "sources" / "local.yaml").write_text('kind: files\ndefault_window: all\nselect:\n  - glob: "local/*.md"\n')
     (root / "local").mkdir()
     for name in ("a", "b"):
         (root / "local" / f"{name}.md").write_text(f"Desk: all\n\nNote {name} says the review moved.\n")
@@ -1775,7 +1775,7 @@ def _rest_workspace(root: Path, top: str, title: str) -> None:
         "---\nevidence:\n  - query: { from: facts }\nheartbeat: [daily]\n---\n\nKeep the things.\n")
     (root / "sources").mkdir()
     (root / "sources" / "local.yaml").write_text(
-        "kind: files\nwindow: { behind: all }\nselect:\n  - glob: \"local/**/*.md\"\n    extract: facts\n")
+        "kind: files\ndefault_window: all\nselect:\n  - glob: \"local/**/*.md\"\n    extract: facts\n")
     (root / "local" / "wifi.md").write_text(f"Token: {top}\nDate: 2026-11-10\n\nThe office wifi moved.\n")
     (root / "local" / "plan.md").write_text(f"---\ntitle: Plan {title}\n---\n\nThe plan moved.\n")
 
@@ -1832,8 +1832,8 @@ def test_a_workspace_holding_unmasked_parts_lists_extracts_and_asks_nothing_agai
     def rows() -> list[tuple[Any, ...]]:
         with sqlite3.connect(root / ".cerebro" / "cerebro.sqlite") as db:
             return [*db.execute("select id, source, body from records order by id"),
-                    *db.execute("select key, value from state where key like 'keys:%' or key like 'held:%' "
-                                "order by key")]
+                    *db.execute("select source, id, body from unread order by source, id"),
+                    *db.execute("select key, value from state where key like 'keys:%' order by key")]
 
     desk, decider = FakeConnector("desk", records), FakeDecider()
     with monkeypatch.context() as old:
@@ -1841,16 +1841,11 @@ def test_a_workspace_holding_unmasked_parts_lists_extracts_and_asks_nothing_agai
         with opened() as workspace:
             workspace.run_once(agents=False)
     kept, extracted, asked = rows(), list(sent), len(decider.asked)
-    assert {row[0] for row in kept} >= {"held:desk", "held:local"}  # what no article reads yet, kept unmasked
+    assert extracted  # read, its parts unmasked
     with opened() as workspace:
         result = workspace.run_once(agents=False)
-    assert (sum(result.listed.values()), result.extracted, sent[len(extracted):]) == (0, 0, [])
-    for record in records:  # the source lists each record again, as it was
-        desk.add(record)
-    with opened() as workspace:
-        result = workspace.run_once(agents=False)
-    assert result.listed.get("desk") == 3 and not result.listed.get("local")
-    assert (sent[len(extracted):], len(decider.asked) - asked, result.extracted) == ([], 0, 0)
+    assert (sum(result.listed.values()), result.extracted, sent[len(extracted):], len(decider.asked)) == (0, 0, [],
+                                                                                                         asked)
     assert rows() == kept
 
 

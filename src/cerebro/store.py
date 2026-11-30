@@ -51,7 +51,7 @@ import sqlite3
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import asdict, astuple, dataclass, fields, replace
 from datetime import UTC, datetime
@@ -435,6 +435,16 @@ class Store:
         """The first-party records of one source, such as an app's kind, in the order they were kept."""
         raise NotImplementedError
 
+    # -- records a source listed and a pass has not read yet
+    def keep_unread(self, source: str, records: Sequence[Record], drop: Collection[str] = ()) -> None:
+        """Keep each of `records`, a listing of `source` without its body, masked as `keep` masks it, as not read yet,
+        in place of any row of its id, and drop the rows of the ids in `drop`, as one write."""
+        raise NotImplementedError
+
+    def unread(self, source: str) -> list[Record]:
+        """The records of `source` kept as not read yet, each once."""
+        raise NotImplementedError
+
     # -- logs and state
     def append(self, log: str, data: dict[str, Any]) -> LogRow:
         """Append a row of JSON data to a named log."""
@@ -582,7 +592,7 @@ def open_store(root: Path, settings: dict[str, Any] | None = None) -> Store:
 
 
 # -- The SQLite file: its schema, and the files it refuses
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 APPLICATION_ID = 0x43455242  # "CERB" in the file's header, so a SQLite file of another program is told apart
 
 # Every table, and an index for each way the store reads it. A property's values sit in `property_values`, one row
@@ -612,7 +622,8 @@ create table logs (seq integer primary key autoincrement, log text not null, bod
 create index logs_log on logs (log, seq);
 create table state (key text primary key, value text not null);
 create table changes (seq integer primary key autoincrement, kind text not null, id text not null);
-create table drops (document text primary key, body text not null)
+create table drops (document text primary key, body text not null);
+create table unread (source text not null, id text not null, body text not null, primary key (source, id))
 """
 
 OPEN_WAIT = 2.0  # seconds an open that must write waits for another process's write before it says the store is busy
@@ -1249,6 +1260,18 @@ class SQLiteStore(Store):
     def records(self, source: str) -> list[Record]:
         return [record_from(json.loads(body)) for (body,) in
                 self._all("select body from records where source = ? order by seq", (source,))]
+
+    # -- records a source listed and a pass has not read yet
+    def keep_unread(self, source: str, records: Sequence[Record], drop: Collection[str] = ()) -> None:
+        rows = [(source, record.id, json.dumps(asdict(self.masked(replace(record, body=None))), default=str))
+                for record in records]
+        with self._tx() as db:
+            db.executemany("delete from unread where source = ? and id = ?", [(source, id) for id in drop])
+            db.executemany("insert or replace into unread values (?,?,?)", rows)
+
+    def unread(self, source: str) -> list[Record]:
+        return [record_from(json.loads(body)) for (body,) in
+                self._all("select body from unread where source = ?", (source,))]
 
     # -- logs and state
     def append(self, log: str, data: dict[str, Any]) -> LogRow:

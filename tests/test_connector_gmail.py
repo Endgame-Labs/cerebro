@@ -29,7 +29,7 @@ from cerebro.connectors.gmail_text import (
     parse_headers,
     reduce,
 )
-from cerebro.source import SourceError, SourceFile, Window
+from cerebro.source import SourceError, SourceFile
 
 NOW = datetime(2026, 11, 17, 12, 0, tzinfo=UTC)
 DATA = Path(__file__).parent / "data" / "gmail"
@@ -59,7 +59,7 @@ OTHERS = {
 
 
 def gmail_source(behind: str = "", **settings) -> SourceFile:
-    return SourceFile(name="gmail", kind="gmail", window=Window(behind=behind), owner="me", **settings)
+    return SourceFile(name="gmail", kind="gmail", ingest=(behind,) if behind else (), default_window=(behind,) if behind else (), owner="me", **settings)
 
 
 def revision(standin: StandIn, msgid: int) -> str:
@@ -82,7 +82,6 @@ def expected(standin: StandIn, msgid: int, keys: dict[str, list[str]], headers: 
     return Record(id=str(msgid), source="gmail", revision=revision(standin, msgid),
                   at=mail.date.isoformat().replace("+00:00", "Z"), url=f"https://mail.google.com/mail/u/0/#all/{msgid:x}",
                   keys=keys, links=[f"thread:{thread}"], body=f"{headers}\n{BODIES[msgid]}\n", extract="facts",
-                  carried=list(keys),
                   fields={"thread": str(thread), "from": re.search(r"<?([^<>\s]+@[^<>\s]+?)>?$", mail.sender).group(1),
                           "subject": mail.subject} | ({"ours": list(ours)} if ours else {}))
 
@@ -331,7 +330,7 @@ def test_the_read_only_gate_refuses_a_fetch_that_would_mark_mail_read_before_it_
 
 def test_a_message_deleted_at_gmail_is_listed_as_removed_and_one_that_aged_out_is_not(standin: StandIn) -> None:
     clock = [NOW]
-    connector = GmailConnector(gmail_source(behind="6d"), lambda: standin, ours=OWN, now=lambda: clock[0])
+    connector = GmailConnector(gmail_source(behind="last_6_days"), lambda: standin, ours=OWN, now=lambda: clock[0])
     first = every_page(connector)
     assert [r.id for r in first.records] == ["102", "103"]
     clock[0] = datetime(2026, 11, 18, 12, tzinfo=UTC)

@@ -116,22 +116,6 @@ def test_a_curator_asks_the_salesforce_stand_in_admits_two_accounts_and_their_re
 
 
 
-def test_a_curator_finds_one_note_with_fetch_and_its_admit_by_that_record_reads_that_note_alone(tmp_path: Path) -> None:
-    from cerebro.identity import admitted_from
-
-    files, store = notes(tmp_path, NOTES), MemoryStore()
-    answer = fetch_tool({"notes": files})(source="notes", question="notes", params={"with": "topic"})
-    assert [(r["id"], r["fields"]) for r in answer["rows"]] == [  # the notes themselves, the newest first
-        ("notes/review.md", {"topic": ["apollo", "Borealis"], "date": "2026-11-09"}),
-        ("notes/kickoff.md", {"topic": ["Apollo"], "date": "2026-11-01"})]
-    run = Asking(lambda tools: tools["admit"](
-        article="accounts/apollo-kickoff", frontmatter={"title": "Apollo kickoff"},
-        record={"source": "notes", "id": answer["rows"][1]["id"]}, reason="the kickoff call"))
-    assert curate(store, run, {"notes": files}, tmp_path).admitted == ["accounts/apollo-kickoff"]
-    assert admitted_from(store, files.get("notes/kickoff.md")) == ["accounts/apollo-kickoff"]
-    assert in_scope(store, files.get("notes/kickoff.md")) and not in_scope(store, files.get("notes/review.md"))
-
-
 def test_header_values_gives_the_value_of_the_newest_file_first_whatever_how_many_files_carry_another(
         tmp_path: Path) -> None:
     files = notes(tmp_path, {**{f"notes/weekly-{n}.md": f"Date: 2026-10-0{n}\nTopic: Weekly\n\nSynced.\n"

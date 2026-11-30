@@ -24,18 +24,17 @@ from cerebro.app import Cerebro
 from cerebro.article import Identity
 from cerebro.evidence import gather, render
 from cerebro.fakes import FakeExtraction, FakeSecrets, ScriptedRun
-from cerebro.identity import ADMITTED_FROM, in_working_set
+from cerebro.identity import in_working_set
 from cerebro.store import DEFAULT_PATH, SQLiteStore
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 FACT = re.compile(r"\[\^fact_\w+\]")
 
 
-def kept(root: Path) -> tuple[list[Identity], dict[str, str]]:
-    """The articles in the working set of the workspace a real run kept, and the records each was admitted from."""
+def kept(root: Path) -> list[Identity]:
+    """The articles in the working set of the workspace a real run kept."""
     with SQLiteStore(root / DEFAULT_PATH) as store:
-        found = [a.identity for c in store.collections() for a in store.query(c) if in_working_set(a.identity)]
-        return found, dict(store.state(ADMITTED_FROM) or {})
+        return [a.identity for c in store.collections() for a in store.query(c) if in_working_set(a.identity)]
 
 
 def reads_facts(agent: object) -> bool:
@@ -49,7 +48,7 @@ def check(example: Path, from_: Path, reasons: list[str]) -> None:
     if not (from_ / example.name / DEFAULT_PATH).is_file():
         print(f"skipped   {example.name}: no kept workspace at {from_ / example.name}")
         return
-    articles, admitted = kept(from_ / example.name)
+    articles = kept(from_ / example.name)
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder) / example.name
         shutil.copytree(example, root, ignore=shutil.ignore_patterns(".cerebro", "articles"))
@@ -57,7 +56,6 @@ def check(example: Path, from_: Path, reasons: list[str]) -> None:
                      agent_run=ScriptedRun(lambda prompt: {})) as w:
             for who in articles:
                 w.store.create(Identity(who.id, who.collection, who.title, dict(who.keys)))
-            w.store.set_state(ADMITTED_FROM, admitted)
             w.run_once(agents=False)
             print(f"example   {example.name}: {len(articles)} articles, {len(w.extraction.facts())} facts")
             for who in articles:

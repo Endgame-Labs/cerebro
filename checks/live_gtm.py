@@ -78,7 +78,7 @@ def moved(text: str) -> str:
 
 
 LOCAL = """kind: files
-window: { behind: all }
+default_window: all
 select:
   - glob: "local/calls/**/*.md"
     extract: facts

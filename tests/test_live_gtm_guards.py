@@ -4,6 +4,7 @@ more than half of the workspace's facts; and one of the workspace's own people o
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -35,7 +36,8 @@ def stand_in(*articles: tuple[str, str, str]) -> SimpleNamespace:
     for id, collection, title in articles:
         store.create(Identity(id, collection, title))
     for rel, body in NOTES.items():
-        extraction.extract(Record(id=rel, source="local", revision="1", at="2026-11-10T09:00:00Z", body=body))
+        extraction.extract(Record(id=rel, source="local", revision="1", at="2026-11-10T09:00:00Z", body=body,
+                                  keys={"file": [rel]}))
     return SimpleNamespace(store=store, extraction=extraction)
 
 
@@ -49,14 +51,17 @@ def test_an_article_for_one_of_the_workspaces_own_people_in_any_collection_fails
 
 
 def test_an_account_reading_facts_of_another_accounts_note_or_most_facts_fails(live_gtm) -> None:  # type: ignore[no-untyped-def]
-    from cerebro.identity import ADMITTED_FROM
-
     workspace = stand_in(("accounts/alder-works", "accounts", "Alder Works"), ("accounts/birch-hall", "accounts", "Birch Hall"))
-    workspace.store.set_state(ADMITTED_FROM, {"local:local/calls/a.md": ["accounts/alder-works"]})
+
+    def keyed(*notes: str) -> None:  # the account's article has the file keys of these notes
+        alder = workspace.store.article("accounts/alder-works").identity
+        workspace.store.set_identity(replace(alder, keys={"file": [f"local/calls/{n}.md" for n in notes]}))
+
+    keyed("a")
     reasons: list[str] = []
     live_gtm.borrowed_facts(workspace, live_gtm.accounts_of(NOTES), reasons)
     assert reasons == []  # its own note's facts, half of the workspace's
-    workspace.store.set_state(ADMITTED_FROM, {f"local:local/calls/{n}.md": ["accounts/alder-works"] for n in "ab"})
+    keyed("a", "b")
     live_gtm.borrowed_facts(workspace, live_gtm.accounts_of(NOTES), reasons)
     assert any("a note keyed to Birch Hall" in r for r in reasons), reasons
     assert any("more than half" in r for r in reasons), reasons

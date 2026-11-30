@@ -104,7 +104,7 @@ REACH = timedelta(days=7)
 # The kinds of message that hold words someone wrote. Joins, leaves and the like hold none.
 KEPT = ("", "bot_message", "thread_broadcast", "file_share", "me_message")
 DEAD_TOKEN = ("invalid_auth", "token_revoked", "token_expired", "account_inactive", "not_authed")
-SOURCE_KEYS = ("auth", "extract", "window", "channels", "bots", "owner", "freshness")
+SOURCE_KEYS = ("auth", "extract", "ingest", "default_window", "channels", "bots", "owner", "refresh")
 _ELSEWHERE = "a slack source reads Slack's Web API and takes no url or command, so the token is not sent anywhere else"
 REFUSED_KEYS = {"url": f"{_ELSEWHERE}: delete url", "command": f"{_ELSEWHERE}: delete command"}
 _CURSOR = "slack1."
@@ -590,12 +590,12 @@ class SlackConnector(Connector):
         self.page_size = max(1, page_size)
         self.history_limit = max(1, history_limit)
         self.wait_budget = wait_budget
-        self.behind = source.behind()
+        self.depth = source.depth()
         self.notices: list[str] = []
         self._waited = 0.0
         self._directory: _Directory | None = None
         self.scopes: list[str] | None = None  # the token's scopes, as the last answer's X-OAuth-Scopes lists them
-        config = json.dumps([self.channels, self.drop_bots, source.window.behind, source.extract], sort_keys=True)
+        config = json.dumps([self.channels, self.drop_bots, source.extract], sort_keys=True)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
 
     @staticmethod
@@ -904,8 +904,7 @@ class SlackConnector(Connector):
         record = Record(id=m.id, source=self.name, revision=m.revision, at=_stamp(m.ts),
                         url=_permalink(d.team_url, m), keys=keys,
                         links=[f"{m.channel}:{m.thread}"] if m.reply else [], fields=fields,
-                        extract=self.source.extract or "facts",
-                        carried=[k for k in ("email", "domain") if k in keys])  # its author's keys point at them
+                        extract=self.source.extract or "facts")
         if body:
             record.body = self._text(d, m, channel, user, bot)
         return record
@@ -949,7 +948,8 @@ class SlackConnector(Connector):
                 return found
 
     def _floor(self, at: str) -> str:
-        return "" if self.behind is None else _ts(_time(at) - self.behind)
+        floor = self.depth.reach(_time(at))[0]
+        return "" if floor is None else _ts(floor)
 
     def _begin(self, state: dict[str, Any] | None) -> tuple[dict[str, Any], list[str]]:
         """A new pass: the directory read afresh and the channels in scope queued. A message whose channel left the

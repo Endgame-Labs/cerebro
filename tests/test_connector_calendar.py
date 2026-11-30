@@ -24,7 +24,7 @@ from cerebro.connectors.questions import machine_address
 from cerebro.curate import in_scope
 from cerebro.fakes import MemoryStore
 from cerebro.fetch import fetch_tool
-from cerebro.source import SourceError, SourceFile, Window
+from cerebro.source import SourceError, SourceFile
 
 DATA = Path(__file__).parent / "data" / "calendar"
 NOW = datetime(2026, 11, 17, 12, 0, tzinfo=UTC)
@@ -34,7 +34,7 @@ JANE = f"ORGANIZER;CN=Jane Doe:mailto:{ME}\nATTENDEE;CN=Jane Doe;PARTSTAT=ACCEPT
 
 
 def calendar_source(behind: str = "", ahead: str = "", **settings: object) -> SourceFile:
-    return SourceFile(name="calendar", kind="calendar", window=Window(behind, ahead),
+    return SourceFile(name="calendar", kind="calendar", ingest=tuple(n for n in (behind, ahead) if n), default_window=tuple(n for n in (behind, ahead) if n),
                       settings=dict(settings))
 
 
@@ -59,8 +59,7 @@ def meeting(id: str, at: str, keys: dict[str, list[str]], body: str, **fields: o
     """A meeting as the connector gives it: named by its event's id, lower case, and carrying its people's keys."""
     when = datetime.fromisoformat(at)
     keys = keys | {"calendar_event_id": list(dict.fromkeys([event_key(id, when), event_key(id.partition("#")[0], when)]))}
-    record = Record(id=id, source="calendar", revision="", at=at, keys=keys, body=body, extract="none",
-                    carried=[k for k in ("email", "domain") if k in keys], fields={"title": "Meeting", "all_day": False, "timezone": "UTC",
+    record = Record(id=id, source="calendar", revision="", at=at, keys=keys, body=body, extract="none", fields={"title": "Meeting", "all_day": False, "timezone": "UTC",
                                              "status": "upcoming", "attendees": [], "organizer": None,
                                              "location": None, "conferencing_url": None,
                                              "description": body or None, "source": "calendar"} | fields)
@@ -265,7 +264,7 @@ def test_a_timed_meeting_reads_in_the_workspaces_zone_and_an_all_day_one_keeps_i
 # -- the window and changes
 def test_a_meeting_is_listed_again_when_it_ends_and_is_dropped_not_removed_when_it_ages_out(events) -> None:
     clock = [NOW]
-    connector = CalendarConnector(calendar_source(behind="7d"), lambda: wrap(*events.values()),
+    connector = CalendarConnector(calendar_source(behind="last_7_days"), lambda: wrap(*events.values()),
                                   now=lambda: clock[0], ours=Ours((ME,), (COMPANY,)))
     first = every_page(connector)
     clock[0] = datetime(2026, 11, 18, 18, 30, tzinfo=UTC)
@@ -280,7 +279,7 @@ def test_the_window_reaches_ahead_fourteen_days_unless_the_file_says_and_behind_
                 "UID:far\nDTSTART:20261202T100000Z\nATTENDEE:mailto:a@b.example",
                 "UID:old\nDTSTART:20200101T100000Z\nATTENDEE:mailto:a@b.example")
     assert [r.id for r in make(text).list().records] == ["near"]
-    assert [r.id for r in make(text, calendar_source(behind="all", ahead="20d")).list().records] == [
+    assert [r.id for r in make(text, calendar_source(behind="all", ahead="next_20_days")).list().records] == [
         "far", "near", "old"]
 
 
@@ -298,7 +297,7 @@ def test_a_feed_that_does_not_read_fails_the_listing_and_takes_nothing_away(even
 
 def test_a_cursor_it_did_not_give_is_refused_and_a_changed_source_file_lists_everything_anew(events) -> None:
     cursor = every_page(make(lambda: wrap(*events.values()))).cursor
-    again = every_page(make(lambda: wrap(*events.values()), calendar_source(ahead="2d")), cursor)
+    again = every_page(make(lambda: wrap(*events.values()), calendar_source(ahead="next_2_days")), cursor)
     assert [r.id for r in again.records] == ["acme-qbr@fixture.example",
                                              "northwind-sync@fixture.example#20261110T140000Z",
                                              "northwind-sync@fixture.example#20261117T140000Z"]
@@ -385,7 +384,6 @@ def test_the_organizer_counts_as_a_key_and_an_address_of_yours_anywhere_is_never
     record = connector.get("o")
     assert record.keys == {"email": ["ann@acme.example", "bo@acme.example", "wile@acme.example"],
                            "domain": ["acme.example"], "calendar_event_id": ["o#20261118"]}
-    assert record.carried == ["email", "domain"]  # its people's keys point at them: its event id names it
     assert record.fields["title"] == "Meeting" and record.fields["end"] == "2026-11-18T17:45:00Z"
     assert record.fields["attendees"] == ["me", {"name": "Ann", "email": "ann@acme.example"},
                                           {"name": "Bo", "email": "bo@acme.example"}]
@@ -402,7 +400,7 @@ def test_an_all_day_meeting_keeps_the_days_of_its_own_zone_and_a_whole_day_steps
     # 1 November ends daylight saving time in New York: a day ahead of 08:00 EDT is 08:00 EST, 13:00 UTC.
     edge = wrap("UID:in\nDTSTART:20261101T123000Z\nATTENDEE:mailto:a@b.example",
                 "UID:out\nDTSTART:20261101T130000Z\nATTENDEE:mailto:a@b.example")
-    connector = CalendarConnector(calendar_source(ahead="1d"), lambda: edge, zone=ZoneInfo("America/New_York"),
+    connector = CalendarConnector(calendar_source(ahead="next_1_days"), lambda: edge, zone=ZoneInfo("America/New_York"),
                                   now=lambda: datetime(2026, 10, 31, 12, tzinfo=UTC))
     assert [r.id for r in connector.list().records] == ["in"]
     hours = make(edge, calendar_source(ahead="36h"), now=datetime(2026, 10, 31, 1, tzinfo=UTC))

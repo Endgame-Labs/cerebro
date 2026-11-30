@@ -23,7 +23,7 @@ from cerebro.connectors.files import (
     content,
     header_lines,
 )
-from cerebro.source import Select, SourceFile, Window
+from cerebro.source import Select, SourceFile
 
 NOW = datetime(2026, 11, 17, 12, 0, tzinfo=UTC)
 NOTES = {
@@ -34,7 +34,7 @@ NOTES = {
 
 
 def files_source(*select: Select, behind: str = "") -> SourceFile:
-    return SourceFile(name="local", kind="files", window=Window(behind=behind),
+    return SourceFile(name="local", kind="files", ingest=(behind,) if behind else (), default_window=(behind,) if behind else (),
                       select=list(select) or [Select(glob="notes/**/*")])
 
 
@@ -56,7 +56,7 @@ def root(tmp_path: Path) -> Path:
 def held() -> list[Record]:
     return [expected("notes/deep/retro.md", NOTES["notes/deep/retro.md"], "2026-11-10T15:30:00+01:00"),
             replace(expected("notes/kickoff.md", NOTES["notes/kickoff.md"], "2026-11-01",
-                             {"topic": ["Apollo"], "owner": ["Ada Park"]}), carried=["topic", "owner"]),
+                             {"topic": ["Apollo"], "owner": ["Ada Park"]})),
             expected("notes/review.txt", NOTES["notes/review.txt"])]
 
 
@@ -132,7 +132,7 @@ def test_the_header_lines_at_the_top_of_a_note_are_its_keys_and_prose_below_is_n
 
 def test_the_window_lists_by_each_notes_own_date_and_one_that_ages_out_is_forgotten(root: Path) -> None:
     clock = [NOW]
-    source = files_source(behind="20d")
+    source = files_source(behind="last_20_days")
     connector = FilesConnector(source, root, now=lambda: clock[0], home=root.parent / "home")
     first = every_page(connector)
     assert [r.id for r in first.records] == ["notes/deep/retro.md", "notes/kickoff.md", "notes/review.txt"]
@@ -143,7 +143,7 @@ def test_the_window_lists_by_each_notes_own_date_and_one_that_ages_out_is_forgot
 
 def test_cerebro_today_moves_the_day_the_window_counts_back_from(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CEREBRO_TODAY", "2026-11-17")
-    year_on = FilesConnector(files_source(behind="20d"), root, now=lambda: datetime(2027, 11, 17, tzinfo=UTC),
+    year_on = FilesConnector(files_source(behind="last_20_days"), root, now=lambda: datetime(2027, 11, 17, tzinfo=UTC),
                              home=root.parent / "home")
     assert [r.id for r in every_page(year_on).records] == ["notes/deep/retro.md", "notes/kickoff.md", "notes/review.txt"]
     assert [r.id for r in year_on.ask("header_values", {"word": "topic"}).records] == ["Apollo"]  # a curator's question
@@ -455,7 +455,7 @@ def test_a_row_reads_its_time_from_at_and_the_window_applies_to_it(root: Path) -
     (root / "rows").mkdir()
     (root / "rows" / "t.csv").write_text(text)
     entry = Select(glob="rows/t.csv", rows="csv", id="{row.id}", at="{row.day}")
-    listing = every_page(make(root, files_source(entry, behind="90d")))
+    listing = every_page(make(root, files_source(entry, behind="last_90_days")))
     assert [(r.id, r.at) for r in listing.records] == [("new", "2026-11-01T00:00:00Z"), ("none", "")]
 
 
@@ -541,7 +541,7 @@ def test_a_row_with_a_byte_that_is_not_utf8_fails_alone(root: Path) -> None:
 
 def test_the_later_row_of_an_id_wins_before_the_window_and_list_and_get_agree(root: Path) -> None:
     connector = table(root, {"d/a.csv": "id,day\nX,2026-11-10\n", "d/b.csv": "id,day\nX,2020-01-01\n"},
-                      Select(glob="d/*.csv", rows="csv", id="{row.id}", at="{row.day}"), behind="90d")
+                      Select(glob="d/*.csv", rows="csv", id="{row.id}", at="{row.day}"), behind="last_90_days")
     assert connector.list().records == [] and connector.get("X").url == "d/b.csv#L2"
 
 
@@ -878,7 +878,7 @@ def test_a_note_headed_by_a_line_carries_its_key_and_is_not_named_by_it(root: Pa
 
     (root / "notes/atlas.md").write_text("Project: Atlas\n\nThe launch moved.\n")
     record = make(root).get("notes/atlas.md")
-    assert record.keys["project"] == ["Atlas"] and "project" in record.carried and record_name(record) != "Atlas"
+    assert record.keys["project"] == ["Atlas"] and record_name(record) != "Atlas"
 
 
 def test_each_lit_review_meeting_about_a_paper_carries_the_paper_key_its_reading_list_gives() -> None:

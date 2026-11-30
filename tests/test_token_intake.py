@@ -85,7 +85,7 @@ def test_a_token_in_a_source_file_is_masked_before_a_model_is_sent_it(tmp_path: 
     workspace.close()
     (root / "sources").mkdir()
     (root / "sources" / "local.yaml").write_text(
-        'kind: files\nwindow: { behind: all }\nselect:\n  - glob: "local/**/*.md"\n    extract: facts\n')
+        'kind: files\ndefault_window: all\nselect:\n  - glob: "local/**/*.md"\n    extract: facts\n')
     (root / "local").mkdir()
     (root / "local" / "note.md").write_text(f"Desk: all\n\nApollo ships Friday.\n\nPaste for later: {pasted}\n")
     keyed(root, "desks/all", DESK)  # an article that reads the note

@@ -45,7 +45,7 @@ from cerebro.held import held_for
 from cerebro.records import Proposal, proposals, propose
 
 LOCAL = """kind: files
-window: { behind: all }
+default_window: all
 select:
   - glob: "local/calls/**/*.md"
     extract: facts

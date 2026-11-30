@@ -278,7 +278,7 @@ def test_linear_reads_its_readonly_server_with_the_stored_token_through_a_reader
         tmp_path: Path) -> None:
     opened: list[Reach] = []
     session = Session(RecordedLinear())
-    root = make_workspace(tmp_path, {"work": "kind: linear\nteams: [ENG]\nwindow: { behind: all }\n"})
+    root = make_workspace(tmp_path, {"work": "kind: linear\nteams: [ENG]\ndefault_window: all\n"})
     with open_workspace(root, secrets=FakeSecrets({"linear": "lin_api_synthetic_token"})) as workspace:
         workspace.mcp_open = lambda where: opened.append(where) or session
         assert workspace.run_once().listed["work"] > 0
@@ -360,7 +360,7 @@ def test_slack_reads_with_the_stored_token_and_only_the_channels_admitted_articl
     slack = SlackStandIn()
     http = httpx.Client(transport=httpx.MockTransport(slack.handle))
     root = make_workspace(tmp_path, {"chat": "kind: slack\nchannels: [acme-corp-deal, quillmoor-northwind]\n"
-                                         "window: { behind: all }\n"})
+                                         "default_window: all\n"})
     with open_workspace(root, secrets=FakeSecrets({"chat": SLACK_TOKEN}), http=http) as workspace:
         workspace.store.create(Identity("accounts/acme", "accounts", "Acme", {"slack_channels": ["acme-corp-deal"]}))
         workspace.store.create(Identity("accounts/gone", "accounts", "Gone", {"slack_channels": ["quillmoor-northwind"]},
