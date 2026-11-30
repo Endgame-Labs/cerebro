@@ -344,9 +344,11 @@ class Counted(FakeExtraction):
         return super().extract(record)
 
 
-def test_at_the_cap_a_record_that_needs_no_model_lands_and_one_that_does_waits(tmp_path: Path) -> None:
+def test_at_the_cap_a_record_that_needs_no_model_lands_and_one_that_does_waits(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The budget is checked once a record is known to need the model: a record whose source
-    maps it to fields alone is fetched and leaves its retry list, and one that needs the model is handed to none."""
+    maps it to fields alone is fetched and leaves its retry list, and one that needs the model is handed to none.
+    Once a later pass finds nothing waiting, `status` counts nothing while the cap still stands."""
     space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50 }\n")
     space.extraction = Counted()
     space.things = FakeConnector("things", [
@@ -361,6 +363,10 @@ def test_at_the_cap_a_record_that_needs_no_model_lands_and_one_that_does_waits(t
     result = space.open().run_once(agents=False)
     assert space.store.state("failed:things") == ["t9"] and space.extraction.handed == [] and result.failed == {}
     assert result.stops == ["Daily extraction budget: $60.00 of $50.00 spent at 00:05 UTC. 1 record waits."]
+    space.store.set_state("failed:things", ["r1"])  # a later pass finds only a record that needs no model
+    space.open().run_once(agents=False)
+    assert space.cli(monkeypatch, "status").output.splitlines()[0] == (
+        "Daily extraction budget: $60.00 of $50.00 spent at 00:05 UTC. Extraction calls resume at 00:00 UTC.")
 
 
 def test_at_the_cap_a_records_fields_go_to_no_model(tmp_path: Path) -> None:
@@ -760,6 +766,19 @@ def test_a_part_on_a_model_with_no_price_fails_with_its_reason_and_waits_for_no_
     assert result.stops == [] and "compilation" not in result.stopped and result.waiting_runs == []
     assert not [line for line in result.warnings if "waits for the daily cap" in line], result.warnings
     assert "UnpricedModel" in result.failed.get("things/subagents/risks on things/a", ""), result.failed
+
+
+def test_a_composer_on_a_model_with_no_price_is_never_told_its_budget_is_spent(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Under a compilation cap a composer on its own model with no price is refused before it starts, and each run
+    by hand says why, as a pass does: no line says its budget is spent."""
+    space = composed(tmp_path)
+    (space.root / "agents" / "things" / "article.md").write_text(COMPOSING.replace(
+        "subagents: [risks, people]\n", "subagents: [risks, people]\nmodel: { provider: fireworks, model: made-up-7 }\n"))
+    monkeypatch.setattr(space, "open", opener(space, ScriptedRun(cited)))
+    said = space.cli(monkeypatch, "compile", "--article", "things/a").output
+    said += space.cli(monkeypatch, "agents", "run", "things/article", "things/a").output
+    assert "made-up-7 has no known price" in said and "budget spent" not in said, said
 
 
 def test_agents_run_at_the_cap_keeps_the_other_writers_waiting_runs(

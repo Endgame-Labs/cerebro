@@ -634,7 +634,7 @@ def test_a_composer_stopped_by_the_cap_leaves_the_paid_drafts_standing(tmp_path:
 
     class Capped:  # the cap is reached by the drafts, so the composer's own run is refused
         def __init__(self) -> None:
-            self.checks = 0
+            self.checks, self.under_way = 0, []
 
         def check(self, *args: Any) -> None:
             self.checks += 1
@@ -650,7 +650,7 @@ def test_a_composer_stopped_by_the_cap_leaves_the_paid_drafts_standing(tmp_path:
     compiled = compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", ledger=Capped(),
                                model=None, **common)
     assert [s.heading for s in compiled.article.compilations] == ["Risks", "People"]
-    assert compiled.run.status == "budget spent" and "did not run to its end" in compiled.notes[0]
+    assert compiled.run.status == "budget spent" and "briefs/article: did not start under the cap" in compiled.notes[0]
 
 
 def test_an_agents_override_replaces_the_value_its_field_held_its_curators_too(tmp_path: Path) -> None:

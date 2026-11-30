@@ -58,7 +58,7 @@ from .article import (
     pieces,
     protected,
 )
-from .budget import BudgetSpent, Held, Ledger, Stopped, stopping, under
+from .budget import SPENDING, BudgetSpent, Held, Ledger, Spending, Stopped, stopping, under
 from .caller import Caller
 from .clean import label, land_heading, underlined_as_atx, unlabeled
 from .clock import Clock, pinned, stamp, system_clock
@@ -1124,7 +1124,7 @@ def _scored(store: Store, run: Run, editor: Editor) -> None:
 SUB_FAILED = "a subagent's run failed, so nothing of the article's run lands"
 # What a composed article holds when none of its subagents' content stood, nor anything its agent handed in.
 NONE_STAND = "nothing of its subagents' content stood, so the article holds none of their text now"
-REFUSED_PART = "{}: did not start under the cap ("  # how a note opens for a subagent refused before it started
+REFUSED_PART = "{}: did not start under the cap ("  # how a note opens for a run refused before it started
 
 
 def _no_model_row(store: Store, agent: Agent, article: str, status: str, at: str, note: str) -> None:
@@ -1513,7 +1513,9 @@ class _Composing:
                            and not self.held[n].get("kept")}
             self.drafted, self.composed = bool(self.drafts), not self.drafts
         elif own is not None and own.status not in ("done", WROTE_NOTHING):
-            self.compiled.notes.append(f"{composer.id} did not run to its end, since its run {own.status}"
+            self.compiled.notes.append(REFUSED_PART.format(composer.id) + f"{own.note}), so what it wrote before "
+                                       "stands" if not own.id and own.status == "budget spent" else
+                                       f"{composer.id} did not run to its end, since its run {own.status}"
                                        + (f" ({own.note})" if own.note else ""))
             self.leave = any(s.by == composer.id for s in (current.compilations if current is not None else []))
         elif self.instructed and own is None:  # nothing it reads moved: its article stands
@@ -1670,26 +1672,28 @@ def run_agent(agent: Agent, evidence: list[Evidence], tools: list[Callable[..., 
               store: Store, ledger: Ledger | None = None, model: ModelSpec | None = None,
               clock: Clock = system_clock, review: Callable[[str], str] | None = None, run_id: str = "") -> Run:
     """The part every agent's run shares, a writer's, a subagent's, a composer's or a curator's: check the compilation
-    cap before the run starts, run the agent with its tools on its evidence, its first hand-in shown to `review`,
-    under `run_id` when its editor minted one, and in every outcome, a run that fails or raises included, record what
-    it spent in the ledger and a row in the `agent-runs` log. Raises `BudgetSpent` before the run when the cap is
-    reached. Runs side by side that each started under the cap may end past it by what they spent."""
+    cap before the run starts and before each of its model calls, run the agent with its tools on its evidence, its
+    first hand-in shown to `review`, under `run_id` when its editor minted one, and in every outcome, a run that fails
+    or raises included, record what it spent in the ledger and a row in the `agent-runs` log. Raises `BudgetSpent`
+    before the run when the cap is reached; a run the cap meets under way ends as `budget spent`."""
     if stopping(store):
         raise Stopped(f"serve is stopping, so {agent.id} does not run: it runs on a later pass")
     if ledger is not None:
         ledger.check("compilation", clock(), model)
+    spending = Spending(ledger, "compilation", model, clock) if ledger is not None else None
     run: Run | None = None
     began = stamp(clock())  # by the workspace's clock, which a curator's next run reads decisions after
     interrupted = False  # an interrupt goes on up as itself, not as a stop of serve
     try:
         try:
-            reviewing, minted = REVIEW.set(review), RUN_ID.set(run_id)
+            reviewing, minted, held = REVIEW.set(review), RUN_ID.set(run_id), SPENDING.set(spending)
             try:
                 with under(store):
                     run = agent_run.run(agent, evidence, tools, agent.budget)
             finally:
                 REVIEW.reset(reviewing)
                 RUN_ID.reset(minted)
+                SPENDING.reset(held)
         except BaseException as stopped:  # an interrupt: the turns it made before it count
             run, interrupted = getattr(stopped, "partial_run", None), True
             raise
@@ -1700,6 +1704,8 @@ def run_agent(agent: Agent, evidence: list[Evidence], tools: list[Callable[..., 
         spent = run.usage if run else Usage()
         if ledger is not None and model is not None:
             ledger.record("compilation", clock(), model, spent, run.id if run else "")
+        if spending is not None:
+            spending.close()  # its spend is recorded now
         store.append("agent-runs", {
             "run": run.id if run else "", "agent": agent.id, "target": agent.target,
             "status": run.status if run else "failed", "provider": model.provider if model else "",

@@ -55,6 +55,7 @@ from .runner import (
     left_by_hand,
     let_go,
     ran_by_hand,
+    refusal,
     run_forever,
     waiting_runs,
     waits_by_hand,
@@ -1855,7 +1856,8 @@ def _by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Compiled,
             _echo(f"warning  {compiled.warning}")
         return "written"
     run = compiled.run
-    if run is not None and run.status == "budget spent" and not run.id:  # a daily cap refused it before it ran
+    if run is not None and run.status == "budget spent" and not run.id and not isinstance(
+            refusal(workspace, run.agent), UnpricedModel):  # a daily cap refused it before it ran
         return _capped(workspace, agent, article, workspace.mask_every()(" ".join(run.note.split())), capped)
     if run is not None and run.status == WROTE_NOTHING:
         key = agent.id if article == agent.id else f"{agent.id} on {article}"  # as agents run says it

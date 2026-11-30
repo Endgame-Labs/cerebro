@@ -60,7 +60,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from . import rendered
-from .agent import Agent, cooldown_seconds, read_yaml, refused_ids
+from .agent import Agent, cooldown_seconds, refused_ids
 from .article import Article, fields, mirror
 from .budget import (
     LAYERS,
@@ -157,7 +157,7 @@ if TYPE_CHECKING:
 
 __all__ = ["CHECKED", "FULL", "Ahead", "Decision", "LeaseHeld", "PassResult", "ahead_of", "checks", "decide", "first_list",
            "first_list_line", "fulls", "hold", "hold_sources", "left_by_hand", "let_go", "past_bound", "ran_by_hand",
-           "run_curators", "run_forever", "run_pass", "waits_by_hand"]
+           "refusal", "run_curators", "run_forever", "run_pass", "waits_by_hand"]
 
 SCHEDULES = ("hourly", "daily", "weekly")
 WRITERS = ("writer", "article", "composer", "query")
@@ -2400,7 +2400,7 @@ def _side_by_side(workspace: Cerebro, jobs: list[Callable[[], Any]]) -> list[tup
     return out
 
 
-def _refusal(workspace: Cerebro, who: str) -> BudgetSpent | None:
+def refusal(workspace: Cerebro, who: str) -> BudgetSpent | None:
     """Why a run of the agent `who` was refused before it started, asked of the ledger now with that agent's own
     model, or None when the ledger refuses it no more."""
     agent = next(agent for agent in workspace.agents if agent.id == who)  # it ran, or was refused, in this compile
@@ -2415,16 +2415,16 @@ def _parts_not_run(workspace: Cerebro, agent: Agent, article: str, compiled: Any
     """The parts of `agent`'s run on `article`, a writer with subagents, refused before they started, each said and
     counted by its kind: a daily cap reached waits and is counted in the stop line, and a model with no price fails
     with its reason. The composer's own refused run is a `Run` with no id and `budget spent`. A subagent's is not
-    handed back as a run, so it is found by the note compile writes for it, which names the subagent first: that is
-    the one line of compile's text read here, for which part, never for why. Gives the parts to run next: each is
+    handed back as a run, so it is found by the note compile writes for each refused run, which names its agent first:
+    that is the one line of compile's text read here, for which part, never for why. Gives the parts to run next: each is
     marked so the next compile, which runs only what is stale, runs it, and no part already paid for runs again."""
     found: dict[str, int | None] = {run.agent: None for run in compiled.runs
                                     if not run.id and run.status == "budget spent"}
     for n, note in enumerate(compiled.notes):
-        found |= {sub: n for sub in agent.subagent_ids if note.startswith(REFUSED_PART.format(sub))}
+        found |= {who: n for who in [*agent.subagent_ids, agent.id] if note.startswith(REFUSED_PART.format(who))}
     again = []
     for who, n in found.items():
-        error = _refusal(workspace, who)
+        error = refusal(workspace, who)
         key = f"{who} on {article}"
         if isinstance(error, UnpricedModel):
             result.failed[key] = f"{type(error).__name__}: {error}"
@@ -2760,13 +2760,10 @@ def _read_caps(workspace: Cerebro, kept: dict[str, Any], say: Callable[[str], No
     read it so, so a file caught half written lifts none. A file that does not read, is empty, or that the check every
     command runs refuses keeps the caps serve holds, said once until it changes. `kept` is the loop's."""
     try:
-        text = (workspace.root / "settings.yaml").read_text(encoding="utf-8").removeprefix("\ufeff")
-        settings, problem = read_yaml(text)
-        if problem is not None:
-            raise BudgetError(f"settings.yaml is not YAML at {problem}")
-        if not isinstance(settings, dict):  # an empty file, as a save leaves for a moment, takes no cap out
+        settings = checked_settings(workspace.root)
+        if not settings:  # an empty file, as a save leaves for a moment, takes no cap out
             raise BudgetError("settings.yaml is not a map of settings")
-        caps = read_caps(checked_settings(workspace.root))
+        caps = read_caps(settings)
     except Exception as error:  # noqa: BLE001 - a file that does not read keeps the caps, and the loop goes on
         line = f"settings: {' '.join(str(error).split())}, so serve keeps the caps it read before"
         if kept.get("error") != line and say is not None:
