@@ -24,10 +24,14 @@ cerebro trust --new-id examples/little-compiler
 cd examples/little-compiler
 cerebro secrets set fireworks
 cerebro secrets set typesafe
-cerebro serve --once --yes --see-first "All compiler components, decisions, and regressions"
+export CEREBRO_TODAY=2026-11-24
+cerebro serve --once --yes
+cerebro serve --once
 ```
 
-If proposals wait, accept each curator's list and run another pass:
+The snapshot ends on 24 November 2026, so `CEREBRO_TODAY` makes that day today. The first run previews the two weeks
+before it, shows each curator's list, and `--yes` takes what the list ticks. The second pass reads the older records
+and writes each article again. If proposals still wait after it, accept each curator's list and run a third pass:
 
 ```sh
 cerebro review --accept-from agents/components/curator.md
@@ -51,7 +55,8 @@ The fixture checks five numeric results and one rejected call. It models literal
 | Feature | File | What to look for |
 |---|---|---|
 | Stable JSONL row ids | `sources/tracker.yaml` | Moving a row keeps its record id |
-| Component identity and mapped fields | `sources/tracker.yaml` | `component` binds rows, while ticket state and kind become facts |
+| Component identity and mapped fields | `sources/tracker.yaml` | `component` keys each row to its component, while ticket state and kind become facts |
+| Header lines as keys | `local/*.md` | `Component:`, `Decision:` and `Regression:` lines key each note to the articles it is about |
 | Curator authority and links | `agents/regressions/curator.md` | Regressions link to the affected component |
 | Subagents joined without composition | `agents/components/article.md` | Behavior, design reasons, and known failures write independently |
 | Executable evidence | `agents/components/subagents/behavior.md` | `scripts/reproduce.py` reads the fixture and prints observed outputs |
@@ -62,56 +67,59 @@ Ticket state describes its own exported record, not the overall component's rele
 
 ## A real article
 
-This run reads 29 records into 162 current facts and writes nine articles. Two social tracker records stay held without articles. It costs $1.3832, including the prose revisions and the final three-question eval, which passes all three checks. All development runs together cost $2.7816.
+A run on real models, the two passes above, reads 31 records into 158 current facts and writes nine articles. The
+Team kitchen records get no article. The two passes and the three-question eval cost $1.70, and the eval passes all
+three checks.
 
-The excerpt below is the complete text of `regressions/r01-optimizer-sign-loss`, with its footnotes. The 80 direction replays are fictional project evidence in the bundled records. The executable fixture checks five numeric results and one rejected call.
+The excerpt below is the complete text of `regressions/r02-printer-precision-loss`, with its footnotes. It keeps the
+draft fix apart from what shipped, and the moved review apart from a release date.
 
-## Present state
+```markdown
+## R02: Number printer precision loss
 
-PR-112 is merged, and its fix shipped in release 0.3.2 on 8 October 2026, evaluating literal multiplication instead of returning canonical zero [^fact_01m8de0wcn7a0zxes4][^fact_01m8ddzknj6vxarxpp][^fact_01m8de0wcnb6128pzp]. In 0.3.2, literal multiplication uses binary64 multiplication, so `-2 * 0` yields `-0.0` [^fact_01m8ddzkazhq2w6c0b]. The sign-bit check passes, and 80 of 80 direction replays pass [^fact_01m8ddzjr4ky3t0ag4][^fact_01m8de0wcnqm7d68pn]. No speed result was measured [^fact_01m8ddzk53ahwvv55m].
+R02 is an open output precision regression affecting copy-and-paste users: the Number printer renders `1.0000000001` as `1` under the shipped eight-digit policy, an observation Mira Vale first recorded [^fact_01m8pyq89709f2n2em] [^fact_01m8pyq897bpqdmq1x]. The issue still reproduces on shipped 0.3.2 per ISS-123 [^fact_01m8pybnj15mxfvq1w]. Run `uv run python scripts/reproduce.py` from the workspace to reproduce it [^fact_01m8pybs0j1nm5g4ez]; the fixture supports numeric literals, parentheses, unary signs, addition, and multiplication [^fact_01m8pybs0j1f3k9y6v].
 
-## Observation and root cause
+The numeric result remains 1.0000000001 internally, while pasted output loses precision [^fact_01m8pyq99n7f2tq1bq] [^fact_01m8pyqbq68bhpwqhd]. Jo Fen chose eight significant digits in release 0.3.0 to keep tutorial output short [^fact_01m8pyrjvhxer87qzb], and the D03 eight-significant-digit printer shipped in 0.3.0 through PR-104 [^fact_01m8pyrhbjye7sp6ys]. Precision round trips were not promised at that time, and Mira Vale objected that users might paste output back into the compiler [^fact_01m8pyrjvhsvzngpm1] [^fact_01m8pyrky2pn1h5grt]. R02 is distinct from the R01 sign bug and unrelated to Parser losing signed zero [^fact_01m8pyq5by5v9wmyh4] [^fact_01m8pyq897kyj3hpqh].
 
-The failing expression was `-2 * 0`, which printed 0 in 0.3.1 [^fact_01m8de03sknrhjmywm]. The multiply-by-zero shortcut from merged PR-105 returns positive zero for every operand, and the Constant folding shortcut shipped in 0.3.1 returned `+0.0` for `-2 * 0` [^fact_01m8de0qd5eggqdek1][^fact_01m8ddzg8ctjvjj525]. The direction indicator displayed east instead of west in 6 of 80 replay cases [^fact_01m8ddzgxbzy0cy22b]. ISS-109 confirmed the root cause as an optimizer shortcut, not the Parser [^fact_01m8de056mp52f8q6y]. This supersedes the 2 October Parser hypothesis: Mira Vale traced `-2 * 0` through the Parser and found the negative operand intact, and Constant folding alone replaced the multiplication with positive zero [^fact_01m8ddzhg50ansjw9t][^fact_01m8ddzj8vjdnrdqh5].
+The proposed repair is PR-119, which replaces eight-digit formatting with shortest round-trip formatting [^fact_01m8pyc9fnng5ggdgg] [^fact_01m8pyc6hxpfsvgxja]. It is draft only, not merged, and not shipped, and it is not in 0.3.2 [^fact_01m8pycaqajg5jmsm6] [^fact_01m8pyc6hx27sbvnw8]. Mira Vale owns the review, which moved from 14 November to 25 November, and no release date is approved [^fact_01m8pyc8nx3qfrx0pk] [^fact_01m8pyc3wj0p91akv7] [^fact_01m8pyc8vc1x21tn5p].
 
-## Repair and verification
+[^fact_01m8pyq89709f2n2em]: local/2026-11-02-printer-incident.md "R02 is an open output precision regression for copy-and-paste users."
 
-The closed PR-108, an attempt to normalize all numeric zeros, would conceal R01 [^fact_01m8de0tnfe02jyx43][^fact_01m8de0vdhj4q969wz]. Closed ISS-121 asks the fixture to assert sign bits for `-2 * 0` and `-0 * 3`, and the 24 November 2026 fixture shows both with internal `-0.0`, printed `-0`, and negative sign true [^fact_01m8de0dtxeb9tamxe][^fact_01m8ddzv31vv9k9ap2][^fact_01m8ddzw4q9ts350f2].
+[^fact_01m8pyq897bpqdmq1x]: local/2026-11-02-printer-incident.md "Mira Vale found Number printer renders 1.0000000001 as 1 under the shipped eight-digit policy." · ISS-114 "component: Number printer date: 2026-11-02 id: ISS-114 kind: issue state: open summary: R02: 1.0000000001 prints 1."
 
-[^fact_01m8de0wcn7a0zxes4]: PR-112 "component: Constant folding date: 2026-10-08 id: PR-112 kind: pull_request state: merged summary: R01 fix shipped in 0.3.2: evaluate literal multiplication instead of returning canonical zero."
+[^fact_01m8pybnj15mxfvq1w]: ISS-123 "component: Number printer date: 2026-11-22 id: ISS-123 kind: issue state: open summary: R02 still reproduces on shipped 0.3.2." · local/2026-11-24-fixture-results.md "Acorn 0.3.2 numeric fixture, checked 24 November 2026. … R02 precision loss still reproduces."
 
-[^fact_01m8ddzknj6vxarxpp]: local/2026-10-08-zero-fix.md "Eli Moss merged PR-112 and shipped 0.3.2 on 8 October."
+[^fact_01m8pybs0j1nm5g4ez]: local/2026-11-20-fixture-contract.md "Run uv run python scripts/reproduce.py from the workspace."
 
-[^fact_01m8de0wcnb6128pzp]: PR-112 "component: Constant folding date: 2026-10-08 id: PR-112 kind: pull_request state: merged summary: R01 fix shipped in 0.3.2: evaluate literal multiplication instead of returning canonical zero."
+[^fact_01m8pybs0j1f3k9y6v]: local/2026-11-20-fixture-contract.md "It supports numeric literals, parentheses, unary signs, addition, and multiplication."
 
-[^fact_01m8ddzkazhq2w6c0b]: local/2026-10-08-zero-fix.md "Literal multiplication now uses binary64 multiplication, so -2 * 0 yields -0.0."
+[^fact_01m8pyq99n7f2tq1bq]: local/2026-11-02-printer-incident.md "The numeric result remains 1.0000000001 internally."
 
-[^fact_01m8ddzjr4ky3t0ag4]: local/2026-10-08-zero-fix.md "R01 is resolved. The sign-bit check passes, and all 80 direction replays agree."
+[^fact_01m8pyqbq68bhpwqhd]: ISS-114 "Internal binary64 value is intact, but pasted output loses precision."
 
-[^fact_01m8de0wcnqm7d68pn]: PR-112 "80 of 80 direction replays pass."
+[^fact_01m8pyrjvhxer87qzb]: local/2026-09-18-print-contract.md "Jo Fen chose eight significant digits for Number printer in release 0.3.0 to keep tutorial output short."
 
-[^fact_01m8ddzk53ahwvv55m]: local/2026-10-08-zero-fix.md "No speed result was measured."
+[^fact_01m8pyrhbjye7sp6ys]: PR-104 "component: Number printer date: 2026-09-19 id: PR-104 kind: pull_request state: merged summary: D03 compact eight-significant-digit printer shipped in 0.3.0."
 
-[^fact_01m8de03sknrhjmywm]: ISS-106 "component: Constant folding date: 2026-10-02 id: ISS-106 kind: issue state: closed summary: R01 report: -2 * 0 prints 0 in 0.3.1."
+[^fact_01m8pyrjvhsvzngpm1]: local/2026-09-18-print-contract.md "Precision round trips were not promised."
 
-[^fact_01m8de0qd5eggqdek1]: PR-105 "component: Constant folding date: 2026-09-25 id: PR-105 kind: pull_request state: merged summary: A multiply-by-zero shortcut landed in 0.3.1. It returns positive zero for every operand."
+[^fact_01m8pyrky2pn1h5grt]: local/2026-09-18-print-contract.md "Mira Vale objected that users might paste output back into the compiler."
 
-[^fact_01m8ddzg8ctjvjj525]: local/2026-10-02-zero-incident.md "The Constant folding shortcut shipped in 0.3.1 returned +0.0 for -2 * 0."
+[^fact_01m8pyq5by5v9wmyh4]: ISS-115 "component: Number printer date: 2026-11-04 id: ISS-115 kind: issue state: closed summary: R02 is not the R01 sign bug."
 
-[^fact_01m8ddzgxbzy0cy22b]: local/2026-10-02-zero-incident.md "The direction indicator displayed east instead of west in 6 of 80 replay cases."
+[^fact_01m8pyq897kyj3hpqh]: local/2026-11-02-printer-incident.md "This is unrelated to Parser losing signed zero."
 
-[^fact_01m8de056mp52f8q6y]: ISS-109 "component: Constant folding date: 2026-10-05 id: ISS-109 kind: issue state: closed summary: R01 root cause confirmed: optimizer shortcut, not Parser."
+[^fact_01m8pyc9fnng5ggdgg]: PR-119 "component: Number printer date: 2026-11-11 id: PR-119 kind: pull_request state: draft summary: R02 proposed fix uses shortest round-trip formatting."
 
-[^fact_01m8ddzhg50ansjw9t]: local/2026-10-04-zero-correction.md "Mira Vale traced -2 * 0 through Parser and found the negative operand intact."
+[^fact_01m8pyc6hxpfsvgxja]: local/2026-11-11-printer-plan.md "Jo Fen proposed PR-119 to replace eight-digit formatting with shortest round-trip formatting."
 
-[^fact_01m8ddzj8vjdnrdqh5]: local/2026-10-04-zero-correction.md "This corrects the 2 October parser hypothesis."
+[^fact_01m8pycaqajg5jmsm6]: PR-119 "Draft only, not merged, and not shipped."
 
-[^fact_01m8de0tnfe02jyx43]: PR-108 "component: Constant folding date: 2026-10-04 id: PR-108 kind: pull_request state: closed summary: Attempt to normalize all numeric zeros rejected."
+[^fact_01m8pyc6hx27sbvnw8]: local/2026-11-11-printer-plan.md "It is not in 0.3.2. Mira Vale owns the review, and no release date is approved." · local/2026-11-24-fixture-results.md "Acorn 0.3.2 numeric fixture, checked 24 November 2026. … PR-119 is not implemented."
 
-[^fact_01m8de0vdhj4q969wz]: PR-108 "It would conceal R01 and violate D01."
+[^fact_01m8pyc8nx3qfrx0pk]: local/2026-11-11-printer-plan.md "It is not in 0.3.2. Mira Vale owns the review, and no release date is approved."
 
-[^fact_01m8de0dtxeb9tamxe]: ISS-121 "component: Constant folding date: 2026-11-15 id: ISS-121 kind: issue state: closed summary: The fixture should assert sign bits for -2 * 0 and -0 * 3."
+[^fact_01m8pyc3wj0p91akv7]: ISS-120 "component: Number printer date: 2026-11-13 id: ISS-120 kind: issue state: open summary: Printer review moved from 14 November to 25 November." · local/2026-11-11-printer-plan.md "Review was planned for 14 November, then moved to 25 November because golden-output updates need review."
 
-[^fact_01m8ddzv31vv9k9ap2]: local/2026-11-24-fixture-results.md "Acorn 0.3.2 numeric fixture, checked 24 November 2026. … Expression '-2 * 0': internal=-0.0, printed='-0', negative_sign=True."
-
-[^fact_01m8ddzw4q9ts350f2]: local/2026-11-24-fixture-results.md "Acorn 0.3.2 numeric fixture, checked 24 November 2026. … Expression '-0 * 3': internal=-0.0, printed='-0', negative_sign=True."
+[^fact_01m8pyc8vc1x21tn5p]: local/2026-11-11-printer-plan.md "It is not in 0.3.2. Mira Vale owns the review, and no release date is approved."
+```

@@ -36,12 +36,15 @@ cerebro trust --new-id examples/vet-clinic
 cd examples/vet-clinic
 cerebro secrets set fireworks
 cerebro secrets set typesafe
-cerebro serve --once --yes --see-first "Biscuit Alvarez"
+export CEREBRO_TODAY=2026-11-18
+cerebro serve --once --yes
+cerebro serve --once
 ```
 
-The first run proposes the patients and ticks the one you named. Run `cerebro review --accept-from
-agents/patients/curator.md` to take the rest, then `cerebro serve --once` again to write them. Read the results in
-`articles/patients/`, and check them with `cerebro eval evals/patients.yaml`.
+The records end on 18 November 2026, so `CEREBRO_TODAY` makes that day today. The first run previews the two weeks
+before it, proposes the patients, and `--yes` takes what the list ticks. The second pass reads the older records and
+writes each article again. If proposals still wait after it, run `cerebro review` to decide them, then `cerebro serve
+--once` a third time. Read the results in `articles/patients/`, and check them with `cerebro eval evals/patients.yaml`.
 
 ## What it shows
 
@@ -58,41 +61,46 @@ agents/patients/curator.md` to take the rest, then `cerebro serve --once` again 
 
 ## What it wrote
 
-A run on real models read 39 records into 217 facts and wrote 4 patient articles: Biscuit Alvarez, Juniper Hale,
-Pepper Nakamura, and Mochi Brennan. The curator left the memos, the wrong number, and the adoption call out. The first
-two passes, which wrote all four articles, cost $0.96. The whole day of revising prompts and rerunning came to $2.89.
-The eval scored 1.00 on all three questions.
+A run on real models, the two passes above, read 39 records into 246 facts and wrote 4 patient articles: Biscuit
+Alvarez, Juniper Hale, Pepper Nakamura, and Mochi Brennan. No memo or stray call got an article. The two passes cost
+$1.33, and the eval scored 1.00 on all three questions.
 
-Here is the start of `articles/patients/biscuit-alvarez.md`. The 12 units written on 14 September became 6 units the
-next day, and 7 units on 26 October, and the article gives the dose as it stands now. Its Watch for and History parts
+Here is the start of `articles/patients/biscuit-alvarez.md`. The 12 units written on 14 September became 6 units three
+days later, and 7 units on 26 October, and the article gives the dose as it stands now. Its Watch for and History parts
 follow in the full article.
 
 ```markdown
-Biscuit Alvarez is a 9-year-old neutered male Beagle, 12.1 kg on 2026-10-26, with diabetes mellitus that Dr. Maren Okafor assessed as not yet well controlled on 6 units, now on Vetsulin 7 units under the skin every 12 hours with meals [^fact_01m8ddf03c6ayvtr9z] [^fact_01m8dec84crcvbasze] [^fact_01m8dec84c7bvjcjqw] [^fact_01m8dec84ca5eqx2d9]. His Vetsulin is U-40: never hand Rosa Alvarez U-100 syringes, as the dose would come out wrong [^fact_01m8dddvspbartm95b] [^fact_01m8dddvsprmzr027p]. A glucose curve is booked for 1 December 2026, with drop off at 7:30 am after his morning dose at home [^fact_01m8dde248swv3qjt3].
+Biscuit Alvarez is a 9 year old neutered male Beagle, 12.1 kg [^fact_01m8pyjx3m0b11znxa] [^fact_01m8pyjzcdem92p6n3] [^fact_01m8pygth0amkqvszb], with diabetes mellitus [^fact_01m8pyjx3na6ct2gqe]. His Vetsulin dose is 7 units under the skin every 12 hours with meals, set on 26 October 2026 by Dr. Maren Okafor after she assessed his diabetes as not yet well controlled on 6 units [^fact_01m8pygth0q5d5hh1k] [^fact_01m8pygth0wykg9ghx]. Do not hand Rosa Alvarez U-100 syringes: Vetsulin is U-40 and the dose would come out wrong, and she has asked that no one hand her the wrong ones again [^fact_01m8pyc4q9nzszhnqr] [^fact_01m8pyc4q9pm8p455q].
 
 ## Current care
 
-- Vetsulin 7 units under the skin every 12 hours, with meals, set on 2026-10-26 [^fact_01m8dec84ca5eqx2d9]. The dose before it was 6 units, increased to 7 units by Dr. Maren Okafor on 2026-10-26 [^fact_01m8dec84ca5eqx2d9]. The 12 units written in the 14 September visit note and on the discharge sheet was wrong; Dr. Luis Ferreira stated he meant 6 units under the skin every 12 hours, about 0.5 units per kg, and confirmed 6 units every 12 hours with meals with Rosa Alvarez on September 17, 2026 [^fact_01m8ddf4dpqqz51gv5] [^fact_01m8ddf5n30xhgte9t] [^fact_01m8ddf5jhrdq577b1] [^fact_01m8ddf5wf8e6gp192].
+Vetsulin (porcine insulin zinc suspension, 40 U/mL) 7 units under the skin every 12 hours, given with meals, set on 26 October 2026 by Dr. Maren Okafor, who increased it that day from 6 units [^fact_01m8pygth0q5d5hh1k] [^fact_01m8pyjx3njz1tv39v]. The 12 units written on the 14 September discharge sheet was a charting error, corrected by Dr. Luis Ferreira on 17 September 2026 to 6 units under the skin every 12 hours, about 0.5 units per kg [^fact_01m8pyjp7rc5g86geh] [^fact_01m8pyjp3dwse21h9v] [^fact_01m8pyjr6ac75eqvda]. Rosa Alvarez gave the first 7 unit dose at the 26 October visit with his evening meal [^fact_01m8pygth0cy2c28kx].
 
-- High fiber diet, fed twice daily, set on 14 September 2026 [^fact_01m8ddeyvrtawx3z3y] [^fact_01m8ddf4dpqqz51gv5].
+Biscuit Alvarez is fed twice daily on a high fiber diet, as Dr. Luis Ferreira planned on 14 September 2026 [^fact_01m8pyjx3nx62x5x28].
 
-- The latest fructosamine, from 24 October 2026, is 528 umol/L, flagged High against a reference range of 200-374, and is higher than Dr. Okafor wants [^fact_01m8dde8zvd903thvt] [^fact_01m8dec84cp1dn934w].
+Biscuit Alvarez's active problem is diabetes mellitus, assessed by Dr. Okafor on 26 October as not yet well controlled on 6 units [^fact_01m8pygth0wykg9ghx]. His fructosamine from 24 October was 528 umol/L, flagged High against a reference range of 200-374, and higher than Dr. Okafor wants [^fact_01m8pygth0g5x5ekn6] [^fact_01m8pygygegt2qv26g]. His 28 September glucose curve showed a nadir of 140 mg/dL at about seven hours, which the record calls a good nadir [^fact_01m8pyjh90m6asfdym], with urine ketones Negative that day [^fact_01m8pyjgsf5rsejpnt].
 
-- A glucose curve, rebooked from 23 November to 1 December, with drop off at 7:30 am on 1 December after his morning dose at home [^fact_01m8dde068z7s5e87p] [^fact_01m8dde248swv3qjt3].
+Next booked step: a glucose curve on 1 December, drop off at 7:30 am after his morning dose at home [^fact_01m8pybjbnxdwc1hvk] [^fact_01m8pybcwt9nhqmnx3]. Rosa Alvarez called on 18 November to move it from 23 November [^fact_01m8pybcwt9nhqmnx3] [^fact_01m8pygth0dw8exk0x].
 
-[^fact_01m8ddf03c6ayvtr9z]: visits/2026-09-14-biscuit-alvarez.md "Biscuit is a 9 year old neutered male Beagle, 12.4 kg."
-[^fact_01m8dec84crcvbasze]: visits/2026-10-26-biscuit-alvarez.md "Weight 12.1 kg. Fructosamine from 24 October is 528 umol/L, higher than we want."
-[^fact_01m8dec84c7bvjcjqw]: visits/2026-10-26-biscuit-alvarez.md "Assessment: diabetes mellitus, not yet well controlled on 6 units."
-[^fact_01m8dec84ca5eqx2d9]: visits/2026-10-26-biscuit-alvarez.md "Vetsulin increased today from 6 units to 7 units under the skin every 12 hours, with meals."
-[^fact_01m8dddvspbartm95b]: calls/2026-11-12-biscuit-alvarez.md "I told her not to use U-100 syringes with Vetsulin, since Vetsulin is U-40 and the dose would come out wrong."
-[^fact_01m8dddvsprmzr027p]: calls/2026-11-12-biscuit-alvarez.md "She asked us to put a note in the chart so nobody hands her the wrong ones again."
-[^fact_01m8dde248swv3qjt3]: calls/2026-11-18-biscuit-alvarez.md "Rebooked for 1 December, drop off 7:30 am after his morning dose at home."
-[^fact_01m8ddf4dpqqz51gv5]: visits/2026-09-17-biscuit-alvarez-addendum.md "The Vetsulin dose in that note and on the discharge sheet is wrong."
-[^fact_01m8ddf5n30xhgte9t]: visits/2026-09-17-biscuit-alvarez-addendum.md "I meant 6 units under the skin every 12 hours, about 0.5 units per kg, and wrote 12."
-[^fact_01m8ddf5jhrdq577b1]: visits/2026-09-17-biscuit-alvarez-addendum.md "I meant 6 units under the skin every 12 hours, about 0.5 units per kg, and wrote 12."
-[^fact_01m8ddf5wf8e6gp192]: visits/2026-09-17-biscuit-alvarez-addendum.md "I called Rosa Alvarez this morning, apologised, and confirmed 6 units every 12 hours with meals."
-[^fact_01m8ddeyvrtawx3z3y]: visits/2026-09-14-biscuit-alvarez.md "Feed twice daily on a high fiber diet."
-[^fact_01m8dde8zvd903thvt]: HV-26-1024-03 "accession: HV-26-1024-03 date: 2026-10-24 patient: Biscuit Alvarez test: Fructosamine result: 528 units: umol/L reference: 200-374 flag: High lab: Pacific Reference Lab"
-[^fact_01m8dec84cp1dn934w]: visits/2026-10-26-biscuit-alvarez.md "Weight 12.1 kg. Fructosamine from 24 October is 528 umol/L, higher than we want."
-[^fact_01m8dde068z7s5e87p]: calls/2026-11-18-biscuit-alvarez.md "Rosa Alvarez called to move Biscuit's glucose curve from 23 November to 1 December. … Rebooked for 1 December, drop off 7:30 am after his morning dose at home."
+[^fact_01m8pyjx3m0b11znxa]: visits/2026-09-14-biscuit-alvarez.md "Rosa Alvarez brought him in for drinking and urinating much more than usual for about three weeks."
+[^fact_01m8pyjzcdem92p6n3]: visits/2026-09-14-biscuit-alvarez.md "Biscuit is a 9 year old neutered male Beagle, 12.4 kg."
+[^fact_01m8pygth0amkqvszb]: visits/2026-10-26-biscuit-alvarez.md "Weight 12.1 kg. Fructosamine from 24 October is 528 umol/L, higher than we want."
+[^fact_01m8pyjx3na6ct2gqe]: visits/2026-09-14-biscuit-alvarez.md "Assessment: diabetes mellitus, uncomplicated."
+[^fact_01m8pygth0q5d5hh1k]: visits/2026-10-26-biscuit-alvarez.md "Vetsulin increased today from 6 units to 7 units under the skin every 12 hours, with meals."
+[^fact_01m8pygth0wykg9ghx]: visits/2026-10-26-biscuit-alvarez.md "Assessment: diabetes mellitus, not yet well controlled on 6 units."
+[^fact_01m8pyc4q9nzszhnqr]: calls/2026-11-12-biscuit-alvarez.md "I told her not to use U-100 syringes with Vetsulin, since Vetsulin is U-40 and the dose would come out wrong."
+[^fact_01m8pyc4q9pm8p455q]: calls/2026-11-12-biscuit-alvarez.md "She asked us to put a note in the chart so nobody hands her the wrong ones again."
+[^fact_01m8pyjx3njz1tv39v]: visits/2026-09-14-biscuit-alvarez.md "Plan: start Vetsulin (porcine insulin zinc suspension, 40 U/mL) 12 units under the skin every 12 hours, given with a meal."
+[^fact_01m8pyjp7rc5g86geh]: visits/2026-09-17-biscuit-alvarez-addendum.md "I meant 6 units under the skin every 12 hours, about 0.5 units per kg, and wrote 12."
+[^fact_01m8pyjp3dwse21h9v]: visits/2026-09-17-biscuit-alvarez-addendum.md "I called Rosa Alvarez this morning, apologised, and confirmed 6 units every 12 hours with meals."
+[^fact_01m8pyjr6ac75eqvda]: visits/2026-09-16-biscuit-alvarez.md "Rosa has been giving 12 units twice daily, as written on the 14 September discharge sheet."
+[^fact_01m8pygth0cy2c28kx]: visits/2026-10-26-biscuit-alvarez.md "Rosa gave the first 7 unit dose here with his evening meal."
+[^fact_01m8pyjx3nx62x5x28]: visits/2026-09-14-biscuit-alvarez.md "Feed twice daily on a high fiber diet."
+[^fact_01m8pygth0g5x5ekn6]: visits/2026-10-26-biscuit-alvarez.md "Weight 12.1 kg. Fructosamine from 24 October is 528 umol/L, higher than we want."
+[^fact_01m8pygygegt2qv26g]: HV-26-1024-03 "accession: HV-26-1024-03 date: 2026-10-24 patient: Biscuit Alvarez test: Fructosamine result: 528 units: umol/L reference: 200-374 flag: High lab: Pacific Reference Lab"
+[^fact_01m8pyjh90m6asfdym]: visits/2026-09-28-biscuit-alvarez.md "Nadir 140 at about seven hours, which is a good nadir."
+[^fact_01m8pyjgsf5rsejpnt]: HV-26-0928-02 "accession: HV-26-0928-02 date: 2026-09-28 patient: Biscuit Alvarez test: Urine ketones result: Negative reference: Negative flag: Normal lab: In house" · visits/2026-09-14-biscuit-alvarez.md "In house glucose was 412 mg/dL with glucose in the urine and no ketones."
+[^fact_01m8pybjbnxdwc1hvk]: calls/2026-11-18-biscuit-alvarez.md "Rebooked for 1 December, drop off 7:30 am after his morning dose at home."
+[^fact_01m8pybcwt9nhqmnx3]: calls/2026-11-18-biscuit-alvarez.md "Rosa Alvarez called to move Biscuit's glucose curve from 23 November to 1 December. … Rebooked for 1 December, drop off 7:30 am after his morning dose at home."
+[^fact_01m8pygth0dw8exk0x]: visits/2026-10-26-biscuit-alvarez.md "Glucose curve on 23 November."
 ```

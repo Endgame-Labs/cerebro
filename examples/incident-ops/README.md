@@ -55,8 +55,7 @@ cerebro secrets set typesafe --workspace examples/incident-ops
 Run the first pass and approve the proposed working set:
 
 ```sh
-cerebro serve --once --yes --workspace examples/incident-ops \
-  --see-first "Checkout Worker, Webhook Dispatcher, Ledger API, INC-204, INC-211, and INC-141"
+cerebro serve --once --yes --workspace examples/incident-ops
 ```
 
 Run the on-call eval suite to verify retrieval, article fields, and judge checks:
