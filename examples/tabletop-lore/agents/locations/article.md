@@ -1,6 +1,6 @@
 ---
 evidence:
-  - facts: { window: last_365_days }
+  - facts: { about: this, window: last_365_days }
   - rumors: { article: this }
   - query: { from: characters, linked: this }
   - articles: [this.linked]

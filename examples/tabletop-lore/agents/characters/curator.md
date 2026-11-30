@@ -3,7 +3,7 @@ authority: { admit: true, archive: false, merge: false, split: false }
 evidence:
   - query: { from: factions }
   - query: { from: locations }
-  - query: { from: facts, window: last_365_days }
+  - query: { from: facts, source: [campaign, ledger], window: last_365_days }
   - rumors: {}
 heartbeat: [change, daily]
 ---
@@ -22,9 +22,9 @@ characters in a run.
 Leave out one-off background bystanders mentioned in only one file or only in passing, such as Old Ned, Mina the Baker,
 or Garrick, and never admit the game master or the workspace's own table (`Salt Crown Table`).
 
-When admitting a character, set `fields` with `linked` listing their faction article id and primary location article id
+When admitting a character, set `linked` to their faction article id and primary location article id
 from your `factions` and `locations` evidence where known (for example, `["factions/the-salt-guild",
-"locations/old-lantern-dock"]`). Use `link` to add missing faction or location links on existing character articles once
+"locations/old-lantern-dock"]`). Use `edit` to add missing faction or location links on existing character articles once
 those articles exist.
 
 Check for suspected secret identities among already-admitted character articles. When multiple corroborating physical,

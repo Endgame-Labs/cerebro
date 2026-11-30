@@ -1,6 +1,6 @@
 ---
 evidence:
-  - facts: { window: last_90_days }
+  - facts: { about: this, window: last_90_days }
   - sql:
       source: telemetry
       query: "SELECT instrument, station_id, cast_no, recorded_at, metric, value, unit, limit_value, status, notes FROM telemetry_readings ORDER BY recorded_at DESC"

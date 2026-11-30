@@ -1,7 +1,7 @@
 ---
 authority: { admit: false, archive: false, merge: false, split: false }
 evidence:
-  - query: { from: facts, window: last_90_days }
+  - query: { from: facts, source: [logs, stations], window: last_90_days }
 heartbeat: [change, daily]
 ---
 

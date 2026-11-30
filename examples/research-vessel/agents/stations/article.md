@@ -1,6 +1,6 @@
 ---
 evidence:
-  - facts: { window: last_90_days }
+  - facts: { about: this, window: last_90_days }
   - query: { from: instruments }
   - sql:
       source: telemetry

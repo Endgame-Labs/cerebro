@@ -1,12 +1,10 @@
 # Sampling station manifest, one record per station row.
 kind: files
-window: { behind: all }
 select:
   - glob: "data/stations.csv"
     rows: csv
     id: "{row.station_id}"
     at: "{row.updated_at}"
-    into: stations
     identity:
       station_id: "{row.station_id}"
       name: "{row.name}"

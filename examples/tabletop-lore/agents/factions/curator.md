@@ -1,8 +1,7 @@
 ---
 authority: { admit: true, archive: false, merge: false, split: false }
 evidence:
-  - held: {}
-  - query: { from: facts, window: last_365_days }
+  - query: { from: facts, source: [campaign, ledger], window: last_365_days }
 heartbeat: [change, daily]
 ---
 
@@ -15,5 +14,5 @@ article carries its `faction_id` key and receives its standing, treasury, and le
 exactly as its ledger row names it: The Salt Guild, The Tidebreakers, Free Captains' Compact, and Tidewatch Priory.
 
 Leave out civic bodies without a ledger row (such as the Fractured Quorum), market districts, individual ships, and the
-workspace's own table (`Salt Crown Table`). Give every admit and leave_out a short, neutral reason naming the ledger
+workspace's own table (`Salt Crown Table`). Give every admit a short, neutral reason naming the ledger
 record or facts behind it.

@@ -1,6 +1,6 @@
 ---
 evidence:
-  - facts: { classes: [rumor, secret, item_transfer], window: last_365_days }
+  - facts: { about: this, classes: [rumor, secret, item_transfer], window: last_365_days }
   - rumors: { article: this }
 heartbeat: [change]
 ---

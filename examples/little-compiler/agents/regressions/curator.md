@@ -2,8 +2,7 @@
 authority: { admit: true, archive: false, merge: false, split: false }
 evidence:
   - files: [local/2026-10-02-zero-incident.md, local/2026-10-04-zero-correction.md, local/2026-10-08-zero-fix.md, local/2026-11-02-printer-incident.md, local/2026-11-11-printer-plan.md]
-  - query: { from: facts, window: last_365_days, limit: 150 }
-  - held: {}
+  - query: { from: facts, source: [local, tracker], window: last_365_days, limit: 150 }
 heartbeat: [change, daily]
 ---
 

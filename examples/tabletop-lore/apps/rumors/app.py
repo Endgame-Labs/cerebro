@@ -120,7 +120,7 @@ def rumors(
     naming the article being written, or `location` to filter by where the rumor was heard."""
     terms = _article_terms(workspace, caller, article) if article else set()
     linked_ids = (
-        {fact.id for fact in workspace.query(caller, "facts", {"articles": article}).items}
+        {fact.id for fact in workspace.query(caller, "facts", {"about": article}).items}
         if article
         else set()
     )

@@ -2,7 +2,7 @@
 authority: { admit: true, archive: false, merge: false, split: false }
 evidence:
   - query: { from: factions }
-  - query: { from: facts, window: last_365_days }
+  - query: { from: facts, source: [campaign, ledger], window: last_365_days }
 heartbeat: [change, daily]
 ---
 
@@ -18,6 +18,6 @@ Lighthouse).
 Leave out passing mentions of minor spots or off-stage places that never host a scene, such as Saltgate Market or High
 Reef Quarry.
 
-When admitting a location, set `fields` with `linked` listing the faction article id or ids from `factions` that
-control, occupy, or actively contest that site (for example, `["factions/the-salt-guild"]`). Use `link` to add a
+When admitting a location, set `linked` to the faction article id or ids from `factions` that
+control, occupy, or actively contest that site (for example, `["factions/the-salt-guild"]`). Use `edit` to add a
 faction link if a faction article was admitted after the location.
