@@ -347,6 +347,15 @@ class Counted(FakeExtraction):
         return super().extract(record)
 
 
+def test_a_records_fields_wait_when_reading_its_text_met_the_cap(tmp_path: Path) -> None:
+    space = Workspace(tmp_path, "budget: { extraction_daily_usd: 0.000000001 }\n")
+    space.things = FakeConnector("things", [Record(id="r1", source="things", revision="1", at="2026-11-19T09:00:00Z",
+                                                   body="Thing one.", fields={"stage": "open"}, keys=DESK)])
+    result = space.open().run_once(agents=False)
+    assert result.failed == {} and [r.id for r in space.store.unread("things")] == ["r1"]
+    assert result.stops[0].endswith("1 record waits.")
+
+
 def test_at_the_cap_a_records_fields_go_to_no_model(tmp_path: Path) -> None:
     class Fielded(FakeExtraction):
         def __init__(self) -> None:

@@ -339,8 +339,9 @@ def api_half(url: str, token: str, origins: tuple[str, str] | None) -> None:
     tools = {tool.name: tool.model_dump(by_alias=True, mode="json", exclude_none=True)["inputSchema"]
              for tool in anyio.run(_session, url, token, [("", None)])[0].tools}
     schemas = {op["name"]: op["input_schema"] for op in listing.get("operations", [])}
-    check(set(schemas) == SIX and all(schemas[n] == tools.get(n) for n in SIX),
-          "GET /api/v1 lists the six operations with the schemas MCP gives", ", ".join(sorted(schemas)))
+    check(SIX <= set(schemas) and all(schemas[n] == tools.get(n) for n in schemas),
+          "GET /api/v1 lists the six operations and every act, each with the schema MCP gives",
+          ", ".join(sorted(schemas)))
     replies: list[httpx.Response] = []
     for op, args in (("find", {"name": "Launch"}), ("query", {"from": "facts", "limit": 5}),
                      ("read", {"ids": [ARTICLE], "matching": "launch"})):

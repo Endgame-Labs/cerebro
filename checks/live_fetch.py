@@ -5,10 +5,9 @@ calls real models and costs some cents.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_fetch.py
 
-A note no article has a key of is listed and never read, so no fact comes of it until a curator admits its account. Without `fetch` the accounts curator could admit only from facts already extracted, and here there
-are none, so nothing would be admitted and nothing written. With `fetch` it asks the files source `header_values`,
-gets one row for each `Account:` line, and admits accounts from those rows. Their notes then come into scope, become
-facts and are compiled.
+The files source reads every note into facts. With `fetch` the accounts curator asks it `header_values`, gets one
+row for each `Account:` line, and admits accounts with those rows' keys, so each account's writer reads the facts of
+the notes that carry them.
 
 It prints each pass, each `fetch` call and what it gave, each admit, every account article as a person reads it, what
 it cost and how long it took, then PASS, or FAIL with every reason. It never prints a key. It passes only when a
@@ -36,7 +35,7 @@ from cerebro.app import Cerebro
 from cerebro.run import Run
 
 MAX_PASSES = 4
-SOURCE = """# The notes of this check, one record per file, each unread until a curator admits its account.
+SOURCE = """# The notes of this check, one record per file.
 kind: files
 select:
   - glob: "local/**/*.md"
@@ -120,7 +119,8 @@ def main() -> int:
                 reasons.append("no fetch call returned a row")
             fetched = {(k, v) for row in rows for k, vs in row["keys"].items() for v in vs}
             from_rows = [a for a in admits
-                         if {(k, v) for k, vs in (a.get("keys") or {}).items() for v in vs} & fetched]
+                         if {(k, v) for k, vs in ((a.get("frontmatter") or {}).get("identity") or {}).items()
+                             for v in vs} & fetched]
             if not from_rows:
                 reasons.append("no admit carried a key a fetch row gave")
             articles = [a.identity.id for a in workspace.store.query("accounts")

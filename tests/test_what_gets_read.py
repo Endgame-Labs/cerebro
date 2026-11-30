@@ -186,12 +186,14 @@ def test_status_says_what_each_source_reads_and_its_json_gives_the_dates(tmp_pat
 
     root = laid(tmp_path, {"calls": files("calls", "ingest: last_90_days\ndefault_window: last_90_days\n"),
                            "chat": files("chat", "ingest: none\ndefault_window: last_90_days\n"),
+                           "mail": files("mail", "ingest: last_90_days\ndefault_window: last_30_days\n"),
                            "notes": files("notes")}, {},
                 {"things/article": WRITER.format(line="facts: { source: calls, window: last_365_days }")})
     monkeypatch.setattr(cli, "open_workspace", lambda folder: opened(root, FakeExtraction()))
     shown = CliRunner().invoke(cli.main, ["status", "--workspace", str(root)]).output
     assert [line for line in shown.splitlines() if line.startswith("reads ")] == [
         "reads     calls: everything since 2026-09-01, and what agent evidence reaches since 2025-11-30",
-        "reads     chat: what agent evidence reaches since 2026-09-01", "reads     notes: everything"], shown
+        "reads     chat: what agent evidence reaches since 2026-09-01", "reads     mail: everything since 2026-09-01",
+        "reads     notes: everything"], shown
     data = json.loads(CliRunner().invoke(cli.main, ["status", "--json", "--workspace", str(root)]).output)
     assert data["reads"]["calls"] == {"floor": "2026-09-01", "evidence": "2025-11-30"}
