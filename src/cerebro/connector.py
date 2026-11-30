@@ -556,11 +556,6 @@ class Connector:
         """One record whole, body included. Raises `RecordNotFound` for an id the source does not hold."""
         raise NotImplementedError
 
-    def ahead(self, ids: list[str]) -> None:
-        """The ids of the records a pass may `get` next, in the order it would get them, so a source that can read
-        many records in one request reads them together. A source that reads each alone does nothing with them, as
-        this one does."""
-
     # The questions `ask` answers, each by its name with one line that says what it gives and the params it takes.
     # A source that answers none lists none.
     questions: ClassVar[Mapping[str, str]] = {}

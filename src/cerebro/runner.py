@@ -1479,22 +1479,19 @@ def queue_of(workspace: Cerebro, sources: list[_Listed]) -> tuple[Iterator[tuple
                                                                     dict[str, set[str]]]:
     """Every source's records as one stream, newest first, an undated one last: those it listed and those kept unread
     since, but for those its listing says are gone and those older than its depth reaches. With how many records of
-    each source it holds, and the ids of its rows past its depth. Each source is told by `ahead` the order of its own."""
+    each source it holds, and the ids of its rows past its depth."""
     now, streams, totals, aged = workspace.clock(), [], {}, {}
     for listed in sources:
         name, fresh = listed.connector.name, {record.id for record in listed.records} | set(listed.removed)
         depth = getattr(listed.connector, "inner", listed.connector).depth
-        start, aged[name], kept = depth.reach(now)[0], set(), []
+        start, aged[name], kept = depth.reach(now)[0], set(), 0
         since = None if start is None else (Span("depth", start, ONWARD),)  # read as reach reads a record's time
         for record in workspace.store.unread(name):
             if not inside(since, record.at, depth.zone):
                 aged[name].add(record.id)
             elif record.id not in fresh:
-                kept.append((utc_text(record.at), record.id))
-        totals[name] = len(kept) + len(listed.records)
-        order = sorted([*kept, *((utc_text(record.at), record.id) for record in listed.records)], key=lambda p: p[0],
-                       reverse=True)
-        listed.connector.ahead([id for _, id in order])
+                kept += 1
+        totals[name] = kept + len(listed.records)
         streams += [_rows(workspace, listed, fresh | aged[name]),
                     sorted(((record, listed) for record in listed.records), key=_newest, reverse=True)]
     return heapq.merge(*streams, key=_newest, reverse=True), totals, aged

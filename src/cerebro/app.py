@@ -252,9 +252,6 @@ class Masked(Connector):
                                  "holds a value the secrets store keeps, so nothing of it is kept or sent")
         return self._record(found, mask)
 
-    def ahead(self, ids: list[str]) -> None:
-        self.inner.ahead(ids)
-
     @property
     def questions(self) -> Mapping[str, str]:  # type: ignore[override]
         return self.inner.questions

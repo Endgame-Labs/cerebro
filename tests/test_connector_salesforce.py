@@ -733,34 +733,93 @@ class _Counted(MemoryStore):
         return found
 
 
-def _waiting(root: Path, org: FakeOrg, tasks: int) -> Any:
-    """A workspace under an extraction cap that reads every record of `org`, with `tasks` more logged on Acme."""
+def _waiting(root: Path, org: FakeOrg, tasks: int, wide: bool = False) -> Any:
+    """A workspace under an extraction cap, with `tasks` more logged on Acme, that reads every record of `org` it
+    lists narrow, or, listed `wide`, those of the article that keys Acme."""
     from cerebro import Cerebro
+    from cerebro.article import Identity
     from cerebro.fakes import FakeExtraction, FakeSecrets
 
     for n in range(tasks):
         org.add("Task", {"Subject": f"Call {n}", "Status": "Completed", "AccountId": ACME, "OwnerId": ME,
                          "ActivityDate": "2026-10-01", "Description": f"Note {n}."})
-    (root / "agents" / "things").mkdir(parents=True)
+    (root / "agents" / "accounts").mkdir(parents=True)
     (root / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 100\n")
-    (root / "agents" / "things" / "article.md").write_text(
-        "---\nevidence:\n  - facts: { window: all }\n---\n\n# Output\n\n## Summary\n")
-    return Cerebro(root, store=_Counted(), extraction=FakeExtraction(), secrets=FakeSecrets(), connectors=[make(org)],
+    (root / "agents" / "accounts" / "article.md").write_text(
+        f"---\nevidence:\n  - facts: {{ {'about: this, ' if wide else ''}window: all }}\n---\n\n# Output\n\n## Summary\n")
+    store, crm = _Counted(), make(org)
+    store.create(Identity("accounts/acme", "accounts", "Acme Corp", {"salesforce_id": [ACME]}))
+    crm.wide = lambda: wide
+    return Cerebro(root, store=store, extraction=FakeExtraction(), secrets=FakeSecrets(), connectors=[crm],
                    clock=lambda: NOW)
 
 
-def test_a_check_and_a_pass_get_their_records_a_chunk_a_query(tmp_path: Path, org: FakeOrg) -> None:
+@pytest.mark.parametrize("wide", [False, True])
+def test_a_check_and_a_pass_get_the_records_they_listed_a_chunk_a_query(tmp_path: Path, org: FakeOrg,
+                                                                        wide: bool) -> None:
     from cerebro.sources_check import check
 
-    with _waiting(tmp_path, org, CHUNK + 50) as workspace:
-        tasks = len(org.rows["Task"])
-        chunks = -(-tasks // CHUNK)
+    with _waiting(tmp_path, org, CHUNK + 50, wide) as workspace:
         org.queries.clear()
-        assert sum(id.startswith("00T") for id in check(workspace, "crm").got) == tasks
-        assert sum(" FROM Task WHERE Id IN " in q for q in org.queries) == chunks
+        tasks = sum(id.startswith("00T") for id in check(workspace, "crm").got)
+        assert tasks > CHUNK + 50 and sum(" FROM Task WHERE Id IN " in q for q in org.queries) == -(-tasks // CHUNK)
         org.queries.clear()
         assert workspace.run_once(agents=False).failed == {}
-        assert sum(" FROM Task WHERE Id IN " in q for q in org.queries) == chunks
+        assert sum(" FROM Task WHERE Id IN " in q for q in org.queries) == -(-tasks // CHUNK)
+
+
+def test_a_record_read_with_its_chunk_is_the_record_a_get_of_it_alone_gives(org: FakeOrg) -> None:
+    from cerebro.app import Masked
+
+    org.add("Event", {"Subject": "Kickoff", "AccountId": ACME, "OwnerId": ME, "ActivityDate": "2026-10-03",
+                      "StartDateTime": "2026-10-03T15:00:00.000+0000", "Description": "Agenda."})
+    org.add("EmailMessage", {"Subject": "Next steps", "FromAddress": "wile@acme.example", "RelatedToId": ACME,
+                             "ToAddress": "jane.doe@vandelay.example", "MessageDate": "2026-10-04T09:00:00.000+0000",
+                             "TextBody": "See you Monday."})
+    org.set(sf_id("00T", 1), Description="Wile pasted tok-synthetic-0123456789 in the notes.")
+    mask = lambda: lambda text: text.replace("tok-synthetic-0123456789", "[hidden]")
+    listed, alone = (make(org, source=salesforce_source(depth="all"), page_size=3) for _ in range(2))
+    listed.wide = lambda: True
+    ids = [r.id for r in sorted(every_page(listed).records, key=lambda r: r.at, reverse=True)]
+    org.queries.clear()
+    read = [Masked(listed, mask).get(id) for id in ids]
+    assert len(org.queries) == len(PREFIXES) == len({id[:3] for id in ids}) and len(ids) > len(PREFIXES)
+    assert read == [Masked(alone, mask).get(id) for id in ids]
+    assert "[hidden]" in next(r.body for r in read if r.id == sf_id("00T", 1))
+
+
+def test_a_record_deleted_or_refused_inside_a_chunk_fails_its_own_get_alone(org: FakeOrg) -> None:
+    for n in range(4):
+        org.add("Task", {"Subject": f"Call {n}", "AccountId": ACME, "ActivityDate": f"2026-10-0{n + 2}"})
+        org.add("Event", {"Subject": f"Meeting {n}", "AccountId": ACME, "ActivityDate": f"2026-10-0{n + 2}"})
+    connector = make(org)
+    listed = sorted(every_page(connector).records, key=lambda r: r.at, reverse=True)
+    tasks, events = ([r.id for r in listed if r.id.startswith(p)] for p in ("00T", "00U"))
+    gone, refused = tasks[1], events[2]
+    org.delete(gone)
+    org.refuse = lambda soql: (400, "INVALID_FIELD", "a field of this record cannot be read") if refused in soql \
+        else None
+    got = {}
+    for id in [*tasks, *events]:
+        try:
+            got[id] = connector.get(id).id
+        except (RecordNotFound, Refused) as error:
+            got[id] = type(error).__name__
+    assert got == {**{id: id for id in [*tasks, *events]}, gone: "RecordNotFound", refused: "Refused"}
+    assert sum(" FROM Task WHERE Id IN " in q for q in org.queries) == 2  # the chunk, then the deleted one alone
+
+
+def test_the_next_listing_drops_what_a_get_read_ahead_so_a_record_changed_since_is_read_again(org: FakeOrg) -> None:
+    for n in range(3):
+        org.add("Task", {"Subject": f"Call {n}", "AccountId": ACME, "ActivityDate": f"2026-10-0{n + 2}",
+                         "Description": "As it was."})
+    connector = make(org)
+    first = every_page(connector)
+    tasks = [r.id for r in sorted(first.records, key=lambda r: r.at, reverse=True) if r.id.startswith("00T")]
+    connector.get(tasks[0])  # reads the rest of its chunk ahead, which no get of this pass takes
+    org.set(tasks[1], Description="Changed after the pass.")
+    assert tasks[1] in {r.id for r in every_page(connector, first.cursor).records}
+    assert "Changed after the pass." in connector.get(tasks[1]).body
 
 
 def test_a_pass_reads_each_row_of_the_spend_ledger_once_however_many_records_it_checks_the_cap_for(
