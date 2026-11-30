@@ -132,7 +132,7 @@ from .lookup import OperationError
 from .models import ModelSpec, cost
 from .private import make_file, make_folder
 from .project import checked_settings, read_ours, read_schedule, zone_of
-from .reach import Reach, kept_since, reach_of
+from .reach import ONWARD, Reach, reach_of
 from .records import (
     ACCEPTED,
     RETRACTS,
@@ -150,7 +150,7 @@ from .rendered import descriptions
 from .run import WROTE_NOTHING, Run
 from .source import read_source, span
 from .store import Store, own_key, update_state
-from .window import inside, utc_text
+from .window import Span, inside, utc_text
 
 if TYPE_CHECKING:
     from .app import Cerebro
@@ -1476,8 +1476,8 @@ class _Early:
             self.pool = None
 
 
-def _queue(workspace: Cerebro, sources: list[_Listed]) -> tuple[Iterator[tuple[Record, _Listed]], dict[str, int],
-                                                                  dict[str, set[str]]]:
+def queue_of(workspace: Cerebro, sources: list[_Listed]) -> tuple[Iterator[tuple[Record, _Listed]], dict[str, int],
+                                                                    dict[str, set[str]]]:
     """Every source's records as one stream, newest first, an undated one last: those it listed and those kept unread
     since, but for those its listing says are gone and those older than its depth reaches. With how many records of
     each source it holds, and the ids of its rows past its depth."""
@@ -1485,7 +1485,8 @@ def _queue(workspace: Cerebro, sources: list[_Listed]) -> tuple[Iterator[tuple[R
     for listed in sources:
         name, fresh = listed.connector.name, {record.id for record in listed.records} | set(listed.removed)
         depth = getattr(listed.connector, "inner", listed.connector).depth
-        since, aged[name], kept = kept_since(depth, now), set(), 0
+        start, aged[name], kept = depth.reach(now)[0], set(), 0
+        since = None if start is None else (Span("depth", start, ONWARD),)  # read as reach reads a record's time
         for record in workspace.store.unread(name):
             if not inside(since, record.at, depth.zone):
                 aged[name].add(record.id)
@@ -1519,7 +1520,7 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult)
         result.step("distill", "start", listed.connector.name)
         for id in dict.fromkeys(listed.removed):
             _retract(workspace, listed.connector.name, id, result)
-    queue, totals, aged = _queue(workspace, sources)
+    queue, totals, aged = queue_of(workspace, sources)
     names = [listed.connector.name for listed in sources]
     read: dict[str, set[str]] = {name: set() for name in names}
     failed: dict[str, list[str]] = {name: [] for name in names}

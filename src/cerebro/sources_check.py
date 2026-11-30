@@ -25,11 +25,11 @@ from . import runner
 from .connector import Record
 from .errors import CerebroError
 from .first_run import in_first_run
-from .reach import kept_since, reach_of
+from .reach import reach_of
 from .runner import HOLD, NOTHING, REFUSE, Decision, PassResult, _Listed
 from .source import SourceFile
 from .store import LogRow
-from .window import ALL, inside, utc_text
+from .window import ALL
 
 if TYPE_CHECKING:
     from .agent import Agent
@@ -198,7 +198,7 @@ def check(workspace: Cerebro, name: str, *, whole: bool = False, limit: int = 0)
     listed, kept = _list(workspace, name, whole, result)
     result.listed, result.removed = listed.records, listed.removed
     result.since = _since(workspace, name, kept)
-    _plan(workspace, name, result, set(store.state(f"failed:{name}") or []))
+    _plan(workspace, listed, result, set(store.state(f"failed:{name}") or []))
     todo = list(dict.fromkeys(result.take))
     if limit > 0 and len(todo) > limit:
         result.left, todo = len(todo) - limit, todo[:limit]
@@ -311,16 +311,12 @@ def _list(workspace: Cerebro, name: str, whole: bool, result: Checked) -> tuple[
     return listed, kept
 
 
-def _plan(workspace: Cerebro, name: str, result: Checked, tried: set[str]) -> None:
-    """Put each record left unread before and each listed to `decide`, newest first, as `runner._extract_all` puts
-    them, and keep what it decides. A record the pass gets and reads is said so, since reading it spends model money;
-    one whose read failed before is said to be tried again."""
-    reach, depth = reach_of(workspace), getattr(workspace.connectors[name], "inner", workspace.connectors[name]).depth
-    since, fresh = kept_since(depth, workspace.clock()), {record.id for record in result.listed}
-    skip = fresh | set(result.removed)
-    before = [record for record in workspace.store.unread(name)
-              if record.id not in skip and inside(since, record.at, depth.zone)]
-    for record in sorted([*before, *result.listed], key=lambda record: utc_text(record.at), reverse=True):
+def _plan(workspace: Cerebro, listed: _Listed, result: Checked, tried: set[str]) -> None:
+    """Put each record left unread before and each listed to `decide`, in the queue a pass reads, and keep what it
+    decides. A record the pass gets and reads is said so, since reading it spends model money; one whose read failed
+    before is said to be tried again."""
+    reach, fresh = reach_of(workspace), {record.id for record in listed.records}
+    for record, _ in runner.queue_of(workspace, [listed])[0]:
         decision = runner.decide(workspace, record, reach)
         if decision.act == HOLD:
             result.held[record.id] = decision
