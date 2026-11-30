@@ -1,3 +1,0 @@
-# SQLite database of replicate Ct and yield measurements joined to protocol version and reagent lot.
-kind: database
-url: sqlite:data/runs.sqlite
