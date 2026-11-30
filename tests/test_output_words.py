@@ -832,6 +832,9 @@ def test_the_lines_said_of_runs_that_did_not_finish_say_no_section_brain_or_page
     failing = composed(tmp_path / "failing")
     seen += [f"{key}: {why}" for key, why in passes(failing, Unfinished(failing, RISKS, "things/b", times=99), 2)[1]
              .failed.items()]
+    cut = composed(tmp_path / "cut")  # a part that spent its own budget stops the article's run
+    seen += [f"{key}: {why}" for key, why in passes(cut, Unfinished(cut, RISKS, "things/b", how="own"), 1)[0]
+             .failed.items()]
     article = collection(tmp_path / "article", ("a", "b"))
     monkeypatch.setattr(article, "open", opener(article, Unfinished(article, "things/article", "things/a")))
     seen += article.cli(monkeypatch, "agents", "run", "things/article").output.splitlines()
@@ -847,6 +850,7 @@ def test_the_lines_said_of_runs_that_did_not_finish_say_no_section_brain_or_page
     capped.settings("budget: { compilation_daily_usd: 500 }\n")
     _read_caps(workspace, kept, seen.append)
     for wording in ("a subagent's run failed, so nothing of the article's run lands",
+                    "a subagent's run stopped at its budget before it handed in text",
                     "failed   things/article on things/a: run", "Error: things/article: 1 of 2 runs failed",
                     "spent its own budget, not a daily cap", "so serve keeps the caps it read before",
                     "settings.yaml is empty, as a save may leave it for a moment",
@@ -1006,8 +1010,9 @@ def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_
     cerebro = kept_notes(tmp_path, Racing())
     cerebro.handle.keep(you, "note", "The gate opens at six.", {"collection": "notes"})
     said += [line for line in cerebro.run_once().notices if "retracted" in line]
+    said += cerebro.query(you, "facts", {"source": ["note", "gong"]}).warnings  # a source the workspace lacks
     said += lookup.query(you, "things", matching="pricing").warnings  # a search that found none of them
-    assert len(said) == 15 and not [line for line in said if words.search(line) or WORDS.search(line)], said
+    assert len(said) == 17 and not [line for line in said if words.search(line) or WORDS.search(line)], said
 
 
 def test_the_first_runs_nothing_to_propose_row_and_its_build_line_say_no_section_brain_or_page() -> None:

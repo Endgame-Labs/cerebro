@@ -5,6 +5,7 @@ is set: nothing here reads the clock. The names:
 - `last_N_days`, `next_N_days` and `before_last_N_days`, for a whole N from 1 to 999999. The last N days run from
   the same moment N days back up to now, the next N days from now to N days on, and `before_last_N_days` holds
   every time before the last N days start, so the two never overlap.
+- `last_N_weeks`, `next_N_weeks` and `before_last_N_weeks`, for the same N: each is its days window of N × 7 days.
 - `this_quarter`, `last_quarter` and `next_quarter`, calendar quarters in the given zone.
 - `this_fiscal_quarter`, `last_fiscal_quarter`, `next_fiscal_quarter`, `this_fiscal_year`, `last_fiscal_year` and
   `next_fiscal_year`, counted from the month the fiscal year starts. With no start given they are an error.
@@ -29,11 +30,11 @@ from .errors import CerebroError
 __all__ = ["ALL", "NAMES", "Depth", "Span", "WindowError", "holds", "inside", "is_window", "ranges", "read_time", "shaped",
            "span", "utc_text"]
 
-NAMES = ("last_N_days, next_N_days or before_last_N_days for a whole N from 1 to 999999, this_quarter, last_quarter "
-         "or next_quarter, or this_fiscal_quarter, last_fiscal_quarter, next_fiscal_quarter, this_fiscal_year, "
-         "last_fiscal_year or next_fiscal_year")
+NAMES = ("last_N_days, next_N_days or before_last_N_days, or last_N_weeks, next_N_weeks or before_last_N_weeks, for "
+         "a whole N from 1 to 999999, this_quarter, last_quarter or next_quarter, or this_fiscal_quarter, "
+         "last_fiscal_quarter, next_fiscal_quarter, this_fiscal_year, last_fiscal_year or next_fiscal_year")
 ALL = "all"
-DAYS = re.compile(r"(last|next|before_last)_([1-9][0-9]{0,5})_days")
+DAYS = re.compile(r"(last|next|before_last)_([1-9][0-9]{0,5})_(days|weeks)")
 QUARTERS = {"this_quarter": 0, "last_quarter": -1, "next_quarter": 1}
 FISCAL = {"this_fiscal_quarter": ("q", 0), "last_fiscal_quarter": ("q", -1), "next_fiscal_quarter": ("q", 1),
           "this_fiscal_year": ("y", 0), "last_fiscal_year": ("y", -1), "next_fiscal_year": ("y", 1)}
@@ -85,7 +86,7 @@ def span(name: str, now: datetime, zone: tzinfo, fiscal_start: int | None = None
     if key == ALL:
         return Span(key, None, latest)
     if days := DAYS.fullmatch(key):
-        n = timedelta(days=int(days[2]))
+        n = timedelta(days=int(days[2]) * (7 if days[3] == "weeks" else 1))
         back = now - n if now - earliest > n else earliest  # a window past the calendar's edge stops a day inside it
         ahead = now + n if latest - now > n else latest
         if days[1] == "last":

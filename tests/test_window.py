@@ -24,6 +24,13 @@ def test_the_day_n_days_back_belongs_to_last_n_days_and_not_to_before_last_n_day
     assert not holds(last, "not a date", UTC)
 
 
+def test_a_window_of_n_weeks_holds_what_its_window_of_n_times_seven_days_holds() -> None:
+    for weeks, days in (("last_2_weeks", "last_14_days"), ("next_2_weeks", "next_14_days"),
+                        ("before_last_2_weeks", "before_last_14_days")):
+        held, by_days = span(weeks, NOW, UTC), span(days, NOW, UTC)
+        assert (held.start, held.end, held.whole_days) == (by_days.start, by_days.end, by_days.whole_days)
+
+
 def test_at_midnight_the_day_before_the_window_starts_is_wholly_before_it() -> None:
     midnight = datetime(2026, 11, 17, tzinfo=UTC)
     last, before = span("last_30_days", midnight, UTC), span("before_last_30_days", midnight, UTC)

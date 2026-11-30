@@ -112,7 +112,7 @@ each line says what it is, an article or a fact, then its id: read takes either 
 | Any other key | Filters by a field your articles have, such as one an agent sets | `"status": "archived"` |
 | `limit`, `offset` | Pages through long results | `"limit": 10, "offset": 10` |
 
-Time ranges include `last_30_days`, `next_30_days`, `this_quarter` and `last_quarter`. A fiscal range such as `this_fiscal_year` works once `workspace.md` says when your fiscal year starts, as [Workspace](workspace.md#workspacemd-and-profilemd) shows.
+Time ranges include `last_30_days`, `next_30_days`, `last_12_weeks`, `this_quarter` and `last_quarter`. A fiscal range such as `this_fiscal_year` works once `workspace.md` says when your fiscal year starts, as [Workspace](workspace.md#workspacemd-and-profilemd) shows.
 
 ### read
 

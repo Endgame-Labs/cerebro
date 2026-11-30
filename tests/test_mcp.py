@@ -178,6 +178,24 @@ def test_a_facts_query_takes_about_as_keys_and_source_as_a_list_and_reads_all_ti
     assert keyed == ["call-1"] and listed == ["call-1", "mail-1"] and old == ["mail-1"]  # 230 days back
 
 
+def test_a_facts_query_naming_a_source_the_workspace_lacks_says_so_and_reads_the_rest(tmp_path: Path) -> None:
+    from cerebro.fakes import FakeConnector
+
+    (tmp_path / "w").mkdir()
+    (tmp_path / "w" / "settings.yaml").write_text("{}\n")
+    extraction = FakeExtraction()
+    extraction.extract(Record(id="memo-1", source="local", revision="1", at="2026-11-01T09:00:00Z", body="It moved."))
+    workspace = Cerebro(tmp_path / "w", store=MemoryStore(), extraction=extraction, connectors=[FakeConnector("local", [])])
+    args = {"from": "facts", "source": ["local", "gong"]}
+
+    async def calls(client: Client) -> Any:
+        return await client.call_tool("query", args)
+
+    for reply in (over_mcp(workspace, calls).structured_content, workspace.call(YOU, "query", args)):
+        assert [item["record"] for item in reply["items"]] == ["memo-1"]
+        assert reply["warnings"] == ["no source named gong: name one of local, tell"]
+
+
 def test_a_facts_query_that_matches_nothing_names_the_filters_that_left_none(tmp_path: Path) -> None:
     async def calls(client: Client) -> list[Any]:
         return [await client.call_tool("query", {"from": "facts", **filters}) for filters in (

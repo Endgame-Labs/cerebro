@@ -117,10 +117,14 @@ def test_a_part_the_cap_cut_waits_and_runs_once_room_is_back_in_its_period(tmp_p
     assert run.tries[f"{RISKS} on things/a"] == 2 and run.tries[f"{PEOPLE} on things/a"] == 1
 
 
-def test_a_part_the_cap_cut_after_its_sibling_finished_waits_and_its_article_runs_whole_next(tmp_path: Path) -> None:
+def test_a_part_the_cap_cut_after_its_sibling_finished_waits_and_its_article_runs_whole_next(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Parts run side by side: the cut lands here once the other part has finished, so none was refused. Nothing of
-    the article landed, so what the finished part returned was not kept, and the next run takes every part."""
+    the article landed, so what the finished part returned was not kept, and the next run takes every part. Neither
+    the pass nor status calls the cut a failure."""
     import threading
+
+    from click.testing import CliRunner
 
     class Late(Unfinished):
         def __init__(self, space: Workspace) -> None:
@@ -137,8 +141,12 @@ def test_a_part_the_cap_cut_after_its_sibling_finished_waits_and_its_article_run
 
     space = composed(tmp_path)
     run = Late(space)
-    first, *_ = passes(space, run, 6, raise_at=3)
-    assert f"{RISKS} on things/a" in first.waiting_runs and not first.failed, first
+    space.clock.at = DAY
+    monkeypatch.setattr(cli, "open_workspace", opener(space, run))
+    served, shown = (CliRunner().invoke(cli.main, [*args, "--workspace", str(space.root)]).output
+                     for args in (["serve", "--once", "--plain"], ["status"]))
+    assert not [line for line in (served + shown).splitlines() if "fail" in line], served + shown
+    passes(space, run, 6, raise_at=3)
     assert run.tries[f"{RISKS} on things/a"] == 2 and run.tries[f"{PEOPLE} on things/a"] == 2
 
 
