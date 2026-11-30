@@ -174,7 +174,7 @@ not make, however small and however natural it reads, is a reframe the facts don
 claim is:
 - a cause, a condition or a sequence no fact states, with or without a hedge such as could or may, even when each \
 side of it is a fact the sentence cites;
-- a want, a plan, an ask or an aim stated as another of them, in whatever word: a want is not a plan, an aim or an \
+- a want, a plan, a request or an aim stated as another of them, in whatever word: a want is not a plan, an aim or an \
 intent;
 - a plan stated as done, an old state as current, a question as its answer, or a hedge left out;
 - a role made bigger than its fact gives: owning a task is not deciding, attending is not leading, and asking a \

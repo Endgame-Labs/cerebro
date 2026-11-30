@@ -27,6 +27,7 @@ from cerebro.fakes import MemoryStore
 from cerebro.reply import outside
 
 WORDS = re.compile(r"\bsections?\b|write_section|write_article|return_content|nothing_to_write", re.IGNORECASE)
+ASK = re.compile(r"\b(?:an|the|our|their|your) asks?\b", re.IGNORECASE)  # ask is a verb: what is asked is a request
 SRC = Path(__file__).resolve().parents[1] / "src" / "cerebro"
 # What code spells that no person or outside agent sees, or that must name what it names, by file.
 SPELLED_ALONE = {
@@ -43,13 +44,15 @@ def test_no_command_help_names_a_section_or_a_hand_in() -> None:
         assert shown.exit_code == 0 and not WORDS.search(shown.output), (path, shown.output)
 
 
-def test_no_bundled_prompt_and_no_gtm_agent_file_names_a_section_or_a_hand_in() -> None:
-    for name in prompts.names():
-        assert not WORDS.search(prompts.load(name)), name
+def test_no_bundled_prompt_and_no_gtm_agent_file_names_a_section_or_a_hand_in_or_says_ask_as_a_noun() -> None:
+    from cerebro.ground import CONTRACT
+
+    texts = {name: prompts.load(name) for name in prompts.names()} | {"the judge's contract": CONTRACT}
+    texts |= {str(path): path.read_text(encoding="utf-8") for path in sorted(GTM.rglob("*.md"))}
+    for name, text in texts.items():
+        assert not WORDS.search(text) and not ASK.search(text), name
     shown = CliRunner().invoke(main, ["prompts", "list"])
     assert not WORDS.search(shown.output)
-    for path in sorted(GTM.rglob("*.md")):
-        assert not WORDS.search(path.read_text(encoding="utf-8")), path
 
 
 def test_no_mcp_tool_description_and_no_read_names_a_section_or_a_hand_in(tmp_path: Path) -> None:

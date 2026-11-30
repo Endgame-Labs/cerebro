@@ -8,7 +8,7 @@ heartbeat: [change, manual]
 
 Say what moves the deal this brief is about toward a close: a step the
 account agreed to, a person on their side who argues for it, a date both
-sides are working to, an ask of ours they answered.
+sides are working to, a request of ours they answered.
 
 Each line is one thing that moves it, with who drives it and its date when a
 fact gives one. Weigh each fact by its date: a newer fact on the same matter
