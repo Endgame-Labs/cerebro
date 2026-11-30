@@ -51,7 +51,7 @@ uv tool install .
 cerebro init ~/wikis/team-wiki
 ```
 
-`init` asks a few questions, from a template and a daily budget for fact extraction and one for article compilation to your model keys, sources and AI tools, then runs a first pass. If it has nothing to read yet, go to the workspace with `cd ~/wikis/team-wiki`. Drop a note in `local/` or connect a source with `cerebro connect`, then run `cerebro serve --once`. Leave `cerebro serve` running to keep the wiki current. The [quickstart](docs/quickstart.md) walks through each step, from your first note to asking your agent about it.
+`init` asks a few questions: a daily budget for fact extraction and one for article compilation, a template, your model keys, sources and AI tools. Then it runs a first pass. If it has nothing to read yet, go to the workspace with `cd ~/wikis/team-wiki`. Drop a note in `local/` or connect a source with `cerebro connect`, then run `cerebro serve --once`. Leave `cerebro serve` running to keep the wiki current. The [quickstart](docs/quickstart.md) walks through each step, from your first note to asking your agent about it.
 
 ## Status
 
