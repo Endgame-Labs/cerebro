@@ -173,7 +173,7 @@ A request into a collection with no curator is refused, since nothing would carr
 
 ## Good to know
 
-- **Give a `target` when you can.** A fact with no target still goes on the record, and links to the articles it names.
+- **Give a `target` when you can.** A fact with no target still goes on the record, but it carries no article's keys, so no `about: this` line reads it.
 - **An unknown target is refused,** as `tell: target projects/borealis is no article: find it first, or leave target out`. Find the article first with `find`.
 - **One request waits once.** Asking again for a change that already waits is refused, and names the waiting proposal.
 - **Long documents belong in a source,** such as a file under `local/`, not in a tell.

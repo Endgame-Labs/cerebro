@@ -323,7 +323,6 @@ def _print_compiled(agent: str, article_id: str, compiled: Compiled, alone: bool
     run. An article out of the working set is left alone and is no failure,
     and one a person took out while its run was under way says what of it landed: nothing, with what it cost when
     `workspace` is given."""
-    from .budget import spent_by_runs
     from .ground import counted
 
     key = agent if article_id == agent else f"{agent} on {article_id}"
@@ -332,7 +331,7 @@ def _print_compiled(agent: str, article_id: str, compiled: Compiled, alone: bool
         found = workspace.store.article(article_id) if workspace is not None else compiled.article
         why = (f"a person archived {article_id} while it ran" if found is not None and found.identity.status == "archived"
                else f"{article_id} left the working set while it ran")
-        cost = f", ${spent_by_runs(workspace.store, [r.id for r in runs]):.4f}" if workspace is not None else ""
+        cost = f", ${workspace.ledger.spent_by_runs([r.id for r in runs]):.4f}" if workspace is not None else ""
         _echo(f"ran      {article_id}: run {runs[-1].id}{cost}, and nothing of it landed: {why}, so it is left alone")
         return ""
     if compiled.left_alone:
@@ -1262,7 +1261,7 @@ def agents_list(root: Path | None, as_json: bool) -> None:
 @_root_option
 @_refusing
 def agents_new(id: str, root: Path | None) -> None:
-    """Scaffold agents/ID.md: front matter and a prompt to fill in. The folder is the collection, and the name is
+    """Scaffold agents/ID.md: frontmatter and a prompt to fill in. The folder is the collection, and the name is
     the role: curator, article, subagents/<name>, or any other name for one article."""
     _checked_workspace(root)
     made = scaffold.new_agent(root or Path.cwd(), id)
@@ -2114,9 +2113,9 @@ def secrets(ctx: click.Context, root: Path | None, plain: bool) -> None:
     """The workspace's secrets store: model keys and source logins, kept outside the workspace's folder.
 
     Alone, it shows the model keys the workspace's jobs use and whether each is set: at a terminal, the keys lobby
-    init shows, where Enter opens a provider and takes its key, typed hidden, proven with one small call and kept;
-    at a terminal that draws nothing, the keys as a table, then the names to set; off a terminal, the table, and it
-    exits 2. Outside a workspace it prints this help."""
+    init shows, where Enter opens a provider and takes its key, typed hidden, proven with one small call and kept.
+    At a terminal that draws nothing, it shows the keys as a table, then the names to set. Off a terminal, it shows
+    the table, and it exits 2. Outside a workspace it prints this help."""
     if ctx.invoked_subcommand is not None:  # it acts on the workspace named here, unless it names its own
         return
     if root is not None and not root.exists():  # a folder named and not there is refused
@@ -3595,7 +3594,7 @@ def _pass_fails(result: PassResult, agents: Any = (), admitted: int = 0) -> bool
 
 def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[str, str] | None = None,
                      screen: Any = None) -> None:
-    """What a first run did: each refusal of a decision, then the pass that built what was approved from the preview
+    """What a first run did: each refusal of a decision, then the pass that built what was approved
     and the line that says the next pass reads the rest, or the line that says the list waits, which exits 2. `failures` are what failed
     in it: one that still fails, as a curator whose last run failed or what the pass failed again, counts
     with the pass's own, and one that ran since without failing is a warning. It exits 1 as `_pass_fails` says, the
@@ -3694,7 +3693,7 @@ def serve(root: Path | None, once: bool, port: int | None, host: str | None, all
     at a terminal or with --plain it shows the list and asks, with --yes it approves what the list ticks,
     and off a terminal the list waits for cerebro review. With --once, the exit status is 1 when a source could not be read,
     or when something else failed and nothing landed: no article written, no run that ran, no fact stored or
-    retracted, and no article the first run's approval admitted; it is 2 when the first run's list waits.
+    retracted, and no article the first run's approval admitted. It is 2 when the first run's list waits.
     """
     _null_when_closed()
     if once:

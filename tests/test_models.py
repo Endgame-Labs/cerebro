@@ -63,6 +63,7 @@ def test_the_default_models_are_named_to_the_version_and_the_decision_one_has_a_
     ("extraction", {"provider": "fireworks"}, "models.extraction needs a provider and a model"),
     ("extraction", {"provider": "fireworkz", "model": "x"}, "models.extraction.provider is 'fireworkz'"),
     ("compilation", {"provider": "typesafe", "model": "jev-latest"}, "models.compilation.provider is typesafe"),
+    ("extraction", {"provider": "anthropic", "model": "claude"}, "does not run extraction: use fireworks or openai"),
     ("decision", {"provider": "openai", "model": "gpt-5"}, "use fireworks or typesafe"),
     ("decision", {"provider": "fireworks", "model": "glm-5p3"}, "models.decision.model is 'glm-5p3'"),
     ("compilation", {"provider": "openai", "model": "gpt-5", "effort": "huge"}, "models.compilation.effort"),

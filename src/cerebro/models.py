@@ -82,7 +82,8 @@ PROVIDERS: dict[str, Provider] = {
     "fireworks": Provider("fireworks", "Fireworks", "FIREWORKS_API_KEY",
                           JOBS, "https://api.fireworks.ai/inference/v1/systemone"),
     "openai": Provider("openai", "OpenAI", "OPENAI_API_KEY", ("extraction", "compilation")),
-    "anthropic": Provider("anthropic", "Anthropic", "ANTHROPIC_API_KEY", ("extraction", "compilation")),
+    # extraction runs through Factoid, which has no Anthropic provider
+    "anthropic": Provider("anthropic", "Anthropic", "ANTHROPIC_API_KEY", ("compilation",)),
     "typesafe": Provider("typesafe", "Typesafe", "TYPESAFE_API_KEY", ("decision",),
                          "https://api.typesafe.ai/v1/systemone"),
 }

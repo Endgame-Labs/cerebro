@@ -28,10 +28,10 @@ HINT = ("If your fiscal year does not start in January, add a line that says whe
               "starts <month> 1.")
 BROKEN = {
     "unclosed": ("---\nname: things\n\nThe fiscal year starts July 1.\n",
-                 "workspace.md: front matter has no closing --- line: end it with a line that is --- alone"),
+                 "workspace.md: frontmatter has no closing --- line: end it with a line that is --- alone"),
     "a list": ("---\n- things\n---\n\nThe fiscal year starts July 1.\n", "workspace.md: line 2: expected a mapping: write key: value lines"),
     "not yaml": ("---\nname: [\n---\n\nThe fiscal year starts July 1.\n",
-                 "workspace.md front matter: line 3: expected the node content, but found '<stream end>'"),
+                 "workspace.md frontmatter: line 3: expected the node content, but found '<stream end>'"),
 }
 ASK = {"from": "facts", "window": "this_fiscal_year"}
 
@@ -249,7 +249,7 @@ def test_the_rule_reads_whatever_a_front_matter_value_holds(tmp_path: Path, line
 @pytest.mark.parametrize("line", FAULTY.values(), ids=FAULTY.keys())
 def test_front_matter_that_cannot_be_read_is_a_named_fault_with_its_line(tmp_path: Path, line: str) -> None:
     root = with_line(tmp_path, line)
-    with pytest.raises(WorkspaceError, match=r"^workspace\.md( front matter)?: (line 3: |it )"):
+    with pytest.raises(WorkspaceError, match=r"^workspace\.md( frontmatter)?: (line 3: |it )"):
         fiscal_start(root)
     load(root)  # reads go on: status, a pass and a compile name the fault
     start, why = fiscal_now(root)
@@ -306,7 +306,7 @@ def test_status_names_a_profile_md_that_is_not_utf8_and_reads_go_on(
     (root / "profile.md").write_bytes(b"---\nidentity:\n  name: Sam Rivera\xe9\n  email: [sam@quillmoor.example]\n---\n")
     monkeypatch.setattr("cerebro.cli.open_workspace", workspace_of)
     status = CliRunner().invoke(main, ["status", "--workspace", str(root)])
-    assert status.exit_code == 1 and "profile.md front matter: it is not UTF-8 text: save the file as UTF-8" in \
+    assert status.exit_code == 1 and "profile.md frontmatter: it is not UTF-8 text: save the file as UTF-8" in \
         status.output and "Traceback" not in status.output, status.output
     plain = CliRunner().invoke(main, ["tools", "query", "--json", '{"from": "facts", "window": "last_30_days"}',
                                       "--workspace", str(root)])
@@ -318,7 +318,7 @@ def test_a_byte_that_is_not_utf8_in_the_body_leaves_the_rule_readable_and_in_fro
     (tmp_path / "workspace.md").write_bytes(FRONT.encode() + b"Quillmoor\xf6 sells.\nThe fiscal year starts July 1.\n")
     assert fiscal_start(tmp_path) == 7
     (tmp_path / "workspace.md").write_bytes(b"---\nname: Quillmoor\xf6\n---\n\nThe fiscal year starts July 1.\n")
-    with pytest.raises(WorkspaceError, match="^workspace.md front matter: it is not UTF-8 text: save the file as UTF-8$"):
+    with pytest.raises(WorkspaceError, match="^workspace.md frontmatter: it is not UTF-8 text: save the file as UTF-8$"):
         fiscal_start(tmp_path)
     (tmp_path / "workspace.md").write_bytes((FRONT + "The fiscal year starts July 1.\n").encode("utf-16"))
     assert fiscal_start(tmp_path) is None  # no front matter, and no rule in bytes that are not UTF-8
@@ -334,7 +334,7 @@ def test_sources_list_nothing_while_profile_md_does_not_read_and_read_the_mended
     with workspace:
         assert workspace.ours == Ours((), ())
         for listed in (workspace.run_once, workspace.connectors["local"].list):
-            with pytest.raises(WorkspaceError, match="^profile.md front matter: it is not UTF-8 text"):
+            with pytest.raises(WorkspaceError, match="^profile.md frontmatter: it is not UTF-8 text"):
                 listed()
         profile.write_text("---\nidentity:\n  email: [sam@quillmoor.example]\n---\n", encoding="utf-8")
         workspace.connectors["local"].list()  # read again, as the file is read on the next tick

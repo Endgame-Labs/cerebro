@@ -95,7 +95,7 @@ Add `matching` to search by words, best match first. It drops nothing: what it d
 query { "matching": "security review" }
 
 1 match in articles and facts, best match first; 1 to 1 shown
-each line says what it is, an article or a fact, then its id: read takes either id, an article's for its text, a fact's for its quote. A fact under an article is linked to it.
+each line says what it is, an article or a fact, then its id: read takes either id, an article's for its text, a fact's for its quote. A fact under an article is one it reads.
 - article projects/atlas: Atlas [matched in Where it stands]
   - fact fact_173qeej9188evygsx0 [2026-11-16, local/2026-11-16-atlas-sync.md] Sam Reyes owns the Atlas security review and expects to finish it by 4 December.
   - fact fact_bhaqr9g8x4fwzw0qb6 [2026-11-16, local/2026-11-16-atlas-sync.md] Lena Ortiz said the Atlas launch moves from 2 December to 9 December, because the security review is not finished.
@@ -109,7 +109,7 @@ each line says what it is, an article or a fact, then its id: read takes either 
 | `about` | On facts, keeps the facts of an article, by its path: those on its keys, and those told to it. It also takes a list of paths, a glob such as `projects/*`, or keys. | `"about": { "project": "Atlas" }` |
 | `source` | On facts, keeps those of one source, or of a list | `"source": ["local", "gong"]` |
 | `linked` | On a collection, keeps the articles that [link to](agents.md#links-between-articles) one article, or to any of a list | `"linked": "projects/atlas"` |
-| Any other key | Filters by a field your articles have, such as one an agent sets | `"status": "archived"` |
+| Any other key | Filters by a field your articles have, such as one an agent sets | `"launch_date": "2026-12-09"` |
 | `limit`, `offset` | Pages through long results | `"limit": 10, "offset": 10` |
 
 Time ranges include `last_30_days`, `next_30_days`, `last_12_weeks`, `this_quarter` and `last_quarter`. A fiscal range such as `this_fiscal_year` works once `workspace.md` says when your fiscal year starts, as [Workspace](workspace.md#workspacemd-and-profilemd) shows.
@@ -137,7 +137,7 @@ Read a fact's id to see where it came from and the exact words behind it:
     {
       "id": "fact_173qeej9188evygsx0",
       "text": "Sam Reyes owns the Atlas security review and expects to finish it by 4 December.",
-      "kind": "note",
+      "kind": "fact",
       "at": "2026-11-16",
       "source": "local",
       "record": "local/2026-11-16-atlas-sync.md",

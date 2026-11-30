@@ -22,7 +22,6 @@ from cerebro.facts import (
     Extraction,
     ExtractionFailed,
     FactoidExtraction,
-    FactsSettingsError,
     KindError,
     Mention,
     Quote,
@@ -389,13 +388,11 @@ def test_a_failed_model_call_fails_the_record_with_a_line_that_names_it(tmp_path
     handler.close()
 
 
-def test_the_extraction_model_becomes_factoids_and_one_it_cannot_call_is_refused() -> None:
+def test_the_extraction_model_becomes_factoids_with_an_embedding_model_on_its_provider() -> None:
     models = factoid_models(ModelSpec("fireworks", "glm-5p3-flash", "low"))
     assert (models["generate"].name, models["generate"].params) == ("fireworks/glm-5p3-flash",
                                                                     {"reasoning_effort": "low"})
     assert models["embed"].name == "fireworks/qwen3-embedding-8b"
-    with pytest.raises(FactsSettingsError, match="extraction is on anthropic, which Factoid cannot call"):
-        factoid_models(ModelSpec("anthropic", "claude-sonnet-4-6"))
 
 
 def test_a_workspace_given_no_handler_extracts_through_factoid_and_closes_it(tmp_path: Path,

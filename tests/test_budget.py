@@ -94,6 +94,54 @@ def test_runs_that_finish_at_once_lose_none_of_each_others_spend(tmp_path: Path)
     assert len({row.data["run"] for row in ledgers[1].store.rows(LOG)}) == 40
 
 
+def test_an_agent_runs_spend_is_what_each_request_cost_a_reply_the_store_was_too_busy_to_keep_included(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """On a model whose price per call rises past a long prompt, three requests each under it, which add up past it,
+    cost three requests' list price, though the store was busy when the first reply's row was kept."""
+    from dataclasses import replace
+
+    from pydantic_ai.messages import ModelResponse, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+    from pydantic_ai.usage import RequestUsage
+    from suites.agent_run import AGENT, EVIDENCE
+
+    from cerebro.agent import Budget
+    from cerebro.compile import run_agent
+    from cerebro.models import cost
+    from cerebro.run import PydanticRun
+    from cerebro.store import StoreBusy
+
+    haiku, each = ModelSpec("anthropic", "claude-haiku-5-5"), RequestUsage(input_tokens=90_000, output_tokens=200)
+    monkeypatch.setattr("cerebro.run.cost", lambda provider, wire, usage: cost(haiku.provider, haiku.model, usage))
+    store = SQLiteStore()
+    ledger, rows = Ledger(store, Caps(compilation=100.0)), []
+    keep = ledger.keep
+
+    def busy_at_first(*args: object) -> object:
+        rows.append(args)
+        if len(rows) == 1:
+            raise StoreBusy("another process holds the store's write lock")
+        return keep(*args)
+
+    monkeypatch.setattr(ledger, "keep", busy_at_first)
+
+    def reply(messages: list[object], info: object) -> ModelResponse:  # two lookups, then the hand-in
+        if sum(isinstance(m, ModelResponse) for m in messages) < 2:
+            return ModelResponse(parts=[ToolCallPart("look", {})], usage=each)
+        hand_in = next(t.name for t in info.output_tools if t.name != "nothing_to_write")  # type: ignore[attr-defined]
+        return ModelResponse(parts=[ToolCallPart(hand_in, {"text": "## Summary\n\nIt moved [^f_1]."})], usage=each)
+
+    def look() -> str:
+        """Look one thing up."""
+        return "nothing more"
+
+    run = run_agent(replace(AGENT, budget=Budget(tokens_per_run=10_000_000)), EVIDENCE, [look],
+                    agent_run=PydanticRun(FunctionModel(reply)), store=store, ledger=ledger, model=haiku,
+                    clock=lambda: NOON)
+    assert run.status == "done" and run.usage.requests == 3, (run.status, run.note)
+    assert store.total(LOG, "usd", {"run": run.id}) == pytest.approx(3 * cost(haiku.provider, haiku.model, each))
+
+
 def test_a_time_with_no_zone_or_an_unknown_layer_is_refused(store: Store) -> None:
     ledger = Ledger(store, Caps())
     with pytest.raises(BudgetError, match="has no time zone"):

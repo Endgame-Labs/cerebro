@@ -1395,7 +1395,7 @@ class _AheadStopped(CerebroError):
 
 class _Early:
     """The model calls of each record's extraction that read the record alone, asked ahead of its turn, for up to
-    `compile.concurrency` records after the one at its turn, while the records are extracted one at a time, in order:
+    `compile.concurrency` records from the one at its turn on, while the records are extracted one at a time, in order:
     what lands, and in what order, is decided at each record's turn. The answers wait in the facts layer's
     call log, which the turn replays. Each record is got whole here, on the pass's own thread, and its turn reads the
     record got here. Each call ahead is checked against the ledger before it starts, and once a cap is met none
@@ -1433,7 +1433,7 @@ class _Early:
                 continue
             if whole.extract == "records":
                 continue
-            hooks = _Hooks(self._check, lambda name, given, taken, id=record.id: self._billed(id, name, given, taken))
+            hooks = _Hooks(self._check, self.workspace.ledger.billed(self.workspace.clock, self.model, record.id))
             self.started[key] = (whole, self.pool.submit(self.handler.prepare, whole, hooks))
 
     def _check(self, _: dict[str, Any]) -> None:
@@ -1446,13 +1446,6 @@ class _Early:
         except BudgetError as error:
             self.stopped = True
             raise _AheadStopped(str(error)) from error
-
-    def _billed(self, id: str, name: str, given: int, taken: int) -> None:
-        """After a call ahead: what it billed is a row of the ledger now, under its record, priced on the model
-        `name`, its `provider/model`."""
-        if given or taken:
-            self.workspace.ledger.record_extracted(self.workspace.clock(), self.model,
-                                                   Extracted([], given, taken, models={name: (given, taken)}), id)
 
     def take(self, source: str, id: str) -> Record | None:
         """The record got ahead of its turn, once its calls asked ahead are done, or None when none was."""
@@ -1568,7 +1561,7 @@ def _read_one(workspace: Cerebro, record: Record, listed: _Listed, upcoming: Col
     if decision.act == NOTHING:  # its text is read for nothing: its fields, as listed, still go
         done = _extract_fields(workspace, name, record, result, landed)
     else:
-        early.ahead(upcoming, reach)  # the next records' calls that read them alone, beside this one
+        early.ahead([(record, listed), *upcoming], reach)  # this record first, so the records are got in turn
         done = _extract(workspace, listed.connector, record.id, result, landed, early)
     return READ if done else WAITS if "extraction" in result.stopped else NOT_READ
 
@@ -1618,7 +1611,8 @@ def _extract_whole(workspace: Cerebro, record: Record, result: PassResult, lande
     model = workspace.models["extraction"]
     extracted = Extracted([])  # a handler that raises spent what its error reports, or nothing
     try:
-        extracted = workspace.extraction.extract(record)  # type: ignore[union-attr]
+        with workspace.ledger.held(model, workspace.clock, record.id):
+            extracted = workspace.extraction.extract(record)  # type: ignore[union-attr]
     except ExtractionFailed as error:
         extracted = error.spent
         raise
@@ -1651,7 +1645,8 @@ def _extract_fields(workspace: Cerebro, name: str, record: Record, result: PassR
     model, extracted = workspace.models["extraction"], Extracted([])
     try:
         workspace.ledger.check("extraction", workspace.clock(), model)
-        extracted = workspace.extraction.extract_fields(record)
+        with workspace.ledger.held(model, workspace.clock, record.id):
+            extracted = workspace.extraction.extract_fields(record)
     except ExtractionFailed as error:
         extracted = error.spent
         result.failed[f"sources/{name}/{record.id}#fields"] = f"{type(error).__name__}: {error}"

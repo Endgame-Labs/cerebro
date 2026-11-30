@@ -1681,14 +1681,16 @@ def run_agent(agent: Agent, evidence: list[Evidence], tools: list[Callable[..., 
               clock: Clock = system_clock, review: Callable[[str], str] | None = None, run_id: str = "") -> Run:
     """The part every agent's run shares, a writer's, a subagent's, a composer's or a curator's: check the compilation
     cap before the run starts and before each of its model calls, run the agent with its tools on its evidence, its
-    first hand-in shown to `review`, under `run_id` when its editor minted one, and in every outcome, a run that fails
-    or raises included, record what it spent in the ledger and a row in the `agent-runs` log. Raises `BudgetSpent`
-    before the run when the cap is reached; a run the cap meets under way ends as `budget spent`."""
+    first hand-in shown to `review`, under `run_id` when its editor minted one, else one minted here, and in every
+    outcome, a run that fails or raises included, keep what it spent in the ledger, each reply as it comes, and a row
+    in the `agent-runs` log. Raises `BudgetSpent` before the run when the cap is reached; a run the cap meets under way
+    ends as `budget spent`."""
     if stopping(store):
         raise Stopped(f"serve is stopping, so {agent.id} does not run: it runs on a later pass")
     if ledger is not None:
         ledger.check("compilation", clock(), model)
-    spending = Spending(ledger, "compilation", model, clock) if ledger is not None else None
+    run_id = run_id or new_run_id()
+    spending = None if ledger is None or model is None else Spending(ledger, "compilation", model, clock, run_id)
     run: Run | None = None
     began = stamp(clock())  # by the workspace's clock, which a curator's next run reads decisions after
     interrupted = False  # an interrupt goes on up as itself, not as a stop of serve
@@ -1710,12 +1712,8 @@ def run_agent(agent: Agent, evidence: list[Evidence], tools: list[Callable[..., 
         return run
     finally:
         spent = run.usage if run else Usage()
-        try:
-            if ledger is not None and model is not None:
-                ledger.record("compilation", clock(), model, spent, run.id if run else "")
-        finally:
-            if spending is not None:
-                spending.close()  # its spend is recorded now, or never will be
+        if spending is not None:
+            spending.close(spent, run.id if run else "")
         store.append("agent-runs", {
             "run": run.id if run else "", "agent": agent.id, "target": agent.target,
             "status": run.status if run else "failed", "provider": model.provider if model else "",

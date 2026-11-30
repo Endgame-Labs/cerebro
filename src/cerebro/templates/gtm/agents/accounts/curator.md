@@ -1,6 +1,6 @@
 ---
 authority: { admit: false, archive: false, merge: false, split: false }   # what this curator does on its own; a kind set false, or left out, waits for you in cerebro review
-evidence:
+evidence:   # what this curator sifts to find the articles to admit; a change here wakes this curator, not a writer
   - query: { from: mcp-requests, window: last_14_days, signal: admit }
   - query: { from: calls, start: next_14_days }      # the conversations on your calendar soon
   - query: { from: facts, source: [local, salesforce, gong, granola, calendar, slack], window: last_30_days }   # what your notes, CRM, calls, calendar and Slack said in the last 30 days, so a run also admits from what was read

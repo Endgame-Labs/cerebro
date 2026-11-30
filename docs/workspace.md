@@ -24,7 +24,7 @@ team-wiki/
 |---|---|---|
 | `settings.yaml`, `workspace.md`, `profile.md`, `AGENTS.md`, `agents/`, `sources/` | What you write and review | Yes |
 | `local/` | Notes you drop in | Your choice |
-| `articles/` | A read-only copy of each article in the working set, rewritten after each run. An archived or merged article has none. Edits are handled via tell commands, as [docs/tell.md](tell.md) shows. | No |
+| `articles/` | A read-only copy of each article in the working set, rewritten after each run. An archived or merged article has none. To change one, tell Cerebro what to change, as [Tell](tell.md) shows. | No |
 | `.cerebro/` | The store: articles, facts, logs and tokens, in one SQLite file | No |
 | The secrets store | Model keys and source logins, kept outside the folder | Never |
 
@@ -53,7 +53,7 @@ Each model has one job:
 | `compilation` | Writes articles |
 | `decision` | Scores each sentence against its facts, and answers small yes or no questions |
 
-Extraction and compilation can also run on OpenAI or Anthropic. Change that job's `provider` and `model`, then keep the key with `cerebro secrets set openai` or `cerebro secrets set anthropic`. The decision job runs on Typesafe or Fireworks.
+Extraction can also run on OpenAI, and compilation on OpenAI or Anthropic. Change that job's `provider` and `model`, then keep the key with `cerebro secrets set openai` or `cerebro secrets set anthropic`. The decision job runs on Typesafe or Fireworks. Extraction needs a Typesafe key whatever you set, since it decides on the facts it finds with Typesafe's `jev-1.13.0`.
 
 A model call that times out, hits a rate limit or meets a server error is tried again, 3 times by default. A refused key is never tried again. Extraction also does not try again a call the provider answers with HTTP 408. To change how many times a job's calls are tried again, add `retries` to its model in `settings.yaml`:
 

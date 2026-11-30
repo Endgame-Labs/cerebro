@@ -1,6 +1,6 @@
 ---
 authority: { admit: false, archive: false, merge: false, split: false }   # what this curator does on its own; a kind set false, or left out, waits for you in cerebro review
-evidence:
+evidence:   # what this curator sifts to find the articles to admit; a change here wakes this curator, not a writer
   - query: { from: opportunities, is_closed: false, order_by: close_date }   # the open deals, each with its frontmatter
   - query: { from: open-pipeline }                     # the briefs you keep, each with the deal it is about
   - query: { from: open-pipeline, status: archived }   # the briefs archived, each with the deal it is about

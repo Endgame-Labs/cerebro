@@ -188,7 +188,7 @@ def test_a_footnote_definition_under_a_paragraph_goes_with_its_lazy_lines() -> N
 def test_front_matter_at_the_top_goes() -> None:
     out = cleaned("---\nlevel: high\nowner: Nessa Torvik\n---\nAcme shipped [^fact_1].")
     assert out.text == "Acme shipped [^fact_1].\n"
-    assert out.removed[0].startswith('removed a block of front matter at the top of the text, "level: high owner: '
+    assert out.removed[0].startswith('removed a block of frontmatter at the top of the text, "level: high owner: '
                                      'Nessa Torvik"')
 
 

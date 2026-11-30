@@ -1,6 +1,6 @@
 ---
 authority: { admit: false, archive: false, merge: false, split: false }   # what this curator does on its own; a kind set false, or left out, waits for you in cerebro review
-evidence:
+evidence:   # what this curator sifts to find the articles to admit; a change here wakes no writer
   - query: { from: facts, source: local, window: all }   # the facts of every file in local/, whatever its date, as its latest revision gives them, loaded first
   - query: { from: facts, source: [local, gong, granola, gmail, salesforce], window: last_90_days, speaker_side: yours, limit: 80 }   # what your side said on calls and emails in the last 90 days, at most 80, the newest of each group with logged activities last, so the room stays for the turn that decides
   - query: { from: knowledge }                                    # the topics kept already, each with its name and aliases

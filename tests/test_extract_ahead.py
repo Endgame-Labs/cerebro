@@ -161,6 +161,28 @@ def test_no_call_is_asked_ahead_once_the_cap_is_met(tmp_path: Path) -> None:
     assert calls["n"] == 0
 
 
+@pytest.mark.parametrize("read", ["text", "fields", "tell"])
+def test_once_the_cap_is_met_mid_record_no_further_call_of_its_extraction_starts(tmp_path: Path, read: str) -> None:
+    """Each call of a record's extraction is checked before it starts, as calls asked ahead are: its text's and its
+    fields' at a pass's turn, where the record then waits, and a tell's, which the cap then refuses."""
+    from cerebro.budget import BudgetSpent, Metered
+
+    workspace, connector = _workspace(tmp_path / "ws", 1, 1, "budget: { extraction_daily_usd: 0.000000001 }\n")
+    record = _records(1)[0]
+    if read == "fields":  # its source extracts it into records, so its fields alone are read
+        connector.add(replace(record, revision="2", extract="records", fields={"stage": "open", "size": "large"}))
+    with workspace:
+        calls = slow_models.install(workspace, 0)
+        if read == "tell":
+            metered = Metered(workspace.extraction, workspace.ledger, workspace.models["extraction"], workspace.clock)
+            with pytest.raises(BudgetSpent):
+                metered.extract(record)
+        else:
+            result = run_pass(workspace, agents=False)
+            assert (result.unread, result.failed, result.extracted) == ({"notes": 1}, {}, 0), result.failed
+    assert calls["n"] == 1, calls  # the first call met the cap, and Factoid asks it alone
+
+
 def _sized(n: int, lines: int, at: str) -> Record:
     return Record(id=f"r{n:03d}", source="notes", revision="1", at=at, keys=DESK, fields={},
                   body="\n\n".join(f"{NAMES[j % 6]} holds {j * 7 + n} units of part {j} of thing {n}."

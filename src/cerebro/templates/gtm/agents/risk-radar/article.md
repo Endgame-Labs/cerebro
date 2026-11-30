@@ -1,5 +1,5 @@
 ---
-subagents:                       # files under subagents/ beside this one, each a kind of risk
+subagents:                       # files under subagents/ beside this one, each a kind of risk; each part reads the evidence its own file lists
   - sponsor
   - competitor
   - approval-path

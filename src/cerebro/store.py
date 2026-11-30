@@ -450,7 +450,8 @@ class Store:
 
     def rows(self, log: str, where: dict[str, Any] | None = None, *, since: int = 0,
              limit: int | None = None) -> list[LogRow]:
-        """The rows of a log after `since`, oldest first, whose fields equal every value in `where`."""
+        """The rows of a log after `since`, oldest first, whose fields equal every value in `where`. A row never
+        appears at or below a seq already returned, so the ledger reads on from the last seq it read."""
         raise NotImplementedError
 
     def latest(self, log: str, key: str = "id", where: dict[str, Any] | None = None) -> list[LogRow]:

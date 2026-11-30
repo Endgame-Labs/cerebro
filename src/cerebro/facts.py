@@ -76,7 +76,6 @@ __all__ = [
     "Fact",
     "FactNotFound",
     "FactoidExtraction",
-    "FactsSettingsError",
     "KindError",
     "Mention",
     "NoBody",
@@ -86,6 +85,7 @@ __all__ = [
     "factoid_models",
     "field_rows",
     "field_sentence",
+    "held_calls",
     "kind_name",
     "kind_notices",
     "load_kinds",
@@ -183,10 +183,6 @@ class ExtractionFailed(CerebroError, RuntimeError):
     def __init__(self, message: str, spent: Extracted | None = None):
         super().__init__(message)
         self.spent = spent or Extracted([])
-
-
-class FactsSettingsError(CerebroError, ValueError):
-    """The workspace's extraction model is one Factoid cannot call."""
 
 
 class KindError(CerebroError, ValueError):
@@ -707,9 +703,6 @@ def factoid_models(spec: ModelSpec, key: Callable[[str], str] | None = None,
     Either way each model reads its key through that reader when Factoid makes a call: Factoid's own provider, which
     loads its key files into the process environment first, is never asked. `gateway` sends each to the host
     settings name for its provider, with their headers."""
-    if spec.provider not in EMBED:
-        raise FactsSettingsError(f"models: extraction is on {spec.provider}, which Factoid cannot call: set its "
-                                 f"provider to {' or '.join(EMBED)}")
     params = {"reasoning_effort": spec.effort} if spec.effort else {}
     read = key or _environment_key
     def make(workload: str, name: str, **p: Any) -> Any:
@@ -836,18 +829,29 @@ _PREPARING: contextvars.ContextVar[_Hooks | None] = contextvars.ContextVar("cere
 
 @dataclass(eq=False)
 class _Hooks:
-    """What each model call asked ahead of a record's turn runs: `hold` before it starts, with what it sends, which
-    raises to stop it, and `settle` once it ends, with its model's `provider/model` and the input and output tokens it
-    billed."""
+    """What each model call asked ahead of a record's turn, or made inside `held_calls`, runs: `hold` before it
+    starts, with what it sends, which raises to stop it, and `settle` once it ends, with its model's `provider/model`
+    and the input and output tokens it billed."""
 
     hold: Callable[[dict[str, Any]], Any] | None = None
     settle: Callable[[str, int, int], None] | None = None
 
 
+@contextmanager
+def held_calls(hooks: _Hooks) -> Iterator[None]:
+    """Run each model call the block makes through `hooks`, as a call asked ahead runs: what it billed is `settle`'s
+    to keep, and an extraction's own count leaves it out."""
+    token = _PREPARING.set(hooks)
+    try:
+        yield
+    finally:
+        _PREPARING.reset(token)
+
+
 def _attributing(meter: Any, lock: threading.RLock) -> Any:
-    """Factoid's meter, made to count each call asked ahead of a record's turn apart, in `aside`, so what an
-    extraction spent while such calls ran beside it is its own calls alone. `lock` holds while a call is counted and
-    while `own` reads, so no read falls between the two counts."""
+    """Factoid's meter, made to count each call run through hooks apart, in `aside`, so what an extraction spent
+    while such calls ran beside it is its own calls alone. `lock` holds while a call is counted and while `own`
+    reads, so no read falls between the two counts."""
     from factoid.models import Meter
 
     class Attributing(Meter):
@@ -862,7 +866,7 @@ def _attributing(meter: Any, lock: threading.RLock) -> Any:
                     aside[1] += output_tokens
 
         def own(self) -> dict[str, tuple[int, int]]:
-            """The input and output tokens of each workload the meter counted that no call asked ahead of a turn
+            """The input and output tokens of each workload the meter counted that no call run through hooks
             spent."""
             with lock:
                 return {workload: (int(row["input_tokens"]) - self.aside.get(workload, [0, 0])[0],
@@ -883,8 +887,8 @@ def _billed(data: Any) -> tuple[int, int]:
 
 def _metered(app: Any) -> dict[str, tuple[int, int]]:
     """The input and output tokens Factoid's meter counted, by the `provider/model` of the model that spent them,
-    less those of calls asked ahead of a record's turn, which run beside an extraction and are credited to their own
-    record. A client a test stands in keeps a plain meter."""
+    less those of calls run through hooks, whose `settle` keeps what they billed, such as calls asked ahead of a
+    record's turn, which run beside an extraction. A client a test stands in keeps a plain meter."""
     from factoid.models import workload_kind
 
     meter = app.client.meter

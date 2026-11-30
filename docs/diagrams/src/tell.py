@@ -1,8 +1,8 @@
 # What happens to something a person tells the wiki, as `records.tell` and `compile` do it.
 # A tell is kept whole as a record, then becomes facts, proposals, both or neither, each citing the record: with no
 # `as`, the decision model sorts it sentence by sentence, and what it cannot place comes back asking for `as`,
-# `kind` and `target`. Facts come out of Factoid. Only a run writes the article's text, and front matter has two
-# writers, the article's curator when it admits it and its agents when they run: a tell writes none.
+# `kind` and `target`. Facts come out of Factoid. Only a run writes the article's text, and frontmatter has two
+# writers, whoever admits or edits the article and its agents when they run: a tell writes none.
 # Three columns. The person sits above Cerebro's outline.
 
 DIAGRAM = {
@@ -28,7 +28,7 @@ DIAGRAM = {
 
              {"box": "article", "row": 3, "col": 0, "span": 3, "title": "The article",
               "lines": ["its text: only a run writes it",
-                        "its front matter: its curator at an admit, and its agents"]},
+                        "its frontmatter: whoever admits or edits it, and its agents"]},
          ]},
     ],
     "arrows": [

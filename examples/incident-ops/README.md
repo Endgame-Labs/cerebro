@@ -75,9 +75,9 @@ To regenerate the bundled SQLite database from scratch, run `python3 examples/in
 | SQLite database and `sql` evidence | [sources/slo.yaml](sources/slo.yaml) | Read-only SQLite queries against `slo_budgets` and `slo_hourly` inside service and digest agents |
 | Executable `script` evidence | [scripts/flap_detector.py](scripts/flap_detector.py) | Scans `slo.sqlite` and alert logs to emit citable paragraphs on recurring Tuesday 03:00 UTC flaps |
 | Custom fact kinds | [facts/kinds.py](facts/kinds.py) | Defines `RootCause`, `Mitigation`, `Threshold`, `ActionItem`, and `IncidentEvent`, filtered with `classes:` in subagents |
-| Composed articles and `override` | [agents/services/subagents/reliability.md](agents/services/subagents/reliability.md) | Joins two subagents into one service article and writes `slo_status`, `oncall_risk`, `budget_consumed_pct`, and `availability_target_pct` to front matter |
-| Weekly digest with `left:` | [agents/digests/weekly-reliability-brief.md](agents/digests/weekly-reliability-brief.md) | Queries service front matter, flags services that leave `healthy` SLO status with `left:`, and pairs SQL and script evidence |
-| On-call eval suite | [evals/oncall.yaml](evals/oncall.yaml) | Checks 6 real on-call questions against articles, front-matter fields, and the decision model judge |
+| Composed articles and `override` | [agents/services/subagents/reliability.md](agents/services/subagents/reliability.md) | Joins two subagents into one service article and writes `slo_status`, `oncall_risk`, `budget_consumed_pct`, and `availability_target_pct` to frontmatter |
+| Weekly digest with `left:` | [agents/digests/weekly-reliability-brief.md](agents/digests/weekly-reliability-brief.md) | Queries service frontmatter, flags services that leave `healthy` SLO status with `left:`, and pairs SQL and script evidence |
+| On-call eval suite | [evals/oncall.yaml](evals/oncall.yaml) | Checks 6 real on-call questions against articles, frontmatter fields, and the decision model judge |
 
 ## Sample run
 

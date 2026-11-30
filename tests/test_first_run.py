@@ -109,7 +109,7 @@ class Script(AgentRun):
         done = write.run(agent, evidence, tools, budget)
         done.usage = replace(done.usage, input_tokens=self.spend)
         if turn is not None and self.spend:
-            turn.add(1e9)  # its reply's whole spend, past any cap a test sets, counted as it comes
+            turn.add(1e9, done.usage)  # its reply's whole spend, past any cap a test sets, counted as it comes
             self.replied.set()
         return replace(done, id=f"run_{uuid.uuid4().hex[:8]}")
 
@@ -288,7 +288,7 @@ def test_yes_approves_every_proposed_row_then_reads_and_compiles_them(
     assert "    [x] Alder Works  things" in out and "approved  every proposed article, with --yes" in out
     assert "wrote     things/alder-works  articles/things/alder-works.md" in out
     assert "wrote     things/birch-yard  articles/things/birch-yard.md" in out
-    assert out[-1] == "Built 2 articles from the preview. The next pass reads the rest: run cerebro serve."
+    assert out[-1] == "Built 2 articles. The next pass reads the rest: run cerebro serve."
     with open_it(root, script) as workspace:
         assert articles(workspace) == ["things/alder-works", "things/birch-yard"]
         assert all(p.status == "accepted" and p.decided_by == (p.by if p.cites else YOU)  # the act is its curator's
@@ -495,24 +495,29 @@ def test_a_curator_that_found_nothing_in_the_preview_proposes_once_the_rest_is_r
         assert "topics/renewals" not in articles(workspace)  # its list waits for a person
 
 
-def test_the_first_run_builds_from_its_preview_and_the_next_pass_reads_the_rest(tmp_path: Path) -> None:
+def test_the_first_run_builds_from_its_preview_and_its_articles_own_records_and_the_next_pass_reads_the_rest(
+        tmp_path: Path) -> None:
     recent = account("001A", "Alder Works", "alder.example", at="2026-11-15T09:00:00Z")  # 3 days before NOW
     older = account("001O", "Alder Works", "alder.example", at="2026-10-19T09:00:00Z")  # 30 days before
-    script = Script({"things/curator": ADMITS[:1]})
-    with open_it(lay_out_workspace(tmp_path), script, [recent, older]) as workspace:
+    own = replace(older, id="001K", keys={"ref": ["001K"]})  # the record the article's key names by its own id
+    logged = replace(older, id="002T", keys={"ref": ["002T", "001K"]})  # one that only carries that value
+    admit = {**ADMITS[0][1], "frontmatter": {"title": "Alder Works", "identity": {"domain": ["alder.example"],
+                                                                                  "ref": ["001K"]}}}
+    script = Script({"things/curator": [("admit", admit)]})
+    with open_it(lay_out_workspace(tmp_path), script, [recent, older, own, logged]) as workspace:
         events: list[Any] = []
         assert run(workspace, choose=None, on=events.append).waits  # off a terminal, the list waits
         assert {f.record for f in workspace.extraction.facts()} == {"001A"} and script.shown["things/curator"]
-        assert [e.total for e in events if (e.stage, e.kind) == ("read", "end")] == [1]  # what it read, of 2 listed
+        assert [e.total for e in events if (e.stage, e.kind) == ("read", "end")] == [1]  # what it read, of 4 listed
         workspace.run_once()  # a pass while the list waits reads the preview alone
-        assert [r.id for r in workspace.store.unread("crm")] == ["001O"]
+        assert {r.id for r in workspace.store.unread("crm")} == {"001O", "001K", "002T"}
         LocalApproval(workspace).apply(Choices([[row.id] for row in LocalApproval(workspace).pile().rows()]))
-        built = run(workspace, choose=None)  # the build, once nothing waits, reads nothing past the preview
+        built = run(workspace, choose=None)  # the build reads the preview, and past it each article's own record
         assert built is not None and built.result is not None and built.result.compiled == ["things/alder-works"]
-        assert {f.record for f in workspace.extraction.facts()} == {"001A"} and not in_first_run(workspace)
-        assert built.ending == ["Built 1 article from the preview. The next pass reads the rest: run cerebro serve."]
+        assert {f.record for f in workspace.extraction.facts()} == {"001A", "001K"} and not in_first_run(workspace)
+        assert built.ending == ["Built 1 article. The next pass reads the rest: run cerebro serve."]
         workspace.run_once()  # the next pass reads the rest
-        assert {f.record for f in workspace.extraction.facts()} == {"001A", "001O"}
+        assert {f.record for f in workspace.extraction.facts()} == {"001A", "001O", "001K", "002T"}
 
 
 def test_a_list_left_waiting_a_day_still_reads_the_days_before_the_first_run_began(tmp_path: Path) -> None:

@@ -1,6 +1,6 @@
 ---
 authority: { admit: false, archive: false, merge: false, split: false }   # what this curator does on its own; a kind set false, or left out, waits for you in cerebro review
-evidence:
+evidence:   # what this curator sifts to find the articles to admit; a change here wakes this curator, not a writer
   - query: { from: accounts }   # the accounts kept, so a deal is linked to its account
   - query: { from: opportunities }   # the deals kept, each with the account it links to
 heartbeat: [change, daily]
