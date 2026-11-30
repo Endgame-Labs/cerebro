@@ -53,6 +53,7 @@ What changed in each release, newest first.
 - Delete `facts: revisions_kept:` from `settings.yaml` if you set it.
 - An app or an agent of your own that read a fact's `superseded_at` or `revision` reads `replaced_at` now. No reply numbers the saves.
 - A `Store` of your own needs `states_ending(suffix)`, which gives the keys of the state kept whose name ends with `suffix`. It no longer needs `link`, `unlink`, `articles_of`, `ties_of` or `facts_of`.
+- A `Store` of your own also needs `keep_unread(source, records, drop=())`, which keeps each record of `source` not read yet, without its body, and drops the ids in `drop`, and `unread(source)`, which gives those records back, newest first. It no longer needs `bound`.
 - Delete `into:` from each source file, and `- held: {}` from each curator file. Cerebro refuses both and names the line.
 - Give each article the keys of what it is about. A note headed `Project: Atlas` reaches an article that has the key `project: Atlas` through its writer's `about: this`. An article with no key reads only what is told to it.
 - A files source lists everything again once, since its settings no longer hold a collection.
