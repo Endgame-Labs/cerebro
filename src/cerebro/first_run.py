@@ -1168,6 +1168,7 @@ def _merge(into: PassResult, more: PassResult) -> None:
     into.stopped |= more.stopped
     for name, ids in more.waiting.items():
         into.waiting[name] = list(dict.fromkeys([*into.waiting.get(name, []), *ids]))
+    into.unread |= more.unread  # the later pass's count of a source stands
     into.crossed = more.crossed | into.crossed  # the first refusal's crossing stands
     into.tried = more.tried | into.tried  # each retry list as it stood when the first pass began
     into.grounding |= more.grounding

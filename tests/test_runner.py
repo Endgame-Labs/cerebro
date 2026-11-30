@@ -363,12 +363,12 @@ def test_a_record_that_waits_at_the_cap_stays_unread_and_is_read_after_a_newer_o
     extraction = FakeExtraction()
     cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=extraction, clock=hands, connectors=[notes])
     first = cerebro.run_once()
-    assert [f.record for f in extraction.facts()] == ["a"] and first.waiting == {"unread:notes": ["b", "d"]}
+    assert [f.record for f in extraction.facts()] == ["a"] and first.unread == {"notes": 2}
     assert cerebro.store.state("failed:notes") == [] and {r.id for r in cerebro.store.unread("notes")} == {"b", "d"}
     hands.move(days=2)  # a new day under the cap: d is 8 days old now, past the floor
     notes.add(Record(id="c", source="notes", revision="1", at="2026-11-19", body="Note c."))
     second = cerebro.run_once()
-    assert sorted(f.record for f in extraction.facts()) == ["a", "c"] and second.waiting == {"unread:notes": ["b"]}
+    assert sorted(f.record for f in extraction.facts()) == ["a", "c"] and second.unread == {"notes": 1}
 
 
 def test_at_the_cap_a_source_listed_oldest_first_is_read_newest_first_and_the_rest_wait_unread(tmp_path: Path) -> None:

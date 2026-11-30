@@ -191,8 +191,8 @@ class PassResult:
 
     Work a daily cap kept from starting waits for the next pass and is no failure: `stops` holds the line of each cap
     reached, `stopped` each layer it holds, with the ledger's words, `crossed` the crossing its first refusal met,
-    `waiting` the records that wait, by the list each waits on, `tried` each such list as it stood when the pass
-    began, and `waiting_runs` the agent runs."""
+    `waiting` the records of a retry list that wait, by the list, `tried` each such list as it stood when the pass
+    began, `unread` how many records of each source it read wait unread, and `waiting_runs` the agent runs."""
 
     listed: dict[str, int] = field(default_factory=dict)
     from_start: set[str] = field(default_factory=set)  # each source listed with no cursor kept: its whole window
@@ -214,6 +214,7 @@ class PassResult:
     stops: list[str] = field(default_factory=list)
     stopped: dict[str, str] = field(default_factory=dict)
     waiting: dict[str, list[str]] = field(default_factory=dict)
+    unread: dict[str, int] = field(default_factory=dict)
     waiting_runs: list[str] = field(default_factory=list)
     crossed: dict[str, dict[str, Any]] = field(default_factory=dict)  # by layer, the crossing its first refusal met
     tried: dict[str, list[str]] = field(default_factory=dict)  # each retry list the pass tried, as it began
@@ -1352,7 +1353,7 @@ def _settle_curated(workspace: Cerebro, agent: Agent, curated: Any, why: str, re
 
 
 TAKE, HOLD, NOTHING, REFUSE = "take", "hold", "nothing", "refuse"
-READ, LEFT, NOT_READ = "read", "left", "not read"  # how a record of the queue ends its turn
+READ, LEFT, WAITS, NOT_READ = "read", "left", "waits", "not read"  # how a record of the queue ends its turn
 
 
 @dataclass(frozen=True)
@@ -1523,6 +1524,7 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult)
     read: dict[str, set[str]] = {name: set() for name in names}
     failed: dict[str, list[str]] = {name: [] for name in names}
     counts = {name: [0, totals[name], 0, 0] for name in names}
+    result.unread |= dict.fromkeys(names, 0)
     early = _Early(workspace)  # what is asked ahead is let go however the turns end
     upcoming = deque(islice(queue, early.lead + 1))
     try:
@@ -1538,13 +1540,13 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult)
             early.done(name, record.id)
             read[name] |= {record.id} if ended == READ else set()
             failed[name] += [record.id] if ended == NOT_READ else []
+            result.unread[name] += ended == WAITS
             count[2], count[3] = count[2] + result.read - before[0], count[3] + result.extracted - before[1]
     finally:
         early.close()
     for name, listed in zip(names, sources, strict=True):
         _keep_extracted(workspace, listed, read[name], aged[name], failed[name])
-        result.tried.setdefault(f"unread:{name}", [])
-        waiting = len(result.waiting.get(f"unread:{name}", [])) + len(failed[name])
+        waiting = result.unread[name] + len(failed[name])
         result.step("distill", "end", name, mark="warning" if waiting else "done",
                     text=f"{_n(counts[name][2], 'record')} • {_n(counts[name][3], 'fact')}",
                     why=f"{_n(waiting, 'record')} wait for another try" if waiting else "")
@@ -1554,22 +1556,22 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult)
 def _read_one(workspace: Cerebro, record: Record, listed: _Listed, upcoming: Collection[tuple[Record, _Listed]],
               reach: Reach, early: _Early, result: PassResult, landed: list[tuple[Fact, Record]]) -> str:
     """Read one record of the queue as `decide` says, adding its facts to `landed`: READ; LEFT when no floor or line
-    reaches it, or it waits for the extraction cap or serve's stop, as every record after it does; or NOT_READ when
-    its read failed."""
+    reaches it, or serve's stop came; WAITS when it waits for the extraction cap, as every record after it does; or
+    NOT_READ when its read failed."""
     name = listed.connector.name
     decision = decide(workspace, record, reach)
     if decision.act == HOLD:
         return LEFT
     if _paused(workspace, "extraction", result, model=workspace.models["extraction"]):
-        _waits(result, f"unread:{name}", record.id)
-        return LEFT
+        return WAITS
     _keep_ours(workspace, name, record)
     if decision.act == NOTHING:  # its text is read for nothing: its fields, as listed, still go
         done = _extract_fields(workspace, name, record, result, landed)
     else:
         early.ahead(upcoming, reach)  # the next records' calls that read them alone, beside this one
         done = _extract(workspace, listed.connector, record.id, result, landed, early)
-    return READ if done else LEFT if "extraction" in result.stopped or stopping(workspace.store) else NOT_READ
+    return READ if done else WAITS if "extraction" in result.stopped else LEFT if stopping(workspace.store) \
+        else NOT_READ
 
 
 def _keep_extracted(workspace: Cerebro, listed: _Listed, read: set[str], aged: set[str], failed: list[str]) -> None:
@@ -1600,9 +1602,7 @@ def _extract(workspace: Cerebro, connector: Connector, id: str, result: PassResu
     except Stopped:
         return False
     except Exception as error:  # noqa: BLE001 - one record's failure is reported, and the rest go on
-        if _paused(workspace, "extraction", result, error):
-            _waits(result, f"unread:{connector.name}", id)
-        else:
+        if not _paused(workspace, "extraction", result, error):
             result.failed[f"sources/{connector.name}/{id}"] = f"{type(error).__name__}: {error}"
         return False
 
@@ -1661,9 +1661,7 @@ def _extract_fields(workspace: Cerebro, name: str, record: Record, result: PassR
         result.failed[f"sources/{name}/{record.id}#fields"] = f"{type(error).__name__}: {error}"
         return False
     except Exception as error:  # noqa: BLE001 - one record's failure is reported, and the rest go on
-        if _paused(workspace, "extraction", result, error):
-            _waits(result, f"unread:{name}", record.id)
-        else:
+        if not _paused(workspace, "extraction", result, error):
             result.failed[f"sources/{name}/{record.id}#fields"] = f"{type(error).__name__}: {error}"
         return False
     finally:
@@ -2635,6 +2633,7 @@ def keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: set
     with workspace.store.exclusive():
         kept = workspace.store.state(STOPPED) or {}
         old_waiting, old_failed = kept.get("waiting") or {}, kept.get("failed") or {}
+        unread = (kept.get("unread") or {}) | result.unread  # a source this pass read takes its own count
         waiting = {key: ids for key, ids in old_waiting.items() if key not in result.tried}
         failed = {key: ids for key, ids in old_failed.items() if key not in result.tried}
         for key, before in result.tried.items():
@@ -2645,9 +2644,11 @@ def keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: set
         old_runs = [str(key) for key in kept.get("runs") or []]
         runs_waiting = ([key for key in old_runs if key.split(" on ")[0] not in writer] + result.waiting_runs
                         if writer is not None else result.waiting_runs if runs else old_runs)
-        counts = {"records": sum(len(ids) for ids in waiting.values()), "agent_runs": len(runs_waiting)}
-        looked = {"records": bool(result.tried) or counts["records"] > 0, "agent_runs": runs}
-        refused = {"records": any(result.waiting.values()), "agent_runs": bool(result.waiting_runs)}
+        counts = {"records": sum(len(ids) for ids in waiting.values()) + sum(unread.values()),
+                  "agent_runs": len(runs_waiting)}
+        looked = {"records": bool(result.tried) or bool(result.unread) or counts["records"] > 0, "agent_runs": runs}
+        refused = {"records": any(result.waiting.values()) or any(result.unread.values()),
+                   "agent_runs": bool(result.waiting_runs)}
         stops: dict[str, dict[str, Any]] = {}
         entries = {str(entry["cap"]): dict(entry) for entry in kept.get("stops") or []}
         for kind, layer in layer_of.items():
@@ -2664,8 +2665,9 @@ def keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: set
         result.stops = [stop_line(stop, zone) for stop in stops.values()]
         keep = {"stops": [entry for entry in entries.values() if any(entry.get(kind) is not None for kind in counts)],
                 "waiting": {key: ids for key, ids in waiting.items() if ids},
+                "unread": {name: n for name, n in unread.items() if n},
                 "failed": {key: ids for key, ids in failed.items() if ids}, "runs": runs_waiting}
-        if keep["stops"] or keep["waiting"] or keep["runs"]:
+        if keep["stops"] or keep["waiting"] or keep["unread"] or keep["runs"]:
             workspace.store.set_state(STOPPED, keep)
         elif kept:
             workspace.store.set_state(STOPPED, None)
