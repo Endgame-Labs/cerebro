@@ -77,7 +77,7 @@ def _four(root: Path, settings: str) -> Path:
 
 @pytest.mark.usefixtures("every_curator_weighs")  # no source holds a record
 def test_an_interrupt_adds_every_asked_curators_spend_to_the_first_runs_cap(tmp_path: Path) -> None:
-    import time
+    import threading
 
     import pytest
     from test_first_run_rules import Turns
@@ -87,18 +87,28 @@ def test_an_interrupt_adds_every_asked_curators_spend_to_the_first_runs_cap(tmp_
     from cerebro.fakes import FakeConnector, FakeExtraction
     from cerebro.first_run import KEY, _spent, discover
 
+    class Ending(Turns):
+        def __init__(self) -> None:
+            super().__init__(10, 100_000, 0.01)
+            self.one = threading.Event()  # a curator's run made its turns and ended, so its spend is kept
+
+        def run(self, *args):  # type: ignore[no-untyped-def]
+            made = super().run(*args)
+            self.one.set()
+            return made
+
     root = _four(tmp_path, "budget:\n  first_run_usd: 100\ncompile:\n  concurrency: 4\n")
     started: list[str] = []
+    turns = Ending()
 
     def say(line: str) -> None:
         if line.startswith("stage     discover: reviewing sources for "):
             started.append(line)
-            if len(started) == 4:  # a person's Ctrl-C while the four run side by side, a few turns in
-                time.sleep(0.03)
+            if len(started) == 4:  # a person's Ctrl-C once the four run side by side and one has ended
+                assert turns.one.wait(10)
                 raise KeyboardInterrupt
 
-    with Cerebro(root, agent_run=Turns(10, 100_000, 0.01), extraction=FakeExtraction(),
-                 connectors=[FakeConnector("src", [])]) as workspace:
+    with Cerebro(root, agent_run=turns, extraction=FakeExtraction(), connectors=[FakeConnector("src", [])]) as workspace:
         with pytest.raises(KeyboardInterrupt):
             discover(workspace, say=say)
         session = workspace.store.state(KEY)
