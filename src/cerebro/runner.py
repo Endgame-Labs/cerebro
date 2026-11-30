@@ -1463,9 +1463,8 @@ class _Early:
         return found[0]
 
     def done(self, source: str, id: str) -> None:
-        """A record's turn passed: the calls asked ahead for it end first, each keeping what it billed."""
-        if (found := self.started.pop((source, id), None)) is not None:
-            found[1].exception()
+        """A record's turn passed: its calls asked ahead free their place, and `close` waits for them."""
+        self.started.pop((source, id), None)
 
     def close(self) -> None:
         """Stop asking ahead, and wait for the calls under way, each of which keeps what it billed."""
