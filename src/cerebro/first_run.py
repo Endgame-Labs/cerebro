@@ -1058,7 +1058,7 @@ def _run(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None, sa
             said = "Nothing approved" if declined or shown else "Nothing to propose"
             return replace(out, lines=[*out.lines, f"{said}: the wiki starts empty; add with {form}.",
                                        *held_lines(workspace)], next=form)
-        out.lines.append(f"Nothing to propose: the wiki starts empty; add with {form}.")
+        out.lines.append(f"Nothing to propose: add with {form}.")
         out.lines += [f"  {line}" for line in said_lines(pile)]
     out.lines += failures  # a curator that failed beside a list that went on: each a line to check
     out.result = _build(workspace, say)
