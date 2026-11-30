@@ -556,8 +556,7 @@ class SlackConnector(Connector):
     """A `kind: slack` source. `client` sends every request and `token` gives the user token each time one is sent.
     `sleep` waits out a rate limit and `now` is the clock. `bound`, when given, gives the channels a source read narrow
     lists, by name or id under `slack_channel`, and a listed channel it does not give is not read; with none, or when
-    it gives None, as for a source read wide, every listed channel is. `admitted` gives those an article has a key of,
-    which a curator's question shows first."""
+    it gives None, as for a source read wide, every listed channel is."""
 
     connecting = CONNECTING
 
@@ -572,13 +571,14 @@ class SlackConnector(Connector):
 
     @classmethod
     def build(cls, source: SourceFile, root: Path, app: Any) -> SlackConnector:
-        return cls(source, app.http, app.login(source), now=app.clock, admitted=lambda: app.admitted(KEY), ours=app.ours,
-                   bound=lambda: None if app.reads_wide(source.name) else app.keyed(source.name, KEY))
+        from ..reach import keyed, wide
+
+        return cls(source, app.http, app.login(source), now=app.clock, ours=app.ours,
+                   bound=lambda: None if wide(app, source.name) else keyed(app, source.name, KEY))
 
     def __init__(self, source: SourceFile, client: httpx.Client, token: Callable[[], str], *,
                  sleep: Callable[[float], None] = time.sleep, now: Callable[[], datetime] | None = None,
-                 bound: Callable[[], Iterable[str] | None] | None = None,
-                 admitted: Callable[[], Iterable[str]] | None = None, ours: Ours = NOBODY, base_url: str = API,
+                 bound: Callable[[], Iterable[str] | None] | None = None, ours: Ours = NOBODY, base_url: str = API,
                  page_size: int = PAGE,
                  history_limit: int = PAGE, wait_budget: float = WAIT_BUDGET):
         self.channels, self.drop_bots = _check(source)
@@ -588,7 +588,7 @@ class SlackConnector(Connector):
         self.token = token
         self.sleep = sleep
         self.now = now or system_clock
-        self.bound, self.admitted = bound, admitted
+        self.bound = bound
         self.ours = ours  # your addresses and your company's domains, which a message's keys never hold
         self.base_url = base_url if base_url.endswith("/") else base_url + "/"
         self.page_size = max(1, page_size)
@@ -1152,13 +1152,7 @@ class SlackConnector(Connector):
                                                            "feeds admission: ask the slack source whose owner is me")])
         self._waited, self.notices = 0.0, []
         d = self._read_directory()
-        bound = None if self.admitted is None else {_entry(v).casefold() for v in self.admitted()}
-
-        def binds(c: _Channel) -> bool:
-            return bound is not None and (c.id.casefold() in bound or c.name.casefold() in bound)
-
-        found = sorted((c for c in d.channels.values() if word in c.name.casefold()),
-                       key=lambda c: (not binds(c), c.name, c.id))
+        found = sorted((c for c in d.channels.values() if word in c.name.casefold()), key=lambda c: (c.name, c.id))
         answer = []
         for channel in found[:limit]:
             fields: dict[str, Any] = {"name": channel.name, "topic": channel.topic, "purpose": channel.purpose,

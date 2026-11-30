@@ -307,13 +307,13 @@ def test_a_pass_the_cap_stopped_that_ends_after_midnight_still_says_so(
     space.primed()
     space.clock.at = late
     space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
-    real = runner._keep_stop
+    real = runner.keep_stop
 
     def ends_after_midnight(workspace: Any, result: Any, **kw: Any) -> None:
         space.clock.at = late + timedelta(minutes=2)
         real(workspace, result, **kw)
 
-    monkeypatch.setattr(runner, "_keep_stop", ends_after_midnight)
+    monkeypatch.setattr(runner, "keep_stop", ends_after_midnight)
     ran = space.cli(monkeypatch, "serve", "--once", "--plain")
     assert ran.exit_code == 1, ran.output
     assert "Daily budget: $60.00 of $50.00 spent at 00:05 UTC. 2 records and 1 agent run wait." in ran.output

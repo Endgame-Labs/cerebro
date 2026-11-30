@@ -542,11 +542,6 @@ def test_channels_gives_each_listed_channel_you_belong_to_with_its_keys_and_a_sh
     assert not any(phrase in seen for phrase in NEVER_READ + ("C04VENDOR", "D09DIRECT", "C08ARCHIVE"))
 
 
-def test_the_channels_an_article_binds_come_first(slack: StandIn) -> None:
-    answer = asking(slack, admitted=lambda: ["#Shared-Ops"]).ask("channels", limit=2)
-    assert [r.id for r in answer.records] == [GLOBEX, ACME] and answer.more  # fetch names the article under bound
-
-
 @pytest.mark.parametrize(("name", "found"), [
     ("north", [NORTHWIND]), ("#ACME", [ACME]), ("-", [ACME, NORTHWIND, GLOBEX]), ("general", []),
     ("vendor", []), ("archive", [])])
@@ -592,7 +587,7 @@ def test_a_shared_channels_members_are_read_up_to_the_bound_and_the_row_says_so(
 
 
 def test_the_questions_send_only_methods_that_read_and_never_write(slack: StandIn) -> None:
-    connector = asking(slack, admitted=lambda: ["acme-corp-deal"])
+    connector = asking(slack)
     connector.ask("channels")
     for word in ("acme", "north", "ops"):
         connector.ask("channels_named", {"name": word})
@@ -648,7 +643,7 @@ def test_a_long_topic_and_purpose_each_come_back_as_one_line_of_at_most_about_20
 
 def test_no_row_ever_carries_a_messages_words_and_no_message_is_ever_asked_for(slack: StandIn) -> None:
     words = [m["text"] for ms in WORLD["messages"].values() for m in ms if len(m["text"]) > 12]
-    connector = asking(slack, admitted=lambda: LISTED)
+    connector = asking(slack)
     asked = [connector.ask("channels"), *(connector.ask("channels_named", {"name": n}) for n in ("acme", "ops"))]
     reply = fetch_tool({"chat": asking(slack)})(source="chat", question="channels")
     seen = repr(asked) + json.dumps(reply)

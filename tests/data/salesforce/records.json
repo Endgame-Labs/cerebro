@@ -233,7 +233,7 @@
    "account": "001000000000001AAA"
   },
   "body": "Opportunity: Acme Corp pilot\nAccount: Acme Corp\nStage: Closed Won\nAmount: 10000\nClose date: 2026-06-13\nProbability: 100\nOwner: Jane Doe\nLast changed: 2026-06-13T12:00:00Z\n",
-  "extract": "records"
+  "extract": "facts"
  },
  {
   "id": "006000000000004AAA",

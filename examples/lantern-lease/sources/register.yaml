@@ -1,5 +1,4 @@
 kind: files
-ingest: all
 select:
   - glob: register/documents.json
     rows: json

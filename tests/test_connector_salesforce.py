@@ -315,7 +315,7 @@ def remove(org: FakeOrg) -> Callable[[str], None]:
 
 def test_each_records_text_is_rendered_as_its_golden_body(connector: SalesforceConnector) -> None:
     golden = {r.id: r.body for r in expected() if r.extract == "facts"}
-    assert len(golden) == 6
+    assert len(golden) == 7
     for id, text in golden.items():
         assert connector.get(id).body == text
 

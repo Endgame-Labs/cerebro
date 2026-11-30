@@ -1,6 +1,5 @@
 # Contractor visit notes, inspection reports, paint and hardware logs, and seasonal garden notes.
 kind: files
-ingest: all
 notes: { each: system, with: contractor }
 select:
   - glob: "local/**/*.md"

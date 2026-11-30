@@ -52,7 +52,7 @@ def test_a_workspaces_sources_become_connectors_and_a_bad_file_or_a_kind_with_no
 
 @pytest.mark.parametrize(("text", "line"), [
     ("kind: files\ningest: [last_30_days, last_month]\n", "ingest: last_month is no range"),
-    ("kind: files\ningest: [none, last_30_days]\n", "ingest: none is no range"),
+    ("kind: files\ningest: [none, last_30_days]\n", "ingest: none is never in a list: write ingest: none alone"),
     ("kind: files\ndefault_window: none\n", "default_window: none is no range: write all, a range"),
     ("kind: files\nextract: none\n", "extract none: write one of facts or records"),
     ("kind: files\nselect:\n  - extract: facts\n", "select[0]: glob is required"),

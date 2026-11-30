@@ -270,15 +270,16 @@ def test_salesforce_read_wide_lists_what_no_article_has_and_then_asks_only_for_w
     from suites.connector import every_page
     from test_connector_salesforce import FakeOrg, make, seed, sf_id
 
-    org, none = FakeOrg(seed()), [sf_id("001", 99)]  # no article has an id the org holds
-    narrow = every_page(make(org, admitted=none)).records
-    connector = make(org, admitted=none, wide=lambda: True)
+    org, keyed = FakeOrg(seed()), sf_id("001", 1)
+    narrow = every_page(make(org, admitted=[sf_id("001", 99)])).records  # no article has an id the org holds
+    connector = make(org, admitted=[keyed], wide=lambda: True)  # an article has this account's id
     first = every_page(connector, connector.cursor_for(None, full=True))
     assert {r.id[:3] for r in first.records} >= {"001", "00T"} and not {r.id[:3] for r in narrow} & {"001", "00T"}
     org.queries.clear()
+    org.set(keyed, Industry="Freight")
     again = every_page(connector, connector.cursor_for(first.cursor, full=False))
-    asked = [q for q in org.queries if "IsDeleted = true" not in q and "Id IN (" not in q]  # an article's id: whole
-    assert again.records == [] and asked and all("SystemModstamp >= " in q for q in asked), asked
+    asked = [q for q in org.queries if "IsDeleted = true" not in q]  # what was deleted is asked by id
+    assert [r.id for r in again.records] == [keyed] and all("SystemModstamp >= " in q for q in asked), asked
 
 
 def test_salesforce_asks_for_what_the_org_stamped_since_its_own_latest_stamp_less_five_minutes() -> None:

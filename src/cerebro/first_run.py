@@ -74,7 +74,7 @@ from .records import ACCEPTED, WAITING, NotAllowed, proposals, propose
 from .records import _slug as record_slug
 from .review import held_lines
 from .run import Run
-from .runner import PassResult, Progress, _keep_stop, first_list, first_list_line, run_curators, run_pass
+from .runner import PassResult, Progress, first_list, first_list_line, keep_stop, run_curators, run_pass
 from .shown import shown
 from .tree import Group, Row, arrange, plain, tree
 
@@ -1233,7 +1233,7 @@ def late(workspace: Cerebro, built: PassResult, *, say: Callable[[str], None] | 
             tell(workspace.mask_every()(f"failed    {agent.id}: {why}"))
         if agent.id in result.waiting_runs:
             _merge(built, result)
-            _keep_stop(workspace, built, runs=True)
+            keep_stop(workspace, built, runs=True)
         ran.append(agent)
     out = []
     if cut:
