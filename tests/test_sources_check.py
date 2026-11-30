@@ -459,10 +459,9 @@ def test_every_line_is_masked_the_workspace_line_and_a_refusal_included(tmp_path
 @pytest.mark.parametrize(("lines", "said"), [
     ("", "all of its history (ingest: all, default_window: all)"),
     ("ingest: none\ndefault_window: last_30_days\n",
-     "last_30_days and last_365_days (ingest: none, default_window: last_30_days)"),
+     "last_365_days (ingest: none, default_window: last_30_days)"),  # a range inside another sets nothing
     ("ingest: [last_7_days, next_7_days]\ndefault_window: last_30_days\n",
-     ("last_7_days, next_7_days, last_30_days and last_365_days (ingest: [last_7_days, next_7_days], "
-      "default_window: last_30_days)"))])
+     "next_7_days and last_365_days (ingest: [last_7_days, next_7_days], default_window: last_30_days)")])
 def test_a_check_says_how_far_it_listed_what_its_source_reads_unasked_and_how_far_a_line_with_no_window_reaches(
         tmp_path: Path, lines: str, said: str) -> None:
     year = {"agents/things/year.md": "---\nevidence:\n  - facts: { window: last_365_days }\n---\n\n# Output\n\n## Summary\n"}

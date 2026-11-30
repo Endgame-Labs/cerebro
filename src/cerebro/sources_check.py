@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from . import runner
@@ -150,8 +150,8 @@ def _count(n: int, noun: str) -> str:
 
 
 def _since(workspace: Cerebro, name: str, cursor: str | None) -> str:
-    """How far the listing reached: from the cursor, or, from none, the ranges of the source's depth, with its floor
-    and its default window as its file's keys give them, or from the start for a source handed in with no file."""
+    """How far the listing reached: from the cursor, or, from none, the ranges that set the source's depth, with its
+    floor and its default window as its file's keys give them, or from the start for a source handed in with no file."""
     inner = getattr(workspace.connectors[name], "inner", workspace.connectors[name])
     if cursor is not None:
         return "new or changed since the cursor the last pass kept"
@@ -161,8 +161,11 @@ def _since(workspace: Cerebro, name: str, cursor: str | None) -> str:
     def value(names: tuple[str, ...]) -> str:
         return names[0] if len(names) == 1 else f"[{', '.join(names)}]" if names else "none"
 
-    *rest, last = inner.depth.names
-    reach = "all of its history" if ALL in inner.depth.names else f"{', '.join(rest)} and {last}" if rest else last
+    depth, now = inner.depth, workspace.clock()
+    start, end = depth.reach(now)  # named by the ranges that set how far back or ahead it lists, not those inside
+    *rest, last = [name for name in depth.names
+                   if (own := replace(depth, names=(name,)).reach(now))[0] == start or own[1] == end > now]
+    reach = "all of its history" if ALL in depth.names else f"{', '.join(rest)} and {last}" if rest else last
     return (f"from {reach} (ingest: {value(inner.source.floor())}, default_window: "
             f"{value(inner.source.default())})")
 
