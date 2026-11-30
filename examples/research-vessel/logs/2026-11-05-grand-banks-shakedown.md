@@ -1,6 +1,7 @@
 Date: 2026-11-05
 Station: Station NA-09: Grand Banks Shelf
-Instrument: CTD Rosette #2, Multibeam Echosounder EM304
+Instrument: CTD Rosette #2
+Instrument: Multibeam Echosounder EM304
 Author: Dr. Maren Solberg
 
 Completed initial shakedown operations at Station NA-09: Grand Banks Shelf (depth 340 meters, sea state 3). CTD Rosette #2 Cast 08 returned clean salinity profiles with 0.002 PSU drift against Autosal bottle samples.

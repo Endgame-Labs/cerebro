@@ -1,6 +1,8 @@
 Date: 2026-11-26
 Station: Station NA-14: Flemish Cap
-Instrument: CTD Rosette #2, Multibeam Echosounder EM304
+Instrument: CTD Rosette #2
+Instrument: Multibeam Echosounder EM304
+Instrument: AUV Glider Pelagia
 Author: Dr. Priya Subramanian
 
 Day watch sampling plan (14:00 UTC) for Station NA-14: Flemish Cap (47.05N, 43.90W, depth 4,000 meters, sea state 5). Multibeam Echosounder EM304 finished Line 28 bathymetric mapping over the Flemish Cap flank at 09:15 UTC with 0.2 meters bias, confirming a clean flat seabed for the deep rosette lowering.

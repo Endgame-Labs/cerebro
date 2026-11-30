@@ -1,5 +1,6 @@
 Date: 2026-11-25
-Station: Station NA-14: Flemish Cap, Station NA-17: Labrador Slope
+Station: Station NA-14: Flemish Cap
+Station: Station NA-17: Labrador Slope
 Author: Dr. Owen Gallagher
 
 North Atlantic Weather Routing Advisory #14 issued 09:00 UTC by the Shore Weather Routing Desk. A deepening 976 hPa baroclinic low east of Cape Farewell is tracking southeast faster than yesterday's guidance.

@@ -5,10 +5,8 @@ select:
     rows: csv
     id: "{row.faction_id}"
     at: "{row.recorded_on}"
-    identity:
-      faction_id: "{row.faction_id}"
+    identity: { faction: "{row.faction_name}" }
     fields:
-      title: "{row.faction_name}"
       standing: "{row.standing}"
       treasury_gp: "{row.treasury_gp}"
       lead_npc: "{row.lead_npc}"

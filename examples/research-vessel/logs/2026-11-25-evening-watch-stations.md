@@ -1,5 +1,7 @@
 Date: 2026-11-25
-Station: Station NA-13: East Flemish Slope, Station NA-17: Labrador Slope
+Station: Station NA-13: East Flemish Slope
+Station: Station NA-14: Flemish Cap
+Station: Station NA-17: Labrador Slope
 Instrument: CTD Rosette #2
 Author: Dr. Maren Solberg
 

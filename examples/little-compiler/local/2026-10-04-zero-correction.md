@@ -1,3 +1,4 @@
+Regression: R01
 Component: Constant folding
 Date: 2026-10-04
 

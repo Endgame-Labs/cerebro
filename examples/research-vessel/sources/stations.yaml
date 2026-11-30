@@ -5,9 +5,7 @@ select:
     rows: csv
     id: "{row.station_id}"
     at: "{row.updated_at}"
-    identity:
-      station_id: "{row.station_id}"
-      name: "{row.name}"
+    identity: { station: "{row.name}" }
     fields:
       depth_m: "{row.depth_m}"
       sea_state: "{row.sea_state}"
