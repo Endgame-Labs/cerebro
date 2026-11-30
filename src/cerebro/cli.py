@@ -323,7 +323,6 @@ def _print_compiled(agent: str, article_id: str, compiled: Compiled, alone: bool
     run. An article out of the working set is left alone and is no failure,
     and one a person took out while its run was under way says what of it landed: nothing, with what it cost when
     `workspace` is given."""
-    from .budget import spent_by_runs
     from .ground import counted
 
     key = agent if article_id == agent else f"{agent} on {article_id}"
@@ -332,7 +331,7 @@ def _print_compiled(agent: str, article_id: str, compiled: Compiled, alone: bool
         found = workspace.store.article(article_id) if workspace is not None else compiled.article
         why = (f"a person archived {article_id} while it ran" if found is not None and found.identity.status == "archived"
                else f"{article_id} left the working set while it ran")
-        cost = f", ${spent_by_runs(workspace.store, [r.id for r in runs]):.4f}" if workspace is not None else ""
+        cost = f", ${workspace.ledger.spent_by_runs([r.id for r in runs]):.4f}" if workspace is not None else ""
         _echo(f"ran      {article_id}: run {runs[-1].id}{cost}, and nothing of it landed: {why}, so it is left alone")
         return ""
     if compiled.left_alone:

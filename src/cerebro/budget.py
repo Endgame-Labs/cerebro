@@ -21,15 +21,16 @@ its cap: at what that agent's last run spent, or for an agent with no run that s
 any such run in it is a guess, and says so; a model the catalog has no price for makes the cost unknown, never $0.
 
 Spend is kept as rows of the store's `spend` log: when, which layer, dollars, provider, model, and which run. Rows
-are only appended, one per call or run, so runs that finish at once never lose one another's spend. A layer's spend
-for a day is the sum of that day's rows.
+are only appended, one per call, or per reply and run, so runs that finish at once never lose one another's spend. A
+layer's spend for a day is the sum of that day's rows.
 
-Before a model call a caller asks `check`, which refuses it past a cap; after it, `record`. An agent run is recorded
-once it ends, and each of its model calls is checked before it starts through its `Spending`, which counts its replies
-as they come. Past its cap a layer's calls stop until 00:00 UTC and the other layers carry on. A call that began
-finishes and counts, so a day can pass a cap by what was in flight. Reads never touch the ledger, so they keep working.
-A model with no known price is refused while its layer has a cap, since it would count $0; with no cap it runs and is
-kept at $0, marked unpriced. The time is always an argument: nothing here reads the clock.
+Before a model call a caller asks `check`, which refuses it past a cap; after it, `record`. Each model call of an
+agent run is checked before it starts through its `Spending`, which keeps each reply as a row the moment it comes, so
+a check in any process counts the runs under way. Past its cap a layer's calls stop until 00:00 UTC and the other
+layers carry on. A call that began finishes and counts, so a day can pass a cap by what was in flight. Reads never
+touch the ledger, so they keep working. A model with no known price is refused while its layer has a cap, since it
+would count $0; with no cap it runs and is kept at $0, marked unpriced. The time is always an argument: nothing here
+reads the clock.
 """
 
 from __future__ import annotations
@@ -41,15 +42,15 @@ import weakref
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any
 
 from .connector import Record
 from .errors import CerebroError
-from .facts import Extracted, Extraction, ExtractionFailed, Fact
+from .facts import Extracted, Extraction, ExtractionFailed, Fact, _Hooks, held_calls
 from .models import TRIES, Decider, Decision, ModelSpec, TokenCount, Tokens, cost, price_of
-from .store import Store
+from .store import Store, StoreBusy
 
 __all__ = [
     "DEFAULT_RUN",
@@ -80,7 +81,6 @@ __all__ = [
     "read_caps",
     "run_estimate",
     "spend_digits",
-    "spent_by_runs",
     "spent_words",
     "stop",
     "stop_line",
@@ -157,7 +157,7 @@ class Meter:
 
 class MeterTurn:
     """One run's share of a `Meter`: `before` refuses a call once the meter's cap is reached, `add` counts what a
-    reply cost, and `close` says the run ended and the ledger has its spend."""
+    reply cost, `usd` for `usage`, and `close` says the run ended and the ledger has its spend."""
 
     def __init__(self, meter: Meter, name: str):
         self.meter, self.name, self.usd, self.closed, self.cut = meter, name, 0.0, False, False
@@ -168,7 +168,7 @@ class MeterTurn:
             raise RoundCut(self.meter.stopped or f"the cap of ${self.meter.cap:g} was reached while {self.name} ran, "
                                                  "so its run stopped there")
 
-    def add(self, usd: float) -> None:
+    def add(self, usd: float, usage: Tokens) -> None:
         with self.meter._lock:
             self.usd += max(usd, 0.0)
 
@@ -181,21 +181,31 @@ METER: ContextVar[MeterTurn | None] = ContextVar("cerebro_meter", default=None) 
 
 class Spending:
     """One agent run's model calls under `layer`'s daily cap: `before` is the ledger's `check`, made before each call
-    starts as before the run starts, and `add` counts what each reply cost the moment it comes, so every check counts
-    the runs under way before they end and are recorded. `close` lets go of the count once the run is recorded."""
+    starts as before the run starts, and `add` keeps what each reply cost, `usd` for `usage`, as a row of the ledger
+    under the run `run` the moment it comes, so every process's check counts the runs under way. `close` keeps the
+    rest of what the run spent once it ends."""
 
-    def __init__(self, ledger: Ledger, layer: str, model: ModelSpec | None, clock: Callable[[], datetime]):
-        self.ledger, self.layer, self.model, self.clock, self.usd = ledger, layer, model, clock, 0.0
-        ledger.under_way.append(self)
+    def __init__(self, ledger: Ledger, layer: str, model: ModelSpec, clock: Callable[[], datetime], run: str):
+        self.ledger, self.layer, self.model, self.clock, self.run = ledger, layer, model, clock, run
+        self.kept: list[Tokens] = []  # the replies whose rows the ledger holds
 
     def before(self) -> None:
         self.ledger.check(self.layer, self.clock(), self.model)
 
-    def add(self, usd: float) -> None:  # a run's replies come one at a time
-        self.usd += max(usd, 0.0)
+    def add(self, usd: float, usage: Tokens) -> None:  # a run's replies come one at a time
+        if usd > 0:
+            try:
+                self.ledger.keep(self.layer, self.clock(), self.model, usd, self.run)
+            except StoreBusy:  # another process holds the store's write: `close` keeps this reply's spend
+                return
+            self.kept.append(usage)
 
-    def close(self) -> None:
-        self.ledger.under_way.remove(self)
+    def close(self, usage: Tokens, run: str) -> None:
+        """Keep what the run spent that no reply's row holds, priced on its model: a reply the store was too busy to
+        keep, a request a stop cut, or a run with no replies to count."""
+        left = {kind: max(getattr(usage, kind) - sum(getattr(u, kind) for u in self.kept), 0)
+                for kind in (f.name for f in fields(TokenCount))}
+        self.ledger.record(self.layer, self.clock(), self.model, TokenCount(**left), run)
 
 
 SPENDING: ContextVar[Spending | None] = ContextVar("cerebro_spending", default=None)  # the agent run's, if any
@@ -335,11 +345,6 @@ def first_run_cap(settings: Mapping[str, Any]) -> float:
     return FIRST_RUN_USD if given is None else given
 
 
-def spent_by_runs(store: Store, runs: list[str]) -> float:
-    """Dollars the ledger holds for these runs, by their ids, whatever the day."""
-    return sum(store.total(LOG, "usd", {"run": run}) for run in dict.fromkeys(runs) if run)
-
-
 def spend_digits(total: float, parts: list[float], least: int = 2) -> int:
     """The fewest places, `least` at least, at which the parts of a spend read as adding up to its total and no
     amount spent reads as nothing."""
@@ -435,32 +440,38 @@ class Ledger:
         self.refused = refused  # raises `CallRefused` once a host model calls go through refused one this pass
         self._lock = threading.Lock()
         self.recorded = 0  # the calls and runs this ledger kept the cost of: what its command paid for
-        self.under_way: list[Spending] = []  # the agent runs under way, each with what its replies cost so far
         self._seq = 0  # the last row of the log read
         self._sums: dict[tuple[Any, Any], float] = {}  # the dollars of the rows read, by day and layer
+        self._runs: dict[Any, float] = {}  # and by run
+
+    def _read(self) -> None:
+        """Add the rows any process kept since the last read to the sums, so each read costs what its new rows do."""
+        while page := self.store.rows(LOG, since=self._seq, limit=ROWS_READ):
+            for row in page:
+                usd, key, run = row.data.get("usd"), (row.data.get("day"), row.data.get("layer")), row.data.get("run")
+                if isinstance(usd, (int, float)) and not isinstance(usd, bool):
+                    self._sums[key] = self._sums.get(key, 0.0) + usd
+                    self._runs[run] = self._runs.get(run, 0.0) + usd
+            self._seq = page[-1].seq
 
     def spent(self, at: datetime, layer: str | None = None) -> float:
-        """Dollars spent on the UTC day of `at`, by one layer, or by every layer with no layer. Each call reads only
-        the rows any process added since the last, so a check before every call costs what its new rows do."""
+        """Dollars spent on the UTC day of `at`, by one layer, or by every layer with no layer."""
         day, name = _utc(at).date().isoformat(), None if layer is None else _layer(layer)
         with self._lock:
-            while page := self.store.rows(LOG, since=self._seq, limit=ROWS_READ):
-                for row in page:
-                    usd, key = row.data.get("usd"), (row.data.get("day"), row.data.get("layer"))
-                    if isinstance(usd, (int, float)) and not isinstance(usd, bool):
-                        self._sums[key] = self._sums.get(key, 0.0) + usd
-                self._seq = page[-1].seq
+            self._read()
             return sum(usd for (d, kind), usd in self._sums.items() if d == day and (name is None or kind == name))
 
-    def _running(self, layer: str) -> float:
-        """What the replies of `layer`'s agent runs under way cost so far, before each run ends and is recorded."""
-        return sum(run.usd for run in list(self.under_way) if run.layer == layer)
+    def spent_by_runs(self, runs: list[str]) -> float:
+        """Dollars the ledger holds for these runs, by their ids, whatever the day."""
+        with self._lock:
+            self._read()
+            return sum(self._runs.get(run, 0.0) for run in dict.fromkeys(runs) if run)
 
     def check(self, layer: str, at: datetime, model: ModelSpec | None = None) -> None:
-        """Refuse a call `layer` would start at `at`: `BudgetSpent` past a cap, counting the replies of the agent runs
-        under way, `UnpricedModel` for a model with no known price while a cap is set. With no cap, nothing is refused
-        but a call inside an agent's run on a workspace whose serve is stopping, `Stopped`. A call outside a run, such
-        as a request's own, is not: a request has the stop's wait to answer."""
+        """Refuse a call `layer` would start at `at`: `BudgetSpent` past a cap, `UnpricedModel` for a model with no
+        known price while a cap is set. With no cap, nothing is refused but a call inside an agent's run on a
+        workspace whose serve is stopping, `Stopped`. A call outside a run, such as a request's own, is not: a request
+        has the stop's wait to answer."""
         if _UNDER.get() is not None and stopping(self.store):
             raise Stopped(f"serve is stopping, so no {layer} model call starts: it runs on a later pass")
         self.refused()
@@ -471,7 +482,7 @@ class Ledger:
         if model is not None and price_of(model.provider, model.model) is None:
             raise UnpricedModel(f"{model.provider} model {model.model} has no known price, so {layer} does not run "
                                 "it while a daily cap is set: pick a priced model, or remove the cap")
-        if (spent := self.spent(at, layer) + self._running(layer)) >= cap:
+        if (spent := self.spent(at, layer)) >= cap:
             raise BudgetSpent(f"{layer} spent ${spent:.2f} of its ${cap:g} cap on {day} (UTC): its model calls wait "
                               f"for 00:00 UTC, or raise budget.{layer}_daily_usd")
 
@@ -499,11 +510,14 @@ class Ledger:
 
     def record(self, layer: str, at: datetime, model: ModelSpec, usage: Tokens, run: str = "") -> dict[str, Any]:
         """Keep what one call or run cost, priced on the model it asked for. Gives the row kept."""
+        return self.keep(layer, at, model, cost(model.provider, model.model, usage), run)
+
+    def keep(self, layer: str, at: datetime, model: ModelSpec, usd: float, run: str = "") -> dict[str, Any]:
+        """Keep `usd` spent on `model` at `at` as a row of the log. Gives the row kept."""
         when = _utc(at)
         row: dict[str, Any] = {
             "at": when.isoformat(timespec="seconds").replace("+00:00", "Z"), "day": when.date().isoformat(),
-            "layer": _layer(layer), "usd": cost(model.provider, model.model, usage), "provider": model.provider,
-            "model": model.model, "run": run,
+            "layer": _layer(layer), "usd": usd, "provider": model.provider, "model": model.model, "run": run,
         }
         if price_of(model.provider, model.model) is None:
             row["unpriced"] = True
@@ -527,6 +541,28 @@ class Ledger:
             rows.insert(0, (model, rest))
         for spec, usage in rows:
             self.record("extraction", at, spec, usage, run)
+
+    def billed(self, clock: Callable[[], datetime], model: ModelSpec, run: str) -> Callable[[str, int, int], None]:
+        """What keeps one extraction call's cost the moment it ends, as the facts layer's `settle` hands it over: a
+        row under `run`, priced on the model that billed it, its `provider/model`."""
+
+        def kept(name: str, given: int, taken: int) -> None:
+            if given or taken:
+                self.record_extracted(clock(), model, Extracted([], given, taken, models={name: (given, taken)}), run)
+
+        return kept
+
+    @contextmanager
+    def held(self, model: ModelSpec, clock: Callable[[], datetime], run: str) -> Iterator[None]:
+        """Hold each extraction model call the block makes to the cap: checked before it starts, and kept as a row
+        under `run` the moment it ends. A call the cap refused ends the block as that refusal, not as a failed read."""
+        with held_calls(_Hooks(lambda _: self.check("extraction", clock(), model), self.billed(clock, model, run))):
+            try:
+                yield
+            except ExtractionFailed as error:
+                if isinstance(error.__cause__, BudgetSpent):
+                    raise error.__cause__ from None
+                raise
 
 
 class Held(Decider):
@@ -573,9 +609,10 @@ class Held(Decider):
 
 
 class Metered(Extraction):
-    """An extraction handler held to the extraction cap: each `extract` and `search` is checked against the ledger
-    before it starts, and what it spent is recorded after, priced on each model that spent it, even when it raises. Every other call
-    goes straight through. A tell's extraction goes through one, as the runner's does through its own checks."""
+    """An extraction handler held to the extraction cap: each `extract` and `search`, and each model call of an
+    `extract`, is checked against the ledger before it starts, and what it spent is recorded after, priced on each
+    model that spent it, even when it raises. Every other call goes straight through. A tell's extraction goes through
+    one, as the runner's does through its own checks."""
 
     def __init__(self, handler: Extraction, ledger: Ledger, model: ModelSpec, clock: Callable[[], datetime]):
         self.handler, self.ledger, self.model, self.clock = handler, ledger, model, clock
@@ -588,7 +625,8 @@ class Metered(Extraction):
             self.ledger.check("extraction", self.clock(), self.model)
             extracted = Extracted([])  # a handler that raises spent what its error reports, or nothing
             try:
-                extracted = self.handler.extract(record)
+                with self.ledger.held(self.model, self.clock, record.id):
+                    extracted = self.handler.extract(record)
                 return extracted
             except ExtractionFailed as error:
                 extracted = error.spent

@@ -1246,7 +1246,7 @@ class _Tries:
         self.failed.append(usage if usage.input_tokens else replace(usage, input_tokens=self.room.held))
         provider, _, wire = self.name.partition(":")
         for held in self.held:
-            held.add(cost(provider, wire, self.failed[-1]))
+            held.add(cost(provider, wire, self.failed[-1]), self.failed[-1])
 
 
 @dataclass
@@ -1307,7 +1307,7 @@ def _guarded(room: _Room, takes: _Candidates, asked: _Asked, masks: Masks | None
         asked.asking -= 1
         room.hold(response.usage.output_tokens)
         for held in metered:  # what the reply cost counts toward each cap the moment it comes
-            held.add(cost(provider, wire, response.usage))
+            held.add(cost(provider, wire, response.usage), response.usage)
         with room.lock:
             room.turn += 1
         cut = response.finish_reason == "length"

@@ -53,7 +53,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from .agent import Budget
-from .budget import METER, BudgetSpent, Meter, Priced, first_run_cap, run_estimate, spent_by_runs
+from .budget import METER, BudgetSpent, Meter, Priced, first_run_cap, run_estimate
 from .caller import Caller
 from .clock import stamp
 from .compile import FAILED_WAIT, FAILED_WAIT_MOST
@@ -626,7 +626,7 @@ def _cap(workspace: Cerebro, session: dict[str, Any]) -> float:
 
 
 def _spent(workspace: Cerebro, session: dict[str, Any]) -> float:
-    return spent_by_runs(workspace.store, list(session.get("runs") or []))
+    return workspace.ledger.spent_by_runs(list(session.get("runs") or []))
 
 
 def _stop_line(collections: list[str]) -> str:
@@ -796,7 +796,7 @@ def _round(workspace: Cerebro, session: dict[str, Any], todo: list[str], curator
     round as `RoundStopped`, and an interrupt goes on up: the curators that did not finish stay in `todo`, and the
     round does not count. True when the cap stopped discovery."""
     ended: list[str] = []  # the runs of the round that ended, whose spend the ledger has
-    meter = Meter(_cap(workspace, session), lambda: spent_by_runs(workspace.store, list(dict.fromkeys(
+    meter = Meter(_cap(workspace, session), lambda: workspace.ledger.spent_by_runs(list(dict.fromkeys(
         [*session.get("runs", []), *ended]))))
     said: set[str] = set()  # the curators whose start was said, so one asked again is not said twice
     while True:

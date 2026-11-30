@@ -83,7 +83,6 @@ def test_an_interrupt_adds_every_asked_curators_spend_to_the_first_runs_cap(tmp_
     from test_first_run_rules import Turns
 
     from cerebro import Cerebro
-    from cerebro.budget import spent_by_runs
     from cerebro.fakes import FakeConnector, FakeExtraction
     from cerebro.first_run import KEY, _spent, discover
 
@@ -112,7 +111,7 @@ def test_an_interrupt_adds_every_asked_curators_spend_to_the_first_runs_cap(tmp_
         with pytest.raises(KeyboardInterrupt):
             discover(workspace, say=say)
         session = workspace.store.state(KEY)
-        in_ledger = spent_by_runs(workspace.store, [row.data["run"] for row in workspace.store.rows("agent-runs")])
+        in_ledger = workspace.ledger.spent_by_runs([row.data["run"] for row in workspace.store.rows("agent-runs")])
         assert in_ledger > 0 and _spent(workspace, session) == pytest.approx(in_ledger)
 
 
