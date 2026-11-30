@@ -1475,27 +1475,27 @@ class _Early:
             self.pool = None
 
 
-def _queue(workspace: Cerebro, sources: list[_Listed]) -> tuple[Iterator[tuple[Record, _Listed]], dict[str, int]]:
+def _queue(workspace: Cerebro, sources: list[_Listed]) -> tuple[Iterator[tuple[Record, _Listed]], dict[str, int],
+                                                                  dict[str, set[str]]]:
     """Every source's records as one stream, newest first, an undated one last: those it listed and those kept unread
-    since, but for those its listing says are gone, once each source's rows older than its depth reaches are dropped.
-    With how many records of each source it holds."""
-    now, streams, totals = workspace.clock(), [], {}
+    since, but for those its listing says are gone and those older than its depth reaches. With how many records of
+    each source it holds, and the ids of its rows past its depth."""
+    now, streams, totals, aged = workspace.clock(), [], {}, {}
     for listed in sources:
         name, fresh = listed.connector.name, {record.id for record in listed.records} | set(listed.removed)
         depth = getattr(listed.connector, "inner", listed.connector).depth
-        since, aged, kept = kept_since(depth, now), [], 0
+        since, aged[name], kept = kept_since(depth, now), set(), 0
         for record in workspace.store.unread(name):
             if inside(since, record.at, depth.zone):
                 kept += 1
             else:
-                aged.append(record.id)
-        workspace.store.keep_unread(name, [], aged)
+                aged[name].add(record.id)
         totals[name] = kept + len(listed.records)
         rows = workspace.store.unread(name)  # each stream holds its own source, read as the queue reaches it
-        streams += [((record, of) for of, skip, kept in [(listed, fresh, rows)] for record in kept
+        streams += [((record, of) for of, skip, kept in [(listed, fresh | aged[name], rows)] for record in kept
                      if record.id not in skip),
                     sorted(((record, listed) for record in listed.records), key=_newest, reverse=True)]
-    return heapq.merge(*streams, key=_newest, reverse=True), totals
+    return heapq.merge(*streams, key=_newest, reverse=True), totals, aged
 
 
 def _newest(pair: tuple[Record, _Listed]) -> str:
@@ -1513,7 +1513,7 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult)
         result.step("distill", "start", listed.connector.name)
         for id in dict.fromkeys(listed.removed):
             _retract(workspace, listed.connector.name, id, result)
-    queue, totals = _queue(workspace, sources)
+    queue, totals, aged = _queue(workspace, sources)
     names = [listed.connector.name for listed in sources]
     read: dict[str, set[str]] = {name: set() for name in names}
     failed: dict[str, list[str]] = {name: [] for name in names}
@@ -1537,7 +1537,7 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult)
     finally:
         early.close()
     for name, listed in zip(names, sources, strict=True):
-        _keep_extracted(workspace, listed, read[name], failed[name])
+        _keep_extracted(workspace, listed, read[name], aged[name], failed[name])
         result.tried.setdefault(f"unread:{name}", [])
         waiting = len(result.waiting.get(f"unread:{name}", [])) + len(failed[name])
         result.step("distill", "end", name, mark="warning" if waiting else "done",
@@ -1566,11 +1566,11 @@ def _read_one(workspace: Cerebro, record: Record, listed: _Listed, upcoming: Col
     return READ if done else LEFT if "extraction" in result.stopped else NOT_READ
 
 
-def _keep_extracted(workspace: Cerebro, listed: _Listed, read: set[str], failed: list[str]) -> None:
+def _keep_extracted(workspace: Cerebro, listed: _Listed, read: set[str], aged: set[str], failed: list[str]) -> None:
     """Keep a source's cursor once its records were handed over, the records it listed and left unread, and those
-    whose read failed, one whose last read failed and was left unread since included. A row read or gone goes, and
-    what another pass added meanwhile stays."""
-    name, gone = listed.connector.name, read | set(listed.removed)
+    whose read failed, one whose last read failed and was left unread since included. A row read, gone or `aged` past
+    its depth goes, and leaves the retry list, and what another pass added meanwhile stays."""
+    name, gone = listed.connector.name, read | aged | set(listed.removed)
     with workspace.store.exclusive():
         _keep_cursor(workspace, listed, name)
         if listed.full:  # only once its records were taken in, as the cursor is

@@ -154,7 +154,7 @@ def test_an_undated_note_is_inside_every_range(tmp_path: Path) -> None:
     assert read(extraction) == {"notes/undated.md"}
 
 
-def test_a_record_listed_behind_many_waits_until_a_line_reaches_it_and_its_row_goes_once_past_the_depth(
+def test_a_record_listed_behind_many_waits_until_a_line_reaches_it_and_its_row_and_retry_go_once_past_the_depth(
         tmp_path: Path) -> None:
     (tmp_path / "agents" / "things").mkdir(parents=True)
     (tmp_path / "settings.yaml").write_text("{}\n")
@@ -162,18 +162,20 @@ def test_a_record_listed_behind_many_waits_until_a_line_reaches_it_and_its_row_g
     clock = [NOW]
     many = [Record(id=f"r{n:04d}", source="notes", revision="1", at="2026-11-20", body="A note.") for n in range(2500)]
     keyed = Record(id="r9999", source="notes", revision="1", at="2026-09-01", body="The one.", keys={"topic": ["one"]})
+    broken = Record(id="r9998", source="notes", revision="1", at="2026-11-20", body=None, keys={"topic": ["one"]})
     extraction = FakeExtraction()
     workspace = Cerebro(tmp_path, store=MemoryStore(), extraction=extraction, clock=lambda: clock[0],
-                        connectors=[FakeConnector("notes", [*many, keyed], ingest=("none",))])
+                        connectors=[FakeConnector("notes", [*many, keyed, broken], ingest=("none",))])
     with workspace:
         workspace.run_once(agents=False)
-        assert len(list(workspace.store.unread("notes"))) == 2501 and read(extraction) == set()
+        assert len(list(workspace.store.unread("notes"))) == 2502 and read(extraction) == set()
         workspace.store.create(Identity("things/one", "things", "One", {"topic": ["one"]}))
         workspace.run_once(agents=False)
-        assert read(extraction) == {"r9999"} and len(list(workspace.store.unread("notes"))) == 2500
+        assert read(extraction) == {"r9999"} and len(list(workspace.store.unread("notes"))) == 2501
+        assert workspace.store.state("failed:notes") == ["r9998"]  # its read failed: it has no text
         clock[0] = NOW + timedelta(days=90)  # each row is now older than the 90 days the source lists
         workspace.run_once(agents=False)
-        assert list(workspace.store.unread("notes")) == []
+        assert list(workspace.store.unread("notes")) == [] and workspace.store.state("failed:notes") == []
 
 
 def test_status_says_what_each_source_reads_and_its_json_gives_the_dates(tmp_path: Path,
