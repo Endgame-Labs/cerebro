@@ -1603,8 +1603,8 @@ class SalesforceConnector(Connector):
     def get(self, id: str) -> Record:
         """One record whole. One the last listing gave, or left waiting from an earlier pass, is read in one query with
         the next ids of its object among those that no get has read yet, up to a chunk, in the order a pass gets them,
-        and each of their rows waits for its own get; any other is read alone. A chunk the org refuses is read again
-        for this id alone."""
+        and each of their rows waits for its own get; any other is read alone. A chunk the org refuses, or does not
+        answer, is read again for this id alone."""
         full = id18(id)
         object = PREFIXES.get(full[:3], "")
         if not object or (object in MAPPED and object not in self.objects):
@@ -1621,7 +1621,7 @@ class SalesforceConnector(Connector):
                     group.append(other)
             try:
                 rows = self._own(session, object, group)
-            except Refused:  # a record the org will not give fails only its own get: the rest are read alone
+            except (Refused, Unreachable):  # a record it will not give, or a chunk too big: each is read alone
                 if len(group) == 1:
                     raise
                 group, rows = [full], self._own(session, object, [full])

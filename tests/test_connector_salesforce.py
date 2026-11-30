@@ -815,7 +815,8 @@ def test_a_record_read_with_its_chunk_is_the_record_a_get_of_it_alone_gives(org:
     assert "[hidden]" in next(r.body for r in read if r.id == sf_id("00T", 1))
 
 
-def test_a_record_deleted_or_refused_inside_a_chunk_fails_its_own_get_alone(org: FakeOrg) -> None:
+@pytest.mark.parametrize("unanswered", [False, True])
+def test_a_record_deleted_or_refused_inside_a_chunk_fails_its_own_get_alone(org: FakeOrg, unanswered: bool) -> None:
     for n in range(4):
         org.add("Task", {"Subject": f"Call {n}", "AccountId": ACME, "ActivityDate": f"2026-10-0{n + 2}"})
         org.add("Event", {"Subject": f"Meeting {n}", "AccountId": ACME, "ActivityDate": f"2026-10-0{n + 2}"})
@@ -824,8 +825,13 @@ def test_a_record_deleted_or_refused_inside_a_chunk_fails_its_own_get_alone(org:
     tasks, events = ([r.id for r in listed if r.id.startswith(p)] for p in ("00T", "00U"))
     gone, refused = tasks[1], events[2]
     org.delete(gone)
-    org.refuse = lambda soql: (400, "INVALID_FIELD", "a field of this record cannot be read") if refused in soql \
-        else None
+
+    def refuse(soql: str) -> tuple[int, str, str] | None:
+        if unanswered and refused in soql and events[0] in soql:  # the chunk, too long to answer in time
+            raise httpx.ReadTimeout("timed out")
+        return (400, "INVALID_FIELD", "a field of this record cannot be read") if refused in soql else None
+
+    org.refuse = refuse
     got = {}
     for id in [*tasks, *events]:
         try:
