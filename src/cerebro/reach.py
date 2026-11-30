@@ -64,8 +64,9 @@ def lines_of(agents: list[Agent]) -> Iterator[Line]:
             args = line.args if isinstance(line.args, dict) else {}
             if line.kind == "facts" or (line.kind == "query" and args.get("from") == "facts"):
                 given, window = args.get("source"), args.get("window")
+                window = window.strip().lower() if isinstance(window, str) else ""  # as `span` reads a window
                 yield Line(agent, tuple(given if isinstance(given, list) else [given] if given else []),
-                           str(window) if window == ALL or is_window(window) else "", args.get("about"))
+                           window if window == ALL or is_window(window) else "", args.get("about"))
 
 
 def wide(workspace: Cerebro, name: str) -> bool:

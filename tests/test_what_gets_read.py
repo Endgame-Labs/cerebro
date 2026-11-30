@@ -75,12 +75,13 @@ def test_under_ingest_none_a_note_waits_unread_until_a_writer_line_about_its_art
 @pytest.mark.parametrize(("agent", "line", "reads"), [
     ("things/curator", "facts: { source: notes, window: last_14_days }", {"notes/vega.md", "notes/atlas.md"}),
     ("things/article", "facts: { about: { project: Atlas }, window: last_14_days }", {"notes/atlas.md"}),
-    ("things/article", "facts: { source: notes, window: all }",
+    ("things/article", "facts: { source: notes, window: All }",  # any case, as a window is read
      {"notes/vega.md", "notes/atlas.md", "notes/month.md", "notes/old.md"}),
 ])
 def test_each_line_reaches_the_records_of_its_source_inside_its_window_that_its_about_names(
         tmp_path: Path, agent: str, line: str, reads: set[str]) -> None:
-    root = laid(tmp_path, {"notes": files("notes", "ingest: none\n"), "other": files("other", "ingest: none\n")},
+    root = laid(tmp_path, {"notes": files("notes", "ingest: none\ndefault_window: last_30_days\n"),
+                           "other": files("other", "ingest: none\n")},
                 {"notes/vega.md": note(5, "Project: Vega"), "notes/atlas.md": note(3, "Project: Atlas"),
                  "notes/month.md": note(30), "notes/old.md": note(400), "other/near.md": note(5)},
                 {agent: WRITER.format(line=line) if agent.endswith("article") else f"---\nevidence:\n  - {line}\n---\n"
