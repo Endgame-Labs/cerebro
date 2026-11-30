@@ -459,9 +459,9 @@ class Ledger:
 
     def check(self, layer: str, at: datetime, model: ModelSpec | None = None) -> None:
         """Refuse a call `layer` would start at `at`: `BudgetSpent` past a cap, `UnpricedModel` for a model with no
-        known price while a cap is set. With no cap, nothing is refused
-        but a call inside an agent's run on a workspace whose serve is stopping, `Stopped`. A call outside a run, such
-        as a request's own, is not: a request has the stop's wait to answer."""
+        known price while a cap is set. With no cap, nothing is refused but a call inside an agent's run on a
+        workspace whose serve is stopping, `Stopped`. A call outside a run, such as a request's own, is not: a request
+        has the stop's wait to answer."""
         if _UNDER.get() is not None and stopping(self.store):
             raise Stopped(f"serve is stopping, so no {layer} model call starts: it runs on a later pass")
         self.refused()

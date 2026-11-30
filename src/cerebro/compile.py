@@ -1690,8 +1690,7 @@ def run_agent(agent: Agent, evidence: list[Evidence], tools: list[Callable[..., 
     if ledger is not None:
         ledger.check("compilation", clock(), model)
     run_id = run_id or new_run_id()
-    spending = Spending(ledger, "compilation", model, clock, run_id) if ledger is not None and model is not None \
-        else None
+    spending = None if ledger is None or model is None else Spending(ledger, "compilation", model, clock, run_id)
     run: Run | None = None
     began = stamp(clock())  # by the workspace's clock, which a curator's next run reads decisions after
     interrupted = False  # an interrupt goes on up as itself, not as a stop of serve
