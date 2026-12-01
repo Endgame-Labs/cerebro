@@ -15,7 +15,8 @@ library call (`Cerebro.run_once`) never begins one: `serve --once` and the loop 
   whichever finished first. A curator that fails is shown on the list, and runs again on a later pass of `serve`.
   Then each curator another curator proposed for runs once more, side by side, reading the proposals as that round
   left them, so it answers them before the list shows.
-- **The list.** The waiting admits are the list. Shown to a person, it
+- **The list.** The waiting admits are the list, but one another curator filed that its collection's curator has
+  not taken up, which waits with that curator. Shown to a person, it
   is a tree one model call arranges (`tree.arrange`): what is one thing is one line, the groups are ordered and
   ticked, and each sits under what its `linked` names. A group the checks refuse stays separate items. With no
   model, or a reply that is not the JSON asked for, it is the plain tree: the order filed, nothing ticked. `--yes`
@@ -64,8 +65,8 @@ from .curate import (
     another_curators,
     cited,
     curator_order,
+    for_a_person,
     may_answer,
-    offered,
     proposing,
     working_set,
 )
@@ -314,18 +315,20 @@ class LocalApproval(Approval):
 
     def _waiting(self, session: dict[str, Any]) -> list[dict[str, Any]]:
         """The admits that are rows of this list, in the order discovery kept them, the same whoever finished first,
-        then as they were filed: every admit into a collection a curator keeps, whoever filed it, and on a late list
-        one by a curator it was asked of."""
+        then as they were filed: every admit into a collection a curator keeps, but one that waits with that curator,
+        as another curator filed it and no act of the curator cites it yet, and on a late list one by a curator it was
+        asked of."""
         order = {id: n for n, id in enumerate(session.get("order") or [])}
         # the query gives the newest first; a stable sort keeps the filing order among the rest
         filed = self._query({"from": "proposals", "status": "waiting", "kind": "article.admit"})[::-1]
         keeper = {a.target: a for a in self.every}
         asked = {a.id for a in self.agents}
+        held = {p.id for p in self.workspace.with_curators()}
         out = []
         for p in sorted(filed, key=lambda p: order.get(str(p.get("id")), len(order))):
             by = str((p.get("by") or {}).get("name") or "")
             agent = keeper.get(_collection(p))
-            if agent is None or self.late and by not in asked:
+            if agent is None or p.get("id") in held or self.late and by not in asked:
                 continue
             out.append(p)
         return out
@@ -804,8 +807,8 @@ def _discover(workspace: Cerebro, session: dict[str, Any], tell: Callable[[str],
             if _round(workspace, session, todo, curators, width, pool, tell, ask_more, REVIEWING):
                 return
             # once more, each curator another curator proposed for in that round, so it answers before the list shows
-            before, named = set(session["pinned"]), cited(proposals(workspace.store)) | offered(workspace.store)
-            waiting = proposals(workspace.store, "waiting")
+            before, waiting = set(session["pinned"]), proposals(workspace.store, "waiting")
+            named = cited(proposals(workspace.store)) | for_a_person(workspace.store, waiting)
             session["pinned"] = sorted(p.id for p in waiting)
             todo[:] = [id for id, agent in curators.items()
                        if any(p.id not in before and may_answer(agent, p, named) for p in waiting)]

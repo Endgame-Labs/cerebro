@@ -116,30 +116,22 @@ def test_a_curator_proposing_the_parent_of_what_it_found_files_a_row_of_that_col
         assert filed.payload["frontmatter"]["identity"]["code"] == ["t-alder"]
         pile = LocalApproval(workspace).pile()
         things = next(listed for listed in pile.lists if listed.collection == "things")
-        assert [row.agent for row in things.rows] == ["things/curator", "parts/curator", "parts/curator"]
+        assert [row.agent for row in things.rows] == ["things/curator"]  # parts' rows wait with its curator
 
 
-def test_an_admit_one_curator_filed_into_another_collection_and_the_person_left_stays_theirs_after_the_build(
-        tmp_path: Path) -> None:
-    script = Seen({"parts/curator": [by_record("P1"), parent_of("T1")], "things/curator": [by_record("T2")]})
+def test_a_late_curators_admit_into_another_collection_waits_with_that_collections_curator(tmp_path: Path) -> None:
+    from cerebro.first_run import LocalApproval
 
-    def own_only(pile: Any) -> Choices:  # the person takes what each collection's own curator proposed
-        rows = pile.rows()
-        return Choices(accept=[[row.id] for row in rows if row.agent.split("/")[0] == row.collection],
-                       leave=[row.id for row in rows if row.agent.split("/")[0] != row.collection])
-
+    script = Seen({"things/curator": [by_record("T2")]})  # parts proposes nothing at the first run: it stays late
     with open_it(lay_out_workspace(tmp_path), script) as workspace:
-        run(workspace, choose=own_only)
-        [left] = [p for p in proposals(workspace.store, "waiting") if p.by.name == "parts/curator"]
-        assert left.id in [item.proposal.id for item in workspace.review()]  # still the person's to decide
-        script.calls["things/curator"] = [("reject", {"proposals": [{"id": left.id, "reason": "Not ours."}]}),
-                                          ("admit", {"article": left.target, "proposals": [left.id], "reason": "Ours.",
-                                                     "frontmatter": {"title": "Alder Works"}})]
+        run(workspace, choose=lambda pile: Choices(accept=[[row.id] for row in pile.rows()]))
+        script.calls["parts/curator"] = [parent_of("T1")]
+        workspace.curate(next(agent for agent in workspace.agents if agent.id == "parts/curator"))
+        [row] = [p for p in proposals(workspace.store, "waiting") if p.by.name == "parts/curator"]
+        assert row.id not in [item.proposal.id for item in workspace.review()] and workspace.awaiting() == 0
+        assert LocalApproval(workspace, agents=["parts/curator"], late=True).pile().rows() == []  # nor its late list
         workspace.curate(next(agent for agent in workspace.agents if agent.id == "things/curator"))
-        assert left.id not in script.read["things/curator"][-1]  # its keeper does not take it up, nor turn it down
-        assert left.id in [p.id for p in proposals(workspace.store, "waiting")]  # and names it in no act of its own
-        assert not any(left.id in p.cites for p in proposals(workspace.store))
-        assert left.id not in [item.proposal.id for item in workspace.review(Caller("things/curator", "agent"))]
+        assert row.id in script.read["things/curator"][-1]  # its keeper is shown it, and answers it
 
 
 # -- what a curator reads on a first run ----------------------------------------------------------------------------

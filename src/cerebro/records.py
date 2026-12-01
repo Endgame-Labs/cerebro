@@ -345,13 +345,14 @@ def _may_decide(store: Store, caller: Caller, proposal: Proposal, root: Path | N
     if caller.kind != "agent" or root is None:
         return caller.kind == "person"
     from .agent import AgentFileError, load_agent  # imported here: agent files are read only for this
-    from .curate import cited, may_answer, offered
+    from .curate import cited, for_a_person, may_answer
 
     try:
         agent = load_agent(root / "agents" / f"{caller.name}.md", root / "agents")
     except (AgentFileError, OSError):
         return False
-    return agent.role == "curator" and may_answer(agent, proposal, cited(proposals(store, WAITING)) | offered(store))
+    waiting = proposals(store, WAITING)
+    return agent.role == "curator" and may_answer(agent, proposal, cited(waiting) | for_a_person(store, waiting))
 
 
 def _reaches(caller: Caller, by: Caller | None) -> bool:
