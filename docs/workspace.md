@@ -73,14 +73,14 @@ cerebro init team-wiki --provider anthropic --timezone UTC
 
 With `claude-code` or `codex` you need no API key. Each model call runs the program on your own plan, so it spends your plan's limits, which your own chats and coding share. Sign the program in once, in a terminal: run `claude` then `/login`, or `codex login`. `cerebro status` prints a `plan` line when the program is missing or not signed in.
 
-- **The decision model** is the small model on these providers, asked every question about a text in one request. Leave `decision` out of `models:` and the compilation provider's small model decides. Measured on Cerebro's labelled grounding cases, a small model holds fewer good sentences than Typesafe's Jev and marks more weak ones:
+- **The decision model** is the small model on these providers, asked every question about a text in one request. Leave `decision` out of `models:` and the compilation provider's small model decides. Measured on Cerebro's labelled grounding cases, a small model keeps fewer good sentences than Typesafe's Jev and marks more weak ones:
 
   | Decision model | Good sentences kept | Weak sentences marked |
   |---|---|---|
   | `typesafe` `jev-1.13.0` | 96% | 87% |
   | `fireworks` `rune` | 85% | 93% |
-  | `claude-code` `claude-haiku-5-5` | 88% | 99% |
-  | `openai` `gpt-6-luna` | 75% | 100% |
+  | `claude-code` `claude-haiku-5-5` | 87% | 99% |
+  | `openai` `gpt-6-luna` | 82% | 97% |
 
 - **Daily caps** still count dollars. A call on a plan costs nothing, so it counts what the same tokens cost on that model's API. The caps then bound how much one day's passes do.
 - **A plan's limit** stops calls to that program for the rest of the pass, and the line says when the plan resets. A short rate limit is waited out and tried again.
