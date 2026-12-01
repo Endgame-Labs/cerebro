@@ -39,7 +39,7 @@ from .article import Identity, made_by_its_agent, pending
 from .budget import Held, Ledger, Metered
 from .caller import Caller
 from .clock import Clock, pinned, system_clock
-from .compile import Compiled, _workspace, compile_article
+from .compile import Compiled, _workspace, compile_article, fixed
 from .connector import Ask, Connector, Listing, Offer, Ours, Record, RecordNotFound, masking, one_line
 from .connectors import CONNECTORS
 from .connectors.mcp_oauth import LiveToken, is_login
@@ -1088,6 +1088,10 @@ class Cerebro:
     def act(self, caller: Caller, name: str, args: dict[str, Any]) -> dict[str, Any]:
         """A caller's admit, edit, archive, merge or split, the act a curator makes with the same tool, landed at once:
         what it changed, or refused with its line."""
+        article = str(args.get("article") or "").strip()
+        if name == "edit" and self.store.article(article) is None and \
+                any(fixed(a) and a.target == article for a in self.agents):  # born at its first run
+            raise OperationError(f"edit: {article} is not in the working set yet: cerebro admit {article} adds it")
         acts = _Curation(None, self.store, self.clock, Curated(), self.extraction, caller=caller)
         reply = self.masked(acts.acts()[name](**args))
         if "refused" in reply:

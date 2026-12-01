@@ -257,8 +257,8 @@ def test_a_line_about_this_on_an_article_with_no_keys_says_how_to_give_it_one(tm
                          lookup, {}, this=this)
         return entry.lines
 
-    assert NO_KEYS in said("things/bare")
-    assert NO_KEYS not in said("things/keyed")  # keys that reach no fact yet: the line says what it matched
+    assert NO_KEYS.format(path="things/bare") in said("things/bare")
+    assert NO_KEYS.format(path="things/keyed") not in said("things/keyed")  # keys that reach no fact yet
 
 
 def test_a_line_with_no_window_reaches_each_sources_default_window_and_a_writers_own_query_all_time(

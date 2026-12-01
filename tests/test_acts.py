@@ -99,6 +99,14 @@ def test_each_act_refuses_what_cannot_land_as_stated_and_changes_nothing(tmp_pat
         assert line in str(refused.value) and proposals(w.store) == before
 
 
+def test_an_edit_of_a_one_article_agents_article_before_its_first_run_says_to_admit_it(tmp_path: Path) -> None:
+    (tmp_path / "agents" / "probe").mkdir(parents=True)
+    (tmp_path / "agents" / "probe" / "scaffold.md").write_text("---\nevidence:\n  - facts: { about: this }\n---\n\nSay.\n")
+    with workspace(tmp_path) as w, pytest.raises(CerebroError, match="^edit: probe/scaffold is not in the working "
+                                                 "set yet: cerebro admit probe/scaffold adds it$"):
+        act(w, "edit", article="probe/scaffold", frontmatter={"identity": {"project": ["Atlas"]}})
+
+
 def test_an_admit_of_an_articles_path_is_refused_and_any_number_of_articles_may_have_one_key(tmp_path: Path) -> None:
     with workspace(tmp_path) as w:
         act(w, "admit", article="things/alder", frontmatter={"identity": {"domain": ["alder.example"]}})
