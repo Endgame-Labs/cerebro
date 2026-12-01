@@ -1,7 +1,6 @@
 ---
 evidence:
   - query: { from: opportunities, linked: this, order_by: close_date }   # this account's deals, as articles
-heartbeat: [change, manual]
 ---
 
 # Instructions

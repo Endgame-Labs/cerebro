@@ -172,8 +172,8 @@ def _setup(root: Path, *, kind: str = "facts", was: str = "facts", lister: str =
     if cap:
         (root / "settings.yaml").write_text("timezone: UTC\nbudget:\n  extraction_daily_usd: 0.000000001\n")
         with Cerebro(root, connectors=[source]) as workspace:
-            workspace.store.append("spend", {"day": setup.at.date().isoformat(), "at": setup.at.strftime(
-                "%Y-%m-%dT%H:%M:%SZ"), "layer": "extraction", "usd": 1.0})
+            workspace.store.append("spend", {"at": setup.at.strftime("%Y-%m-%dT%H:%M:%SZ"), "layer": "extraction",
+                                             "usd": 1.0})
     setup.ids = sorted({*source.records, "removed", "failed-gone", "held-gone"})
     with Cerebro(root, connectors=[source]) as workspace:
         setup.failed = list(workspace.store.state(f"failed:{NAME}") or [])

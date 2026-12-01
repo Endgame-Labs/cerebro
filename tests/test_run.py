@@ -271,17 +271,11 @@ def test_a_run_that_hands_in_nothing_even_after_the_turn_that_asks_fails() -> No
 
 
 def test_a_run_that_says_it_has_nothing_to_write_ends_as_wrote_nothing_with_its_reason_in_one_call() -> None:
-    from dataclasses import replace
-
     seen: list[int] = []
     run = PydanticRun(_talker([[("nothing_to_write", {"reason": "No fact is new."})]], seen)).run(
         AGENT, EVIDENCE, [], Budget())
     assert run.status == "wrote nothing" and run.result is None and seen == [0]
     assert run.note == "it said there is nothing to write: No fact is new."
-    composer = replace(AGENT, id="accounts/article", role="composer", subagents=["overview"])
-    stands = PydanticRun(_talker([[("nothing_to_write", {"reason": "They read well."})]], [])).run(
-        composer, EVIDENCE, [], Budget())
-    assert stands.note == "it added nothing, so its subagents' content stands: They read well."
 
 
 def test_each_role_is_offered_its_own_hand_in_and_the_way_to_say_there_is_nothing_to_write() -> None:
@@ -297,14 +291,11 @@ def test_each_role_is_offered_its_own_hand_in_and_the_way_to_say_there_is_nothin
         return ModelResponse(parts=[ToolCallPart("nothing_to_write", {"reason": "none"})])
 
     sub = replace(AGENT, id="reports/subagents/risks", role="subagent", output=["Risks"])
-    composer = replace(AGENT, id="accounts/article", role="composer", subagents=["overview"])
-    for agent in (AGENT, sub, composer):
+    for agent in (AGENT, sub):
         PydanticRun(FunctionModel(reply)).run(agent, EVIDENCE, [], Budget())
     assert [sorted(o) for o in offered] == [["nothing_to_write", "write_article"],
-                                           ["nothing_to_write", "return_content"],
-                                           ["nothing_to_write", "write_article"]]
+                                           ["nothing_to_write", "return_content"]]
     assert "the text that goes under your heading" in offered[1]["return_content"]
-    assert "your subagents' content stands as they returned it" in offered[2]["nothing_to_write"]
 
 
 def test_a_curator_run_is_told_it_curates_and_has_no_part_to_write() -> None:

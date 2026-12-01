@@ -2,6 +2,7 @@
 subagents:
   - reliability
   - runbook-and-actions
+heartbeat: [change, manual]
 ---
 
 A service article is an on-call reliability briefing for a Kestrel Pay SRE

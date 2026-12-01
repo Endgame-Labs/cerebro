@@ -786,7 +786,7 @@ def test_a_check_and_a_pass_get_the_records_listed_or_left_waiting_a_chunk_a_que
         checked, queries = asked(lambda: check(workspace, "crm"))
         tasks = sum(id.startswith("00T") for id in checked.got)
         assert tasks > CHUNK + 50 and queries == -(-tasks // CHUNK)
-        workspace.store.append(LOG, {"at": "2026-10-11T12:00:00Z", "day": "2026-10-11", "layer": "extraction",
+        workspace.store.append(LOG, {"at": "2026-10-11T12:00:00Z", "layer": "extraction",
                                      "usd": 100, "provider": "fireworks", "model": "glm-5p3-flash", "run": ""})
         assert workspace.run_once(agents=False).read == 0  # at its cap, each record it listed waits
         clock[0] = NOW + timedelta(days=1)

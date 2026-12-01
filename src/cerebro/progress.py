@@ -417,8 +417,9 @@ class FirstRunScreen:
     The sources are listed on the step `Listing sources`, with a sub-line for each source in name order that counts
     what it listed, 0 until it lists, which resolves to `Listed 239 records from 3 sources`, or with the warning mark
     and what failed. Discovery says `Running discovery for parts and things collections.` and gives each curator a
-    step, `Queued for things collection` until it starts. A curator's step is then `Reviewing sources for things
-    collection`, its spinner and its clock turning while it runs, resolved in the curators' order to `Proposed 4
+    step, `Queued for things collection` until it starts. A curator's step then says what its start's `why` says it
+    does, `Reviewing sources for things collection`, or on its second run `Answering what other curators proposed for
+    things collection`, its spinner and its clock turning while it runs, resolved in the curators' order to `Proposed 4
     articles to things collection`, `Nothing new for things collection`, `Budget reached for things collection`
     or, with the failed mark, why it did not finish. The list is arranged on `Reviewing 12 proposals`, which resolves to
     `Reviewed 12 proposals`. An approval is recorded on `Recording 6 approvals`, which resolves to what it admitted.
@@ -541,7 +542,7 @@ class FirstRunScreen:
                     self.steps[id] = self.p.step_along(f"Queued for {self._of(id)} collection")
         elif event.kind == "start":
             self.collections.setdefault(event.key, event.text)
-            label = f"Reviewing sources for {self._of(event.key)} collection"
+            label = f"{event.why.capitalize()} {self._of(event.key)} collection"
             if (step := self.steps.get(event.key)) is not None:
                 step.relabel(label)
             else:

@@ -2,6 +2,7 @@
 subagents:
   - dossier
   - whispers
+heartbeat: [change]
 ---
 
 A character article is a continuity briefing for the game master and players before Session 14 of The Salt Crown.

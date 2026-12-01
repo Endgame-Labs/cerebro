@@ -2,7 +2,6 @@
 evidence:
   - facts: { about: this, classes: [identity, relationship, decision_commitment] }
   - query: { from: people, linked: this }   # the people on this account, as articles
-heartbeat: [change, manual]
 ---
 
 # Instructions

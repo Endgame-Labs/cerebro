@@ -19,8 +19,8 @@ past the cap, or on a failed call, counts for nothing either way and says why. T
 that scored. The report says, for each case, its score, what it read, what it spent and how long it took, and for
 each miss what was found instead.
 
-Every decision call goes through the ledger under a layer of its own, `evaluation`, held to its own cap in dollars per
-UTC day. The report names the layer. Nothing here reads the time: the clock and the timer are handed in, as are the
+Every decision call goes through the ledger under a layer of its own, `evaluation`, held to its own cap in dollars a
+day. The report names the layer. Nothing here reads the time: the clock and the timer are handed in, as are the
 workspace, the decider, its model and the ledger, so a run in a test needs no network and no model.
 """
 
@@ -54,7 +54,7 @@ __all__ = [
 ]
 
 LAYER = "evaluation"
-DAILY_USD = EVALUATION_DAILY_USD  # the evaluation layer's cap in dollars per UTC day, unless settings or a run say another
+DAILY_USD = EVALUATION_DAILY_USD  # the evaluation layer's cap in dollars a day, unless settings or a run say another
 EVAL_CALLER = Caller("eval", "person")
 KINDS = ("questions", "ground")
 SHAPE = ("a suite is a YAML map whose questions: lists each question with an id, an ask, one route of find, query or "
@@ -325,7 +325,7 @@ class _Spend:
     and kept as rows of the ledger's spend log under the evaluation layer, as every other model call is kept."""
 
     def __init__(self, ledger: Ledger, model: ModelSpec, cap: float | None, clock: Clock):
-        self.ledger = Ledger(ledger.store, replace(ledger.caps, evaluation=cap))
+        self.ledger = Ledger(ledger.store, replace(ledger.caps, evaluation=cap), zone=ledger.zone)
         self.model, self.clock = model, clock
         self.usd, self.calls, self.stopped = 0.0, 0, ""
         self.tokens = TokenCount()
@@ -598,7 +598,7 @@ def run(workspace: Any, suite: Suite, *, decider: Decider | None = None, model: 
 
     `workspace` answers a question suite through `find`, `query` and `read`, as the `Workspace` handle or the app object
     do; a grounding suite needs none. With a `decider`, the decision model that judges, `model` names what it runs on so
-    its calls are priced, and `ledger` keeps them under the evaluation layer, held to `cap_usd` a UTC day, or no cap
+    its calls are priced, and `ledger` keeps them under the evaluation layer, held to `cap_usd` a day, or no cap
     for None. With no decider, a question is judged by its rules alone and a grounding case is unscored. `workers`
     cases run at once."""
     if suite.kind not in KINDS:

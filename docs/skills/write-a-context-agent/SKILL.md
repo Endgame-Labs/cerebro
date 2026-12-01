@@ -22,4 +22,5 @@ description: Add or change a context agent in this Cerebro workspace, then check
 4. Run `cerebro agents list`. If the file is refused, fix the line it names and run it again.
 5. Run `cerebro agents run <id>`, then read the article with
    `cerebro tools read --json '{"ids": ["<collection>/<name>"]}'`.
-6. When it reads well, set `heartbeat: [change]`, so each pass rewrites it when its evidence moves.
+6. When it reads well, set `heartbeat: [change]`, so each pass rewrites it when its evidence moves. A subagent
+   takes its article's heartbeat, so set it in the `article.md` that lists it.

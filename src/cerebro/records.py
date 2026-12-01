@@ -202,6 +202,7 @@ class Review:
     why: str
     title: str = ""  # the plain name of the record an expire names
     answered: list[str] = field(default_factory=list)  # the proposals that cite it
+    resolves: list[Proposal] = field(default_factory=list)  # the waiting proposals it cites, which its yes settles
 
 
 # -- the proposals log ----------------------------------------------------------------------------------------------
@@ -344,13 +345,13 @@ def _may_decide(store: Store, caller: Caller, proposal: Proposal, root: Path | N
     if caller.kind != "agent" or root is None:
         return caller.kind == "person"
     from .agent import AgentFileError, load_agent  # imported here: agent files are read only for this
-    from .curate import cited, may_answer
+    from .curate import cited, may_answer, offered
 
     try:
         agent = load_agent(root / "agents" / f"{caller.name}.md", root / "agents")
     except (AgentFileError, OSError):
         return False
-    return agent.role == "curator" and may_answer(agent, proposal, cited(proposals(store, WAITING)))
+    return agent.role == "curator" and may_answer(agent, proposal, cited(proposals(store, WAITING)) | offered(store))
 
 
 def _reaches(caller: Caller, by: Caller | None) -> bool:
@@ -661,8 +662,6 @@ ASKS = {  # the changes a sorted sentence may ask for, each with what it means; 
 FACT_QUESTION = "Sentence {}: does it describe the world, something that happened or is so?"
 ASK_QUESTION = "Sentence {}: what change to the wiki does it ask for, if any?"
 SENTENCE_END = re.compile(r"\n|[.!?][\"')\]]*(?=\s|$)")
-ABBREVIATIONS = ("inc", "corp", "co", "ltd", "llc", "mr", "ms", "mrs", "dr", "jr", "sr", "st", "vs", "etc", "e.g",
-                 "i.e", "approx", "dept")
 
 
 @dataclass
@@ -686,10 +685,11 @@ def sentences(text: str) -> list[tuple[int, int]]:
     """Cut text into sentences, each `text[start:end]` with no white space at either end. One ends at a line break,
     or at a period, an exclamation or a question mark before white space or the end, with any closing quote or
     bracket after it. A period after an abbreviation or an initial ends nothing."""
+    from .ground import abbreviated  # grounding imports this module through evidence: its rule loads here
     out: list[tuple[int, int]] = []
     start = 0
     for match in SENTENCE_END.finditer(text):
-        if match[0].startswith(".") and _abbreviated(text[start:match.start()]):
+        if match[0].startswith(".") and abbreviated(text[start:match.start()]):
             continue
         _trimmed(out, text, start, match.start() if match[0] == "\n" else match.end())
         start = match.end()
@@ -701,15 +701,6 @@ def _trimmed(out: list[tuple[int, int]], text: str, start: int, end: int) -> Non
     piece = text[start:end]
     if piece.strip():
         out.append((start + len(piece) - len(piece.lstrip()), start + len(piece.rstrip())))
-
-
-def _abbreviated(before: str) -> bool:
-    """Whether the words before a period end in an abbreviation, as `Inc`, or an initial, as the `J` of `J. Doe`."""
-    words = before.split()
-    if not words:
-        return False
-    last = words[-1].lower().lstrip("\"'([")
-    return len(last) == 1 and last.isalpha() and last not in "ia" or last in ABBREVIATIONS
 
 
 def _material(contract: str, article: Article | None, collection: str, said: dict[str, str]) -> dict[str, Any]:
@@ -1700,15 +1691,18 @@ def _change(store: Store, extraction: Extraction | None, p: Proposal) -> str:
 def review(store: Store, caller: Caller | None = None, *, extraction: Extraction | None = None,
            root: Path | None = None) -> list[Review]:
     """The proposals waiting for `caller` to decide, a person when none is given, oldest first: each row, what
-    accepting it would change, and why it was asked, with who asked and what it cites. With the workspace's `root`,
-    a curator is given the rows `_may_decide` reads its file to give it."""
+    accepting it would change, and why it was asked, with who asked and what it cites. A waiting row another waiting
+    row cites is no item of its own: it shows under that row, as what it resolves. With the workspace's `root`, a
+    curator is given the rows `_may_decide` reads its file to give it."""
     deciding = caller or OWNER
     found, answered = [], {}
     for q in proposals(store):
         for id in q.cites:
             answered.setdefault(id, []).append(q.id)
-    for p in proposals(store, WAITING):
-        if not _may_decide(store, deciding, p, root):
+    waiting = {p.id: p for p in proposals(store, WAITING)}
+    resolved = {id for q in waiting.values() for id in q.cites if id in waiting}
+    for p in waiting.values():
+        if p.id in resolved or not _may_decide(store, deciding, p, root):
             continue
         why = f"{p.by.name or 'unknown'} ({p.by.kind}) asks: {p.reason or 'no reason given'}"
         if p.cites:
@@ -1718,5 +1712,6 @@ def review(store: Store, caller: Caller | None = None, *, extraction: Extraction
             from .expiry import record_title
 
             title = record_title(store, p.target)
-        found.append(Review(p, _change(store, extraction, p), why, title, answered.get(p.id, [])))
+        found.append(Review(p, _change(store, extraction, p), why, title, answered.get(p.id, []),
+                            [waiting[id] for id in p.cites if id in waiting]))
     return found

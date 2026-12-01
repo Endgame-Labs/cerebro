@@ -95,7 +95,9 @@ def row(item: Review) -> dict[str, Any]:
     p = item.proposal
     return {"id": p.id, "kind": p.kind, "target": p.target, "title": item.title, "change": item.change,
             "by": {"name": p.by.name, "kind": p.by.kind}, "at": p.at, "reason": p.reason, "cites": list(p.cites),
-            "payload": dict(p.payload)} | ({"answered_by": list(item.answered)} if item.answered else {})
+            "payload": dict(p.payload)} | ({"answered_by": list(item.answered)} if item.answered else {}) | (
+        {"resolves": [{"id": q.id, "kind": q.kind, "target": q.target, "by": q.by.name} for q in item.resolves]}
+        if item.resolves else {})
 
 
 MAX_ACCEPTED = 10  # accepted proposals not carried out yet that a list names, one a line
@@ -155,6 +157,8 @@ def lines(item: Review, n: int, of: int) -> list[str]:
         shown.append(f"  cites    {', '.join(p.cites)}")
     if item.answered:
         shown.append(f"  answered by {', '.join(item.answered)}")
+    shown += [f"  resolves {q.id} {q.kind.partition('.')[2]} of {q.target}, by {describe(q.by)}: "
+              f"{one_line(q.reason or 'no reason given')}" for q in item.resolves]
     return shown
 
 

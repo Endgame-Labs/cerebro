@@ -13,6 +13,8 @@ library call (`Cerebro.run_once`) never begins one: `serve --once` and the loop 
   proposals as they stood when discovery began, the session's `pinned` ids, where a pending admit stands in for its
   article (`held.stand_ins`), so none weighs what another proposes beside it. What each did lands in id order,
   whichever finished first. A curator that fails is shown on the list, and runs again on a later pass of `serve`.
+  Then each curator another curator proposed for runs once more, side by side, reading the proposals as that round
+  left them, so it answers them before the list shows.
 - **The list.** The waiting admits are the list. Shown to a person, it
   is a tree one model call arranges (`tree.arrange`): what is one thing is one line, the groups are ordered and
   ticked, and each sits under what its `linked` names. A group the checks refuse stays separate items. With no
@@ -59,7 +61,11 @@ from .clock import stamp
 from .compile import FAILED_WAIT, FAILED_WAIT_MOST
 from .curate import (
     FIRST_RUN_KEY,
+    another_curators,
+    cited,
     curator_order,
+    may_answer,
+    offered,
     proposing,
     working_set,
 )
@@ -75,7 +81,7 @@ from .held import (
 )
 from .identity import redirects
 from .reach import reach_of
-from .records import ACCEPTED, WAITING, NotAllowed, proposals, propose
+from .records import ACCEPTED, WAITING, NotAllowed, Proposal, proposals, propose, stated
 from .records import _slug as record_slug
 from .review import held_lines
 from .run import Run
@@ -86,6 +92,7 @@ from .tree import Group, Row, arrange, plain, tree
 if TYPE_CHECKING:
     from .agent import Agent
     from .app import Cerebro
+    from .store import Store
 
 __all__ = [
     "KEY",
@@ -327,8 +334,8 @@ class LocalApproval(Approval):
     def apply(self, choices: Choices) -> Applied:
         """Decide the list as `choices` say, in `decide` calls as the person, each article's lead row landing or
         failing on its own: one whose act is refused says so with the act's own line. A yes makes the article its
-        lead row states and closes the article's other rows, whose paths then lead there, and carries nothing of
-        them across. What is left alone is marked as offered, never rejected. Refused for an agent, an app or a
+        lead row states, with the keys of every row, and closes the article's other rows, whose paths then lead
+        there. What is left alone is marked as offered, never rejected. Refused for an agent, an app or a
         source, none of which is a caller."""
         if self.caller.kind != "person":
             raise NotAllowed(f"the first run's list: {self.caller.name} is not a caller, and only a caller decides it")
@@ -339,12 +346,11 @@ class LocalApproval(Approval):
             raise FirstRunError(f"the first run's list holds no row {', '.join(unknown)}: it changed since it was shown, "
                                 "so nothing was decided: show it again")
         applied = Applied(already={id: line for id, line in stood.items() if line})
-        articles = [[id for id in ids if id in rows] for ids in choices.accept]
+        articles = _one_article(self.workspace.store, [[id for id in ids if id in rows] for ids in choices.accept])
         answers: dict[str, str] = {}
         with self.workspace.store.exclusive():
-            self._not_compiling([rows[ids[0]] for ids in articles if ids])
-            for ids in (ids for ids in articles if ids):
-                lead, rest = rows[ids[0]], [rows[id] for id in ids[1:]]
+            self._not_compiling([lead.target.rpartition("/")[0] for lead, *_ in articles])
+            for lead, *rest in articles:
                 try:  # the lead's own write: what makes the rest one article with it is kept only once it lands
                     with self.workspace.store.exclusive():
                         _lead_to(self.workspace, lead, rest)
@@ -369,13 +375,13 @@ class LocalApproval(Approval):
         return session.get("status") not in (None, "done", DECLINED) \
             and not _decided_since(self.workspace, str(session.get("at") or ""))[0] and not self._waiting(session)
 
-    def _not_compiling(self, accepted: list[Row]) -> None:
-        """Refuse, before anything is decided, a batch that accepts an article of a collection a compile is writing
-        now, by the lease of one of its writers that another run holds, so an approval and a
+    def _not_compiling(self, collections: list[str]) -> None:
+        """Refuse, before anything is decided, a batch that accepts an article of one of `collections` a compile is
+        writing now, by the lease of one of its writers that another run holds, so an approval and a
         compile never write one collection at once. A batch of
         rejects alone makes no article, and decides whatever runs."""
         now = self.workspace.clock()
-        for collection in dict.fromkeys(row.collection for row in accepted):
+        for collection in dict.fromkeys(collections):
             for agent in self.workspace.agents:
                 held = self.workspace.store.state(f"lease:{agent.id}") or {}
                 if agent.target == collection and agent.role in WRITERS and held.get("until") and \
@@ -409,16 +415,42 @@ class _Unmade(Exception):
     """An article's lead row did not land: its write is undone."""
 
 
-def _lead_to(workspace: Cerebro, lead: Row, rest: list[Row]) -> None:
+def _one_article(store: Store, accepted: list[list[str]]) -> list[list[Proposal]]:
+    """Each article a person accepted, the waiting rows they ticked as one, with every waiting admit that resolves to
+    it: one at the path of a row of it, or one a row of it cites or that cites a row of it. So a yes to any of them
+    lands one article with every key and settles the rest. Articles that share a row are one, and an article's lead
+    is its collection's own curator's row when it has one."""
+    waiting = {p.id: p for p in proposals(store, WAITING)}
+    out: list[list[Proposal]] = []
+    taken: set[str] = set()
+    for ids in accepted:
+        group = [id for id in dict.fromkeys(ids) if id in waiting and id not in taken]
+        for id in group:  # grows as it goes: what resolves to a row taken in resolves to the article too
+            p = waiting[id]
+            group += [q.id for q in waiting.values() if p.kind == q.kind == "article.admit" and q.id not in group
+                      and q.id not in taken and (q.target == p.target or q.id in p.cites or p.id in q.cites)]
+        taken.update(group)
+        if group:
+            out.append(sorted((waiting[id] for id in group), key=lambda p: not stated(store, p)))
+    return out
+
+
+def _lead_to(workspace: Cerebro, lead: Proposal, rest: list[Proposal]) -> None:
     """Make the rows of `rest` one article with `lead`: each of their paths leads to its path, as a merge leads a
-    merged-away id, so a link to a path a curator was given reaches it, and it cites them, so its yes closes them."""
-    for gone in dict.fromkeys(row.path for row in rest):
-        if gone not in ("", lead.path) and workspace.store.article(gone) is None:
-            workspace.store.append("merges", {"at": stamp(workspace.clock()), "redirect": gone, "to": lead.path,
+    merged-away id, so a link to a path a curator was given reaches it, it cites them, so its yes closes them, and it
+    holds the keys of every row, so the article reads what each of them names."""
+    for gone in dict.fromkeys(p.target for p in rest):
+        if gone not in ("", lead.target) and workspace.store.article(gone) is None:
+            workspace.store.append("merges", {"at": stamp(workspace.clock()), "redirect": gone, "to": lead.target,
                                               "path": gone})
     if rest:
-        row = next(p for p in proposals(workspace.store) if p.id == lead.id)
-        propose(workspace.store, replace(row, cites=[*row.cites, *(r.id for r in rest)]))
+        keys: dict[str, list[str]] = {}
+        for p in [lead, *rest]:
+            for key, values in ((p.payload.get("frontmatter") or {}).get("identity") or {}).items():
+                keys[key] = list(dict.fromkeys([*keys.get(key, []), *values]))
+        front = {**(lead.payload.get("frontmatter") or {}), **({"identity": keys} if keys else {})}
+        propose(workspace.store, replace(lead, cites=list(dict.fromkeys([*lead.cites, *(p.id for p in rest)])),
+                                         payload={**lead.payload, "frontmatter": front}))
 
 
 def _slug(name: str) -> str:
@@ -768,10 +800,25 @@ def _discover(workspace: Cerebro, session: dict[str, Any], tell: Callable[[str],
     for id in todo:
         _emit(workspace, "discover", "queue", id, text=curators[id].target)
     with ThreadPoolExecutor(max_workers=width) as pool:
-        if _round(workspace, session, todo, curators, width, pool, tell, ask_more):
+        if not session.get("answering"):
+            if _round(workspace, session, todo, curators, width, pool, tell, ask_more, REVIEWING):
+                return
+            # once more, each curator another curator proposed for in that round, so it answers before the list shows
+            before, named = set(session["pinned"]), cited(proposals(workspace.store)) | offered(workspace.store)
+            waiting = proposals(workspace.store, "waiting")
+            session["pinned"] = sorted(p.id for p in waiting)
+            todo[:] = [id for id, agent in curators.items()
+                       if any(p.id not in before and may_answer(agent, p, named) for p in waiting)]
+            session["answering"] = True
+            _save(workspace, session)
+        if _round(workspace, session, todo, curators, width, pool, tell, ask_more, ANSWERING):
             return
-    session.update(status="waiting", todo=None, pinned=None)
+    session.update(status="waiting", todo=None, pinned=None, answering=None)
     _save(workspace, session)
+
+
+REVIEWING = "reviewing sources for"  # what a curator does in each round of discovery, said before its collection
+ANSWERING = "answering what other curators proposed for"
 
 
 class RoundStopped(FirstRunError):
@@ -782,9 +829,9 @@ class RoundStopped(FirstRunError):
 
 def _round(workspace: Cerebro, session: dict[str, Any], todo: list[str], curators: dict[str, Agent],
            width: int, pool: ThreadPoolExecutor, tell: Callable[[str], None],
-           ask_more: Callable[[float, float], bool] | None) -> bool:
-    """Ask the curators of `todo` side by side: each starts in the round's order once a slot is free, and lands, said
-    and kept, once those before it have, whichever finished first. Every model call is metered against the first
+           ask_more: Callable[[float, float], bool] | None, doing: str) -> bool:
+    """Ask the curators of `todo` side by side, each said as `doing` its collection: each starts in the round's order
+    once a slot is free, and lands, said and kept, once those before it have, whichever finished first. Every model call is metered against the first
     run's cap as each reply comes, so once it is reached the runs under way are cut at their next call and no curator
     starts; a curator it cut stays in `todo`, asked again first. A paused budget or a provider's refusal stops the
     round as `RoundStopped`, and an interrupt goes on up: the curators that did not finish stay in `todo`, and the
@@ -813,7 +860,7 @@ def _round(workspace: Cerebro, session: dict[str, Any], todo: list[str], curator
                         stop = stop or turn.stops
                         meter.stop(f"the round stopped: {turn.stops}")
                         continue
-                    _landed(workspace, session, turn, tell)
+                    _landed(workspace, session, turn, tell, doing == ANSWERING)
                     todo.remove(turn.agent.id)
                     _save(workspace, session)
                 if landed == len(order):
@@ -821,9 +868,9 @@ def _round(workspace: Cerebro, session: dict[str, Any], todo: list[str], curator
                 running = [f for f in started if not f.done()]
                 if len(started) < len(order) and len(running) < width and not stop and not meter.reached():
                     agent = curators[order[len(started)]]
-                    _emit(workspace, "discover", "start", agent.id, text=agent.target)
+                    _emit(workspace, "discover", "start", agent.id, text=agent.target, why=doing)
                     if agent.id not in said:
-                        tell(f"stage     discover: reviewing sources for {agent.target} collection")
+                        tell(f"stage     discover: {doing} {agent.target} collection")
                         said.add(agent.id)
                     started.append(pool.submit(_turn, workspace, agent, meter, ended))
                     continue
@@ -900,8 +947,10 @@ def _failure(result: PassResult, agent: str) -> str:
         (run.note or "its run failed" for run in result.runs if run.agent == agent and run.status == "failed"), "")
 
 
-def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Callable[[str], None]) -> None:
-    """Say what one curator's turn did, and keep what became of it."""
+def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Callable[[str], None],
+            answering: bool) -> None:
+    """Say what one curator's turn did, and keep what became of it. A turn `answering` what other curators proposed
+    says how many of theirs its new rows take up, or nothing."""
     agent, result, before = turn.agent, turn.result, turn.before
     session["runs"] = [*session.get("runs", []), *(run.id for run in result.runs if run.id)]
     new = [id for id in first_list(workspace, agent.id) if id not in before]
@@ -912,6 +961,11 @@ def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Call
     _keep_said(workspace, state, agent.id, result)
     what = _into(workspace, new, agent.target) if filed > 0 else f"nothing to {agent.target} collection"
     said = f"proposed  {what}, by agents/{agent.id}.md"
+    if answering:
+        rows = {p.id: p for p in proposals(workspace.store)}
+        took = {id for new_id in new for id in rows[new_id].cites if id in rows and another_curators(rows[id], agent.id)}
+        said = (f"answered  {_n(len(took), 'proposal')} of other curators for {agent.target} collection, by "
+                f"agents/{agent.id}.md") if took else ""
     if why := _failure(result, agent.id):
         note = workspace.mask_every()(f"discovery for {agent.target} collection did not finish: {why}")
         state.update(state="failed", note=note)
@@ -920,8 +974,11 @@ def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Call
               text=f"Discovery for {agent.target} collection did not finish", why=why)
     elif filed > 0 or state["state"] == "proposed":
         state.update(state="proposed", note="")
-        tell(said)
+        if said:
+            tell(said)
         _emit(workspace, "discover", "end", agent.id, mark="done" if filed > 0 else "nothing", text=what)
+    elif answering:  # it took up nothing: what it said of its first round stands
+        _emit(workspace, "discover", "end", agent.id, mark="nothing")
     else:
         _emit(workspace, "discover", "end", agent.id, mark="nothing")  # it ran and proposed none
         empty = agent.id in result.empty  # it read nothing yet: it runs once more after the build
@@ -1185,8 +1242,9 @@ def waiting_line(pile: Pile, chosen: bool = False) -> str:
 def rest_lines(workspace: Cerebro, rest: list[str], more: bool = True) -> list[str]:
     """What the first run says after its summary while rows of its list wait, by id in `rest`: how many, and where a
     person decides them; `more` once something was approved beside them."""
-    held = {p.id for p in workspace.with_curators()}  # counted apart, by the line that says they wait there
-    waiting = {p.id for p in proposals(workspace.store, "waiting") if p.id not in held}
+    every = proposals(workspace.store, "waiting")  # one a curator holds is counted apart, by the line that says it
+    held = {p.id for p in workspace.with_curators(every)} | cited(every)  # waits there, and one cited shows under it
+    waiting = {p.id for p in every if p.id not in held}
     if not (count := sum(id in waiting for id in rest)):
         return []
     line = (f"{count}{' more' if more else ''} {'is' if count == 1 else 'are'} waiting. Run cerebro review, or ask your "

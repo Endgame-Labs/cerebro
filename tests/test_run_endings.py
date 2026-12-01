@@ -4,8 +4,7 @@ it is no failure. A reply is taken for its parts under the headings the agent's 
 the text under its heading; the turn a spent or cut run ends on is read so: an agent of one heading, or a subagent,
 takes the text under its first heading or all of it, and one that names none takes all of it. With nothing handed in
 and nothing to take, at a normal end, after the run's room or calls were spent, or at a turn cut at its output limit,
-the run fails and runs again, but a subagent's normal end wrote nothing, so its part stands. A composer that adds
-nothing leaves its subagents' content standing, whatever the ending."""
+the run fails and runs again, but a subagent's normal end wrote nothing, so its part stands."""
 
 from __future__ import annotations
 
@@ -22,7 +21,6 @@ from cerebro.run import (
     HANDED_NOTHING,
     MALFORMED,
     SPENT_NOTHING,
-    STANDS,
     TOOK_REPLY,
     UNMARKED,
     WROTE_NOTHING,
@@ -52,8 +50,6 @@ def lookup(id: str) -> str:
 
 SUB = replace(AGENT, id="things/subagents/risks", path=Path("agents/things/subagents/risks.md"), role="subagent",
               target="things", prompt="Name the risks.", output=["Risks"])
-COMPOSER = replace(AGENT, id="things/article", path=Path("agents/things/article.md"), role="composer",
-                   target="things", subagents=["risks"], output=[])
 SPENT = Budget(tool_calls=1)  # one call, then the run offers only the hand-in: its last turn, without tools
 DECLINES = [[("nothing_to_write", {"reason": "Nothing new."})]]
 DECLINED = "it said there is nothing to write: Nothing new."
@@ -96,12 +92,6 @@ def test_a_subagent_on_a_normal_end_returns_the_text_under_its_heading_and_nothi
     assert bare.status == WROTE_NOTHING and bare.result is None  # nothing under a named heading
 
 
-def test_a_composer_that_ends_with_a_reply_and_no_hand_in_leaves_its_subagents_content_standing() -> None:
-    run = PydanticRun(_model([], "## Risks\n\nThey read well [^f_1].")).run(COMPOSER, EVIDENCE, [], Budget())
-    assert run.status == WROTE_NOTHING and run.result is None
-    assert run.note.startswith("it added nothing, so its subagents' content stands")
-
-
 # -- a spent budget, a cut turn
 
 
@@ -117,11 +107,6 @@ def test_after_its_calls_are_spent_a_last_reply_under_no_heading_is_taken_only_b
 def test_after_its_calls_are_spent_a_run_with_nothing_to_take_fails_so_it_runs_again() -> None:
     run = PydanticRun(_model([[("lookup", {"id": "n1"})]], "")).run(AGENT, EVIDENCE, [lookup], SPENT)
     assert run.status == "failed" and run.result is None and run.note == SPENT_NOTHING
-
-
-def test_a_composer_whose_calls_are_spent_and_hands_in_nothing_leaves_its_subagents_content_standing() -> None:
-    run = PydanticRun(_model([[("lookup", {"id": "n1"})]], "")).run(COMPOSER, EVIDENCE, [lookup], SPENT)
-    assert run.status == WROTE_NOTHING and run.note.startswith("it added nothing, so its subagents' content stands")
 
 
 def test_a_turn_cut_at_its_output_limit_with_nothing_to_take_fails_and_says_it_was_cut() -> None:
@@ -310,15 +295,7 @@ def test_a_turn_cut_at_its_output_limit_has_its_text_under_its_headings_taken_an
     assert run.usage.requests == 1 and [e.text for e in run.transcript if e.role == "model"] == [said]
 
 
-# -- what a composer and a subagent take from their last turn
-
-
-def test_a_composer_takes_nothing_from_its_last_turn_and_its_subagents_content_stands() -> None:
-    said = "I ran out of room; in short the review moved [^f_1]."
-    run = PydanticRun(_model([[("lookup", {"id": "n1"})]], said)).run(COMPOSER, EVIDENCE, [lookup], SPENT)
-    assert run.status == WROTE_NOTHING and run.result is None and run.note == STANDS
-    cut = PydanticRun(_model([], said, cut=True)).run(COMPOSER, EVIDENCE, [], Budget())
-    assert cut.status == WROTE_NOTHING and cut.result is None and cut.note == STANDS
+# -- what a subagent takes from its last turn
 
 
 def test_a_subagent_in_its_last_turn_takes_the_text_under_its_own_heading_first() -> None:
@@ -355,7 +332,7 @@ def test_a_composers_compile_where_a_subagent_failed_is_a_failure_though_its_own
         def run(self, agent: AgentFile, evidence: Any, tools: Any, budget: Budget) -> Run:
             if agent.role == "subagent":
                 return Run("run_sub", agent.id, agent.target, "failed", note="a model error")
-            return Run("run_own", agent.id, agent.target, WROTE_NOTHING, note=STANDS)
+            return Run("run_own", agent.id, agent.target, WROTE_NOTHING, note="it said there is nothing to write")
 
     cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=_Hands(), connectors=[notes],
                       agent_run=Runs())

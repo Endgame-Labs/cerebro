@@ -92,11 +92,11 @@ def keyed(workspace: Cerebro, name: str, key: str) -> list[str]:
 
 def own_articles(workspace: Cerebro, agent: Agent) -> list[Article]:
     """The articles `this` names for an agent: those it writes, as `compile.targets` gives them, its composer's for a
-    subagent, and none for a curator, which writes none."""
-    if agent.role == "curator":
+    subagent, and none for a curator, which writes none, or for a subagent whose composer did not load."""
+    writer = next((a for a in workspace.agents if agent.id in a.subagent_ids), None) if agent.role == "subagent" \
+        else None if agent.role == "curator" else agent
+    if writer is None:
         return []
-    writer = next((a for a in workspace.agents if agent.id in a.subagent_ids), agent) if agent.role == "subagent" \
-        else agent
     return [a for id in targets(writer, workspace.lookup) if (a := workspace.store.article(id)) is not None]
 
 

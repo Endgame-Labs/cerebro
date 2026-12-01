@@ -207,32 +207,40 @@ def test_a_change_to_an_ejected_prompt_runs_at_once(tmp_path: Path) -> None:
     assert cerebro.run_once(scheduled=True).compiled == ["things/first"]
 
 
-def composed(tmp_path: Path, hands: Hands, sub: str = "") -> tuple[Cerebro, FakeConnector]:
-    """A writer for things that lists two subagents over every note: `sub` is the first one's front matter."""
+JOINS = "---\nsubagents: [early, late]\n---\n\nOne thing.\n"
+
+
+def composed(tmp_path: Path, hands: Hands, article: str = JOINS) -> tuple[Cerebro, FakeConnector]:
+    """A writer for things that lists two subagents over every note, `article` its own file."""
     notes = FakeConnector("notes", [note("n0", "The first note.")])
     folder = tmp_path / "agents" / "things"
     (folder / "subagents").mkdir(parents=True, exist_ok=True)
     (tmp_path / "settings.yaml").write_text("{}\n")
-    (folder / "article.md").write_text("---\nsubagents: [early, late]\n---\n\nOne thing.\n")
-    for name, front in (("early", sub), ("late", "")):
+    (folder / "article.md").write_text(article)
+    for name in ("early", "late"):
         (folder / "subagents" / f"{name}.md").write_text(
-            f"---\nevidence:\n  - query: {{ from: facts, source: notes }}\n{front}---"
-            f"\n\n# Instructions\n\nDraft it.\n\n# Output\n\n## Summary\n")
+            "---\nevidence:\n  - query: { from: facts, source: notes }\n---"
+            "\n\n# Instructions\n\nDraft it.\n\n# Output\n\n## Summary\n")
     cerebro = opened(tmp_path, hands, MemoryStore(), FakeExtraction(), notes)
     cerebro.store.create(Identity("things/first", "things", "First", {"topic": ["first"]}))
     return cerebro, notes
 
 
-def test_a_subagents_own_cooldown_holds_back_its_part_and_the_run_waits_for_the_first_part_due(tmp_path: Path) -> None:
+def test_an_article_built_from_parts_waits_out_the_cooldown_its_article_md_sets(tmp_path: Path) -> None:
+    from cerebro import preview
+
     hands = Hands(datetime(2026, 11, 17, 9, tzinfo=UTC))
-    cerebro, notes = composed(tmp_path, hands, "heartbeat: { on: [change], cooldown: 1h }\n")
+    cerebro, notes = composed(tmp_path, hands, JOINS.replace("---\n\n", "heartbeat: { cooldown: 1h }\n---\n\n")
+                              + "\n# Instructions\n\nWrite it from the drafts.\n")
     assert cerebro.run_once(scheduled=True).compiled == ["things/first"]
     notes.add(note("n1", "A later note."))
     hands.move(minutes=30)
     assert cerebro.run_once(scheduled=True).skipped[AGENT] == (
         "cooling down: new evidence waits until 2026-11-17 10:00, cooldown 1h")
+    rows = {row.agent: row.status for row in preview.stale(cerebro).rows if row.article == "things/first"}
+    assert set(rows.values()) == {"cooling down"} and len(rows) == 3, rows  # its agent waits with its parts
     hands.move(minutes=30)
-    assert cerebro.run_once(scheduled=True).compiled == ["things/first"]  # not the composer's 4h
+    assert cerebro.run_once(scheduled=True).compiled == ["things/first"]  # not the workspace's 4h
 
 
 def test_a_change_to_a_subagents_file_runs_at_once(tmp_path: Path) -> None:

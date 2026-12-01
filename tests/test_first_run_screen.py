@@ -17,6 +17,7 @@ import pytest
 from test_first_run import every_curator_weighs  # noqa: F401  (a fixture)
 from test_output import Terminal, env
 
+from cerebro.first_run import REVIEWING
 from cerebro.output import Printer, strip_escapes
 from cerebro.progress import FirstRunScreen, LiveProgress
 from cerebro.runner import PassResult, Progress
@@ -121,7 +122,7 @@ def test_the_round_names_its_collections_and_each_curator_waits_on_a_queued_step
     round_of(screen, ("parts/curator", "parts"), ("places/curator", "places"))
     assert screen_of(out.getvalue()) == ("Running discovery for parts and places collections.\n"
                                          "⠋ Queued for parts collection  0.0s\n⠋ Queued for places collection  0.0s")
-    screen(Progress("discover", "start", "parts/curator", text="parts"))
+    screen(Progress("discover", "start", "parts/curator", text="parts", why=REVIEWING))
     assert "⠋ Reviewing sources for parts collection  0.0s\n⠋ Queued for places collection  0.0s" in screen_of(
         out.getvalue())
     screen(Progress("discover", "end", "parts/curator", mark="done", text="3 articles to parts collection"))
@@ -137,7 +138,7 @@ def test_curators_run_side_by_side_each_with_its_clock_and_resolve_to_what_they_
     ids = [("parts/curator", "parts"), ("places/curator", "places"), ("things/curator", "things")]
     round_of(screen, *ids)
     for id, coll in ids:
-        screen(Progress("discover", "start", id, text=coll))
+        screen(Progress("discover", "start", id, text=coll, why=REVIEWING))
     running = screen_of(out.getvalue()).split("\n", 1)[1]
     assert running == ("⠋ Reviewing sources for parts collection  0.0s\n⠋ Reviewing sources for places collection  0.0s\n"
                        "⠋ Reviewing sources for things collection  0.0s")
@@ -333,7 +334,7 @@ def test_a_first_run_hands_its_screen_each_step_in_order_and_changes_nothing_it_
 
 def test_a_failed_curators_why_wraps_at_its_spaces_under_its_line() -> None:
     screen, out, _ = still(width=40)
-    screen(Progress("discover", "start", "parts/curator", text="parts"))
+    screen(Progress("discover", "start", "parts/curator", text="parts", why=REVIEWING))
     screen(Progress("discover", "end", "parts/curator", mark="failed", text="Discovery for parts collection did not "
                     "finish", why="TimeoutError: the stand-in model gave no answer in 120s"))
     rows = screen_of(out.getvalue()).split("\n")
@@ -582,7 +583,7 @@ def test_inside_init_the_approval_goes_under_the_lists_last_frame_and_leaves_it_
     monkeypatch.setattr(cli, "_checklist", lambda pile: stream.write(frame))
 
     def running(workspace: object, *, choose: Any, on: Any, **kwargs: object) -> None:
-        on(Progress("discover", "start", "things/curator", text="things"))
+        on(Progress("discover", "start", "things/curator", text="things", why=REVIEWING))
         on(Progress("discover", "end", "things/curator", mark="done", text="1 article to things collection"))
         row = Row("p1", "things/curator", "things", "Thing")
         choose(Pile(lists=[Listed("things/curator", "things", [row])], groups=[Group([row], tick=True)]))
@@ -600,7 +601,7 @@ def test_inside_init_the_approval_goes_under_the_lists_last_frame_and_leaves_it_
 
 def test_a_curator_of_no_collection_with_nothing_to_propose_keeps_the_bare_line() -> None:
     screen, out, _ = still()
-    screen(Progress("discover", "start", "helper", text=""))
+    screen(Progress("discover", "start", "helper", text="", why=REVIEWING))
     screen(Progress("discover", "end", "helper", mark="nothing"))
     assert screen_of(out.getvalue()) == "✓ Nothing new  0.0s"
 

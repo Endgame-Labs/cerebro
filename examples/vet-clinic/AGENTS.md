@@ -49,7 +49,8 @@ cerebro mcp                         # MCP over standard input and output
 - Then `cerebro agents run <id>`, and read what it wrote with `cerebro tools read --json '{"ids": ["<id>"]}'`.
 - After editing a source file, run `cerebro serve --once` and check the `listed` line for that source.
 - Every error is one line that says what to do next. Do what it says before trying anything else.
-- A new agent starts on `heartbeat: [manual]`. Set `[change]` once its article reads well.
+- A new agent starts on `heartbeat: [manual]`. Set `[change]` once its article reads well. A subagent takes its
+  article's heartbeat.
 
 ## Rules
 

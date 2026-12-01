@@ -42,7 +42,7 @@ from .agent import Agent, refusal_of, refused_ids
 from .app import Cerebro, PassResult
 from .budget import BudgetSpent, UnpricedModel, spend_digits, spent_words
 from .caller import KIND_WORDS, Caller
-from .compile import REFUSED_PART, Compiled, keep_grounding, left_alone, made_safe, out_of_working_set, targets
+from .compile import Compiled, keep_grounding, left_alone, made_safe, out_of_working_set, targets
 from .connector import one_line
 from .errors import CerebroError
 from .forget import Outside, claims_file, left_behind, of_workspace, remove, there
@@ -300,8 +300,8 @@ def _passes(workspace: Cerebro) -> Callable[[PassResult], None]:
 
     def printed(result: PassResult) -> None:
         if last and not result.stops and not workspace.ledger.reached(workspace.clock()):
-            if last[2] == workspace.ledger.caps:  # the same caps, so a new UTC day lifted them: a raise says its own line
-                _echo("Daily budgets: a new UTC day began, so model calls resume")
+            if last[2] == workspace.ledger.caps:  # the same caps, so a new day lifted them: a raise says its own line
+                _echo("Daily budgets: a new day began, so model calls resume")
             last.clear()
         now = [result.stops, sorted({str(c.get("at")) for c in result.crossed.values()}), workspace.ledger.caps]
         if result.stops and now == last:
@@ -1064,6 +1064,7 @@ def status(root: Path | None, as_json: bool) -> None:
         data |= {"calls_go_to": hosts} if (hosts := calls_go_to(workspace.settings)) else {}
         data = workspace.masked(data)
         zone, held_to, routes = zone_of(workspace.settings), workspace.ledger.caps, route_lines(workspace.settings)
+        resets = workspace.ledger.day_ends(workspace.clock())
     data["refused"] = list(map(_masking(data["refused"], root), data["refused"]))
     if as_json:
         _print_json(data)
@@ -1124,7 +1125,10 @@ def status(root: Path | None, as_json: bool) -> None:
         _echo(f"order     {data['compile_order']}")
     for agent, run in data["last_runs"].items():
         why = f": {run['note']}" if run.get("note") else ""
-        _echo(f"ran       {agent}: {run['status']} at {run['ended_at']} on {run['model']}{why}")
+        if run["status"] == "skipped":  # no model ran on the article, which the next pass runs
+            _echo(f"skipped   {run['target']} at {run['ended_at']}{why}")
+        else:
+            _echo(f"ran       {agent}: {run['status']} at {run['ended_at']} on {run['model']}{why}")
     _failing_lines(data)
     for line in data["waits"]:  # a run that waits after it failed or stopped at its budget, and until when
         _echo(f"waiting   {line}")
@@ -1150,7 +1154,8 @@ def status(root: Path | None, as_json: bool) -> None:
     digits = spend_digits(spent["total"], [spent[layer] for layer in shown])
     layers = [f"{layer} {_money(spent[layer], digits)}" + (f" of {_money(caps[layer])}" if caps[layer] is not None
                                                             else "") for layer in shown]
-    _echo(f"spent     today {_money(spent['total'], digits)}: {', '.join(layers)}")
+    _echo(f"spent     today {_money(spent['total'], digits)}: {', '.join(layers)}. Daily budgets reset at "
+          f"{resets:%H:%M %Z}.")
     for name in data["missing_keys"]:
         _echo(_key_line(name))
     for own in data["agent_keys"]:
@@ -1249,7 +1254,7 @@ def agents_list(root: Path | None, as_json: bool) -> None:
         return
     for row in data["agents"]:
         last = f"  last run {row['last_run']}" if row["last_run"] else ""
-        beat = ", ".join(row["heartbeat"]) or ("its subagents'" if row["role"] == "composer" else "none")
+        beat = ", ".join(row["heartbeat"]) or "its article's"  # a subagent runs when its article does
         _echo(f"{row['id']}  {row['role']} of {row['target']}  heartbeat {beat}{last}")
     for line in data["refused"]:
         _echo(f"refused  {line}")
@@ -1356,7 +1361,7 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
                     waiting.append(article_id)
                     continue
                 try:
-                    compiled = workspace.compile(lists, this=article_id, scheduled=True, only=only)
+                    compiled = workspace.compile(lists, this=article_id, scheduled=True, by_hand=True, only=only)
                 except BudgetSpent as error:
                     if isinstance(error, UnpricedModel):
                         raise
@@ -1742,8 +1747,8 @@ def archive(articles: tuple[str, ...], root: Path | None) -> None:
                    "serve --once, would run, and run and write nothing.")
 @_refusing
 def compile(article: str | None, root: Path | None, dry_run: bool) -> None:
-    """Rebuild one article now, with the agent that writes it, or each article of a collection, when what it reads
-    moved. The article is named by its id or its path under articles/, a collection by its folder."""
+    """Rebuild one article now, every part of it, whether or not what it reads moved, or each article of a collection.
+    The article is named by its id or its path under articles/, a collection by its folder."""
     if article is not None and not article:
         raise click.UsageError("Invalid value for '--article': give an article's id, its path under articles/, or a "
                                "collection's folder")
@@ -1864,12 +1869,8 @@ def _by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Compiled,
         return "fresh"
     if compiled.article is not None:
         _echo(f"wrote    {article}  articles/{article}.md")
-        refused = any(run.agent == agent.id and not run.id and run.status == "budget spent" for run in compiled.runs)
-        unpriced = refusal(workspace, agent.id) if refused else None  # the composer's own run did not start
-        unpriced = unpriced if isinstance(unpriced, UnpricedModel) else None
         for line in compiled.notes:  # its notes, as agents run says them
-            if unpriced is None or not line.startswith(REFUSED_PART.format(agent.id)):
-                _echo(f"warning  {article}: {line}")
+            _echo(f"warning  {article}: {line}")
         if did := counted(compiled.grounding):
             _echo(f"grounding {article}: {did}")
         if compiled.cleaned:  # each line of it kept on its run's line, as a pass keeps it
@@ -1877,9 +1878,6 @@ def _by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Compiled,
             _echo(f"cleaned  {article}: {made_safe(len(compiled.cleaned))}")
         if compiled.warning:
             _echo(f"warning  {compiled.warning}")
-        if unpriced is not None:  # no cap reached: it fails, as agents run and a pass say it
-            _echo(f"failed   {article}  {agent.id}: did not run, since {preview.said(workspace, unpriced)}")
-            return "failed"
         return "written"
     run = compiled.run
     if run is not None and run.status == "budget spent" and not run.id and not isinstance(

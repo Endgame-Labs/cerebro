@@ -1,5 +1,5 @@
-"""A composer with subagents, one of which hands in nothing on a run: what it wrote last lands beside a sibling's new
-draft, so its part is never left a bare heading. Fakes only."""
+"""An article built from parts, one of whose subagents hands in nothing on a run: what it wrote last lands beside a
+sibling's new draft, so its part is never left a bare heading. Fakes only."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from test_compile import BRIEF, JOINED, ByAgent, Fails, briefs, part, setup, workspace
+from test_compile import JOINED, ByAgent, Fails, briefs, part, setup, workspace
 
 from cerebro.article import Identity, body
 from cerebro.compile import compile_article
@@ -29,18 +29,17 @@ def again(tmp_path: Path, *names: str) -> None:
 
 def test_a_silent_subagent_keeps_its_text_beside_its_siblings_new_draft_over_three_passes(
         tmp_path: Path) -> None:
-    agents, store, _items, common = briefs(tmp_path)
+    agents, store, _items, common = briefs(tmp_path, JOINED)
     composer = agents["briefs/article"]
-    compile_article(composer, agent_run=runs(risks={"Risks": "Risks one [^r0]."}, people={"People": "People one [^r0]."},
-                                             article="## Verdict\n\nAlder holds [^r0]."), this=ARTICLE, **common)
-    assert body(store.article(ARTICLE)) == "## Verdict\n\nAlder holds [^r0]."
+    compile_article(composer, agent_run=runs(risks={"Risks": "Risks one [^r0]."}, people={"People": "People one [^r0]."}),
+                    this=ARTICLE, **common)
     again(tmp_path, "risks", "people")
-    second = compile_article(composer, agent_run=runs(risks={"Risks": "Risks two [^r0]."}, people="", article=""),
-                             this=ARTICLE, **common)
+    second = compile_article(composer, agent_run=runs(risks={"Risks": "Risks two [^r0]."}, people=""), this=ARTICLE,
+                             **common)
     assert body(store.article(ARTICLE)) == "## Risks\n\nRisks two [^r0].\n\n## People\n\nPeople one [^r0]."
     assert "People: empty, so it kept what it wrote last" in second.notes
-    third = compile_article(composer, agent_run=runs(risks={"Risks": "Risks two [^r0]."}, people="", article=""),
-                            this=ARTICLE, **common)
+    third = compile_article(composer, agent_run=runs(risks={"Risks": "Risks two [^r0]."}, people=""), this=ARTICLE,
+                            **common)
     assert third.skipped
     assert body(store.article(ARTICLE)) == "## Risks\n\nRisks two [^r0].\n\n## People\n\nPeople one [^r0]."
 
@@ -60,18 +59,17 @@ def test_when_every_subagent_hands_in_nothing_what_the_composer_wrote_stands_and
 
 
 def test_with_three_subagents_the_silent_middle_one_keeps_its_place(tmp_path: Path) -> None:
-    agents = workspace(tmp_path, {"briefs/article.md": BRIEF.replace("[risks, people]", "[risks, people, steps]"),
+    agents = workspace(tmp_path, {"briefs/article.md": JOINED.replace("[risks, people]", "[risks, people, steps]"),
                               "briefs/subagents/risks.md": part("Risks"), "briefs/subagents/people.md": part("People"),
                               "briefs/subagents/steps.md": part("Steps")})
     store, _items, _, common = setup(tmp_path)
     store.create(Identity(ARTICLE, "briefs", "Alder"))
     composer = agents["briefs/article"]
     compile_article(composer, agent_run=runs(risks={"Risks": "Risks one [^r0]."}, people={"People": "People one [^r0]."},
-                                             steps={"Steps": "Steps one [^r0]."},
-                                             article="## Verdict\n\nAlder holds [^r0]."), this=ARTICLE, **common)
+                                             steps={"Steps": "Steps one [^r0]."}), this=ARTICLE, **common)
     again(tmp_path, "risks", "people", "steps")
     second = compile_article(composer, agent_run=runs(risks={"Risks": "Risks two [^r0]."}, people="",
-                                                      steps={"Steps": "Steps two [^r0]."}, article=""),
+                                                      steps={"Steps": "Steps two [^r0]."}),
                              this=ARTICLE, **common)
     assert body(store.article(ARTICLE)) == ("## Risks\n\nRisks two [^r0].\n\n## People\n\nPeople one [^r0].\n\n"
                                          "## Steps\n\nSteps two [^r0].")
@@ -96,7 +94,7 @@ def test_kept_text_from_a_pass_that_failed_is_no_new_draft_so_what_the_composer_
 
 def test_a_kept_part_lands_with_the_time_its_text_was_written(tmp_path: Path) -> None:
     now = [datetime(2026, 11, 1, 9, tzinfo=UTC)]
-    agents, store, _items, common = briefs(tmp_path)
+    agents, store, _items, common = briefs(tmp_path, JOINED)
     common["clock"] = lambda: now[0]
 
     def timed(**by: Any) -> ByAgent:
@@ -104,15 +102,14 @@ def test_a_kept_part_lands_with_the_time_its_text_was_written(tmp_path: Path) ->
                         ScriptedRun(lambda p, said=said: said, clock=lambda: now[0]) for name, said in by.items()})
 
     composer = agents["briefs/article"]
-    compile_article(composer, agent_run=timed(risks={"Risks": "Risks one [^r0]."}, people={"People": "People one [^r0]."},
-                                              article="## Verdict\n\nAlder holds [^r0]."), this=ARTICLE, **common)
+    compile_article(composer, agent_run=timed(risks={"Risks": "Risks one [^r0]."}, people={"People": "People one [^r0]."}),
+                    this=ARTICLE, **common)
     now[0] = datetime(2026, 11, 1, 10, tzinfo=UTC)
-    again(tmp_path, "people")
-    compile_article(composer, agent_run=timed(people="", article=""), this=ARTICLE, **common)
+    again(tmp_path, "people")  # an edit runs every part
+    compile_article(composer, agent_run=timed(risks={"Risks": "Risks one [^r0]."}, people=""), this=ARTICLE, **common)
     now[0] = datetime(2026, 11, 1, 11, tzinfo=UTC)
     again(tmp_path, "risks", "people")
-    compile_article(composer, agent_run=timed(risks={"Risks": "Risks two [^r0]."}, people="", article=""), this=ARTICLE,
-                    **common)
+    compile_article(composer, agent_run=timed(risks={"Risks": "Risks two [^r0]."}, people=""), this=ARTICLE, **common)
     people = next(s for s in store.article(ARTICLE).compilations if s.heading == "People")
     assert people.text == "People one [^r0]." and people.started.startswith("2026-11-01T09")
 

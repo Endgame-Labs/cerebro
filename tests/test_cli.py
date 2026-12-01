@@ -221,8 +221,9 @@ def test_init_then_a_note_then_serve_once_then_status(tmp_path: Path, stand_ins:
     assert "facts     1 record read, 2 facts extracted" in passed.output, passed.output  # a first run in its build
     status = run("status", "--workspace", str(workspace))
     assert status.exit_code == 0, status.output
-    assert re.search(r"^spent     today \$\d+\.\d+: extraction \$\d+\.\d+ of \$20\.00, compilation \$\d+\.\d+ of \$25\.00$",
-                     status.output, re.MULTILINE), status.output  # the flag's cap, and the default of the other
+    spent = (r"^spent     today \$\d+\.\d+: extraction \$\d+\.\d+ of \$20\.00, compilation \$\d+\.\d+ of \$25\.00\. "
+             r"Daily budgets reset at 00:00 \S+\.$")  # the flag's cap, and the default of the other
+    assert re.search(spent, status.output, re.MULTILINE), status.output
     assert "facts     2 current, from 1 record: 2 from local\n" in status.output
     if template is None:
         assert "agents    none: write one with cerebro agents new <collection>/<name>" in passed.output
@@ -238,8 +239,8 @@ def test_init_then_a_note_then_serve_once_then_status(tmp_path: Path, stand_ins:
         # the report has nothing to read at the build, so it waits for the next pass, and status says why
         assert "agents    29 loaded" in status.output and "articles  accounts: 1, digests: 1\n" in status.output
         assert "skipped   reports/pipeline: compiles once its sources are distilled" in passed.output
-        assert re.search(r"^ran       reports/pipeline: waiting at \S+Z on no model: compiles once its sources are "
-                         r"distilled$", status.output, re.MULTILINE), status.output
+        assert re.search(r"^skipped   reports/pipeline at \S+Z: compiles once its sources are distilled$",
+                         status.output, re.MULTILINE), status.output
         index = (workspace / "articles" / "digests" / "index.md").read_text()
         assert "](../accounts/)" in index
         assert "working   3 articles in the working set" in status.output
@@ -300,6 +301,12 @@ def test_each_command_runs_on_a_new_workspace(tmp_path: Path, stand_ins: None) -
     assert status["missing_keys"] == ["FIREWORKS_API_KEY", "TYPESAFE_API_KEY"]  # the default decision model is Jev
     shown = run("status", "--workspace", workspace).output
     assert "articles  reports: 1" in shown and "FIREWORKS_API_KEY is not set" in shown
+    parts = tmp_path / "agents" / "projects" / "subagents"
+    parts.mkdir(parents=True)
+    (parts.parent / "article.md").write_text("---\nsubagents: [risks]\nheartbeat: [manual]\n---\nS.\n")
+    (parts / "risks.md").write_text("---\n---\nR.\n")
+    said = run("agents", "list", "--workspace", workspace).output.splitlines()
+    assert "projects/subagents/risks  subagent of projects  heartbeat its article's" in said  # it has none of its own
 
 
 def test_tell_decide_and_retract_run_through_tools(tmp_path: Path, stand_ins: None) -> None:

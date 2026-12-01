@@ -2,7 +2,6 @@
 evidence:
   - facts: { about: this, classes: [specification, quirk, warranty, field_value], window: last_365_days }
   - facts: { about: this, window: last_365_days }
-heartbeat: [change, manual]
 ---
 
 # Instructions

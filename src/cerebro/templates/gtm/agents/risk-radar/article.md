@@ -6,6 +6,7 @@ subagents:                       # files under subagents/ beside this one, each 
   - timing-and-budget
 evidence:
   - query: { from: accounts, id: this.linked }   # the account this brief is about, for its row
+heartbeat: [change, manual]
 ---
 
 A risk brief on one account whose next close falls in the next 60 days, for
