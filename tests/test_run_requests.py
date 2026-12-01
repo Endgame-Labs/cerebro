@@ -13,14 +13,17 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
 import pytest
 from suites.agent_run import AGENT, EVIDENCE
 from test_tokens import LOOPBACK, no_network  # noqa: F401  autouse: sockets reach 127.0.0.1 alone
 
+from cerebro import Cerebro, Record
 from cerebro.agent import Budget
 from cerebro.budget import METER, Meter, MeterTurn
+from cerebro.fakes import FakeConnector, FakeExtraction
 from cerebro.gateway import Gateway, Route
 from cerebro.models import cost, read_model
 from cerebro.run import PydanticRun
@@ -102,15 +105,19 @@ class _Answer(BaseHTTPRequestHandler):
 
 class _Claude(_Answer):
     """Claude's Messages API: keeps each request's body, then streams the hand-in, most of what it read from the
-    cache, or for 429 in the script, the refusal Claude gives once the account's spend limit is reached."""
+    cache, or answers a status in the script with Claude's error for it, and `spend` with the refusal Claude gives
+    once the account's spend limit is reached."""
 
     def do_POST(self) -> None:
         self.server.bodies.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
         step = self.server.script[min(self.server.asked, len(self.server.script) - 1)]
         self.server.asked += 1
-        if step == 429:
+        if step == "spend":
             return self._send(429, {"type": "error", "error": {"type": "rate_limit_error", "message": "scripted",
                                                               "details": {"error_code": "enforced_spend_limit_reached"}}})
+        if isinstance(step, int):
+            kind = {401: "authentication_error", 429: "rate_limit_error"}[step]
+            return self._send(step, {"type": "error", "error": {"type": kind, "message": "scripted"}})
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -196,7 +203,7 @@ def test_each_try_again_of_a_model_call_is_checked_against_the_spending_cap_befo
     ({"retries": 1}, {"retries": 0}, [429], 1, "failed"),
     ({}, None, ["cut", "steady"], 2, "done"),
     ({}, None, [401], 1, "refused"),
-    ({"claude": True}, None, [429], 1, "refused"),
+    ({"claude": True}, None, ["spend"], 1, "refused"),
 ])
 def test_a_failed_try_is_tried_again_up_to_the_agents_retries_then_its_jobs_unless_its_key_or_spend_is_refused(
         provider: Any, job: dict[str, int], own: dict[str, int] | None, script: list[Any], asked: int,
@@ -216,3 +223,37 @@ def test_a_run_on_claude_asks_for_its_effort_and_to_cache_what_each_turn_repeats
     assert body["thinking"] == {"type": "adaptive"} and body["output_config"] == {"effort": "high"}
     assert all("cache_control" in part for part in (body, body["system"][-1], body["tools"][-1]))
     assert (done.usage.cache_read_tokens, done.usage.cache_write_tokens) == (1000, 100)
+
+
+@pytest.mark.parametrize(("step", "asked", "stop"), [
+    (401, 1, "HTTP 401 at 09:00 UTC. Nothing more starts this pass: check the anthropic key"),
+    ("spend", 1, "HTTP 429 at 09:00 UTC. Nothing more starts this pass: add credit or raise your spend limit"),
+    (429, 2, None),
+])
+def test_a_refusal_on_the_providers_own_host_stops_the_pass_before_the_next_article_and_a_rate_limit_does_not(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: Any, asked: int, stop: str | None) -> None:
+    server = Provider([step], _Claude)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    monkeypatch.setattr("pydantic_ai.models.ALLOW_MODEL_REQUESTS", True)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "stand-in")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", f"http://{LOOPBACK}:{server.server_port}")  # its own host: no gateway
+    (tmp_path / "settings.yaml").write_text(
+        "models:\n  extraction: { provider: fireworks, model: glm-5p3-flash }\n"
+        "  decision: { provider: typesafe, model: jev-1.13.0 }\n"
+        "  compilation: { provider: anthropic, model: claude-opus-5-5, retries: 0 }\ncompile: { concurrency: 1 }\n")
+    (tmp_path / "agents" / "reports").mkdir(parents=True)
+    for name in ("daily", "weekly"):
+        (tmp_path / "agents" / "reports" / f"{name}.md").write_text(
+            "---\nevidence:\n  - query: { from: facts, source: notes }\n---\n\n# Output\n\n## Summary\n")
+    note = Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z", body="The review moved.")
+    try:
+        with Cerebro(tmp_path, extraction=FakeExtraction(), connectors=[FakeConnector("notes", [note])],
+                     clock=lambda: datetime(2026, 11, 17, 9, tzinfo=UTC)) as workspace:
+            result = workspace.run_once()
+    finally:
+        server.shutdown()
+        server.server_close()
+    said = result.stops[0] if result.stops else None
+    assert server.asked == len(result.failed) == asked and (said is None) == (stop is None)
+    assert stop is None or said.startswith(f"Model calls stopped: {LOOPBACK} refused an anthropic agent_run ") \
+        and stop in said

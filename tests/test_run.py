@@ -252,8 +252,8 @@ def test_a_held_hand_in_that_lands_after_the_run_failed_says_in_plain_words_that
         assert run.status == "done" and run.result is not None and run.result.text == "Uncited."
     assert malformed.note == ("it failed after its first hand-in (its hand-in was malformed, also after the turn that "
                               "asked for it again), so the text it handed in lands")  # not the library's words
-    assert refused.note.startswith("it failed after its first hand-in (the provider refused the call, for its key or "
-                                   "for payment due: ") and "status_code: 401" in refused.note
+    assert refused.note.startswith("it failed after its first hand-in (the provider refused the call, for its key, "
+                                   "for payment due or for a spend limit: ") and "status_code: 401" in refused.note
 
 
 def test_a_run_that_hands_in_nothing_even_after_the_turn_that_asks_fails() -> None:

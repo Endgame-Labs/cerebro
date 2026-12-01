@@ -7,7 +7,8 @@ insists on one. A header's value is text, `{ secret: name }`, read from the secr
 mapping of text values, sent as one JSON object; a provider's mapping is merged over the shared one. `{call}`,
 `{agent}` and `{run}` in a value are filled on each call, and a value whose placeholder has nothing to fill is left
 out. A host that refuses a call with a status in `STOP`, a refused key or payment due, stops the pass: no call starts
-after it until the next. Any other refusal fails that call alone.
+after it until the next. An agent run's refusal does so on the provider's own host too, as does a credit or spend limit
+the provider says is spent. Any other refusal fails that call alone.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ __all__ = ["NO_KEY", "SETTINGS_KEYS", "STOP", "Gateway", "ProvidersError", "Rout
 
 NO_KEY = "unused"  # the key sent through a gateway that holds the provider's key itself
 STOP = (401, 402, 403)  # a refused key or payment due, which every later call meets: a 400 is one bad request
+SPENT = "add credit or raise your spend limit at the provider"
 EXAMPLE = "http://gateway.example.internal:8769"
 PLACES = ("call", "agent", "run")
 TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")  # a header name, as HTTP spells one
@@ -64,7 +66,7 @@ class Route:
     base_url: str = ""
     headers: Mapping[str, str | Secret | Mapping[str, str]] = field(default_factory=dict)
     secret: Callable[[str], str] = _no_secret
-    stop: Callable[[str, int], None] = lambda said, status: None
+    stop: Callable[[str, str], None] = lambda said, advice: None
 
     def url(self, own: str) -> str:
         """`own`, a URL of the provider's, on this route's host, its path kept."""
@@ -93,11 +95,16 @@ class Route:
         sent = self.sent(call)
         return {**{k: v for k, v in own.items() if k.lower() not in {n.lower() for n in sent}}, **sent}
 
-    def refused(self, status: int, call: str) -> bool:
-        """Whether `status` means stop on this route, a gateway's: the first such refusal stops the pass."""
-        if not self.base_url or status not in STOP:
+    def refused(self, status: int, call: str, own: str = "", spent: bool = False) -> bool:
+        """Whether a refusal with HTTP `status` stops the pass, and stop it if so: a status in `STOP`, or with `spent`
+        a credit or spend limit the provider says is spent, from a gateway's host or, given `own`, the provider's URL,
+        from its own."""
+        host = self.base_url or (httpx.URL(own).host if own else "")
+        if not host or not (spent or status in STOP):
             return False
-        self.stop(f"{self.base_url} refused a {self.provider} {call} call with HTTP {status}", status)
+        a = "an" if self.provider[0] in "aeiou" else "a"
+        self.stop(f"{host} refused {a} {self.provider} {call} call with HTTP {status}",
+                  advice_for(status, None if self.base_url else f"the {self.provider} key") if status in STOP else SPENT)
         return True
 
 
@@ -122,12 +129,12 @@ class Gateway:
                        for name, route in routes.items()}
 
     def route(self, provider: str) -> Route:
-        return self.routes.get(provider) or Route(provider)
+        return self.routes.get(provider) or Route(provider, stop=self._refuse)
 
-    def _refuse(self, said: str, status: int) -> None:
+    def _refuse(self, said: str, advice: str) -> None:
         at = self.clock().astimezone(self.zone).strftime("%H:%M %Z")
-        self.said = self.said or (f"Model calls stopped: {said} at {at}. Nothing more starts this pass: "
-                                  f"{advice_for(status, None)}, and the next pass tries again.")
+        self.said = self.said or (f"Model calls stopped: {said} at {at}. Nothing more starts this pass: {advice}, and "
+                                  "the next pass tries again.")
 
     def refused_at(self, url: str, status: int, call: str) -> None:
         """Stop the pass when the host of `url`, a route's, refused a call with a status in `STOP`, for a caller that
@@ -138,7 +145,7 @@ class Gateway:
 
         route = next((r for r in self.routes.values() if r.base_url and origin(r.base_url) == origin(url)), None)
         if status in STOP and route is not None:
-            self._refuse(f"{route.base_url} refused a {call} call with HTTP {status}", status)
+            self._refuse(f"{route.base_url} refused a {call} call with HTTP {status}", advice_for(status, None))
 
     def check(self) -> None:
         """Refuse a call once a host refused one this pass, before it starts."""

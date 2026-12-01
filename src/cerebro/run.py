@@ -442,7 +442,7 @@ DECIDED_EMPTY = "it ended with an empty reply"  # a curator's, which hands in no
 FAILED_AFTER = "it failed after its first hand-in"  # then why, in brackets, and what of it lands
 OUTPUT_RETRIES = "Exceeded maximum output retries"  # the library's words, and the gate's, for hand-ins asked for again
 MALFORMED = "its hand-in was malformed, also after the turn that asked for it again"  # those words, plain
-REFUSED_CALL = "the provider refused the call, for its key or for payment due"
+REFUSED_CALL = "the provider refused the call, for its key, for payment due or for a spend limit"
 
 
 def _marked(agent: Agent, text: str, last: bool = False) -> str:
@@ -1444,7 +1444,8 @@ class PydanticRun(AgentRun):
         outputs: list[Any] = [ToolOutput(takes.handed, name=hand_in(agent), description=said[hand_in(agent)],
                                          max_retries=again),
                               ToolOutput(nothing, name=NOTHING, description=said[NOTHING]), TextOutput(spoke)]
-        loop = pydantic_ai.Agent(_provided(model, self.key, route, tries), instructions=told, retries={"output": again},
+        provided = _provided(model, self.key, route, tries)
+        loop = pydantic_ai.Agent(provided, instructions=told, retries={"output": again},
                                  output_type=outputs if writes else str, end_strategy="exhaustive",
                                  capabilities=[_guarded(room, takes, asked, self.masks, name)],
                                  tools=[_bounded(tool, room, self.masks) for tool in tools])
@@ -1492,9 +1493,10 @@ class PydanticRun(AgentRun):
                     result.note = str(error) + takes.kept(result)
             except Exception as error:  # noqa: BLE001 - any model or loop error ends the run, and what it spent counts
                 self._failed(result, error)
+                spent = isinstance(error, ModelQuotaExceededError)
                 if route is not None and isinstance(status := getattr(error, "status_code", None), int):
-                    route.refused(status, AGENT_CALL)
-                if getattr(error, "status_code", None) in STOP or isinstance(error, ModelQuotaExceededError):
+                    route.refused(status, AGENT_CALL, getattr(provided, "base_url", None) or "", spent)
+                if getattr(error, "status_code", None) in STOP or spent:
                     result.status = "refused"  # a refused key, or payment or a spend limit due: no retry helps
             except BaseException as error:  # an interrupt: what the turns made spent counts, then it goes on up
                 result.status, result.note = "stopped", f"stopped by {type(error).__name__}"
