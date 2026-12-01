@@ -14,7 +14,7 @@ uv tool install .
 
 ```text
 $ cerebro version
-cerebro 0.1.5
+cerebro 0.1.6
 ```
 
 ## 2. Make a workspace
