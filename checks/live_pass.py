@@ -20,6 +20,7 @@ or FAIL with every reason. It never prints a key. It passes only when:
 
 from __future__ import annotations
 
+import argparse
 import os
 import re
 import sys
@@ -97,9 +98,11 @@ def show(n: int, result: PassResult) -> None:
         print(f"  warning {line}")
 
 
-def main() -> int:
-    provider, _, model = sys.argv[sys.argv.index("--compilation") + 1].partition(":") if "--compilation" in sys.argv \
-        else ("", "", "")
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--compilation", metavar="PROVIDER:MODEL", default="",
+                        help="write on this model in place of the default, such as anthropic:claude-opus-5-5")
+    provider, _, model = parser.parse_args(argv).compilation.partition(":")
     needs = ["FIREWORKS_API_KEY", "TYPESAFE_API_KEY", *([PROVIDERS[provider].variable] if provider else [])]
     if missing := [name for name in needs if not os.environ.get(name)]:
         print(f"skip: set {' and '.join(missing)}")
