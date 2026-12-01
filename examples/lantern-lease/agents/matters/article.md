@@ -1,6 +1,6 @@
 ---
 evidence:
-  - query: { from: facts }
+  - query: { from: facts, about: this }
   - articles: [this.linked]
 heartbeat: [change]
 ---

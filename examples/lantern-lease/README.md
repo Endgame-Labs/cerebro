@@ -35,7 +35,7 @@ cerebro serve --once
 cerebro eval evals/handoff.yaml
 ```
 
-The packet ends on 20 November 2026, so `CEREBRO_TODAY` makes that day today, and the first run's 14 days hold its newest documents. `--yes` takes what the first run's list ticks. Decide anything it leaves with `cerebro review`. The two passes after it read the whole packet, so each article links what it should.
+The packet ends on 20 November 2026, so `CEREBRO_TODAY` makes that day today, and the first run's 14 days hold its newest documents. `--yes` takes what the first run's list ticks, and the first run writes the four articles from those documents. Decide anything it leaves with `cerebro review`. The two passes after it read the whole packet, so each article links what it should.
 
 ## What you can try
 

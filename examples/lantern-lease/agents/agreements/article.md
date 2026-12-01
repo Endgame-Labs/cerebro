@@ -1,6 +1,6 @@
 ---
 evidence:
-  - query: { from: facts }
+  - query: { from: facts, about: this }
 heartbeat: [change]
 ---
 
@@ -11,7 +11,7 @@ Give each term once. Leave client action limits and detailed receipt accounts to
 Lead with the operative terms, then explain only the history needed to distinguish their authority.
 Give the operative roof allocation, renewal deadline, and delivery conditions, then distinguish the
 unsigned proposal and corrected register. Keep notice receipt separate from the agreed deadline.
-Set execution_state with override to the supported execution state of the lease as amended.
+Set execution_state with override to one word, executed or unsigned, for the lease as amended.
 Set notice_due to the signed notice deadline in YYYY-MM-DD form, not the disputed receipt date.
 Every sentence cites a fact. Attribute disputed assertions to their speaker.
 Read all document states together: a later date alone does not make an unsigned proposal govern.

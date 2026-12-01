@@ -2,6 +2,10 @@
 
 What changed in each release, newest first.
 
+## 0.1.6
+
+- **The lantern-lease example writes nothing on its first run.** Its writers now read their article's facts with `about: this`, so the first run writes all four articles from the packet's last 14 days, and the next pass reads the rest. The agreement's writer sets `execution_state` to one word, so the README's query finds it.
+
 ## 0.1.5
 
 - **A fact the facts layer found out of date reads `retracted`.** Each fact now reads the status Factoid gives it. A fact a later fact took the place of reads `superseded`, `ended` or `corrected`. A fact another one disagrees with reads `contradicted` and still stands, so a query, a `read` and an article's count of facts keep it. A fact only an earlier save of its record gave reads `replaced`, where it read `superseded`, and a reply gives when it was replaced as `replaced_at`, in place of `superseded_at` and `revision`. The writer and the judge see each status, and the judge is told that a fact that no longer holds backs only what was.
