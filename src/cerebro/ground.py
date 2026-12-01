@@ -42,8 +42,8 @@ from .evidence import CITE
 from .facts import REPLACED, Fact, earlier_save, stated_on
 from .models import Answer, Decider, DecisionError, DecisionTooLarge, Score
 
-__all__ = ["CONTRACT", "FLOOR", "MARK", "SCALE", "UNSUPPORTED", "Editor", "Judge", "Verdict", "bounded_quote",
-           "citation_of", "counted", "fields_of", "own_sides", "quote_for", "quote_line", "quote_named",
+__all__ = ["CONTRACT", "FLOOR", "MARK", "SCALE", "UNSUPPORTED", "Editor", "Judge", "Verdict", "abbreviated",
+           "bounded_quote", "citation_of", "counted", "fields_of", "own_sides", "quote_for", "quote_line", "quote_named",
            "split_sentences", "stated_on", "tallied", "unmarked"]
 
 FLOOR = 0.6  # `min_grounding` when neither the agent file nor settings.yaml sets one
@@ -386,7 +386,9 @@ def _skip_lead(text: str) -> int:
     return n
 
 
-def _abbreviated(text: str) -> bool:
+def abbreviated(text: str) -> bool:
+    """Whether the words before a period end in an abbreviation, as `Inc` or `a.m`, or an initial, as the `J` of
+    `J. Doe`."""
     fields = text.split()
     if not fields:
         return False
@@ -432,7 +434,7 @@ def split_sentences(body: str, start: int = 0, end: int | None = None) -> list[_
             continue
         if not ends and rest and (rest[0].islower() or (rest[0].isdigit() and not ENUMERATOR_START.match(rest))):
             continue
-        if c == "." and (_abbreviated(text[begin:i - 1]) or ENUMERATOR.match(text[begin:i - 1].strip())):
+        if c == "." and (abbreviated(text[begin:i - 1]) or ENUMERATOR.match(text[begin:i - 1].strip())):
             continue
         k = j
         while m := CITE.match(rest := text[k:].lstrip(SPACES)):  # the citations right after it are its own
