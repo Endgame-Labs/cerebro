@@ -659,7 +659,8 @@ def test_a_build_whose_reads_the_extraction_cap_held_back_reads_them_on_the_next
 
 def test_a_writer_with_nothing_to_read_at_the_first_build_asks_no_model_and_waits_for_the_next_pass(
         tmp_path: Path) -> None:
-    admit = {**ADMITS[0][1], "frontmatter": {"title": "Alder Works", "identity": {"domain": ["nowhere.example"]}}}
+    admit = {**ADMITS[0][1], "frontmatter": {"title": "Alder Works", "identity": {"domain": ["nowhere.example"]},
+                                             "instructions": "Lead with the renewal."}}  # context, not evidence
     script = Script({"things/curator": [("admit", admit)]})
     with open_it(lay_out_workspace(tmp_path), script) as workspace:
         out = run(workspace, choose=lambda pile: settled(pile, {row.id for row in pile.rows()}))

@@ -878,10 +878,11 @@ UNREAD_YET = "compiles once its sources are distilled"
 
 
 def unread_yet(store: Store, evidence: list[Evidence]) -> bool:
-    """Whether a writer waits at a first run's build, with no model call: every line it reads came back empty, as
-    before its sources are read, so the next pass runs it once they are."""
+    """Whether a writer waits at a first run's build, with no model call: every line of its evidence came back empty,
+    as before its sources are read, whatever people left for it, so the next pass runs it once they are."""
     session = store.state(FIRST_RUN_KEY)
-    return isinstance(session, dict) and session.get("status") == BUILDING and not any(e.items for e in evidence)
+    return isinstance(session, dict) and session.get("status") == BUILDING and \
+        not any(e.items for e in evidence if e.heading != INBOX)
 
 
 def _lands(run: Run, stands: bool) -> bool:
