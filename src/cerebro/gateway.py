@@ -6,9 +6,10 @@ keeps the provider's own path; with one set, the provider's key is optional, and
 insists on one. A header's value is text, `{ secret: name }`, read from the secrets store when a call is made, or a
 mapping of text values, sent as one JSON object; a provider's mapping is merged over the shared one. `{call}`,
 `{agent}` and `{run}` in a value are filled on each call, and a value whose placeholder has nothing to fill is left
-out. A host that refuses a call with a status in `STOP`, a refused key or payment due, stops the pass: no call starts
-after it until the next. An agent run's refusal does so on the provider's own host too, as does a credit or spend limit
-the provider says is spent. Any other refusal fails that call alone.
+out. A host that refuses a call with a status in `STOP`, a refused key or payment due, stops that host for the pass: no
+call bound for it starts until the next, and calls to other hosts go on. A gateway's host carries every provider routed
+to it. An agent run's refusal stops the provider's own host too, as does a credit or spend limit the provider says is
+spent. Any other refusal fails that call alone.
 """
 
 from __future__ import annotations
@@ -66,7 +67,7 @@ class Route:
     base_url: str = ""
     headers: Mapping[str, str | Secret | Mapping[str, str]] = field(default_factory=dict)
     secret: Callable[[str], str] = _no_secret
-    stop: Callable[[str, str], None] = lambda said, advice: None
+    stop: Callable[[str, str, str, str], None] = lambda provider, host, said, advice: None
 
     def url(self, own: str) -> str:
         """`own`, a URL of the provider's, on this route's host, its path kept."""
@@ -96,14 +97,16 @@ class Route:
         return {**{k: v for k, v in own.items() if k.lower() not in {n.lower() for n in sent}}, **sent}
 
     def refused(self, status: int, call: str, own: str = "", spent: bool = False) -> bool:
-        """Whether a refusal with HTTP `status` stops the pass, and stop it if so: a status in `STOP`, or with `spent`
-        a credit or spend limit the provider says is spent, from a gateway's host or, given `own`, the provider's URL,
-        from its own."""
-        host = self.base_url or (httpx.URL(own).host if own else "")
-        if not host or not (spent or status in STOP):
+        """Whether a refusal with HTTP `status` stops its host for the pass, and stop it if so: a status in `STOP`, or
+        with `spent` a credit or spend limit the provider says is spent, from a gateway's host or, given `own`, the
+        provider's URL, from its own."""
+        at = self.base_url or own
+        if not at or not (spent or status in STOP):
             return False
         a = "an" if self.provider[0] in "aeiou" else "a"
-        self.stop(f"{host} refused {a} {self.provider} {call} call with HTTP {status}",
+        self.stop(self.provider, httpx.URL(at).host,
+                  f"{self.base_url or httpx.URL(own).host} refused {a} {self.provider} {shown_call(call)} call with "
+                  f"HTTP {status}",
                   advice_for(status, None if self.base_url else f"the {self.provider} key") if status in STOP else SPENT)
         return True
 
@@ -118,23 +121,26 @@ def _fill(value: str, filled: Mapping[str, str]) -> str | None:
 
 
 class Gateway:
-    """Each provider's route, and the refusal that stops the pass, once a host gave one. `clock` and `zone` time the
-    stop line, as the cap's stop line is timed."""
+    """Each provider's route, and each host that refused a call this pass, with its stop line. `clock` and `zone` time
+    the stop line, as the cap's stop line is timed."""
 
     def __init__(self, routes: Mapping[str, Route], clock: Callable[[], datetime], zone: tzinfo,
                  secret: Callable[[str], str] = _no_secret):
-        self.said = ""
+        self.stopped: dict[str, str] = {}  # each host that refused a call this pass, and its stop line
         self.clock, self.zone = clock, zone
         self.routes = {name: Route(name, route.base_url, route.headers, secret, self._refuse)
                        for name, route in routes.items()}
+        # the host each provider's calls go to: its route's, else its own, known once that host refused one
+        self.hosts = {name: httpx.URL(route.base_url).host for name, route in self.routes.items() if route.base_url}
 
     def route(self, provider: str) -> Route:
         return self.routes.get(provider) or Route(provider, stop=self._refuse)
 
-    def _refuse(self, said: str, advice: str) -> None:
+    def _refuse(self, provider: str, host: str, said: str, advice: str) -> None:
         at = self.clock().astimezone(self.zone).strftime("%H:%M %Z")
-        self.said = self.said or (f"Model calls stopped: {said} at {at}. Nothing more starts this pass: {advice}, and "
-                                  "the next pass tries again.")
+        self.hosts[provider] = host
+        self.stopped.setdefault(host, f"Model calls stopped: {said} at {at}. Nothing more goes to {host} this pass: "
+                                      f"{advice}, and the next pass tries again.")
 
     def refused_at(self, url: str, status: int, call: str) -> None:
         """Stop the pass when the host of `url`, a route's, refused a call with a status in `STOP`, for a caller that
@@ -145,12 +151,19 @@ class Gateway:
 
         route = next((r for r in self.routes.values() if r.base_url and origin(r.base_url) == origin(url)), None)
         if status in STOP and route is not None:
-            self._refuse(f"{route.base_url} refused a {call} call with HTTP {status}", advice_for(status, None))
+            self._refuse(route.provider, httpx.URL(url).host, f"{route.base_url} refused a {call} call with HTTP "
+                         f"{status}", advice_for(status, None))
 
-    def check(self) -> None:
-        """Refuse a call once a host refused one this pass, before it starts."""
-        if self.said:
-            raise CallRefused(self.said)
+    def check(self, provider: str = "", url: str = "") -> None:
+        """Refuse a call before it starts when the host it is bound for, `url`'s, else `provider`'s, refused one this
+        pass."""
+        if line := self.stopped.get(httpx.URL(url).host if url else self.hosts.get(provider, "")):
+            raise CallRefused(line)
+
+
+def shown_call(call: str) -> str:
+    """A call's name as a person reads it: `agent run`, where a header carries `agent_run`."""
+    return call.replace("_", " ")
 
 
 def calls_go_to(settings: Mapping[str, Any]) -> dict[str, list[str]]:

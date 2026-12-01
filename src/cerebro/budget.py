@@ -114,7 +114,7 @@ class BudgetSpent(CerebroError):
 
 
 class CallRefused(BudgetSpent):
-    """A host model calls go through refused one for its key or for payment due: the pass starts no more of them."""
+    """A host refused a model call for its key, for payment due or for a spend limit: the pass sends it no more."""
 
 
 class RoundCut(BudgetSpent):
@@ -438,11 +438,12 @@ class Ledger:
     workspace's own, which `serve` sets again as it reads settings.yaml. A row counts on the day its time falls on in
     the zone in force when it is read, so after an edit every row counts on its day in the new zone."""
 
-    def __init__(self, store: Store, caps: Caps, refused: Callable[[], None] = lambda: None, zone: tzinfo = UTC):
+    def __init__(self, store: Store, caps: Caps, refused: Callable[[str], None] = lambda provider: None,
+                 zone: tzinfo = UTC):
         self.store = store
         self.caps = caps
         self.zone = zone
-        self.refused = refused  # raises `CallRefused` once a host model calls go through refused one this pass
+        self.refused = refused  # raises `CallRefused` once the host a provider's calls go to refused one this pass
         self._lock = threading.Lock()
         self.recorded = 0  # the calls and runs this ledger kept the cost of: what its command paid for
         self._seq = 0  # the last row of the log read
@@ -489,12 +490,12 @@ class Ledger:
 
     def check(self, layer: str, at: datetime, model: ModelSpec | None = None) -> None:
         """Refuse a call `layer` would start at `at`: `BudgetSpent` past a cap, `UnpricedModel` for a model with no
-        known price while a cap is set. With no cap, nothing is refused but a call inside an agent's run on a
+        known price while a cap is set, `CallRefused` once the host `model`'s calls go to refused one. With no cap, nothing is refused but a call inside an agent's run on a
         workspace whose serve is stopping, `Stopped`. A call outside a run, such as a request's own, is not: a request
         has the stop's wait to answer."""
         if _UNDER.get() is not None and stopping(self.store):
             raise Stopped(f"serve is stopping, so no {layer} model call starts: it runs on a later pass")
-        self.refused()
+        self.refused(model.provider if model is not None else "")
         cap = self.caps.of(_layer(layer))
         day = self.day(at)
         if cap is None:

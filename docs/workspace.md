@@ -79,7 +79,7 @@ cerebro secrets set anthropic
 
 A model call that times out, hits a rate limit or meets a server error is tried again, 3 times by default. Extraction does not try again a call the provider answers with HTTP 408.
 
-A refused key is never tried again, and neither is a credit balance or spend limit the provider says is spent, even when it sends that as a rate limit. When an article's run meets either, nothing more starts that pass, and the next pass tries again.
+A refused key is never tried again, and neither is a credit balance or spend limit the provider says is spent, even when it sends that as a rate limit. When an article's run meets either, no more calls go to that host until the next pass, and calls to other hosts go on. Through a gateway, that host is the gateway's.
 
 To change how many times a job's calls are tried again, add `retries` to its model in `settings.yaml`:
 

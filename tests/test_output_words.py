@@ -960,11 +960,11 @@ def test_the_lines_a_failed_model_call_says_for_a_refused_key_and_any_other_stat
                                   route=gateway.route("typesafe") if gateway else None)
             with pytest.raises(DecisionError) as refused:
                 decider.decide("The sky is blue.", {"q": YesNo("Is the sky blue?")})
-            seen += [str(refused.value), gateway.said if gateway else ""]
+            seen += [str(refused.value), *(gateway.stopped.values() if gateway else ())]
     for status, spent in ((401, False), (429, True)):  # a refusal on the provider's own host, which also stops it
         own = Gateway({}, lambda: datetime(2026, 11, 18, 9, tzinfo=UTC), UTC)
         own.route("anthropic").refused(status, "agent_run", "https://api.anthropic.com", spent)
-        seen.append(own.said)
+        seen += own.stopped.values()
     for n, gateway in enumerate((None, through("fireworks"))):
         (tmp_path / str(n)).mkdir()
         handler, models = on_factoid(tmp_path / str(n), gateway)

@@ -797,7 +797,7 @@ class _Bounded(httpx.BaseTransport):
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         if self.gateway is not None:
-            self.gateway.check()
+            self.gateway.check(url=str(request.url))
         try:
             response = self.inner.handle_request(request)
         except httpx.TransportError as error:

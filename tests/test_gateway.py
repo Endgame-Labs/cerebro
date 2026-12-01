@@ -192,10 +192,11 @@ def test_a_refused_key_through_base_url_is_one_request_says_no_secret_it_echoes_
         todo = "payment is due at the provider" if status == 402 else "check providers in settings.yaml"
         tail = {"decision": f": {todo}", "facts layer": f": {todo}; the record is tried again next pass"}
         assert road not in tail or said.partition(". The reply said: ")[0].endswith(tail[road]), said
-        assert workspace.gateway.said.startswith(f"Model calls stopped: {HOST} refused a ")
-        assert f"HTTP {status} at 09:00 UTC. Nothing more starts this pass: {todo}, and" in workspace.gateway.said
-        with pytest.raises(CallRefused):
-            workspace.ledger.check("compilation", NOW)
+        [stop] = workspace.gateway.stopped.values()
+        assert stop.startswith(f"Model calls stopped: {HOST} refused a ")
+        assert f"HTTP {status} at 09:00 UTC. Nothing more goes to gateway.example.internal this pass: {todo}, and" in stop
+        with pytest.raises(CallRefused):  # the gateway carries every provider: a compile's call stops too
+            workspace.ledger.check("compilation", NOW, COMPILE)
 
 
 @pytest.mark.parametrize(("road", "status", "said"), [
@@ -220,9 +221,9 @@ def test_a_400_or_a_redirect_through_base_url_fails_that_call_alone_and_the_next
         line = str(failed.value)
         assert len(gateway.sent) == 1 and f"HTTP {status}" in line and line.endswith(said), line
         gateway.status = 0
-        workspace.ledger.check("compilation", NOW)
+        workspace.ledger.check("compilation", NOW, COMPILE)
         call(workspace)
-        assert len(gateway.sent) > 1 and workspace.gateway.said == ""
+        assert len(gateway.sent) > 1 and workspace.gateway.stopped == {}
 
 
 def test_a_refused_pass_stops_after_one_request_with_its_stop_line_and_never_prints_the_secret_header(
@@ -239,7 +240,8 @@ def test_a_refused_pass_stops_after_one_request_with_its_stop_line_and_never_pri
     stops = [line for line in done.output.splitlines() if line.startswith("Model calls stopped:")]
     assert len(gateway.sent) == 1 and gateway.sent[0][1]["x-example-key"] == VALUE
     assert stops == [(f"Model calls stopped: {HOST} refused a facts layer call with HTTP 403 at 09:00 UTC. Nothing "
-                      "more starts this pass: check providers in settings.yaml, and the next pass tries again.")]
+                      "more goes to gateway.example.internal this pass: check providers in settings.yaml, and the next "
+                      "pass tries again.")]
     assert VALUE not in done.output, done.output
 
 

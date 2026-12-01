@@ -25,6 +25,7 @@ from cerebro.agent import Budget
 from cerebro.budget import METER, Meter, MeterTurn
 from cerebro.fakes import FakeConnector, FakeExtraction
 from cerebro.gateway import Gateway, Route
+from cerebro.held import pass_first_run
 from cerebro.models import cost, read_model
 from cerebro.run import PydanticRun
 
@@ -229,35 +230,63 @@ def test_a_run_on_claude_asks_for_its_effort_and_to_cache_what_each_turn_repeats
     assert (done.usage.cache_read_tokens, done.usage.cache_write_tokens) == (1000, 100)
 
 
-@pytest.mark.parametrize(("step", "asked", "stop"), [
-    (401, 1, "HTTP 401 at 09:00 UTC. Nothing more starts this pass: check the anthropic key"),
-    ("spend", 1, "HTTP 429 at 09:00 UTC. Nothing more starts this pass: add credit or raise your spend limit"),
-    (429, 2, None),
-])
-def test_a_refusal_on_the_providers_own_host_stops_the_pass_before_the_next_article_and_a_rate_limit_does_not(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: Any, asked: int, stop: str | None) -> None:
+def _on_claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: Any) -> Provider:
+    """A workspace at `tmp_path` that writes on Claude's stand-in, at its own host with no gateway, answering `step`,
+    one try a call, one run at a time."""
     server = Provider([step], _Claude)
     threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
     monkeypatch.setattr("pydantic_ai.models.ALLOW_MODEL_REQUESTS", True)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "stand-in")
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", f"http://{LOOPBACK}:{server.server_port}")  # its own host: no gateway
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", f"http://{LOOPBACK}:{server.server_port}")
     (tmp_path / "settings.yaml").write_text(
         "models:\n  extraction: { provider: fireworks, model: glm-5p3-flash }\n"
         "  decision: { provider: typesafe, model: jev-1.13.0 }\n"
         "  compilation: { provider: anthropic, model: claude-opus-5-5, retries: 0 }\ncompile: { concurrency: 1 }\n")
+    return server
+
+
+NOTE = Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z", body="The review moved.")
+WRITER = "---\nevidence:\n  - query: { from: facts, source: notes }\n---\n\n# Output\n\n## Summary\n"
+NOW = datetime(2026, 11, 17, 9, tzinfo=UTC)
+
+
+def test_a_curators_refused_key_on_claude_leaves_extraction_on_fireworks_to_run_in_the_same_pass(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    server = _on_claude(tmp_path, monkeypatch, 401)
+    for folder in ("things", "reports"):
+        (tmp_path / "agents" / folder).mkdir(parents=True)
+    (tmp_path / "agents" / "things" / "curator.md").write_text("---\nheartbeat: [change]\n---\nKeep things.\n")
+    (tmp_path / "agents" / "reports" / "daily.md").write_text(WRITER)  # its line reads the note
+    try:
+        with Cerebro(tmp_path, extraction=FakeExtraction(), connectors=[FakeConnector("notes", [NOTE])],
+                     clock=lambda: NOW) as workspace:
+            pass_first_run(workspace.store, "2026-11-10T09:00:00Z")  # past it, a curator holds no record unread
+            result = workspace.run_once()
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert server.asked == 1 and "things/curator" in result.failed and result.extracted == 1
+
+
+@pytest.mark.parametrize(("step", "asked", "stop"), [
+    (401, 1, "HTTP 401 at 09:00 UTC. Nothing more goes to 127.0.0.1 this pass: check the anthropic key"),
+    ("spend", 1, "HTTP 429 at 09:00 UTC. Nothing more goes to 127.0.0.1 this pass: add credit or raise your spend limit"),
+    (429, 2, None),
+])
+def test_a_refusal_on_the_providers_own_host_stops_the_pass_before_the_next_article_and_a_rate_limit_does_not(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: Any, asked: int, stop: str | None) -> None:
+    server = _on_claude(tmp_path, monkeypatch, step)
     (tmp_path / "agents" / "reports").mkdir(parents=True)
     for name in ("daily", "weekly"):
-        (tmp_path / "agents" / "reports" / f"{name}.md").write_text(
-            "---\nevidence:\n  - query: { from: facts, source: notes }\n---\n\n# Output\n\n## Summary\n")
-    note = Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z", body="The review moved.")
+        (tmp_path / "agents" / "reports" / f"{name}.md").write_text(WRITER)
     try:
-        with Cerebro(tmp_path, extraction=FakeExtraction(), connectors=[FakeConnector("notes", [note])],
-                     clock=lambda: datetime(2026, 11, 17, 9, tzinfo=UTC)) as workspace:
+        with Cerebro(tmp_path, extraction=FakeExtraction(), connectors=[FakeConnector("notes", [NOTE])],
+                     clock=lambda: NOW) as workspace:
             result = workspace.run_once()
     finally:
         server.shutdown()
         server.server_close()
     said = result.stops[0] if result.stops else None
     assert server.asked == len(result.failed) == asked and (said is None) == (stop is None)
-    assert stop is None or said.startswith(f"Model calls stopped: {LOOPBACK} refused an anthropic agent_run ") \
+    assert stop is None or said.startswith(f"Model calls stopped: {LOOPBACK} refused an anthropic agent run ") \
         and stop in said
