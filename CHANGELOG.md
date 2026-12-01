@@ -2,7 +2,7 @@
 
 What changed in each release, newest first.
 
-## 0.1.6 (unreleased)
+## 0.1.6
 
 - **Every run on Claude fails.** Cerebro now installs the Anthropic library, so compilation on `provider: anthropic` runs, and `init` can prove a Claude key. Before, each run on Claude failed for want of it, and so did the key's proof.
 - **`effort` does nothing on Claude.** A model's `effort` now sets Claude's own effort, with its thinking on. `none` thinks as little as the model allows, which on a model that always thinks is `low`. An older model, such as Haiku 4.5, takes a thinking budget in place of effort.
