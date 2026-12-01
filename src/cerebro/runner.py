@@ -2287,9 +2287,10 @@ def _settle(workspace: Cerebro, turn: _Turn, article: str, compiled: Any, error:
         if compiled.rendered:
             result.notices.append(f"{article}: wrote {', '.join(compiled.rendered)} with no model, as its rendered: "
                                   "key says")
-        if compiled.waiting == UNREAD_YET:
+        if compiled.waiting == UNREAD_YET:  # its period stays due for it, as for a run a cap held
             result.unread_yet.append(article)
             result.skipped[article] = UNREAD_YET
+            turn.held, turn.left[article] = True, "whole"
         if compiled.waiting:
             turn.waits = compiled.waiting
         else:

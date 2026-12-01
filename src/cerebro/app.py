@@ -1222,7 +1222,8 @@ class Cerebro:
             "sources": sorted(self.connectors),
             "facts_layer": self.extraction is not None,
             "facts": self._facts_status(),
-            "last_runs": {a.id: {k: last[a.id].get(k) for k in ("status", "ended_at", "model", "tool_calls", "note")}
+            "last_runs": {a.id: {k: last[a.id].get(k)
+                                 for k in ("status", "target", "ended_at", "model", "tool_calls", "note")}
                           for a in self.agents if a.id in last},
             "articles": articles,
             "pending": [who.id for who in waits],

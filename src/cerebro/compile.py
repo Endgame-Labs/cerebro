@@ -779,10 +779,12 @@ def compile_article(agent: Agent, *, lookup: Lookup, store: Store, agent_run: Ag
         return Compiled(None, current, skipped=True, waiting=why, left_alone=why)
     grounding = _Grounding(article, lookup=lookup, root=root, ledger=ledger, clock=clock, decider=decider,
                            decision=decision, zone=zone, floor=min_grounding)
+    session = store.state(FIRST_RUN_KEY)
     c = _Compile(lookup=lookup, store=store, agent_run=agent_run, root=root, functions=functions,
                  agent_tools=agent_tools, workspace=workspace, ledger=ledger, model=model, clock=clock, grounding=grounding,
                  scheduled=scheduled, hold=hold, by_hand=by_hand, starter=starter, zone=zone, sources=sources,
-                 judge=keep_judge(decider, store, clock, ledger, decision, root), taken_back=taken_back)
+                 judge=keep_judge(decider, store, clock, ledger, decision, root), taken_back=taken_back,
+                 first_build=not by_hand and isinstance(session, dict) and session.get("status") == BUILDING)
     if agent.role == "composer":
         compiled = _Composing(c, agent, article, _subagents(agent, subagents), subagents, only).compose()
     else:
@@ -824,6 +826,7 @@ class _Compile:
     sources: Mapping[str, Connector] | None  # the connectors a `sql` line reads
     judge: DecisionKeepJudge | None  # what cuts an `articles` line with `keep`
     taken_back: bool  # the article cites what a caller took back since its agent last ran there
+    first_build: bool  # a run of a first run's build, not a person's ask: a writer with nothing read yet waits
 
     def gather(self, agent: Agent, article: str, writers: list[str], now: datetime) -> list[Evidence]:
         """What a run reads: the agent's evidence on `article`, then what people left for it, which counts in its digest
@@ -868,8 +871,8 @@ def _single(c: _Compile, agent: Agent, article: str, descriptions: Mapping[str, 
         return Compiled(None, current, skipped=True, rendered=drew)
     if status == "waiting":
         return Compiled(None, current, skipped=True, waiting=why)
-    if unread_yet(store, evidence):
-        _no_model_row(store, agent, article, "waiting", stamp(clock()), UNREAD_YET)
+    if c.first_build and unread_yet(evidence):
+        _no_model_row(store, agent, article, "skipped", stamp(clock()), UNREAD_YET)
         return Compiled(None, current, skipped=True, waiting=UNREAD_YET, rendered=drew)
     return _write(c, agent, article, evidence, owned, bool(drew), others)
 
@@ -877,12 +880,10 @@ def _single(c: _Compile, agent: Agent, article: str, descriptions: Mapping[str, 
 UNREAD_YET = "compiles once its sources are distilled"
 
 
-def unread_yet(store: Store, evidence: list[Evidence]) -> bool:
-    """Whether a writer waits at a first run's build, with no model call: every line of its evidence came back empty,
-    as before its sources are read, whatever people left for it, so the next pass runs it once they are."""
-    session = store.state(FIRST_RUN_KEY)
-    return isinstance(session, dict) and session.get("status") == BUILDING and \
-        not any(e.items for e in evidence if e.heading != INBOX)
+def unread_yet(evidence: list[Evidence]) -> bool:
+    """Whether every line of a writer's evidence came back empty, whatever people left for it: at a first run's build,
+    before its sources are read, it waits with no model call, and the next pass runs it once they are."""
+    return not any(e.items for e in evidence if e.heading != INBOX)
 
 
 def _lands(run: Run, stands: bool) -> bool:
@@ -1368,11 +1369,11 @@ class _Composing:
         waits = not c.scheduled and not c.by_hand
         backing = {n: why for n in stale
                    if waits and (why := _backs_off(store, subs[n], article, self.stamps[n], self.now))}
-        self.stale = [n for n in stale if n not in backing and not unread_yet(store, self.parts[n])]
+        self.stale = [n for n in stale if n not in backing and not (c.first_build and unread_yet(self.parts[n]))]
         if backing:  # a subagent's run failed on this evidence, and the article's run waits with it as a whole
             return Compiled(None, self.current, skipped=True, waiting=next(iter(backing.values())))
-        if not self.stale and stale and unread_yet(store, self.lead):  # no part and nothing of its own to read
-            _no_model_row(store, composer, article, "waiting", stamp(self.now), UNREAD_YET)
+        if c.first_build and not self.stale and stale and unread_yet(self.lead):  # no part and nothing of its own to read
+            _no_model_row(store, composer, article, "skipped", stamp(self.now), UNREAD_YET)
             return Compiled(None, self.current, skipped=True, waiting=UNREAD_YET)
         if waits and not self.stale and due and (why := _backs_off(store, composer, article, own_stamp, self.now)):
             return Compiled(None, self.current, skipped=True, waiting=why)  # its own run failed on this: it waits

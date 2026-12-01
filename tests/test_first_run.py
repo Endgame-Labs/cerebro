@@ -637,13 +637,15 @@ def test_a_build_a_stop_cut_short_goes_on_at_the_next_run_without_the_list(tmp_p
         assert out is not None and out.result is not None and out.result.compiled == ["things/alder-works"]
 
 
-def test_a_build_whose_reads_the_extraction_cap_held_back_reads_them_on_the_next_pass(tmp_path: Path) -> None:
+def test_a_build_whose_reads_the_cap_held_back_reads_them_next_and_a_persons_run_meanwhile_runs(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     clock = [NOW]
     own = replace(account("001K", "Alder Works", "alder.example", at="2025-10-14T09:00:00Z"), keys={"ref": ["001K"]})
     admit = {**ADMITS[0][1], "frontmatter": {"title": "Alder Works", "identity": {"ref": ["001K"]}}}
     script = Script({"things/curator": [("admit", admit)]})
-    with Cerebro(lay_out_workspace(tmp_path, budget="  extraction_daily_usd: 1\n"), agent_run=script,
-                 extraction=FakeExtraction(), clock=lambda: clock[0], connectors=[FakeConnector("crm", [own])]) as workspace:
+    monkeypatch.setattr(cli, "open_workspace", lambda root: Cerebro(
+        root, agent_run=script, extraction=FakeExtraction(), clock=lambda: clock[0], connectors=[FakeConnector("crm", [own])]))
+    with cli.open_workspace(lay_out_workspace(tmp_path, budget="  extraction_daily_usd: 1\n")) as workspace:
         script.store = workspace.store
         workspace.store.append("spend", {"at": "2026-11-18T08:00:00Z", "day": "2026-11-18", "layer": "extraction",
                                          "usd": 2.0, "provider": "fireworks", "model": "glm-5p3", "run": ""})
@@ -651,24 +653,82 @@ def test_a_build_whose_reads_the_extraction_cap_held_back_reads_them_on_the_next
         run(workspace, choose=None)
         assert workspace.extraction.facts() == []  # its own record waits for the cap
         assert distill_line(workspace) == "the first run's build runs at the next cerebro serve --once"
+        assert "things/article" not in script.ran  # nothing read yet, so the build left it for the next pass
+        assert [row.status for row in stale(workspace, "things/alder-works").rows] == ["stale"]  # a person's run
+        for command in (["compile", "--article", "things/alder-works"], ["agents", "run", "things/article"]):
+            assert CliRunner().invoke(main, [*command, "--workspace", str(tmp_path)]).exit_code == 0
+        assert script.ran.count("things/article") == 2  # runs it each time, as a dry run of it says
         clock[0] = NOW + timedelta(days=1)
         run(workspace, choose=None)
         workspace.run_once()
         assert {f.record for f in workspace.extraction.facts()} == {"001K"}
 
 
-def test_a_writer_with_nothing_to_read_at_the_first_build_asks_no_model_and_waits_for_the_next_pass(
+NOWHERE = ("admit", {"article": "things/nowhere", "reason": "Named in a thread.", "frontmatter": {  # no record names it
+    "title": "Nowhere", "identity": {"domain": ["nowhere.example"]}, "instructions": "Lead with the renewal."}})
+
+
+def test_a_writer_with_nothing_to_read_at_the_first_build_asks_no_model_and_runs_at_the_next_pass(
         tmp_path: Path) -> None:
-    admit = {**ADMITS[0][1], "frontmatter": {"title": "Alder Works", "identity": {"domain": ["nowhere.example"]},
-                                             "instructions": "Lead with the renewal."}}  # context, not evidence
-    script = Script({"things/curator": [("admit", admit)]})
-    with open_it(lay_out_workspace(tmp_path), script) as workspace:
+    root = lay_out_workspace(tmp_path)
+    (root / "agents" / "things" / "article.md").write_text(ARTICLE.replace("[change]", "[weekly]"))  # Alder spends the week
+    script = Script({"things/curator": [ADMITS[0], NOWHERE]})  # what people left for it is context, not evidence
+    with open_it(root, script) as workspace:
         out = run(workspace, choose=lambda pile: settled(pile, {row.id for row in pile.rows()}))
-        assert out is not None and out.result is not None and "things/article" not in script.ran
-        assert out.result.skipped == {"things/alder-works": "compiles once its sources are distilled"}
-        assert out.ending == ["Compiled 0 articles, skipped 1. The next pass reads the rest: run cerebro serve."]
-        workspace.run_once()  # the next pass runs it as normal
-        assert "things/article" in script.ran
+        assert out is not None and out.result is not None and out.result.compiled == ["things/alder-works"]
+        assert out.result.skipped == {"things/nowhere": "compiles once its sources are distilled"}
+        assert out.ending == ["Compiled 1 article, skipped 1. The next pass reads the rest: run cerebro serve."]
+        assert workspace.run_once().compiled == ["things/nowhere"]
+
+
+def compose_things(root: Path) -> None:
+    """Things written by a composer of two parts, one from crm and one from a wiki."""
+    things = root / "agents" / "things"
+    (things / "article.md").write_text("---\nsubagents: [crm-part, wiki-part]\n---\n\nWrite it.\n")
+    (things / "subagents").mkdir()
+    for name in ("crm", "wiki"):
+        (things / "subagents" / f"{name}-part.md").write_text(
+            f"---\nevidence:\n  - query: {{ from: facts, source: {name}, about: this }}\n---\n\nFrom {name}.\n")
+
+
+@pytest.mark.parametrize("composed", [False, True])
+def test_a_dry_run_of_a_first_build_with_nothing_to_read_says_each_writer_waits_as_the_build_does(
+        tmp_path: Path, composed: bool) -> None:
+    root = lay_out_workspace(tmp_path)
+    if composed:
+        compose_things(root)
+    script = Script({"things/curator": ADMITS[:1]})
+    with open_it(root, script, records=[]) as workspace:
+        assert run(workspace, choose=None).waits
+        workspace.decide(YOU, accept=[p.id for p in proposals(workspace.store, "waiting")])
+        assert [(row.status, row.agent, row.why) for row in stale(workspace).rows] == [
+            ("waiting", "things/article", "compiles once its sources are distilled")]
+        run(workspace, choose=None)
+        assert script.ran == ["things/curator"]
+
+
+def test_a_composed_article_at_the_first_build_runs_the_parts_with_something_to_read_and_with_none_waits_whole(
+        tmp_path: Path) -> None:
+    root = lay_out_workspace(tmp_path)
+    compose_things(root)  # the wiki holds nothing
+    script = Script({"things/curator": [ADMITS[0], NOWHERE]})
+    with Cerebro(root, agent_run=script, extraction=FakeExtraction(), clock=lambda: NOW,
+                 connectors=[FakeConnector("crm", list(RECORDS)), FakeConnector("wiki", [])]) as workspace:
+        script.store = workspace.store
+        out = run(workspace, choose=lambda pile: settled(pile, {row.id for row in pile.rows()}))
+        assert out is not None and out.result is not None
+        assert out.result.skipped == {"things/nowhere": "compiles once its sources are distilled"}
+        assert script.ran == ["things/curator", "things/subagents/crm-part"]
+
+
+def test_a_first_run_whose_composer_file_is_refused_builds_what_loaded(tmp_path: Path) -> None:
+    root = lay_out_workspace(tmp_path)
+    compose_things(root)  # its parts load, and no agent that loads lists them
+    (root / "agents" / "things" / "article.md").write_text("---\nsubagents: [crm-part, wiki-part]\ntools: [read]\n---\n")
+    with open_it(root, Script({"things/curator": ADMITS[:1]})) as workspace:
+        out = run(workspace, choose=lambda pile: settled(pile, {row.id for row in pile.rows()}))
+        assert out is not None and out.result is not None and out.result.compiled == []
+        assert not in_first_run(workspace)
 
 
 def test_a_writer_whose_only_evidence_is_a_files_line_runs_at_the_first_build(tmp_path: Path) -> None:
