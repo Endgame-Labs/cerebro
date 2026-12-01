@@ -16,6 +16,8 @@ from test_pass_at_cap import DAY, Logged, Workspace, collection, composed, opene
 
 import cerebro.compile as compile_module
 from cerebro import cli
+from cerebro.article import Identity
+from cerebro.budget import Stopped
 from cerebro.run import Run
 from cerebro.runner import run_forever
 
@@ -30,7 +32,8 @@ def no_decision_key(monkeypatch: pytest.MonkeyPatch) -> None:
 
 class Unfinished(Logged):
     """Logged, with one agent on one article whose run does not finish `times` times: it fails, or with `cut` the
-    budget cuts it before it hands in text, crossing the daily cap first, or with `own` it spends its own budget."""
+    budget cuts it before it hands in text, crossing the daily cap first, with `own` it spends its own budget, or with
+    `stop` serve stops it."""
 
     def __init__(self, space: Workspace, who: str, article: str, times: int = 1, how: str = "failed") -> None:
         super().__init__(space)
@@ -40,6 +43,8 @@ class Unfinished(Logged):
         self.tries[f"{agent.id} on {agent.target}"] += 1
         if (agent.id, agent.target) == (self.who, self.page) and self.times:
             self.times -= 1
+            if self.how == "stop":
+                raise Stopped("serve stopped it before it ended: it runs again on a later pass")
             if self.how == "cut":
                 self.space.spent(self.space.clock.at.isoformat().replace("+00:00", "Z"), "compilation", 60.0)
             if self.how in ("cut", "own"):
@@ -59,23 +64,37 @@ def passes(space: Workspace, run: Logged, n: int, raise_at: int | None = None) -
     return results
 
 
-def test_a_part_that_failed_fails_its_article_and_the_one_more_try_runs_every_part(tmp_path: Path) -> None:
-    """Nothing of the article lands, and its one more try in the period runs it whole."""
+def test_a_part_that_failed_fails_its_article_and_the_one_more_try_runs_what_did_not_finish(tmp_path: Path) -> None:
+    """Nothing of the article lands, and what the other part returned is kept: the one more try in the period runs
+    the part that failed, then the article agent."""
     space = composed(tmp_path)
     run = Unfinished(space, RISKS, "things/b")
     first, second, *_ = passes(space, run, 6)
     assert list(first.failed) == [f"{COMPOSER} on things/b"] and first.compiled == ["things/a"]
     assert not [line for line in first.warnings if "runs again" in line]
     assert second.compiled == ["things/b"]
-    assert run.tries == {f"{who} on {article}": 1 for who in (RISKS, PEOPLE, COMPOSER) for article in ("things/a", "things/b")
-                         } | {f"{RISKS} on things/b": 2, f"{PEOPLE} on things/b": 2}
+    assert run.tries == {f"{who} on {article}": 1 for who in (RISKS, PEOPLE, COMPOSER)
+                         for article in ("things/a", "things/b")} | {f"{RISKS} on things/b": 2}
+
+
+@pytest.mark.parametrize("who", [RISKS, COMPOSER])
+def test_a_run_serve_stopped_lands_nothing_fails_nothing_and_pays_for_no_draft_twice(
+        tmp_path: Path, who: str) -> None:
+    """A stop leaves the period due, and what the other parts of the stopped article returned is kept: the next pass
+    runs there only what serve stopped, and the article agent after it."""
+    space = composed(tmp_path)
+    run = Unfinished(space, who, "things/b", how="stop")
+    first, second, _ = passes(space, run, 3)
+    assert first.failed == {} and first.compiled == ["things/a"] and "things/b" in second.compiled
+    assert {one: n for one, n in run.tries.items() if one.endswith(" on things/b")} == {
+        f"{one} on things/b": 1 + (one == who) for one in (RISKS, PEOPLE, COMPOSER)}
 
 
 def test_a_part_that_fails_all_day_fails_its_article_twice_and_no_note_says_it_runs_again(tmp_path: Path) -> None:
     space = composed(tmp_path)
     run = Unfinished(space, RISKS, "things/b", times=99)
     first, second, *rest = passes(space, run, 6)
-    assert run.tries[f"{RISKS} on things/b"] == 2 and run.tries[f"{PEOPLE} on things/b"] == 2
+    assert run.tries[f"{RISKS} on things/b"] == 2 and run.tries[f"{PEOPLE} on things/b"] == 1  # its draft is kept
     assert run.tries[f"{COMPOSER} on things/b"] == 0  # a part failed, so its own run does not start
     assert f"{COMPOSER} on things/b" in first.failed and f"{COMPOSER} on things/b" in second.failed
     assert not [line for result in (first, second) for line in result.warnings if "runs again" in line]
@@ -113,14 +132,14 @@ def test_a_part_the_cap_cut_waits_and_runs_once_room_is_back_in_its_period(tmp_p
         first, *_ = passes(space, run, 6, raise_at=3)
     finally:
         compile_module.run_agent = real  # type: ignore[assignment]
-    assert f"{RISKS} on things/a" in first.waiting_runs and not first.failed
+    assert f"{COMPOSER} on things/a" in first.waiting_runs and not first.failed  # the article waits, as a writer
     assert run.tries[f"{RISKS} on things/a"] == 2 and run.tries[f"{PEOPLE} on things/a"] == 1
 
 
-def test_a_part_the_cap_cut_after_its_sibling_finished_waits_and_its_article_runs_whole_next(
+def test_a_part_the_cap_cut_after_its_sibling_finished_waits_and_only_it_runs_next(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Parts run side by side: the cut lands here once the other part has finished, so none was refused. Nothing of
-    the article landed, so what the finished part returned was not kept, and the next run takes every part. Neither
+    the article landed, and what the finished part returned is kept, so the next run takes only the part cut. Neither
     the pass nor status calls the cut a failure."""
     import threading
 
@@ -147,7 +166,7 @@ def test_a_part_the_cap_cut_after_its_sibling_finished_waits_and_its_article_run
                      for args in (["serve", "--once", "--plain"], ["status"]))
     assert not [line for line in (served + shown).splitlines() if "fail" in line], served + shown
     passes(space, run, 6, raise_at=3)
-    assert run.tries[f"{RISKS} on things/a"] == 2 and run.tries[f"{PEOPLE} on things/a"] == 2
+    assert run.tries[f"{RISKS} on things/a"] == 2 and run.tries[f"{PEOPLE} on things/a"] == 1
 
 
 def test_a_part_that_spent_its_own_budget_gets_one_more_try_as_a_failure(tmp_path: Path) -> None:
@@ -370,8 +389,34 @@ def test_agents_run_waits_for_a_part_the_cap_cut_and_fails_nothing(
     space.clock.at = DAY + timedelta(hours=1)
     monkeypatch.setattr(space, "open", opener(space, Unfinished(space, RISKS, "things/a", how="cut")))
     ran = space.cli(monkeypatch, "agents", "run", COMPOSER)
-    assert f"waiting  {RISKS} on things/a: the daily compilation budget is spent" in ran.output.splitlines(), ran.output
+    assert any(line.startswith("waiting  ") and "on things/a" in line or line.startswith("waiting  things/a:")
+               for line in ran.output.splitlines()), ran.output  # the part cut, or its article if a part then refused
     assert "failed" not in ran.output and "Error" not in ran.output and ran.exit_code == 0, ran.output
+
+
+def test_compile_article_at_the_cap_between_parts_lands_nothing_and_says_its_article_waits(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from test_pass_at_cap import COMPOSER as ON_CHANGE
+    from test_pass_at_cap import PART
+
+    monkeypatch.setattr(compile_module, "ThreadPoolExecutor", lambda max_workers: ThreadPoolExecutor(max_workers=1))
+    space = Workspace(tmp_path, "budget: { compilation_daily_usd: 50 }\ncompile: { concurrency: 1 }\n")
+    (space.root / "agents" / "reports" / "weekly.md").unlink()
+    (space.root / "agents" / "things" / "subagents").mkdir(parents=True)
+    (space.root / "agents" / "things" / "article.md").write_text(ON_CHANGE)
+    for name in ("risks", "people"):
+        (space.root / "agents" / "things" / "subagents" / f"{name}.md").write_text(PART.format(h=name.title()))
+    space.store.create(Identity("things/a", "things", "A"))
+    run = Logged(space)
+    opener(space, run)().run_once()
+    before = space.store.article("things/a").compilations
+    run.cross_at = run.n + 1  # risks runs and reaches the cap, so people does not start
+    monkeypatch.setattr(space, "open", opener(space, run))
+    ran = space.cli(monkeypatch, "compile", "--article", "things/a")
+    assert ran.output.splitlines()[0] == f"waiting  things/a  {COMPOSER}: the daily compilation budget is spent"
+    assert space.store.article("things/a").compilations == before  # nothing of its run lands
 
 
 @pytest.mark.parametrize("who", [COMPOSER, RISKS])

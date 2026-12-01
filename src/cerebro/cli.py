@@ -42,7 +42,7 @@ from .agent import Agent, refusal_of, refused_ids
 from .app import Cerebro, PassResult
 from .budget import BudgetSpent, UnpricedModel, spend_digits, spent_words
 from .caller import KIND_WORDS, Caller
-from .compile import REFUSED_PART, Compiled, keep_grounding, left_alone, made_safe, out_of_working_set, targets
+from .compile import Compiled, keep_grounding, left_alone, made_safe, out_of_working_set, targets
 from .connector import one_line
 from .errors import CerebroError
 from .forget import Outside, claims_file, left_behind, of_workspace, remove, there
@@ -1864,12 +1864,8 @@ def _by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Compiled,
         return "fresh"
     if compiled.article is not None:
         _echo(f"wrote    {article}  articles/{article}.md")
-        refused = any(run.agent == agent.id and not run.id and run.status == "budget spent" for run in compiled.runs)
-        unpriced = refusal(workspace, agent.id) if refused else None  # the composer's own run did not start
-        unpriced = unpriced if isinstance(unpriced, UnpricedModel) else None
         for line in compiled.notes:  # its notes, as agents run says them
-            if unpriced is None or not line.startswith(REFUSED_PART.format(agent.id)):
-                _echo(f"warning  {article}: {line}")
+            _echo(f"warning  {article}: {line}")
         if did := counted(compiled.grounding):
             _echo(f"grounding {article}: {did}")
         if compiled.cleaned:  # each line of it kept on its run's line, as a pass keeps it
@@ -1877,9 +1873,6 @@ def _by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Compiled,
             _echo(f"cleaned  {article}: {made_safe(len(compiled.cleaned))}")
         if compiled.warning:
             _echo(f"warning  {compiled.warning}")
-        if unpriced is not None:  # no cap reached: it fails, as agents run and a pass say it
-            _echo(f"failed   {article}  {agent.id}: did not run, since {preview.said(workspace, unpriced)}")
-            return "failed"
         return "written"
     run = compiled.run
     if run is not None and run.status == "budget spent" and not run.id and not isinstance(

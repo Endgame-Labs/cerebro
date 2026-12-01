@@ -363,6 +363,13 @@ def test_an_agent_with_instructions_of_its_own_runs_after_its_subagents_on_their
     assert compiled.article.properties["level"].by.name == "briefs/article"
     run.ran.clear()
     assert compile_article(composer, agent_run=run, this="briefs/alder", **common).skipped and run.ran == []
+    compile_article(composer, agent_run=run, this="briefs/alder", **common, taken_back=True)  # what its text cites
+    assert run.ran == ["briefs/article"]  # it runs, and a part only once what it reads moves
+    for item in ("two", "three"):  # each part's evidence moved, and the second time each returns its last draft
+        _items.append(item)
+        run.ran.clear()
+        compile_article(composer, agent_run=run, this="briefs/alder", **common)
+    assert sorted(run.ran) == ["briefs/subagents/people", "briefs/subagents/risks"]  # nothing the agent reads moved
 
 
 def test_a_writer_of_many_articles_a_composer_and_its_subagents_are_told_the_article_they_write_and_a_curator_none(
@@ -428,7 +435,7 @@ def test_a_subagent_that_fails_fails_the_articles_run_and_nothing_of_it_lands(tm
     fixed_ = ByAgent({"briefs/subagents/risks": ScriptedRun(lambda p: "None [^r0]."), "briefs/subagents/people": people})
     clock.ahead(30)  # past the wait after one failure
     compile_article(composer, agent_run=fixed_, this="briefs/alder", **common)
-    assert sorted(fixed_.ran) == ["briefs/subagents/people", "briefs/subagents/risks"]  # what it returned was not kept
+    assert fixed_.ran == ["briefs/subagents/risks"]  # what people returned was kept with what it read: not paid again
     assert [s.heading for s in store.article("briefs/alder").compilations] == ["Risks", "People"]
 
 
@@ -627,7 +634,7 @@ def test_an_article_read_by_tool_is_cited_as_found_and_a_retracted_fact_read_by_
     assert "[^things/beta]: not found" not in copy and "[^f_gone]: retracted" in copy
 
 
-def test_a_composer_stopped_by_the_cap_leaves_the_paid_drafts_standing(tmp_path: Path) -> None:
+def test_a_composer_stopped_by_the_cap_lands_nothing_and_its_next_run_pays_for_no_draft_again(tmp_path: Path) -> None:
     from cerebro.budget import BudgetSpent
 
     agents = workspace(tmp_path, {"briefs/article.md": BRIEF, "briefs/subagents/risks.md": part("Risks"),
@@ -650,10 +657,13 @@ def test_a_composer_stopped_by_the_cap_leaves_the_paid_drafts_standing(tmp_path:
     run = ByAgent({"briefs/subagents/risks": ScriptedRun(lambda p: {"Risks": "R [^r0]."}),
                    "briefs/subagents/people": ScriptedRun(lambda p: {"People": "P [^r0]."}),
                    "briefs/article": ScriptedRun(lambda p: {})})
-    compiled = compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", ledger=Capped(),
-                               model=None, **common)
-    assert [s.heading for s in compiled.article.compilations] == ["Risks", "People"]
-    assert compiled.run.status == "budget spent" and "briefs/article: did not start under the cap" in compiled.notes[0]
+    with pytest.raises(BudgetSpent):  # the article waits for the cap, as a writer's run does
+        compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", ledger=Capped(), model=None,
+                        **common)
+    assert "briefs/article" not in run.ran and store.article("briefs/alder").compilations == []
+    run.ran.clear()
+    compiled = compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common)
+    assert run.ran == ["briefs/article"] and [s.heading for s in compiled.article.compilations] == ["Risks", "People"]
 
 
 def test_a_matching_line_at_the_extraction_cap_waits_and_is_no_failed_run(tmp_path: Path) -> None:
@@ -1102,22 +1112,27 @@ def test_with_no_material_a_failed_subagent_leaves_the_article_as_it_was_and_one
         assert "## Risks\n\nR [^r0]." in body(article)
 
 
-def test_a_subagent_refused_under_the_cap_stands_aside_and_the_others_content_lands_once(tmp_path: Path) -> None:
+@pytest.mark.parametrize("instructed", [False, True])
+def test_a_subagent_refused_under_the_cap_lands_nothing_and_what_the_others_returned_is_not_paid_for_again(
+        tmp_path: Path, instructed: bool) -> None:
     from cerebro.budget import BudgetSpent
 
     class Held(AgentRun):
         def run(self, agent: Any, evidence: Any, tools: Any, budget: Budget) -> Run:
             raise BudgetSpent("compilation spent $1.00 of its $1 cap")
 
-    agents, store, _items, common = briefs(tmp_path, JOINED)
-    run = ByAgent({"briefs/subagents/risks": ScriptedRun(lambda p: "R [^r0]."), "briefs/subagents/people": Held()})
-    compiled = compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common)
-    assert body(compiled.article) == "## Risks\n\nR [^r0]."
-    assert any("briefs/subagents/people: did not start under the cap" in note for note in compiled.notes)
-    for _ in range(4):  # it alone is due, and refused: nothing is paid for again
+    agents, store, _items, common = briefs(tmp_path, BRIEF if instructed else JOINED)
+    run = ByAgent({"briefs/subagents/risks": ScriptedRun(lambda p: "R [^r0]."), "briefs/subagents/people": Held(),
+                   "briefs/article": ScriptedRun(lambda p: "## Verdict\n\nV [^r0].")})
+    for _ in range(4):  # people alone is due, and refused: risks is not paid for again, and nothing lands
         with pytest.raises(BudgetSpent):
             compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common)
-    assert run.ran.count("briefs/subagents/risks") == 1 and body(store.article("briefs/alder")) == "## Risks\n\nR [^r0]."
+    assert run.ran.count("briefs/subagents/risks") == 1 and store.article("briefs/alder").compilations == []
+    run.runs["briefs/subagents/people"] = ScriptedRun(lambda p: "P [^r0].")
+    compiled = compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common)
+    assert run.ran.count("briefs/subagents/risks") == 1 and run.ran.count("briefs/article") == instructed  # once
+    assert body(compiled.article) == ("## Verdict\n\nV [^r0]." if instructed else
+                                      "## Risks\n\nR [^r0].\n\n## People\n\nP [^r0].")
 
 
 def test_content_returned_on_a_pass_that_fails_before_it_lands_lands_next_pass_without_running_again(
@@ -1244,12 +1259,19 @@ def test_a_join_that_lands_records_a_run_row_that_says_it_joined_with_no_model(t
     assert len(store.rows("agent-runs", {"agent": "briefs/article"})) == 2  # a pass that skips adds none
 
 
-def test_a_subagent_that_keeps_failing_waits_a_doubling_while_before_it_is_paid_again_until_its_evidence_moves(
+def test_an_article_whose_part_keeps_failing_waits_a_doubling_while_and_each_try_runs_that_part_alone(
         tmp_path: Path) -> None:
-    agents, store, items, common = briefs(tmp_path, JOINED)
+    _, store, _items, common = briefs(tmp_path, JOINED)
+    agents = workspace(tmp_path, {"briefs/subagents/risks.md": part("Risks").replace("items", "risks")})
+    found = ["Alder may churn."]  # what risks reads, and no other part
+    common["functions"]["risks"] = lambda: [{"id": f"r{n}", "text": text} for n, text in enumerate(found)]
     clock = common["clock"] = Ticking()
-    run = ByAgent({"briefs/subagents/risks": Fails(), "briefs/subagents/people": ScriptedRun(lambda p: "P [^r0].")})
+    run = ByAgent({"briefs/subagents/risks": ScriptedRun(lambda p: "R [^r0]."),
+                   "briefs/subagents/people": ScriptedRun(lambda p: "P [^r0].")})
     composer = agents["briefs/article"]
+    compile_article(composer, agent_run=run, this="briefs/alder", **common)  # both parts land
+    found.append("Its sponsor left.")  # then risks alone has something new, and its run fails
+    run.runs["briefs/subagents/risks"] = Fails()
 
     def tries(seconds: float) -> int:
         clock.ahead(seconds)
@@ -1257,16 +1279,18 @@ def test_a_subagent_that_keeps_failing_waits_a_doubling_while_before_it_is_paid_
         compile_article(composer, agent_run=run, this="briefs/alder", **common)
         return run.ran.count("briefs/subagents/risks")
 
-    assert tries(0) == 1
+    assert tries(0) == 1 and "briefs/subagents/people" not in run.ran
     assert [tries(s) for s in (29, 1, 59, 1, 119, 1)] == [0, 1, 0, 1, 0, 1]  # 30 s, then 60, then 120
+    assert "briefs/subagents/people" not in run.ran  # a try after a failure runs only what is stale, as any run
     for _ in range(10):
         tries(3600)
     assert tries(3599) == 0 and tries(1) == 1  # never more than an hour
-    items.append("two")  # new evidence: it runs at once
+    found.append("Its budget moved.")  # new evidence: it runs at once
     assert tries(0) == 1
     run.runs["briefs/subagents/risks"] = ScriptedRun(lambda p: "R [^r0].")
+    assert store.state("failing:briefs/article:briefs/alder") is not None
     assert tries(30) == 1 and tries(0) == 0  # a success forgets the failures
-    assert store.state("failing:briefs/subagents/risks:briefs/alder") is None
+    assert store.state("failing:briefs/article:briefs/alder") is None
 
 
 def test_an_agent_whose_run_keeps_failing_waits_a_doubling_while_before_it_is_paid_again(tmp_path: Path) -> None:
@@ -1398,9 +1422,8 @@ def test_a_composer_cut_short_by_its_budget_lands_its_fields_only_with_text_that
                    "briefs/article": Short(lambda p: "", calls=[
                        ("override", {"field": "level", "value": "high"})])})
     compiled = compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common)
-    assert compiled.run.status == "budget spent"
-    assert body(compiled.article) == "## Risks\n\nR [^r0].\n\n## People\n\nP [^r0]."
-    assert "level" not in store.article("briefs/alder").properties  # it handed in no text
+    assert compiled.run.status == "budget spent" and compiled.article is None  # nothing of the article lands
+    assert store.article("briefs/alder").compilations == [] and "level" not in store.article("briefs/alder").properties
     run.ran.clear()
     run.runs["briefs/article"] = Short(lambda p: "V [^r0].", calls=[("override", {"field": "level", "value": "high"})])
     compiled = compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common)
@@ -1438,10 +1461,9 @@ def test_ten_unchanged_passes_make_no_model_call_for_any_shape_of_composed_artic
     for _ in range(10):
         common["clock"].ahead(60)  # a minute between passes, so a wait after a failure ends partway
         compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common)
-    # a subagent that fails fails the article's run, so what the other returned is not kept and both run again,
-    # each time the wait after the failure ends
-    assert sorted(run.ran) == ([] if shape != "instructed, a subagent fails" else
-                               sorted(["briefs/subagents/people", "briefs/subagents/risks"] * 4))
+    # a subagent that fails fails the article's run, and what the other returned is kept: it alone runs again, each
+    # time the wait after the failure ends
+    assert run.ran == ([] if shape != "instructed, a subagent fails" else ["briefs/subagents/people"] * 4)
 
 
 def test_a_retracted_fact_whose_id_is_not_label_safe_is_withdrawn_from_the_text_the_store_wrote_and_footnoted_retracted_beside_one_that_stands(

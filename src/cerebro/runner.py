@@ -82,7 +82,6 @@ from .clock import stamp
 from .compile import (
     FAILED_WAIT,
     FAILED_WAIT_MOST,
-    REFUSED_PART,
     UNMIRRORED,
     birth,
     drop_material,
@@ -90,7 +89,6 @@ from .compile import (
     keep_grounding,
     left_alone,
     made_safe,
-    material_key,
     retracted_of,
     targets,
     unmirrored,
@@ -2052,7 +2050,7 @@ def _compile_due(workspace: Cerebro, due: list[tuple[Agent, str | None]], result
     """Compile each article of each due writer, or each of `articles` alone, side by side, one collection at a time,
     then keep each writer's turn as its heartbeat. `served` hands each change's compile the cooldown's hold, as
     `_hold` gives it."""
-    plan, parts, changes = _plan(workspace, due, result, articles)
+    plan, changes = _plan(workspace, due, result, articles)
     for agent, _, article in plan:
         if fixed(agent) and workspace.store.article(article) is None:
             birth(workspace.store, agent, article, stamp(workspace.clock()))
@@ -2068,9 +2066,8 @@ def _compile_due(workspace: Cerebro, due: list[tuple[Agent, str | None]], result
     for group in compile_groups(workspace.store, workspace.agents, plan, ordered):  # one collection at a time, as ordered
         jobs = []
         for agent, word, article in (plan[n] for n in group):
-            change, owed = word is None or (agent.id, article) in changes, (agent.id, article) in parts
-            jobs.append(partial(_compile_one, workspace, result, agent, word, article, change=change, parts=owed,
-                                served=served))
+            change = word is None or (agent.id, article) in changes
+            jobs.append(partial(_compile_one, workspace, result, agent, word, article, change=change, served=served))
         for n, outcome in zip(group, _side_by_side(workspace, jobs)):
             outcomes[n] = outcome
     turns: dict[str, _Turn] = {}
@@ -2096,15 +2093,12 @@ def _key(agent: Agent, article: str) -> str:
 
 
 def _plan(workspace: Cerebro, due: list[tuple[Agent, str | None]], result: PassResult,
-          only: Collection[str] | None = None) -> tuple[list[tuple[Agent, str | None, str]], set[tuple[str, str]],
-                                                        set[tuple[str, str]]]:
+          only: Collection[str] | None = None) -> tuple[list[tuple[Agent, str | None, str]], set[tuple[str, str]]]:
     """The articles a pass compiles, each with its agent and the schedule word it runs for, in path order, of `only`
-    alone when given, and of a writer its changed files or a take-back alone woke only those `due_articles` gives; the
-    articles whose next run runs only the parts that did not run; and those an agent runs for a change, its changed
-    files or a take-back while its period is owed. Why a due writer runs on none goes on `result.skipped`, and one
+    alone when given, and of a writer its changed files or a take-back alone woke only those `due_articles` gives; and
+    those an agent runs for a change, its changed files or a take-back while its period is owed. Why a due writer runs on none goes on `result.skipped`, and one
     with none of `only` stays due, unsaid."""
     plan: list[tuple[Agent, str | None, str]] = []
-    parts: set[tuple[str, str]] = set()
     changes: set[tuple[str, str]] = set()
     for agent, word in due:
         try:
@@ -2125,7 +2119,6 @@ def _plan(workspace: Cerebro, due: list[tuple[Agent, str | None]], result: PassR
         taken = result.taken_back.get(agent.id, [])
         articles = due_articles(workspace, agent, word, articles, taken)
         if (left := _left(workspace, agent, word)) is not None:  # what its period's run did not finish, alone
-            parts |= {(agent.id, article) for article, how in left.items() if how == "parts"}
             owed = [article for article in articles if article in left]
             older, changing = _older(workspace, agent), "change" in agent.heartbeat
             rest = [article for article in articles if article not in left and (changing or article in older
@@ -2146,20 +2139,20 @@ def _plan(workspace: Cerebro, due: list[tuple[Agent, str | None]], result: PassR
             del result.due[agent.id]
             continue
         plan += [(agent, word, article) for article in articles if article not in held]
-    return plan, parts, changes
+    return plan, changes
 
 
 def _compile_one(workspace: Cerebro, result: PassResult, agent: Agent, word: str | None, article: str, *, change: bool,
-                 parts: bool, served: bool) -> Any:
+                 served: bool) -> Any:
     """Compile one article, counting what grounding does on it, and say how it ended. A run for a `change` is held to
-    the cooldown, and one owed only its `parts` runs only the part marked."""
+    the cooldown."""
     key = _key(agent, article)
     result.step("compile", "start", article)
     try:
         taken = article in result.taken_back.get(agent.id, [])  # it runs at once, its cooldown or not
-        compiled = workspace.compile(agent, this=article, scheduled=not change and not parts,
+        compiled = workspace.compile(agent, this=article, scheduled=not change,
                                  hold=_hold(workspace, agent, article, served) if change and not taken else None,
-                                 only=_marked(workspace, agent, article) if parts else "", taken_back=taken)
+                                 taken_back=taken)
     except Stopped:
         result.step("compile", "end", article, mark="skipped", text="serve stopped before it ended")
         raise
@@ -2202,8 +2195,8 @@ class _Turn:
 def _settle(workspace: Cerebro, turn: _Turn, article: str, compiled: Any, error: BaseException | None,
             result: PassResult) -> None:
     """Keep on `result` and on `turn` how one compile of `turn.agent` on `article` ended: stopped, waiting for a
-    daily cap, failed, skipped, or ran, with each of its parts that did not run and waits or runs next."""
-    agent, key = turn.agent, _key(turn.agent, article)
+    daily cap, failed, skipped, or ran."""
+    key = _key(turn.agent, article)
     if isinstance(error, Stopped):
         turn.skipped, turn.stopped = False, True
         return
@@ -2215,15 +2208,6 @@ def _settle(workspace: Cerebro, turn: _Turn, article: str, compiled: Any, error:
         result.failed[key] = f"{type(error).__name__}: {error}"
         turn.skipped, turn.failed, turn.left[article] = False, True, "failed"
         return
-    if not compiled.skipped and _parts_not_run(workspace, agent, article, compiled, result):
-        turn.held, turn.left[article] = True, "parts"  # what ran stands: only what was refused runs next
-    cut: list[str] = []  # the parts the budget cut while a daily cap holds: they wait, and fail nothing
-    if not compiled.skipped and agent.subagent_ids and (cut := _parts_cut(workspace, article, compiled, result)):
-        turn.held = True
-        if compiled.article is not None:  # what the other parts returned landed: only the cut ones run next
-            _run_again(workspace, agent, article, cut)
-        # Nothing of the article landed, so nothing the other parts returned was kept: it runs whole next.
-        turn.left[article] = "parts" if compiled.article is not None else "whole"
     if compiled.skipped:
         if compiled.rendered:
             result.notices.append(f"{article}: wrote {', '.join(compiled.rendered)} with no model, as its rendered: "
@@ -2233,14 +2217,14 @@ def _settle(workspace: Cerebro, turn: _Turn, article: str, compiled: Any, error:
         else:
             turn.read.append(article)
         return
-    _settle_ran(workspace, turn, article, compiled, cut, result)
+    _settle_ran(workspace, turn, article, compiled, result)
     if article not in turn.wrote and article not in turn.left:
         turn.read.append(article)
 
 
-def _settle_ran(workspace: Cerebro, turn: _Turn, article: str, compiled: Any, cut: list[str], result: PassResult) -> None:
+def _settle_ran(workspace: Cerebro, turn: _Turn, article: str, compiled: Any, result: PassResult) -> None:
     """Keep how a compile that ran ended: what it wrote, warned and cost, and whether it failed, ran and wrote nothing,
-    or waits for a daily cap, the parts `cut` while one holds among them."""
+    or waits for a daily cap."""
     agent, key = turn.agent, _key(turn.agent, article)
     turn.skipped = False
     run, shown = compiled.run, _shown(compiled)
@@ -2265,16 +2249,10 @@ def _settle_ran(workspace: Cerebro, turn: _Turn, article: str, compiled: Any, cu
         result.warnings.append(compiled.warning)
     if compiled.article is not None:
         result.compiled.append(compiled.article.identity.id)
-    elif article in turn.left and all(run.agent in cut for run in compiled.runs if run.id and (
-            run.status == "failed" or run.status == "budget spent" and not run.result)):
-        pass  # what the cap refused waits, and what ran was kept: no failure
     elif run is not None and run.status == "budget spent" and not run.result and _paused(
             workspace, "compilation", result):  # cut before any text while a daily cap holds: it waits, as refused
         result.waiting_runs.append(key)
-        turn.held = True
-        if agent.subagent_ids:  # its parts that finished stand: only the one cut runs next
-            _run_again(workspace, agent, article, [run.agent])
-        turn.left[article] = "parts" if agent.subagent_ids else "whole"
+        turn.held, turn.left[article] = True, "whole"
     elif shown is not None and shown.status == WROTE_NOTHING:  # its inputs are recorded, so it stays fresh
         result.ran[key] = shown.note or "it handed in nothing"
     elif shown is not None:
@@ -2309,71 +2287,14 @@ def refusal(workspace: Cerebro, who: str) -> BudgetSpent | None:
     return None
 
 
-def _parts_not_run(workspace: Cerebro, agent: Agent, article: str, compiled: Any, result: PassResult) -> list[str]:
-    """The parts of `agent`'s run on `article`, a writer with subagents, refused before they started, each said and
-    counted by its kind: a daily cap reached waits and is counted in the stop line, and a model with no price fails
-    with its reason. The composer's own refused run is a `Run` with no id and `budget spent`. A subagent's is not
-    handed back as a run, so it is found by the note compile writes for each refused run, which names its agent first:
-    that is the one line of compile's text read here, for which part, never for why. Gives the parts to run next: each is
-    marked so the next compile, which runs only what is stale, runs it, and no part already paid for runs again."""
-    found: dict[str, int | None] = {run.agent: None for run in compiled.runs
-                                    if not run.id and run.status == "budget spent"}
-    for n, note in enumerate(compiled.notes):
-        found |= {who: n for who in [*agent.subagent_ids, agent.id] if note.startswith(REFUSED_PART.format(who))}
-    again = []
-    for who, n in found.items():
-        error = refusal(workspace, who)
-        key = f"{who} on {article}"
-        if isinstance(error, UnpricedModel):
-            result.failed[key] = f"{type(error).__name__}: {error}"
-            if n is not None:
-                compiled.notes[n] = f"{who}: did not run, since {error}, so what it returned before stands"
-            continue
-        if error is not None and _paused(workspace, "compilation", result, error):
-            result.waiting_runs.append(key)
-            if n is not None:
-                compiled.notes[n] = (f"{who}: waits for the daily cap ({error}), so what it returned before stands, "
-                                     "and it runs on the next pass")
-        again.append(who)
-    if again:
-        _run_again(workspace, agent, article, again)
-    return again
 
 
-def _parts_cut(workspace: Cerebro, article: str, compiled: Any, result: PassResult) -> list[str]:
-    """The parts of a run on `article`, a writer with subagents, that the budget cut before they handed in text while a
-    daily cap holds: each waits for the cap, as a part the cap refused does, and is marked so the next run runs it.
-    None when a part failed: that fails the whole article, and the article's next try runs every part."""
-    if any(run.id and run.status == "failed" for run in compiled.runs):
-        return []
-    cut = [run.agent for run in compiled.runs if run.id and run.status == "budget spent" and not run.result]
-    waits = [who for who in cut if _paused(workspace, "compilation", result)]
-    result.waiting_runs += [f"{who} on {article}" for who in waits]
-    return waits
 
 
-def _marked(workspace: Cerebro, agent: Agent, article: str) -> str:
-    """The one subagent `_run_again` marked on `article`, when it is the only part marked, so the run that finishes the
-    period runs it alone, and the composer after it only when what it returned moved: a part that finished and whose
-    evidence moved since is not paid for again. Empty otherwise, and the run takes every part whose digest moved."""
-    kept = workspace.store.state(material_key(article)) or {}
-    marked = [sub for sub in agent.subagent_ids if (kept.get(sub) or {}).get("digest") == ""]
-    composer = workspace.store.state(f"compiled:{agent.id}:{article}") is None and bool(agent.own)
-    return marked[0] if len(marked) == 1 and not composer else ""
 
 
-def _run_again(workspace: Cerebro, agent: Agent, article: str, who: list[str]) -> None:
-    """Mark the parts `who` of `agent` on `article` as not run, as compile marks a part whose run the budget cut:
-    a subagent's kept digest emptied, and the composer's record of what it last read let go, so the next compile runs
-    each of them, and only them, and the composer once."""
-    with workspace.store.exclusive():
-        kept = workspace.store.state(material_key(article)) or {}
-        subs = [sub for sub in who if sub in kept]
-        if subs:
-            workspace.store.set_state(material_key(article), {name: dict(held) | ({"digest": ""} if name in subs else {})
-                                                       for name, held in kept.items()})
-        if agent.id in who:
-            workspace.store.set_state(f"compiled:{agent.id}:{article}", None)
+
+
 
 
 def _usd(workspace: Cerebro, runs: list[Run], checks: float = 0.0) -> str:
@@ -2512,14 +2433,12 @@ def ready_by_hand(workspace: Cerebro, agent: Agent, articles: list[str]) -> None
 
 
 def left_by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Any, result: PassResult) -> None:
-    """What a person's run of `agent` on `article` left unfinished, kept on `result` as a pass keeps it: each part
-    refused before it started, said by its kind and marked to run next, and each run that went and did not finish.
-    Of those, one the budget cut before it handed in text waits while a daily cap holds, and with none reached fails
-    on its own budget, naming the keys that set it; any other fails. One cut after it handed in text landed it. The
-    article's own run that wrote nothing is its caller's line. Each line of what landing made safe is kept on its run's
-    line."""
+    """What a person's run of `agent` on `article` left unfinished, kept on `result` as a pass keeps it: each run that
+    went and did not finish. Of those, one the budget cut before it handed in text waits while a daily cap holds, and
+    with none reached fails on its own budget, naming the keys that set it; any other fails. One cut after it handed in
+    text landed it. The article's own run that wrote nothing is its caller's line. Each line of what landing made safe
+    is kept on its run's line."""
     keep_grounding(workspace.store, compiled.run, None, compiled.cleaned)
-    _parts_not_run(workspace, agent, article, compiled, result)
     broke = any(run.id and run.status == "failed" for run in compiled.runs)  # the article fails whole
     for run in compiled.runs:
         if not run.id or run.status in ("done", WROTE_NOTHING) or run.status == "budget spent" and run.result:
@@ -2529,8 +2448,6 @@ def left_by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Any, 
         key, note = f"{run.agent} on {article}", f": {run.note}" if run.note else ""
         if run.status == "budget spent" and _paused(workspace, "compilation", result):
             result.waiting_runs.append(key)
-        elif run.status == "budget spent" and compiled.article is not None:
-            continue  # what the rest returned landed, as a pass counts it: its note says the run did not end
         elif run.status == "budget spent":  # no daily cap holds, so it spent its own budget
             result.failed[key] = (f"run {run.id} spent its own budget, not a daily cap, before it handed in text: "
                                   f"budget: {{ tokens_per_run, tool_calls }} in agents/{run.agent}.md sets it{note}")

@@ -112,7 +112,12 @@ def built(tmp_path: Path, front: str = "") -> tuple[Cerebro, Hands, FakeConnecto
 def test_an_article_built_from_parts_runs_whole_on_its_article_mds_heartbeat_and_on_an_edit_to_any_of_its_files(
         tmp_path: Path) -> None:
     cerebro, hands, notes, _ = built(tmp_path, "heartbeat: [weekly]\n")
-    whole = ["things/subagents/early", "things/article"]
+    folder = tmp_path / "agents" / "things"
+    (folder / "article.md").write_text((folder / "article.md").read_text().replace("[early]", "[early, late]"))
+    (folder / "subagents" / "late.md").write_text(  # a part whose evidence never moves
+        (folder / "subagents" / "early.md").read_text().replace("source: notes", "source: memos"))
+    cerebro.agents_read()
+    whole = ["things/subagents/early", "things/subagents/late", "things/article"]
     assert [run.agent for run in cerebro.run_once().runs] == whole
     notes.add(Record(id="n7", source="notes", revision="1", at="2026-11-16T09:00:00Z", body="A new note.", keys=WEEKLY))
     hands.move(days=1)  # its part's evidence moved, and no change wakes the article: it waits for its week
@@ -142,6 +147,10 @@ def test_an_article_run_stopped_at_its_budget_with_nothing_handed_in_fails_and_w
     assert dry == [("waiting", "things/article")]  # the dry run says what the pass then does
     assert cerebro.run_once().skipped["things/article on things/first"].startswith(
         "its run stopped at its budget with nothing handed in (budget.tokens_per_run) 1 time, so it waits until ")
+    run.cut = ""
+    hands.move(seconds=30)  # its try after the wait runs what did not finish: a draft that did is kept
+    assert [one.agent for one in cerebro.run_once().runs] == ["things/subagents/early", "things/article"][
+        cut == "things/article":]
 
 
 def test_an_article_agent_cut_with_nothing_handed_in_in_its_week_gets_one_more_try_as_a_writer_does(
@@ -152,8 +161,8 @@ def test_an_article_agent_cut_with_nothing_handed_in_in_its_week_gets_one_more_t
     hands.move(days=7)
     assert "things/article on things/first" in cerebro.run_once().failed
     run.cut = ""
-    hands.move(hours=1)  # past the wait after it: its week's one more try runs every part again
-    assert [run.agent for run in cerebro.run_once().runs] == ["things/subagents/early", "things/article"]
+    hands.move(hours=1)  # past the wait after it: its week's one more try runs what did not finish
+    assert [run.agent for run in cerebro.run_once().runs] == ["things/article"]
 
 
 def test_a_writer_whose_run_fails_after_its_file_is_edited_waits_longer_after_each_failure(tmp_path: Path) -> None:

@@ -353,8 +353,8 @@ def _heartbeat(file: _File, value: Any, curates: bool) -> tuple[list[str], str |
         if word not in HEARTBEAT_WORDS:
             raise file.fail(f"heartbeat word {word!r} is not one of {', '.join(HEARTBEAT_WORDS)}: use one of those")
     if is_map and not on_set and not cooldown:
-        raise file.fail("heartbeat: the map says nothing: write heartbeat: { on: [change], cooldown: 3h }, or "
-                        "delete the heartbeat: line")
+        raise file.fail("heartbeat: the map says nothing: delete the heartbeat: line"
+                        + ("" if curates else ", or write heartbeat: { on: [change], cooldown: 3h }"))
     if not value:
         raise file.fail(f"heartbeat is empty: name at least one of {', '.join(HEARTBEAT_WORDS)}, such as [change]")
     if cooldown is not None:
@@ -866,7 +866,12 @@ def load_agent(path: Path, agents_dir: Path) -> Agent:
         raise file.fail("authority is a curator's: this file curates no collection, so drop it")
     file.at = ("heartbeat",)
     if is_subagent and "heartbeat" in front:
-        raise file.fail("a part runs on its article's heartbeat: move this line to article.md", "heartbeat")
+        lists = next((p for p in sorted(path.parent.parent.glob("*.md")) if last in (_lists(p) or [])),
+                     path.parent.parent / "article.md")
+        where = f"agents/{collection}/{lists.name}"
+        raise file.fail(f"a part runs on its article's heartbeat, which {where} sets: delete this line"
+                        if "heartbeat" in (_front(lists) or {}) else
+                        f"a part runs on its article's heartbeat: move this line to {where}", "heartbeat")
     heartbeat, cooldown = ([], None) if is_subagent else _heartbeat(file, front.get("heartbeat"), curates)
     evidence = _evidence(file, front.get("evidence"), curates)
     file.at = ("rendered",)
@@ -902,15 +907,9 @@ def load_agent(path: Path, agents_dir: Path) -> Agent:
         role, target = ("composer" if composes else "writer"), file.id
     unused = {option for line in evidence for option in line.options
               if option in ("keep", "top", "keep_bar") and line.kind not in KEEP_ACTED_ON}
-    warnings = []
-    schedules = [w for w in heartbeat if w in SCHEDULES]
-    if (role in ("writer", "article", "composer", "query") and schedules and "change" not in heartbeat
-            and not any(line.kind in ("query", "left") for line in evidence)):
-        want = "change, manual" if "manual" in heartbeat else "change"
-        warnings.append(f"{file.name}: heartbeat [{', '.join(heartbeat)}] rebuilds each article every "
-                        f"{ {'hourly': 'hour', 'daily': 'day', 'weekly': 'week'}[schedules[0]]} even when no new "
-                        f"evidence came in: to rebuild only on new evidence, with a cooldown as long, write heartbeat:"
-                        f" {{ on: [{want}], cooldown: {SCHEDULES[schedules[0]]} }}")
+    # an article built from parts is judged with its parts' evidence, once `load_agents` has them
+    warnings = [line] if role in ("writer", "article", "query") and (line := _rebuilt_unmoved(file.name, heartbeat,
+                                                                                              evidence)) else []
     file.at = ("model",)
     return Agent(
         id=file.id, path=path, role=role, target=target, prompt=body, output=output, evidence=evidence, tools=tools,
@@ -951,14 +950,33 @@ def _same_heading(composer: Agent, by_id: dict[str, Agent]) -> str:
     return ""
 
 
-def _lists(path: Path) -> list[str] | None:
-    """The subagents a file that does not load lists, when its front matter still reads as a map, or None."""
+def _front(path: Path) -> dict[Any, Any] | None:
+    """A file's frontmatter, when it reads as a map, whether or not the file loads, or None."""
     try:
         match = FRONT.match(path.read_text(encoding="utf-8").removeprefix("\ufeff"))
     except (OSError, UnicodeDecodeError):
         return None
     front = _parse(match.group(1), written=True)[0] if match else None
-    if not isinstance(front, dict):
+    return front if isinstance(front, dict) else None
+
+
+def _rebuilt_unmoved(name: str, heartbeat: list[str], evidence: list[EvidenceLine]) -> str:
+    """The warning for a writer whose schedule alone wakes it and whose evidence holds no query, which would rebuild
+    each article every period whether or not anything moved, or empty."""
+    schedules = [w for w in heartbeat if w in SCHEDULES]
+    if not schedules or "change" in heartbeat or any(line.kind in ("query", "left") for line in evidence):
+        return ""
+    want = "change, manual" if "manual" in heartbeat else "change"
+    return (f"{name}: heartbeat [{', '.join(heartbeat)}] rebuilds each article every "
+            f"{ {'hourly': 'hour', 'daily': 'day', 'weekly': 'week'}[schedules[0]]} even when no new evidence came in: "
+            f"to rebuild only on new evidence, with a cooldown as long, write heartbeat: {{ on: [{want}], cooldown: "
+            f"{SCHEDULES[schedules[0]]} }}")
+
+
+def _lists(path: Path) -> list[str] | None:
+    """The subagents a file that does not load lists, when its frontmatter still reads as a map, or None."""
+    front = _front(path)
+    if front is None:
         return None
     names = front.get("subagents")
     if names is None:
@@ -990,6 +1008,9 @@ def load_agents(agents_dir: Path) -> tuple[list[Agent], list[str]]:
         for sub in composer.subagent_ids:
             if sub in by_id:
                 by_id[sub].composers.append(composer.id)
+        reads = [line for id in [composer.id, *composer.subagent_ids] if id in by_id for line in by_id[id].evidence]
+        if line := _rebuilt_unmoved(f"agents/{composer.id}.md", composer.heartbeat, reads):
+            composer.warnings.append(line)
     for agent in agents:
         if agent.role == "subagent" and not agent.composers:
             agent.warnings.append(_listed_by_none(agent, gone))

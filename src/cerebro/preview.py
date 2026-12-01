@@ -554,11 +554,6 @@ def _unknown(reading: _Reading, article: str, agents: list[str]) -> list[Row] | 
     return [Row(article, "not known", id, why) for id in agents]
 
 
-def _row(article: str, agent: str, verdict: tuple[str, str]) -> Row:
-    status, why = verdict
-    return Row(article, status or "stale", agent, why.removeprefix("cooling down: "))
-
-
 def _capped(reading: _Reading, agent: Agent, row: Row) -> Row:
     """A stale run as the spending cap leaves it: `waiting` with why when the day's cap, checked as a run checks it
     before it starts, would refuse its model call."""
@@ -591,10 +586,10 @@ def _single_stale(reading: _Reading, agent: Agent, article: str, by_hand: bool, 
         return unknown
     read = digest(agent, evidence + _read_before(reading.lookup, store, agent, article))
     taken = article in reading.taken_back.get(agent.id, [])
-    row = _row(article, agent.id, due(agent, article, store, read, reading.workspace.clock(),
-                                   fresh=unmoved(store, agent, article, read) and not taken, by_hand=by_hand,
-                                   scheduled=bool(woke),
-                                   hold=None if woke or taken else _hold(overlay, agent, article, by_hand)))
+    status, why = due(agent, article, store, read, reading.workspace.clock(),
+                      fresh=unmoved(store, agent, article, read) and not taken, by_hand=by_hand, scheduled=bool(woke),
+                      hold=None if woke or taken else _hold(overlay, agent, article, by_hand))
+    row = Row(article, status or "stale", agent.id, why.removeprefix(COOLING))
     if row.status != "stale":
         return [row]
     cause = _cause(overlay, agent, article) if by_hand and not unmoved(store, agent, article, read) else ""
@@ -623,24 +618,28 @@ def _composer_stale(reading: _Reading, composer: Agent, article: str, by_hand: b
     taken = article in reading.taken_back.get(composer.id, [])
     moves = [held[n].get("digest") != stamps[n] for n in range(len(subs))]
     own_moved = instructed and store.state(_read(composer, article)) != _stamp_of(own_read, *_returned(subs, held))
-    every = bool(woke) or by_hand or taken or (any(moves) or own_moved) and bool(store.state(_failing(composer, article)))
-    rows = [Row(article, "stale" if every or moves[n] else "fresh", sub.id) for n, sub in enumerate(subs)]
+    every = bool(woke) or by_hand
+    current = store.article(article)
+    cut = {s.by for s in current.compilations} if taken and current is not None else set()  # as compile runs them
+    unlanded = [held[n].get("landed") is False for n in range(len(subs))]  # a draft kept since it last landed
+    rows = [Row(article, "stale" if every and not unlanded[n] or moves[n] or sub.id in cut else "fresh", sub.id)
+            for n, sub in enumerate(subs)]
     if instructed:
-        rows.append(Row(article, "stale" if every or own_moved else "fresh", composer.id))
+        rows.append(Row(article, "stale" if every or own_moved or composer.id in cut else "fresh", composer.id))
         if rows[-1].status == "fresh" and any(row.status == "stale" for row in rows[:-1]):
             rows[-1] = Row(article, "not known", composer.id, UNKNOWN_OWN)
-    current = store.article(article)
     order = [s.by for s in (current.compilations if current is not None else []) if s.by in writers]
     regrouped = _regrouped(store, composer, article, subs, held, order, instructed, workspace.agents)
     moved = [row.agent for row in rows if row.status == "stale"]
     hold = None if woke or taken else _hold(overlay, composer, article, by_hand)
     waits = "" if woke or by_hand else _backs_off(store, composer, article, _stamp_of(*stamps, own_read),
                                                   workspace.clock())
-    if moved and not regrouped and hold is not None and (why := hold()):
+    if moved and not regrouped and hold is not None and (why := hold()):  # the whole run waits, its agent's too
         rows = [Row(article, "cooling down", row.agent, why.removeprefix(COOLING))
-                if row.status == "stale" else row for row in rows]
+                if row.status in ("stale", "not known") else row for row in rows]
     elif moved and waits:  # its run failed on all it reads now: it waits as a writer's does
-        rows = [Row(article, "waiting", row.agent, waits) if row.status == "stale" else row for row in rows]
+        rows = [Row(article, "waiting", row.agent, waits) if row.status in ("stale", "not known") else row
+                for row in rows]
     cause = woke or _cause(overlay, composer, article)
     if moved and not woke and not by_hand and not regrouped:
         cause = _served(reading, composer, article, cause)

@@ -227,13 +227,18 @@ def composed(tmp_path: Path, hands: Hands, article: str = JOINS) -> tuple[Cerebr
 
 
 def test_an_article_built_from_parts_waits_out_the_cooldown_its_article_md_sets(tmp_path: Path) -> None:
+    from cerebro import preview
+
     hands = Hands(datetime(2026, 11, 17, 9, tzinfo=UTC))
-    cerebro, notes = composed(tmp_path, hands, JOINS.replace("---\n\n", "heartbeat: { cooldown: 1h }\n---\n\n"))
+    cerebro, notes = composed(tmp_path, hands, JOINS.replace("---\n\n", "heartbeat: { cooldown: 1h }\n---\n\n")
+                              + "\n# Instructions\n\nWrite it from the drafts.\n")
     assert cerebro.run_once(scheduled=True).compiled == ["things/first"]
     notes.add(note("n1", "A later note."))
     hands.move(minutes=30)
     assert cerebro.run_once(scheduled=True).skipped[AGENT] == (
         "cooling down: new evidence waits until 2026-11-17 10:00, cooldown 1h")
+    rows = {row.agent: row.status for row in preview.stale(cerebro).rows if row.article == "things/first"}
+    assert set(rows.values()) == {"cooling down"} and len(rows) == 3, rows  # its agent waits with its parts
     hands.move(minutes=30)
     assert cerebro.run_once(scheduled=True).compiled == ["things/first"]  # not the workspace's 4h
 

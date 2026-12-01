@@ -188,6 +188,17 @@ def test_an_agent_with_subagents_resolves_them_and_runs_only_with_instructions_o
                               "new evidence came in: to rebuild only on new evidence, with a cooldown as long, write "
                               "heartbeat: { on: [change], cooldown: 7d }")]
     assert next(a for a in agents if a.id == "briefs/subagents/risks").composers == ["briefs/article"]
+    part = tmp_path / "board" / "subagents" / "risks.md"
+    part.write_text("---\nheartbeat: [daily]\n---\nbody")  # its line goes to the file that lists it, or goes
+    with pytest.raises(AgentFileError, match="which agents/board/deck.md sets: delete this line"):
+        load_agent(part, tmp_path)
+    deck_file = tmp_path / "board" / "deck.md"
+    deck_file.write_text(deck_file.read_text().replace("heartbeat: [weekly]\n", ""))
+    with pytest.raises(AgentFileError, match="move this line to agents/board/deck.md"):
+        load_agent(part, tmp_path)
+    part.write_text("---\nevidence:\n  - query: { from: notes }\n---\nbody")  # a part's query moves it, as a writer's
+    deck_file.write_text(deck_file.read_text().replace("---\nShared.", "heartbeat: [weekly]\n---\nShared."))
+    assert next(a for a in load_agents(tmp_path)[0] if a.id == "board/deck").warnings == []
 
 
 def test_two_subagents_under_one_heading_refuse_their_agent_and_name_both_files(tmp_path: Path) -> None:
@@ -271,6 +282,7 @@ BAD = [  # (path under agents/, text, words the refusal must hold)
     ("reports/bad.md", "---\nheartbeat: { on: [change], at_most: 3h }\n---\nbody", "at_most"),
     ("reports/curator.md", "---\nheartbeat: { cooldown: 3h }\n---\nbody",
      "a curator runs on no article: delete cooldown, or the heartbeat: line"),
+    ("reports/curator.md", "---\nheartbeat: { }\n---\nbody", "the map says nothing: delete the heartbeat: line"),
     ("reports/bad.md", "---\ntools: admit\n---\nbody", "tools"),
     ("reports/curator.md", "---\ntools: [admit]\n---\nbody", "delete the tools: line"),
     ("reports/bad.md", "---\nauthority: { admit: true }\n---\nbody", "authority"),
@@ -279,7 +291,7 @@ BAD = [  # (path under agents/, text, words the refusal must hold)
     ("reports/bad.md", "---\nsubagents: [overview]\n---\nbody", "subagents/overview.md"),
     ("reports/bad.md", "---\nheading: Weekly\n---\nbody", "heading:"),
     ("reports/subagents/risks.md", "---\nheartbeat: [change]\n---\nbody",
-     "line 2: a part runs on its article's heartbeat: move this line to article.md"),
+     "line 2: a part runs on its article's heartbeat: move this line to agents/reports/article.md"),
     ("reports/article.md", "---\nsubagents: [risks]\nrendered: { Contents: collections }\n---\nbody\n",
      "line 3: rendered: is for a file that writes its own article, and this one composes its article from subagents"),
     ("reports/bad.md", "---\nbudget: { tool_calls: forty }\n---\nbody", "tool_calls"),

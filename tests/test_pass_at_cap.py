@@ -708,6 +708,8 @@ def composed(tmp_path: Path) -> Workspace:
 def test_the_parts_the_cap_refused_run_once_and_a_paid_part_does_not_run_again(tmp_path: Path) -> None:
     """The first subagent's run reaches the cap; once it is raised, each refused part and each composer runs
     once that day, and the paid part does not run again."""
+    from cerebro import preview
+
     space = composed(tmp_path)
     run = Logged(space, cross_at=1)
     opened = opener(space, run)
@@ -715,7 +717,11 @@ def test_the_parts_the_cap_refused_run_once_and_a_paid_part_does_not_run_again(t
         space.clock.at = DAY + timedelta(minutes=10 * n)
         if n == 2:
             space.settings("budget: { compilation_daily_usd: 5000 }\ncompile: { concurrency: 1 }\n")
+        dry = {(row.agent, row.article) for row in preview.stale(opened()).rows if row.status == "stale"}
+        before = Counter(run.by)
         opened().run_once()
+        if n >= 2:  # with room back, the dry run says what the pass then runs
+            assert dry == {key[1:] for key in run.by - before}, n
     ran = {(agent, target): n for (d, agent, target), n in run.by.items() if d == "2026-11-19"}
     want = {(agent, article): 1 for article in ("things/a", "things/b")
             for agent in ("things/subagents/risks", "things/subagents/people", "things/article")}
@@ -763,12 +769,45 @@ def test_an_article_agent_the_cap_refused_runs_once_the_cap_is_raised_and_not_af
     space.clock.at = DAY
     space.things.add(Record(id="t7", source="things", revision="1", at="2026-11-19T09:00:00Z", body="Thing 7.", keys=DESK))
     space.spent("2026-11-19T10:00:00Z", "compilation", 60.0)
-    assert opened().run_once().waiting_runs == ["things/article on things/a"]  # the article agent alone was due
+    assert opened().run_once(scheduled=True).waiting_runs == ["things/article on things/a"]  # it alone was due
     space.settings("budget: { compilation_daily_usd: 5000 }\ncompile: { concurrency: 1 }\n")
     space.clock.at = DAY + timedelta(minutes=20)
-    opened().run_once()
+    opened().run_once(scheduled=True)  # as serve runs it, held to the workspace's 4h from its last run
     assert {key: n for key, n in run.by.items() if key[0] == "2026-11-19"} == {
         ("2026-11-19", "things/article", "things/a"): 1}
+
+
+@pytest.mark.parametrize("word", ["daily", "manual"])
+def test_a_run_by_hand_the_cap_cut_short_lands_nothing_and_no_draft_it_paid_for_is_paid_for_again(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, word: str) -> None:
+    """Nothing of the article lands, and its period's run runs only what did not finish. An agent only a person runs
+    waits for one, and nothing says a pass runs it."""
+    space = Workspace(tmp_path, "budget: { compilation_daily_usd: 50 }\ncompile: { concurrency: 1 }\n")
+    (space.root / "agents" / "reports" / "weekly.md").unlink()
+    (space.root / "agents" / "things" / "subagents").mkdir(parents=True)
+    (space.root / "agents" / "things" / "article.md").write_text(
+        COMPOSING.replace("[risks, people]", "[risks]").replace("[daily]", f"[{word}]"))
+    (space.root / "agents" / "things" / "subagents" / "risks.md").write_text(PART.format(h="Risks"))
+    for name in "ab":
+        space.store.create(Identity(f"things/{name}", "things", name.upper()))
+    space.clock.at = DAY - timedelta(days=1)
+    run = Logged(space)
+    opener(space, run)().run_once()
+    if word == "manual":
+        monkeypatch.setattr(space, "open", opener(space, run))
+        space.cli(monkeypatch, "agents", "run", "things/article")
+    space.clock.at = DAY + timedelta(hours=1)  # its day's run is due, and a person runs it first
+    run.cross_at = run.n + 1  # risks on things/a reaches the cap: the rest waits
+    monkeypatch.setattr(space, "open", opener(space, run))
+    ran = space.cli(monkeypatch, "agents", "run", "things/article")
+    assert ran.exit_code == 0 and "waiting  things/a: the daily compilation budget is spent" in ran.output.splitlines()
+    assert "next pass" not in ran.output, ran.output
+    space.settings("budget: { compilation_daily_usd: 5000 }\ncompile: { concurrency: 1 }\n")
+    space.clock.at = DAY + timedelta(hours=1, minutes=10)
+    opener(space, run)().run_once()
+    assert {key[1:]: n for key, n in run.by.items() if key[0] == "2026-11-19"} == {
+        (agent, f"things/{name}"): 1 for agent in ("things/subagents/risks", "things/article") for name in "ab"
+        if word == "daily" or (agent, name) == ("things/subagents/risks", "a")}
 
 
 def test_a_part_on_a_model_with_no_price_fails_with_its_reason_and_waits_for_no_cap(tmp_path: Path) -> None:
@@ -781,7 +820,7 @@ def test_a_part_on_a_model_with_no_price_fails_with_its_reason_and_waits_for_no_
     result = opener(space, ScriptedRun(cited))().run_once()
     assert result.stops == [] and "compilation" not in result.stopped and result.waiting_runs == []
     assert not [line for line in result.warnings if "waits for the daily cap" in line], result.warnings
-    assert "UnpricedModel" in result.failed.get("things/subagents/risks on things/a", ""), result.failed
+    assert "UnpricedModel" in result.failed.get("things/article on things/a", ""), result.failed  # as a writer's
 
 
 def test_a_composer_on_a_model_with_no_price_is_never_told_its_budget_is_spent(
@@ -796,8 +835,9 @@ def test_a_composer_on_a_model_with_no_price_is_never_told_its_budget_is_spent(
     ran = space.cli(monkeypatch, "agents", "run", "things/article", "things/a")
     said = compiled.output + ran.output
     assert compiled.exit_code == ran.exit_code == 1, said
-    assert "failed   things/a  things/article: did not run, since fireworks model made-up-7 has no known price" in said
-    assert "things/article: did not run, since fireworks model made-up-7 has no known price" in ran.output, said
+    assert "failed   things/a  things/article: fireworks model made-up-7 has no known price" in said
+    assert ran.output == "Error: fireworks model made-up-7 has no known price, so compilation does not run it while " \
+        "a daily cap is set: pick a priced model, or remove the cap\n", said  # as agents run says it of a writer
     assert "budget spent" not in said and "did not start under the cap" not in said, said
     space.store.create(Identity("things/c", "things", "C"))  # its first write, whose parts write nothing
     monkeypatch.setattr(space, "open", opener(space, ScriptedRun(lambda prompt: {})))
@@ -918,7 +958,7 @@ def test_a_run_by_hand_that_left_a_part_unfinished_leaves_its_period_owed(
     ran = space.cli(monkeypatch, "agents", "run", "things/article")
     monkeypatch.setattr(compile_module, "run_agent", real)
     lines = ran.output.splitlines()
-    said = {"cap": "waiting  things/article on things/b: the daily compilation budget is spent",
+    said = {"cap": "waiting  things/b: the daily compilation budget is spent",
             "failed": "failed   things/article on things/b: a subagent's run failed, so nothing of the article's run "
                       "lands: things/subagents/risks: run run_x failed: the provider broke"}[case]
     assert said in lines, ran.output
