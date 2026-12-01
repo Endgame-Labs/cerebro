@@ -81,6 +81,18 @@ ARTICLE = "projects/launch"
 HEADER = re.compile(r"^(Project|Date):", re.MULTILINE)
 
 
+def launch(root: Path, agent: str = AGENT) -> None:
+    """Write the launch agent's file into the workspace at `root`, and admit its article with the key its notes carry,
+    as `cerebro admit projects/launch --title Launch --identity project=Launch` does: with no key, about: this reads
+    no fact."""
+    (root / "agents" / "projects").mkdir(parents=True, exist_ok=True)
+    (root / "agents" / "projects" / "launch.md").write_text(agent, encoding="utf-8")
+    with Cerebro(root, trusted=True) as workspace:
+        workspace.call(Caller("you", "person"), "admit", {"article": ARTICLE, "reason": "admitted with cerebro admit",
+                                                          "frontmatter": {"title": "Launch",
+                                                                          "identity": {"project": ["Launch"]}}})
+
+
 def show(n: int, result: PassResult) -> None:
     print(f"pass {n}: listed {result.listed}, {result.read} records read, {result.extracted} facts extracted, "
           f"compiled {result.compiled}, {len(result.runs)} runs")
@@ -123,12 +135,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"init: {root.name}, missing keys {done.missing_keys or 'none'}")
         for rel, text in NOTES.items():
             (root / rel).write_text(text, encoding="utf-8")
-        (root / "agents" / "projects").mkdir(parents=True)
-        (root / "agents" / "projects" / "launch.md").write_text(AGENT, encoding="utf-8")
+        launch(root)
         with Cerebro(root, trusted=True) as workspace:
-            workspace.call(Caller("you", "person"), "admit", {  # the key its notes carry, as cerebro admit gives it
-                "article": ARTICLE, "reason": "admitted with cerebro admit",
-                "frontmatter": {"title": "Launch", "identity": {"project": ["Launch"]}}})
             first = workspace.run_once()
             show(1, first)
             facts = workspace.extraction.facts()

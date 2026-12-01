@@ -32,7 +32,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from live_pass import AGENT, ARTICLE, NOTES
+from live_pass import ARTICLE, NOTES, launch
 
 from cerebro import scaffold
 from cerebro.secrets import open_secrets
@@ -183,8 +183,7 @@ def main() -> int:
         scaffold.init(root, extraction_usd=1, compilation_usd=1, environ={})
         for rel, text in NOTES.items():
             (root / rel).write_text(text, encoding="utf-8")
-        (root / "agents" / "projects").mkdir(parents=True)
-        (root / "agents" / "projects" / "launch.md").write_text(AGENT, encoding="utf-8")
+        launch(root)
         with (root / "settings.yaml").open("a", encoding="utf-8") as out:
             out.write(PROVIDERS.format(url=stand.url, context="X-Example-Context", secret="X-Example-Key"))
         settings = (root / "settings.yaml").read_text(encoding="utf-8")

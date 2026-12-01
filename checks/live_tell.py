@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 import anyio
-from live_pass import AGENT, ARTICLE, NOTES, show
+from live_pass import ARTICLE, NOTES, launch, show
 from live_serve import CURATOR
 from mcp import Client
 from mcp.types import Implementation
@@ -172,8 +172,7 @@ def main() -> int:
         scaffold.init(root, extraction_usd=1, compilation_usd=1, environ=os.environ)
         for rel, text in NOTES.items():
             (root / rel).write_text(text, encoding="utf-8")
-        (root / "agents" / "projects").mkdir(parents=True)
-        (root / "agents" / "projects" / "launch.md").write_text(AGENT, encoding="utf-8")
+        launch(root)
         (root / "agents" / "projects" / "curator.md").write_text(CURATOR, encoding="utf-8")  # it carries out a yes
         with Cerebro(root, trusted=True) as workspace:
             if workspace.lookup.decider is None:
