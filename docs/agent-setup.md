@@ -46,7 +46,7 @@ If the command is not found, `uv` printed a warning that names the folder it ins
 cerebro init <folder>
 ```
 
-With no options at a terminal, `init` walks them through it: their name, team and web domain, the keys, the sources, their agent, and the first list of articles to approve. The template needs those answers and logins, so it goes best in their hands. When they are done, go to step 9.
+With no options at a terminal, `init` walks them through it: the template, where they pick `gtm`, their name, email, team and web domain, the two caps and the time zone, the models and keys, the sources, their agent, and the first list of articles to approve. The template needs those answers and logins, so it goes best in their hands. When they are done, go to step 9.
 
 **For a blank workspace,** fill in their answers:
 
@@ -54,7 +54,7 @@ With no options at a terminal, `init` walks them through it: their name, team an
 cerebro init <folder> --timezone <zone> --extraction-daily-usd 25 --compilation-daily-usd 25
 ```
 
-With any option, `init` asks nothing. Save its output now. The `claude mcp add` line and the JSON block under it are what step 8 needs, and Cerebro does not print them again. `init` refuses a folder that is already a workspace, but not a folder that holds other files, so check first that `<folder>` is new or empty.
+With these options and no terminal, as in your shell, `init` asks nothing. At a terminal it still asks for a name, email, team and web domain. Save its output now. The `claude mcp add` line and the JSON block under it are what step 8 needs, and Cerebro does not print them again. `init` refuses a folder that is already a workspace, but not a folder that holds other files, so check first that `<folder>` is new or empty.
 
 **Check:** `cerebro status --workspace <folder>` prints `workspace`, `agents` and `sources   local` lines. Until step 4 it also prints two `key ... is not set` lines, may print `notice` lines, and ends `[!] Done with warnings`. That is expected. `init` trusts the folder it makes, so `cerebro trust` is not needed.
 
@@ -162,7 +162,7 @@ Tell the person, in a few lines:
 - Where you stopped, if you did not finish, and the exact commands they still have to run.
 - What is set up: the workspace folder, blank or `gtm`, each source, and which agent is connected.
 - What the run cost: the `spent` line from `cerebro status --workspace <folder>`.
-- What needs them: each `key`, `login`, `check`, `failed`, `notice`, `pending`, `review`, `waiting` or `refused` line from that same output.
+- What needs them: each `key`, `login`, `price`, `failing`, `held`, `failed`, `notice`, `pending`, `review`, `expire`, `waiting` or `refused` line from that same output, and what its last line names after `Check:`.
 - What Cerebro proposes: `cerebro review --json --workspace <folder>` lists it. Show them each proposal's `id`, `title`, `target` and `reason`. Accept only the ones they approve, with `cerebro review --accept <id>,<id> --workspace <folder>`, and use `--reject` for any they turn down.
 - What to try first: ask their agent about an article, add a note, and read one article under `<folder>/articles/`.
 - Before they update Cerebro: a newer version can refuse a workspace an older one made, so they should read the [changelog](https://github.com/Endgame-Labs/cerebro/blob/main/CHANGELOG.md) first.

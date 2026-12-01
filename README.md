@@ -39,7 +39,7 @@ Cerebro is open source software that you customize and deploy yourself, on your 
 **You need**
 
 - Python 3.13 and [uv](https://docs.astral.sh/uv/)
-- A Fireworks key and a Typesafe key
+- A [Fireworks key](https://app.fireworks.ai/settings/users/api-keys) and a [Typesafe key](https://console.typesafe.ai/keys)
 
 **Install and set up**
 
@@ -49,7 +49,7 @@ uv tool install .
 cerebro init ~/wikis/team-wiki
 ```
 
-Install from this repository. Cerebro is not on PyPI or any other package index at this time.
+Install from this repository. Cerebro is not on PyPI or any other package index at this time. Before 1.0, a newer version may refuse a workspace an older one made, so read the Upgrading notes in the [changelog](CHANGELOG.md) before you update.
 
 **Or let your coding agent set it up**
 
