@@ -14,18 +14,17 @@ The file follows the parts of a run:
   `model:` replaces the settings' model.
 - Which text lands. A candidate is a hand-in, or a reply that holds text under a heading the agent was given: the
   model marks its article by writing those headings, and code only reads the mark. The run lands its latest candidate
-  with the mark. A reply cut at the model's output limit is no candidate, and ends the run. The first hand-in is held
-  while the model is told, once, what `REVIEW` says of it, when it says anything: grounding's scores of each sentence
-  under its floor, and each number in brackets that cites nothing, which takes one retry of its own. A reply that
-  hands in nothing is asked once to hand in. With nothing to land, a
-  run that declined wrote nothing, which is no failure, as did a subagent's that ended normally or that its budget
-  stopped after a reply in plain text, and any other fails, so it runs again. A curator decides with its tools and
-  hands in nothing. An error on any request
-  fails the run, once its tries are spent: a held hand-in lands however the run ends after it. A request to a
-  provider is streamed, so it fails only when its reply has not started in `FIRST_BYTE` seconds or then goes
-  `STALL` seconds with nothing new, and a timeout, a rate limit or a server error is tried again up to the model's
-  `retries`, each try again checked first against the cap of the run's meter, and each failed try counted in what
-  the run spent.
+  with the mark. A writer's reply cut at the model's output limit is no candidate and ends the run, whose note says
+  so when an earlier candidate lands; a curator's cut tool call is retried. The first hand-in is held while the model
+  is told, once, what `REVIEW` says of it, when it says anything: grounding's scores of each sentence under its floor,
+  and each number in brackets that cites nothing, which takes one retry of its own. A reply that hands in nothing is
+  asked once to hand in. With nothing to land, a run that declined wrote nothing, which is no failure, as did a
+  subagent's that ended normally or that its budget stopped after a reply in plain text, and any other fails, so it
+  runs again. A curator decides with its tools and hands in nothing. An error on any request fails the run, once its
+  tries are spent: a held hand-in lands however the run ends after it. A request to a provider is streamed, so it
+  fails only when its reply has not started in `FIRST_BYTE` seconds or then goes `STALL` seconds with nothing new, and
+  a timeout, a rate limit or a server error is tried again up to the model's `retries`, each try again checked first
+  against the cap of the run's meter, and each failed try counted in what the run spent.
 - The room. A run holds against its token budget, each once, its opening, each reply of the model and each tool
   reply. One tool reply holds at most a quarter of the budget, and a fifth is kept to write with. A reply too large is
   cut, its largest lists first, then its longest texts, with a line first that says how to ask for less. Once tool
@@ -437,7 +436,9 @@ SPENT_NOTHING = "its room or tool calls were spent, and it handed in nothing, no
 CUT_NOTHING = ("its reply reached the model's output limit and was cut, so none of it lands: ask for less in its "
                "agent file, or set a lower effort, so less of that limit goes to thinking")
 DECIDED_SPENT = "its room or tool calls were spent, so the run ended with what it had decided by then"
-DECIDED_CUT = "its reply reached its output limit and was cut, so the run ended with what it had decided by then"
+CUT_LATER = "a later reply reached the model's output limit and was cut, so none of it lands"
+DECIDED_CUT = ("its reply reached the model's output limit and was cut, so the run ended with what it had decided by "
+               "then")
 DECIDED_EMPTY = "it ended with an empty reply"  # a curator's, which hands in nothing: what it decided has landed
 FAILED_AFTER = "it failed after its first hand-in"  # then why, in brackets, and what of it lands
 OUTPUT_RETRIES = "Exceeded maximum output retries"  # the library's words, and the gate's, for hand-ins asked for again
@@ -588,9 +589,9 @@ class _Candidates:
 
     def ended(self, run: Run, mask: Callable[[str], str] | None, cut: bool = False, error: str = "") -> None:
         """End the run on its replies that handed in nothing: it lands its latest candidate that carries the mark,
-        else a hand-in it holds. With none, the run fails, so it runs again, but a curator's ends with what it
-        decided, and a subagent's wrote nothing, so its part stands, but for one whose room or calls were spent or
-        whose reply was cut."""
+        else a hand-in it holds, and its note says when a later reply was cut. With none, the run fails, so it runs
+        again, but a curator's ends with what it decided, and a subagent's wrote nothing, so its part stands, but for
+        one whose room or calls were spent or whose reply was cut."""
         cut = cut or any(reply.cut for reply in self.replies)
         last = CUT_NOTHING if cut else "" if not self.replies or self.replies[0].offered else SPENT_NOTHING
         if (got := self.latest()) is not None:
@@ -608,6 +609,8 @@ class _Candidates:
                                               self.agent.id, mask(error) if mask is not None else error)
         else:
             run.status, run.note = "failed", last
+        if cut and run.result is not None:
+            run.note = f"{run.note}, and {CUT_LATER}" if run.note else CUT_LATER
 
     def spent(self, run: Run, why: str) -> None:
         """End the run as `budget spent`, landing what `kept` lands."""

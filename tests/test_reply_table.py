@@ -31,7 +31,17 @@ from suites.agent_run import AGENT, EVIDENCE, citing_nothing
 
 from cerebro.agent import Agent, Budget
 from cerebro.budget import RoundCut
-from cerebro.run import REVIEW, WROTE_NOTHING, PydanticRun, hand_in, instructions, opening, tokens
+from cerebro.run import (
+    CUT_LATER,
+    REVIEW,
+    TOOK_REPLY,
+    WROTE_NOTHING,
+    PydanticRun,
+    hand_in,
+    instructions,
+    opening,
+    tokens,
+)
 
 SUB = replace(AGENT, id="things/subagents/risks", path=Path("agents/things/subagents/risks.md"), role="subagent",
               target="things", prompt="Name the risks.", output=["Risks"])
@@ -136,7 +146,7 @@ ROWS = [
     Row("writer", "T,H", "none", "done", ART),
     Row("writer", "H,S", "none", "done", ART),
     Row("writer", "H,E", "none", "done", ART),
-    Row("writer", "H,C", "none", "done", ART),
+    Row("writer", "H,C", "none", "done", ART, f"{TOOK_REPLY}, and {CUT_LATER}"),
     Row("writer", "H,N", "none", "done", ART),
     Row("writer", "H,HG", "none", "done", ART),
     Row("writer", "H,HGH", "none", "done", HGH),
