@@ -1,4 +1,5 @@
-"""One live check of a whole pass on real models: a blank workspace, two short notes with header lines, one agent file.
+"""One live check of a whole pass on real models: a blank workspace, two short notes with header lines, one agent file
+whose article is admitted with the key the notes carry.
 Not part of the test suite: it calls real models and costs a few cents.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_pass.py
@@ -33,6 +34,7 @@ from spend import spent_line, table
 from cerebro import scaffold
 from cerebro.app import Cerebro
 from cerebro.article import MARK, cut, passages
+from cerebro.caller import Caller
 from cerebro.evidence import CITE
 from cerebro.ground import unmarked
 from cerebro.lookup import reads
@@ -124,6 +126,9 @@ def main(argv: list[str] | None = None) -> int:
         (root / "agents" / "projects").mkdir(parents=True)
         (root / "agents" / "projects" / "launch.md").write_text(AGENT, encoding="utf-8")
         with Cerebro(root, trusted=True) as workspace:
+            workspace.call(Caller("you", "person"), "admit", {  # the key its notes carry, as cerebro admit gives it
+                "article": ARTICLE, "reason": "admitted with cerebro admit",
+                "frontmatter": {"title": "Launch", "identity": {"project": ["Launch"]}}})
             first = workspace.run_once()
             show(1, first)
             facts = workspace.extraction.facts()
