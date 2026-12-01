@@ -340,7 +340,7 @@ ENUMERATOR_START = re.compile(r"^[0-9]{1,3}[.)]\s")
 INITIALISM = re.compile(r"^([a-z]{1,2}\.)+[a-z]{1,2}$")
 ABBREVIATIONS = frozenset([
     "inc", "corp", "co", "ltd", "llc", "mr", "ms", "mrs", "dr", "jr", "sr", "st", "vs", "etc", "e.g", "i.e", "jan",
-    "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec", "no", "approx", "dept"
+    "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec", "approx", "dept"
 ])
 
 
@@ -387,13 +387,13 @@ def _skip_lead(text: str) -> int:
 
 
 def abbreviated(text: str) -> bool:
-    """Whether the words before a period end in an abbreviation, as `Inc` or `a.m`, or an initial, as the `J` of
-    `J. Doe`."""
+    """Whether the words before a period end in an abbreviation, as `Inc` or `a.m`, or an initial, a capital alone,
+    as the `J` of `J. Doe`."""
     fields = text.split()
     if not fields:
         return False
-    w = fields[-1].lstrip("(\"'“‘").lower()
-    return w in ABBREVIATIONS or bool(INITIALISM.match(w)) or len(w) == 1 and w.isalpha()
+    w = fields[-1].lstrip("(\"'“‘")
+    return w.lower() in ABBREVIATIONS or bool(INITIALISM.match(w.lower())) or len(w) == 1 and w.isupper()
 
 
 def split_sentences(body: str, start: int = 0, end: int | None = None) -> list[_Sentence]:

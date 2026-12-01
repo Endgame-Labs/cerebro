@@ -444,11 +444,11 @@ def test_a_command_into_a_collection_with_no_curator_is_refused_whoever_sends_it
 
 
 def test_a_tell_is_cut_into_sentences_at_their_ends_and_line_breaks_but_not_after_an_initial() -> None:
-    text = ('Alder Inc. renewed with J. Doe on the call!  Sync at 7:00 a.m. Central daily. He said "Dr. Ruiz agreed." '
-            'Lead.\nstage: Won')
-    assert [text[s:e] for s, e in sentences(text)] == ["Alder Inc. renewed with J. Doe on the call!",
-                                                       "Sync at 7:00 a.m. Central daily.", 'He said "Dr. Ruiz agreed."',
-                                                       "Lead.", "stage: Won"]
+    text = ('Alder Inc. renewed with J. Doe on the call!  Pick plan a. Sync at 7:00 a.m. Central daily. The answer is '
+            'no. Archive it. He said "Dr. Ruiz agreed." Lead.\nstage: Won')
+    assert [text[s:e] for s, e in sentences(text)] == [
+        "Alder Inc. renewed with J. Doe on the call!", "Pick plan a.", "Sync at 7:00 a.m. Central daily.",
+        "The answer is no.", "Archive it.", 'He said "Dr. Ruiz agreed."', "Lead.", "stage: Won"]
 
 
 def test_a_sorted_record_keeps_its_parts_and_a_field_line_it_stated_is_words_like_any_other(store: Store) -> None:
