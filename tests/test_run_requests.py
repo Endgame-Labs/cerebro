@@ -269,6 +269,22 @@ def test_a_curators_refused_key_on_claude_leaves_extraction_on_fireworks_to_run_
     assert server.asked == 1 and "things/curator" in result.failed and result.extracted == 1
 
 
+def test_a_host_refused_in_one_pass_is_called_again_in_the_next_pass_of_the_same_workspace(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    server = _on_claude(tmp_path, monkeypatch, 401)
+    (tmp_path / "agents" / "reports").mkdir(parents=True)
+    for name in ("daily", "weekly"):
+        (tmp_path / "agents" / "reports" / f"{name}.md").write_text(WRITER)
+    try:
+        with Cerebro(tmp_path, extraction=FakeExtraction(), connectors=[FakeConnector("notes", [NOTE])],
+                     clock=lambda: NOW) as workspace:
+            asked = [(workspace.run_once(), server.asked)[1] for _ in range(2)]  # as serve runs pass after pass
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert asked == [1, 2]  # the article the first pass left waiting runs on the second
+
+
 def test_an_article_a_refused_host_left_waiting_says_the_host_refused_and_no_budget_is_spent(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     server = _on_claude(tmp_path, monkeypatch, 401)
