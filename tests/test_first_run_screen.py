@@ -17,6 +17,7 @@ import pytest
 from test_first_run import every_curator_weighs  # noqa: F401  (a fixture)
 from test_output import Terminal, env
 
+from cerebro.first_run import REVIEWING
 from cerebro.output import Printer, strip_escapes
 from cerebro.progress import FirstRunScreen, LiveProgress
 from cerebro.runner import PassResult, Progress
@@ -63,12 +64,12 @@ def still(width: int = 100) -> tuple[FirstRunScreen, Terminal, list[float]]:
                           ticking=False, height=lambda: 60), stream, clock
 
 
-# ---- reading the sources ---------------------------------------------------------------------------------------------
+# ---- listing the sources ---------------------------------------------------------------------------------------------
 
 
-def test_reading_the_sources_counts_every_source_in_name_order_and_collapses_to_what_it_read() -> None:
+def test_listing_the_sources_counts_every_source_in_name_order_and_collapses_to_what_it_listed() -> None:
     # four sources: every source from the start, 0 included, in
-    # name order whichever lists first, redrawn as each lists, collapsed to one line that counts what it read
+    # name order whichever lists first, redrawn as each lists, collapsed to one line that counts what it listed
     screen, out, _ = still()
     screens = []
     screen(Progress("read", "start"))
@@ -80,23 +81,23 @@ def test_reading_the_sources_counts_every_source_in_name_order_and_collapses_to_
     screen(Progress("read", "end", total=549))
     screens.append(screen_of(out.getvalue()))
     assert screens == [
-        "⠋ Reading sources  0.0s\n    east: 0 records\n    local: 0 records\n    north: 0 records\n    west: 0 records",
-        "⠋ Reading sources  0.0s\n    east: 0 records\n    local: 0 records\n    north: 524 records\n    west: 0 records",
-        "⠋ Reading sources  0.0s\n    east: 0 records\n    local: 0 records\n    north: 524 records\n    west: 0 records",
-        "⠋ Reading sources  0.0s\n    east: 0 records\n    local: 0 records\n    north: 524 records\n    west: 0 records",
-        "⠋ Reading sources  0.0s\n    east: 25 records\n    local: 0 records\n    north: 524 records\n    west: 0 records",
-        "✓ Read 549 records from 4 sources  0.0s",
+        "⠋ Listing sources  0.0s\n    east: 0 records\n    local: 0 records\n    north: 0 records\n    west: 0 records",
+        "⠋ Listing sources  0.0s\n    east: 0 records\n    local: 0 records\n    north: 524 records\n    west: 0 records",
+        "⠋ Listing sources  0.0s\n    east: 0 records\n    local: 0 records\n    north: 524 records\n    west: 0 records",
+        "⠋ Listing sources  0.0s\n    east: 0 records\n    local: 0 records\n    north: 524 records\n    west: 0 records",
+        "⠋ Listing sources  0.0s\n    east: 25 records\n    local: 0 records\n    north: 524 records\n    west: 0 records",
+        "✓ Listed 549 records from 4 sources  0.0s",
     ]
 
 
-def test_a_source_that_fails_its_read_takes_the_warning_mark_with_why_and_one_record_reads_singular() -> None:
+def test_a_source_that_fails_its_listing_takes_the_warning_mark_with_why_and_one_record_reads_singular() -> None:
     screen, out, clock = still()
     screen(Progress("read", "start"))
     screen(Progress("check", "end", "east", mark="done", total=1))
     screen(Progress("check", "end", "west", mark="failed", why="ConnectError: refused"))
     clock[0] = 12.4
     screen(Progress("read", "end", total=1))
-    assert screen_of(out.getvalue()) == "! Read 1 record from 1 source; west: ConnectError: refused  12s"
+    assert screen_of(out.getvalue()) == "! Listed 1 record from 1 source; west: ConnectError: refused  12s"
 
 
 def test_a_read_that_lists_nothing_leaves_no_line() -> None:
@@ -121,7 +122,7 @@ def test_the_round_names_its_collections_and_each_curator_waits_on_a_queued_step
     round_of(screen, ("parts/curator", "parts"), ("places/curator", "places"))
     assert screen_of(out.getvalue()) == ("Running discovery for parts and places collections.\n"
                                          "⠋ Queued for parts collection  0.0s\n⠋ Queued for places collection  0.0s")
-    screen(Progress("discover", "start", "parts/curator", text="parts"))
+    screen(Progress("discover", "start", "parts/curator", text="parts", why=REVIEWING))
     assert "⠋ Reviewing sources for parts collection  0.0s\n⠋ Queued for places collection  0.0s" in screen_of(
         out.getvalue())
     screen(Progress("discover", "end", "parts/curator", mark="done", text="3 articles to parts collection"))
@@ -137,7 +138,7 @@ def test_curators_run_side_by_side_each_with_its_clock_and_resolve_to_what_they_
     ids = [("parts/curator", "parts"), ("places/curator", "places"), ("things/curator", "things")]
     round_of(screen, *ids)
     for id, coll in ids:
-        screen(Progress("discover", "start", id, text=coll))
+        screen(Progress("discover", "start", id, text=coll, why=REVIEWING))
     running = screen_of(out.getvalue()).split("\n", 1)[1]
     assert running == ("⠋ Reviewing sources for parts collection  0.0s\n⠋ Reviewing sources for places collection  0.0s\n"
                        "⠋ Reviewing sources for things collection  0.0s")
@@ -323,7 +324,7 @@ def test_a_first_run_hands_its_screen_each_step_in_order_and_changes_nothing_it_
     ended = [e.key for e in events if e.stage == "discover" and e.kind == "end" and e.mark]
     assert queued and ended[:len(queued)] == queued  # round 1's each resolves, in the round's order
     read = next(e for e in events if e.stage == "read" and e.kind == "end")
-    assert read.total == 0 and any(e.stage == "check" and e.kind == "end" and e.total == 5 for e in events)  # all 5 past the preview
+    assert read.total == 5 and any(e.stage == "check" and e.kind == "end" and e.total == 5 for e in events)  # all 5 listed
     approved = next(e for e in events if e.stage == "approve" and e.kind == "end")
     assert approved.mark == "done" and approved.text.startswith("Made ")
 
@@ -333,7 +334,7 @@ def test_a_first_run_hands_its_screen_each_step_in_order_and_changes_nothing_it_
 
 def test_a_failed_curators_why_wraps_at_its_spaces_under_its_line() -> None:
     screen, out, _ = still(width=40)
-    screen(Progress("discover", "start", "parts/curator", text="parts"))
+    screen(Progress("discover", "start", "parts/curator", text="parts", why=REVIEWING))
     screen(Progress("discover", "end", "parts/curator", mark="failed", text="Discovery for parts collection did not "
                     "finish", why="TimeoutError: the stand-in model gave no answer in 120s"))
     rows = screen_of(out.getvalue()).split("\n")
@@ -534,7 +535,7 @@ def test_inside_init_the_run_stands_apart_from_the_walks_summaries_by_a_blank_li
                                         under_init=under_init)
     drawn = out.getvalue()
     assert drawn.startswith("\n\r\x1b[K") == under_init  # a blank line, then the step, only under init
-    assert "Reading sources" in drawn
+    assert "Listing sources" in drawn
 
 
 # ---- the build ------------------------------------------------------------------------------------------------------
@@ -582,7 +583,7 @@ def test_inside_init_the_approval_goes_under_the_lists_last_frame_and_leaves_it_
     monkeypatch.setattr(cli, "_checklist", lambda pile: stream.write(frame))
 
     def running(workspace: object, *, choose: Any, on: Any, **kwargs: object) -> None:
-        on(Progress("discover", "start", "things/curator", text="things"))
+        on(Progress("discover", "start", "things/curator", text="things", why=REVIEWING))
         on(Progress("discover", "end", "things/curator", mark="done", text="1 article to things collection"))
         row = Row("p1", "things/curator", "things", "Thing")
         choose(Pile(lists=[Listed("things/curator", "things", [row])], groups=[Group([row], tick=True)]))
@@ -600,7 +601,7 @@ def test_inside_init_the_approval_goes_under_the_lists_last_frame_and_leaves_it_
 
 def test_a_curator_of_no_collection_with_nothing_to_propose_keeps_the_bare_line() -> None:
     screen, out, _ = still()
-    screen(Progress("discover", "start", "helper", text=""))
+    screen(Progress("discover", "start", "helper", text="", why=REVIEWING))
     screen(Progress("discover", "end", "helper", mark="nothing"))
     assert screen_of(out.getvalue()) == "✓ Nothing new  0.0s"
 

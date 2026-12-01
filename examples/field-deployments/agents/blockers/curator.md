@@ -16,6 +16,11 @@ request, or a problem the customer says does not block, is no blocker.
 Keep a blocker while its issue is open. Admit one whose issue closed in the
 last 30 days too, so its article says how it ended.
 
+On the first run, as what woke this run says, when your evidence holds no facts,
+list the issues by asking the issues source for `files` with each set to issue,
+and read the ones that matter with `file`, its path set to the issue id, such as
+FD-204.
+
 Title each by its issue id and the export's summary, such as "FD-100 Export
 times out", at a path made from the title. Give it one key: issue, the id as
 the export writes it. Link it to its rollout's article: deployments/ and the

@@ -25,7 +25,7 @@ The files stand in for services that need a login. `crm/` is shaped like a Sales
 
 ## Run it
 
-The data is dated as of Monday 30 November 2026, so set `CEREBRO_TODAY` to that day. The first run then previews the newest two weeks, and the account history from April to June stays older than the 90 days each source reads.
+The data is dated as of Monday 30 November 2026, so set `CEREBRO_TODAY` to that day. The first run then writes what you approve from the newest two weeks, and the account history from April to June stays older than the 90 days each source reads.
 
 ```sh
 uv tool install .
@@ -41,7 +41,7 @@ cerebro agents run reports/pipeline   # the report runs weekly: run it once the 
 cerebro eval evals/sales.yaml
 ```
 
-The first run reads the records of the last 14 days, and each curator proposes what clearly matters. You see one list, each account with its deals, people and calls under it. After you approve, the next pass reads every record of the last 90 days, the curators add the deals, calls and people the preview did not show, and the writers run again.
+On the first run each curator looks up what clearly matters in the sources and proposes it. You see one list, each account with its deals, people and calls under it. After you approve, the next pass reads every record of the last 90 days, the curators add the deals, calls and people the first run did not show, and the writers run again.
 
 ## What it shows
 

@@ -12,6 +12,7 @@ import pytest
 from test_first_run import Script, every_curator_weighs  # noqa: F401  (a fixture)
 
 from cerebro import Cerebro
+from cerebro.caller import Caller
 from cerebro.connector import Record
 from cerebro.fakes import FakeConnector, FakeExtraction
 from cerebro.first_run import KEY, Choices, run
@@ -115,25 +116,22 @@ def test_a_curator_proposing_the_parent_of_what_it_found_files_a_row_of_that_col
         assert filed.payload["frontmatter"]["identity"]["code"] == ["t-alder"]
         pile = LocalApproval(workspace).pile()
         things = next(listed for listed in pile.lists if listed.collection == "things")
-        assert [row.agent for row in things.rows] == ["things/curator", "parts/curator", "parts/curator"]
-        assert script.ran.count("things/curator") == 1  # one round: the row aimed at it is the person's to tick
+        assert [row.agent for row in things.rows] == ["things/curator"]  # parts' rows wait with its curator
 
 
-def test_an_admit_one_curator_filed_into_another_collection_and_the_person_left_stays_theirs_after_the_build(
-        tmp_path: Path) -> None:
-    script = Seen({"parts/curator": [by_record("P1"), parent_of("T1")], "things/curator": [by_record("T2")]})
+def test_a_late_curators_admit_into_another_collection_waits_with_that_collections_curator(tmp_path: Path) -> None:
+    from cerebro.first_run import LocalApproval
 
-    def own_only(pile: Any) -> Choices:  # the person takes what each collection's own curator proposed
-        rows = pile.rows()
-        return Choices(accept=[[row.id] for row in rows if row.agent.split("/")[0] == row.collection],
-                       leave=[row.id for row in rows if row.agent.split("/")[0] != row.collection])
-
+    script = Seen({"things/curator": [by_record("T2")]})  # parts proposes nothing at the first run: it stays late
     with open_it(lay_out_workspace(tmp_path), script) as workspace:
-        run(workspace, choose=own_only)
-        [left] = [p for p in proposals(workspace.store, "waiting") if p.by.name == "parts/curator"]
-        assert left.id in [item.proposal.id for item in workspace.review()]  # still the person's to decide
+        run(workspace, choose=lambda pile: Choices(accept=[[row.id] for row in pile.rows()]))
+        script.calls["parts/curator"] = [parent_of("T1")]
+        workspace.curate(next(agent for agent in workspace.agents if agent.id == "parts/curator"))
+        [row] = [p for p in proposals(workspace.store, "waiting") if p.by.name == "parts/curator"]
+        assert row.id not in [item.proposal.id for item in workspace.review()] and workspace.awaiting() == 0
+        assert LocalApproval(workspace, agents=["parts/curator"], late=True).pile().rows() == []  # nor its late list
         workspace.curate(next(agent for agent in workspace.agents if agent.id == "things/curator"))
-        assert left.id not in script.read["things/curator"][-1]  # its keeper does not take it up
+        assert row.id in script.read["things/curator"][-1]  # its keeper is shown it, and answers it
 
 
 # -- what a curator reads on a first run ----------------------------------------------------------------------------
@@ -181,7 +179,7 @@ def test_discovery_keeps_the_curators_in_the_order_of_their_ids_whatever_one_rea
 # -- a curator run by hand, a run's guess -------------------------------------------------------------------
 
 
-def test_a_curator_run_by_hand_on_a_new_workspace_reads_the_sources_first_and_discovery_reads_them_once(
+def test_a_curator_run_by_hand_on_a_new_workspace_lists_the_sources_first_and_discovery_lists_them_once(
         tmp_path: Path) -> None:
     from cerebro.first_run import by_hand
 
@@ -191,13 +189,12 @@ def test_a_curator_run_by_hand_on_a_new_workspace_reads_the_sources_first_and_di
         agent = workspace.agent("things/curator")
         with by_hand(workspace, agent, said.append) as count, workspace.hold(agent):  # as cerebro agents run does
             count(workspace.curate(agent).run)
-        assert said == [("read      4 records from 1 source, of the last 14 days: the rest is read after you approve "
-                         "the list")]
-        assert [p.target for p in proposals(workspace.store, "waiting")] == ["things/alder-works"]  # it had the records
+        assert said == [] and {r.id for r in workspace.store.unread("src")}  # listed, and nothing read
+        assert [p.target for p in proposals(workspace.store, "waiting")] == ["things/alder-works"]
         assert workspace.store.state(KEY)["read"] is True
         told: list[str] = []
         run(workspace, choose=None, say=told.append)
-        assert not any(line.startswith(("listed", "read ")) for line in told)  # read once, by the run by hand
+        assert not any(line.startswith("listed") for line in told)  # listed once, by the run by hand
 
 
 def test_an_own_budget_lowers_the_guess_of_a_run_and_never_raises_it() -> None:
@@ -227,8 +224,6 @@ class Fails(Script):
 
 
 def test_a_query_of_a_collection_on_a_first_run_gives_its_pending_admits_as_marked_stand_ins(tmp_path: Path) -> None:
-    from cerebro.caller import Caller
-
     curator = Caller("parts/curator", "agent")
     script = Script({"things/curator": [by_record("T1")], "parts/curator": []})
     with open_it(lay_out_workspace(tmp_path), script) as workspace:

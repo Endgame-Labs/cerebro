@@ -523,11 +523,10 @@ def manual_lines(app: str, steps: Sequence[tuple[str, str]], printer: Printer | 
     return lines
 
 
-READY = ("This step previews the days you choose of your sources, proposes the initial set of articles for you to "
-         "approve from them, and asks once more about what those records name. Then it reads everything your sources "
-         "declare and writes what you approve, kept current by cerebro serve. What you leave unticked waits for "
-         "cerebro review.")
-PREVIEW = "How many days should the first run preview before you approve its list?"
+READY = ("Ready to compile an initial set of articles",
+         ("Preview your workspace setup by compiling a small set of articles from a limited read of configured data "
+          "sources."))
+PREVIEW = "How many days of data to preview?"
 
 
 # -- the walk
@@ -968,7 +967,7 @@ class Walk:
         and the choice of what to build comes after it, on the run's own screen."""
         p = self.screen.printer  # type: ignore[attr-defined]
         self.screen.rows = 0  # type: ignore[attr-defined]
-        for line in ("", "Ready to fetch from your sources and compile the first articles.", p.dim(READY)):
+        for line in ("", READY[0], p.dim(READY[1]), ""):
             self.screen.styled(line)  # type: ignore[attr-defined]
 
     def run(self) -> None:

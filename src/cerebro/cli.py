@@ -889,7 +889,7 @@ def _init_summary(done: Any, timezone: str | None) -> None:
 @click.option("--org", default="", help="Your team or organization's name, for workspace.md. The default is a "
               "placeholder from your email's domain.")
 @click.option("--preview-days", "preview_days", default=None, metavar="DAYS",
-              help="How many days the first run previews before you approve its list. The default is 14.")
+              help="How many days of data the first run previews. The default is 14.")
 @click.option("--plain", is_flag=True, help="Ask on plain lines, one question at a time: no walk is drawn.")
 @_refusing
 def init(folder: Path | None, root: Path | None, template: str | None, extraction_usd: float | None,
@@ -1125,7 +1125,10 @@ def status(root: Path | None, as_json: bool) -> None:
         _echo(f"order     {data['compile_order']}")
     for agent, run in data["last_runs"].items():
         why = f": {run['note']}" if run.get("note") else ""
-        _echo(f"ran       {agent}: {run['status']} at {run['ended_at']} on {run['model']}{why}")
+        if run["status"] == "skipped":  # no model ran on the article, which the next pass runs
+            _echo(f"skipped   {run['target']} at {run['ended_at']}{why}")
+        else:
+            _echo(f"ran       {agent}: {run['status']} at {run['ended_at']} on {run['model']}{why}")
     _failing_lines(data)
     for line in data["waits"]:  # a run that waits after it failed or stopped at its budget, and until when
         _echo(f"waiting   {line}")
@@ -1358,7 +1361,7 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
                     waiting.append(article_id)
                     continue
                 try:
-                    compiled = workspace.compile(lists, this=article_id, scheduled=True, only=only)
+                    compiled = workspace.compile(lists, this=article_id, scheduled=True, by_hand=True, only=only)
                 except BudgetSpent as error:
                     if isinstance(error, UnpricedModel):
                         raise

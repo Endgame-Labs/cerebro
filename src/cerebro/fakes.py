@@ -117,13 +117,13 @@ class FakeConnector(Connector):
             raise RecordNotFound(f"{self.name} has no record {id}: list the source for the ids it holds")
         return deepcopy(self.records[id])
 
-    questions: ClassVar[Mapping[str, str]] = {name: FILES_QUESTIONS[name] for name in ("header_values", "notes")}
+    questions: ClassVar[Mapping[str, str]] = {name: FILES_QUESTIONS[name] for name in ("header_values", "files")}
 
     def ask(self, question: str, params: Mapping[str, Any] | None = None, *, limit: int = 25) -> Listing:
         """The files source's `header_values`, over every key of the records it holds: one row for each value of
-        the key `word`, with how many records carry it and their first and last date. And its `notes` with no
+        the key `word`, with how many records carry it and their first and last date. And its `files` with no
         `each`: one row for each record, or each that carries the key `with`, the newest first, by its own id."""
-        if question == "notes" and set(params or {}) <= {"with"}:
+        if question == "files" and set(params or {}) <= {"with"}:
             with_ = str((params or {}).get("with") or "")
             held = sorted((r for r in self.records.values() if not with_ or r.keys.get(with_)),
                           key=lambda r: (r.at or "", r.id), reverse=True)
@@ -132,7 +132,7 @@ class FakeConnector(Connector):
                 None, [], len(held) > limit)
         word = str((params or {}).get("word") or "")
         if question != "header_values" or not word or set(params or {}) != {"word"}:
-            raise QuestionError(f"source {self.name} answers header_values, whose one param is word, and notes "
+            raise QuestionError(f"source {self.name} answers header_values, whose one param is word, and files "
                                 "with no each")
         found: dict[str, tuple[str, dict[str, str]]] = {}
         for record in self.records.values():

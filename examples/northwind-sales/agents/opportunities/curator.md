@@ -8,7 +8,7 @@ heartbeat: [change, daily]
 
 # Instructions
 
-Keep an article for each deal of an account the wiki holds or ought to. Ask the crm source for notes with each set to
+Keep an article for each deal of an account the wiki holds or ought to. Ask the crm source for `files` with each set to
 opportunity and with set to account: each row is one deal the CRM export lists, with its account and the date its
 row last changed.
 

@@ -43,7 +43,7 @@ cerebro serve --once
 ```
 
 The logs end on 26 November 2026, so `CEREBRO_TODAY` makes that day today, and the daily brief's 30-day windows stay
-where the logs are. The first run previews the two weeks before it, and `--yes` takes what the list ticks. The second pass
+where the logs are. `--yes` takes what the list ticks, and the first run writes those articles from the two weeks before it. The second pass
 reads the older logs. Both curators ask before they admit, so a station the list left unticked waits: run `cerebro
 review` to decide it, then `cerebro serve --once` a third time.
 

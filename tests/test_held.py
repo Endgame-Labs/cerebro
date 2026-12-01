@@ -373,8 +373,8 @@ def test_a_curators_act_takes_the_proposals_it_names_accepted_with_it_or_waiting
         if not lands:
             named = next(p for p in proposals(store) if p.id == id)
             assert act.cites == [id] and not may_answer(curator(agents, "people"), named, cited(proposals(store)))
-            assert [(item.proposal.id, item.answered) for item in workspace.review()] == [(id, [act.id]), (act.id, [])]
-            assert workspace.status()["waiting"] == 2
+            assert [(item.proposal.id, [q.id for q in item.resolves]) for item in workspace.review()] == [(act.id, [id])]
+            assert workspace.status()["waiting"] == 1
             workspace.decide(YOU, accept=[act.id])
             curate(store, curator(agents, "people"), [("admit", {**NAMED, "proposals": [act.id]})])
             act = next(p for p in proposals(store) if p.id == act.id)

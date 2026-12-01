@@ -189,12 +189,14 @@ def proposing(store: Store, agent: str) -> bool:
 
 
 def for_a_person(store: Store, waiting: Iterable[Proposal]) -> set[str]:
-    """The ids of the `waiting` proposals a person decides, whatever collection they are for, so no curator holds
-    them: each a list showed a person who left it, as the first run's session keeps it offered, and each admit a
-    curator in proposal mode filed, a row of its late list."""
+    """The ids of the `waiting` proposals a person decides, so no curator holds them: each a list showed a person who
+    left it, as the first run's session keeps it offered, and each admit a curator in proposal mode filed into its own
+    collection, a row of its late list. An admit one curator filed into another's collection is that collection's
+    curator's, until an act of it cites the admit, which then shows under that act."""
     session = store.state(FIRST_RUN_KEY)
     offered = {str(id) for id in session.get("offered") or []} if isinstance(session, dict) else set()
-    admits = [p for p in waiting if p.kind == "article.admit" and p.by.kind == "agent"]
+    admits = [p for p in waiting if p.kind == "article.admit" and p.by.kind == "agent"
+              and p.target.startswith(p.by.name.rpartition("/")[0] + "/")]
     listing = {name for name in {p.by.name for p in admits} if name.endswith("/curator") and proposing(store, name)}
     return offered | {p.id for p in admits if p.by.name in listing}
 
@@ -820,7 +822,7 @@ class _Curation:
         gives the ids it took."""
         with self.store.exclusive():
             rows = {p.id: p for p in proposals(self.store)}
-            named = cited(rows.values())
+            named = cited(rows.values()) | for_a_person(self.store, rows.values())
             if wrong := [id for id in ids or [] if id not in rows or not self.may_answer(rows[id], named)]:
                 raise CurateError(f"{_either(wrong, 'and')} {'is not one' if len(wrong) == 1 else 'are not ones'} you "
                                   "decide: answer the proposals that wait or that a caller accepted")

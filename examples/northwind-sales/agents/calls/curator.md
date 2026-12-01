@@ -14,11 +14,11 @@ Keep an article for each call with an account the wiki holds or ought to: each c
 each meeting on the calendar. A call is one conversation, and it has one article. An older note is history, which its
 account's article tells: leave it out.
 
-- Call notes: ask the local source for notes with with set to attendees and no each. Each row is one note, the newest
+- Call notes: ask the local source for `files` with with set to attendees and no each. Each row is one note, the newest
   first, with its id, its date and its Attendees: line. Admit each with identity { file: [the row's id] }, named by
   its account, what the call was and its day, such as Kettleby Freight expansion pricing 2026-11-24. Give it no
   Attendees: line as a key: that line names people, not one call.
-- Meetings on the calendar: ask the calendar source for notes with each set to calendar_event_id and with set to
+- Meetings on the calendar: ask the calendar source for `files` with each set to calendar_event_id and with set to
   account. Each row is one meeting, with its account. Admit each with identity { calendar_event_id: [the row's
   name] }, named by its title and the day it starts, such as Kettleby expansion review 2026-12-08.
 

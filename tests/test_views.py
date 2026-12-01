@@ -436,8 +436,8 @@ def test_inits_first_run_is_a_ready_block_with_no_question_after_it(tmp_path: Pa
     walk = guided.Walk(tmp_path, screen, None, lambda: None, lambda: None, tmp_path, "cerebro")  # type: ignore[arg-type]
     walk._ready()
     said = strip_escapes(screen.out.getvalue()).splitlines()
-    assert said[:2] == ["", "Ready to fetch from your sources and compile the first articles."]
-    assert " ".join(said[2:]) == guided.READY  # wrapped at its spaces
+    assert said[:2] == ["", "Ready to compile an initial set of articles"] and said[-1] == ""
+    assert " ".join(said[2:-1]) == guided.READY[1]  # wrapped at its spaces
     assert screen.asked == [] and screen.erased == 0  # nothing asked, so nothing to take away
 
 
@@ -765,7 +765,7 @@ def test_inits_own_paragraphs_wrap_at_their_spaces(tmp_path: Path) -> None:
     walk._ready()
     rows = [r for r in strip_escapes(screen.out.getvalue()).splitlines() if r]
     assert all(len(r) <= 100 for r in rows) and " ".join(rows).split() == (
-        "Ready to fetch from your sources and compile the first articles. " + guided.READY).split()
+        " ".join(guided.READY)).split()
 
 
 def test_init_on_a_workspace_off_a_terminal_shows_what_is_set_and_asks_nothing(tmp_path: Path) -> None:

@@ -388,7 +388,7 @@ def test_a_record_the_pass_reads_nothing_of_is_not_got_and_is_said_to_be_unread(
         ("unread    1 record: the next pass reads none of its text, only its fields, as its source extracts into "
          "records")]
     with Cerebro(root, connectors=[source], extraction=FakeExtraction()) as workspace:
-        assert workspace.run_once(agents=False).read == 0 and source.got == []
+        assert workspace.run_once(agents=False).read == 1 and source.got == []  # its fields alone
 
 
 def test_a_retried_record_the_source_says_is_gone_is_dropped_as_the_pass_drops_it(tmp_path: Path) -> None:

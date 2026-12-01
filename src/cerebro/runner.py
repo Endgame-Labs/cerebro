@@ -58,7 +58,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from functools import partial
-from itertools import islice
+from itertools import chain, islice
 from typing import TYPE_CHECKING, Any
 
 from . import rendered
@@ -83,6 +83,7 @@ from .compile import (
     FAILED_WAIT,
     FAILED_WAIT_MOST,
     UNMIRRORED,
+    UNREAD_YET,
     birth,
     drop_material,
     fixed,
@@ -93,7 +94,7 @@ from .compile import (
     targets,
     unmirrored,
 )
-from .connector import Connector, CursorError, Record
+from .connector import Connector, CursorError, Record, RecordNotFound
 from .connectors.files import FilesConnector
 from .curate import (
     FIRST_RUN_KEY,
@@ -103,6 +104,7 @@ from .curate import (
     left_first_run,
     new_yes,
     proposing,
+    working_set,
     yes_left,
 )
 from .errors import CerebroError
@@ -166,8 +168,10 @@ class Progress:
     """One event of a pass, for a screen that draws it as it happens. `stage` is check, distill, agents or compile;
     `kind` is open, with the `total` the stage counts, or start or end of the work `key` names. An end's `mark` is
     done, failed, warning, skipped, or for a compile ran, a run that ran and wrote nothing, `text` what its row says
-    after its key, `cost` what an agent's run spent, and `why` what went wrong. A check's end carries in `total` how many records it listed, and a
-    distill pass's `count` how many of the `total` records it goes through it is `done` with, `text` its facts."""
+    after its key, `cost` what an agent's run spent, and `why` what went wrong, or for a curator's start in a first
+    run's discovery what it does. A check's end carries in `total` how many records it listed, and a
+    distill pass's `count` how many of the `total` records it reads it is `done` with, `text` how many of them it
+    reads with their text, and its facts."""
 
     stage: str
     kind: str
@@ -182,8 +186,9 @@ class Progress:
 
 @dataclass
 class PassResult:
-    """What one pass did: records listed by source, read whole, and the facts extracted and retracted; the
-    articles compiled and the runs; and why each agent was due, ran and wrote nothing, failed or was skipped. `held`
+    """What one pass did: records listed by source, read whole or by their fields alone, and the facts extracted and
+    retracted; the articles compiled and the runs; and why each agent was due, ran and wrote nothing, failed or was
+    skipped. `held`
     names each curator a daily cap kept from starting, which runs on a later pass and is no failure. `notices` name what was
     read but not acted on, and `warnings` what went wrong around an article that stands.
 
@@ -208,6 +213,7 @@ class PassResult:
     notices: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     empty: list[str] = field(default_factory=list)  # the curators whose run had nothing to read
+    unread_yet: list[str] = field(default_factory=list)  # the articles a first run's build left for the next pass
     next: str = ""  # the command that mends a first run that failed under `serve`
     stops: list[str] = field(default_factory=list)
     stopped: dict[str, str] = field(default_factory=dict)
@@ -1458,26 +1464,57 @@ class _Early:
             self.pool = None
 
 
-def queue_of(workspace: Cerebro, sources: list[_Listed]) -> tuple[Iterator[tuple[Record, _Listed]], dict[str, int],
-                                                                    dict[str, set[str]]]:
+def queue_of(workspace: Cerebro, sources: list[_Listed], reach: Reach) -> tuple[Iterator[tuple[Record, _Listed]],
+                                                                                 dict[str, tuple[int, int]],
+                                                                                 dict[str, set[str]]]:
     """Every source's records as one stream, newest first, an undated one last: those it listed and those kept unread
     since, but for those its listing says are gone and those older than its depth reaches. With how many records of
-    each source it holds, and the ids of its rows past its depth."""
+    each source `reach` reads, and how many of those are read with their text, and the ids of its rows past its
+    depth."""
     now, streams, totals, aged = workspace.clock(), [], {}, {}
     for listed in sources:
         name, fresh = listed.connector.name, {record.id for record in listed.records} | set(listed.removed)
         depth = getattr(listed.connector, "inner", listed.connector).depth
-        start, aged[name], kept = depth.reach(now)[0], set(), 0
+        start, aged[name], read = depth.reach(now)[0], set(), []  # whether each record read is read with its text
         since = None if start is None else (Span("depth", start, ONWARD),)  # read as reach reads a record's time
         for record in workspace.store.unread(name):
-            if not inside(since, record.at, depth.zone):
+            if not inside(since, record.at, depth.zone) and not reach.owns(record):  # its own record, whatever its date
                 aged[name].add(record.id)
-            elif record.id not in fresh:
-                kept += 1
-        totals[name] = kept + len(listed.records)
+            elif record.id not in fresh and reach.reads(record):
+                read.append(record.extract != "records")
+        read += [record.extract != "records" for record in listed.records if reach.reads(record)]
+        totals[name] = (len(read), sum(read))
         streams += [_rows(workspace, listed, fresh | aged[name]),
                     sorted(((record, listed) for record in listed.records), key=_newest, reverse=True)]
     return heapq.merge(*streams, key=_newest, reverse=True), totals, aged
+
+
+def _unlisted_own(workspace: Cerebro, sources: list[_Listed], reach: Reach, result: PassResult) -> None:
+    """Add to each source's listing, in a first run's build, the record an article of the working set names by its
+    own id that the source holds but did not list, as one past its depth: got by that id from each source the article's
+    own writers read, whose records carry their own id under that key. A source that holds no record of that id is
+    passed over."""
+    wanted = sorted({(key, value) for who in working_set(workspace.store) for key, values in who.keys.items()
+                     for value in values})
+    for listed in sources:
+        name, held, keyed = listed.connector.name, set(), set()
+        reached = reach.owned.get(name, set())
+        if not reached:
+            continue
+        for record in chain(listed.records, workspace.store.unread(name)):
+            held.add(record.id)
+            keyed |= {key for key, values in record.keys.items() if record.id in values}
+        for key, value in wanted:
+            if (key, value.strip().casefold()) not in reached or key not in keyed or value in held or \
+                    saved_revision(workspace.store, name, value) or \
+                    workspace.store.state(f"{SAVED}{name}/{value}{FIELDS}") is not None:
+                continue
+            try:
+                listed.records.append(listed.connector.get(value))
+            except RecordNotFound:
+                continue
+            except Exception as error:  # noqa: BLE001 - one record's failure is reported, and the rest go on
+                result.failed[f"sources/{name}/{value}"] = f"{type(error).__name__}: {error}"
 
 
 def _rows(workspace: Cerebro, listed: _Listed, skip: set[str]) -> Iterator[tuple[Record, _Listed]]:
@@ -1497,16 +1534,18 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult)
     says, and keep each source's cursor and what is left unread: a record nothing the pass reads reaches, one that
     waits for the extraction cap, and one whose read failed, which goes on `failed:<source>` too."""
     reach, landed = reach_of(workspace), []
+    if reach.owned:
+        _unlisted_own(workspace, sources, reach, result)
     result.step("distill", "open", total=len(sources))
     for listed in sources:
         result.step("distill", "start", listed.connector.name)
         for id in dict.fromkeys(listed.removed):
             _retract(workspace, listed.connector.name, id, result)
-    queue, totals, aged = queue_of(workspace, sources)
+    queue, totals, aged = queue_of(workspace, sources, reach)
     names = [listed.connector.name for listed in sources]
     read: dict[str, set[str]] = {name: set() for name in names}
     failed: dict[str, list[str]] = {name: [] for name in names}
-    counts = {name: [0, totals[name], 0, 0] for name in names}
+    counts = {name: [0, *totals[name], 0, 0] for name in names}
     result.unread |= dict.fromkeys(names, 0)
     early = _Early(workspace)  # what is asked ahead is let go however the turns end
     upcoming = deque(islice(queue, early.lead + 1))
@@ -1515,23 +1554,25 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult)
             record, listed = upcoming.popleft()
             upcoming.extend(islice(queue, early.lead + 1 - len(upcoming)))
             name, before = listed.connector.name, (result.read, result.extracted)
-            count = counts[name]  # done, total, read and facts of its source, for the row that turns while it runs
-            if result.on is not None:
-                result.step("distill", "count", name, total=count[1], done=count[0], text=_n(count[3], "fact"))
-            count[0] += 1
+            count = counts[name]  # done, total, with text, read and facts of its source, for its row while it runs
+            if reach.reads(record):
+                if result.on is not None:
+                    result.step("distill", "count", name, total=count[1], done=count[0],
+                                text=f"{count[2]:,} with text • {_n(count[4], 'fact')}")
+                count[0] += 1
             ended = _read_one(workspace, record, listed, upcoming, reach, early, result, landed)
             early.done(name, record.id)
             read[name] |= {record.id} if ended == READ else set()
             failed[name] += [record.id] if ended == NOT_READ else []
             result.unread[name] += ended == WAITS
-            count[2], count[3] = count[2] + result.read - before[0], count[3] + result.extracted - before[1]
+            count[3], count[4] = count[3] + result.read - before[0], count[4] + result.extracted - before[1]
     finally:
         early.close()
     for name, listed in zip(names, sources, strict=True):
         _keep_extracted(workspace, listed, read[name], aged[name], failed[name])
         waiting = result.unread[name] + len(failed[name])
         result.step("distill", "end", name, mark="warning" if waiting else "done",
-                    text=f"{_n(counts[name][2], 'record')} • {_n(counts[name][3], 'fact')}",
+                    text=f"{_n(counts[name][3], 'record')} • {_n(counts[name][4], 'fact')}",
                     why=f"{_n(waiting, 'record')} wait for another try" if waiting else "")
     return landed
 
@@ -1550,6 +1591,7 @@ def _read_one(workspace: Cerebro, record: Record, listed: _Listed, upcoming: Col
     _keep_ours(workspace, name, record)
     if decision.act == NOTHING:  # its text is read for nothing: its fields, as listed, still go
         done = _extract_fields(workspace, name, record, result, landed)
+        result.read += done
     else:
         early.ahead([(record, listed), *upcoming], reach)  # this record first, so the records are got in turn
         done = _extract(workspace, listed.connector, record.id, result, landed, early)
@@ -2085,7 +2127,9 @@ def _compile_due(workspace: Cerebro, due: list[tuple[Agent, str | None]], result
         agent = turn.agent
         _read_on(workspace, agent, turn.read)
         if turn.skipped:
-            result.skipped[agent.id] = turn.waits or unmoved(workspace, agent, [p for a, _, p in plan if a.id == agent.id])
+            if turn.waits != UNREAD_YET:  # each article it left for the next pass has a line of its own
+                result.skipped[agent.id] = turn.waits or unmoved(workspace, agent,
+                                                                 [p for a, _, p in plan if a.id == agent.id])
             del result.due[agent.id]
         if (turn.held or turn.waits or turn.stopped) and turn.run is None and not turn.failed:
             continue  # held, stopped, cooling down or backing off: no run, so its heartbeat stands and it is due again
@@ -2220,6 +2264,10 @@ def _settle(workspace: Cerebro, turn: _Turn, article: str, compiled: Any, error:
         if compiled.rendered:
             result.notices.append(f"{article}: wrote {', '.join(compiled.rendered)} with no model, as its rendered: "
                                   "key says")
+        if compiled.waiting == UNREAD_YET:  # its period stays due for it, as for a run a cap held
+            result.unread_yet.append(article)
+            result.skipped[article] = UNREAD_YET
+            turn.held, turn.left[article] = True, "whole"
         if compiled.waiting:
             turn.waits = compiled.waiting
         else:

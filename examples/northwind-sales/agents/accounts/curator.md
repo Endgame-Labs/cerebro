@@ -24,6 +24,10 @@ account a channel belongs to that channel as a slack_channel key, by its name ex
 article reads the channel: on its admit, or with edit for an account you keep. A channel that belongs to no account,
 or to several, goes to none.
 
+On the first run, as what woke this run says, when your evidence holds no facts from your local files, list them by
+asking each files source for `files`, and read the ones that matter with `file`, its path set to a row's id: a
+note's path on local, and a row's own id on crm, slack and calendar.
+
 What clearly matters first: an account with an open deal, a recent call or a meeting coming up.
 
 Give each admit a one-line reason that names the calls, deals and dates you relied on.
