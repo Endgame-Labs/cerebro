@@ -17,7 +17,7 @@ from cerebro.clock import Clock, stamp
 from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore, ScriptedRun
 from cerebro.lookup import reads
 from cerebro.records import _slug, proposals
-from cerebro.run import AgentRun
+from cerebro.run import WROTE_NOTHING, AgentRun
 
 WEEKLY = {"desk": ["weekly"]}  # the key the weekly report has, so a pass reads every note that carries it
 NOTES = [Record(id=f"n{n}", source="notes", revision="1", at="2026-11-10T09:00:00Z", body=f"Note {n}.", keys=WEEKLY)
@@ -82,12 +82,14 @@ class Cut(ScriptedRun):
     """Each run hands in one line for each fact it reads, so a new fact moves a draft, but the run of `cut`, which
     stops at its budget with nothing handed in."""
 
-    cut = ""
+    cut = empty = ""  # empty: the agent whose run hands in nothing
 
     def run(self, agent: Any, *args: Any) -> Any:
         done = super().run(agent, *args)
         if agent.id == self.cut:
             done.status, done.result, done.note = "budget spent", None, "the run holds 120000 tokens, its budget of 100000"
+        if agent.id == self.empty:
+            done.status, done.result, done.note = WROTE_NOTHING, None, "it said there is nothing to write"
         return done
 
 
@@ -157,12 +159,12 @@ def test_an_article_agent_cut_with_nothing_handed_in_in_its_week_gets_one_more_t
         tmp_path: Path) -> None:
     cerebro, hands, _, run = built(tmp_path, "heartbeat: [weekly]\n")
     cerebro.run_once()
-    run.cut = "things/article"
+    run.cut, run.empty = "things/article", "things/subagents/early"  # its part keeps the text it had
     hands.move(days=7)
     assert "things/article on things/first" in cerebro.run_once().failed
     hands.move(hours=1)  # past the wait after it: its week's one more try runs what did not finish, and is cut again
     assert [run.agent for run in cerebro.run_once().runs] == ["things/article"]
-    run.cut = ""
+    run.cut = run.empty = ""
     hands.move(days=7)  # the next week runs every part: a draft kept in a week that ended unfinished is not reused
     assert [run.agent for run in cerebro.run_once().runs] == ["things/subagents/early", "things/article"]
 

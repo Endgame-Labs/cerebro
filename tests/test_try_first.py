@@ -830,6 +830,34 @@ def test_a_dry_run_says_an_article_built_from_parts_waits_after_its_run_failed_a
     assert asked == set() and dry_rows(out)[("things/alpha", "things/article")] == "waiting", out
 
 
+class EmptyParts(AgentRun):
+    """A model whose subagents' runs hand in nothing, so each keeps the text it had, and whose article agent's fails."""
+
+    def __init__(self, clock: Hands):
+        self.clock = clock
+
+    def run(self, agent: Agent, evidence: list[Evidence], tools: list[Callable[..., Any]], budget: Budget) -> Run:
+        return Fails().run(agent, evidence, tools, budget) if agent.subagents else ScriptedRun(
+            lambda prompt: "", clock=self.clock).run(agent, evidence, tools, budget)
+
+
+@pytest.mark.parametrize(("later", "who"), [(timedelta(hours=1), {"things/article"}),  # its week's one more try
+                                            (timedelta(days=7), {"things/subagents/risks", "things/article"})])
+def test_a_dry_run_says_a_draft_kept_in_its_period_is_not_run_again_as_the_pass_does(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, later: timedelta, who: set[str]) -> None:
+    w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."))
+    (tmp_path / "agents" / "things" / "subagents").mkdir()
+    (tmp_path / "agents" / "things" / "subagents" / "risks.md").write_text(RISKS)
+    (tmp_path / "agents" / "things" / "article.md").write_text(COMPOSER.replace("\n---\n", "\nheartbeat: [weekly]\n---\n", 1))
+    agrees(w, tmp_path, "serve", "--once")  # its first build
+    w.hands.at += timedelta(days=7)  # its week: each part hands in nothing and keeps its text, and the agent's run fails
+    w.model = EmptyParts(w.hands)
+    w.run("serve", "--once")
+    w.hands.at += later
+    _, asked = agrees(w, tmp_path, "serve", "--once")
+    assert {agent for _, agent in asked} == who
+
+
 def test_a_whole_dry_run_says_what_a_pass_then_does(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."))
     out, asked = agrees(w, tmp_path, "serve", "--once")

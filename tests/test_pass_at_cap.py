@@ -823,13 +823,14 @@ def test_a_run_by_hand_the_cap_cut_short_lands_nothing_and_no_draft_it_paid_for_
         if word == "daily" or (agent, name) == ("things/subagents/risks", "a")}
 
 
-def test_a_part_on_a_model_with_no_price_fails_with_its_reason_and_waits_for_no_cap(tmp_path: Path) -> None:
-    """No cap is reached: a part on its own model with no price, which the ledger refuses while the cap is set, fails
-    with its reason, and is no wait for the daily cap."""
+@pytest.mark.parametrize("unpriced", ["subagents/risks", "article"])
+def test_a_part_or_article_agent_on_a_model_with_no_price_fails_before_any_part_runs_and_waits_for_no_cap(
+        tmp_path: Path, unpriced: str) -> None:
+    """No cap is reached: a part or the article's agent on its own model with no price, which the ledger refuses while
+    the cap is set, fails the article with its reason, and is no wait for the daily cap."""
     space = composed(tmp_path)
-    risks = space.root / "agents" / "things" / "subagents" / "risks.md"
-    risks.write_text(PART.format(h="Risks").replace(
-        "\n---\n\n#", "\nmodel: { provider: fireworks, model: made-up-7 }\n---\n\n#"))
+    file = space.root / "agents" / "things" / f"{unpriced}.md"
+    file.write_text(file.read_text().replace("\n---\n\n", "\nmodel: { provider: fireworks, model: made-up-7 }\n---\n\n", 1))
     run = Logged(space)
     result = opener(space, run)().run_once()
     assert not run.by  # refused before any part starts, so no other part is paid for on every pass

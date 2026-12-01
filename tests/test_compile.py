@@ -369,7 +369,7 @@ def test_an_agent_with_instructions_of_its_own_runs_after_its_subagents_on_their
     for item in ("two", "three"):  # each part's evidence moved, and the second time each returns its last draft
         _items.append(item)
         run.ran.clear()
-        clock.ahead(60)
+        clock.ahead(60)  # the same draft returned at a later time moves nothing the agent reads
         compile_article(composer, agent_run=run, this="briefs/alder", **common)
     assert sorted(run.ran) == ["briefs/subagents/people", "briefs/subagents/risks"]  # nothing the agent reads moved
 
@@ -450,15 +450,18 @@ def test_a_kept_draft_lands_what_its_run_set_and_cites_the_articles_its_run_read
     store.create(Identity("briefs/birch", "briefs", "Birch"))
     store.write_compilation(Compilation("briefs/birch", "briefs/birch", "Birch ships in May.", by="x", whole=True))
     people = ScriptedRun(lambda p: {"People": "Birch ships in May [^briefs/birch]."},
-                         calls=[("read", {"ids": ["briefs/birch"]}), ("override", {"field": "level", "value": "high"})])
+                         calls=[("read", {"ids": ["briefs/birch"]}), ("override", {"field": "level", "value": "high"}),
+                                ("override", {"field": "owner", "value": "Ana"})])
     run = ByAgent({"briefs/subagents/risks": Fails(), "briefs/subagents/people": people,
                    "briefs/article": ScriptedRun(lambda p: "## Verdict\n\nBirch ships in May [^briefs/birch].")})
     compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common)  # risks fails: none lands
-    run.runs["briefs/subagents/risks"] = ScriptedRun(lambda p: "R [^r0].")
+    run.runs["briefs/subagents/risks"] = ScriptedRun(lambda p: "R [^r0].", calls=[("override", {"field": "level",
+                                                                                               "value": "low"})])
     clock.ahead(30)
     run.ran.clear()
     landed = compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common).article
-    assert "briefs/subagents/people" not in run.ran and landed.properties["level"].value == "high"
+    assert "briefs/subagents/people" not in run.ran and landed.properties["owner"].value == "Ana"
+    assert landed.properties["level"].value == "low"  # the part that ran set it later than the kept draft did
     assert "briefs/birch" in {c.id for part in landed.compilations for c in part.citations}
 
 

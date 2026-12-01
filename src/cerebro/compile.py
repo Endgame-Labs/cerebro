@@ -1202,7 +1202,7 @@ def _keep_material(store: Store, article_id: str, subs: list[Agent], held: list[
         article = store.article(article_id)
         if article is not None and not in_working_set(article.identity):
             return
-        kept = {sub.id: {k: v for k, v in h.items() if not (landed and k in ("landed", "sets"))}
+        kept = {sub.id: {k: v for k, v in h.items() if not (landed and k == "landed")}
                 for sub, h in zip(subs, held) if h}
         store.set_state(material_key(article_id), kept or None)
 
@@ -1363,7 +1363,7 @@ class _Composing:
         self.every = not self.only and c.scheduled
         self.cut = {s.by for s in self.current.compilations} if c.taken_back and self.current is not None else set()
         unlanded = [n for n in range(len(subs)) if self.held[n].get("landed") is False]  # kept since it last landed
-        reused = [n for n in unlanded if c.since and self.held[n].get("at", "") >= c.since]  # kept in this period
+        reused = [n for n in unlanded if c.since and self.held[n].get("began", "") >= c.since]  # kept in this period
         self.stale = [n for n, sub in enumerate(subs) if (sub.id == self.only if self.only else n in moved or (
             self.every and n not in reused) or sub.id in self.cut)]
         due = self.instructed and (self.every or own_moved or composer.id in self.cut)
@@ -1459,7 +1459,7 @@ class _Composing:
                                                                                                    run.ended_at)
         articles = sorted({a.identity.id for a in seen if isinstance(a, Article)})  # read again when it is reused
         held[n] = {"text": text, "digest": self.stamps[n] if run.status != "budget spent" else "", "run": run.id,
-                   "started": written[0], "at": written[1], "landed": False,
+                   "started": written[0], "at": written[1], "began": run.started_at, "landed": False,
                    **({"kept": True} if n in self.kept_parts else {"scores": editor.kept(text)} if text else {}),
                    **({"articles": articles} if articles else {}),
                    **({"sets": [list(one) for one in self.sub_writes[n].sets]} if self.sub_writes[n].sets else {})}
@@ -1574,14 +1574,14 @@ class _Composing:
     def land_sets(self) -> None:
         """Land the fields each run set that lands as `_lands` says."""
         own = self.own
-        for n, run in self.ran.items():
-            if _lands(run, self.subs[n].id in self.stood):
-                self.sub_writes[n].land(run.ended_at)
-        for n, sub in enumerate(self.subs):  # a draft kept from an earlier run lands what that run set
+        for n, sub in enumerate(self.subs):  # a kept draft's earlier run set its fields first: what ran now sets over it
             if n not in self.ran and self.held[n].get("landed") is False and self.held[n].get("sets"):
                 kept = _Writes(self.article, self.c.store, sub.id)
                 kept.sets = [(name, value, cites) for name, value, cites in self.held[n]["sets"]]
                 kept.land(self.held[n].get("at", ""))
+        for n, run in self.ran.items():
+            if _lands(run, self.subs[n].id in self.stood):
+                self.sub_writes[n].land(run.ended_at)
         if own is not None and _lands(own, self.composer.id in self.stood):
             self.writes.land(own.ended_at)
 
