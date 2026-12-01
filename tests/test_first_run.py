@@ -840,15 +840,15 @@ HOOLI = {"article": "things/hooli", "frontmatter": {"title": "Hooli", "identity"
          "reason": "On two calls this month."}
 
 
-def aimed_first_run(tmp_path: Path, kind: type[Script] = Script) -> tuple[Cerebro, Script, Any]:
+def aimed_first_run(tmp_path: Path, kind: type[Script] = Script, on: Any = None) -> tuple[Cerebro, Script, Any]:
     """A first run that waits on one admit things/curator filed and one visits/curator filed for things, run by a
-    script of `kind`, and what the run gave."""
+    script of `kind` with its events told `on`, and what the run gave."""
     root = lay_out_workspace(tmp_path)
     (root / "agents" / "visits").mkdir(parents=True)
     (root / "agents" / "visits" / "curator.md").write_text(CALLS)
     script = kind({"things/curator": list(ADMITS[:1]), "visits/curator": [("admit", HOOLI)]})
     workspace = open_it(root, script)
-    return workspace, script, run(workspace, choose=None)
+    return workspace, script, run(workspace, choose=None, on=on)
 
 
 class Answers(Script):
@@ -867,10 +867,13 @@ class Answers(Script):
 def test_a_curator_answers_what_another_curator_proposed_for_its_collection_before_the_list_shows(
         tmp_path: Path) -> None:
     from cerebro.curate import working_set
+    from cerebro.first_run import ANSWERING
 
-    workspace, script, _ = aimed_first_run(tmp_path, Answers)
+    events: list[Any] = []
+    workspace, script, _ = aimed_first_run(tmp_path, Answers, events.append)
     with workspace:
         assert sorted(script.ran) == ["things/curator", "things/curator", "visits/curator"]  # none proposed for visits
+        assert [e.why for e in events if e.kind == "start" and e.key == "things/curator"][-1] == ANSWERING  # as drawn
         things = next(listed for listed in LocalApproval(workspace).pile().lists if listed.collection == "things")
         assert ("Hooli", "things/curator") in [(row.name, row.agent) for row in things.rows]  # its own row
         run(workspace, choose=lambda pile: Choices(accept=[[row.id] for row in pile.rows()]))

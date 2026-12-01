@@ -170,7 +170,8 @@ class Progress:
     """One event of a pass, for a screen that draws it as it happens. `stage` is check, distill, agents or compile;
     `kind` is open, with the `total` the stage counts, or start or end of the work `key` names. An end's `mark` is
     done, failed, warning, skipped, or for a compile ran, a run that ran and wrote nothing, `text` what its row says
-    after its key, `cost` what an agent's run spent, and `why` what went wrong. A check's end carries in `total` how many records it listed, and a
+    after its key, `cost` what an agent's run spent, and `why` what went wrong, or for a curator's start in a first
+    run's discovery what it does. A check's end carries in `total` how many records it listed, and a
     distill pass's `count` how many of the `total` records it reads it is `done` with, `text` how many of them it
     reads with their text, and its facts."""
 

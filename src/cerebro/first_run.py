@@ -781,7 +781,7 @@ def _discover(workspace: Cerebro, session: dict[str, Any], tell: Callable[[str],
         _emit(workspace, "discover", "queue", id, text=curators[id].target)
     with ThreadPoolExecutor(max_workers=width) as pool:
         if not session.get("answering"):
-            if _round(workspace, session, todo, curators, width, pool, tell, ask_more, "reviewing sources for"):
+            if _round(workspace, session, todo, curators, width, pool, tell, ask_more, REVIEWING):
                 return
             # once more, each curator another curator proposed for in that round, so it answers before the list shows
             before, named = set(session["pinned"]), cited(proposals(workspace.store)) | offered(workspace.store)
@@ -797,7 +797,8 @@ def _discover(workspace: Cerebro, session: dict[str, Any], tell: Callable[[str],
     _save(workspace, session)
 
 
-ANSWERING = "answering what other curators proposed for"  # a curator's second round of discovery, as said
+REVIEWING = "reviewing sources for"  # what a curator does in each round of discovery, said before its collection
+ANSWERING = "answering what other curators proposed for"
 
 
 class RoundStopped(FirstRunError):
@@ -847,7 +848,7 @@ def _round(workspace: Cerebro, session: dict[str, Any], todo: list[str], curator
                 running = [f for f in started if not f.done()]
                 if len(started) < len(order) and len(running) < width and not stop and not meter.reached():
                     agent = curators[order[len(started)]]
-                    _emit(workspace, "discover", "start", agent.id, text=agent.target)
+                    _emit(workspace, "discover", "start", agent.id, text=agent.target, why=doing)
                     if agent.id not in said:
                         tell(f"stage     discover: {doing} {agent.target} collection")
                         said.add(agent.id)

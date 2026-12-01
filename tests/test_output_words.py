@@ -153,9 +153,10 @@ def test_a_passs_live_progress_says_no_section_brain_or_page_in_its_frames_or_it
 
 def test_a_first_runs_live_steps_and_its_region_say_no_section_brain_or_page() -> None:
     """Every line a first run's screen draws: the sources read, discovery's line, each curator's step
-    queued, reviewing and resolved every way, the approval, a line said and the build's region."""
+    queued, reviewing, answering and resolved every way, the approval, a line said and the build's region."""
     import io
 
+    from cerebro.first_run import ANSWERING, REVIEWING
     from cerebro.output import Printer, strip_escapes
     from cerebro.progress import FirstRunScreen
     from cerebro.runner import Progress
@@ -171,8 +172,9 @@ def test_a_first_runs_live_steps_and_its_region_say_no_section_brain_or_page() -
               Progress("check", "end", "mail", mark="failed", why="refused"), Progress("read", "end", total=3),
               Progress("discover", "open", total=4)]
     events += [Progress("discover", "queue", f"{c}/curator", text=c) for c in ("parts", "things", "places", "kinds")]
-    events += [Progress("discover", "start", "parts/curator", text="parts"),
+    events += [Progress("discover", "start", "parts/curator", text="parts", why=REVIEWING),
                Progress("discover", "end", "parts/curator", mark="done", text="2 articles to parts collection"),
+               Progress("discover", "start", "things/curator", text="things", why=ANSWERING),
                Progress("discover", "end", "things/curator", mark="nothing"),
                Progress("discover", "end", "places/curator", mark="budget"),
                Progress("discover", "end", "kinds/curator", mark="failed", why="Discovery for kinds collection did not "
@@ -191,6 +193,7 @@ def test_a_first_runs_live_steps_and_its_region_say_no_section_brain_or_page() -
     drawn = strip_escapes(out.getvalue())
     for line in ("Listing sources", "Listed 3 records from 1 source",
                  "Running discovery for kinds, parts, places and things collections.", "Queued for parts collection", "Reviewing sources for parts collection",
+                 "Answering what other curators proposed for things collection",
                  "Proposed 2 articles", "Nothing new for things collection",
                  "Budget reached for places collection", "Reviewed 2 proposals", "Recording 2 approvals",
                  "Made 2 articles for 2 collections", "Distilling", "1 of 3 records • 1 with text • 2 facts"):
@@ -1020,7 +1023,7 @@ def test_the_first_runs_nothing_to_propose_row_and_its_build_line_say_no_section
     import io
 
     from cerebro.compile import UNREAD_YET
-    from cerebro.first_run import ANSWERING, built_line
+    from cerebro.first_run import ANSWERING, REVIEWING, built_line
     from cerebro.output import Printer, strip_escapes
     from cerebro.progress import FirstRunScreen
     from cerebro.runner import Progress
@@ -1032,7 +1035,7 @@ def test_the_first_runs_nothing_to_propose_row_and_its_build_line_say_no_section
     out = Tty()
     p = Printer(out, out, getenv={"TERM": "xterm-256color"}.get, dark=True, width=lambda: 100, tick=3600)
     screen = FirstRunScreen(p, ticking=False, height=lambda: 60)
-    screen(Progress("discover", "start", "parts/curator", text="parts"))
+    screen(Progress("discover", "start", "parts/curator", text="parts", why=REVIEWING))
     screen(Progress("discover", "end", "parts/curator", mark="nothing"))
     drawn = strip_escapes(out.getvalue())
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
