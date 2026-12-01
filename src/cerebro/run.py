@@ -14,9 +14,10 @@ The file follows the parts of a run:
   `model:` replaces the settings' model.
 - Which text lands. A candidate is a hand-in, or a reply that holds text under a heading the agent was given: the
   model marks its article by writing those headings, and code only reads the mark. The run lands its latest candidate
-  with the mark. The first hand-in is held while the model is told, once, what `REVIEW` says of it, when it says
-  anything: grounding's scores of each sentence under its floor, and each number in brackets that cites nothing,
-  which takes one retry of its own. A reply that hands in nothing is asked once to hand in. With nothing to land, a
+  with the mark. A reply cut at the model's output limit is no candidate, and ends the run. The first hand-in is held
+  while the model is told, once, what `REVIEW` says of it, when it says anything: grounding's scores of each sentence
+  under its floor, and each number in brackets that cites nothing, which takes one retry of its own. A reply that
+  hands in nothing is asked once to hand in. With nothing to land, a
   run that declined wrote nothing, which is no failure, as did a subagent's that ended normally or that its budget
   stopped after a reply in plain text, and any other fails, so it runs again. A curator decides with its tools and
   hands in nothing. An error on any request
@@ -433,7 +434,8 @@ TOOK_REPLY = "it took its text from its reply, since it called no hand-in"
 HANDED_NOTHING = "it handed in nothing, also after the turn that asked for it"
 UNMARKED = "no reply held text under a heading it was given"  # so no reply is its article
 SPENT_NOTHING = "its room or tool calls were spent, and it handed in nothing, not even in its last turn, without tools"
-CUT_NOTHING = "its reply reached its output limit and was cut, and it handed in nothing, not even in that turn"
+CUT_NOTHING = ("its reply reached the model's output limit and was cut, so none of it lands: ask for less in its "
+               "agent file, or set a lower effort, so less of that limit goes to thinking")
 DECIDED_SPENT = "its room or tool calls were spent, so the run ended with what it had decided by then"
 DECIDED_CUT = "its reply reached its output limit and was cut, so the run ended with what it had decided by then"
 DECIDED_EMPTY = "it ended with an empty reply"  # a curator's, which hands in nothing: what it decided has landed
@@ -447,7 +449,7 @@ def _marked(agent: Agent, text: str, last: bool = False) -> str:
     """What a reply with no hand-in gives as the run's text when it carries the mark, else "". The model marks its
     article by writing the headings it was given, so a reply is taken only for its parts under the `##` headings its
     output names, or for a subagent the text under its heading: a remark, a decline, `Done.` or a line said on the way
-    to the article holds none, so it is never the article and never replaces one. The turn a spent or cut run ends on,
+    to the article holds none, so it is never the article and never replaces one. The turn a spent run ends on,
     `last`, is its final word, so it is read more loosely: an agent of one heading, or a subagent, takes text under no
     heading it names as that heading's, the text under its first heading or all of it, and an agent that names none
     takes the whole reply. A curator decides with its tools, so it takes nothing."""
@@ -553,11 +555,11 @@ class _Candidates:
 
     def replied(self, text: str, offered: bool, cut: bool, calls: bool) -> None:
         """Keep a reply that handed in nothing, and its text as a candidate when it carries the mark. The first such
-        reply of a spent or cut run is the turn it ends on, read as its last; a reply cut short leaves an earlier
-        candidate standing."""
+        reply of a spent run is the turn it ends on, read as its last. A reply cut at its output limit is never a
+        candidate: its text stops mid-way."""
         self.replies.append(_Reply(text, offered, cut, calls))
-        took = _marked(self.agent, text, last=len(self.replies) == 1 and (not offered or cut))
-        if took and not (cut and self.latest() is not None):
+        took = "" if cut else _marked(self.agent, text, last=len(self.replies) == 1 and not offered)
+        if took:
             self.found.append((Result(took), True, False))
 
     def land(self, run: Run, got: tuple[Result, bool]) -> None:

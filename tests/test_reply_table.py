@@ -128,7 +128,7 @@ ROWS = [
     Row("writer", "A", "none", "failed", None),
     Row("writer", "A,S", "none", "failed", None),
     Row("writer", "E", "none", "failed", None),
-    Row("writer", "C", "none", "done", CUT),
+    Row("writer", "C", "none", "failed", None),
     Row("writer", "HI", "none", "done", "## Summary\n\n" + U),
     Row("writer", "HG", "none", "done", HG),
     Row("writer", "N", "none", WROTE_NOTHING, None),
