@@ -64,6 +64,7 @@ from ..connector import (
     CursorError,
     Listing,
     Ours,
+    QuestionError,
     Record,
     RecordNotFound,
     address_keys,
@@ -105,10 +106,13 @@ QUESTIONS = {
              "date, the most files first; with no `each`, one row for each file, or each that carries `with`, the "
              "newest first, its id the path its file key holds, with that line's values and the file's date; params: "
              "each and with, the source file's files: words when left out",
+    "file": "one row for the file at `path`, an id the files question gives, with its whole text, whatever its date; "
+            "params: path (required)",
 }
 TAKES = {"header_values": {"word": Text("topic", required=True, what="the header line to read")},
          "files": {"each": Text("topic", what="the header line each row is a value of"),
-                   "with": Text("owner", what="the header line whose values go with it")}}
+                   "with": Text("owner", what="the header line whose values go with it")},
+         "file": {"path": Text("local/kickoff.md", required=True, what="the id the files question gives the file")}}
 WORDS = ("each", "with")  # what a source file's `files:` names, each a header word
 
 
@@ -1230,10 +1234,17 @@ class FilesConnector(Connector):
     def ask(self, question: str, params: Mapping[str, Any] | None = None, *, limit: int = 25) -> Listing:
         """A curator's question, as `QUESTIONS` lists it: one row for each value of a header line in every file the
         source selects, whatever its date, its key that header word, so an article admitted with it reads every file
-        that carries the line. It reads the files as `list` does, and keeps nothing."""
+        that carries the line; or the one file `file` names, with its text. It reads the files as `list` does, and
+        keeps nothing."""
         read = asked(f"files source {self.name}", QUESTIONS, TAKES, question, params, limit)
         if question == "files":
             return self._files_of(read, limit)
+        if question == "file":
+            try:
+                return Listing([self.get(read["path"])], None, [], False, [])
+            except RecordNotFound:
+                raise QuestionError(f"files source {self.name} selects no file {read['path']!r}: ask files for the "
+                                    "ids of the files it selects") from None
         word = "_".join(read["word"].lower().split())
         found: dict[str, dict[str, Any]] = {}
         for record in self._current():

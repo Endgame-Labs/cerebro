@@ -76,6 +76,10 @@ parentheses after an attendee. A pronoun, a title, a role in the meeting or
 your own company in parentheses names none. Admit an account your notes name
 by its name, under named in your notes.
 
+When your evidence holds no facts from your local files, as on a new workspace's
+first run, list the files by asking each files source for `files`, and read the
+ones that matter with `file`, its path set to a row's id.
+
 After the first run, fetch meetings from each calendar source. A meeting
 whose outside domain matches no account is an admit signal: look the
 company up as you look up a name, and admit it with the name and keys of the row that matches,

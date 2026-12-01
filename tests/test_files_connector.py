@@ -346,6 +346,27 @@ def test_the_files_question_lists_the_newest_files_with_no_words_and_groups_with
         ("Apollo", 2), ("Vega", 1)]
 
 
+def test_the_file_question_gives_one_selected_files_whole_text_and_fetch_hands_it_on_whole(root: Path) -> None:
+    from cerebro.fetch import fetch_tool
+
+    said = "Kickoff.\n\n" + "The plan moved to March. " * 20  # past the cut of every other text in a row
+    (notes_root(root) / "notes" / "four.md").write_text(f"Project: Apollo\nDate: 2026-05-01\n\n{said}\n")
+    reply = fetch_tool({"local": make(root)})(source="local", question="file", params={"path": "notes/four.md"})
+    assert [(row["id"], row["keys"]["project"], row["text"]) for row in reply["rows"]] == [
+        ("notes/four.md", ["Apollo"], said.strip())]
+
+
+def test_the_file_question_refuses_a_file_the_source_does_not_select_and_names_the_files_question(root: Path) -> None:
+    from cerebro.connector import QuestionError
+
+    (root / "away.md").write_text("Date: 2026-11-07\n\nNot a note.\n")
+    connector = make(notes_root(root))
+    with pytest.raises(QuestionError, match="selects no file 'away.md': ask files for the ids of the files it selects"):
+        connector.ask("file", {"path": "away.md"})
+    with pytest.raises(QuestionError, match="ask one of header_values, files, file$"):  # the question renamed
+        connector.ask("notes")
+
+
 def test_a_question_reads_every_file_the_source_selects_whatever_its_ranges(root: Path) -> None:
     (root / "notes" / "old.md").write_text("Date: 2026-05-01\nTopic: Vega\n\nAn old note.\n")
     connector = make(root, replace(files_source(), ingest=("none",), default_window=("last_30_days",)))

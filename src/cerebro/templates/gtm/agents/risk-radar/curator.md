@@ -22,6 +22,10 @@ with its frontmatter, the open deals that close in those days, the risk
 facts of the last 90 days with the subject each is about, the briefs you keep
 and the briefs archived.
 
+When your evidence holds no facts from your local files, as on a new workspace's
+first run, list the files by asking each files source for `files`, and read the
+ones that matter with `file`, its path set to a row's id.
+
 Where no account carries a close date, as when no CRM is connected, an
 account's next close is the date a fact gives for the start, decision or
 signature its work waits on, when that date falls in the next 60 days.

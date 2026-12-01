@@ -28,6 +28,10 @@ quote is on your side, it holds every named speaker instead: tell your side by
 what the rest of your evidence says of them, and leave out a quote you cannot
 place. A quote marked theirs is not your side.
 
+When your evidence holds no facts from your local files, as on a new workspace's
+first run, list the files by asking each files source for `files`, and read the
+ones that matter with `file`, its path set to a row's id.
+
 Admit a topic when a document states how the team works on it, or when people
 on your side said the same thing about it on two or more calls. Name it
 briefly by what it covers, such as Pilot playbook or Discounts, and give as
