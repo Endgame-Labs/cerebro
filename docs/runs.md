@@ -65,13 +65,16 @@ When two collections read each other, `cerebro status` shows `compile order: par
 
 ## The first run
 
-The first pass on a new workspace with curators writes nothing until you agree. It reads the records of the last 14 days, or the days you chose when `cerebro init` asked, and each curator proposes from their facts what clearly matters to its collection:
+The first pass on a new workspace with curators writes nothing until you agree. It lists your sources and reads none of their records into facts. Each curator looks up what it needs in your sources with `fetch`, and proposes what clearly matters to its collection:
 
 ```text
-read      12 records from 2 sources, of the last 14 days: the rest is read after you approve the list
+stage     discover: listing the sources, then each curator in proposal mode: no record from a source is read into facts, and nothing is written or compiled until you decide
+listed    local: 12 records
 ```
 
-`cerebro init` asks how many days when you run it with no options at a terminal, once your keys are set and there is something to read, then runs the first pass. With options, `--preview-days 30` sets the days, as in `cerebro init team-wiki --template gtm --preview-days 30`.
+When a curator proposes an article for another curator's collection, that curator runs once more before you see the list, and can take it up as its own. What it does not take up waits with it, off your list.
+
+`cerebro init` asks how many days of data to preview when you run it with no options at a terminal, once your keys are set and there is something to read, then runs the first pass. With options, `--preview-days 30` sets the days, as in `cerebro init team-wiki --template gtm --preview-days 30`.
 
 You see the proposals as one tree:
 
@@ -107,12 +110,17 @@ Tick a line, and everything under it is ticked too. Untick it, and everything un
 
 Change what is ticked, then approve, or quit to keep nothing. What you leave unticked waits for you. `--yes` takes what the tree ticks.
 
-Cerebro writes what you approved from the facts of the preview. It also reads each approved article's own record, even one older than the preview: the record whose id is one of the article's keys, such as the issue `ENG-42` for an article keyed `linear_issues: ENG-42`. The run ends by saying what waits and what comes next:
+Cerebro then reads two things for each article you approved, or admitted yourself, and nothing else:
+
+- Its own record, whatever its date, from a source its writers read: the record whose id is one of the article's keys, such as the issue `ENG-42` for an article keyed `linear_issues: ENG-42`.
+- What its writers' lines reach through its keys, in the days you chose. A line that asks for `last_90_days` still reads only the days you chose, and a line that asks for fewer keeps its own.
+
+On a terminal you see each source's count as it reads, as `120 of 1,910 records • 240 with text • 340 facts`. A record with text takes longer to read than one read by its fields alone. Then it writes what you approved. An article whose writers have nothing to read yet is skipped until the next pass, which distills its sources, and the run says so, as `skipped   accounts/acme: compiles once its sources are distilled`. The last line counts them, as `Compiled 12 articles, skipped 3. The next pass reads the rest: run cerebro serve.` If a stop or the extraction cap cuts the build short, the next pass goes on with it. The run ends by saying what waits and what comes next:
 
 ```text
 Done: 15 written.
 9 more are waiting. Run cerebro review, or ask your agent what is waiting.
-Built 15 articles. The next pass reads the rest: run cerebro serve.
+Compiled 15 articles. The next pass reads the rest: run cerebro serve.
 ```
 
 The next pass reads everything your sources and agents declare, and each writer runs again as its facts change. Leave `cerebro serve` running and the wiki fills in.

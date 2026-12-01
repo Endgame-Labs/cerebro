@@ -10,7 +10,7 @@ test suite: it calls real models and costs some cents a trial.
 Each trial makes a workspace with `cerebro init
 --template gtm --email ann@ourco.example`, keeps its accounts and people curators alone so a trial costs little, writes
 made-up notes for three accounts, and runs discovery only: nothing is approved or compiled, so no fact exists. The
-people curator's first round reads the notes with the files source's `notes` question, as it does in a person's
+people curator's first round reads the notes with the files source's `files` question, as it does in a person's
 first run.
 
 It prints, across the trials, how many of the attendees placed by address were proposed (want all), how many bare

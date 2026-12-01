@@ -218,9 +218,7 @@ def test_init_then_a_note_then_serve_once_then_status(tmp_path: Path, stand_ins:
     (workspace / "local" / "kickoff.md").write_text("Domain: acme.example\n" + NOTE)
     passed = run("serve", "--once", "--yes", "--workspace", str(workspace))
     assert "listed    local: 1 record\n" in passed.output
-    read = "facts     1 record read, 2 facts extracted" if template is None else (
-        "read      1 record from 1 source, of the last 14 days: the rest is read after you approve the list")
-    assert read in passed.output, passed.output  # a folder reads all of it, and a first run its preview first
+    assert "facts     1 record read, 2 facts extracted" in passed.output, passed.output  # a first run in its build
     status = run("status", "--workspace", str(workspace))
     assert status.exit_code == 0, status.output
     spent = (r"^spent     today \$\d+\.\d+: extraction \$\d+\.\d+ of \$20\.00, compilation \$\d+\.\d+ of \$25\.00\. "
@@ -238,9 +236,11 @@ def test_init_then_a_note_then_serve_once_then_status(tmp_path: Path, stand_ins:
         assert "Vega leads the review" in (workspace / "articles" / "accounts" / "acme-corp.md").read_text()
         # each fixed article that was due is born before its first run, and holds nothing until a run lands a part
         assert re.search(r"^ran       accounts/subagents/overview: done at \S+Z on ", status.output, re.MULTILINE), status.output
-        # the report is written too: its stand-in writes a line though it has nothing to cite
-        assert "agents    29 loaded" in status.output and "articles  accounts: 1, digests: 1, reports: 1\n" in status.output
-        assert "pending" not in status.output and (workspace / "articles" / "reports" / "pipeline.md").exists()
+        # the report has nothing to read at the build, so it waits for the next pass, and status says why
+        assert "agents    29 loaded" in status.output and "articles  accounts: 1, digests: 1\n" in status.output
+        assert "skipped   reports/pipeline: compiles once its sources are distilled" in passed.output
+        assert re.search(r"^skipped   reports/pipeline at \S+Z: compiles once its sources are distilled$",
+                         status.output, re.MULTILINE), status.output
         index = (workspace / "articles" / "digests" / "index.md").read_text()
         assert "](../accounts/)" in index
         assert "working   3 articles in the working set" in status.output

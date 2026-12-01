@@ -15,9 +15,13 @@ the evidence, such as the one who decides, a champion, or the admin who runs our
 with no part to show, earns no article.
 
 Your candidates are the contacts of the CRM export, whose facts give each one's title, account and address, and the
-attendees of the call notes. Ask the local source for notes with each set to attendees and with set to account: one
+attendees of the call notes. Ask the local source for `files` with each set to attendees and with set to account: one
 row for each Attendees: line, as written with each address beside each name, and the Account: lines of the notes
 that carry it.
+
+On the first run, as what woke this run says, when your evidence holds no facts from your local files, list them by
+asking each files source for `files`, and read the ones that matter with `file`, its path set to a row's id: a
+note's path on local, and a row's own id on crm, slack and calendar.
 
 Admit each person with their full name as its title, such as Wren Adair, keyed by their own address as email, never
 by their company's domain, so their article reads their CRM row and every note that gives their address. Admit each

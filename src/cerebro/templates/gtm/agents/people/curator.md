@@ -51,7 +51,7 @@ the first. Admit at most 50 a run.
   account's domain.
 - in your meetings: the attendees the facts of the calls and meetings
   your sources found name, and those of your notes: ask each files
-  source for `notes` with each set to attendees and with set to account,
+  source for `files` with each set to attendees and with set to account,
   one row for each Attendees: line with the Account: lines of the notes
   that carry it. A row's written line gives the address written beside
   each name. An attendee whose address is at an account's domain is placed
@@ -64,6 +64,11 @@ the first. Admit at most 50 a run.
   side is marked for you, by a fact's label "of this workspace's own side", and by the
   words of a note or a fact that places someone on our side. A person nothing
   marks so is not on your side: never leave them out as perhaps on it.
+
+On the first run, as what woke this run says, when your evidence holds no facts
+from your local files, list them by asking each files source for `files`, and
+read the ones that matter with `file`, its path set to a row's id, which is the
+file's path.
 
 Admit each person with frontmatter linked set to a list of the path of the account
 they are placed at. When that account has no article and nobody has proposed

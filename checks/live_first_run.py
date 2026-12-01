@@ -81,14 +81,14 @@ def stand_in(root: Path) -> Cerebro:
 
     names = [("Brightwater Logistics", "brightwater.example"), ("Kestrel Foods", "kestrel.example"),
              ("Tidewater Freight", "tidewater.example"), ("Larkspur Media", "larkspur.example")]
-    now = datetime.now(UTC)  # records past the first run's preview, so no fact exists until the build
-    records = [Record(id=f"r{n}", source="crm", revision="1", at=stamp(now - timedelta(days=20)),
+    now = datetime.now(UTC)  # records inside the first run's preview: its build reads them through each account's keys
+    records = [Record(id=f"r{n}", source="crm", revision="1", at=stamp(now - timedelta(days=3)),
                       keys={"domain": [domain], "name": [name]}, fields={"name": name, "subject": name},
                       body=f"{name} asked for a pilot plan.") for n, (name, domain) in enumerate(names)]
     calls = [("admit", {"article": f"accounts/{name.lower().replace(' ', '-')}",
                         "frontmatter": {"title": name, "identity": {"domain": [domain], "name": [name]}},
                         "reason": f"Two calls with {name}. (you own (crm))"}) for name, domain in names]
-    records.append(Record(id="c1", source="crm", revision="1", at=stamp(now - timedelta(days=18)),
+    records.append(Record(id="c1", source="crm", revision="1", at=stamp(now - timedelta(days=2)),
                           keys={"account": ["Brightwater Logistics"]}, fields={"subject": "Brightwater security call"},
                           body="Brightwater Logistics asked for SSO."))
     call = [("admit", {"article": "calls/brightwater-security-call",
@@ -128,7 +128,8 @@ def stand_in(root: Path) -> Cerebro:
     (root / "agents" / "accounts" / "curator.md").write_text(
         "---\nauthority: { admit: true, archive: true, merge: true, split: true }\nevidence:\n  - query: { from: facts }\nheartbeat: [daily]\n---\n\nKeep the accounts.\n")
     (root / "agents" / "accounts" / "article.md").write_text(
-        "---\nevidence:\n  - query: { from: facts, source: crm }\n---\n\nWrite the account.\n\n# Output\n\n## Summary\n")
+        "---\nevidence:\n  - query: { from: facts, source: crm, about: this }\n---\n\nWrite the account.\n\n# Output\n\n"
+        "## Summary\n")
     (root / "agents" / "calls").mkdir(parents=True)
     (root / "agents" / "calls" / "curator.md").write_text(
         "---\nauthority: { admit: true, archive: true, merge: true, split: true }\nevidence:\n  - query: { from: facts }\nheartbeat: [daily]\n---\n\nKeep the calls.\n")

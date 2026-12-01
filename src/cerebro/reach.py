@@ -6,9 +6,11 @@ not, reaches the records of its `source:`, or of every source when it names none
 each source's `default_window:` when it names none. Among those it reaches what its `about:` names, as `lookup.named`
 reads it: every record when it names nothing, else each one that carries one of the keys it names. Each line reaches
 for itself, and an article's keys reach a record only through a line that names them. A record with no time of its
-own is inside every range. While the workspace's first run is undecided, a pass reads only the records of its preview
-days, and an undated one, until a person approves its list, and past them each record whose own id, the key value
-equal to its id, is a key of an article of the working set.
+own is inside every range. While the workspace's first run is undecided, a pass reads nothing until its build, so
+its curators propose from what they look up. Its build reads only what the working set's articles reach through the
+lines of their own writers: what a line reaches through those of its keys an article holds, inside the preview's days,
+and whatever its date, each record whose own id, the key value equal to its id, is a key of an article whose own
+writers read its source.
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ from .article import Article
 from .clock import pinned
 from .compile import targets
 from .connector import Connector, Record
-from .held import FIRST_RUN_KEY, PREVIEW_DAYS, first_run_open
+from .held import BUILDING, FIRST_RUN_KEY, PREVIEW_DAYS, first_run_open
 from .lookup import named
 from .project import fiscal_now, zone_of
 from .source import SourceFile
@@ -90,11 +92,11 @@ def keyed(workspace: Cerebro, name: str, key: str) -> list[str]:
 
 def own_articles(workspace: Cerebro, agent: Agent) -> list[Article]:
     """The articles `this` names for an agent: those it writes, as `compile.targets` gives them, its composer's for a
-    subagent, and none for a curator, which writes none."""
-    if agent.role == "curator":
+    subagent, and none for a curator, which writes none, or for a subagent whose composer did not load."""
+    writer = next((a for a in workspace.agents if agent.id in a.subagent_ids), None) if agent.role == "subagent" \
+        else None if agent.role == "curator" else agent
+    if writer is None:
         return []
-    writer = next((a for a in workspace.agents if agent.id in a.subagent_ids), agent) if agent.role == "subagent" \
-        else agent
     return [a for id in targets(writer, workspace.lookup) if (a := workspace.store.article(id)) is not None]
 
 
@@ -102,25 +104,36 @@ def own_articles(workspace: Cerebro, agent: Agent) -> list[Article]:
 class Reach:
     """What one pass reads, as `reads` tests a record: by source, its floor as spans, and each line that reaches it,
     with the keys it names, None for every record, and its window's spans; and while a first run is undecided, its
-    preview as spans, and the working set's keys."""
+    preview as spans, and once its build began, by source, the keys of the working set's articles whose own writers
+    read it."""
 
     floors: dict[str, tuple[Span, ...] | None] = field(default_factory=dict)
     lines: dict[str, list[tuple[set[tuple[str, str]] | None, tuple[Span, ...] | None]]] = field(default_factory=dict)
     zone: tzinfo | None = None
     preview: tuple[Span, ...] | None = None
-    working: set[tuple[str, str]] = field(default_factory=set)
+    owned: dict[str, set[tuple[str, str]]] = field(default_factory=dict)
 
     def reads(self, record: Record) -> bool:
-        """Whether a pass reads a record: inside the first run's preview while there is one, unless its own id is one
-        of the working set's keys, and its time falls in its source's floor, or a line reaches it."""
+        """Whether a pass reads a record: its time falls in its source's floor, or a line reaches it. While there is
+        a first run's preview, one the build reads by its own id is read whatever its date, and any other only inside
+        the preview."""
+        if self.preview is not None:
+            if self.owns(record):
+                return True
+            if not inside(self.preview, record.at, self.zone):
+                return False
         carried = {(key, str(value).strip().casefold()) for key, values in record.keys.items() for value in values}
-        if self.preview is not None and not inside(self.preview, record.at, self.zone) and not any(
-                value == str(record.id).strip().casefold() for _, value in carried & self.working):
-            return False
         if (spans := self.floors.get(record.source, ())) != () and inside(spans, record.at, self.zone):
             return True
         return any((keys is None or keys & carried) and inside(spans, record.at, self.zone)
                    for keys, spans in self.lines.get(record.source, []))
+
+    def owns(self, record: Record) -> bool:
+        """Whether a first run's build reads a record by its own id: the value of one of its keys equal to its id is
+        that key of an article of the working set whose own writers read the record's source."""
+        own = str(record.id).strip().casefold()
+        return any((key, own) in self.owned.get(record.source, ()) for key, values in record.keys.items()
+                   if own in {str(value).strip().casefold() for value in values})
 
 
 def reach_of(workspace: Cerebro) -> Reach:
@@ -135,14 +148,26 @@ def reach_of(workspace: Cerebro) -> Reach:
         began, days = (datetime.fromisoformat(session["at"]), session["days"]) if first_run_open(workspace.store) \
             else (now, PREVIEW_DAYS)
         preview = (Span("preview", pinned(began.astimezone(zone)) - timedelta(days=days), ONWARD),)
-        working = {(key, value.strip().casefold()) for who in working_set(workspace.store)
-                   for key, values in who.keys.items() for value in values}
-    reach = Reach({name: ranges(s.floor(), now, zone, fiscal) for name, s in sources.items()}, {}, zone, preview,
-                  working)
+        if isinstance(session, dict) and session.get("status") == BUILDING:
+            working = {(key, value.strip().casefold()) for who in working_set(workspace.store)
+                       for key, values in who.keys.items() for value in values}
+    reach = Reach({} if preview else {name: ranges(s.floor(), now, zone, fiscal) for name, s in sources.items()}, {},
+                  zone, preview)
     for line in _readable(workspace, fiscal):
+        own = own_articles(workspace, line.agent) if preview or line.about is not None else []
+        if preview:  # a first run reads only through the lines of an article's own writers
+            mine = {(key, value.strip().casefold()) for article in own for key, values in article.identity.keys.items()
+                    for value in values} & working
+            for name in sources:
+                if mine and line.reaches(name):
+                    reach.owned.setdefault(name, set()).update(mine)
+            if line.about is None or not own:
+                continue
         keys = None if line.about is None else {
-            (key, value.strip().casefold()) for key, values in named(
-                workspace.store, line.about, own_articles(workspace, line.agent)).keys.items() for value in values}
+            (key, value.strip().casefold()) for key, values in named(workspace.store, line.about, own).keys.items()
+            for value in values if not preview or (key, value.strip().casefold()) in working}
+        if preview and not keys:
+            continue
         for name, source in sources.items():
             if line.reaches(name):
                 spans = ranges([line.window] if line.window else source.default(), now, zone, fiscal)

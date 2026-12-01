@@ -123,8 +123,8 @@ def test_a_first_run_that_proposes_nothing_says_what_comes_next_unlabelled_and_e
         out = run(workspace, choose=Choices.starter, say=said.append)
         cli._print_first_run(out, workspace)
     printed = [*said, *capsys.readouterr().out.splitlines()]  # as --plain says it
-    assert ("Nothing to propose from the last 14 days. The next pass reads everything else, and your curators propose "
-            "from it: run cerebro serve, then cerebro review.") in printed  # no warning: it says what comes next
+    assert ("Nothing to propose yet. The next pass reads your sources, and your curators propose from them: run "
+            "cerebro serve, then cerebro review.") in printed  # no warning: it says what comes next
     assert [sum(f"Left out 1: {of} named once." in line for line in printed) for of in ("things", "parts")] == [1, 1]
     assert not any(line.startswith(("Built", "Nothing approved")) for line in printed)  # nothing was built
     assert out is not None and not any("older record" in line for line in out.result.notices)  # no article to rewrite

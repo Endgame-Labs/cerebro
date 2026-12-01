@@ -1320,7 +1320,7 @@ def test_records_left_unread_for_the_first_run_make_its_builds_writers_not_known
         workspace.store.keep_unread("notes", [replace(note(f"n{n}", "A thing."), body=None) for n in (1, 2)])
     rows = dry_rows(w.run("compile", "--dry-run").output)
     assert rows[("reports/weekly", "reports/weekly")] == "not known", rows
-    assert set(rows.values()) == {"not known", "stale"}, rows  # one never written runs whatever the build reads
+    assert set(rows.values()) == {"not known"}, rows  # one never written waits or runs as the build reads
     out = w.run("compile", "--dry-run").output
     assert "the first run's build reads what the sources listed into facts before this runs" in out, out
 

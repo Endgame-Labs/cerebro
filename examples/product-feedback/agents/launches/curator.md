@@ -20,7 +20,7 @@ its launch key, and put it at a path such as launches/kettlebird-4-9.
 
 Link each launch to the feature articles it ships, by setting linked to a
 list of their ids, such as features/bulk-export. Ask the docs source for
-notes with each set to launch and with set to feature: each row is a
+`files` with each set to launch and with set to feature: each row is a
 launch with the features its notes name. Link only features your evidence
 lists as articles. Each run, check every launch you keep, and when a
 feature it ships has an article it does not link, give the launch its

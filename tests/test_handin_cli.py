@@ -18,6 +18,7 @@ from cerebro.agent import Agent
 from cerebro.cli import main
 from cerebro.compile import Compiled
 from cerebro.fakes import FakeConnector, FakeExtraction, ScriptedRun
+from cerebro.held import pass_first_run
 from cerebro.records import _slug, proposals
 from cerebro.run import WROTE_NOTHING, Run, Usage
 from cerebro.runner import PassResult
@@ -77,6 +78,7 @@ class Workspace:
         monkeypatch.setattr(cli, "open_workspace", lambda folder: self.open())
         with self.open() as opened:
             desk(opened.store)
+            pass_first_run(opened.store, "2026-11-01T09:00:00Z")  # past its first run: a pass reads all it declares
             opened.run_once(agents=False)  # the notes become facts, and no agent runs
 
     def open(self) -> Cerebro:

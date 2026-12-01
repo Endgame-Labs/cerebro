@@ -32,6 +32,7 @@ from .compile import (
     DRAFTS,
     FAILED_WAIT,
     FAILED_WAIT_MOST,
+    UNREAD_YET,
     CompileError,
     _backs_off,
     _drafts,
@@ -54,6 +55,7 @@ from .compile import (
     material_key,
     targets,
     unmoved,
+    unread_yet,
 )
 from .curate import (
     Curated,
@@ -66,6 +68,7 @@ from .curate import (
 from .errors import CerebroError
 from .evidence import DecisionKeepJudge, Evidence, Finished, Item, KeepScores, Launch, digest, gather
 from .facts import Extracted
+from .held import BUILDING
 from .models import PROVIDERS
 from .run import DECIDE_NOTE, NOTHING, _Room, hand_in, instructions, opening
 from .runner import (
@@ -278,6 +281,7 @@ class _Reading:
         self.unrun = False
         self.capped = ""  # the cap's own line, once a daily cap stops a run
         self.unread = ""  # why a run's evidence may change before it runs, which a dry run cannot read, or empty
+        self.first_build = False  # the rows are a first run's build's, where a writer with nothing read yet waits
         self.taken_back: dict[str, list[str]] = {}  # as the next pass's `writers_due` finds it
 
     def _unstarted(self, launch: Launch) -> Finished:
@@ -585,6 +589,8 @@ def _single_stale(reading: _Reading, agent: Agent, article: str, by_hand: bool, 
     evidence = reading.gather(agent, article, [agent.id]) + _inbox(store, agent, article)
     if (unknown := _unknown(reading, article, [agent.id])) is not None:
         return unknown
+    if reading.first_build and unread_yet(evidence):
+        return [Row(article, "waiting", agent.id, UNREAD_YET)]
     read = digest(agent, evidence + _read_before(reading.lookup, store, agent, article))
     taken = article in reading.taken_back.get(agent.id, [])
     status, why = due(agent, article, store, read, reading.workspace.clock(),
@@ -610,6 +616,8 @@ def _composer_stale(reading: _Reading, composer: Agent, article: str, by_hand: b
     parts = [reading.gather(sub, article, writers) + _inbox(store, sub, article) for sub in subs]
     if (unknown := _unknown(reading, article, [*(sub.id for sub in subs), *([composer.id] if instructed else [])])):
         return unknown
+    if reading.first_build and all(unread_yet(read) for read in [lead, *parts]):
+        return [Row(article, "waiting", composer.id, UNREAD_YET)]
     files = _files(composer, subs)
     stamps = [_stamp_of(digest(sub, read + _read_before(reading.lookup, store, sub, article)), files)
               for sub, read in zip(subs, parts)]
@@ -741,7 +749,7 @@ def stale(workspace: Cerebro, article: str = "") -> Stale:
     elif first_run.in_first_run(reading.overlay):  # type: ignore[arg-type]
         out.first = _first_run(reading)
         if out.first != FIRST_WAITS:  # the build runs these, at once when the curators propose nothing
-            reading.unread = _held_for_first_run(reading, out.first)
+            reading.unread, reading.first_build = _held_for_first_run(reading, out.first), True
             _next_pass(reading, out, curators=False)
     else:
         _next_pass(reading, out)
@@ -759,6 +767,8 @@ def _first_run(reading: _Reading) -> str:
             first_run._spent(overlay, session) < first_run._cap(overlay, session):  # type: ignore[arg-type]
         return FIRST_RUN
     pile = first_run.LocalApproval(overlay).pile()  # type: ignore[arg-type]
+    if status == BUILDING or first_run._decided_since(overlay, str(session.get("at") or ""))[0]:  # type: ignore[arg-type]
+        return FIRST_BUILDS
     return FIRST_WAITS if status == "stopped" or pile.waiting() or pile.stopped else FIRST_BUILDS
 
 
@@ -768,8 +778,8 @@ def _held_for_first_run(reading: _Reading, first: str) -> str:
     overlay = reading.overlay
     session = first_run._state(overlay) or {}  # type: ignore[arg-type]
     if first == FIRST_RUN and overlay.connectors and not session.get("read"):
-        return ("the first run reads its preview of the sources into facts before this runs, which asks a model, so "
-                "a dry run cannot tell")
+        return ("the first run reads the sources into facts before this runs, which asks a model, so a dry run cannot "
+                "tell")
     if any(next(reading.store.unread(name), None) for name in overlay.connectors):
         return ("the first run's build reads what the sources listed into facts before this runs, which asks a "
                 "model, so a dry run cannot tell")
@@ -884,9 +894,9 @@ def _rows_of(reading: _Reading, out: Stale, agent: Agent, articles: list[str], w
                                                                                    woke)
         except Exception as error:  # noqa: BLE001 - one article's failure is a row, and the others go on
             rows = [Row(article, "failed", agent.id, said(workspace, error))]
-        if reading.unread:  # what it reads may move before it runs: a run it would skip may run
+        if reading.unread:  # what it reads may move before it runs: one it would skip may run, and one that waits
             rows = [Row(row.article, "not known", row.agent, reading.unread)
-                    if row.status == "fresh" else row for row in rows]
+                    if row.status == "fresh" or row.why == UNREAD_YET else row for row in rows]
         for row in rows:
             if row.status == "fresh":
                 out.fresh += 1

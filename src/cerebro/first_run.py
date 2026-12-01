@@ -6,15 +6,17 @@ keeps holds an article, until its list is decided. Its session is kept in the st
 its status, the curators' runs whose spend counts toward its cap, each curator's state, and where a stop left it. A
 library call (`Cerebro.run_once`) never begins one: `serve --once` and the loop behind `serve` run it.
 
-- **Discover.** Every source is listed, and what its floor and the agents' lines reach is read into facts, of the
-  records dated in the preview days `init` asked for, 14 unless it asked, or undated: the rest waits unread until a
-  person approves the list. The curators then run once each, side by side, in proposal mode (`curate.proposing`): each admit waits for a person whatever its authority.
+- **Discover.** Every source is listed, and no record from a source is read into facts: every one waits unread until
+  a person approves the list. The curators then run once each, side by side, in proposal mode (`curate.proposing`): each admit waits for a person whatever its authority.
   Each is told to propose what clearly
   matters and stop, and finds records with `fetch`, as its prompt asks. Each reads the
   proposals as they stood when discovery began, the session's `pinned` ids, where a pending admit stands in for its
   article (`held.stand_ins`), so none weighs what another proposes beside it. What each did lands in id order,
   whichever finished first. A curator that fails is shown on the list, and runs again on a later pass of `serve`.
-- **The list.** The waiting admits are the list. Shown to a person, it
+  Then each curator another curator proposed for runs once more, side by side, reading the proposals as that round
+  left them, so it answers them before the list shows.
+- **The list.** The waiting admits are the list, but one another curator filed that its collection's curator has
+  not taken up, which waits with that curator. Shown to a person, it
   is a tree one model call arranges (`tree.arrange`): what is one thing is one line, the groups are ordered and
   ticked, and each sits under what its `linked` names. A group the checks refuse stays separate items. With no
   model, or a reply that is not the JSON asked for, it is the plain tree: the order filed, nothing ticked. `--yes`
@@ -24,8 +26,9 @@ library call (`Cerebro.run_once`) never begins one: `serve --once` and the loop 
   choices. `LocalApproval` reads with the `query` operation and decides with `decide`, as the caller deciding. A
   decision is a new row of the `proposals` log.
 - **Build.** A yes makes its article at once. Once anything is approved, or nothing waits, a pass with no curator
-  compiles each article once from the facts the preview read, and of each article's own record past it, and the
-  first run is done.
+  reads each article's own record, whatever its date, and what its writers' lines reach through its keys in the
+  preview days `init` asked for, 14 unless it asked, compiles each article once, and the first run is done. A build
+  a stop cut short, or whose reads the extraction cap held back, goes on at the next pass.
   The next pass reads everything the sources and lines declare, and the writers run again as their evidence changes,
   as on any day. A curator still in its own first run runs on those passes in proposal mode, when its heartbeat makes
   it due or a person runs it: at a terminal the next `serve --once` shows its list (`_late_waits`), and otherwise the
@@ -59,12 +62,17 @@ from .clock import stamp
 from .compile import FAILED_WAIT, FAILED_WAIT_MOST
 from .curate import (
     FIRST_RUN_KEY,
+    another_curators,
+    cited,
     curator_order,
+    for_a_person,
+    may_answer,
     proposing,
     working_set,
 )
 from .errors import CerebroError
 from .held import (
+    BUILDING,
     DECLINED,
     PREVIEW_DAYS,
     own_names,
@@ -74,7 +82,7 @@ from .held import (
 )
 from .identity import redirects
 from .reach import reach_of
-from .records import ACCEPTED, WAITING, NotAllowed, proposals, propose
+from .records import ACCEPTED, WAITING, NotAllowed, Proposal, proposals, propose, stated
 from .records import _slug as record_slug
 from .review import held_lines
 from .run import Run
@@ -85,6 +93,7 @@ from .tree import Group, Row, arrange, plain, tree
 if TYPE_CHECKING:
     from .agent import Agent
     from .app import Cerebro
+    from .store import Store
 
 __all__ = [
     "KEY",
@@ -117,7 +126,7 @@ NAME_CAP = 200  # characters of a name a row shows
 WRITERS = ("article", "composer", "subagent", "query")  # the roles whose runs compile an article of a collection
 OWNER = Caller("you", "person")
 SERVED = ("A client with a person token can decide them over MCP or the JSON API with decide. Until then the sources "
-          "are checked and read only for the first run's preview days.")
+          "are checked, and no record from them is read into facts.")
 FAILED = f"{KEY}:failed"  # what a failed first run left under `serve`: when, how often, and what it lacked
 QUIT_LINE = "Nothing recorded. Run again when you are ready, or admit one with {form}."  # said on Escape;
 # running again shows the list with no model call
@@ -306,18 +315,20 @@ class LocalApproval(Approval):
 
     def _waiting(self, session: dict[str, Any]) -> list[dict[str, Any]]:
         """The admits that are rows of this list, in the order discovery kept them, the same whoever finished first,
-        then as they were filed: every admit into a collection a curator keeps, whoever filed it, and on a late list
-        one by a curator it was asked of."""
+        then as they were filed: every admit into a collection a curator keeps, but one that waits with that curator,
+        as another curator filed it and no act of the curator cites it yet, and on a late list one by a curator it was
+        asked of."""
         order = {id: n for n, id in enumerate(session.get("order") or [])}
         # the query gives the newest first; a stable sort keeps the filing order among the rest
         filed = self._query({"from": "proposals", "status": "waiting", "kind": "article.admit"})[::-1]
         keeper = {a.target: a for a in self.every}
         asked = {a.id for a in self.agents}
+        held = {p.id for p in self.workspace.with_curators()}
         out = []
         for p in sorted(filed, key=lambda p: order.get(str(p.get("id")), len(order))):
             by = str((p.get("by") or {}).get("name") or "")
             agent = keeper.get(_collection(p))
-            if agent is None or self.late and by not in asked:
+            if agent is None or p.get("id") in held or self.late and by not in asked:
                 continue
             out.append(p)
         return out
@@ -326,8 +337,8 @@ class LocalApproval(Approval):
     def apply(self, choices: Choices) -> Applied:
         """Decide the list as `choices` say, in `decide` calls as the person, each article's lead row landing or
         failing on its own: one whose act is refused says so with the act's own line. A yes makes the article its
-        lead row states and closes the article's other rows, whose paths then lead there, and carries nothing of
-        them across. What is left alone is marked as offered, never rejected. Refused for an agent, an app or a
+        lead row states, with the keys of every row, and closes the article's other rows, whose paths then lead
+        there. What is left alone is marked as offered, never rejected. Refused for an agent, an app or a
         source, none of which is a caller."""
         if self.caller.kind != "person":
             raise NotAllowed(f"the first run's list: {self.caller.name} is not a caller, and only a caller decides it")
@@ -338,12 +349,11 @@ class LocalApproval(Approval):
             raise FirstRunError(f"the first run's list holds no row {', '.join(unknown)}: it changed since it was shown, "
                                 "so nothing was decided: show it again")
         applied = Applied(already={id: line for id, line in stood.items() if line})
-        articles = [[id for id in ids if id in rows] for ids in choices.accept]
+        articles = _one_article(self.workspace.store, [[id for id in ids if id in rows] for ids in choices.accept])
         answers: dict[str, str] = {}
         with self.workspace.store.exclusive():
-            self._not_compiling([rows[ids[0]] for ids in articles if ids])
-            for ids in (ids for ids in articles if ids):
-                lead, rest = rows[ids[0]], [rows[id] for id in ids[1:]]
+            self._not_compiling([lead.target.rpartition("/")[0] for lead, *_ in articles])
+            for lead, *rest in articles:
                 try:  # the lead's own write: what makes the rest one article with it is kept only once it lands
                     with self.workspace.store.exclusive():
                         _lead_to(self.workspace, lead, rest)
@@ -368,13 +378,13 @@ class LocalApproval(Approval):
         return session.get("status") not in (None, "done", DECLINED) \
             and not _decided_since(self.workspace, str(session.get("at") or ""))[0] and not self._waiting(session)
 
-    def _not_compiling(self, accepted: list[Row]) -> None:
-        """Refuse, before anything is decided, a batch that accepts an article of a collection a compile is writing
-        now, by the lease of one of its writers that another run holds, so an approval and a
+    def _not_compiling(self, collections: list[str]) -> None:
+        """Refuse, before anything is decided, a batch that accepts an article of one of `collections` a compile is
+        writing now, by the lease of one of its writers that another run holds, so an approval and a
         compile never write one collection at once. A batch of
         rejects alone makes no article, and decides whatever runs."""
         now = self.workspace.clock()
-        for collection in dict.fromkeys(row.collection for row in accepted):
+        for collection in dict.fromkeys(collections):
             for agent in self.workspace.agents:
                 held = self.workspace.store.state(f"lease:{agent.id}") or {}
                 if agent.target == collection and agent.role in WRITERS and held.get("until") and \
@@ -408,16 +418,42 @@ class _Unmade(Exception):
     """An article's lead row did not land: its write is undone."""
 
 
-def _lead_to(workspace: Cerebro, lead: Row, rest: list[Row]) -> None:
+def _one_article(store: Store, accepted: list[list[str]]) -> list[list[Proposal]]:
+    """Each article a person accepted, the waiting rows they ticked as one, with every waiting admit that resolves to
+    it: one at the path of a row of it, or one a row of it cites or that cites a row of it. So a yes to any of them
+    lands one article with every key and settles the rest. Articles that share a row are one, and an article's lead
+    is its collection's own curator's row when it has one."""
+    waiting = {p.id: p for p in proposals(store, WAITING)}
+    out: list[list[Proposal]] = []
+    taken: set[str] = set()
+    for ids in accepted:
+        group = [id for id in dict.fromkeys(ids) if id in waiting and id not in taken]
+        for id in group:  # grows as it goes: what resolves to a row taken in resolves to the article too
+            p = waiting[id]
+            group += [q.id for q in waiting.values() if p.kind == q.kind == "article.admit" and q.id not in group
+                      and q.id not in taken and (q.target == p.target or q.id in p.cites or p.id in q.cites)]
+        taken.update(group)
+        if group:
+            out.append(sorted((waiting[id] for id in group), key=lambda p: not stated(store, p)))
+    return out
+
+
+def _lead_to(workspace: Cerebro, lead: Proposal, rest: list[Proposal]) -> None:
     """Make the rows of `rest` one article with `lead`: each of their paths leads to its path, as a merge leads a
-    merged-away id, so a link to a path a curator was given reaches it, and it cites them, so its yes closes them."""
-    for gone in dict.fromkeys(row.path for row in rest):
-        if gone not in ("", lead.path) and workspace.store.article(gone) is None:
-            workspace.store.append("merges", {"at": stamp(workspace.clock()), "redirect": gone, "to": lead.path,
+    merged-away id, so a link to a path a curator was given reaches it, it cites them, so its yes closes them, and it
+    holds the keys of every row, so the article reads what each of them names."""
+    for gone in dict.fromkeys(p.target for p in rest):
+        if gone not in ("", lead.target) and workspace.store.article(gone) is None:
+            workspace.store.append("merges", {"at": stamp(workspace.clock()), "redirect": gone, "to": lead.target,
                                               "path": gone})
     if rest:
-        row = next(p for p in proposals(workspace.store) if p.id == lead.id)
-        propose(workspace.store, replace(row, cites=[*row.cites, *(r.id for r in rest)]))
+        keys: dict[str, list[str]] = {}
+        for p in [lead, *rest]:
+            for key, values in ((p.payload.get("frontmatter") or {}).get("identity") or {}).items():
+                keys[key] = list(dict.fromkeys([*keys.get(key, []), *values]))
+        front = {**(lead.payload.get("frontmatter") or {}), **({"identity": keys} if keys else {})}
+        propose(workspace.store, replace(lead, cites=list(dict.fromkeys([*lead.cites, *(p.id for p in rest)])),
+                                         payload={**lead.payload, "frontmatter": front}))
 
 
 def _slug(name: str) -> str:
@@ -651,12 +687,6 @@ def shown_at(workspace: Cerebro, agent: str) -> str:
     return str(session.get("shown") or "")
 
 
-def _read_line(result: PassResult, session: dict[str, Any]) -> str:
-    """What the first run's preview read before the curators run."""
-    return (f"read      {_n(result.read, 'record')} from {_n(len(result.listed), 'source')}, of the last "
-            f"{_n(session['days'], 'day')}: the rest is read after you approve the list")
-
-
 def _decided_since(workspace: Cerebro, since: str) -> tuple[bool, list[str]]:
     """What a person decided of this first run's list since its session began at `since`: whether they accepted any
     admit, and the curators whose admits they declined. An
@@ -741,16 +771,15 @@ def _own_budget(agent: Agent) -> int | None:
 def _discover(workspace: Cerebro, session: dict[str, Any], tell: Callable[[str], None],
               ask_more: Callable[[float, float], bool] | None) -> None:
     if not session.get("read"):
-        tell("stage     discover: reading the sources, then each curator in proposal mode; nothing is written or "
-             "compiled until you decide")
+        tell("stage     discover: listing the sources, then each curator in proposal mode: no record from a source is "
+             "read into facts, and nothing is written or compiled until you decide")
         _emit(workspace, "read", "start")
         result = run_pass(workspace, agents=False, on=_heard(workspace))
-        _emit(workspace, "read", "end", total=result.read)  # what the preview read, not all that was listed
+        _emit(workspace, "read", "end", total=sum(result.listed.values()))
         for name, listed in result.listed.items():
             tell(f"listed    {name}: {_n(listed, 'record')}")
         for name, why in result.failed.items():
             tell(workspace.mask_every()(f"failed    {name}: {why}"))
-        tell(_read_line(result, session))
         session["read"] = True
         _save(workspace, session)
     # Sorted by id, never by what one curator reads of another: every curator reads the queue as it stood when
@@ -774,10 +803,25 @@ def _discover(workspace: Cerebro, session: dict[str, Any], tell: Callable[[str],
     for id in todo:
         _emit(workspace, "discover", "queue", id, text=curators[id].target)
     with ThreadPoolExecutor(max_workers=width) as pool:
-        if _round(workspace, session, todo, curators, width, pool, tell, ask_more):
+        if not session.get("answering"):
+            if _round(workspace, session, todo, curators, width, pool, tell, ask_more, REVIEWING):
+                return
+            # once more, each curator another curator proposed for in that round, so it answers before the list shows
+            before, waiting = set(session["pinned"]), proposals(workspace.store, "waiting")
+            named = cited(proposals(workspace.store)) | for_a_person(workspace.store, waiting)
+            session["pinned"] = sorted(p.id for p in waiting)
+            todo[:] = [id for id, agent in curators.items()
+                       if any(p.id not in before and may_answer(agent, p, named) for p in waiting)]
+            session["answering"] = True
+            _save(workspace, session)
+        if _round(workspace, session, todo, curators, width, pool, tell, ask_more, ANSWERING):
             return
-    session.update(status="waiting", todo=None, pinned=None)
+    session.update(status="waiting", todo=None, pinned=None, answering=None)
     _save(workspace, session)
+
+
+REVIEWING = "reviewing sources for"  # what a curator does in each round of discovery, said before its collection
+ANSWERING = "answering what other curators proposed for"
 
 
 class RoundStopped(FirstRunError):
@@ -788,9 +832,9 @@ class RoundStopped(FirstRunError):
 
 def _round(workspace: Cerebro, session: dict[str, Any], todo: list[str], curators: dict[str, Agent],
            width: int, pool: ThreadPoolExecutor, tell: Callable[[str], None],
-           ask_more: Callable[[float, float], bool] | None) -> bool:
-    """Ask the curators of `todo` side by side: each starts in the round's order once a slot is free, and lands, said
-    and kept, once those before it have, whichever finished first. Every model call is metered against the first
+           ask_more: Callable[[float, float], bool] | None, doing: str) -> bool:
+    """Ask the curators of `todo` side by side, each said as `doing` its collection: each starts in the round's order
+    once a slot is free, and lands, said and kept, once those before it have, whichever finished first. Every model call is metered against the first
     run's cap as each reply comes, so once it is reached the runs under way are cut at their next call and no curator
     starts; a curator it cut stays in `todo`, asked again first. A paused budget or a provider's refusal stops the
     round as `RoundStopped`, and an interrupt goes on up: the curators that did not finish stay in `todo`, and the
@@ -819,7 +863,7 @@ def _round(workspace: Cerebro, session: dict[str, Any], todo: list[str], curator
                         stop = stop or turn.stops
                         meter.stop(f"the round stopped: {turn.stops}")
                         continue
-                    _landed(workspace, session, turn, tell)
+                    _landed(workspace, session, turn, tell, doing == ANSWERING)
                     todo.remove(turn.agent.id)
                     _save(workspace, session)
                 if landed == len(order):
@@ -827,9 +871,9 @@ def _round(workspace: Cerebro, session: dict[str, Any], todo: list[str], curator
                 running = [f for f in started if not f.done()]
                 if len(started) < len(order) and len(running) < width and not stop and not meter.reached():
                     agent = curators[order[len(started)]]
-                    _emit(workspace, "discover", "start", agent.id, text=agent.target)
+                    _emit(workspace, "discover", "start", agent.id, text=agent.target, why=doing)
                     if agent.id not in said:
-                        tell(f"stage     discover: reviewing sources for {agent.target} collection")
+                        tell(f"stage     discover: {doing} {agent.target} collection")
                         said.add(agent.id)
                     started.append(pool.submit(_turn, workspace, agent, meter, ended))
                     continue
@@ -906,8 +950,10 @@ def _failure(result: PassResult, agent: str) -> str:
         (run.note or "its run failed" for run in result.runs if run.agent == agent and run.status == "failed"), "")
 
 
-def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Callable[[str], None]) -> None:
-    """Say what one curator's turn did, and keep what became of it."""
+def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Callable[[str], None],
+            answering: bool) -> None:
+    """Say what one curator's turn did, and keep what became of it. A turn `answering` what other curators proposed
+    says how many of theirs its new rows take up, or nothing."""
     agent, result, before = turn.agent, turn.result, turn.before
     session["runs"] = [*session.get("runs", []), *(run.id for run in result.runs if run.id)]
     new = [id for id in first_list(workspace, agent.id) if id not in before]
@@ -918,6 +964,11 @@ def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Call
     _keep_said(workspace, state, agent.id, result)
     what = _into(workspace, new, agent.target) if filed > 0 else f"nothing to {agent.target} collection"
     said = f"proposed  {what}, by agents/{agent.id}.md"
+    if answering:
+        rows = {p.id: p for p in proposals(workspace.store)}
+        took = {id for new_id in new for id in rows[new_id].cites if id in rows and another_curators(rows[id], agent.id)}
+        said = (f"answered  {_n(len(took), 'proposal')} of other curators for {agent.target} collection, by "
+                f"agents/{agent.id}.md") if took else ""
     if why := _failure(result, agent.id):
         note = workspace.mask_every()(f"discovery for {agent.target} collection did not finish: {why}")
         state.update(state="failed", note=note)
@@ -926,8 +977,11 @@ def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Call
               text=f"Discovery for {agent.target} collection did not finish", why=why)
     elif filed > 0 or state["state"] == "proposed":
         state.update(state="proposed", note="")
-        tell(said)
+        if said:
+            tell(said)
         _emit(workspace, "discover", "end", agent.id, mark="done" if filed > 0 else "nothing", text=what)
+    elif answering:  # it took up nothing: what it said of its first round stands
+        _emit(workspace, "discover", "end", agent.id, mark="nothing")
     else:
         _emit(workspace, "discover", "end", agent.id, mark="nothing")  # it ran and proposed none
         empty = agent.id in result.empty  # it read nothing yet: it runs once more after the build
@@ -1018,26 +1072,29 @@ def _run(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None, sa
     pile = discover(workspace, say=say, ask_more=ask_more)
     if pile is None:
         return _late_waits(workspace, choose, say)
-    since = str((_state(workspace) or {}).get("at") or "")
+    session = _state(workspace) or {}
+    since = str(session.get("at") or "")
     seam = approval or LocalApproval(workspace)
     out = Outcome(pile)
     rest: list[str] = []
-    if pile.waiting() or pile.stopped:
+    # once a person approved any of the list, what they approved is built, and a build a stop cut short goes on
+    if (pile.waiting() or pile.stopped) and session.get("status") != BUILDING:
         stamp_shown(workspace)
-        if choose is None:  # off a terminal: nothing is decided, and a stop at the cap is said first
-            said = [pile.stopped] if pile.stopped else []
+        if choose is None and not _decided_since(workspace, since)[0]:  # off a terminal, with nothing approved yet
+            said = [pile.stopped] if pile.stopped else []  # a stop at the cap is said first
             return replace(out, waits=True, lines=[*said, *held_lines(workspace), waiting_line(pile)]
                            if pile.waiting() else said)
-        choices = choose(arranged(workspace, pile))
-        if choices is None:
-            return replace(out, quit=True, lines=[*quit_lines(workspace, pile), QUIT_NEXT])
-        out.applied.append(_apply(workspace, seam, pile, choices))
-        pile = seam.pile()
-        if pile.waiting() and not out.applied[-1].accepted:  # what was selected is built; the rest waits for a person
-            rest = [row.id for row in pile.rows()]
-            return replace(out, waits=True, lines=[*held_lines(workspace), waiting_line(pile, chosen=True)],
-                           after=rest_lines(workspace, rest, more=False))
-        rest = [row.id for row in pile.rows()]
+        if choose is not None:
+            choices = choose(arranged(workspace, pile))
+            if choices is None:
+                return replace(out, quit=True, lines=[*quit_lines(workspace, pile), QUIT_NEXT])
+            out.applied.append(_apply(workspace, seam, pile, choices))
+            pile = seam.pile()
+            if pile.waiting() and not out.applied[-1].accepted and not _decided_since(workspace, since)[0]:
+                rest = [row.id for row in pile.rows()]
+                return replace(out, waits=True, lines=[*held_lines(workspace), waiting_line(pile, chosen=True)],
+                               after=rest_lines(workspace, rest, more=False))
+    rest = [row.id for row in pile.rows()]
     accepted, declined = _decided_since(workspace, since)
     failures = _failures(workspace)
     if not accepted and not any(applied.accepted for applied in out.applied):
@@ -1058,14 +1115,12 @@ def _run(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None, sa
             said = "Nothing approved" if declined or shown else "Nothing to propose"
             return replace(out, lines=[*out.lines, f"{said}: the wiki starts empty; add with {form}.",
                                        *held_lines(workspace)], next=form)
-        days = _state(workspace)["days"]
-        out.ending = [(f"Nothing to propose from the last {'day' if days == 1 else f'{days} days'}. The next pass "
-                       "reads everything else, and your curators propose from it: run cerebro serve, then cerebro "
-                       "review."), *(f"  {line}" for line in said_lines(pile))]
+        out.ending = [("Nothing to propose yet. The next pass reads your sources, and your curators propose from "
+                       "them: run cerebro serve, then cerebro review."), *(f"  {line}" for line in said_lines(pile))]
     out.lines += failures  # a curator that failed beside a list that went on: each a line to check
     out.result = _build(workspace, say)
-    if out.result.compiled:
-        out.ending.append(built_line(len(out.result.compiled)))
+    if out.result.compiled or out.result.unread_yet:
+        out.ending.append(built_line(len(out.result.compiled), len(out.result.unread_yet)))
     out.lines += held_lines(workspace)
     out.after = rest_lines(workspace, rest)
     return out
@@ -1108,18 +1163,23 @@ def _build(workspace: Cerebro, say: Callable[[str], None] | None) -> PassResult:
 
 
 def build(workspace: Cerebro, *, say: Callable[[str], None] | None = None) -> PassResult:
-    """Build what the person approved, once nothing of the list waits: the yes made the articles, so a pass with no
-    curator compiles them while the preview still holds, so it reads past it only each article's own record. Then
-    the first run is done, and the next pass reads everything the sources and lines declare."""
+    """Build what the person approved: the yes made the articles, so a pass with no curator compiles them while the
+    preview still holds, so it reads only what their keys reach, as `reach` says. Then the first run is done, and the
+    next pass reads everything the sources and lines declare."""
     told = None if say is None else (lambda line: say(workspace.mask_every()(line)))
+    if (session := _state(workspace)) is not None:
+        _save(workspace, {**session, "status": BUILDING})
     result = run_pass(workspace, say=told, curators=False, on=_heard(workspace))
-    _done(workspace)
+    if "extraction" not in result.stopped:  # what the cap held back is read when the build goes on, on the next pass
+        _done(workspace)
     return _masked(workspace, result)
 
 
-def built_line(articles: int) -> str:
-    """The line said after the first run's build."""
-    return f"Built {_n(articles, 'article')}. The next pass reads the rest: run cerebro serve."
+def built_line(articles: int, skipped: int) -> str:
+    """The line said after the first run's build: what it built, and how many articles it skipped for the next pass,
+    as no source they read was distilled yet."""
+    built = f"Compiled {_n(articles, 'article')}" + (f", skipped {skipped}" if skipped else "")
+    return f"{built}. The next pass reads the rest: run cerebro serve."
 
 
 def _masked(workspace: Cerebro, result: PassResult) -> PassResult:
@@ -1185,8 +1245,9 @@ def waiting_line(pile: Pile, chosen: bool = False) -> str:
 def rest_lines(workspace: Cerebro, rest: list[str], more: bool = True) -> list[str]:
     """What the first run says after its summary while rows of its list wait, by id in `rest`: how many, and where a
     person decides them; `more` once something was approved beside them."""
-    held = {p.id for p in workspace.with_curators()}  # counted apart, by the line that says they wait there
-    waiting = {p.id for p in proposals(workspace.store, "waiting") if p.id not in held}
+    every = proposals(workspace.store, "waiting")  # one a curator holds is counted apart, by the line that says it
+    held = {p.id for p in workspace.with_curators(every)} | cited(every)  # waits there, and one cited shows under it
+    waiting = {p.id for p in every if p.id not in held}
     if not (count := sum(id in waiting for id in rest)):
         return []
     line = (f"{count}{' more' if more else ''} {'is' if count == 1 else 'are'} waiting. Run cerebro review, or ask your "
@@ -1235,12 +1296,11 @@ class by_hand:
     def __enter__(self) -> Callable[[Any], None]:
         session = begin(self.workspace) or _state(self.workspace)
         if session is not None and session.get("status") != "done" and not session.get("read"):
-            # a first run begun by hand reads the sources' preview first, as discovery does, so a curator has
-            # their facts; discovery after it does not read them again
+            # a first run begun by hand lists the sources first, as discovery does; discovery after it does not
+            # list them again
             result = run_pass(self.workspace, agents=False)
             for name, why in result.failed.items():
                 self.say(self.workspace.mask_every()(f"failed    {name}: {why}"))
-            self.say(_read_line(result, session))
             session["read"] = True
             _save(self.workspace, session)
         if session is not None and self.agent.id in (session.get("cut") or []):
@@ -1257,13 +1317,15 @@ class by_hand:
 
 def distill_line(workspace: Cerebro) -> str:
     """The line `distill` ends with while the workspace is in its first run, or "": that a first run is waiting, and
-    the first day of its preview, the only days a pass reads until its list is decided."""
-    reach = reach_of(workspace)
-    if reach.preview is None:
+    no record from a source is read into facts until its list is decided, or, once a person approved any of it, that
+    its build runs at the next pass of serve, as the dry run says."""
+    if reach_of(workspace).preview is None:
         return ""
-    day = reach.preview[0].start.astimezone(reach.zone).date().isoformat()  # type: ignore[union-attr]
-    return (f"a first run is waiting, and the sources are read only from {day}, its preview, until its list is "
-            "decided: run cerebro serve --once at a terminal, or decide it with cerebro review")
+    session = _state(workspace) or {}
+    if session.get("status") == BUILDING or _decided_since(workspace, str(session.get("at") or ""))[0]:
+        return "the first run's build runs at the next cerebro serve --once"
+    return ("a first run is waiting, and no record from a source is read into facts until its list is decided: run "
+            "cerebro serve --once at a terminal, or decide it with cerebro review")
 
 
 def served(workspace: Cerebro, *, say: Callable[[str], None] | None = None) -> PassResult | None:

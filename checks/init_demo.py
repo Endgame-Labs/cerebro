@@ -69,11 +69,15 @@ ANSWERS = [
 
 
 class Recording:
-    """The walk's screen, standing in for the terminal: it answers from `answers` and keeps every menu it was shown
-    and every line it was asked, as the terminal shows it."""
+    """The walk's screen, standing in for the terminal: it answers from `answers` and keeps every menu it was shown,
+    every line it was asked and every line the walk drew itself, such as its Ready block, as the terminal shows them.
+    The summaries and muted lines a drawn walk gives are left out, as `say` is."""
 
-    def __init__(self, answers: list) -> None:
-        self.answers, self.shown = list(answers), []
+    drawn = True
+    rows = 0
+
+    def __init__(self, answers: list, printer: Printer) -> None:
+        self.answers, self.shown, self.printer = list(answers), [], printer
 
     def _next(self, menu=None):
         if not self.answers:
@@ -98,6 +102,18 @@ class Recording:
     def say(self, line: str) -> None:
         pass
 
+    def styled(self, line: str, indent: str = "") -> None:
+        self.shown.append(("styled", line))
+
+    def summary(self, mark, line: str, hint: str = "") -> None:
+        pass
+
+    def muted(self, line: str) -> None:
+        pass
+
+    def erase(self) -> None:
+        pass
+
 
 def walked(printer: Printer, folder: Path) -> list:
     """The real `cerebro init` on a new workspace in `folder`, at a terminal that draws with `printer`, answered by
@@ -110,7 +126,7 @@ def walked(printer: Printer, folder: Path) -> list:
     (home / ".codex").mkdir(parents=True)  # Codex holds this workspace's name for another folder
     (home / ".codex" / "config.toml").write_text('[mcp_servers.cerebro-wiki]\ncommand = "cerebro"\n'
                                                  'args = ["mcp", "--workspace", "/srv/old/wiki"]\n')
-    screen = Recording(ANSWERS)
+    screen = Recording(ANSWERS, printer)
 
     def lobby(*args, **kwargs) -> None:  # connect's own lobby, framed by checks/connect_demo.py: a note is added
         screen.shown.append(("lobby", None))
@@ -150,7 +166,7 @@ def frames(dark: bool | None) -> str:
     """The real walk's every screen and line, as a 100-column terminal draws them, or as plain text when `dark` is
     None: each menu it opened, each set of steps it showed and each line it asked, in the order it did."""
     from cerebro.checklist import Menu, hard_wrap
-    from cerebro.output import strip_escapes
+    from cerebro.output import fold, strip_escapes
 
     if dark is None:
         p = Printer(io.StringIO(), io.StringIO(), plain=True, width=lambda: WIDTH)
@@ -172,6 +188,8 @@ def frames(dark: bool | None) -> str:
             out += ["-- the steps it shows --", "", *what, ""]
         elif kind == "lobby":
             out += ["-- the sources: connect's own lobby, framed by checks/connect_demo.py --", ""]
+        elif kind == "styled":  # a line the walk drew itself, wrapped at its spaces as the terminal draws it
+            out += [strip_escapes(row) if dark is None else row for row in fold(what, WIDTH - 1)]
         elif kind == "first run":  # discovery starts; the choice after it is the run's own screen
             out += ["-- the first run: cerebro serve --once starts --", ""]
         elif len(out) > 1 and out[-2].endswith(": "):  # a line asked straight after another joins its group

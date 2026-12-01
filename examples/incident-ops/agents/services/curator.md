@@ -10,7 +10,7 @@ heartbeat: [change, daily]
 Decide which production services belong in the `services` collection.
 
 First, call `fetch` on `ops-log` for `header_values` with `word` set to
-`service_slug`, and on `local` with question `notes` (`each: service`, `with:
+`service_slug`, and on `local` with question `files` (`each: service`, `with:
 incident`). Admit every production service that appears in deployment/alert
 logs or in runbooks, postmortems, or shift handoffs.
 

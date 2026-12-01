@@ -82,6 +82,7 @@ from .evidence import (
 )
 from .facts import Fact
 from .ground import FLOOR, Editor, Judge, Verdict, citation_of, fields_of, own_sides, quote_line, tallied, unmarked
+from .held import BUILDING, FIRST_RUN_KEY
 from .identity import in_working_set
 from .lookup import LINKED, MAX_READ, Lookup
 from .models import Decider, ModelSpec, read_model
@@ -780,10 +781,12 @@ def compile_article(agent: Agent, *, lookup: Lookup, store: Store, agent_run: Ag
         return Compiled(None, current, skipped=True, waiting=why, left_alone=why)
     grounding = _Grounding(article, lookup=lookup, root=root, ledger=ledger, clock=clock, decider=decider,
                            decision=decision, zone=zone, floor=min_grounding)
+    session = store.state(FIRST_RUN_KEY)
     c = _Compile(lookup=lookup, store=store, agent_run=agent_run, root=root, functions=functions,
                  agent_tools=agent_tools, workspace=workspace, ledger=ledger, model=model, clock=clock, grounding=grounding,
                  scheduled=scheduled, hold=hold, by_hand=by_hand, starter=starter, zone=zone, sources=sources,
-                 judge=keep_judge(decider, store, clock, ledger, decision, root), taken_back=taken_back, since=since)
+                 judge=keep_judge(decider, store, clock, ledger, decision, root), taken_back=taken_back, since=since,
+                 first_build=not by_hand and isinstance(session, dict) and session.get("status") == BUILDING)
     if agent.role == "composer":
         compiled = _Composing(c, agent, article, _subagents(agent, subagents), subagents, only).compose()
     else:
@@ -826,6 +829,7 @@ class _Compile:
     judge: DecisionKeepJudge | None  # what cuts an `articles` line with `keep`
     taken_back: bool  # the article cites what a caller took back since its agent last ran there
     since: str  # when the period a scheduled compile runs for began
+    first_build: bool  # a run of a first run's build, not a person's ask: a writer with nothing read yet waits
 
     def gather(self, agent: Agent, article: str, writers: list[str], now: datetime) -> list[Evidence]:
         """What a run reads: the agent's evidence on `article`, then what people left for it, which counts in its digest
@@ -870,7 +874,19 @@ def _single(c: _Compile, agent: Agent, article: str, descriptions: Mapping[str, 
         return Compiled(None, current, skipped=True, rendered=drew)
     if status == "waiting":
         return Compiled(None, current, skipped=True, waiting=why)
+    if c.first_build and unread_yet(evidence):
+        _no_model_row(store, agent, article, "skipped", stamp(clock()), UNREAD_YET)
+        return Compiled(None, current, skipped=True, waiting=UNREAD_YET, rendered=drew)
     return _write(c, agent, article, evidence, owned, bool(drew), others)
+
+
+UNREAD_YET = "compiles once its sources are distilled"
+
+
+def unread_yet(evidence: list[Evidence]) -> bool:
+    """Whether every line of a writer's evidence came back empty, whatever people left for it: at a first run's build,
+    before its sources are read, it waits with no model call, and the next pass runs it once they are."""
+    return not any(e.items for e in evidence if e.heading != INBOX)
 
 
 def _lands(run: Run, stands: bool) -> bool:
@@ -1364,9 +1380,13 @@ class _Composing:
         self.cut = {s.by for s in self.current.compilations} if c.taken_back and self.current is not None else set()
         unlanded = [n for n in range(len(subs)) if self.held[n].get("landed") is False]  # kept since it last landed
         reused = [n for n in unlanded if c.since and self.held[n].get("began", "") >= c.since]  # kept in this period
-        self.stale = [n for n, sub in enumerate(subs) if (sub.id == self.only if self.only else n in moved or (
+        stale = [n for n, sub in enumerate(subs) if (sub.id == self.only if self.only else n in moved or (
             self.every and n not in reused) or sub.id in self.cut)]
+        self.stale = [n for n in stale if not (c.first_build and unread_yet(self.parts[n]))]  # it runs next pass
         due = self.instructed and (self.every or own_moved or composer.id in self.cut)
+        if c.first_build and stale and not self.stale and unread_yet(self.lead):  # no part and nothing of its own to read
+            _no_model_row(store, composer, article, "skipped", stamp(self.now), UNREAD_YET)
+            return Compiled(None, self.current, skipped=True, waiting=UNREAD_YET)
         order = [s.by for s in (self.current.compilations if self.current is not None else []) if s.by in self.writers]
         joined = [sub.id for sub in subs if sub.id in order]
         self.orphans = _orphans(composer, article, store, self.others)

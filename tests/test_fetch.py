@@ -122,14 +122,14 @@ def test_header_values_gives_the_value_of_the_newest_file_first_whatever_how_man
                                 for n in range(1, 4)}, "notes/intro.md": "Date: 2026-11-20\nTopic: Intro\n\nWe met.\n"})
     answer = fetch_tool({"notes": files})(source="notes", question="header_values", params={"word": "topic"}, limit=1)
     assert [r["name"] for r in answer["rows"]] == ["Intro"]
-    one = fetch_tool({"notes": files})(source="notes", question="notes", params={"with": "topic"}, limit=1)
+    one = fetch_tool({"notes": files})(source="notes", question="files", params={"with": "topic"}, limit=1)
     assert [r["id"] for r in one["rows"]] == ["notes/intro.md"] and one["more"]
 
 
 def test_a_notes_id_goes_whole_however_long_since_an_admit_takes_it(tmp_path: Path) -> None:
     deep = "notes/" + "/".join(["a-folder-of-calls-kept-for-a-long-while"] * 5) + "/2026-11-20-one-off-intro.md"
     files = notes(tmp_path, {deep: "Date: 2026-11-20\nTopic: Intro\n\nWe met.\n"})
-    answer = fetch_tool({"notes": files})(source="notes", question="notes", params={"with": "topic"})
+    answer = fetch_tool({"notes": files})(source="notes", question="files", params={"with": "topic"})
     assert len(deep) > MAX_TEXT and answer["rows"][0]["id"] == deep
 
 def test_a_curator_finds_notes_no_article_reads_with_fetch_and_an_admit_by_a_header_line_reads_every_note_with_it(
@@ -266,6 +266,16 @@ def test_a_reply_is_bounded_in_rows_and_in_bytes_and_counts_what_it_left_out(tmp
     assert all(r["keys"]["topic"] == [r["id"]] and r["id"].endswith(long) for r in reply["rows"])  # never cut
 
 
+def test_a_files_text_past_the_replys_bytes_is_cut_to_fit_and_said_so_never_left_out(tmp_path: Path) -> None:
+    said = "The plan moved. " * (MAX_BYTES // 8)
+    files = notes(tmp_path, {"notes/long.md": f"Date: 2026-11-01\n\n{said}\n"})
+    reply = fetch_tool({"notes": files})(source="notes", question="file", params={"path": "notes/long.md"})
+    assert len(json.dumps(reply, ensure_ascii=False).encode()) <= MAX_BYTES and "left_out" not in reply
+    assert reply["count"] == 1 and said.startswith(reply["rows"][0]["text"])
+    assert reply["cut"] == (f"the text of notes/long.md is cut to its first {len(reply['rows'][0]['text'])} of "
+                            f"{len(said.strip())} characters, to keep the reply in {MAX_BYTES} bytes")
+
+
 def test_a_row_whose_id_or_key_would_need_cutting_is_left_out_and_counted_never_cut() -> None:
     long = "x" * (MAX_KEY + 1)
     board = Answering([Record(id=long, source="board", revision=""),
@@ -292,11 +302,13 @@ def test_through_the_app_a_secret_in_a_row_a_notice_or_a_refusal_never_reaches_t
     mask.add(secret)
     board = Answering([Record(id=f"c-{secret}", source="board", revision=""),
                        Record(id="c-2", source="board", revision="", keys={"card": [f"k {secret}"]},
-                              fields={"name": f"Card {secret}", "owner": {"note": [f"token {secret}"]}})],
+                              fields={"name": f"Card {secret}", "owner": {"note": [f"token {secret}"]}},
+                              body=f"The card's own text holds {secret}.")],
                       notices=[f"one card held {secret}"])
     reply = fetch_tool({"board": Masked(board, lambda: mask)})(source="board", question="cards")
     assert reply["count"] == 1 and reply["rows"][0]["id"] == "c-2"
     assert reply["rows"][0]["fields"]["owner"]["note"] == ["token [secret]"]
+    assert reply["rows"][0]["text"] == "The card's own text holds [secret]."
     assert secret not in json.dumps(reply) and reply["notices"][0] == "one card held [secret]"
     assert reply["notices"][1].startswith("board: left out the row with no title, link or time: its id holds a value")
     board.ask = lambda *_, **__: (_ for _ in ()).throw(QuestionError(f"board refuses {secret}"))

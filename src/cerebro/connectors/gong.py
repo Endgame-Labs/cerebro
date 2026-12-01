@@ -26,10 +26,11 @@ A party is you by one of your addresses or by one of those ids. Another user of 
 not you.
 
 A curator may ask it `calls`, `calls_with` and `calls_by_domain`, as `QUESTIONS` says: the calls of the days the
-question names, read page by page with the same request `list` makes and never a transcript, and one row for each
-outside domain of their parties, as `questions.rows` makes them. A row says how many calls you attended or spoke in
-and whether both sides spoke, never a title or a word said. The domain or account `calls_with` names is matched
-here and never sent to Gong.
+question names, read page by page with the same request `list` makes and never a transcript. `calls` gives one row
+for each call, with the id and the `gong_call_id` key its record carries, its title, its start, its outside domains
+and whether you attended or spoke. The other two give one row for each outside domain of their parties, as
+`questions.rows` makes them, which says how many calls you attended or spoke in and whether both sides spoke, never
+a title or a word said. The domain or account `calls_with` names is matched here and never sent to Gong.
 """
 
 from __future__ import annotations
@@ -97,15 +98,17 @@ LOOKBACK = timedelta(hours=72)  # a call this recent is checked again for its tr
 _CURSOR = "gong1."
 # The questions a curator may ask the source with `ask`, each with the params it takes.
 QUESTIONS = {
-    "calls": "one row for each outside domain of the calls Gong recorded in the last `days` (90 by default, at most "
-             "90), whoever attended, the latest call first: how many, how many you attended or spoke in, whether "
-             "both sides spoke, the first and last day, and the CRM account Gong links; never a title or a "
-             "transcript; params: days, took_part (me keeps the calls you took part in, anyone by default)",
-    "calls_with": "the same rows for the calls with one outside domain, or that Gong links to one CRM account, to "
-                  "settle one account; params: domain, such as acme.example, or account, a CRM account's id or "
+    "calls": "one row for each call Gong recorded in the last `days` (90 by default, at most 90), whoever attended, "
+             "the latest first: its id and title, its start, its outside domains, and whether you attended or "
+             "spoke; never a transcript; params: days, took_part (me keeps the calls you took part in, anyone by "
+             "default)",
+    "calls_with": "one row for each outside domain of the calls with one outside domain, or that Gong links to one "
+                  "CRM account, to settle one account, the latest call first: how many, how many you attended or "
+                  "spoke in, whether both sides spoke, the first and last day, and the CRM account Gong links; never "
+                  "a title or a transcript; params: domain, such as acme.example, or account, a CRM account's id or "
                   "name; days",
-    "calls_by_domain": "the same rows, the most calls you took part in first, for who you talk to most; params: "
-                       "days, took_part",
+    "calls_by_domain": "the rows of calls_with for every outside domain, the most calls you took part in first, for "
+                       "who you talk to most; params: days, took_part",
 }
 MAX_ASK_DAYS = 90
 ASK_PAGES = 20  # gong pages one question reads at most
@@ -854,9 +857,10 @@ class GongConnector(Connector):
 
     def ask(self, question: str, params: Mapping[str, Any] | None = None, *, limit: int = 25) -> Listing:
         """A curator's question, as `QUESTIONS` lists them: the calls that started in the days the question names,
-        read as `list` reads them, at most `ASK_PAGES` pages, with no transcript asked for, and one row for each
-        outside domain of their parties. `took_part` me keeps the calls you attended; `calls_with` keeps those with
-        its domain among their outside domains, or that Gong links to its account by id or name."""
+        read as `list` reads them, at most `ASK_PAGES` pages, with no transcript asked for, and one row for each call
+        of `calls`, else for each outside domain of their parties. `took_part` me keeps the calls you attended;
+        `calls_with` keeps those with its domain among their outside domains, or that Gong links to its account by
+        id or name."""
         say = f"gong source {self.name}"
         read = asked(say, QUESTIONS, TAKES, question, params, limit)
         domain = account = ""
@@ -883,7 +887,7 @@ class GongConnector(Connector):
                         account and (id.lower() == account or name.lower() == account)
                         for id, name in self._accounts(call)):
                     continue
-                talks.append(talk)
+                talks.append((call, talk))
             if next_page and (next_page == page or next_page in asked_pages):
                 raise GongUnavailable(f"{self.name}: gong gave the same page cursor twice: ask again later")
             asked_pages.add(page)
@@ -892,8 +896,18 @@ class GongConnector(Connector):
                 break
         else:
             notices.append(f"read the first {ASK_PAGES} pages of calls alone: ask for fewer days to reach every call")
-        order = MOST_ENGAGED if question == "calls_by_domain" else LATEST
-        answer = rows(self.name, "calls", talks, order, limit)
+        if question == "calls":  # a row has the id and key its call's record carries, so an admit reads the record
+            made = [(talk, record) for call, talk in talks if (record := self._record(call, [])) is not None]
+            made.sort(key=lambda pair: pair[0].at or datetime.min.replace(tzinfo=UTC), reverse=True)
+            answer = Listing([], None, [], len(made) > limit, [])
+            for talk, record in made[:limit]:
+                fields = {"name": record.fields.get("title", ""), "started": record.at, "domains": talk.outside,
+                          "took_part": bool(talk.how), "how": talk.how}
+                answer.records.append(Record(id=record.id, source=self.name, revision="", keys={
+                    "gong_call_id": [record.id]}, fields={k: v for k, v in fields.items() if v not in ("", [])}))
+        else:
+            order = MOST_ENGAGED if question == "calls_by_domain" else LATEST
+            answer = rows(self.name, "calls", [talk for _, talk in talks], order, limit)
         answer.notices = notices
         return answer
 

@@ -158,9 +158,10 @@ def test_a_passs_live_progress_says_no_section_brain_or_page_in_its_frames_or_it
 
 def test_a_first_runs_live_steps_and_its_region_say_no_section_brain_or_page() -> None:
     """Every line a first run's screen draws: the sources read, discovery's line, each curator's step
-    queued, reviewing and resolved every way, the approval, a line said and the build's region."""
+    queued, reviewing, answering and resolved every way, the approval, a line said and the build's region."""
     import io
 
+    from cerebro.first_run import ANSWERING, REVIEWING
     from cerebro.output import Printer, strip_escapes
     from cerebro.progress import FirstRunScreen
     from cerebro.runner import Progress
@@ -176,8 +177,9 @@ def test_a_first_runs_live_steps_and_its_region_say_no_section_brain_or_page() -
               Progress("check", "end", "mail", mark="failed", why="refused"), Progress("read", "end", total=3),
               Progress("discover", "open", total=4)]
     events += [Progress("discover", "queue", f"{c}/curator", text=c) for c in ("parts", "things", "places", "kinds")]
-    events += [Progress("discover", "start", "parts/curator", text="parts"),
+    events += [Progress("discover", "start", "parts/curator", text="parts", why=REVIEWING),
                Progress("discover", "end", "parts/curator", mark="done", text="2 articles to parts collection"),
+               Progress("discover", "start", "things/curator", text="things", why=ANSWERING),
                Progress("discover", "end", "things/curator", mark="nothing"),
                Progress("discover", "end", "places/curator", mark="budget"),
                Progress("discover", "end", "kinds/curator", mark="failed", why="Discovery for kinds collection did not "
@@ -187,18 +189,19 @@ def test_a_first_runs_live_steps_and_its_region_say_no_section_brain_or_page() -
                Progress("approve", "end", mark="done", text="Made 2 articles for 2 collections", why="parts: 1 "
                         "article\nthings: 1 article"),
                Progress("build", "start"), Progress("distill", "open", total=1), Progress("distill", "start", "notes"),
-               Progress("distill", "count", "notes", total=3, done=1, text="2 facts")]
+               Progress("distill", "count", "notes", total=3, done=1, text="1 with text • 2 facts")]
     for event in events:
         screen(event)
     screen.say("note      took over the leases of pid 42")
     screen(Progress("build", "end"))
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     drawn = strip_escapes(out.getvalue())
-    for line in ("Reading sources", "Read 3 records from 1 source",
+    for line in ("Listing sources", "Listed 3 records from 1 source",
                  "Running discovery for kinds, parts, places and things collections.", "Queued for parts collection", "Reviewing sources for parts collection",
+                 "Answering what other curators proposed for things collection",
                  "Proposed 2 articles", "Nothing new for things collection",
                  "Budget reached for places collection", "Reviewed 2 proposals", "Recording 2 approvals",
-                 "Made 2 articles for 2 collections", "Distilling", "1 of 3 records • 2 facts"):
+                 "Made 2 articles for 2 collections", "Distilling", "1 of 3 records • 1 with text • 2 facts"):
         assert line in drawn, line
     assert not words.search(drawn) and not WORDS.search(drawn)
 
@@ -1025,7 +1028,8 @@ def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_
 def test_the_first_runs_nothing_to_propose_row_and_its_build_line_say_no_section_brain_or_page() -> None:
     import io
 
-    from cerebro.first_run import built_line
+    from cerebro.compile import UNREAD_YET
+    from cerebro.first_run import ANSWERING, REVIEWING, built_line
     from cerebro.output import Printer, strip_escapes
     from cerebro.progress import FirstRunScreen
     from cerebro.runner import Progress
@@ -1037,11 +1041,16 @@ def test_the_first_runs_nothing_to_propose_row_and_its_build_line_say_no_section
     out = Tty()
     p = Printer(out, out, getenv={"TERM": "xterm-256color"}.get, dark=True, width=lambda: 100, tick=3600)
     screen = FirstRunScreen(p, ticking=False, height=lambda: 60)
-    screen(Progress("discover", "start", "parts/curator", text="parts"))
+    screen(Progress("discover", "start", "parts/curator", text="parts", why=REVIEWING))
     screen(Progress("discover", "end", "parts/curator", mark="nothing"))
     drawn = strip_escapes(out.getvalue())
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
-    for line in ("Nothing new for parts collection", built_line(1), built_line(12)):
+    for line in ("Nothing new for parts collection", built_line(1, 0), built_line(12, 0), built_line(12, 3),
+                 built_line(0, 1), f"skipped   accounts/acme: {UNREAD_YET}",
+                 f"skipped   accounts/acme at 2026-11-18T09:00:00Z: {UNREAD_YET}",
+                 f"stage     discover: {ANSWERING} accounts collection",
+                 "answered  1 proposal of other curators for accounts collection, by agents/accounts/curator.md",
+                 "  resolves p_1 admit of accounts/acme, by people/curator, a context agent: Named on a call."):
         assert not words.search(line) and not WORDS.search(line), line
     assert "Nothing new for parts collection" in drawn
 
@@ -1164,7 +1173,7 @@ def test_what_each_source_reads_the_preview_and_the_checks_ranges_say_no_section
     with Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction()) as workspace:
         listed = sources_check.check(workspace, "notes").lines()
     assert listed[0].startswith("listed    notes: ")
-    lines = [guided.PREVIEW, guided.READY, sources_check.FACTS, sources_check.TRIED, sources_check.UNHELD, sources_check.REFUSED,
+    lines = [guided.PREVIEW, *guided.READY, sources_check.FACTS, sources_check.TRIED, sources_check.UNHELD, sources_check.REFUSED,
              *(reads_line("notes", reads) for reads in ({"floor": "all", "evidence": "all"},
                                                          {"evidence": "2026-09-01"},
                                                          {"floor": "2026-09-01", "evidence": "2025-11-30"})), *listed]

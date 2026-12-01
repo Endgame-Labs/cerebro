@@ -67,14 +67,19 @@ CRM record, the nearest close date of an open deal first,
 a tie to the larger amount. Your
 opening message says which run this is.
 
-Ask each files source for `notes` with each set to account and with set to
+Ask each files source for `files` with each set to account and with set to
 attendees: a row of your notes is one Account: line as written, with the
-Attendees: lines of its notes. For notes with no Account: line, ask `notes`
+Attendees: lines of its notes. For notes with no Account: line, ask `files`
 with each set to attendees, one row per Attendees: line.
 A name on an Account: line names an account, and so does a company in
 parentheses after an attendee. A pronoun, a title, a role in the meeting or
 your own company in parentheses names none. Admit an account your notes name
 by its name, under named in your notes.
+
+On the first run, as what woke this run says, when your evidence holds no facts
+from your local files, list them by asking each files source for `files`, and
+read the ones that matter with `file`, its path set to a row's id, which is the
+file's path.
 
 After the first run, fetch meetings from each calendar source. A meeting
 whose outside domain matches no account is an admit signal: look the

@@ -41,8 +41,8 @@ cerebro serve --once --yes
 cerebro serve --once
 ```
 
-The records end on 18 November 2026, so `CEREBRO_TODAY` makes that day today. The first run previews the two weeks
-before it, proposes the patients, and `--yes` takes what the list ticks. The second pass reads the older records and
+The records end on 18 November 2026, so `CEREBRO_TODAY` makes that day today. The first run proposes the patients,
+`--yes` takes what the list ticks, and Cerebro writes them from the two weeks before it. The second pass reads the older records and
 writes each article again. If proposals still wait after it, run `cerebro review` to decide them, then `cerebro serve
 --once` a third time. Read the results in `articles/patients/`, and check them with `cerebro eval evals/patients.yaml`.
 
@@ -53,7 +53,7 @@ writes each article again. If proposals still wait after it, run `cerebro review
 | Header lines tie each note to its patient, as `Patient: Biscuit Alvarez` | `visits/`, `calls/` |
 | One record per CSV row, tied to its patient by a column | `sources/labs.yaml` |
 | Kinds of fact that agents filter on, such as `medication` and `owner_concern` | `facts/kinds.py` |
-| A curator that admits on its own, finds patients with a `notes` fetch, and leaves memos and stray calls out | `agents/patients/curator.md` |
+| A curator that admits on its own, finds patients with a `files` fetch, and leaves memos and stray calls out | `agents/patients/curator.md` |
 | An article built from three subagents, each with its own evidence | `agents/patients/subagents/` |
 | A `# Composing` step that writes a short lead over the parts, and sets `species` and `next_visit` | `agents/patients/article.md` |
 | A corrected dose shown as it stands now, with the wrong one named | `agents/patients/subagents/current-care.md` |

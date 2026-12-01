@@ -1104,9 +1104,10 @@ class Cerebro:
         return self.masked(found)
 
     def awaiting(self) -> int:
-        """How many waiting proposals a person is asked about, as `review` lists them."""
+        """How many waiting proposals a person is asked about, as `review` lists them: not one a curator holds, or
+        one another waiting proposal cites, which shows under it."""
         waiting = proposals(self.store, "waiting")
-        held = {p.id for p in self.with_curators(waiting)}
+        held = {p.id for p in self.with_curators(waiting)} | cited(waiting)
         return sum(p.id not in held for p in waiting)
 
     def with_curators(self, waiting: list[Proposal] | None = None) -> list[Proposal]:
@@ -1222,7 +1223,8 @@ class Cerebro:
             "sources": sorted(self.connectors),
             "facts_layer": self.extraction is not None,
             "facts": self._facts_status(),
-            "last_runs": {a.id: {k: last[a.id].get(k) for k in ("status", "ended_at", "model", "tool_calls", "note")}
+            "last_runs": {a.id: {k: last[a.id].get(k)
+                                 for k in ("status", "target", "ended_at", "model", "tool_calls", "note")}
                           for a in self.agents if a.id in last},
             "articles": articles,
             "pending": [who.id for who in waits],

@@ -226,6 +226,30 @@ def test_the_footer_fits_the_width_or_breaks_at_a_word_and_a_tall_region_shows_i
 # ---- the pass's events -----------------------------------------------------------------------------------------------
 
 
+def test_a_distill_row_counts_only_the_records_it_reads_and_how_many_of_them_it_reads_with_their_text(
+        tmp_path: Path) -> None:
+    text = Record(id="t1", source="crm", revision="1", at="2026-11-08T09:00:00Z", body="Alder asked for a quote.")
+    fields = Record(id="f1", source="crm", revision="1", at="2026-11-13T09:00:00Z", fields={"stage": "open"},
+                    extract="records")
+    ahead = Record(id="t9", source="crm", revision="1", at="2026-12-10T09:00:00Z", body="Alder moved the quote.")
+    # dated past where its floor ends, so it is not read, and the queue takes it first
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    events: list[Progress] = []
+    crm = FakeConnector("crm", [text, fields, ahead])
+    with Cerebro(tmp_path, extraction=FakeExtraction(), clock=lambda: datetime(2026, 11, 18, 9, tzinfo=UTC),
+                 connectors=[crm]) as workspace:
+        workspace.run_once(agents=False, on=events.append)
+    assert [(e.done, e.total, e.text) for e in events if (e.stage, e.kind) == ("distill", "count")] == [
+        (0, 2, "1 with text • 0 facts"), (1, 2, "1 with text • 1 fact")]  # the record past its floor is no count
+    assert [e.text for e in events if (e.stage, e.kind) == ("distill", "end")] == ["2 records • 2 facts"]
+    crm.add(Record(id="t2", source="crm", revision="1", at="2026-11-17T09:00:00Z", body="Alder signed."))
+    with Cerebro(tmp_path, extraction=FakeExtraction(), clock=lambda: datetime(2026, 11, 18, 9, tzinfo=UTC),
+                 connectors=[crm]) as workspace:
+        events = []
+        workspace.run_once(agents=False, on=events.append)  # the record past its floor, kept unread, is no count either
+    assert [(e.done, e.total) for e in events if (e.stage, e.kind) == ("distill", "count")] == [(0, 1)]
+
+
 def test_a_pass_hands_its_events_in_order_each_masked_and_draws_nothing_itself(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = lay_out_workspace(tmp_path, monkeypatch)
@@ -239,7 +263,7 @@ def test_a_pass_hands_its_events_in_order_each_masked_and_draws_nothing_itself(
         ("distill", "end", "local", "done"),
         ("compile", "open", "", ""), ("compile", "start", "digests/weekly", ""),
         ("compile", "end", "digests/weekly", "done"), ("compile", "note", "digests/weekly", "")]
-    assert (events[4].done, events[4].total, events[4].text) == (0, 1, "0 facts")  # how far through, as it goes
+    assert (events[4].done, events[4].total, events[4].text) == (0, 1, "1 with text • 0 facts")  # as it goes
     assert events[5].text == "1 record • 2 facts" and events[6].total == 1
     assert events[-2].text == "articles/digests/weekly.md" and result.compiled == ["digests/weekly"]
     with cli.open_workspace(root) as workspace:

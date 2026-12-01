@@ -5,7 +5,8 @@ say what each source answers. It calls nothing else of a connector, and it holds
 kept: the rows are used in the run and dropped with it, and they are never a record, a fact, or something to cite.
 A source is named by its configured name, never by an address: a URL, a path, or an email is refused in one line,
 and so is a name the workspace does not configure, or a source that answers no question. A reply is bounded: at most
-`MAX_ROWS` rows, each text in it on one line of at most `MAX_TEXT` characters, and the whole at most `MAX_BYTES`,
+`MAX_ROWS` rows, each text in it on one line of at most `MAX_TEXT` characters but a row's own text, which a question
+gives whole, and the whole at most `MAX_BYTES`,
 with rows left out from its end and a line that counts them. An id or a key is never cut, since an admit takes it
 whole: a row whose id or key runs past `MAX_KEY` characters or past one line is left out, and a line counts it. The rows come as data, with a note that says so,
 from the connectors the app hands in, which mask what the workspace's secrets store holds in each row they give. A row
@@ -55,21 +56,31 @@ def _whole(text: object) -> bool:
 
 
 def _row(record: Record) -> dict[str, Any] | None:
-    """A row as the model reads it, its id and keys whole and the rest cut to `MAX_TEXT`, or None for one whose id
-    or a key cannot go whole. A row the source gives no name has none: its id is never written as one."""
+    """A row as the model reads it, its id, its keys and the text a question gives with it whole, and the rest cut to
+    `MAX_TEXT`, or None for one whose id or a key cannot go whole. A row the source gives no name has none: its id is
+    never written as one."""
     if not _whole(record.id) or not all(_whole(k) and all(_whole(v) for v in vs) for k, vs in record.keys.items()):
         return None
     fields = dict(record.fields)
     name = fields.pop("name", "")
     row = _plain({"name": name, "fields": fields})
     return {"id": record.id, **({"name": row["name"]} if row["name"] else {}),
-            "keys": {k: list(vs) for k, vs in record.keys.items()}, "fields": row["fields"]}
+            "keys": {k: list(vs) for k, vs in record.keys.items()}, "fields": row["fields"],
+            **({"text": record.body} if record.body else {})}
 
 
 def _sized(reply: dict[str, Any]) -> dict[str, Any]:
-    """The reply within `MAX_BYTES`, rows left out from its end, with a line that counts them."""
+    """The reply within `MAX_BYTES`, rows left out from its end, with a line that counts them; a reply of one row with
+    its own text keeps the row, its text cut to fit, with a line that says so."""
     rows, total = reply["rows"], len(reply["rows"])
     while rows and len(json.dumps(reply, ensure_ascii=False).encode()) > MAX_BYTES:
+        if len(rows) == 1 and rows[0].get("text"):
+            whole = len(rows[0]["text"])
+            while rows[0]["text"] and len(json.dumps(reply, ensure_ascii=False).encode()) > MAX_BYTES:
+                rows[0]["text"] = rows[0]["text"][:len(rows[0]["text"]) * 9 // 10]
+                reply["cut"] = (f"the text of {rows[0]['id']} is cut to its first {len(rows[0]['text'])} of {whole} "
+                                f"characters, to keep the reply in {MAX_BYTES} bytes")
+            continue
         rows.pop()
         reply["left_out"] = (f"{total - len(rows)} of {total} rows not loaded, to keep the reply in "
                              f"{MAX_BYTES} bytes: ask for fewer rows, or a narrower question")

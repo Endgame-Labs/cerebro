@@ -48,8 +48,8 @@ cerebro eval evals/sync-prep.yaml              # the model judges too
 
 - `CEREBRO_TODAY` sets today to the day the data ends. Every window counts from it, so the first run's 14 days hold the newest records.
 - `cerebro init` in the folder checks what is set: you, the models and their keys. At a terminal it also offers the first run.
-- `cerebro serve --once --yes` is the first run. Each curator proposes from the records of the last 14 days, and `--yes` takes what the list ticks.
-- `cerebro review` opens what the list left unticked. In our runs that was always FD-219, a blocker that had already ended, and sometimes a runbook or an integration. Approve them.
+- `cerebro serve --once --yes` is the first run. Each curator proposes from what it looks up in the sources, `--yes` takes what the list ticks, and Cerebro writes those articles from what their keys reach in the last 14 days.
+- `cerebro review` opens what the list left unticked, if anything. In earlier runs that was FD-219, a blocker that had already ended, and sometimes a runbook or an integration. Approve them.
 - The next `cerebro serve --once` reads everything the sources and agent files declare, and each writer runs again.
 
 ## What it shows
