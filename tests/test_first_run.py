@@ -855,15 +855,16 @@ def cedar_as_one(pile: Pile) -> Choices:
                    leave=[id for name, id in rows.items() if name not in ("Cedar Mill", "Cedar")])
 
 
-def test_rows_ticked_as_one_article_make_it_as_the_lead_row_states_and_close_with_its_yes(tmp_path: Path) -> None:
+def test_rows_ticked_as_one_article_make_it_as_the_lead_row_states_with_every_rows_keys_and_close_with_its_yes(
+        tmp_path: Path) -> None:
     from cerebro.identity import redirects
 
     with open_it(lay_out_workspace(tmp_path), Script({"things/curator": [*ADMITS, *CEDAR]}), CEDARS) as workspace:
         run(workspace, choose=cedar_as_one)
         made = workspace.store.article("things/cedar-mill")
-        assert made is not None and made.identity.aliases == []  # as the lead row states it, and no more
+        assert made is not None and made.identity.aliases == []  # as the lead row states it, but for its keys
         assert made.properties["linked"].value == ["things/alder-works"]
-        assert made.identity.keys == {"domain": ["cedar.example"], "name": ["Cedar Mill"]}
+        assert made.identity.keys == {"domain": ["cedar.example", "cedarco.example"], "name": ["Cedar Mill", "Cedar"]}
         assert redirects(workspace.store)["things/cedar"] == "things/cedar-mill"
         assert [p.status for p in proposals(workspace.store) if p.target == "things/cedar"] == ["accepted"]
         assert workspace.store.article("things/cedar") is None

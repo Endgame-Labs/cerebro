@@ -327,8 +327,8 @@ class LocalApproval(Approval):
     def apply(self, choices: Choices) -> Applied:
         """Decide the list as `choices` say, in `decide` calls as the person, each article's lead row landing or
         failing on its own: one whose act is refused says so with the act's own line. A yes makes the article its
-        lead row states and closes the article's other rows, whose paths then lead there, and carries nothing of
-        them across. What is left alone is marked as offered, never rejected. Refused for an agent, an app or a
+        lead row states, with the keys of every row, and closes the article's other rows, whose paths then lead
+        there. What is left alone is marked as offered, never rejected. Refused for an agent, an app or a
         source, none of which is a caller."""
         if self.caller.kind != "person":
             raise NotAllowed(f"the first run's list: {self.caller.name} is not a caller, and only a caller decides it")
@@ -411,14 +411,21 @@ class _Unmade(Exception):
 
 def _lead_to(workspace: Cerebro, lead: Row, rest: list[Row]) -> None:
     """Make the rows of `rest` one article with `lead`: each of their paths leads to its path, as a merge leads a
-    merged-away id, so a link to a path a curator was given reaches it, and it cites them, so its yes closes them."""
+    merged-away id, so a link to a path a curator was given reaches it, it cites them, so its yes closes them, and it
+    holds the keys of every row, so the article reads what each of them names."""
     for gone in dict.fromkeys(row.path for row in rest):
         if gone not in ("", lead.path) and workspace.store.article(gone) is None:
             workspace.store.append("merges", {"at": stamp(workspace.clock()), "redirect": gone, "to": lead.path,
                                               "path": gone})
     if rest:
-        row = next(p for p in proposals(workspace.store) if p.id == lead.id)
-        propose(workspace.store, replace(row, cites=[*row.cites, *(r.id for r in rest)]))
+        found = {p.id: p for p in proposals(workspace.store) if p.id in {lead.id, *(r.id for r in rest)}}
+        row, keys = found[lead.id], {}
+        for p in [found[lead.id], *(found[r.id] for r in rest if r.id in found)]:
+            for key, values in ((p.payload.get("frontmatter") or {}).get("identity") or {}).items():
+                keys[key] = list(dict.fromkeys([*keys.get(key, []), *values]))
+        front = {**(row.payload.get("frontmatter") or {}), **({"identity": keys} if keys else {})}
+        propose(workspace.store, replace(row, cites=[*row.cites, *(r.id for r in rest)],
+                                         payload={**row.payload, "frontmatter": front}))
 
 
 def _slug(name: str) -> str:
