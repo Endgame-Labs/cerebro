@@ -214,13 +214,17 @@ def test_a_failed_try_is_tried_again_up_to_the_agents_retries_then_its_jobs_unle
     assert done.status == status and server.asked == done.usage.requests == asked
 
 
+@pytest.mark.parametrize(("model", "effort", "thinking", "output"), [
+    ("claude-opus-5-5", "high", {"type": "adaptive"}, {"effort": "high"}),
+    ("claude-sonnet-5-5", "none", {"type": "between_tools"}, None),  # its least thinking, which `low` is not
+])
 def test_a_run_on_claude_asks_for_its_effort_and_to_cache_what_each_turn_repeats_and_lands_its_hand_in(
-        provider: Any) -> None:
-    server, run = provider(["hand in"], claude=True, effort="high")
+        provider: Any, model: str, effort: str, thinking: dict[str, str], output: dict[str, str] | None) -> None:
+    server, run = provider(["hand in"], claude=True, model=model, effort=effort)
     done = run.run(AGENT, EVIDENCE, [], Budget())
     assert done.status == "done" and done.result is not None and done.result.text == TEXT
     [body] = server.bodies
-    assert body["thinking"] == {"type": "adaptive"} and body["output_config"] == {"effort": "high"}
+    assert body["thinking"] == thinking and body.get("output_config") == output
     assert all("cache_control" in part for part in (body, body["system"][-1], body["tools"][-1]))
     assert (done.usage.cache_read_tokens, done.usage.cache_write_tokens) == (1000, 100)
 
