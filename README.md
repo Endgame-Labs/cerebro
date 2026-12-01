@@ -51,6 +51,16 @@ cerebro init ~/wikis/team-wiki
 
 Install from this repository. Cerebro is not on PyPI or any other package index at this time.
 
+**Or let your coding agent set it up**
+
+Paste this line into Claude Code, Codex or Cursor:
+
+```text
+Read https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/agent-setup.md and set up Cerebro for me.
+```
+
+It asks you a few questions, installs Cerebro, and builds a first wiki from your notes. If you pick the sales template, it installs Cerebro and hands you the guided setup. You type your model keys and logins into your own terminal, never into the chat. It asks before anything that costs money, and it accepts no article you have not approved.
+
 **What `init` does**
 
 1. Asks a few questions: who you are, a template to start from, your model keys and daily caps, the sources to read and the MCP clients to connect.
