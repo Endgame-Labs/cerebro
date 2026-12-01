@@ -66,7 +66,19 @@ from .errors import ArgumentsRefused, CerebroError
 from .evidence import Evidence
 from .file import File
 from .gateway import STOP
-from .models import PROVIDERS, RETRIES, TRIES, WAIT_MOST, ModelSpec, TokenCount, Tried, cost, wire_id
+from .models import (
+    PROVIDERS,
+    RETRIES,
+    TRIES,
+    WAIT_MOST,
+    JudgeDecider,
+    ModelSpec,
+    TokenCount,
+    Tried,
+    cost,
+    json_reply,
+    wire_id,
+)
 
 if TYPE_CHECKING:
     from pydantic_ai.messages import BinaryContent, ModelMessage, ModelResponse
@@ -1734,3 +1746,27 @@ class PydanticRewriter(Rewriter):
         u = reply.usage
         return ("".join(p.content for p in reply.parts if isinstance(p, TextPart)),
                 TokenCount(u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens))
+
+
+def judge(spec: ModelSpec, *, key: Callable[[str], str] | None = None, masks: Masks | None = None,
+          gateway: Gateway | None = None, quoted: Callable[[str], str] | None = None) -> JudgeDecider:
+    """`spec`, a general model, as the decision model: on a subscription its program holds the reply to the judge's
+    schema, and through an API the JSON is read from the reply's text. Every value `masks` gives is masked from what is
+    sent."""
+    if PROVIDERS[spec.provider].program:
+        from .subscription import ask
+
+        route = gateway.route(spec.provider) if gateway is not None else None
+
+        def asked(system: str, request: str, schema: Any) -> tuple[Any, TokenCount]:
+            reply = ask(spec, system, masks()(request) if masks is not None else request, schema, route=route)
+            return reply.data, reply.usage
+
+        return JudgeDecider(spec, asked)
+    writer = PydanticRewriter.from_spec(spec, what="decision", key=key, masks=masks, gateway=gateway, quoted=quoted)
+
+    def written(system: str, request: str, schema: Any) -> tuple[Any, TokenCount]:
+        text, usage = writer.rewrite(system, request)
+        return json_reply(text), usage
+
+    return JudgeDecider(spec, written)

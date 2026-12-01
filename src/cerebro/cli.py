@@ -1795,7 +1795,8 @@ def compile(article: str | None, root: Path | None, dry_run: bool, approve_overa
             if article:
                 approved(preview.chosen(workspace, workspace.lookup, article))
             refused, report = _refused_files(workspace, lambda: preview.stale(workspace, article or ""), said=not article)
-        for line in preview.stale_lines(report):
+            estimate = preview.estimate_line(workspace, report)
+        for line in preview.stale_lines(report, estimate):
             _echo(line)
         _failed_runs(report.count("failed"), len(refused))
         return

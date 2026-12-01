@@ -85,7 +85,6 @@ from .models import (
     Question,
     TokenCount,
     YesNo,
-    json_reply,
     read_model,
 )
 from .models import Decision as Decided
@@ -106,6 +105,7 @@ from .run import (
     Rewriter,
     Run,
     ids_kept,
+    judge,
     masked,
     masked_error,
 )
@@ -911,23 +911,8 @@ class Cerebro:
                                           gateway=self.gateway, quoted=self.mask_quoted, max_tokens=max_tokens)
 
     def judge(self, spec: ModelSpec) -> JudgeDecider:
-        """`spec`, a general model, as the decision model: asked for JSON its program holds to the schema on a
-        subscription, else read from its reply's text."""
-        if PROVIDERS[spec.provider].program:
-            from .subscription import ask
-
-            def asked(system: str, request: str, schema: Any) -> tuple[Any, TokenCount]:
-                reply = ask(spec, system, self.mask_every()(request), schema, route=self.gateway.route(spec.provider))
-                return reply.data, reply.usage
-
-            return JudgeDecider(spec, asked)
-        writer = self.rewriter(spec, "decision")
-
-        def written(system: str, request: str, schema: Any) -> tuple[Any, TokenCount]:
-            text, usage = writer.rewrite(system, request)
-            return json_reply(text), usage
-
-        return JudgeDecider(spec, written)
+        """`spec`, a general model, as the decision model, as `run.judge` makes it."""
+        return judge(spec, key=self._compile_key, masks=self.mask_every, gateway=self.gateway, quoted=self.mask_quoted)
 
     def _reranker(self, extraction: Extraction | None) -> DecisionReranker | None:
         """What re-ranks the best hits of `matching` on the decision model, when `search: { rerank: true }` asks for
