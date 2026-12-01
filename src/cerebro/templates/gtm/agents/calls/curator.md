@@ -29,10 +29,10 @@ Name a meeting from your calendar by its title and the day it starts, such
 as Acme weekly 2026-11-23, so each date of a recurring meeting is a call of
 its own. Admit a call two lines find once, under the first.
 
-- calls you took part in: ask each source that answers calls for
-  `calls_by_domain` with took_part set to me, and each source that answers
-  meetings for `meetings`, the meetings you attended or organized. Reason:
-  you took part in this call.
+- calls you took part in: ask each source that answers calls for `calls`
+  with took_part set to me, and each source that answers meetings for
+  `meetings`, the meetings you attended or organized. A `calls` row is one
+  call: admit it by its id. Reason: you took part in this call.
 - calls of accounts with an open deal: ask your CRM for
   `opportunities_closing` with owner set to company and limit set to 10,
   then each source that answers calls for `calls_with` with each account's
