@@ -555,11 +555,11 @@ def test_a_one_request_call_sends_its_prompt_and_request_and_counts_what_it_read
 
 
 @pytest.mark.parametrize("provider", [name for name, p in PROVIDERS.items() if "compilation" in p.jobs])
-def test_a_one_request_call_on_each_compilation_provider_runs_at_low_effort_whatever_its_block_names_on_the_key_kept(
+def test_a_one_request_call_on_each_compilation_provider_keeps_the_effort_its_block_names_and_the_key_kept(
         monkeypatch: pytest.MonkeyPatch, provider: str) -> None:
     from cerebro.run import PydanticRewriter
 
-    effort = {"thinking": "low"} if provider == "anthropic" else {"openai_reasoning_effort": "low"}
+    effort = {"thinking": "high"} if provider == "anthropic" else {"openai_reasoning_effort": "high"}
     replied = _Replied(monkeypatch)
     asked: list[str] = []
     rewriter = PydanticRewriter({"provider": provider, "model": "m-1", "effort": "high"}, what="ask",
