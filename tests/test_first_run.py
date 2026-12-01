@@ -290,7 +290,7 @@ def test_yes_approves_every_proposed_row_then_reads_and_compiles_them(
     assert "    [x] Alder Works  things" in out and "approved  every proposed article, with --yes" in out
     assert "wrote     things/alder-works  articles/things/alder-works.md" in out
     assert "wrote     things/birch-yard  articles/things/birch-yard.md" in out
-    assert out[-1] == "Built 2 articles. The next pass reads the rest: run cerebro serve."
+    assert out[-1] == "Compiled 2 articles. The next pass reads the rest: run cerebro serve."
     with open_it(root, script) as workspace:
         assert articles(workspace) == ["things/alder-works", "things/birch-yard"]
         assert all(p.status == "accepted" and p.decided_by == (p.by if p.cites else YOU)  # the act is its curator's
@@ -517,7 +517,7 @@ def test_the_first_run_builds_from_its_articles_own_records_and_what_their_keys_
         built = run(workspace, choose=None)  # its own record whatever its date, and what its keys reach in the preview
         assert built is not None and built.result is not None and built.result.compiled == ["things/alder-works"]
         assert {f.record for f in workspace.extraction.facts()} == {"001A", "001K"} and not in_first_run(workspace)
-        assert built.ending == ["Built 1 article. The next pass reads the rest: run cerebro serve."]
+        assert built.ending == ["Compiled 1 article. The next pass reads the rest: run cerebro serve."]
         workspace.run_once()  # the next pass reads the rest
         assert {f.record for f in workspace.extraction.facts()} == {"001A", "001O", "001K", "002T"}
 
@@ -664,8 +664,8 @@ def test_a_writer_with_nothing_to_read_at_the_first_build_asks_no_model_and_wait
     with open_it(lay_out_workspace(tmp_path), script) as workspace:
         out = run(workspace, choose=lambda pile: settled(pile, {row.id for row in pile.rows()}))
         assert out is not None and out.result is not None and "things/article" not in script.ran
-        assert out.result.skipped == {"things/alder-works": "no sources it reads have been distilled yet"}
-        assert out.ending == ["Built 0 articles, skipped 1. The next pass reads the rest: run cerebro serve."]
+        assert out.result.skipped == {"things/alder-works": "compiles once its sources are distilled"}
+        assert out.ending == ["Compiled 0 articles, skipped 1. The next pass reads the rest: run cerebro serve."]
         workspace.run_once()  # the next pass runs it as normal
         assert "things/article" in script.ran
 

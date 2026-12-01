@@ -874,7 +874,7 @@ def _single(c: _Compile, agent: Agent, article: str, descriptions: Mapping[str, 
     return _write(c, agent, article, evidence, owned, bool(drew), others)
 
 
-UNREAD_YET = "no sources it reads have been distilled yet"
+UNREAD_YET = "compiles once its sources are distilled"
 
 
 def unread_yet(store: Store, evidence: list[Evidence]) -> bool:

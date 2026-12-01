@@ -1118,7 +1118,7 @@ def build(workspace: Cerebro, *, say: Callable[[str], None] | None = None) -> Pa
 def built_line(articles: int, skipped: int) -> str:
     """The line said after the first run's build: what it built, and how many articles it skipped for the next pass,
     as no source they read was distilled yet."""
-    built = f"Built {_n(articles, 'article')}" + (f", skipped {skipped}" if skipped else "")
+    built = f"Compiled {_n(articles, 'article')}" + (f", skipped {skipped}" if skipped else "")
     return f"{built}. The next pass reads the rest: run cerebro serve."
 
 

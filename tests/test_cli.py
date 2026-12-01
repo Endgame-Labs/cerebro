@@ -237,9 +237,9 @@ def test_init_then_a_note_then_serve_once_then_status(tmp_path: Path, stand_ins:
         assert re.search(r"^ran       accounts/subagents/overview: done at \S+Z on ", status.output, re.MULTILINE), status.output
         # the report has nothing to read at the build, so it waits for the next pass, and status says why
         assert "agents    29 loaded" in status.output and "articles  accounts: 1, digests: 1\n" in status.output
-        assert "skipped   reports/pipeline: no sources it reads have been distilled yet" in passed.output
-        assert re.search(r"^ran       reports/pipeline: waiting at \S+Z on no model: no sources it reads have been "
-                         r"distilled yet$", status.output, re.MULTILINE), status.output
+        assert "skipped   reports/pipeline: compiles once its sources are distilled" in passed.output
+        assert re.search(r"^ran       reports/pipeline: waiting at \S+Z on no model: compiles once its sources are "
+                         r"distilled$", status.output, re.MULTILINE), status.output
         index = (workspace / "articles" / "digests" / "index.md").read_text()
         assert "](../accounts/)" in index
         assert "working   3 articles in the working set" in status.output
