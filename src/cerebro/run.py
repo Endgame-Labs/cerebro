@@ -194,10 +194,13 @@ def model_name(block: dict[str, Any]) -> str:
 
 def model_settings(block: dict[str, Any]) -> dict[str, Any]:
     """The Pydantic AI model settings a `models:` block asks for: its `effort`, sent as `reasoning_effort` to an
-    OpenAI-compatible provider such as Fireworks, `max_tokens`, and its `retries` as `max_retries`, which the model
-    `_provided` gives counts itself."""
+    OpenAI-compatible provider such as Fireworks, and to Anthropic as Pydantic AI's `thinking`, which sets each Claude
+    model's own effort and thinking, `none` the least thinking the model allows; `max_tokens`; and its `retries` as
+    `max_retries`, which the model `_provided` gives counts itself."""
     settings: dict[str, Any] = {}
-    if block.get("effort") and block["provider"] not in ("anthropic", "google"):
+    if block.get("effort") and block["provider"] == "anthropic":
+        settings["thinking"] = False if block["effort"] == "none" else block["effort"]
+    elif block.get("effort"):
         settings["openai_reasoning_effort"] = block["effort"]
     if block.get("max_tokens"):
         settings["max_tokens"] = int(block["max_tokens"])
@@ -1387,6 +1390,8 @@ class PydanticRun(AgentRun):
         name = model if isinstance(model, str) else getattr(model, "model_name", "")
         if name.startswith("fireworks:"):  # runs of one agent share their instructions: one replica keeps their cache
             settings = {**settings, "extra_headers": {**settings.get("extra_headers", {}), "x-session-affinity": agent.id}}
+        if name.startswith("anthropic:"):  # Claude caches only what a request asks: each turn repeats all before it
+            settings = {**settings, "cache": True}
         route = self.gateway.route(name.partition(":")[0]) if self.gateway is not None and ":" in name else None
         if route is not None and route.headers:
             settings = {**settings, "extra_headers": {**settings.get("extra_headers", {}),

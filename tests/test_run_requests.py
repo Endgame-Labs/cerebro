@@ -1,6 +1,7 @@
 """A run's requests to a provider, over real loopback HTTP to a stand-in for Fireworks' chat API: each reply is
 streamed, so it takes as long as it keeps coming, and a try that stalls, is cut short, times out, meets a rate limit
-or a server error is tried again up to its model's retries, checked against the cap first, and counted as spent."""
+or a server error is tried again up to its model's retries, checked against the cap first, and counted as spent. A
+stand-in for Claude's Messages API shows what a run on Claude asks for."""
 
 from __future__ import annotations
 
@@ -37,9 +38,9 @@ class Provider(ThreadingHTTPServer):
 
     GAP, PIECES = 0.15, 6
 
-    def __init__(self, script: list[Any]):
-        super().__init__((LOOPBACK, 0), _Answer)
-        self.script, self.asked = script, 0
+    def __init__(self, script: list[Any], answer: type[BaseHTTPRequestHandler]):
+        super().__init__((LOOPBACK, 0), answer)
+        self.script, self.asked, self.bodies = script, 0, []
 
 
 class _Answer(BaseHTTPRequestHandler):
@@ -99,23 +100,50 @@ class _Answer(BaseHTTPRequestHandler):
         self.wfile.flush()
 
 
+class _Claude(_Answer):
+    """Claude's Messages API: keeps each request's body, then streams the hand-in, most of what it read from the
+    cache."""
+
+    def do_POST(self) -> None:
+        self.server.bodies.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+        self.server.asked += 1
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        usage = {"input_tokens": 20, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 1000,
+                 "output_tokens": 1}
+        for event in ({"type": "message_start", "message": {"id": "msg_1", "type": "message", "role": "assistant",
+                                                             "model": "m", "content": [], "usage": usage}},
+                      {"type": "content_block_start", "index": 0, "content_block": {
+                          "type": "tool_use", "id": "toolu_1", "name": "write_article", "input": {}}},
+                      {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta",
+                                                                            "partial_json": ARGS}},
+                      {"type": "content_block_stop", "index": 0},
+                      {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 30}},
+                      {"type": "message_stop"}):
+            self.wfile.write(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
+        self.wfile.flush()
+
+
 @pytest.fixture
 def provider(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     """Starts a stand-in provider for a script and gives a run on it: the compilation model settings.yaml names as
-    `{ provider: fireworks, model: glm-5p3 }` and `more`, on the stand-in's host, with the stall limit cut to three
-    of its gaps, and the wait for a reply to start to ten."""
+    `{ provider: fireworks, model: glm-5p3 }`, or with `claude` Claude's stand-in and `{ provider: anthropic, model:
+    claude-opus-5-5 }`, and `more`, on the stand-in's host, with the stall limit cut to three of its gaps, and the
+    wait for a reply to start to ten."""
     monkeypatch.setattr("pydantic_ai.models.ALLOW_MODEL_REQUESTS", True)
     monkeypatch.setattr("cerebro.run.STALL", 3 * Provider.GAP)
     monkeypatch.setattr("cerebro.run.FIRST_BYTE", 10 * Provider.GAP)
     started: list[Provider] = []
 
-    def start(script: list[Any], **more: Any) -> tuple[Provider, PydanticRun]:
-        server = Provider(script)
+    def start(script: list[Any], claude: bool = False, **more: Any) -> tuple[Provider, PydanticRun]:
+        server = Provider(script, _Claude if claude else _Answer)
         started.append(server)
         threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
-        route = Route("fireworks", f"http://{LOOPBACK}:{server.server_port}")
-        gateway = Gateway({"fireworks": route}, lambda: datetime(2026, 11, 27, tzinfo=UTC), UTC)
-        spec = read_model({"provider": "fireworks", "model": "glm-5p3", **more}, "settings.yaml models.compilation")
+        name, model = ("anthropic", "claude-opus-5-5") if claude else ("fireworks", "glm-5p3")
+        route = Route(name, f"http://{LOOPBACK}:{server.server_port}")
+        gateway = Gateway({name: route}, lambda: datetime(2026, 11, 27, tzinfo=UTC), UTC)
+        spec = read_model({"provider": name, "model": model, **more}, "settings.yaml models.compilation")
         return server, PydanticRun.from_spec(spec, key=lambda provider: "stand-in", gateway=gateway)
 
     yield start
@@ -172,3 +200,14 @@ def test_a_failed_try_is_tried_again_up_to_the_agents_retries_then_its_jobs_unle
     agent = AGENT if own is None else replace(AGENT, model={"provider": "fireworks", "model": "glm-5p3", **own})
     done = run.run(agent, EVIDENCE, [], Budget())
     assert done.status == status and server.asked == done.usage.requests == asked
+
+
+def test_a_run_on_claude_asks_for_its_effort_and_to_cache_what_each_turn_repeats_and_lands_its_hand_in(
+        provider: Any) -> None:
+    server, run = provider(["hand in"], claude=True, effort="high")
+    done = run.run(AGENT, EVIDENCE, [], Budget())
+    assert done.status == "done" and done.result is not None and done.result.text == TEXT
+    [body] = server.bodies
+    assert body["thinking"] == {"type": "adaptive"} and body["output_config"] == {"effort": "high"}
+    assert all("cache_control" in part for part in (body, body["system"][-1], body["tools"][-1]))
+    assert (done.usage.cache_read_tokens, done.usage.cache_write_tokens) == (1000, 100)
