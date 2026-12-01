@@ -330,13 +330,16 @@ def test_a_runs_own_lines_on_its_hand_in_and_its_room_say_no_section_brain_or_pa
     from cerebro.compile import agent_surface
     from cerebro.lookup import StoreLookup
     from cerebro.run import (
+        CUT_LATER,
         CUT_NOTHING,
         DECIDE_NOTE,
+        DECIDED_CUT,
         HANDED_NOTHING,
         NO_CALLS,
         NO_CALLS_DECIDING,
         NO_ROOM,
         NO_ROOM_DECIDING,
+        REFUSED_CALL,
         SPENT_NOTHING,
         TOOK_REPLY,
         WRITES,
@@ -352,8 +355,8 @@ def test_a_runs_own_lines_on_its_hand_in_and_its_room_say_no_section_brain_or_pa
                           run=SimpleNamespace(status=WROTE_NOTHING, note=HANDED_NOTHING))
     step = _compiled_step(SimpleNamespace(id="things/article"), ran)["text"]
     told = _compiled_line(SimpleNamespace(), "things/article", ran)
-    lines = [WRITES, TOOK_REPLY, HANDED_NOTHING, SPENT_NOTHING, CUT_NOTHING, step, told, DECIDE_NOTE, floor,
-             NO_ROOM, NO_CALLS, NO_ROOM_DECIDING, NO_CALLS_DECIDING, *tools]
+    lines = [WRITES, TOOK_REPLY, HANDED_NOTHING, SPENT_NOTHING, CUT_NOTHING, CUT_LATER, DECIDED_CUT, REFUSED_CALL, step,
+             told, DECIDE_NOTE, floor, NO_ROOM, NO_CALLS, NO_ROOM_DECIDING, NO_CALLS_DECIDING, *tools]
     assert all(tools) and not [line for line in lines if words.search(line) or WORDS.search(line)]
     assert "admit or reject" in floor and "(writing $" in told
     assert not [line for line in (DECIDE_NOTE, floor, NO_ROOM_DECIDING, NO_CALLS_DECIDING) if "hand in" in line.lower()]
@@ -957,7 +960,11 @@ def test_the_lines_a_failed_model_call_says_for_a_refused_key_and_any_other_stat
                                   route=gateway.route("typesafe") if gateway else None)
             with pytest.raises(DecisionError) as refused:
                 decider.decide("The sky is blue.", {"q": YesNo("Is the sky blue?")})
-            seen += [str(refused.value), gateway.said if gateway else ""]
+            seen += [str(refused.value), *map(str, gateway.stopped.values() if gateway else ())]
+    for status, spent in ((401, False), (429, True)):  # a refusal on the provider's own host, which also stops it
+        own = Gateway({}, lambda: datetime(2026, 11, 18, 9, tzinfo=UTC), UTC)
+        own.route("anthropic").refused(status, "agent_run", "https://api.anthropic.com", spent)
+        seen += map(str, own.stopped.values())
     for n, gateway in enumerate((None, through("fireworks"))):
         (tmp_path / str(n)).mkdir()
         handler, models = on_factoid(tmp_path / str(n), gateway)

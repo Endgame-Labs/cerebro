@@ -1,10 +1,11 @@
 """How a run's ending decides what it hands in, what is recorded, and when it runs again. A run that says it has
 nothing to write ran and wrote nothing: its inputs are recorded, so it costs no further model call until one moves, and
 it is no failure. A reply is taken for its parts under the headings the agent's `# Output` names, or for a subagent
-the text under its heading; the turn a spent or cut run ends on is read so: an agent of one heading, or a subagent,
-takes the text under its first heading or all of it, and one that names none takes all of it. With nothing handed in
-and nothing to take, at a normal end, after the run's room or calls were spent, or at a turn cut at its output limit,
-the run fails and runs again, but a subagent's normal end wrote nothing, so its part stands."""
+the text under its heading; the turn a spent run ends on is read so: an agent of one heading, or a subagent, takes
+the text under its first heading or all of it, and one that names none takes all of it. With nothing handed in and
+nothing to take, at a normal end or after the run's room or calls were spent, the run fails and runs again, but a
+subagent's normal end wrote nothing, so its part stands. A turn cut at its output limit lands none of it, and the run
+fails there."""
 
 from __future__ import annotations
 
@@ -107,17 +108,6 @@ def test_after_its_calls_are_spent_a_last_reply_under_no_heading_is_taken_only_b
 def test_after_its_calls_are_spent_a_run_with_nothing_to_take_fails_so_it_runs_again() -> None:
     run = PydanticRun(_model([[("lookup", {"id": "n1"})]], "")).run(AGENT, EVIDENCE, [lookup], SPENT)
     assert run.status == "failed" and run.result is None and run.note == SPENT_NOTHING
-
-
-def test_a_turn_cut_at_its_output_limit_with_nothing_to_take_fails_and_says_it_was_cut() -> None:
-    from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
-    from pydantic_ai.models.function import AgentInfo, FunctionModel
-
-    def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:  # its hand-in, cut mid-arguments
-        return ModelResponse(parts=[ToolCallPart("write_article", '{"text": "The review mo')], finish_reason="length")
-
-    run = PydanticRun(FunctionModel(reply, model_name="cut")).run(AGENT, EVIDENCE, [], Budget())
-    assert run.status == "failed" and run.result is None and run.note == CUT_NOTHING
 
 
 # -- what a pass records of it
@@ -284,15 +274,16 @@ def test_a_final_reply_made_while_tools_were_offered_is_a_normal_end_whatever_it
 # -- a cut turn ends the run
 
 
-def test_a_turn_cut_at_its_output_limit_has_its_text_under_its_headings_taken_and_ends_the_run_there() -> None:
-    from pydantic_ai.messages import ModelResponse, TextPart
+def test_a_turn_cut_at_its_output_limit_lands_none_of_it_and_the_run_fails_there() -> None:
+    from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 
     said = "## Summary\n\nHere is the report: the review moved [^f_1] to Mar"
-    run = PydanticRun(_each(lambda n: ModelResponse(parts=[TextPart(said)], finish_reason="length") if n == 0
-                            else ModelResponse(parts=[TextPart("Sorry, I'll keep it short.")]))).run(
-        AGENT, EVIDENCE, [lookup], Budget())
-    assert run.status == "done" and run.result is not None and run.result.text == said and run.note == TOOK_REPLY
-    assert run.usage.requests == 1 and [e.text for e in run.transcript if e.role == "model"] == [said]
+    for cut, kept in (([TextPart(said)], [said]), ([ToolCallPart("write_article", '{"text": "The review mo')], [])):
+        run = PydanticRun(_each(lambda n, cut=cut: ModelResponse(parts=cut, finish_reason="length") if n == 0
+                                else ModelResponse(parts=[TextPart("Sorry, I'll keep it short.")]))).run(
+            AGENT, EVIDENCE, [lookup], Budget())
+        assert run.status == "failed" and run.result is None and run.note == CUT_NOTHING
+        assert run.usage.requests == 1 and [e.text for e in run.transcript if e.role == "model"] == kept
 
 
 # -- what a subagent takes from its last turn

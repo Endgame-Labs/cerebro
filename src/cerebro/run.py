@@ -14,17 +14,17 @@ The file follows the parts of a run:
   `model:` replaces the settings' model.
 - Which text lands. A candidate is a hand-in, or a reply that holds text under a heading the agent was given: the
   model marks its article by writing those headings, and code only reads the mark. The run lands its latest candidate
-  with the mark. The first hand-in is held while the model is told, once, what `REVIEW` says of it, when it says
-  anything: grounding's scores of each sentence under its floor, and each number in brackets that cites nothing,
-  which takes one retry of its own. A reply that hands in nothing is asked once to hand in. With nothing to land, a
-  run that declined wrote nothing, which is no failure, as did a subagent's that ended normally or that its budget
-  stopped after a reply in plain text, and any other fails, so it runs again. A curator decides with its tools and
-  hands in nothing. An error on any request
-  fails the run, once its tries are spent: a held hand-in lands however the run ends after it. A request to a
-  provider is streamed, so it fails only when its reply has not started in `FIRST_BYTE` seconds or then goes
-  `STALL` seconds with nothing new, and a timeout, a rate limit or a server error is tried again up to the model's
-  `retries`, each try again checked first against the cap of the run's meter, and each failed try counted in what
-  the run spent.
+  with the mark. A writer's reply cut at the model's output limit is no candidate and ends the run, whose note says
+  so when an earlier candidate lands; a curator's cut tool call is retried. The first hand-in is held while the model
+  is told, once, what `REVIEW` says of it, when it says anything: grounding's scores of each sentence under its floor,
+  and each number in brackets that cites nothing, which takes one retry of its own. A reply that hands in nothing is
+  asked once to hand in. With nothing to land, a run that declined wrote nothing, which is no failure, as did a
+  subagent's that ended normally or that its budget stopped after a reply in plain text, and any other fails, so it
+  runs again. A curator decides with its tools and hands in nothing. An error on any request fails the run, once its
+  tries are spent: a held hand-in lands however the run ends after it. A request to a provider is streamed, so it
+  fails only when its reply has not started in `FIRST_BYTE` seconds or then goes `STALL` seconds with nothing new, and
+  a timeout, a rate limit or a server error is tried again up to the model's `retries`, each try again checked first
+  against the cap of the run's meter, and each failed try counted in what the run spent.
 - The room. A run holds against its token budget, each once, its opening, each reply of the model and each tool
   reply. One tool reply holds at most a quarter of the budget, and a fifth is kept to write with. A reply too large is
   cut, its largest lists first, then its longest texts, with a line first that says how to ask for less. Once tool
@@ -194,13 +194,14 @@ def model_name(block: dict[str, Any]) -> str:
 
 def model_settings(block: dict[str, Any]) -> dict[str, Any]:
     """The Pydantic AI model settings a `models:` block asks for: its `effort`, sent as `reasoning_effort` to an
-    OpenAI-compatible provider such as Fireworks, `max_tokens`, and its `retries` as `max_retries`, which the model
-    `_provided` gives counts itself."""
+    OpenAI-compatible provider such as Fireworks, and to Anthropic as Pydantic AI's `thinking`, which sets each Claude
+    model's own effort and thinking, `none` the least thinking the model allows, and its `retries` as `max_retries`,
+    which the model `_provided` gives counts itself."""
     settings: dict[str, Any] = {}
-    if block.get("effort") and block["provider"] not in ("anthropic", "google"):
+    if block.get("effort") and block["provider"] == "anthropic":
+        settings["thinking"] = False if block["effort"] == "none" else block["effort"]
+    elif block.get("effort"):
         settings["openai_reasoning_effort"] = block["effort"]
-    if block.get("max_tokens"):
-        settings["max_tokens"] = int(block["max_tokens"])
     if block.get("retries") is not None:
         settings["max_retries"] = int(block["retries"])
     return settings
@@ -430,21 +431,24 @@ TOOK_REPLY = "it took its text from its reply, since it called no hand-in"
 HANDED_NOTHING = "it handed in nothing, also after the turn that asked for it"
 UNMARKED = "no reply held text under a heading it was given"  # so no reply is its article
 SPENT_NOTHING = "its room or tool calls were spent, and it handed in nothing, not even in its last turn, without tools"
-CUT_NOTHING = "its reply reached its output limit and was cut, and it handed in nothing, not even in that turn"
+CUT_NOTHING = ("its reply reached the model's output limit and was cut, so none of it lands: ask for less in its "
+               "agent file, or set a lower effort, so less of that limit goes to thinking")
 DECIDED_SPENT = "its room or tool calls were spent, so the run ended with what it had decided by then"
-DECIDED_CUT = "its reply reached its output limit and was cut, so the run ended with what it had decided by then"
+CUT_LATER = "a later reply reached the model's output limit and was cut, so none of that reply lands"
+DECIDED_CUT = ("its reply reached the model's output limit and was cut, so the run ended with what it had decided by "
+               "then")
 DECIDED_EMPTY = "it ended with an empty reply"  # a curator's, which hands in nothing: what it decided has landed
 FAILED_AFTER = "it failed after its first hand-in"  # then why, in brackets, and what of it lands
 OUTPUT_RETRIES = "Exceeded maximum output retries"  # the library's words, and the gate's, for hand-ins asked for again
 MALFORMED = "its hand-in was malformed, also after the turn that asked for it again"  # those words, plain
-REFUSED_CALL = "the provider refused the call, for its key or for payment due"
+REFUSED_CALL = "the provider refused the call, for its key, for payment due or for a spend limit"
 
 
 def _marked(agent: Agent, text: str, last: bool = False) -> str:
     """What a reply with no hand-in gives as the run's text when it carries the mark, else "". The model marks its
     article by writing the headings it was given, so a reply is taken only for its parts under the `##` headings its
     output names, or for a subagent the text under its heading: a remark, a decline, `Done.` or a line said on the way
-    to the article holds none, so it is never the article and never replaces one. The turn a spent or cut run ends on,
+    to the article holds none, so it is never the article and never replaces one. The turn a spent run ends on,
     `last`, is its final word, so it is read more loosely: an agent of one heading, or a subagent, takes text under no
     heading it names as that heading's, the text under its first heading or all of it, and an agent that names none
     takes the whole reply. A curator decides with its tools, so it takes nothing."""
@@ -550,11 +554,11 @@ class _Candidates:
 
     def replied(self, text: str, offered: bool, cut: bool, calls: bool) -> None:
         """Keep a reply that handed in nothing, and its text as a candidate when it carries the mark. The first such
-        reply of a spent or cut run is the turn it ends on, read as its last; a reply cut short leaves an earlier
-        candidate standing."""
+        reply of a spent run is the turn it ends on, read as its last. A reply cut at its output limit is never a
+        candidate: its text stops mid-way."""
         self.replies.append(_Reply(text, offered, cut, calls))
-        took = _marked(self.agent, text, last=len(self.replies) == 1 and (not offered or cut))
-        if took and not (cut and self.latest() is not None):
+        took = "" if cut else _marked(self.agent, text, last=len(self.replies) == 1 and not offered)
+        if took:
             self.found.append((Result(took), True, False))
 
     def land(self, run: Run, got: tuple[Result, bool]) -> None:
@@ -583,9 +587,9 @@ class _Candidates:
 
     def ended(self, run: Run, mask: Callable[[str], str] | None, cut: bool = False, error: str = "") -> None:
         """End the run on its replies that handed in nothing: it lands its latest candidate that carries the mark,
-        else a hand-in it holds. With none, the run fails, so it runs again, but a curator's ends with what it
-        decided, and a subagent's wrote nothing, so its part stands, but for one whose room or calls were spent or
-        whose reply was cut."""
+        else a hand-in it holds, and its note says when a later reply was cut. With none, the run fails, so it runs
+        again, but a curator's ends with what it decided, and a subagent's wrote nothing, so its part stands, but for
+        one whose room or calls were spent or whose reply was cut."""
         cut = cut or any(reply.cut for reply in self.replies)
         last = CUT_NOTHING if cut else "" if not self.replies or self.replies[0].offered else SPENT_NOTHING
         if (got := self.latest()) is not None:
@@ -603,6 +607,8 @@ class _Candidates:
                                               self.agent.id, mask(error) if mask is not None else error)
         else:
             run.status, run.note = "failed", last
+        if cut and run.result is not None:
+            run.note = f"{run.note}, and {CUT_LATER}" if run.note else CUT_LATER
 
     def spent(self, run: Run, why: str) -> None:
         """End the run as `budget spent`, landing what `kept` lands."""
@@ -1336,11 +1342,6 @@ class PydanticRun(AgentRun):
         return self.masks() if self.masks is not None else None
 
     @classmethod
-    def from_block(cls, block: dict[str, Any]) -> PydanticRun:
-        """A run on the model a `models:` block of `settings.yaml` names."""
-        return cls(model_name(block), model_settings(block))
-
-    @classmethod
     def from_spec(cls, spec: ModelSpec, *, clock: Clock = system_clock, zone: tzinfo = UTC,
                   root: Path | None = None, key: Callable[[str], str] | None = None,
                   masks: Masks | None = None, gateway: Gateway | None = None,
@@ -1387,6 +1388,8 @@ class PydanticRun(AgentRun):
         name = model if isinstance(model, str) else getattr(model, "model_name", "")
         if name.startswith("fireworks:"):  # runs of one agent share their instructions: one replica keeps their cache
             settings = {**settings, "extra_headers": {**settings.get("extra_headers", {}), "x-session-affinity": agent.id}}
+        if name.startswith("anthropic:"):  # Claude caches only what a request asks: each turn repeats all before it
+            settings = {**settings, "cache": True}
         route = self.gateway.route(name.partition(":")[0]) if self.gateway is not None and ":" in name else None
         if route is not None and route.headers:
             settings = {**settings, "extra_headers": {**settings.get("extra_headers", {}),
@@ -1407,6 +1410,7 @@ class PydanticRun(AgentRun):
         from pydantic_ai import ModelRetry, TextOutput, ToolOutput
         from pydantic_ai.exceptions import (
             ContentFilterError,
+            ModelQuotaExceededError,
             RunCancelled,
             RunTimedOut,
             UnexpectedModelBehavior,
@@ -1436,7 +1440,8 @@ class PydanticRun(AgentRun):
         outputs: list[Any] = [ToolOutput(takes.handed, name=hand_in(agent), description=said[hand_in(agent)],
                                          max_retries=again),
                               ToolOutput(nothing, name=NOTHING, description=said[NOTHING]), TextOutput(spoke)]
-        loop = pydantic_ai.Agent(_provided(model, self.key, route, tries), instructions=told, retries={"output": again},
+        provided = _provided(model, self.key, route, tries)
+        loop = pydantic_ai.Agent(provided, instructions=told, retries={"output": again},
                                  output_type=outputs if writes else str, end_strategy="exhaustive",
                                  capabilities=[_guarded(room, takes, asked, self.masks, name)],
                                  tools=[_bounded(tool, room, self.masks) for tool in tools])
@@ -1484,10 +1489,11 @@ class PydanticRun(AgentRun):
                     result.note = str(error) + takes.kept(result)
             except Exception as error:  # noqa: BLE001 - any model or loop error ends the run, and what it spent counts
                 self._failed(result, error)
+                spent = isinstance(error, ModelQuotaExceededError)
                 if route is not None and isinstance(status := getattr(error, "status_code", None), int):
-                    route.refused(status, AGENT_CALL)
-                if getattr(error, "status_code", None) in STOP:  # a refused key or payment due: no retry helps
-                    result.status = "refused"
+                    route.refused(status, AGENT_CALL, getattr(provided, "base_url", None) or "", spent)
+                if getattr(error, "status_code", None) in STOP or spent:
+                    result.status = "refused"  # a refused key, or payment or a spend limit due: no retry helps
             except BaseException as error:  # an interrupt: what the turns made spent counts, then it goes on up
                 result.status, result.note = "stopped", f"stopped by {type(error).__name__}"
                 result.usage = _spent(result.usage.model, list(messages), tries.failed)

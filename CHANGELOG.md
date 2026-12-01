@@ -2,6 +2,21 @@
 
 What changed in each release, newest first.
 
+## 0.1.6 (unreleased)
+
+- **Every run on Claude fails.** Cerebro now installs the Anthropic library, so compilation on `provider: anthropic` runs, and `init` can prove a Claude key. Before, each run on Claude failed for want of it, and so did the key's proof.
+- **`effort` does nothing on Claude.** A model's `effort` now sets Claude's own effort, with its thinking on. `none` thinks as little as the model allows, which on a model that always thinks is `low`. An older model, such as Haiku 4.5, takes a thinking budget in place of effort.
+- **Each turn of a run on Claude pays full price for what it reads again.** A run on Claude now asks Claude to cache its instructions, its tools and the turns so far, so each later turn reads them at the cache price. A run that looks things up before it writes costs less. A run of one turn pays the cache-write price on its prompt, a quarter over the input price, and reads none of it back.
+- **A reply cut at the model's output limit lands as a finished article.** On any provider, a run now lands none of a reply that stops at the model's output limit. An earlier reply under the agent's headings, or a hand-in, still lands, and the run's note says a later reply was cut. With nothing earlier, the run fails, and its line says to ask for less in the agent file, or to set a lower effort so less of the limit goes to thinking.
+- **A refused key, or a spent credit balance or spend limit, fails every article in turn.** A run now ends as `refused` when the provider says your credit or your spend limit is spent, as it does when the provider refuses your key, and no more calls go to that host for the pass, with or without a gateway. Calls to other hosts go on. Its line says what to do, and the next pass tries again. A first run stops there too.
+- **A spending cap refuses Claude Fable 5.2 for want of a price.** Fable 5.2, Opus 4.7 and Opus 4.6 now have their list prices.
+- **`init` offers a retired Claude model and a dated id, and starts on the dearest.** Haiku 4.5 is now priced as `claude-haiku-4-5`, Sonnet 4.5, which Anthropic has retired, is gone, and picking Anthropic starts on Claude Opus 5.5.
+
+### Upgrading
+
+- 0.1.6 needs the Anthropic library to compile on Claude, which `uv tool install .` brings in.
+- If `settings.yaml` or an agent file names `claude-haiku-4-5-20251001`, change it to `claude-haiku-4-5`. If it names `claude-sonnet-4-5`, which Anthropic has retired, pick another model, such as `claude-sonnet-5-5`. Under a daily cap, either old id is now refused as unpriced.
+
 ## 0.1.5
 
 - **A fact the facts layer found out of date reads `retracted`.** Each fact now reads the status Factoid gives it. A fact a later fact took the place of reads `superseded`, `ended` or `corrected`. A fact another one disagrees with reads `contradicted` and still stands, so a query, a `read` and an article's count of facts keep it. A fact only an earlier save of its record gave reads `replaced`, where it read `superseded`, and a reply gives when it was replaced as `replaced_at`, in place of `superseded_at` and `revision`. The writer and the judge see each status, and the judge is told that a fact that no longer holds backs only what was.

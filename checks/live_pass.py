@@ -2,6 +2,7 @@
 Not part of the test suite: it calls real models and costs a few cents.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_pass.py
+    ... ANTHROPIC_API_KEY=your-key uv run python checks/live_pass.py --compilation anthropic:claude-opus-5-5
 
 The workspace is a temporary folder made as `cerebro init`
 makes one, with its config folder beside it, so nothing is left behind and no call is replayed. It runs three passes:
@@ -12,11 +13,14 @@ or FAIL with every reason. It never prints a key. It passes only when:
 - no fact's text holds `cerebro:`;
 - the article has a part, and every citation in it is a fact the workspace holds;
 - the second pass runs nothing;
-- after the edit, the third pass rewrites the article.
+- after the edit, the third pass rewrites the article;
+- with `--compilation anthropic:<model>`, which writes on that Claude model in place of the default, a run read from
+  Claude's cache.
 """
 
 from __future__ import annotations
 
+import argparse
 import os
 import re
 import sys
@@ -32,6 +36,7 @@ from cerebro.article import MARK, cut, passages
 from cerebro.evidence import CITE
 from cerebro.ground import unmarked
 from cerebro.lookup import reads
+from cerebro.models import PROVIDERS
 from cerebro.runner import PassResult
 
 NOTES = {
@@ -93,9 +98,14 @@ def show(n: int, result: PassResult) -> None:
         print(f"  warning {line}")
 
 
-def main() -> int:
-    if not os.environ.get("FIREWORKS_API_KEY") or not os.environ.get("TYPESAFE_API_KEY"):
-        print("skip: set FIREWORKS_API_KEY and TYPESAFE_API_KEY")
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--compilation", metavar="PROVIDER:MODEL", default="",
+                        help="write on this model in place of the default, such as anthropic:claude-opus-5-5")
+    provider, _, model = parser.parse_args(argv).compilation.partition(":")
+    needs = ["FIREWORKS_API_KEY", "TYPESAFE_API_KEY", *([PROVIDERS[provider].variable] if provider else [])]
+    if missing := [name for name in needs if not os.environ.get(name)]:
+        print(f"skip: set {' and '.join(missing)}")
         return 0
     reasons: list[str] = []
     with tempfile.TemporaryDirectory() as folder:
@@ -103,6 +113,11 @@ def main() -> int:
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(folder) / "workspace"
         done = scaffold.init(root, extraction_usd=1, compilation_usd=1, environ=os.environ)
+        if provider:  # the default compilation line, its effort kept, on another provider's model
+            settings = root / "settings.yaml"
+            settings.write_text(re.sub(r"(?m)^(  compilation: \{ )provider: \S+, model: [^,}]+",
+                                       rf"\1provider: {provider}, model: {model}",
+                                       settings.read_text(encoding="utf-8")), encoding="utf-8")
         print(f"init: {root.name}, missing keys {done.missing_keys or 'none'}")
         for rel, text in NOTES.items():
             (root / rel).write_text(text, encoding="utf-8")
@@ -165,6 +180,8 @@ def main() -> int:
             now = workspace.clock()
             print(f"spent: ${workspace.ledger.spent(now):.4f} (extraction ${workspace.ledger.spent(now, 'extraction'):.4f}, "
                   f"compilation ${workspace.ledger.spent(now, 'compilation'):.4f})")
+            if provider == "anthropic" and not any(run.usage.cache_read_tokens for run in first.runs + third.runs):
+                reasons.append(f"no run on {model} read from Claude's cache")
     if reasons:
         print("FAIL")
         for reason in reasons:

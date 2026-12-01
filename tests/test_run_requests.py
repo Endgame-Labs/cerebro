@@ -1,6 +1,7 @@
 """A run's requests to a provider, over real loopback HTTP to a stand-in for Fireworks' chat API: each reply is
 streamed, so it takes as long as it keeps coming, and a try that stalls, is cut short, times out, meets a rate limit
-or a server error is tried again up to its model's retries, checked against the cap first, and counted as spent."""
+or a server error is tried again up to its model's retries, checked against the cap first, and counted as spent. A
+stand-in for Claude's Messages API shows what a run on Claude asks for."""
 
 from __future__ import annotations
 
@@ -12,15 +13,20 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
 import pytest
+from click.testing import CliRunner
 from suites.agent_run import AGENT, EVIDENCE
 from test_tokens import LOOPBACK, no_network  # noqa: F401  autouse: sockets reach 127.0.0.1 alone
 
+from cerebro import Cerebro, Record, cli
 from cerebro.agent import Budget
 from cerebro.budget import METER, Meter, MeterTurn
+from cerebro.fakes import FakeConnector, FakeExtraction
 from cerebro.gateway import Gateway, Route
+from cerebro.held import pass_first_run
 from cerebro.models import cost, read_model
 from cerebro.run import PydanticRun
 
@@ -37,9 +43,9 @@ class Provider(ThreadingHTTPServer):
 
     GAP, PIECES = 0.15, 6
 
-    def __init__(self, script: list[Any]):
-        super().__init__((LOOPBACK, 0), _Answer)
-        self.script, self.asked = script, 0
+    def __init__(self, script: list[Any], answer: type[BaseHTTPRequestHandler]):
+        super().__init__((LOOPBACK, 0), answer)
+        self.script, self.asked, self.bodies = script, 0, []
 
 
 class _Answer(BaseHTTPRequestHandler):
@@ -99,23 +105,58 @@ class _Answer(BaseHTTPRequestHandler):
         self.wfile.flush()
 
 
+class _Claude(_Answer):
+    """Claude's Messages API: keeps each request's body, then streams the hand-in, most of what it read from the
+    cache, or answers a status in the script with Claude's error for it, and `spend` with the refusal Claude gives
+    once the account's spend limit is reached."""
+
+    def do_POST(self) -> None:
+        self.server.bodies.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+        step = self.server.script[min(self.server.asked, len(self.server.script) - 1)]
+        self.server.asked += 1
+        if step == "spend":
+            return self._send(429, {"type": "error", "error": {"type": "rate_limit_error", "message": "scripted",
+                                                              "details": {"error_code": "enforced_spend_limit_reached"}}})
+        if isinstance(step, int):
+            kind = {401: "authentication_error", 429: "rate_limit_error"}[step]
+            return self._send(step, {"type": "error", "error": {"type": kind, "message": "scripted"}})
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        usage = {"input_tokens": 20, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 1000,
+                 "output_tokens": 1}
+        for event in ({"type": "message_start", "message": {"id": "msg_1", "type": "message", "role": "assistant",
+                                                             "model": "m", "content": [], "usage": usage}},
+                      {"type": "content_block_start", "index": 0, "content_block": {
+                          "type": "tool_use", "id": "toolu_1", "name": "write_article", "input": {}}},
+                      {"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta",
+                                                                            "partial_json": ARGS}},
+                      {"type": "content_block_stop", "index": 0},
+                      {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 30}},
+                      {"type": "message_stop"}):
+            self.wfile.write(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
+        self.wfile.flush()
+
+
 @pytest.fixture
 def provider(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     """Starts a stand-in provider for a script and gives a run on it: the compilation model settings.yaml names as
-    `{ provider: fireworks, model: glm-5p3 }` and `more`, on the stand-in's host, with the stall limit cut to three
-    of its gaps, and the wait for a reply to start to ten."""
+    `{ provider: fireworks, model: glm-5p3 }`, or with `claude` Claude's stand-in and `{ provider: anthropic, model:
+    claude-opus-5-5 }`, and `more`, on the stand-in's host, with the stall limit cut to three of its gaps, and the
+    wait for a reply to start to ten."""
     monkeypatch.setattr("pydantic_ai.models.ALLOW_MODEL_REQUESTS", True)
     monkeypatch.setattr("cerebro.run.STALL", 3 * Provider.GAP)
     monkeypatch.setattr("cerebro.run.FIRST_BYTE", 10 * Provider.GAP)
     started: list[Provider] = []
 
-    def start(script: list[Any], **more: Any) -> tuple[Provider, PydanticRun]:
-        server = Provider(script)
+    def start(script: list[Any], claude: bool = False, **more: Any) -> tuple[Provider, PydanticRun]:
+        server = Provider(script, _Claude if claude else _Answer)
         started.append(server)
         threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
-        route = Route("fireworks", f"http://{LOOPBACK}:{server.server_port}")
-        gateway = Gateway({"fireworks": route}, lambda: datetime(2026, 11, 27, tzinfo=UTC), UTC)
-        spec = read_model({"provider": "fireworks", "model": "glm-5p3", **more}, "settings.yaml models.compilation")
+        name, model = ("anthropic", "claude-opus-5-5") if claude else ("fireworks", "glm-5p3")
+        route = Route(name, f"http://{LOOPBACK}:{server.server_port}")
+        gateway = Gateway({name: route}, lambda: datetime(2026, 11, 27, tzinfo=UTC), UTC)
+        spec = read_model({"provider": name, "model": model, **more}, "settings.yaml models.compilation")
         return server, PydanticRun.from_spec(spec, key=lambda provider: "stand-in", gateway=gateway)
 
     yield start
@@ -164,11 +205,128 @@ def test_each_try_again_of_a_model_call_is_checked_against_the_spending_cap_befo
     ({"retries": 1}, {"retries": 0}, [429], 1, "failed"),
     ({}, None, ["cut", "steady"], 2, "done"),
     ({}, None, [401], 1, "refused"),
+    ({"claude": True}, None, ["spend"], 1, "refused"),
 ])
-def test_a_failed_try_is_tried_again_up_to_the_agents_retries_then_its_jobs_unless_its_key_is_refused(
+def test_a_failed_try_is_tried_again_up_to_the_agents_retries_then_its_jobs_unless_its_key_or_spend_is_refused(
         provider: Any, job: dict[str, int], own: dict[str, int] | None, script: list[Any], asked: int,
         status: str) -> None:
     server, run = provider(script, **job)
     agent = AGENT if own is None else replace(AGENT, model={"provider": "fireworks", "model": "glm-5p3", **own})
     done = run.run(agent, EVIDENCE, [], Budget())
     assert done.status == status and server.asked == done.usage.requests == asked
+
+
+@pytest.mark.parametrize(("model", "effort", "thinking", "output"), [
+    ("claude-opus-5-5", "high", {"type": "adaptive"}, {"effort": "high"}),
+    ("claude-sonnet-5-5", "none", {"type": "between_tools"}, None),  # its least thinking, which `low` is not
+])
+def test_a_run_on_claude_asks_for_its_effort_and_to_cache_what_each_turn_repeats_and_lands_its_hand_in(
+        provider: Any, model: str, effort: str, thinking: dict[str, str], output: dict[str, str] | None) -> None:
+    server, run = provider(["hand in"], claude=True, model=model, effort=effort)
+    done = run.run(AGENT, EVIDENCE, [], Budget())
+    assert done.status == "done" and done.result is not None and done.result.text == TEXT
+    [body] = server.bodies
+    assert body["thinking"] == thinking and body.get("output_config") == output
+    assert all("cache_control" in part for part in (body, body["system"][-1], body["tools"][-1]))
+    assert (done.usage.cache_read_tokens, done.usage.cache_write_tokens) == (1000, 100)
+
+
+def _on_claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: Any) -> Provider:
+    """A workspace at `tmp_path` that writes on Claude's stand-in, at its own host with no gateway, answering `step`,
+    one try a call, one run at a time."""
+    server = Provider([step], _Claude)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    monkeypatch.setattr("pydantic_ai.models.ALLOW_MODEL_REQUESTS", True)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "stand-in")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", f"http://{LOOPBACK}:{server.server_port}")
+    (tmp_path / "settings.yaml").write_text(
+        "models:\n  extraction: { provider: fireworks, model: glm-5p3-flash }\n"
+        "  decision: { provider: typesafe, model: jev-1.13.0 }\n"
+        "  compilation: { provider: anthropic, model: claude-opus-5-5, retries: 0 }\ncompile: { concurrency: 1 }\n")
+    return server
+
+
+NOTE = Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z", body="The review moved.")
+WRITER = "---\nevidence:\n  - query: { from: facts, source: notes }\n---\n\n# Output\n\n## Summary\n"
+NOW = datetime(2026, 11, 17, 9, tzinfo=UTC)
+
+
+def test_a_curators_refused_key_on_claude_leaves_extraction_on_fireworks_to_run_in_the_same_pass(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    server = _on_claude(tmp_path, monkeypatch, 401)
+    for folder in ("things", "reports"):
+        (tmp_path / "agents" / folder).mkdir(parents=True)
+    (tmp_path / "agents" / "things" / "curator.md").write_text("---\nheartbeat: [change]\n---\nKeep things.\n")
+    (tmp_path / "agents" / "reports" / "daily.md").write_text(WRITER)  # its line reads the note
+    try:
+        with Cerebro(tmp_path, extraction=FakeExtraction(), connectors=[FakeConnector("notes", [NOTE])],
+                     clock=lambda: NOW) as workspace:
+            pass_first_run(workspace.store, "2026-11-10T09:00:00Z")  # past it, a curator holds no record unread
+            result = workspace.run_once()
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert server.asked == 1 and "things/curator" in result.failed and result.extracted == 1
+
+
+def test_a_host_refused_in_one_pass_is_called_again_in_the_next_pass_of_the_same_workspace(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    server = _on_claude(tmp_path, monkeypatch, 401)
+    (tmp_path / "agents" / "reports").mkdir(parents=True)
+    for name in ("daily", "weekly"):
+        (tmp_path / "agents" / "reports" / f"{name}.md").write_text(WRITER)
+    try:
+        with Cerebro(tmp_path, extraction=FakeExtraction(), connectors=[FakeConnector("notes", [NOTE])],
+                     clock=lambda: NOW) as workspace:
+            asked = [(workspace.run_once(), server.asked)[1] for _ in range(2)]  # as serve runs pass after pass
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert asked == [1, 2]  # the article the first pass left waiting runs on the second
+
+
+def test_an_article_a_refused_host_left_waiting_says_the_host_refused_and_no_budget_is_spent(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    server = _on_claude(tmp_path, monkeypatch, 401)
+    (tmp_path / "agents" / "reports").mkdir(parents=True)
+    for name in ("daily", "weekly"):
+        (tmp_path / "agents" / "reports" / f"{name}.md").write_text(WRITER)
+
+    def opened(root: Path) -> Cerebro:
+        return Cerebro(root, extraction=FakeExtraction(), connectors=[FakeConnector("notes", [NOTE])], clock=lambda: NOW)
+
+    monkeypatch.setattr(cli, "open_workspace", opened)
+    try:
+        with opened(tmp_path) as workspace:
+            workspace.run_once()  # the facts its articles are written from
+        done = CliRunner().invoke(cli.main, ["compile", "--article", "reports", "--workspace", str(tmp_path)])
+    finally:
+        server.shutdown()
+        server.server_close()
+    host = f"{LOOPBACK}:{server.server_port}"
+    assert [line for line in done.output.splitlines() if line.startswith("waiting")] == [
+        f"waiting  reports/weekly  reports/weekly: {host} refused an anthropic agent run call with HTTP 401"]
+
+
+@pytest.mark.parametrize(("step", "asked", "stop"), [
+    (401, 1, "HTTP 401 at 09:00 UTC. Nothing more goes to {host} this pass: check the anthropic key"),
+    ("spend", 1, "HTTP 429 at 09:00 UTC. Nothing more goes to {host} this pass: add credit or raise your spend limit"),
+    (429, 2, None),
+])
+def test_a_refusal_on_the_providers_own_host_stops_the_pass_before_the_next_article_and_a_rate_limit_does_not(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: Any, asked: int, stop: str | None) -> None:
+    server = _on_claude(tmp_path, monkeypatch, step)
+    (tmp_path / "agents" / "reports").mkdir(parents=True)
+    for name in ("daily", "weekly"):
+        (tmp_path / "agents" / "reports" / f"{name}.md").write_text(WRITER)
+    try:
+        with Cerebro(tmp_path, extraction=FakeExtraction(), connectors=[FakeConnector("notes", [NOTE])],
+                     clock=lambda: NOW) as workspace:
+            result = workspace.run_once()
+    finally:
+        server.shutdown()
+        server.server_close()
+    said, host = result.stops[0] if result.stops else None, f"{LOOPBACK}:{server.server_port}"
+    assert server.asked == len(result.failed) == asked and (said is None) == (stop is None)
+    assert stop is None or said.startswith(f"Model calls stopped: {host} refused an anthropic agent run ") \
+        and stop.format(host=host) in said
