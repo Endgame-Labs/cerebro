@@ -59,7 +59,7 @@ Extraction can also run on OpenAI, and compilation on OpenAI or Anthropic. Chang
 
 ### Write articles with Claude
 
-To have Claude write your articles, point the compilation job at Anthropic and keep your key:
+To have Claude write your articles, point the compilation job in `settings.yaml` at Anthropic, then keep your key:
 
 ```yaml
 models:
@@ -72,10 +72,16 @@ models:
 cerebro secrets set anthropic
 ```
 
-- **`effort`** becomes Claude's own effort, with its thinking on. `none` thinks as little as the model allows, which on a model that always thinks is `low`.
+- **`effort`** becomes Claude's own effort, with its thinking on. A model with no `xhigh`, such as Opus 4.6, takes `max` for it.
+- **`none`** thinks as little as the model allows. That is `low` on a model that always thinks, such as Opus 5.5, thinking only between tool calls on Sonnet 5.5, and no thinking on the rest.
+- **An older model, such as Haiku 4.5,** takes a thinking budget in place of effort, from 2,048 tokens at `low` to 32,768 at `xhigh` and `max`.
 - **Only compilation runs on Claude.** Extraction stays on Fireworks or OpenAI, and decisions on Typesafe or Fireworks, so keep those keys too.
 
-A model call that times out, hits a rate limit or meets a server error is tried again, 3 times by default. A refused key is never tried again. Extraction also does not try again a call the provider answers with HTTP 408. To change how many times a job's calls are tried again, add `retries` to its model in `settings.yaml`:
+A model call that times out, hits a rate limit or meets a server error is tried again, 3 times by default. Extraction does not try again a call the provider answers with HTTP 408.
+
+A refused key is never tried again, and neither is a credit balance or spend limit the provider says is spent, even when it sends that as a rate limit. When an article's run meets either, nothing more starts that pass, and the next pass tries again.
+
+To change how many times a job's calls are tried again, add `retries` to its model in `settings.yaml`:
 
 ```yaml
 models:
