@@ -99,6 +99,7 @@ from .records import Decision
 from .reply import SINCE_WRITTEN, article_text, outside
 from .run import ids_kept, masked_error
 from .run import masked as masked_with
+from .runner import _read_caps
 from .search import ARTICLE, EVERYTHING, Found
 from .secrets import MARK
 from .store import LOGS, StoreBusy, StoreUnwritable, append_later, brief_wait, own_key
@@ -851,6 +852,7 @@ class _Surface:
                  calls: Calls | None = None):
         self.workspace, self.budget, self.log, self.clock = workspace, budget, log, clock
         self.calls = calls or Calls()
+        self.settings_read: dict[str, Any] = {}  # what `_read_caps` keeps between calls
 
     def call(self, ctx: Context, name: str, args: dict[str, Any], act: Callable[[Caller], Any],
              text: Callable[[Any], str] | None = None) -> Any:
@@ -865,6 +867,7 @@ class _Surface:
         came by and `client` the name its client gave. Data that was cut as its text was carries `cut`, the lines that
         say what was left out and how to ask for the rest."""
         result, refusal = None, None
+        _read_caps(self.workspace, self.settings_read, None)  # a server that lives for days takes edits as serve does
         try:
             mask = self.workspace.mask_every()
         except CerebroError as error:  # the secrets store cannot be read: nothing leaves unmasked

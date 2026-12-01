@@ -81,10 +81,12 @@ def test_a_day_ends_at_midnight_in_the_workspaces_zone(tmp_path: Path) -> None:
         assert ledger.spent(midnight + timedelta(hours=23)) == pytest.approx(1, abs=1e-5)
 
 
-def test_a_serve_whose_timezone_is_edited_counts_spend_on_the_new_zones_day(tmp_path: Path) -> None:
-    """Spend at 16:00 UTC counts on the 1st while serve runs in UTC, and on the 2nd once an edit it reads at a wake
-    sets Tokyo, where it was 01:00 on the 2nd."""
-    from cerebro import Cerebro
+@pytest.mark.parametrize("reads", ["serve's wake", "an mcp call"])
+def test_a_serve_or_mcp_whose_timezone_is_edited_counts_spend_on_the_new_zones_day(tmp_path: Path, reads: str) -> None:
+    """Spend at 16:00 UTC counts on the 1st while serve or `cerebro mcp` runs in UTC, and on the 2nd once an edit it
+    reads at a wake or a tool call sets Tokyo, where it was 01:00 on the 2nd."""
+    from cerebro import Caller, Cerebro
+    from cerebro.mcp import _Surface
     from cerebro.runner import _read_caps
 
     (tmp_path / "settings.yaml").write_text("budget: { compilation_daily_usd: 1 }\n")
@@ -94,7 +96,10 @@ def test_a_serve_whose_timezone_is_edited_counts_spend_on_the_new_zones_day(tmp_
         with pytest.raises(BudgetSpent, match=r"on 2026-12-01 \(UTC\)"):
             workspace.ledger.check("compilation", spent)
         (tmp_path / "settings.yaml").write_text("timezone: Asia/Tokyo\nbudget: { compilation_daily_usd: 1 }\n")
-        _read_caps(workspace, {}, None)
+        if reads == "serve's wake":
+            _read_caps(workspace, {}, None)
+        else:
+            _Surface(workspace, 1000, False, workspace.clock).answer("find", Caller("you", "person"), {}, dict)
         with pytest.raises(BudgetSpent, match=r"on 2026-12-02 \(Asia/Tokyo\)"):
             workspace.ledger.check("compilation", spent + timedelta(hours=1))
 
