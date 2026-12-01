@@ -32,6 +32,7 @@ from .compile import (
     DRAFTS,
     FAILED_WAIT,
     FAILED_WAIT_MOST,
+    UNREAD_YET,
     CompileError,
     _drafts,
     _failing,
@@ -52,6 +53,7 @@ from .compile import (
     material_key,
     targets,
     unmoved,
+    unread_yet,
 )
 from .curate import (
     Curated,
@@ -586,6 +588,8 @@ def _single_stale(reading: _Reading, agent: Agent, article: str, by_hand: bool, 
     evidence = reading.gather(agent, article, [agent.id]) + _inbox(store, agent, article)
     if (unknown := _unknown(reading, article, [agent.id])) is not None:
         return unknown
+    if unread_yet(store, evidence):
+        return [Row(article, "waiting", agent.id, UNREAD_YET)]
     read = digest(agent, evidence + _read_before(reading.lookup, store, agent, article))
     taken = article in reading.taken_back.get(agent.id, [])
     row = _row(article, agent.id, due(agent, article, store, read, reading.workspace.clock(),
@@ -612,6 +616,8 @@ def _composer_stale(reading: _Reading, composer: Agent, article: str, by_hand: b
     parts = [reading.gather(sub, article, writers) + _inbox(store, sub, article) for sub in subs]
     if (unknown := _unknown(reading, article, [*(sub.id for sub in subs), *([composer.id] if instructed else [])])):
         return unknown
+    if all(unread_yet(store, read) for read in [lead, *parts]):
+        return [Row(article, "waiting", composer.id, UNREAD_YET)]
     stamps = [_stamp_of(digest(sub, read + _read_before(reading.lookup, store, sub, article)), composer.context)
               for sub, read in zip(subs, parts)]
     kept = store.state(material_key(article)) or {}

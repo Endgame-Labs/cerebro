@@ -1019,6 +1019,7 @@ def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_
 def test_the_first_runs_nothing_to_propose_row_and_its_build_line_say_no_section_brain_or_page() -> None:
     import io
 
+    from cerebro.compile import UNREAD_YET
     from cerebro.first_run import built_line
     from cerebro.output import Printer, strip_escapes
     from cerebro.progress import FirstRunScreen
@@ -1035,7 +1036,8 @@ def test_the_first_runs_nothing_to_propose_row_and_its_build_line_say_no_section
     screen(Progress("discover", "end", "parts/curator", mark="nothing"))
     drawn = strip_escapes(out.getvalue())
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
-    for line in ("Nothing new for parts collection", built_line(1), built_line(12)):
+    for line in ("Nothing new for parts collection", built_line(1, 0), built_line(12, 0), built_line(12, 3),
+                 built_line(0, 1), f"accounts/acme {UNREAD_YET}"):
         assert not words.search(line) and not WORDS.search(line), line
     assert "Nothing new for parts collection" in drawn
 

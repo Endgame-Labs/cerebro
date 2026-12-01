@@ -602,11 +602,15 @@ def test_a_build_a_stop_cut_short_goes_on_at_the_next_run_without_the_list(tmp_p
 
     root, script = lay_out_workspace(tmp_path), Script({"things/curator": list(ADMITS)})
     with open_it(root, script) as workspace:
-        read = workspace.extraction.extract
-        workspace.extraction.extract = lambda record: (stop(workspace.store), read(record))[1]  # type: ignore[method-assign]
+        facts = workspace.extraction
+        read = facts.extract
+        facts.extract = lambda record: (stop(workspace.store), read(record))[1]  # type: ignore[method-assign]
         with pytest.raises(Stopped):
             run(workspace, choose=lambda pile: settled(pile, {r.id for r in pile.rows() if r.name == "Alder Works"}))
-    with open_it(root, script) as workspace:
+        facts.extract = read  # type: ignore[method-assign]
+    with Cerebro(root, agent_run=script, extraction=facts, clock=lambda: NOW,
+                 connectors=[FakeConnector("crm", list(RECORDS))]) as workspace:
+        script.store = workspace.store
         assert stale(workspace).first == FIRST_BUILDS  # as a dry run says
         out = run(workspace, choose=lambda pile: None)  # a person who would quit the list
         assert out is not None and out.result is not None and out.result.compiled == ["things/alder-works"]
@@ -631,6 +635,45 @@ def test_a_build_whose_reads_the_extraction_cap_held_back_reads_them_on_the_next
         run(workspace, choose=None)
         workspace.run_once()
         assert {f.record for f in workspace.extraction.facts()} == {"001K"}
+
+
+def test_a_writer_with_nothing_to_read_at_the_first_build_asks_no_model_and_waits_for_the_next_pass(
+        tmp_path: Path) -> None:
+    admit = {**ADMITS[0][1], "frontmatter": {"title": "Alder Works", "identity": {"domain": ["nowhere.example"]}}}
+    script = Script({"things/curator": [("admit", admit)]})
+    with open_it(lay_out_workspace(tmp_path), script) as workspace:
+        out = run(workspace, choose=lambda pile: settled(pile, {row.id for row in pile.rows()}))
+        assert out is not None and out.result is not None and "things/article" not in script.ran
+        assert "things/alder-works waits for the next pass: nothing it reads has been read yet" in out.result.notices
+        assert out.ending == ["Built 0 articles. 1 waits for the next pass, which reads its sources: run cerebro serve."]
+        workspace.run_once()  # the next pass runs it as normal
+        assert "things/article" in script.ran
+
+
+def test_a_writer_whose_only_evidence_is_a_files_line_runs_at_the_first_build(tmp_path: Path) -> None:
+    root = lay_out_workspace(tmp_path)
+    (root / "guides").mkdir()
+    (root / "guides" / "plan.md").write_text("The plan moved to March.\n")
+    (root / "agents" / "things" / "article.md").write_text(ARTICLE.replace(
+        "  - query: { from: facts, source: crm, about: this }\n", "  - files: [guides/plan.md]\n"))
+    admit = {**ADMITS[0][1], "frontmatter": {"title": "Alder Works", "identity": {"domain": ["nowhere.example"]}}}
+    script = Script({"things/curator": [("admit", admit)]})
+    with open_it(root, script) as workspace:
+        run(workspace, choose=lambda pile: settled(pile, {row.id for row in pile.rows()}))
+        assert "things/article" in script.ran
+
+
+def test_past_the_first_run_a_writer_with_nothing_to_read_still_runs(tmp_path: Path) -> None:
+    from cerebro.held import pass_first_run
+
+    script = Script()
+    with open_it(lay_out_workspace(tmp_path), script) as workspace:
+        pass_first_run(workspace.store, "2026-11-01T09:00:00Z")
+        keyed_by = {"article": "things/alder-works", "frontmatter": {"title": "Alder Works", "identity": {
+            "domain": ["nowhere.example"]}}, "reason": "mine"}
+        workspace.call(YOU, "admit", keyed_by)
+        workspace.run_once()
+        assert "things/article" in script.ran  # what it says of nothing can be true here
 
 
 def test_a_list_left_waiting_a_day_still_builds_from_the_days_before_the_first_run_began(tmp_path: Path) -> None:

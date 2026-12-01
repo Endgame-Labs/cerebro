@@ -84,6 +84,7 @@ from .compile import (
     FAILED_WAIT_MOST,
     REFUSED_PART,
     UNMIRRORED,
+    UNREAD_YET,
     birth,
     drop_material,
     fixed,
@@ -213,6 +214,7 @@ class PassResult:
     notices: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     empty: list[str] = field(default_factory=list)  # the curators whose run had nothing to read
+    unread_yet: list[str] = field(default_factory=list)  # the articles a first run's build left for the next pass
     next: str = ""  # the command that mends a first run that failed under `serve`
     stops: list[str] = field(default_factory=list)
     stopped: dict[str, str] = field(default_factory=dict)
@@ -2283,6 +2285,9 @@ def _settle(workspace: Cerebro, turn: _Turn, article: str, compiled: Any, error:
         if compiled.rendered:
             result.notices.append(f"{article}: wrote {', '.join(compiled.rendered)} with no model, as its rendered: "
                                   "key says")
+        if compiled.waiting == UNREAD_YET:
+            result.unread_yet.append(article)
+            result.notices.append(f"{article} {UNREAD_YET}")
         if compiled.waiting:
             turn.waits = compiled.waiting
         else:

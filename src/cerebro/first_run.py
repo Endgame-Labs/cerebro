@@ -1059,8 +1059,8 @@ def _run(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None, sa
                        "them: run cerebro serve, then cerebro review."), *(f"  {line}" for line in said_lines(pile))]
     out.lines += failures  # a curator that failed beside a list that went on: each a line to check
     out.result = _build(workspace, say)
-    if out.result.compiled:
-        out.ending.append(built_line(len(out.result.compiled)))
+    if out.result.compiled or out.result.unread_yet:
+        out.ending.append(built_line(len(out.result.compiled), len(out.result.unread_yet)))
     out.lines += held_lines(workspace)
     out.after = rest_lines(workspace, rest)
     return out
@@ -1115,9 +1115,14 @@ def build(workspace: Cerebro, *, say: Callable[[str], None] | None = None) -> Pa
     return _masked(workspace, result)
 
 
-def built_line(articles: int) -> str:
-    """The line said after the first run's build."""
-    return f"Built {_n(articles, 'article')}. The next pass reads the rest: run cerebro serve."
+def built_line(articles: int, waiting: int) -> str:
+    """The line said after the first run's build: what it built, and how many articles wait for the next pass, as
+    nothing they read was read yet."""
+    if not waiting:
+        return f"Built {_n(articles, 'article')}. The next pass reads the rest: run cerebro serve."
+    wait = "1 waits for the next pass, which reads its sources" if waiting == 1 else \
+        f"{waiting} wait for the next pass, which reads their sources"
+    return f"Built {_n(articles, 'article')}. {wait}: run cerebro serve."
 
 
 def _masked(workspace: Cerebro, result: PassResult) -> PassResult:

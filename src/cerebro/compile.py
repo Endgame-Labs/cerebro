@@ -79,6 +79,7 @@ from .evidence import (
 )
 from .facts import Fact
 from .ground import FLOOR, Editor, Judge, Verdict, citation_of, fields_of, own_sides, quote_line, tallied, unmarked
+from .held import BUILDING, FIRST_RUN_KEY
 from .identity import in_working_set
 from .lookup import LINKED, MAX_READ, Lookup
 from .models import Decider, ModelSpec, read_model
@@ -867,7 +868,20 @@ def _single(c: _Compile, agent: Agent, article: str, descriptions: Mapping[str, 
         return Compiled(None, current, skipped=True, rendered=drew)
     if status == "waiting":
         return Compiled(None, current, skipped=True, waiting=why)
+    if unread_yet(store, evidence):
+        _no_model_row(store, agent, article, "waiting", stamp(clock()), UNREAD_YET)
+        return Compiled(None, current, skipped=True, waiting=UNREAD_YET, rendered=drew)
     return _write(c, agent, article, evidence, owned, bool(drew), others)
+
+
+UNREAD_YET = "waits for the next pass: nothing it reads has been read yet"
+
+
+def unread_yet(store: Store, evidence: list[Evidence]) -> bool:
+    """Whether a writer waits at a first run's build, with no model call: every line it reads came back empty, as
+    before its sources are read, so the next pass runs it once they are."""
+    session = store.state(FIRST_RUN_KEY)
+    return isinstance(session, dict) and session.get("status") == BUILDING and not any(e.items for e in evidence)
 
 
 def _lands(run: Run, stands: bool) -> bool:
@@ -1353,9 +1367,12 @@ class _Composing:
         waits = not c.scheduled and not c.by_hand
         backing = {n: why for n in stale
                    if waits and (why := _backs_off(store, subs[n], article, self.stamps[n], self.now))}
-        self.stale = [n for n in stale if n not in backing]
+        self.stale = [n for n in stale if n not in backing and not unread_yet(store, self.parts[n])]
         if backing:  # a subagent's run failed on this evidence, and the article's run waits with it as a whole
             return Compiled(None, self.current, skipped=True, waiting=next(iter(backing.values())))
+        if not self.stale and stale and unread_yet(store, self.lead):  # no part and nothing of its own to read
+            _no_model_row(store, composer, article, "waiting", stamp(self.now), UNREAD_YET)
+            return Compiled(None, self.current, skipped=True, waiting=UNREAD_YET)
         if waits and not self.stale and due and (why := _backs_off(store, composer, article, own_stamp, self.now)):
             return Compiled(None, self.current, skipped=True, waiting=why)  # its own run failed on this: it waits
         order = [s.by for s in (self.current.compilations if self.current is not None else []) if s.by in self.writers]
