@@ -166,6 +166,16 @@ def test_show_prompt_with_empty_evidence_shows_it_as_a_run_sends_it(tmp_path: Pa
     assert w.snapshot() == before
 
 
+def test_show_prompt_on_a_new_agent_whose_article_has_no_keys_says_how_to_give_it_some(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."))
+    assert w.run("agents", "new", "probe/scaffold").exit_code == 0
+    shown = w.run("agents", "run", "probe/scaffold", "--show-prompt")
+    assert shown.exit_code == 0, shown.output
+    assert "cerebro admit probe/scaffold --title" in shown.output and "--identity" in shown.output, shown.output
+    assert "query:" in shown.output.split("cerebro admit probe/scaffold", 1)[1]
+
+
 def test_show_prompt_on_a_curator_shows_its_tools_and_what_woke_it(tmp_path: Path,
                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
     w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."))

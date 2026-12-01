@@ -1031,6 +1031,11 @@ class StoreLookup(Lookup):
             found = self.extraction.facts(**read)
         elif (what := named(self.store, about, own)).articles:
             found = reads(self.store, self.extraction, what.articles, **read)
+            if not found and not what.keys and own:  # an agent file's line on articles that have no keys
+                warnings.append(f"about {_spelled(about)} names {', '.join(what.articles)}, with no keys, so no fact "
+                                f"reaches it: give it keys with cerebro admit {what.articles[0]} --title <title> "
+                                "--identity name=value, or with edit once it is written, or read with a query: line "
+                                "that names no about:, as - query: { from: facts, source: [local] }")
         elif isinstance(about, dict):
             found = self.extraction.facts(keys=what.keys, **read)
         else:
