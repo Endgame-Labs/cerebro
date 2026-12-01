@@ -30,7 +30,7 @@ from .models import PROVIDERS, advice_for
 from .secrets import SecretsError, check_name
 from .shown import shown
 
-__all__ = ["NO_KEY", "SETTINGS_KEYS", "STOP", "Gateway", "ProvidersError", "Route", "calls_go_to", "read_providers",
+__all__ = ["HOSTED", "NO_KEY", "SETTINGS_KEYS", "STOP", "Gateway", "ProvidersError", "Route", "calls_go_to", "read_providers",
            "route_lines"]
 
 NO_KEY = "unused"  # the key sent through a gateway that holds the provider's key itself
