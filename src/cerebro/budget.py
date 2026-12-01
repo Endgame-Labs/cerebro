@@ -435,7 +435,8 @@ def _layer(layer: str) -> str:
 
 class Ledger:
     """The day's spend of a workspace, kept in its store, held to its caps, each day ending at midnight in `zone`, the
-    workspace's own. A row keeps the day it was spent on, so a zone changed later moves no row to another day."""
+    workspace's own, which `serve` sets again as it reads settings.yaml. A row counts on the day its time falls on in
+    the zone in force when it is read, so after an edit every row counts on its day in the new zone."""
 
     def __init__(self, store: Store, caps: Caps, refused: Callable[[], None] = lambda: None, zone: tzinfo = UTC):
         self.store = store
@@ -447,13 +448,18 @@ class Ledger:
         self._seq = 0  # the last row of the log read
         self._sums: dict[tuple[Any, Any], float] = {}  # the dollars of the rows read, by day and layer
         self._runs: dict[Any, float] = {}  # and by run
+        self._summed_in = zone  # the zone the sums count days in
 
     def _read(self) -> None:
-        """Add the rows any process kept since the last read to the sums, so each read costs what its new rows do."""
+        """Add the rows any process kept since the last read to the sums, so each read costs what its new rows do. A
+        zone set since the last read sums every row again, on its day in that zone."""
+        if self._summed_in != self.zone:
+            self._seq, self._sums, self._runs, self._summed_in = 0, {}, {}, self.zone
         while page := self.store.rows(LOG, since=self._seq, limit=ROWS_READ):
             for row in page:
-                usd, key, run = row.data.get("usd"), (row.data.get("day"), row.data.get("layer")), row.data.get("run")
+                usd, run = row.data.get("usd"), row.data.get("run")
                 if isinstance(usd, (int, float)) and not isinstance(usd, bool):
+                    key = (self.day(datetime.fromisoformat(row.data["at"])), row.data.get("layer"))
                     self._sums[key] = self._sums.get(key, 0.0) + usd
                     self._runs[run] = self._runs.get(run, 0.0) + usd
             self._seq = page[-1].seq
@@ -463,12 +469,14 @@ class Ledger:
         return _utc(at).astimezone(self.zone).date()
 
     def day_ends(self, at: datetime) -> datetime:
-        """The midnight that ends the day of `at`, 23 or 25 hours after the last on a day the zone's clocks change."""
-        return datetime.combine(self.day(at) + timedelta(days=1), time(), self.zone)
+        """The midnight that ends the day of `at`, 23 or 25 hours after the last on a day the zone's clocks change, as
+        its clocks read then: 01:00 where a change skips midnight."""
+        midnight = datetime.combine(self.day(at) + timedelta(days=1), time(), self.zone)
+        return midnight.astimezone(UTC).astimezone(self.zone)
 
     def spent(self, at: datetime, layer: str | None = None) -> float:
         """Dollars spent on the day of `at`, by one layer, or by every layer with no layer."""
-        day, name = self.day(at).isoformat(), None if layer is None else _layer(layer)
+        day, name = self.day(at), None if layer is None else _layer(layer)
         with self._lock:
             self._read()
             return sum(usd for (d, kind), usd in self._sums.items() if d == day and (name is None or kind == name))
@@ -501,7 +509,8 @@ class Ledger:
     def reached(self, at: datetime) -> list[dict[str, Any]]:
         """Each cap the spend of `at`'s day reached: its setting, its layer, the cap, the sum at the call that reached
         it, when that was, and when calls resume, at the midnight that ends the day."""
-        rows = [row.data for row in self.store.rows(LOG, {"day": self.day(at).isoformat()})]
+        day = self.day(at)
+        rows = [row.data for row in self.store.rows(LOG) if self.day(datetime.fromisoformat(row.data["at"])) == day]
         resumes = stamp(self.day_ends(at))
         out = []
         for layer in LAYERS:
@@ -526,10 +535,8 @@ class Ledger:
     def keep(self, layer: str, at: datetime, model: ModelSpec, usd: float, run: str = "") -> dict[str, Any]:
         """Keep `usd` spent on `model` at `at` as a row of the log. Gives the row kept."""
         when = _utc(at)
-        row: dict[str, Any] = {
-            "at": stamp(when), "day": self.day(when).isoformat(),
-            "layer": _layer(layer), "usd": usd, "provider": model.provider, "model": model.model, "run": run,
-        }
+        row: dict[str, Any] = {"at": stamp(when), "layer": _layer(layer), "usd": usd, "provider": model.provider,
+                               "model": model.model, "run": run}
         if price_of(model.provider, model.model) is None:
             row["unpriced"] = True
         with self._lock:

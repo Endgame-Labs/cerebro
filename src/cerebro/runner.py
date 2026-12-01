@@ -2624,7 +2624,7 @@ def _keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: se
     is kept by id, and one whose last try truly failed before the cap stopped it is kept as such, so `status` names it
     as failed still. The agent runs that wait are kept by key too: a pass that ran agents takes its own, and a run by
     hand of `writer`, the agents of one writer, takes its own for them and keeps every other writer's."""
-    zone = zone_of(workspace.settings)
+    zone = workspace.ledger.zone
     layer_of = {"records": "extraction", "agent_runs": "compilation"}
     with workspace.store.exclusive():
         kept = workspace.store.state(STOPPED) or {}
@@ -2670,14 +2670,16 @@ def _keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: se
 
 
 def _read_caps(workspace: Cerebro, kept: dict[str, Any], say: Callable[[str], None] | None) -> None:
-    """Read the daily caps in settings.yaml again at a wake of `serve`, so a cap a person raised or lowered holds from
-    this pass on, and say each cap that was reached and is no longer. A cap taken out is taken once two wakes in a row
-    read it so, so a file caught half written lifts none. A file that does not read, is empty, or that the check every
-    command runs refuses keeps the caps serve holds, said once until it changes. `kept` is the loop's."""
+    """Read the daily caps and the time zone in settings.yaml again at a wake of `serve`, so a cap a person raised or
+    lowered, and the day a zone they set counts, hold from this pass on, and say each cap that was reached and is no
+    longer. A cap taken out is taken once two wakes in a row read it so, so a file caught half written lifts none. A
+    file that does not read, is empty, or that the check every command runs refuses keeps the caps and the zone serve
+    holds, said once until it changes. `kept` is the loop's."""
     try:
         if not (workspace.root / "settings.yaml").read_text(encoding="utf-8").strip("\ufeff \t\r\n"):
             raise BudgetError("settings.yaml is empty, as a save may leave it for a moment")
-        caps = read_caps(checked_settings(workspace.root))
+        settings = checked_settings(workspace.root)
+        caps, zone = read_caps(settings), zone_of(settings)
     except Exception as error:  # noqa: BLE001 - a file that does not read keeps the caps, and the loop goes on
         line = f"settings: {' '.join(str(error).split())}, so serve keeps the caps it read before"
         if kept.get("error") != line and say is not None:
@@ -2685,6 +2687,7 @@ def _read_caps(workspace: Cerebro, kept: dict[str, Any], say: Callable[[str], No
         kept["error"], kept["gone"] = line, None  # a cap taken out needs two reads in a row: the count restarts
         return
     kept.pop("error", None)
+    workspace.ledger.zone = zone
     held: Caps = workspace.ledger.caps
     gone = any(held.of(layer) is not None and caps.of(layer) is None for layer in LAYERS)
     if caps == held or gone and kept.get("gone") != caps:

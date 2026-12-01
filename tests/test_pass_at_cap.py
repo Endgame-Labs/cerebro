@@ -87,7 +87,7 @@ class Workspace:
         self.called.clear()
 
     def spent(self, at: str, layer: str, usd: float) -> None:
-        self.store.append("spend", {"at": at, "day": at[:10], "layer": layer, "usd": usd, "provider": "fireworks",
+        self.store.append("spend", {"at": at, "layer": layer, "usd": usd, "provider": "fireworks",
                                     "model": "glm-5p3", "run": ""})
 
     def cli(self, monkeypatch: pytest.MonkeyPatch, *args: str) -> Any:

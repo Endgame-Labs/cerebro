@@ -53,8 +53,8 @@ def failed_run(store: Store, agent: str, at: str, note: str = "") -> None:
                                 **({"note": note} if note else {})})
 
 
-def spend(store: Store, at: str, layer: str, usd: float, day: str = "") -> None:
-    store.append("spend", {"at": at, "day": day or at[:10], "layer": layer, "usd": usd, "provider": "fireworks",
+def spend(store: Store, at: str, layer: str, usd: float) -> None:
+    store.append("spend", {"at": at, "layer": layer, "usd": usd, "provider": "fireworks",
                            "model": "glm-5p3", "run": ""})
 
 
@@ -163,11 +163,13 @@ def test_the_cap_line_reads_in_the_workspaces_zone_and_day(tmp_path: Path, monke
     for it at 15:30, under a lower cap, still waits on that day."""
     root = lay_out_workspace(tmp_path, "timezone: America/Los_Angeles\nbudget: { compilation_daily_usd: 50 }\n")
     store = MemoryStore()
-    spend(store, "2026-11-18T23:30:00Z", "compilation", 30.0, day="2026-11-18")
-    spend(store, "2026-11-19T00:05:00Z", "compilation", 22.4, day="2026-11-18")
+    spend(store, "2026-11-18T23:30:00Z", "compilation", 30.0)
+    spend(store, "2026-11-19T00:05:00Z", "compilation", 22.4)
     evening = datetime(2026, 11, 19, 2, tzinfo=UTC)  # 18:00 PST on the 18th
-    assert status(monkeypatch, root, store, now=evening).output.splitlines()[0] == (
+    lines = status(monkeypatch, root, store, now=evening).output.splitlines()
+    assert lines[0] == (
         "Daily compilation budget: $52.40 of $50.00 spent at 16:05 PST. Compilation calls resume at 00:00 PST.")
+    assert next(line for line in lines if line.startswith("spent     ")).endswith(" Daily budgets reset at 00:00 PST.")
     store.set_state(STOPPED, {"stops": [{"cap": "compilation_daily_usd", "at": "2026-11-18T23:30:00Z",
                                          "agent_runs": 1}]})
     assert status(monkeypatch, root, store, now=evening).output.splitlines()[0] == (

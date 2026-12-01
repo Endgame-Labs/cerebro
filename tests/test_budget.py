@@ -58,7 +58,7 @@ def test_past_its_cap_a_layer_stops_and_the_other_carries_on(store: Store) -> No
     with pytest.raises(BudgetSpent):
         exactly.check("compilation", NOON)
     row = store.rows(LOG)[0].data
-    assert row == {"at": "2026-11-17T12:00:00Z", "day": "2026-11-17", "layer": "compilation",
+    assert row == {"at": "2026-11-17T12:00:00Z", "layer": "compilation",
                    "usd": pytest.approx(1, abs=1e-5), "provider": "fireworks", "model": "glm-5p3", "run": "run_1"}
 
 
@@ -79,6 +79,39 @@ def test_a_day_ends_at_midnight_in_the_workspaces_zone(tmp_path: Path) -> None:
         ledger.record("compilation", midnight, GLM, DOLLAR_ON_GLM)
         assert ledger.spent(before) == pytest.approx(1, abs=1e-5)
         assert ledger.spent(midnight + timedelta(hours=23)) == pytest.approx(1, abs=1e-5)
+
+
+def test_a_serve_whose_timezone_is_edited_counts_spend_on_the_new_zones_day(tmp_path: Path) -> None:
+    """Spend at 16:00 UTC counts on the 1st while serve runs in UTC, and on the 2nd once an edit it reads at a wake
+    sets Tokyo, where it was 01:00 on the 2nd."""
+    from cerebro import Cerebro
+    from cerebro.runner import _read_caps
+
+    (tmp_path / "settings.yaml").write_text("budget: { compilation_daily_usd: 1 }\n")
+    spent = datetime(2026, 12, 1, 16, tzinfo=UTC)
+    with Cerebro(tmp_path, store=MemoryStore(), trusted=True) as workspace:
+        workspace.ledger.record("compilation", spent, GLM, DOLLAR_ON_GLM)
+        with pytest.raises(BudgetSpent, match=r"on 2026-12-01 \(UTC\)"):
+            workspace.ledger.check("compilation", spent)
+        (tmp_path / "settings.yaml").write_text("timezone: Asia/Tokyo\nbudget: { compilation_daily_usd: 1 }\n")
+        _read_caps(workspace, {}, None)
+        with pytest.raises(BudgetSpent, match=r"on 2026-12-02 \(Asia/Tokyo\)"):
+            workspace.ledger.check("compilation", spent + timedelta(hours=1))
+
+
+def test_spend_kept_before_a_timezone_edit_counts_on_its_day_in_the_new_zone(tmp_path: Path) -> None:
+    """Spend kept at 18:00 UTC on November 30, while the workspace ran in UTC, holds the cap of December 1 once an
+    edit sets Tokyo, where it was 03:00 on the 1st."""
+    from cerebro import Cerebro
+
+    store, spent = MemoryStore(), datetime(2026, 11, 30, 18, tzinfo=UTC)
+    (tmp_path / "settings.yaml").write_text("budget: { compilation_daily_usd: 1 }\n")
+    with Cerebro(tmp_path, store=store, trusted=True) as workspace:
+        workspace.ledger.record("compilation", spent, GLM, DOLLAR_ON_GLM)
+    (tmp_path / "settings.yaml").write_text("timezone: Asia/Tokyo\nbudget: { compilation_daily_usd: 1 }\n")
+    with Cerebro(tmp_path, store=store, trusted=True) as workspace, \
+            pytest.raises(BudgetSpent, match=r"on 2026-12-01 \(Asia/Tokyo\)"):
+        workspace.ledger.check("compilation", spent + timedelta(hours=5))  # 08:00 on the 1st in Tokyo
 
 
 def test_an_unpriced_model_is_refused_under_a_cap_and_kept_at_zero_without_one(store: Store) -> None:
