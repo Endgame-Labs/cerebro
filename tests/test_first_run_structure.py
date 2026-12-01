@@ -181,7 +181,7 @@ def test_discovery_keeps_the_curators_in_the_order_of_their_ids_whatever_one_rea
 # -- a curator run by hand, a run's guess -------------------------------------------------------------------
 
 
-def test_a_curator_run_by_hand_on_a_new_workspace_reads_the_sources_first_and_discovery_reads_them_once(
+def test_a_curator_run_by_hand_on_a_new_workspace_lists_the_sources_first_and_discovery_lists_them_once(
         tmp_path: Path) -> None:
     from cerebro.first_run import by_hand
 
@@ -191,13 +191,12 @@ def test_a_curator_run_by_hand_on_a_new_workspace_reads_the_sources_first_and_di
         agent = workspace.agent("things/curator")
         with by_hand(workspace, agent, said.append) as count, workspace.hold(agent):  # as cerebro agents run does
             count(workspace.curate(agent).run)
-        assert said == [("read      4 records from 1 source, of the last 14 days: the rest is read after you approve "
-                         "the list")]
-        assert [p.target for p in proposals(workspace.store, "waiting")] == ["things/alder-works"]  # it had the records
+        assert said == [] and {r.id for r in workspace.store.unread("src")}  # listed, and nothing read
+        assert [p.target for p in proposals(workspace.store, "waiting")] == ["things/alder-works"]
         assert workspace.store.state(KEY)["read"] is True
         told: list[str] = []
         run(workspace, choose=None, say=told.append)
-        assert not any(line.startswith(("listed", "read ")) for line in told)  # read once, by the run by hand
+        assert not any(line.startswith("listed") for line in told)  # listed once, by the run by hand
 
 
 def test_an_own_budget_lowers_the_guess_of_a_run_and_never_raises_it() -> None:

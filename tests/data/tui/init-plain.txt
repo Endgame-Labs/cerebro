@@ -212,7 +212,7 @@ MCP clients
 ↑↓ move   ⏎ select   esc done
 
 -- asked --
-How many days should the first run preview before you approve its list? [14]: 
+How many days of data to preview? [14]: 
 
 -- the first run: cerebro serve --once starts --
 

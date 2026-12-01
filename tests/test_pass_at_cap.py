@@ -15,7 +15,6 @@ from typing import Any
 
 import pytest
 from click.testing import CliRunner
-from conftest import Mute
 
 from cerebro import Cerebro, Record, cli, scaffold
 from cerebro.article import Identity
@@ -620,14 +619,14 @@ def first_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, paid: bool) ->
         space.spent("2026-11-19T00:05:00Z", "compilation", 60.0)
     monkeypatch.setattr(space, "open", lambda folder=None: Cerebro(
         space.root, store=space.store, extraction=space.extraction, clock=space.clock, secrets=FakeSecrets(KEYS),
-        connectors=[Mute("things", list(space.things.records.values()))], agent_run=Run(write)))
+        connectors=[FakeConnector("things", list(space.things.records.values()))], agent_run=Run(write)))
     return space.cli(monkeypatch, "serve", "--once", "--plain", "--yes")
 
 
 def test_a_first_run_the_cap_left_with_nothing_done_exits_1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A command that did nothing before its stop fails, with the cap as the fix."""
     ran = first_run(tmp_path, monkeypatch, paid=False)
-    assert "Daily extraction budget: $60.00 of $50.00 spent at 00:05 UTC." in ran.output and ran.exit_code == 1, ran.output
+    assert "raise budget.compilation_daily_usd" in ran.output and ran.exit_code == 1, ran.output
 
 
 def test_a_first_run_whose_curator_paid_before_the_cap_exits_0(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

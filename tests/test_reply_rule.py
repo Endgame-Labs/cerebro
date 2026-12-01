@@ -16,6 +16,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from suites.agent_run import AGENT, EVIDENCE, citing_nothing
 
 from cerebro.agent import Agent, Budget
+from cerebro.held import pass_first_run
 from cerebro.run import REVIEW, UNMARKED, WROTE_NOTHING, PydanticRun, hand_in
 
 ARTICLE = "## Summary\n\nThe review moved to March [^f_1].\n\n## Next\n\nWatch March [^f_1]."
@@ -217,6 +218,7 @@ def _curated(tmp_path: Path, make: Any, budget: str = "") -> tuple[Any, list[str
     hands = _Hands()
     cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), clock=hands, connectors=[notes],
                       agent_run=Counting("unused"), trusted=True)
+    pass_first_run(cerebro.store, "2026-11-01T09:00:00Z")  # past its first run: a pass reads all it declares
     return cerebro, calls, hands
 
 

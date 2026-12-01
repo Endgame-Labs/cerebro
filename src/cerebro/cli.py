@@ -889,7 +889,7 @@ def _init_summary(done: Any, timezone: str | None) -> None:
 @click.option("--org", default="", help="Your team or organization's name, for workspace.md. The default is a "
               "placeholder from your email's domain.")
 @click.option("--preview-days", "preview_days", default=None, metavar="DAYS",
-              help="How many days the first run previews before you approve its list. The default is 14.")
+              help="How many days of data the first run previews. The default is 14.")
 @click.option("--plain", is_flag=True, help="Ask on plain lines, one question at a time: no walk is drawn.")
 @_refusing
 def init(folder: Path | None, root: Path | None, template: str | None, extraction_usd: float | None,

@@ -169,7 +169,8 @@ class Progress:
     `kind` is open, with the `total` the stage counts, or start or end of the work `key` names. An end's `mark` is
     done, failed, warning, skipped, or for a compile ran, a run that ran and wrote nothing, `text` what its row says
     after its key, `cost` what an agent's run spent, and `why` what went wrong. A check's end carries in `total` how many records it listed, and a
-    distill pass's `count` how many of the `total` records it goes through it is `done` with, `text` its facts."""
+    distill pass's `count` how many of the `total` records it reads it is `done` with, `text` how many of them it
+    reads with their text, and its facts."""
 
     stage: str
     kind: str
@@ -184,8 +185,9 @@ class Progress:
 
 @dataclass
 class PassResult:
-    """What one pass did: records listed by source, read whole, and the facts extracted and retracted; the
-    articles compiled and the runs; and why each agent was due, ran and wrote nothing, failed or was skipped. `held`
+    """What one pass did: records listed by source, read whole or by their fields alone, and the facts extracted and
+    retracted; the articles compiled and the runs; and why each agent was due, ran and wrote nothing, failed or was
+    skipped. `held`
     names each curator a daily cap kept from starting, which runs on a later pass and is no failure. `notices` name what was
     read but not acted on, and `warnings` what went wrong around an article that stands.
 
@@ -1468,23 +1470,26 @@ class _Early:
             self.pool = None
 
 
-def queue_of(workspace: Cerebro, sources: list[_Listed]) -> tuple[Iterator[tuple[Record, _Listed]], dict[str, int],
-                                                                    dict[str, set[str]]]:
+def queue_of(workspace: Cerebro, sources: list[_Listed], reach: Reach) -> tuple[Iterator[tuple[Record, _Listed]],
+                                                                                 dict[str, tuple[int, int]],
+                                                                                 dict[str, set[str]]]:
     """Every source's records as one stream, newest first, an undated one last: those it listed and those kept unread
     since, but for those its listing says are gone and those older than its depth reaches. With how many records of
-    each source it holds, and the ids of its rows past its depth."""
+    each source `reach` reads, and how many of those are read with their text, and the ids of its rows past its
+    depth."""
     now, streams, totals, aged = workspace.clock(), [], {}, {}
     for listed in sources:
         name, fresh = listed.connector.name, {record.id for record in listed.records} | set(listed.removed)
         depth = getattr(listed.connector, "inner", listed.connector).depth
-        start, aged[name], kept = depth.reach(now)[0], set(), 0
+        start, aged[name], kept = depth.reach(now)[0], set(), []
         since = None if start is None else (Span("depth", start, ONWARD),)  # read as reach reads a record's time
         for record in workspace.store.unread(name):
             if not inside(since, record.at, depth.zone):
                 aged[name].add(record.id)
             elif record.id not in fresh:
-                kept += 1
-        totals[name] = kept + len(listed.records)
+                kept.append(record)
+        reads = [record for record in [*kept, *listed.records] if reach.reads(record)]
+        totals[name] = (len(reads), sum(record.extract != "records" for record in reads))
         streams += [_rows(workspace, listed, fresh | aged[name]),
                     sorted(((record, listed) for record in listed.records), key=_newest, reverse=True)]
     return heapq.merge(*streams, key=_newest, reverse=True), totals, aged
@@ -1512,11 +1517,11 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult)
         result.step("distill", "start", listed.connector.name)
         for id in dict.fromkeys(listed.removed):
             _retract(workspace, listed.connector.name, id, result)
-    queue, totals, aged = queue_of(workspace, sources)
+    queue, totals, aged = queue_of(workspace, sources, reach)
     names = [listed.connector.name for listed in sources]
     read: dict[str, set[str]] = {name: set() for name in names}
     failed: dict[str, list[str]] = {name: [] for name in names}
-    counts = {name: [0, totals[name], 0, 0] for name in names}
+    counts = {name: [0, *totals[name], 0, 0] for name in names}
     result.unread |= dict.fromkeys(names, 0)
     early = _Early(workspace)  # what is asked ahead is let go however the turns end
     upcoming = deque(islice(queue, early.lead + 1))
@@ -1525,23 +1530,25 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult)
             record, listed = upcoming.popleft()
             upcoming.extend(islice(queue, early.lead + 1 - len(upcoming)))
             name, before = listed.connector.name, (result.read, result.extracted)
-            count = counts[name]  # done, total, read and facts of its source, for the row that turns while it runs
-            if result.on is not None:
-                result.step("distill", "count", name, total=count[1], done=count[0], text=_n(count[3], "fact"))
-            count[0] += 1
+            count = counts[name]  # done, total, with text, read and facts of its source, for its row while it runs
+            if reach.reads(record):
+                if result.on is not None:
+                    result.step("distill", "count", name, total=count[1], done=count[0],
+                                text=f"{count[2]:,} with text • {_n(count[4], 'fact')}")
+                count[0] += 1
             ended = _read_one(workspace, record, listed, upcoming, reach, early, result, landed)
             early.done(name, record.id)
             read[name] |= {record.id} if ended == READ else set()
             failed[name] += [record.id] if ended == NOT_READ else []
             result.unread[name] += ended == WAITS
-            count[2], count[3] = count[2] + result.read - before[0], count[3] + result.extracted - before[1]
+            count[3], count[4] = count[3] + result.read - before[0], count[4] + result.extracted - before[1]
     finally:
         early.close()
     for name, listed in zip(names, sources, strict=True):
         _keep_extracted(workspace, listed, read[name], aged[name], failed[name])
         waiting = result.unread[name] + len(failed[name])
         result.step("distill", "end", name, mark="warning" if waiting else "done",
-                    text=f"{_n(counts[name][2], 'record')} • {_n(counts[name][3], 'fact')}",
+                    text=f"{_n(counts[name][3], 'record')} • {_n(counts[name][4], 'fact')}",
                     why=f"{_n(waiting, 'record')} wait for another try" if waiting else "")
     return landed
 
@@ -1560,6 +1567,7 @@ def _read_one(workspace: Cerebro, record: Record, listed: _Listed, upcoming: Col
     _keep_ours(workspace, name, record)
     if decision.act == NOTHING:  # its text is read for nothing: its fields, as listed, still go
         done = _extract_fields(workspace, name, record, result, landed)
+        result.read += done
     else:
         early.ahead([(record, listed), *upcoming], reach)  # this record first, so the records are got in turn
         done = _extract(workspace, listed.connector, record.id, result, landed, early)

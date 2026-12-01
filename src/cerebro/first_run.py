@@ -6,9 +6,8 @@ keeps holds an article, until its list is decided. Its session is kept in the st
 its status, the curators' runs whose spend counts toward its cap, each curator's state, and where a stop left it. A
 library call (`Cerebro.run_once`) never begins one: `serve --once` and the loop behind `serve` run it.
 
-- **Discover.** Every source is listed, and what its floor and the agents' lines reach is read into facts, of the
-  records dated in the preview days `init` asked for, 14 unless it asked, or undated: the rest waits unread until a
-  person approves the list. The curators then run once each, side by side, in proposal mode (`curate.proposing`): each admit waits for a person whatever its authority.
+- **Discover.** Every source is listed, and no record is read into facts: every record waits unread until a person
+  approves the list. The curators then run once each, side by side, in proposal mode (`curate.proposing`): each admit waits for a person whatever its authority.
   Each is told to propose what clearly
   matters and stop, and finds records with `fetch`, as its prompt asks. Each reads the
   proposals as they stood when discovery began, the session's `pinned` ids, where a pending admit stands in for its
@@ -24,8 +23,8 @@ library call (`Cerebro.run_once`) never begins one: `serve --once` and the loop 
   choices. `LocalApproval` reads with the `query` operation and decides with `decide`, as the caller deciding. A
   decision is a new row of the `proposals` log.
 - **Build.** A yes makes its article at once. Once anything is approved, or nothing waits, a pass with no curator
-  compiles each article once from the facts the preview read, and of each article's own record past it, and the
-  first run is done.
+  reads each article's own record, whatever its date, and what its writers' lines reach through its keys in the
+  preview days `init` asked for, 14 unless it asked, compiles each article once, and the first run is done.
   The next pass reads everything the sources and lines declare, and the writers run again as their evidence changes,
   as on any day. A curator still in its own first run runs on those passes in proposal mode, when its heartbeat makes
   it due or a person runs it: at a terminal the next `serve --once` shows its list (`_late_waits`), and otherwise the
@@ -117,7 +116,7 @@ NAME_CAP = 200  # characters of a name a row shows
 WRITERS = ("article", "composer", "subagent", "query")  # the roles whose runs compile an article of a collection
 OWNER = Caller("you", "person")
 SERVED = ("A client with a person token can decide them over MCP or the JSON API with decide. Until then the sources "
-          "are checked and read only for the first run's preview days.")
+          "are checked, and no record is read.")
 FAILED = f"{KEY}:failed"  # what a failed first run left under `serve`: when, how often, and what it lacked
 QUIT_LINE = "Nothing recorded. Run again when you are ready, or admit one with {form}."  # said on Escape;
 # running again shows the list with no model call
@@ -651,12 +650,6 @@ def shown_at(workspace: Cerebro, agent: str) -> str:
     return str(session.get("shown") or "")
 
 
-def _read_line(result: PassResult, session: dict[str, Any]) -> str:
-    """What the first run's preview read before the curators run."""
-    return (f"read      {_n(result.read, 'record')} from {_n(len(result.listed), 'source')}, of the last "
-            f"{_n(session['days'], 'day')}: the rest is read after you approve the list")
-
-
 def _decided_since(workspace: Cerebro, since: str) -> tuple[bool, list[str]]:
     """What a person decided of this first run's list since its session began at `since`: whether they accepted any
     admit, and the curators whose admits they declined. An
@@ -741,16 +734,15 @@ def _own_budget(agent: Agent) -> int | None:
 def _discover(workspace: Cerebro, session: dict[str, Any], tell: Callable[[str], None],
               ask_more: Callable[[float, float], bool] | None) -> None:
     if not session.get("read"):
-        tell("stage     discover: reading the sources, then each curator in proposal mode; nothing is written or "
-             "compiled until you decide")
+        tell("stage     discover: listing the sources, then each curator in proposal mode; nothing is read, written "
+             "or compiled until you decide")
         _emit(workspace, "read", "start")
         result = run_pass(workspace, agents=False, on=_heard(workspace))
-        _emit(workspace, "read", "end", total=result.read)  # what the preview read, not all that was listed
+        _emit(workspace, "read", "end", total=sum(result.listed.values()))
         for name, listed in result.listed.items():
             tell(f"listed    {name}: {_n(listed, 'record')}")
         for name, why in result.failed.items():
             tell(workspace.mask_every()(f"failed    {name}: {why}"))
-        tell(_read_line(result, session))
         session["read"] = True
         _save(workspace, session)
     # Sorted by id, never by what one curator reads of another: every curator reads the queue as it stood when
@@ -1058,10 +1050,8 @@ def _run(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None, sa
             said = "Nothing approved" if declined or shown else "Nothing to propose"
             return replace(out, lines=[*out.lines, f"{said}: the wiki starts empty; add with {form}.",
                                        *held_lines(workspace)], next=form)
-        days = _state(workspace)["days"]
-        out.ending = [(f"Nothing to propose from the last {'day' if days == 1 else f'{days} days'}. The next pass "
-                       "reads everything else, and your curators propose from it: run cerebro serve, then cerebro "
-                       "review."), *(f"  {line}" for line in said_lines(pile))]
+        out.ending = [("Nothing to propose yet. The next pass reads your sources, and your curators propose from "
+                       "them: run cerebro serve, then cerebro review."), *(f"  {line}" for line in said_lines(pile))]
     out.lines += failures  # a curator that failed beside a list that went on: each a line to check
     out.result = _build(workspace, say)
     if out.result.compiled:
@@ -1109,8 +1099,8 @@ def _build(workspace: Cerebro, say: Callable[[str], None] | None) -> PassResult:
 
 def build(workspace: Cerebro, *, say: Callable[[str], None] | None = None) -> PassResult:
     """Build what the person approved, once nothing of the list waits: the yes made the articles, so a pass with no
-    curator compiles them while the preview still holds, so it reads past it only each article's own record. Then
-    the first run is done, and the next pass reads everything the sources and lines declare."""
+    curator compiles them while the preview still holds, so it reads only what their keys reach, as `reach` says.
+    Then the first run is done, and the next pass reads everything the sources and lines declare."""
     told = None if say is None else (lambda line: say(workspace.mask_every()(line)))
     result = run_pass(workspace, say=told, curators=False, on=_heard(workspace))
     _done(workspace)
@@ -1235,12 +1225,11 @@ class by_hand:
     def __enter__(self) -> Callable[[Any], None]:
         session = begin(self.workspace) or _state(self.workspace)
         if session is not None and session.get("status") != "done" and not session.get("read"):
-            # a first run begun by hand reads the sources' preview first, as discovery does, so a curator has
-            # their facts; discovery after it does not read them again
+            # a first run begun by hand lists the sources first, as discovery does; discovery after it does not
+            # list them again
             result = run_pass(self.workspace, agents=False)
             for name, why in result.failed.items():
                 self.say(self.workspace.mask_every()(f"failed    {name}: {why}"))
-            self.say(_read_line(result, session))
             session["read"] = True
             _save(self.workspace, session)
         if session is not None and self.agent.id in (session.get("cut") or []):
@@ -1257,13 +1246,11 @@ class by_hand:
 
 def distill_line(workspace: Cerebro) -> str:
     """The line `distill` ends with while the workspace is in its first run, or "": that a first run is waiting, and
-    the first day of its preview, the only days a pass reads until its list is decided."""
-    reach = reach_of(workspace)
-    if reach.preview is None:
+    no record is read until its list is decided."""
+    if reach_of(workspace).preview is None:
         return ""
-    day = reach.preview[0].start.astimezone(reach.zone).date().isoformat()  # type: ignore[union-attr]
-    return (f"a first run is waiting, and the sources are read only from {day}, its preview, until its list is "
-            "decided: run cerebro serve --once at a terminal, or decide it with cerebro review")
+    return ("a first run is waiting, and no record is read until its list is decided: run cerebro serve --once at a "
+            "terminal, or decide it with cerebro review")
 
 
 def served(workspace: Cerebro, *, say: Callable[[str], None] | None = None) -> PassResult | None:

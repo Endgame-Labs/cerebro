@@ -218,9 +218,7 @@ def test_init_then_a_note_then_serve_once_then_status(tmp_path: Path, stand_ins:
     (workspace / "local" / "kickoff.md").write_text("Domain: acme.example\n" + NOTE)
     passed = run("serve", "--once", "--yes", "--workspace", str(workspace))
     assert "listed    local: 1 record\n" in passed.output
-    read = "facts     1 record read, 2 facts extracted" if template is None else (
-        "read      1 record from 1 source, of the last 14 days: the rest is read after you approve the list")
-    assert read in passed.output, passed.output  # a folder reads all of it, and a first run its preview first
+    assert "facts     1 record read, 2 facts extracted" in passed.output, passed.output  # a first run in its build
     status = run("status", "--workspace", str(workspace))
     assert status.exit_code == 0, status.output
     assert re.search(r"^spent     today \$\d+\.\d+: extraction \$\d+\.\d+ of \$20\.00, compilation \$\d+\.\d+ of \$25\.00$",

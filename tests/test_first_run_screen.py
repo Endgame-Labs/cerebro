@@ -63,12 +63,12 @@ def still(width: int = 100) -> tuple[FirstRunScreen, Terminal, list[float]]:
                           ticking=False, height=lambda: 60), stream, clock
 
 
-# ---- reading the sources ---------------------------------------------------------------------------------------------
+# ---- listing the sources ---------------------------------------------------------------------------------------------
 
 
-def test_reading_the_sources_counts_every_source_in_name_order_and_collapses_to_what_it_read() -> None:
+def test_listing_the_sources_counts_every_source_in_name_order_and_collapses_to_what_it_listed() -> None:
     # four sources: every source from the start, 0 included, in
-    # name order whichever lists first, redrawn as each lists, collapsed to one line that counts what it read
+    # name order whichever lists first, redrawn as each lists, collapsed to one line that counts what it listed
     screen, out, _ = still()
     screens = []
     screen(Progress("read", "start"))
@@ -80,23 +80,23 @@ def test_reading_the_sources_counts_every_source_in_name_order_and_collapses_to_
     screen(Progress("read", "end", total=549))
     screens.append(screen_of(out.getvalue()))
     assert screens == [
-        "⠋ Reading sources  0.0s\n    east: 0 records\n    local: 0 records\n    north: 0 records\n    west: 0 records",
-        "⠋ Reading sources  0.0s\n    east: 0 records\n    local: 0 records\n    north: 524 records\n    west: 0 records",
-        "⠋ Reading sources  0.0s\n    east: 0 records\n    local: 0 records\n    north: 524 records\n    west: 0 records",
-        "⠋ Reading sources  0.0s\n    east: 0 records\n    local: 0 records\n    north: 524 records\n    west: 0 records",
-        "⠋ Reading sources  0.0s\n    east: 25 records\n    local: 0 records\n    north: 524 records\n    west: 0 records",
-        "✓ Read 549 records from 4 sources  0.0s",
+        "⠋ Listing sources  0.0s\n    east: 0 records\n    local: 0 records\n    north: 0 records\n    west: 0 records",
+        "⠋ Listing sources  0.0s\n    east: 0 records\n    local: 0 records\n    north: 524 records\n    west: 0 records",
+        "⠋ Listing sources  0.0s\n    east: 0 records\n    local: 0 records\n    north: 524 records\n    west: 0 records",
+        "⠋ Listing sources  0.0s\n    east: 0 records\n    local: 0 records\n    north: 524 records\n    west: 0 records",
+        "⠋ Listing sources  0.0s\n    east: 25 records\n    local: 0 records\n    north: 524 records\n    west: 0 records",
+        "✓ Listed 549 records from 4 sources  0.0s",
     ]
 
 
-def test_a_source_that_fails_its_read_takes_the_warning_mark_with_why_and_one_record_reads_singular() -> None:
+def test_a_source_that_fails_its_listing_takes_the_warning_mark_with_why_and_one_record_reads_singular() -> None:
     screen, out, clock = still()
     screen(Progress("read", "start"))
     screen(Progress("check", "end", "east", mark="done", total=1))
     screen(Progress("check", "end", "west", mark="failed", why="ConnectError: refused"))
     clock[0] = 12.4
     screen(Progress("read", "end", total=1))
-    assert screen_of(out.getvalue()) == "! Read 1 record from 1 source; west: ConnectError: refused  12s"
+    assert screen_of(out.getvalue()) == "! Listed 1 record from 1 source; west: ConnectError: refused  12s"
 
 
 def test_a_read_that_lists_nothing_leaves_no_line() -> None:
@@ -323,7 +323,7 @@ def test_a_first_run_hands_its_screen_each_step_in_order_and_changes_nothing_it_
     ended = [e.key for e in events if e.stage == "discover" and e.kind == "end" and e.mark]
     assert queued and ended[:len(queued)] == queued  # round 1's each resolves, in the round's order
     read = next(e for e in events if e.stage == "read" and e.kind == "end")
-    assert read.total == 0 and any(e.stage == "check" and e.kind == "end" and e.total == 5 for e in events)  # all 5 past the preview
+    assert read.total == 5 and any(e.stage == "check" and e.kind == "end" and e.total == 5 for e in events)  # all 5 listed
     approved = next(e for e in events if e.stage == "approve" and e.kind == "end")
     assert approved.mark == "done" and approved.text.startswith("Made ")
 
@@ -534,7 +534,7 @@ def test_inside_init_the_run_stands_apart_from_the_walks_summaries_by_a_blank_li
                                         under_init=under_init)
     drawn = out.getvalue()
     assert drawn.startswith("\n\r\x1b[K") == under_init  # a blank line, then the step, only under init
-    assert "Reading sources" in drawn
+    assert "Listing sources" in drawn
 
 
 # ---- the build ------------------------------------------------------------------------------------------------------

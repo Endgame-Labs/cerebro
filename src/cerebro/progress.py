@@ -5,11 +5,11 @@ in a fixed order, Distilling, Compiling and Agents. Each group shows under its h
 ended, in the order it ended, then the work in flight with its spinner and its time. Under the groups come the line
 of the sources being checked and a footer. The footer counts what is complete of the stage under way and what is in
 flight, then the time since the pass started. A failure threads under the row of the work it is about, muted, wrapped
-at its spaces. A distill pass under way counts the records it is done with of those it goes through. A line said to
+at its spaces. A distill pass under way counts the records it is done with of those it reads. A line said to
 the person goes under the groups. When the pass ends, the region is drawn a last time, whole, with nothing in flight,
 and a blank line, so it stays above the summary.
 
-A first run shows its discovery on live steps: `FirstRunScreen` reads the sources on a step whose
+A first run shows its discovery on live steps: `FirstRunScreen` lists the sources on a step whose
 sub-lines count what each source listed, gives each curator a step of its own, queued, then reviewing,
 then resolved to what it proposed or why it failed, records the approval on a step, and draws the build in the
 region.
@@ -213,8 +213,8 @@ class LiveProgress:
         return shown(row.key, NAME_CAP)
 
     def _counts(self, row: _Row) -> str:
-        """A distill pass's counts while it runs, in the words its row ends with: records done of those it goes
-        through, then the facts it gave so far."""
+        """A distill pass's counts while it runs, in the words its row ends with: records done of those it reads,
+        then how many of those it reads with their text, and the facts it gave so far."""
         return f"{thousands(row.done)} of {thousands(row.total)} records • {shown(row.facts, NAME_CAP)}"
 
     def _threads(self, row: _Row, width: int) -> list[str]:
@@ -414,8 +414,8 @@ def _sources(n: int) -> str:
 class FirstRunScreen:
     """A first run on a terminal, fed the first run's events.
 
-    The sources are read on the step `Reading sources`, with a sub-line for each source in name order that counts
-    what it listed, 0 until it lists, which resolves to `Read 239 records from 3 sources`, or with the warning mark
+    The sources are listed on the step `Listing sources`, with a sub-line for each source in name order that counts
+    what it listed, 0 until it lists, which resolves to `Listed 239 records from 3 sources`, or with the warning mark
     and what failed. Discovery says `Running discovery for parts and things collections.` and gives each curator a
     step, `Queued for things collection` until it starts. A curator's step is then `Reviewing sources for things
     collection`, its spinner and its clock turning while it runs, resolved in the curators' order to `Proposed 4
@@ -434,7 +434,7 @@ class FirstRunScreen:
         self._now, self._height, self._ticking = now, height, ticking
         self._lock = threading.RLock()
         self.reading: Step | None = None
-        self.listed: dict[str, int] = {}  # what each source listed, as the read goes
+        self.listed: dict[str, int] = {}  # what each source listed, as the listing goes
         self.failed: list[str] = []  # each source whose check failed, with why
         self.read = 0  # the sources whose check ended done
         self.queued: list[str] = []  # the curators discovery asks, until each has its queued step
@@ -501,7 +501,7 @@ class FirstRunScreen:
     def _read(self, event: Any) -> None:
         if event.stage == "read" and event.kind == "start":
             self.listed, self.failed, self.read = dict.fromkeys(self.sources, 0), [], 0
-            self.reading = self.p.step("Reading sources")
+            self.reading = self.p.step("Listing sources")
             self._counts()
         elif event.stage == "check" and self.reading is not None:
             if event.kind == "start":
@@ -515,7 +515,7 @@ class FirstRunScreen:
             self._counts()
         elif event.stage == "read" and event.kind == "end" and self.reading is not None:
             step, self.reading = self.reading, None
-            line = f"Read {_records(event.total)} from {_sources(self.read)}"
+            line = f"Listed {_records(event.total)} from {_sources(self.read)}"
             if self.failed:
                 step.collapse(Mark.WARNING, self._fit(f"{line}; {'; '.join(self.failed)}"))
             elif event.total > 0:

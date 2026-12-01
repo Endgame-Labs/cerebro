@@ -65,13 +65,14 @@ When two collections read each other, `cerebro status` shows `compile order: par
 
 ## The first run
 
-The first pass on a new workspace with curators writes nothing until you agree. It reads the records of the last 14 days, or the days you chose when `cerebro init` asked, and each curator proposes from their facts what clearly matters to its collection:
+The first pass on a new workspace with curators writes nothing until you agree. It lists your sources and reads none of their records into facts. Each curator looks up what it needs in your sources with `fetch`, and proposes what clearly matters to its collection:
 
 ```text
-read      12 records from 2 sources, of the last 14 days: the rest is read after you approve the list
+stage     discover: listing the sources, then each curator in proposal mode; nothing is read, written or compiled until you decide
+listed    local: 12 records
 ```
 
-`cerebro init` asks how many days when you run it with no options at a terminal, once your keys are set and there is something to read, then runs the first pass. With options, `--preview-days 30` sets the days, as in `cerebro init team-wiki --template gtm --preview-days 30`.
+`cerebro init` asks how many days of data to preview when you run it with no options at a terminal, once your keys are set and there is something to read, then runs the first pass. With options, `--preview-days 30` sets the days, as in `cerebro init team-wiki --template gtm --preview-days 30`.
 
 You see the proposals as one tree:
 
@@ -107,7 +108,12 @@ Tick a line, and everything under it is ticked too. Untick it, and everything un
 
 Change what is ticked, then approve, or quit to keep nothing. What you leave unticked waits for you. `--yes` takes what the tree ticks.
 
-Cerebro writes what you approved from the facts of the preview. It also reads each approved article's own record, even one older than the preview: the record whose id is one of the article's keys, such as the issue `ENG-42` for an article keyed `linear_issues: ENG-42`. The run ends by saying what waits and what comes next:
+Cerebro then reads two things for each article you approved, and nothing else:
+
+- Its own record, whatever its date: the record whose id is one of the article's keys, such as the issue `ENG-42` for an article keyed `linear_issues: ENG-42`.
+- What its writers' lines reach through its keys, in the days you chose. A line that asks for `last_90_days` reads only those days, and a line that asks for fewer keeps its own.
+
+On a terminal you see each source's count as it reads, as `120 of 1,910 records • 240 with text • 340 facts`. A record with text takes longer to read than one read by its fields alone. Then it writes what you approved. The run ends by saying what waits and what comes next:
 
 ```text
 Done: 15 written.

@@ -42,7 +42,7 @@ NOW = datetime(2026, 11, 18, 9, tzinfo=UTC)
 YOU = Caller("you", "person")
 CURATOR = "---\nauthority: { admit: true, archive: true, merge: true, split: true }\nevidence:\n  - query: { from: facts }\nheartbeat: [daily]\n---\n\nKeep the collection.\n"
 KNOWLEDGE = "---\nauthority: { admit: true, archive: true, merge: true, split: true }\nevidence:\n  - query: { from: facts }\nheartbeat: [daily]\n---\n\nKeep the topics.\n"
-ARTICLE = ("---\nevidence:\n  - query: { from: facts, source: crm }\nheartbeat: [change]\n---\n\nWrite the account.\n\n"
+ARTICLE = ("---\nevidence:\n  - query: { from: facts, source: crm, about: this }\nheartbeat: [change]\n---\n\nWrite the account.\n\n"
            "# Output\n\n## Summary\n")
 
 
@@ -197,7 +197,7 @@ def said() -> tuple[list[str], Any]:
 # -- discovery and the pile ------------------------------------------------------------------------------------------
 
 
-def test_a_first_run_reads_the_sources_and_proposes_and_writes_and_compiles_nothing_before_a_decision(
+def test_a_first_run_lists_the_sources_and_proposes_and_reads_writes_and_compiles_nothing_before_a_decision(
         tmp_path: Path) -> None:
     script = Script({"things/curator": list(ADMITS)})
     with open_it(lay_out_workspace(tmp_path), script) as workspace:
@@ -205,7 +205,7 @@ def test_a_first_run_reads_the_sources_and_proposes_and_writes_and_compiles_noth
         out = run(workspace, choose=None)
         assert out is not None and out.waits and out.result is None
         assert articles(workspace) == [] and writer_runs(workspace) == []  # nothing written, nothing compiled
-        assert {f.record for f in workspace.extraction.facts()} == {"001A", "001B", "001C"}  # its preview, read
+        assert {f.record for f in workspace.extraction.facts()} == set()  # no record is read
         rows = proposals(workspace.store)
         assert [p.status for p in rows] == ["waiting", "waiting"] and {p.target for p in rows} == {
             "things/alder-works", "things/birch-yard"}  # the curator's authority admits, and still they wait
@@ -495,10 +495,10 @@ def test_a_curator_that_found_nothing_in_the_preview_proposes_once_the_rest_is_r
         assert "topics/renewals" not in articles(workspace)  # its list waits for a person
 
 
-def test_the_first_run_builds_from_its_preview_and_its_articles_own_records_and_the_next_pass_reads_the_rest(
+def test_the_first_run_builds_from_its_articles_own_records_and_what_their_keys_reach_in_the_preview_alone(
         tmp_path: Path) -> None:
     recent = account("001A", "Alder Works", "alder.example", at="2026-11-15T09:00:00Z")  # 3 days before NOW
-    older = account("001O", "Alder Works", "alder.example", at="2026-10-19T09:00:00Z")  # 30 days before
+    older = account("001O", "Alder Works", "alder.example", at="2026-10-19T09:00:00Z")  # 30 days before, keyed
     own = replace(older, id="001K", keys={"ref": ["001K"]})  # the record the article's key names by its own id
     logged = replace(older, id="002T", keys={"ref": ["002T", "001K"]})  # one that only carries that value
     admit = {**ADMITS[0][1], "frontmatter": {"title": "Alder Works", "identity": {"domain": ["alder.example"],
@@ -507,12 +507,12 @@ def test_the_first_run_builds_from_its_preview_and_its_articles_own_records_and_
     with open_it(lay_out_workspace(tmp_path), script, [recent, older, own, logged]) as workspace:
         events: list[Any] = []
         assert run(workspace, choose=None, on=events.append).waits  # off a terminal, the list waits
-        assert {f.record for f in workspace.extraction.facts()} == {"001A"} and script.shown["things/curator"]
-        assert [e.total for e in events if (e.stage, e.kind) == ("read", "end")] == [1]  # what it read, of 4 listed
-        workspace.run_once()  # a pass while the list waits reads the preview alone
-        assert {r.id for r in workspace.store.unread("crm")} == {"001O", "001K", "002T"}
+        assert workspace.extraction.facts() == []
+        assert [e.total for e in events if (e.stage, e.kind) == ("read", "end")] == [4]  # what it listed
+        workspace.run_once()  # a pass while the list waits reads nothing
+        assert {r.id for r in workspace.store.unread("crm")} == {"001A", "001O", "001K", "002T"}
         LocalApproval(workspace).apply(Choices([[row.id] for row in LocalApproval(workspace).pile().rows()]))
-        built = run(workspace, choose=None)  # the build reads the preview, and past it each article's own record
+        built = run(workspace, choose=None)  # its own record whatever its date, and what its keys reach in the preview
         assert built is not None and built.result is not None and built.result.compiled == ["things/alder-works"]
         assert {f.record for f in workspace.extraction.facts()} == {"001A", "001K"} and not in_first_run(workspace)
         assert built.ending == ["Built 1 article. The next pass reads the rest: run cerebro serve."]
@@ -520,7 +520,7 @@ def test_the_first_run_builds_from_its_preview_and_its_articles_own_records_and_
         assert {f.record for f in workspace.extraction.facts()} == {"001A", "001O", "001K", "002T"}
 
 
-def test_a_list_left_waiting_a_day_still_reads_the_days_before_the_first_run_began(tmp_path: Path) -> None:
+def test_a_list_left_waiting_a_day_still_builds_from_the_days_before_the_first_run_began(tmp_path: Path) -> None:
     clock = [NOW]
     crm = FakeConnector("crm", [account("001A", "Alder Works", "alder.example", at="2026-11-15T09:00:00Z")])
     script = Script({"things/curator": ADMITS[:1]})
@@ -529,8 +529,9 @@ def test_a_list_left_waiting_a_day_still_reads_the_days_before_the_first_run_beg
         script.store = workspace.store
         assert run(workspace, choose=None).waits
         clock[0] = NOW + timedelta(days=1)
-        crm.add(account("001L", "Birch Yard", "birch.example", at="2026-11-04T21:00:00Z"))  # 13.5 days before it began
-        workspace.run_once()
+        crm.add(account("001L", "Alder Works", "alder.example", at="2026-11-04T21:00:00Z"))  # 13.5 days before it began
+        LocalApproval(workspace).apply(Choices([[row.id] for row in LocalApproval(workspace).pile().rows()]))
+        run(workspace, choose=None)
         assert {f.record for f in workspace.extraction.facts()} == {"001A", "001L"}
 
 
@@ -570,7 +571,6 @@ def test_agents_run_on_a_curator_of_a_new_workspace_proposes_into_the_first_run_
     ran = CliRunner().invoke(main, ["agents", "run", "things/curator", "--workspace", str(root)])
     assert ran.exit_code == 0, ran.output
     said = ran.output.splitlines()
-    assert said[0] == "read      3 records from 1 source, of the last 14 days: the rest is read after you approve the list"
     assert said[-2].startswith("waiting   the workspace's first run is under way, so what a curator proposes is a row")
     assert said[-1].startswith("note     a run by hand is not held to the first run's budget.first_run_usd")
     with open_it(root, script) as workspace:
@@ -851,8 +851,8 @@ def test_a_long_lived_serve_off_a_terminal_holds_the_list_says_so_once_and_goes_
         assert said[0].startswith("the first run's list: 2 admit proposals awaiting review")
         assert "cerebro review --accept-from agents/things/curator.md" in said[0]
         assert "A client with a person token can decide them over MCP or the JSON API with decide." in said[0]
-        assert passes[1].listed == {"crm": 1}  # the source was checked again, and what it listed is read for the preview
-        assert "001D" in {f.record for f in workspace.extraction.facts()}
+        assert passes[1].listed == {"crm": 1}  # the source was checked again, and what it listed is kept unread
+        assert "001D" in {r.id for r in workspace.store.unread("crm")}
         first, *rest = proposals(workspace.store, "waiting")
         workspace.decide(YOU, reject=[first.id])  # part of it decided: what the line says changes, so it is said again
         run_forever(workspace, interval=30, stop=lambda: len(passes) >= 4, sleep=sleep, on_pass=passes.append)
@@ -862,7 +862,7 @@ def test_a_long_lived_serve_off_a_terminal_holds_the_list_says_so_once_and_goes_
         assert passes[4].compiled == [rest[0].target] and articles(workspace) == [rest[0].target]
 
 
-def test_distill_in_a_first_run_reads_only_its_preview_and_says_so(
+def test_distill_in_a_first_run_reads_only_what_its_articles_keys_reach_in_its_preview_and_says_so(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     held = account("n1", "Kestrel Foods", "kestrel.example", at="2026-10-01T09:00:00Z")  # past the preview's days
     crm, extraction = FakeConnector("crm", [*RECORDS, held]), FakeExtraction()
@@ -875,13 +875,13 @@ def test_distill_in_a_first_run_reads_only_its_preview_and_says_so(
     crm.add(replace(account("n2", "Larkspur Media", "larkspur.example")))  # new, and an article has its key
     distilled = CliRunner().invoke(main, ["distill", "--workspace", str(root)])
     assert distilled.exit_code == 0, distilled.output
-    assert {f.record for f in extraction.facts()} == {"001A", "001B", "001C", "n2"}  # never n1, past the preview
+    assert {f.record for f in extraction.facts()} == {"n2"}  # never n1, past the preview, or what no article reaches
     assert distilled.output.splitlines()[-1] == (
-        "waiting   a first run is waiting, and the sources are read only from 2026-11-04, its preview, until its list "
-        "is decided: run cerebro serve --once at a terminal, or decide it with cerebro review")
+        "waiting   a first run is waiting, and no record is read until its list is decided: run cerebro serve --once "
+        "at a terminal, or decide it with cerebro review")
 
 
-def test_distill_before_any_first_run_reads_the_days_a_first_run_begun_now_previews(
+def test_distill_before_any_first_run_reads_nothing_as_a_first_run_begun_now_would_not(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     held = account("n1", "Kestrel Foods", "kestrel.example", at="2026-10-01T09:00:00Z")  # before the 14 days
     crm, extraction = FakeConnector("crm", [*RECORDS, held]), FakeExtraction()
@@ -890,8 +890,8 @@ def test_distill_before_any_first_run_reads_the_days_a_first_run_begun_now_previ
                                                                 connectors=[crm]))
     distilled = CliRunner().invoke(main, ["distill", "--workspace", str(lay_out_workspace(tmp_path))])
     assert distilled.exit_code == 0, distilled.output
-    assert {f.record for f in extraction.facts()} == {"001A", "001B", "001C"}  # as serve would, which begins one
-    assert "read only from 2026-11-04, its preview," in distilled.output.splitlines()[-1]
+    assert extraction.facts() == []  # as serve would, which begins one
+    assert "no record is read until its list is decided" in distilled.output.splitlines()[-1]
 
 
 def test_a_curators_discovery_run_is_its_schedules_run_so_a_pass_the_same_day_does_not_run_it_again(

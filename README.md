@@ -49,8 +49,8 @@ Install from this repository. Cerebro is not on PyPI or any other package index 
 **What `init` does**
 
 1. Asks a few questions: who you are, a template to start from, your model keys and daily caps, the sources to read and the MCP clients to connect.
-2. With a template and something to read, it previews the last two weeks and proposes articles.
-3. Writes the articles you approve.
+2. With a template and something to read, it proposes a first set of articles.
+3. Writes the articles you approve, from a limited read of your sources: the last two weeks by default.
 
 Without a template, you write your first agent yourself, as the quickstart shows.
 

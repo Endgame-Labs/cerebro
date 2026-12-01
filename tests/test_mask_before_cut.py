@@ -1805,6 +1805,7 @@ def test_a_workspace_holding_unmasked_parts_lists_extracts_and_asks_nothing_agai
     import sqlite3
 
     from cerebro.app import Masked
+    from cerebro.held import pass_first_run
     from cerebro.store import scrubbed
 
     values = {"model": "fw_mbc_9Tq4Lz7Wn2Xk5Rv8", "login": "Quarzite7 vellum9 drifted"}  # made up, in no record
@@ -1839,6 +1840,7 @@ def test_a_workspace_holding_unmasked_parts_lists_extracts_and_asks_nothing_agai
     with monkeypatch.context() as old:
         old.setattr(Masked, "_record", staticmethod(before))
         with opened() as workspace:
+            pass_first_run(workspace.store, "2026-11-01T09:00:00Z")  # past its first run: a pass reads all it declares
             workspace.run_once(agents=False)
     kept, extracted, asked = rows(), list(sent), len(decider.asked)
     assert extracted  # read, its parts unmasked

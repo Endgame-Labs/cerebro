@@ -319,7 +319,7 @@ def _plan(workspace: Cerebro, listed: _Listed, result: Checked, tried: set[str])
     decides. A record the pass gets and reads is said so, since reading it spends model money; one whose read failed
     before is said to be tried again."""
     reach, fresh = reach_of(workspace), {record.id for record in listed.records}
-    for record, _ in runner.queue_of(workspace, [listed])[0]:
+    for record, _ in runner.queue_of(workspace, [listed], reach)[0]:
         decision = runner.decide(workspace, record, reach)
         if decision.act == HOLD:
             result.held[record.id] = decision

@@ -6,9 +6,10 @@ not, reaches the records of its `source:`, or of every source when it names none
 each source's `default_window:` when it names none. Among those it reaches what its `about:` names, as `lookup.named`
 reads it: every record when it names nothing, else each one that carries one of the keys it names. Each line reaches
 for itself, and an article's keys reach a record only through a line that names them. A record with no time of its
-own is inside every range. While the workspace's first run is undecided, a pass reads only the records of its preview
-days, and an undated one, until a person approves its list, and past them each record whose own id, the key value
-equal to its id, is a key of an article of the working set.
+own is inside every range. While the workspace's first run is undecided, a pass reads only what the working set's
+articles reach, so its curators propose from what they look up: each record whose own id, the key value equal to its
+id, is a key of one of them, whatever its date, and what a line of an agent that writes one reaches through the keys
+its `about:` names, inside the preview's days.
 """
 
 from __future__ import annotations
@@ -111,12 +112,15 @@ class Reach:
     working: set[tuple[str, str]] = field(default_factory=set)
 
     def reads(self, record: Record) -> bool:
-        """Whether a pass reads a record: inside the first run's preview while there is one, unless its own id is one
-        of the working set's keys, and its time falls in its source's floor, or a line reaches it."""
+        """Whether a pass reads a record: its time falls in its source's floor, or a line reaches it. While there is
+        a first run's preview, one whose own id is one of the working set's keys is read, and any other only inside
+        the preview."""
         carried = {(key, str(value).strip().casefold()) for key, values in record.keys.items() for value in values}
-        if self.preview is not None and not inside(self.preview, record.at, self.zone) and not any(
-                value == str(record.id).strip().casefold() for _, value in carried & self.working):
-            return False
+        if self.preview is not None:
+            if any(value == str(record.id).strip().casefold() for _, value in carried & self.working):
+                return True
+            if not inside(self.preview, record.at, self.zone):
+                return False
         if (spans := self.floors.get(record.source, ())) != () and inside(spans, record.at, self.zone):
             return True
         return any((keys is None or keys & carried) and inside(spans, record.at, self.zone)
@@ -137,12 +141,15 @@ def reach_of(workspace: Cerebro) -> Reach:
         preview = (Span("preview", pinned(began.astimezone(zone)) - timedelta(days=days), ONWARD),)
         working = {(key, value.strip().casefold()) for who in working_set(workspace.store)
                    for key, values in who.keys.items() for value in values}
-    reach = Reach({name: ranges(s.floor(), now, zone, fiscal) for name, s in sources.items()}, {}, zone, preview,
-                  working)
+    reach = Reach({} if preview else {name: ranges(s.floor(), now, zone, fiscal) for name, s in sources.items()}, {},
+                  zone, preview, working)
     for line in _readable(workspace, fiscal):
+        own = [] if line.about is None else own_articles(workspace, line.agent)
+        if preview and not own:  # a first run reads only what the keys of an article's own writer reach
+            continue
         keys = None if line.about is None else {
             (key, value.strip().casefold()) for key, values in named(
-                workspace.store, line.about, own_articles(workspace, line.agent)).keys.items() for value in values}
+                workspace.store, line.about, own).keys.items() for value in values}
         for name, source in sources.items():
             if line.reaches(name):
                 spans = ranges([line.window] if line.window else source.default(), now, zone, fiscal)

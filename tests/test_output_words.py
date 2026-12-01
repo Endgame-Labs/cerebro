@@ -182,18 +182,18 @@ def test_a_first_runs_live_steps_and_its_region_say_no_section_brain_or_page() -
                Progress("approve", "end", mark="done", text="Made 2 articles for 2 collections", why="parts: 1 "
                         "article\nthings: 1 article"),
                Progress("build", "start"), Progress("distill", "open", total=1), Progress("distill", "start", "notes"),
-               Progress("distill", "count", "notes", total=3, done=1, text="2 facts")]
+               Progress("distill", "count", "notes", total=3, done=1, text="1 with text • 2 facts")]
     for event in events:
         screen(event)
     screen.say("note      took over the leases of pid 42")
     screen(Progress("build", "end"))
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     drawn = strip_escapes(out.getvalue())
-    for line in ("Reading sources", "Read 3 records from 1 source",
+    for line in ("Listing sources", "Listed 3 records from 1 source",
                  "Running discovery for kinds, parts, places and things collections.", "Queued for parts collection", "Reviewing sources for parts collection",
                  "Proposed 2 articles", "Nothing new for things collection",
                  "Budget reached for places collection", "Reviewed 2 proposals", "Recording 2 approvals",
-                 "Made 2 articles for 2 collections", "Distilling", "1 of 3 records • 2 facts"):
+                 "Made 2 articles for 2 collections", "Distilling", "1 of 3 records • 1 with text • 2 facts"):
         assert line in drawn, line
     assert not words.search(drawn) and not WORDS.search(drawn)
 
@@ -1158,7 +1158,7 @@ def test_what_each_source_reads_the_preview_and_the_checks_ranges_say_no_section
     with Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction()) as workspace:
         listed = sources_check.check(workspace, "notes").lines()
     assert listed[0].startswith("listed    notes: ")
-    lines = [guided.PREVIEW, guided.READY, sources_check.FACTS, sources_check.TRIED, sources_check.UNHELD, sources_check.REFUSED,
+    lines = [guided.PREVIEW, *guided.READY, sources_check.FACTS, sources_check.TRIED, sources_check.UNHELD, sources_check.REFUSED,
              *(reads_line("notes", reads) for reads in ({"floor": "all", "evidence": "all"},
                                                          {"evidence": "2026-09-01"},
                                                          {"floor": "2026-09-01", "evidence": "2025-11-30"})), *listed]
