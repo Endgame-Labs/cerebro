@@ -1,6 +1,6 @@
 # Postmortems, shift handoff notes, and runbook updates in local/.
 kind: files
-notes: { each: service, with: incident }
+files: { each: service, with: incident }
 select:
   - glob: "local/**/*.md"
     extract: facts

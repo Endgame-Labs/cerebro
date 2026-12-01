@@ -1,6 +1,6 @@
 # Campaign markdown files: session recaps, in-world handouts, and GM prep notes.
 kind: files
-notes: { each: faction, with: location }
+files: { each: faction, with: location }
 select:
   - glob: "sessions/**/*.md"
     extract: facts

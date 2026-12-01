@@ -170,7 +170,7 @@ def test_a_module_no_kind_owns_reads_nothing_of_a_source() -> None:
 @pytest.mark.parametrize(("text", "line"), [
     ("kind: files\nselect:\n  - glob: a/*.md\nscope: private\n",
      ("sources/s.yaml line 4: scope is not a key a source of kind files reads: delete it, or fix its spelling (kind, "
-      "extract, ingest, default_window, select, notes, refresh)")),
+      "extract, ingest, default_window, select, files, refresh)")),
     ("kind: slack\n# the team\nurl: https://x.example/mcp\n",
      ("sources/s.yaml line 3: url: a slack source reads Slack's Web API and takes no url or command, so the token "
       "is not sent anywhere else: delete url")),
@@ -201,6 +201,7 @@ def test_a_module_no_kind_owns_reads_nothing_of_a_source() -> None:
     ("kind: granola\nselect:\n  - glob: a\n",
      "sources/s.yaml line 2: select: a granola source reads folders alone, never a glob"),
     ("kind: files\nselect: { folders: [x] }\n", "sources/s.yaml line 2: select: a source of kind files takes select:"),
+    ("kind: files\nnotes: { each: a, with: b }\n", "sources/s.yaml line 2: notes: rename it to files"),
     ("kind: github\nrepos: [things-org/parts]\nteams: [ENG]\n", "line 3: teams belongs to a source of kind linear"),
     ("kind: gong\nchannels: [x]\n", "line 2: channels belongs to a source of kind slack"),
     ("kind: linear\ncommand: run\n", "line 2: command: a linear source reads linear's own server: delete command"),
@@ -223,7 +224,7 @@ def test_a_key_a_kind_does_not_read_is_refused_with_the_file_the_line_and_the_ke
     ("linear", "owner: me\nteams: [ENG]\nurl: https://tracker.example/mcp\nauth: oauth\ningest: none\n"),
     ("slack", "owner: me\nchannels: [general]\nbots: exclude\nauth: { keychain: team }\n"),
     ("granola", "owner: me\nselect: { folders: [Projects] }\n"),
-    ("files", "select:\n  - glob: a/*.csv\n    rows: csv\n    id: \"{row.id}\"\nnotes: { each: Project, with: Crew }\n"),
+    ("files", "select:\n  - glob: a/*.csv\n    rows: csv\n    id: \"{row.id}\"\nfiles: { each: Project, with: Crew }\n"),
     ("mcp", ("command: run\nenv: [RUN_TOKEN]\nbinding: contract\ncapabilities: [fetch_by_id]\nread_only: [x]\n"
              "select:\n  - glob: \"a-*\"\n")),
     ("database", "url: sqlite:a.sqlite\n"),

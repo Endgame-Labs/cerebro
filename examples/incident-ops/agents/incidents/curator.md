@@ -10,7 +10,7 @@ heartbeat: [change, daily]
 
 Decide which production incidents belong in the `incidents` collection.
 
-Call `fetch` on `local` with question `notes` (`each: incident`, `with: service`)
+Call `fetch` on `local` with question `files` (`each: incident`, `with: service`)
 to list every incident named in postmortems and notes, and cross-check against
 the facts. Admit every real production incident (for example `INC-204: Redis
 Failover Storm`, `INC-211: Webhook Timeout Cascade`, `INC-141: Read-Replica

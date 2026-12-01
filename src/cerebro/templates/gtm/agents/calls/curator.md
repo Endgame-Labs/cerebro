@@ -46,7 +46,7 @@ its own. Admit a call two lines find once, under the first.
   your accounts was on this call.
 - calls in your notes: a call record from a files source, such as your
   notes, is one you took part in, since the notes are your own. Ask each files
-  source for `notes` with with set to attendees and no each: each row is one
+  source for `files` with with set to attendees and no each: each row is one
   note, the newest first, with its id and its Attendees line. Admit each note
   with identity { file: [the row's id] }, named for the call as its id gives
   it. Give it no Attendees line as a key: that line

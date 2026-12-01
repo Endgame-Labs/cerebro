@@ -300,7 +300,7 @@ def test_the_connector_reads_your_domains_from_the_workspace_when_it_is_not_told
     assert make(root).get("notes/sync.md").fields["ours"] == ["Kim Vale"]
 
 
-# -- the notes shape: each value of one header line, with the values of another beside it
+# -- the files shape: each value of one header line, with the values of another beside it
 
 
 def notes_root(root: Path) -> Path:
@@ -311,56 +311,56 @@ def notes_root(root: Path) -> Path:
     return root
 
 
-def test_the_notes_question_gives_each_value_of_the_header_the_source_file_names_with_the_values_beside_it(
+def test_the_files_question_gives_each_value_of_the_header_the_source_file_names_with_the_values_beside_it(
         root: Path) -> None:
     source = SourceFile(name="local", kind="files", select=[Select(glob="notes/**/*")],
-                        settings={"notes": {"each": "Project", "with": "Crew"}})
+                        settings={"files": {"each": "Project", "with": "Crew"}})
     connector = make(notes_root(root), source)
-    rows = connector.ask("notes").records
+    rows = connector.ask("files").records
     assert [(r.id, r.keys, r.fields["crew"], r.fields["files"], r.fields["first"], r.fields["last"]) for r in rows] == [
         ("Apollo", {"project": ["Apollo"]}, ["Ada Park", "Bo Lin"], 2, "2026-11-01", "2026-11-05"),
         ("Vega", {"project": ["Vega"]}, ["Ada Park"], 1, "2026-11-03", "2026-11-03")]
-    turned = connector.ask("notes", {"each": "crew", "with": "project"}).records  # an ask names its own words
+    turned = connector.ask("files", {"each": "crew", "with": "project"}).records  # an ask names its own words
     assert [(r.id, r.fields["project"]) for r in turned] == [("Ada Park", ["Apollo", "Vega"]), ("Bo Lin", ["Apollo"])]
 
 
-def test_a_source_file_that_names_its_notes_words_loads_and_the_notes_question_needs_no_params(root: Path) -> None:
+def test_a_source_file_that_names_its_files_words_loads_and_the_files_question_needs_no_params(root: Path) -> None:
     from cerebro.source import load_sources
 
     (root / "sources").mkdir()
     (root / "sources" / "local.yaml").write_text("kind: files\nselect:\n  - glob: \"notes/**/*\"\n"
-                                                 "notes: { each: Project, with: Crew }\n")
+                                                 "files: { each: Project, with: Crew }\n")
     found = load_sources(notes_root(root), {"files": lambda source, here: make(here, source)})
     assert found.refused == []
-    rows = found.connectors[0].ask("notes").records
+    rows = found.connectors[0].ask("files").records
     assert [(r.id, r.fields["crew"]) for r in rows] == [("Apollo", ["Ada Park", "Bo Lin"]), ("Vega", ["Ada Park"])]
 
 
-def test_the_notes_question_lists_the_newest_files_with_no_words_and_groups_with_each_alone(root: Path) -> None:
+def test_the_files_question_lists_the_newest_files_with_no_words_and_groups_with_each_alone(root: Path) -> None:
     connector = make(notes_root(root))
-    ids = [r.id for r in connector.ask("notes").records]  # every file the source reads, the newest first
+    ids = [r.id for r in connector.ask("files").records]  # every file the source reads, the newest first
     assert ids.index("notes/two.md") < ids.index("notes/three.md") < ids.index("notes/one.md")
-    two = connector.ask("notes", limit=2)
+    two = connector.ask("files", limit=2)
     assert len(two.records) == 2 and two.more and set(two.records[0].fields) == {"date"}
-    assert [(r.id, r.fields["files"]) for r in connector.ask("notes", {"each": "project"}).records] == [
+    assert [(r.id, r.fields["files"]) for r in connector.ask("files", {"each": "project"}).records] == [
         ("Apollo", 2), ("Vega", 1)]
 
 
 def test_a_question_reads_every_file_the_source_selects_whatever_its_ranges(root: Path) -> None:
     (root / "notes" / "old.md").write_text("Date: 2026-05-01\nTopic: Vega\n\nAn old note.\n")
     connector = make(root, replace(files_source(), ingest=("none",), default_window=("last_30_days",)))
-    assert "notes/old.md" in [r.id for r in connector.ask("notes").records]
+    assert "notes/old.md" in [r.id for r in connector.ask("files").records]
     assert "Vega" in [r.id for r in connector.ask("header_values", {"word": "topic"}).records]
 
 
-def test_a_source_file_notes_of_another_shape_is_refused(root: Path) -> None:
+def test_a_source_file_files_of_another_shape_is_refused(root: Path) -> None:
     from cerebro.source import SourceError
 
     for given in ({"each": "project"}, {"each": "project", "with": "crew", "by": "x"}, {"each": "", "with": "crew"},
                   "project"):
-        with pytest.raises(SourceError, match="notes:"):
+        with pytest.raises(SourceError, match="files:"):
             make(root, SourceFile(name="local", kind="files", select=[Select(glob="notes/**/*")],
-                                  settings={"notes": given}))
+                                  settings={"files": given}))
 
 
 # -- rows: one record per row of a csv, jsonl or json file
@@ -866,7 +866,7 @@ def test_a_header_line_whose_word_holds_a_value_stays_in_the_text_and_the_header
                                       "The door moved.")
 
 
-def test_a_person_named_in_a_header_line_keeps_the_address_written_beside_the_name_in_the_notes_rows(
+def test_a_person_named_in_a_header_line_keeps_the_address_written_beside_the_name_in_the_files_rows(
         root: Path) -> None:
     from cerebro.connector import Ours
 
@@ -878,7 +878,7 @@ def test_a_person_named_in_a_header_line_keeps_the_address_written_beside_the_na
     connector = make(root, source, ours=Ours(domains=("ours.example",)))
     record = connector.get("notes/one.md")  # yours is never a key
     assert record.keys["crew"] == ["Lee Park, Kim Vale"] and record.fields["ours"] == ["Kim Vale"]
-    rows = {r.id: r for r in connector.ask("notes", {"each": "crew", "with": "project"}).records}
+    rows = {r.id: r for r in connector.ask("files", {"each": "crew", "with": "project"}).records}
     assert rows["Lee Park, Kim Vale"].keys == {"crew": ["Lee Park, Kim Vale"]}  # the same key as the record's
     assert rows["Lee Park, Kim Vale"].fields["written"] == [
         "Lee Park <lee@cedar.example>, Ada Vo, Kim Vale <kim@ours.example>"]  # the line as the file writes it

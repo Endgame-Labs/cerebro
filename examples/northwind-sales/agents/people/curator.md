@@ -15,7 +15,7 @@ the evidence, such as the one who decides, a champion, or the admin who runs our
 with no part to show, earns no article.
 
 Your candidates are the contacts of the CRM export, whose facts give each one's title, account and address, and the
-attendees of the call notes. Ask the local source for notes with each set to attendees and with set to account: one
+attendees of the call notes. Ask the local source for `files` with each set to attendees and with set to account: one
 row for each Attendees: line, as written with each address beside each name, and the Account: lines of the notes
 that carry it.
 

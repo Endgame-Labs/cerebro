@@ -11,7 +11,7 @@ heartbeat: [change, daily]
 Keep one article for each animal the clinic is treating. A patient is an animal a
 clinician examined or treated, or one a lab result or an owner's call is about.
 
-Find the patients by name first. Ask each files source that answers it for `notes`,
+Find the patients by name first. Ask each files source that answers it for `files`,
 with each set to patient and with set to owner: every row is one Patient: line as
 the notes write it, with its owners. Admit each patient titled with that name
 exactly, such as Rex Gomez at patients/rex-gomez, with the name as its patient

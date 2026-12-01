@@ -51,7 +51,7 @@ the first. Admit at most 50 a run.
   account's domain.
 - in your meetings: the attendees the facts of the calls and meetings
   your sources found name, and those of your notes: ask each files
-  source for `notes` with each set to attendees and with set to account,
+  source for `files` with each set to attendees and with set to account,
   one row for each Attendees: line with the Account: lines of the notes
   that carry it. A row's written line gives the address written beside
   each name. An attendee whose address is at an account's domain is placed

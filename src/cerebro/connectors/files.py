@@ -32,9 +32,9 @@ each record's id and a short hash of its revision, so a pass over an unchanged f
 since is in `removed`, one that only aged out of the window is forgotten, and the cursor survives a restart because
 nothing else is kept.
 
-Notes that name one thing on one header line and what goes with it on another read as one row of that thing with
-the values beside it: the `notes` question gives one row for each value of the header line `each`, with the values
-of the header line `with` in the files that carry it. The source file names the two words, as `notes: {each: <word>,
+Files that name one thing on one header line and what goes with it on another read as one row of that thing with
+the values beside it: the `files` question gives one row for each value of the header line `each`, with the values
+of the header line `with` in the files that carry it. The source file names the two words, as `files: {each: <word>,
 with: <word>}`, and an ask may name others; no header word is known here.
 """
 
@@ -77,7 +77,8 @@ from .questions import Text, asked
 
 __all__ = ["CursorError", "FilesConnector", "content", "header_lines"]
 
-SOURCE_KEYS = ("extract", "ingest", "default_window", "select", "notes", "refresh")
+SOURCE_KEYS = ("extract", "ingest", "default_window", "select", "files", "refresh")
+REFUSED_KEYS = {"notes": "rename it to files"}
 INGEST = DEFAULT_WINDOW = ("all",)  # what you drop into a folder you mean to read
 SELECT_KEYS = ("glob", "extract", "rows", "id", "url", "identity", "fields", "at")
 TEXT_TYPES = (".md", ".markdown", ".txt")
@@ -98,17 +99,17 @@ QUESTIONS = {
     "header_values": "one row for each value of the header line `word`, such as topic, in every file the source "
                      "selects, whatever its date, the same in any case, with how many files carry it and their first "
                      "and last date, the value of the newest file first; params: word (required)",
-    "notes": "one row for each value of the header line `each` in every file the source selects, whatever its date, "
+    "files": "one row for each value of the header line `each` in every file the source selects, whatever its date, "
              "the same in any case, with the values of the header line `with` in the files that carry it, the line "
              "as written when it gives an address beside a name, how many files carry it and their first and last "
              "date, the most files first; with no `each`, one row for each file, or each that carries `with`, the "
              "newest first, its id the path its file key holds, with that line's values and the file's date; params: "
-             "each and with, the source file's notes: words when left out",
+             "each and with, the source file's files: words when left out",
 }
 TAKES = {"header_values": {"word": Text("topic", required=True, what="the header line to read")},
-         "notes": {"each": Text("topic", what="the header line each row is a value of"),
+         "files": {"each": Text("topic", what="the header line each row is a value of"),
                    "with": Text("owner", what="the header line whose values go with it")}}
-NOTES = ("each", "with")  # what a source file's `notes:` names, each a header word
+WORDS = ("each", "with")  # what a source file's `files:` names, each a header word
 
 
 def _word(text: Any) -> str:
@@ -116,18 +117,18 @@ def _word(text: Any) -> str:
     return "_".join(str(text or "").lower().split())
 
 
-def _notes(source: SourceFile) -> dict[str, str]:
-    """The two header words a source file's `notes:` names, or none. Refused when it is not `each` and `with`, each
+def _files(source: SourceFile) -> dict[str, str]:
+    """The two header words a source file's `files:` names, or none. Refused when it is not `each` and `with`, each
     a word."""
-    given = source.settings.get("notes")
+    given = source.settings.get("files")
     if given is None:
         return {}
-    fix = f"write notes: {{each: <header word>, with: <header word>}} in sources/{source.name}.yaml"
-    if not isinstance(given, dict) or set(given) != set(NOTES):
-        raise SourceError(f"sources/{source.name}.yaml notes: takes each and with alone: {fix}")
-    words = {key: _word(given[key]) for key in NOTES}
+    fix = f"write files: {{each: <header word>, with: <header word>}} in sources/{source.name}.yaml"
+    if not isinstance(given, dict) or set(given) != set(WORDS):
+        raise SourceError(f"sources/{source.name}.yaml files: takes each and with alone: {fix}")
+    words = {key: _word(given[key]) for key in WORDS}
     if not all(words.values()) or not all(_HEADER.match(f"{w}: x") for w in words.values()):
-        raise SourceError(f"sources/{source.name}.yaml notes: each and with are header words, such as a note's "
+        raise SourceError(f"sources/{source.name}.yaml files: each and with are header words, such as a file's "
                           f"first word before its colon: {fix}")
     return words
 
@@ -749,7 +750,7 @@ class FilesConnector(Connector):
         self.max_bytes = max_bytes
         self.now = now or system_clock
         self.depth = source.depth()
-        self.notes = _notes(source)
+        self.words = _files(source)
         config = json.dumps([source.extract, [asdict(e) for e in source.select]], sort_keys=True)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
         self.settle: timedelta | None = None  # under serve: a file is read once left alone this long
@@ -760,7 +761,7 @@ class FilesConnector(Connector):
         self._index: _Index | None = None  # the last listing's read, which its next page and `get` go on from
         self._looked: _Index | None = None  # a read `get` made of every file, settled or not
         # By record id and header word, each line as the file writes it, by the line as its key keeps it: a person
-        # named in a header line keeps the address written beside the name for the notes question
+        # named in a header line keeps the address written beside the name for the files question
         self._written: dict[str, dict[str, dict[str, str]]] = {}
 
     def _mask(self) -> Callable[[str], str]:
@@ -1231,8 +1232,8 @@ class FilesConnector(Connector):
         source selects, whatever its date, its key that header word, so an article admitted with it reads every file
         that carries the line. It reads the files as `list` does, and keeps nothing."""
         read = asked(f"files source {self.name}", QUESTIONS, TAKES, question, params, limit)
-        if question == "notes":
-            return self._notes_of(read, limit)
+        if question == "files":
+            return self._files_of(read, limit)
         word = "_".join(read["word"].lower().split())
         found: dict[str, dict[str, Any]] = {}
         for record in self._current():
@@ -1248,14 +1249,14 @@ class FilesConnector(Connector):
                   for row in rows[:limit]]
         return Listing(answer, None, [], len(rows) > limit, [])
 
-    def _notes_of(self, read: dict[str, Any], limit: int) -> Listing:
-        """The `notes` question: one row for each value of the header line `each`, with the values of `with` in the
+    def _files_of(self, read: dict[str, Any], limit: int) -> Listing:
+        """The `files` question: one row for each value of the header line `each`, with the values of `with` in the
         files that carry it, its key that header word, so an article admitted with it reads every file that carries
         the line. A person the line names keeps the address written beside the name: a line that gives one is under
         `written` as the file writes it, since the line as its key keeps it holds names alone."""
-        each, with_ = (_word(read[key]) or self.notes.get(key, "") for key in NOTES)
+        each, with_ = (_word(read[key]) or self.words.get(key, "") for key in WORDS)
         if not each:
-            return self._notes_with(with_, limit)
+            return self._files_with(with_, limit)
         found: dict[str, dict[str, Any]] = {}
         for record in self._current():
             beside = list(dict.fromkeys(record.keys.get(with_, []))) if with_ else []
@@ -1276,8 +1277,8 @@ class FilesConnector(Connector):
                   for row in rows[:limit]]
         return Listing(answer, None, [], len(rows) > limit, [])
 
-    def _notes_with(self, with_: str, limit: int) -> Listing:
-        """The `notes` question with no `each`: one row for each file, or each that carries the header line `with`,
+    def _files_with(self, with_: str, limit: int) -> Listing:
+        """The `files` question with no `each`: one row for each file, or each that carries the header line `with`,
         the newest first, its id the record's own, with that line's values, as written when one gives an address,
         and its date."""
         found = sorted((r for r in self._current() if not with_ or r.keys.get(with_)), key=lambda r: (r.at or "", r.id),

@@ -1,6 +1,6 @@
 # Daily watch-stander logs, instrument calibration notes, and weather routing advisories.
 kind: files
-notes: { each: instrument, with: station }
+files: { each: instrument, with: station }
 select:
   - glob: "logs/**/*.md"
     extract: facts

@@ -67,9 +67,9 @@ CRM record, the nearest close date of an open deal first,
 a tie to the larger amount. Your
 opening message says which run this is.
 
-Ask each files source for `notes` with each set to account and with set to
+Ask each files source for `files` with each set to account and with set to
 attendees: a row of your notes is one Account: line as written, with the
-Attendees: lines of its notes. For notes with no Account: line, ask `notes`
+Attendees: lines of its notes. For notes with no Account: line, ask `files`
 with each set to attendees, one row per Attendees: line.
 A name on an Account: line names an account, and so does a company in
 parentheses after an attendee. A pronoun, a title, a role in the meeting or

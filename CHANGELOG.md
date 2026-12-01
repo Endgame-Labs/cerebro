@@ -75,6 +75,8 @@ What changed in each release, newest first.
 - `record: document` in a query of facts, over MCP, the JSON API or an agent file, now finds only a record whose id is `document`. The gtm knowledge curator's first line is now `- query: { from: facts, source: local, window: all }`, and its prompt tells a document from a call's notes.
 - A curator prompt that admits by record admits with the fetch row's name as `title` and its keys as `identity`. `slack_channels` is `slack_channel` in prompts and scripts.
 - In `settings.yaml`, `daily_usd` becomes `extraction_daily_usd` and `compilation_daily_usd`. Cerebro refuses `daily_usd` as an unknown key. A script that ran `cerebro init --daily-usd` passes `--extraction-daily-usd` and `--compilation-daily-usd`.
+- In a files source's file, rename `notes:` to `files:`.
+- A curator prompt of your own that asks a files source for `notes` asks for `files` now.
 
 ## 0.1.4
 
