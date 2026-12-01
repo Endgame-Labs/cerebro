@@ -223,8 +223,9 @@ def test_init_then_a_note_then_serve_once_then_status(tmp_path: Path, stand_ins:
     assert read in passed.output, passed.output  # a folder reads all of it, and a first run its preview first
     status = run("status", "--workspace", str(workspace))
     assert status.exit_code == 0, status.output
-    assert re.search(r"^spent     today \$\d+\.\d+: extraction \$\d+\.\d+ of \$20\.00, compilation \$\d+\.\d+ of \$25\.00$",
-                     status.output, re.MULTILINE), status.output  # the flag's cap, and the default of the other
+    spent = (r"^spent     today \$\d+\.\d+: extraction \$\d+\.\d+ of \$20\.00, compilation \$\d+\.\d+ of \$25\.00\. "
+             r"Daily budgets reset at 00:00 \S+\.$")  # the flag's cap, and the default of the other
+    assert re.search(spent, status.output, re.MULTILINE), status.output
     assert "facts     2 current, from 1 record: 2 from local\n" in status.output
     if template is None:
         assert "agents    none: write one with cerebro agents new <collection>/<name>" in passed.output

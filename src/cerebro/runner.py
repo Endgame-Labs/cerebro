@@ -2603,7 +2603,7 @@ def _paused(workspace: Cerebro, layer: str, result: PassResult, error: BaseExcep
 
 def _crossed(workspace: Cerebro, layer: str, result: PassResult) -> None:
     """Keep the crossing of the cap that holds `layer`, as the first refusal met it, so a pass that ends after
-    00:00 UTC still names it."""
+    midnight still names it."""
     if (crossing := next((c for c in workspace.ledger.reached(workspace.clock()) if c["layer"] == layer),
                          None)) is not None:
         result.crossed[layer] = crossing
@@ -2620,7 +2620,7 @@ def _keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: se
     list that waits for the cap, and with `runs`, the agent runs this pass did not start. Each cap holds one kind of
     work: records for extraction, agent runs for compilation. What waits is merged by list: a list this pass tried takes
     what waits on it now, and one it did not try keeps what an earlier pass left on it. A stop at a later crossing
-    replaces the one kept, and `status` shows a count while its cap stands reached on that UTC day. A record that waits
+    replaces the one kept, and `status` shows a count while its cap stands reached on that day. A record that waits
     is kept by id, and one whose last try truly failed before the cap stopped it is kept as such, so `status` names it
     as failed still. The agent runs that wait are kept by key too: a pass that ran agents takes its own, and a run by
     hand of `writer`, the agents of one writer, takes its own for them and keeps every other writer's."""

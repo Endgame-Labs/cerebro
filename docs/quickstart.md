@@ -169,7 +169,7 @@ facts     2 current, from 1 record: 2 from local
 articles  projects: 1
 working   1 article in the working set
 ran       projects/atlas: done at 2026-11-20T06:38:14Z on glm-5p3
-spent     today $0.005: extraction $0.003 of $25.00, compilation $0.002 of $25.00
+spent     today $0.005: extraction $0.003 of $25.00, compilation $0.002 of $25.00. Daily budgets reset at 00:00 UTC.
 ...
 ```
 

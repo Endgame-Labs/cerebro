@@ -11,6 +11,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 import yaml
@@ -167,18 +168,18 @@ def test_with_no_decision_model_a_judge_check_counts_for_nothing_and_says_why() 
 
 def test_the_evaluation_layer_stops_at_its_cap_and_the_rest_of_the_run_says_why() -> None:
     suite = load(DATA / "questions.yaml")
-    kept = ledger()
+    kept = Ledger(MemoryStore(), Caps(), zone=ZoneInfo("America/Los_Angeles"))  # the workspace's day
     kept.store.append(LOG, {"day": "2026-11-17", "layer": LAYER, "usd": 0.5})
     decider = Priced()
     report = run(stand_in(), suite, decider=decider, model=RUNE, ledger=kept, cap_usd=0.5, clock=lambda: NOW)
     assert decider.asked == [] and report.calls == 0 and len(kept.store.rows(LOG)) == 1
-    assert report.stopped == ("evaluation spent $0.50 of its $0.5 cap on 2026-11-17 (UTC): its model calls wait "
-                              "for 00:00 UTC, or raise budget.evaluation_daily_usd")  # the ledger's own line
+    assert report.stopped == ("evaluation spent $0.50 of its $0.5 cap on 2026-11-17 (America/Los_Angeles): its "
+                              "model calls wait for 00:00 PST, or raise budget.evaluation_daily_usd")  # the ledger's line
     assert report.scored[0].checks[-1].passed is None and report.scored[0].checks[-1].why == report.stopped
     assert report.scored[0].checks[-1].name == "judge" and all((s.calls, s.usd) == (0, 0.0) for s in report.scored)
     assert report.score == 1.0  # the rules still score
     other_day = run(stand_in(), suite, decider=decider, model=RUNE, ledger=kept, cap_usd=0.5,
-                    clock=lambda: datetime(2026, 11, 18, 1, tzinfo=UTC))
+                    clock=lambda: datetime(2026, 11, 18, 8, tzinfo=UTC))  # midnight in Los Angeles
     assert other_day.calls == 4 and other_day.stopped == ""
 
 

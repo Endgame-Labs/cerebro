@@ -2,7 +2,8 @@
 
 Four layers spend: extraction, which turns records into facts, compilation, which writes articles, evaluation,
 which `cerebro eval` spends, and rerank, which the decision model's re-ranking of a search spends when settings turn
-it on. Each has its own cap in dollars per UTC day, set in `settings.yaml`:
+it on. Each has its own cap in dollars a day, a day that ends at midnight in the workspace's `timezone`, set in
+`settings.yaml`:
 
     budget:
       extraction_daily_usd: 5
@@ -26,7 +27,7 @@ layer's spend for a day is the sum of that day's rows.
 
 Before a model call a caller asks `check`, which refuses it past a cap; after it, `record`. Each model call of an
 agent run is checked before it starts through its `Spending`, which keeps each reply as a row the moment it comes, so
-a check in any process counts the runs under way. Past its cap a layer's calls stop until 00:00 UTC and the other
+a check in any process counts the runs under way. Past its cap a layer's calls stop until midnight and the other
 layers carry on. A call that began finishes and counts, so a day can pass a cap by what was in flight. Reads never
 touch the ledger, so they keep working. A model with no known price is refused while its layer has a cap, since it
 would count $0; with no cap it runs and is kept at $0, marked unpriced. The time is always an argument: nothing here
@@ -43,9 +44,10 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, fields
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any
 
+from .clock import stamp
 from .connector import Record
 from .errors import CerebroError
 from .facts import Extracted, Extraction, ExtractionFailed, Fact, _Hooks, held_calls
@@ -108,7 +110,7 @@ class BudgetError(CerebroError, ValueError):
 
 
 class BudgetSpent(CerebroError):
-    """A layer's spend for the UTC day has reached its cap. Its calls wait for the next day."""
+    """A layer's spend for the day has reached its cap. Its calls wait for the next day."""
 
 
 class CallRefused(BudgetSpent):
@@ -291,7 +293,7 @@ class UnpricedModel(BudgetSpent):
 
 @dataclass(frozen=True)
 class Caps:
-    """Dollars per UTC day: one cap for each layer. None means no cap."""
+    """Dollars a day: one cap for each layer. None means no cap."""
 
     extraction: float | None = None
     compilation: float | None = None
@@ -432,11 +434,13 @@ def _layer(layer: str) -> str:
 
 
 class Ledger:
-    """The day's spend of a workspace, kept in its store, held to its caps."""
+    """The day's spend of a workspace, kept in its store, held to its caps, each day ending at midnight in `zone`, the
+    workspace's own. A row keeps the day it was spent on, so a zone changed later moves no row to another day."""
 
-    def __init__(self, store: Store, caps: Caps, refused: Callable[[], None] = lambda: None):
+    def __init__(self, store: Store, caps: Caps, refused: Callable[[], None] = lambda: None, zone: tzinfo = UTC):
         self.store = store
         self.caps = caps
+        self.zone = zone
         self.refused = refused  # raises `CallRefused` once a host model calls go through refused one this pass
         self._lock = threading.Lock()
         self.recorded = 0  # the calls and runs this ledger kept the cost of: what its command paid for
@@ -454,9 +458,17 @@ class Ledger:
                     self._runs[run] = self._runs.get(run, 0.0) + usd
             self._seq = page[-1].seq
 
+    def day(self, at: datetime) -> date:
+        """The day a daily cap counts `at` toward: its date in the workspace's zone."""
+        return _utc(at).astimezone(self.zone).date()
+
+    def day_ends(self, at: datetime) -> datetime:
+        """The midnight that ends the day of `at`, 23 or 25 hours after the last on a day the zone's clocks change."""
+        return datetime.combine(self.day(at) + timedelta(days=1), time(), self.zone)
+
     def spent(self, at: datetime, layer: str | None = None) -> float:
-        """Dollars spent on the UTC day of `at`, by one layer, or by every layer with no layer."""
-        day, name = _utc(at).date().isoformat(), None if layer is None else _layer(layer)
+        """Dollars spent on the day of `at`, by one layer, or by every layer with no layer."""
+        day, name = self.day(at).isoformat(), None if layer is None else _layer(layer)
         with self._lock:
             self._read()
             return sum(usd for (d, kind), usd in self._sums.items() if d == day and (name is None or kind == name))
@@ -476,22 +488,21 @@ class Ledger:
             raise Stopped(f"serve is stopping, so no {layer} model call starts: it runs on a later pass")
         self.refused()
         cap = self.caps.of(_layer(layer))
-        day = _utc(at).date().isoformat()
+        day = self.day(at)
         if cap is None:
             return
         if model is not None and price_of(model.provider, model.model) is None:
             raise UnpricedModel(f"{model.provider} model {model.model} has no known price, so {layer} does not run "
                                 "it while a daily cap is set: pick a priced model, or remove the cap")
         if (spent := self.spent(at, layer)) >= cap:
-            raise BudgetSpent(f"{layer} spent ${spent:.2f} of its ${cap:g} cap on {day} (UTC): its model calls wait "
-                              f"for 00:00 UTC, or raise budget.{layer}_daily_usd")
+            raise BudgetSpent(f"{layer} spent ${spent:.2f} of its ${cap:g} cap on {day} ({self.zone}): its "
+                              f"model calls wait for {self.day_ends(at):%H:%M %Z}, or raise budget.{layer}_daily_usd")
 
     def reached(self, at: datetime) -> list[dict[str, Any]]:
-        """Each cap the spend of `at`'s UTC day reached: its setting, its layer, the cap, the sum at the call that
-        reached it, when that was, and when calls resume, at 00:00 UTC."""
-        day = _utc(at).date()
-        rows = [row.data for row in self.store.rows(LOG, {"day": day.isoformat()})]
-        resumes = datetime(day.year, day.month, day.day, tzinfo=UTC) + timedelta(days=1)
+        """Each cap the spend of `at`'s day reached: its setting, its layer, the cap, the sum at the call that reached
+        it, when that was, and when calls resume, at the midnight that ends the day."""
+        rows = [row.data for row in self.store.rows(LOG, {"day": self.day(at).isoformat()})]
+        resumes = stamp(self.day_ends(at))
         out = []
         for layer in LAYERS:
             cap, key = self.caps.of(layer), f"{layer}_daily_usd"
@@ -504,7 +515,7 @@ class Ledger:
                 spent += float(row.get("usd") or 0)
                 if spent >= cap:
                     out.append({"cap": key, "layer": layer, "usd": cap, "spent": round(spent, 6),
-                                "at": str(row["at"]), "resumes": resumes.isoformat().replace("+00:00", "Z")})
+                                "at": str(row["at"]), "resumes": resumes})
                     break
         return out
 
@@ -516,7 +527,7 @@ class Ledger:
         """Keep `usd` spent on `model` at `at` as a row of the log. Gives the row kept."""
         when = _utc(at)
         row: dict[str, Any] = {
-            "at": when.isoformat(timespec="seconds").replace("+00:00", "Z"), "day": when.date().isoformat(),
+            "at": stamp(when), "day": self.day(when).isoformat(),
             "layer": _layer(layer), "usd": usd, "provider": model.provider, "model": model.model, "run": run,
         }
         if price_of(model.provider, model.model) is None:
