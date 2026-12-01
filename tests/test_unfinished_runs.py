@@ -60,15 +60,14 @@ def passes(space: Workspace, run: Logged, n: int, raise_at: int | None = None) -
 
 
 def test_a_part_that_failed_fails_its_article_and_the_one_more_try_runs_every_part(tmp_path: Path) -> None:
-    """Nothing of the article lands, and its one more try in the period runs every part again. The article agent,
-    whose drafts came back as they were, does not run."""
+    """Nothing of the article lands, and its one more try in the period runs it whole."""
     space = composed(tmp_path)
     run = Unfinished(space, RISKS, "things/b")
     first, second, *_ = passes(space, run, 6)
     assert list(first.failed) == [f"{COMPOSER} on things/b"] and first.compiled == ["things/a"]
     assert not [line for line in first.warnings if "runs again" in line]
     assert second.compiled == ["things/b"]
-    assert run.tries == {f"{who} on {article}": 1 for who in (RISKS, PEOPLE) for article in ("things/a", "things/b")
+    assert run.tries == {f"{who} on {article}": 1 for who in (RISKS, PEOPLE, COMPOSER) for article in ("things/a", "things/b")
                          } | {f"{RISKS} on things/b": 2, f"{PEOPLE} on things/b": 2}
 
 

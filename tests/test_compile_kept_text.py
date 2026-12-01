@@ -160,7 +160,8 @@ def test_empty_output_keeps_text(tmp_path: Path, body: str) -> None:
 # -- kept text, and facts a person or a source takes back ------------------------------------------------------------
 
 
-EVIDENCE = "---\nevidence:\n  - query: { from: facts, source: notes, window: last_365_days }\nheartbeat: [change]\n---\n\n"
+PART = "---\nevidence:\n  - query: { from: facts, source: notes, window: last_365_days }\n---\n\n"
+EVIDENCE = PART.replace("\n---", "\nheartbeat: [change]\n---")
 PUMP = "The pump in hall two failed on Monday."
 
 
@@ -216,7 +217,7 @@ class Facts:
 
 
 WRITER = EVIDENCE + "# Instructions\n\nWrite it.\n\n# Output\n\n## Summary\n"
-RISKS = EVIDENCE + "# Instructions\n\nDraft it.\n\n# Output\n\n## Risks\n"
+RISKS = PART + "# Instructions\n\nDraft it.\n\n# Output\n\n## Risks\n"
 
 
 @pytest.mark.parametrize("how", ["retracted", "removed"])
@@ -282,7 +283,7 @@ def test_a_writers_text_is_never_cut_as_it_lands_even_a_line_that_cites_a_fact_t
 
 
 def test_a_draft_that_stood_while_another_lands_loses_a_line_whose_fact_a_person_took_back(tmp_path: Path) -> None:
-    pump_only = EVIDENCE.replace("window: last_365_days", "record: n0")  # it has nothing new to say once n0 goes
+    pump_only = PART.replace("window: last_365_days", "record: n0")  # it has nothing new to say once n0 goes
     files = {"briefs/article.md": JOINED, "briefs/subagents/risks.md": pump_only + "# Instructions\n\nDraft it.\n\n"
              "# Output\n\n## Risks\n", "briefs/subagents/people.md": RISKS.replace("## Risks", "## People")}
     space = Facts(tmp_path, files, "briefs/alder", run=Drafts)
@@ -353,8 +354,8 @@ def test_a_weekly_writer_runs_on_the_next_pass_once_a_caller_takes_back_a_fact_i
     if how.startswith("out of"):  # it reads the newest fact alone
         weekly = weekly.replace("window: last_365_days", "limit: 1")
     if "subagent" in how:
-        files = {"briefs/article.md": JOINED.replace("[risks, people]", "[risks]"),
-                 "briefs/subagents/risks.md": weekly + RISKS[len(EVIDENCE):]}
+        files = {"briefs/article.md": JOINED.replace("[risks, people]", "[risks]\nheartbeat: [weekly]"),
+                 "briefs/subagents/risks.md": weekly.replace("heartbeat: [weekly]\n", "") + RISKS[len(PART):]}
         article, agent, part = "briefs/alder", "briefs/article", "briefs/subagents/risks"
     else:
         files, article = {"reports/weekly.md": weekly + WRITER[len(EVIDENCE):]}, "reports/weekly"

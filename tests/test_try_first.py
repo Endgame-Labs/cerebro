@@ -637,8 +637,8 @@ def test_what_people_asked_is_shown_and_facts_read_through_tools_keep_a_run_fres
 # -- the composer's own reasons, the forms an article is named by, and the lines around the commands ------------------
 
 
-def test_a_part_left_by_a_subagent_no_longer_listed_makes_its_composer_stale(tmp_path: Path,
-                                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_edit_that_takes_a_subagent_off_its_article_makes_every_part_left_stale(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."))
     (tmp_path / "agents" / "things" / "subagents").mkdir()
     (tmp_path / "agents" / "things" / "subagents" / "risks.md").write_text(RISKS)
@@ -649,9 +649,8 @@ def test_a_part_left_by_a_subagent_no_longer_listed_makes_its_composer_stale(tmp
     assert w.run("agents", "run", "things/article", "alpha").exit_code == 0
     (tmp_path / "agents" / "things" / "article.md").write_text(joined.replace("[risks, people]", "[risks]"))
     w.model = Refuses()
-    dry = w.run("compile", "--dry-run")  # the next pass: compile --article runs every part though fresh
-    assert dry_rows(dry.output)[("things/alpha", "things/article")] == "stale", dry.output
-    assert "things/subagents/people left a part on it, and no agent lists it now" in dry.output, dry.output
+    dry = w.run("compile", "--dry-run")  # the next pass runs every part, and the part of people goes
+    assert dry_rows(dry.output)[("things/alpha", "things/subagents/risks")] == "stale", dry.output
 
 
 def test_dry_run_refuses_what_compile_refuses_and_compile_alone_is_unchanged(
@@ -792,23 +791,43 @@ def test_compile_dry_run_on_a_composed_article_says_what_compile_then_does(tmp_p
     assert len(asked) == 2, out
 
 
-@pytest.mark.parametrize(("heartbeat", "moved", "who"), [("[weekly]", False, "things/article"),
-                                                         ("[manual]", True, "things/subagents/risks")])
+@pytest.mark.parametrize(("heartbeat", "moved", "who"), [("[weekly]", False, ["things/subagents/risks", "things/article"]),
+                                                         ("[manual]", True, [])])
 def test_a_dry_run_says_which_agents_of_an_article_built_from_parts_the_pass_then_runs(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, heartbeat: str, moved: bool, who: str) -> None:
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, heartbeat: str, moved: bool, who: list[str]) -> None:
     w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."))
     (tmp_path / "agents" / "things" / "subagents").mkdir()
     (tmp_path / "agents" / "things" / "subagents" / "risks.md").write_text(RISKS)
     (tmp_path / "agents" / "things" / "article.md").write_text(
         f"---\nsubagents: [risks]\nheartbeat: {heartbeat}\n---\n\nA brief on each thing.\n\n# Instructions\n\nWrite it.\n")
     agrees(w, tmp_path, "serve", "--once")  # its first build
-    w.hands.at += timedelta(days=7)  # a week on: a weekly article agent's week, with nothing new for its part
+    w.hands.at += timedelta(days=7)  # a week on: a weekly article's week, with nothing new for its part
     if moved:
         w.extraction.extract(note("n2", "The budget is set."))  # its part's evidence moved
     out, asked = agrees(w, tmp_path, "serve", "--once")
     assert {(article, agent) for article, agent in asked if article.startswith("things/")} == {
-        ("things/alpha", who), ("things/beta", who)}, out
+        (article, agent) for article in ("things/alpha", "things/beta") for agent in who}, out
     assert "not known" not in dry_rows(out).values(), out  # a manual article agent never runs in a pass
+
+
+class FailsOwn(Counts):
+    """A model whose article agent's run fails, and whose subagents' runs return their drafts."""
+
+    def run(self, agent: Agent, evidence: list[Evidence], tools: list[Callable[..., Any]], budget: Budget) -> Run:
+        return Fails().run(agent, evidence, tools, budget) if agent.subagents else super().run(agent, evidence, tools,
+                                                                                               budget)
+
+
+def test_a_dry_run_says_an_article_built_from_parts_waits_after_its_run_failed_as_the_pass_does(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."))
+    (tmp_path / "agents" / "things" / "subagents").mkdir()
+    (tmp_path / "agents" / "things" / "subagents" / "risks.md").write_text(RISKS)
+    (tmp_path / "agents" / "things" / "article.md").write_text(COMPOSER)
+    w.model = FailsOwn(w.hands, tmp_path)
+    w.run("serve", "--once")  # its drafts came back, and its article agent's run failed
+    out, asked = agrees(w, tmp_path, "serve", "--once")
+    assert asked == set() and dry_rows(out)[("things/alpha", "things/article")] == "waiting", out
 
 
 def test_a_whole_dry_run_says_what_a_pass_then_does(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

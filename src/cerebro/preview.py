@@ -33,8 +33,10 @@ from .compile import (
     FAILED_WAIT,
     FAILED_WAIT_MOST,
     CompileError,
+    _backs_off,
     _drafts,
     _failing,
+    _files,
     _inbox,
     _inputs,
     _last_sets,
@@ -49,11 +51,9 @@ from .compile import (
     _Writes,
     due,
     fixed,
-    forced,
     material_key,
     targets,
     unmoved,
-    wakes,
 )
 from .curate import (
     Curated,
@@ -77,7 +77,6 @@ from .runner import (
     _release,
     curators_due,
     due_articles,
-    forced_agents,
     hold,
     ready_by_hand,
     waits_after,
@@ -439,7 +438,8 @@ def _single(workspace: Cerebro, reading: _Reading, agent: Agent, article: str) -
 def _subagent(workspace: Cerebro, reading: _Reading, sub: Agent, composer: Agent, article: str) -> Shown:
     writers = [composer.id, *composer.subagent_ids]
     evidence = reading.gather(sub, article, writers) + _inbox(reading.store, sub, article)
-    read = _stamp_of(digest(sub, evidence + _read_before(reading.lookup, reading.store, sub, article)), composer.context)
+    read = _stamp_of(digest(sub, evidence + _read_before(reading.lookup, reading.store, sub, article)),
+                     _files(composer, _subagents(composer, workspace.agents)))
     tools = reading.tools(sub) + _Writes(article, reading.store, sub.id).tools()
     out = _sent(workspace, reading, _part_of(sub, composer, article, workspace.root), evidence, tools, read)
     return out
@@ -456,8 +456,8 @@ def _composer(workspace: Cerebro, reading: _Reading, composer: Agent, article: s
     lead = reading.gather(composer, article, writers) + _inbox(store, composer, article)
     kept = store.state(material_key(article)) or {}
     held = [dict(kept.get(sub.id) or {}) for sub in subs]
-    read = _stamp_of(digest(composer, lead + _read_before(reading.lookup, store, composer, article)),
-                     *_returned(subs, held))
+    read = _stamp_of(_stamp_of(digest(composer, lead + _read_before(reading.lookup, store, composer, article)),
+                               _files(composer, subs)), *_returned(subs, held))
     words = prompts.fill("composer", workspace.root, drafts=DRAFTS) + "\n\n" + composer.prompt
     tools = reading.tools(composer) + _Writes(article, store, composer.id).tools()
     out = _sent(workspace, reading, replace(composer, target=article, prompt=words), [_drafts(subs, held), *lead], tools,
@@ -535,7 +535,7 @@ class Stale:
         return sum(row.status == status for row in self.rows)
 
 
-def _hold(workspace: Any, agent: Agent, article: str, by_hand: bool) -> Callable[[list[str]], str] | None:
+def _hold(workspace: Any, agent: Agent, article: str, by_hand: bool) -> Callable[[], str] | None:
     return None if by_hand else cooling(workspace, agent, article, cadence=False)
 
 
@@ -576,10 +576,10 @@ def _capped(reading: _Reading, agent: Agent, row: Row) -> Row:
     return row
 
 
-def _served(reading: _Reading, agent: Agent, article: str, moved: list[str], why: str) -> str:
+def _served(reading: _Reading, agent: Agent, article: str, why: str) -> str:
     """`why` a stale run runs on the next pass, with what a running `serve` does instead when the workspace's
     `schedule.articles` would hold it there, as `serve --once` does not."""
-    held = cooling(reading.overlay, agent, article)(moved)
+    held = cooling(reading.overlay, agent, article)()
     return f"{why}; {SERVE_HOLDS}{held.removeprefix(COOLING)}" if held else why
 
 
@@ -601,8 +601,7 @@ def _single_stale(reading: _Reading, agent: Agent, article: str, by_hand: bool, 
     if woke:
         return [_capped(reading, agent, replace(row, why=cause or woke))]
     cause = _cause(overlay, agent, article)
-    return [_capped(reading, agent, replace(row, why=cause if by_hand else _served(reading, agent, article, [agent.id],
-                                                                                    cause)))]
+    return [_capped(reading, agent, replace(row, why=cause if by_hand else _served(reading, agent, article, cause)))]
 
 
 def _composer_stale(reading: _Reading, composer: Agent, article: str, by_hand: bool, woke: str = "") -> list[Row]:
@@ -615,40 +614,40 @@ def _composer_stale(reading: _Reading, composer: Agent, article: str, by_hand: b
     parts = [reading.gather(sub, article, writers) + _inbox(store, sub, article) for sub in subs]
     if (unknown := _unknown(reading, article, [*(sub.id for sub in subs), *([composer.id] if instructed else [])])):
         return unknown
-    stamps = [_stamp_of(digest(sub, read + _read_before(reading.lookup, store, sub, article)), composer.context)
+    files = _files(composer, subs)
+    stamps = [_stamp_of(digest(sub, read + _read_before(reading.lookup, store, sub, article)), files)
               for sub, read in zip(subs, parts)]
     kept = store.state(material_key(article)) or {}
     held = [dict(kept.get(sub.id) or {}) for sub in subs]
-    own = _stamp_of(digest(composer, lead + _read_before(reading.lookup, store, composer, article)),
-                    *_returned(subs, held))
-    now, taken = workspace.clock(), article in reading.taken_back.get(composer.id, [])
-    ids = True if by_hand else forced_agents(overlay, composer, article, bool(woke), taken,  # type: ignore[arg-type]
-                                             False)  # as compile --article and a pass run it
-    rows = [_row(article, sub.id, due(sub, article, store, stamps[n], now, scheduled=forced(sub, ids),
-                                   fresh=not wakes(sub, (), held[n].get("digest") != stamps[n]), by_hand=by_hand))
-            for n, sub in enumerate(subs)]
+    own_read = _stamp_of(digest(composer, lead + _read_before(reading.lookup, store, composer, article)), files)
+    taken = article in reading.taken_back.get(composer.id, [])
+    moves = [held[n].get("digest") != stamps[n] for n in range(len(subs))]
+    own_moved = instructed and store.state(_read(composer, article)) != _stamp_of(own_read, *_returned(subs, held))
+    every = bool(woke) or by_hand or taken or (any(moves) or own_moved) and bool(store.state(_failing(composer, article)))
+    rows = [Row(article, "stale" if every or moves[n] else "fresh", sub.id) for n, sub in enumerate(subs)]
     if instructed:
-        moved = store.state(_read(composer, article)) != own
-        rows.append(_row(article, composer.id, due(composer, article, store, own, now, by_hand=by_hand,
-                                                scheduled=forced(composer, ids), fresh=not wakes(composer, (), moved))))
-        if rows[-1].status == "fresh" and "change" in composer.heartbeat and any(row.status == "stale"
-                                                                                 for row in rows[:-1]):
+        rows.append(Row(article, "stale" if every or own_moved else "fresh", composer.id))
+        if rows[-1].status == "fresh" and any(row.status == "stale" for row in rows[:-1]):
             rows[-1] = Row(article, "not known", composer.id, UNKNOWN_OWN)
     current = store.article(article)
     order = [s.by for s in (current.compilations if current is not None else []) if s.by in writers]
     regrouped = _regrouped(store, composer, article, subs, held, order, instructed, workspace.agents)
     moved = [row.agent for row in rows if row.status == "stale"]
     hold = None if woke or taken else _hold(overlay, composer, article, by_hand)
-    if moved and not regrouped and hold is not None and (why := hold(moved)):
+    waits = "" if woke or by_hand else _backs_off(store, composer, article, _stamp_of(*stamps, own_read),
+                                                  workspace.clock())
+    if moved and not regrouped and hold is not None and (why := hold()):
         rows = [Row(article, "cooling down", row.agent, why.removeprefix(COOLING))
                 if row.status == "stale" else row for row in rows]
+    elif moved and waits:  # its run failed on all it reads now: it waits as a writer's does
+        rows = [Row(article, "waiting", row.agent, waits) if row.status == "stale" else row for row in rows]
     cause = woke or _cause(overlay, composer, article)
     if moved and not woke and not by_hand and not regrouped:
-        cause = _served(reading, composer, article, moved, cause)
+        cause = _served(reading, composer, article, cause)
     found = {sub.id: sub for sub in [*subs, composer]}
     rows = [_capped(reading, found[row.agent], replace(row, why=cause)) if row.status == "stale" else row
             for row in rows]
-    if regrouped and not any(row.status == "stale" for row in rows):
+    if regrouped and not any(row.status in ("stale", "waiting") for row in rows):
         rows = [row for row in rows if row.agent != composer.id] + [Row(article, "stale", composer.id, regrouped)]
     return rows
 

@@ -648,7 +648,7 @@ def _agent_text(id: str) -> str:
     if name == "curator":
         return CURATOR.format(collection=collection)
     if name.startswith("subagents/"):
-        return f"---\n{MANUAL}---\n{PROMPT}"
+        return f"---\n{FACTS}---\n{PROMPT}"
     hint = SUBAGENTS_HINT if name == "article" else ""
     return f"---\n{hint}{FACTS}{MANUAL}---\n{PROMPT}{OUTPUT}"
 

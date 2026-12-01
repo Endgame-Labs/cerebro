@@ -25,7 +25,7 @@ from cerebro.run import AgentRun, Run, Usage
 SUBAGENT_FAILED = "a subagent's run failed, so nothing of the article's run lands"
 COMPOSER = ("---\nsubagents: [{subs}]\n---\n\nA brief on one thing.\n\n# Composing\n\n"
             "Write a verdict from what the subagents returned, or hand in nothing new when it says it all.\n")
-SUB = ("---\nevidence:\n  - query: {{ from: facts, source: notes }}\nheartbeat: [change]\n---\n\n# Instructions\n\n"
+SUB = ("---\nevidence:\n  - query: {{ from: facts, source: notes }}\n---\n\n# Instructions\n\n"
        "Draft it.\n\n# Output\n\n## {heading}\n")
 WRITER = ("---\nevidence:\n  - query: { from: facts, source: notes }\nheartbeat: [change]\n---\n\n"
           "# Output\n\n## Summary\n")

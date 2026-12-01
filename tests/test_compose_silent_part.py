@@ -105,8 +105,8 @@ def test_a_kept_part_lands_with_the_time_its_text_was_written(tmp_path: Path) ->
     compile_article(composer, agent_run=timed(risks={"Risks": "Risks one [^r0]."}, people={"People": "People one [^r0]."}),
                     this=ARTICLE, **common)
     now[0] = datetime(2026, 11, 1, 10, tzinfo=UTC)
-    again(tmp_path, "people")
-    compile_article(composer, agent_run=timed(people=""), this=ARTICLE, **common)
+    again(tmp_path, "people")  # an edit runs every part
+    compile_article(composer, agent_run=timed(risks={"Risks": "Risks one [^r0]."}, people=""), this=ARTICLE, **common)
     now[0] = datetime(2026, 11, 1, 11, tzinfo=UTC)
     again(tmp_path, "risks", "people")
     compile_article(composer, agent_run=timed(risks={"Risks": "Risks two [^r0]."}, people=""), this=ARTICLE, **common)

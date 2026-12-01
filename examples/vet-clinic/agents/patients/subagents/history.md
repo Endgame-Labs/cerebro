@@ -1,7 +1,6 @@
 ---
 evidence:
   - facts: { about: this }
-heartbeat: [change, manual]
 ---
 
 # Instructions

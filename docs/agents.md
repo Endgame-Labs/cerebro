@@ -217,7 +217,7 @@ projects/atlas is a new article in the working set.
 
 ## Build an article from parts
 
-An `article.md` can hand each part of the article to a subagent of its own. Each subagent drafts its part from its own evidence, and only a part whose evidence changed runs again:
+An `article.md` can hand each part of the article to a subagent of its own. Each subagent drafts its part from its own evidence:
 
 ```markdown
 ---
@@ -234,9 +234,14 @@ A team article is a briefing for someone about to work with the team.
 Write the briefing from the drafts, the most serious risk first. Say each thing once.
 ```
 
-The text before the first level-one heading is what every subagent is told. The `article.md` is a writer like any other: it takes a writer's keys but `rendered`, its subagents' drafts are part of its evidence, and it and each subagent run on their own heartbeats. When it has nothing to write, its last text stands, or the drafts land in order if it has none.
+The text before the first level-one heading is what every subagent is told. The `article.md` is a writer like any other: it takes a writer's keys but `rendered`, and its subagents' drafts are part of its evidence. When it has nothing to write, its last text stands, or the drafts land in order if it has none.
 
-With no instructions of its own, no model runs. The drafts land in order, each under its subagent's name, so `risks.md` writes "Risks", and a key only a model reads, such as `evidence` or `heartbeat`, is an error.
+The article runs as one writer, on the heartbeat in its `article.md`. A subagent's file takes no `heartbeat:`.
+
+- **On `change`,** each part whose evidence changed runs. The article agent then runs when a draft or its own evidence changed.
+- **On its schedule, after you edit any of its agent files, when it tries again after a failure, or when you run it by hand,** every part runs, then the article agent.
+
+With no instructions of its own, no model runs. The drafts land in order, each under its subagent's name, so `risks.md` writes "Risks", and a key only a model reads, such as `evidence` or `model`, is an error.
 
 ## Article fields
 

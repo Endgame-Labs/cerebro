@@ -18,6 +18,7 @@ from cerebro.caller import Caller
 from cerebro.compile import DRAFTS, CompileError, CompileRefused, compile_article, targets
 from cerebro.fakes import FakeExtraction, MemoryStore, ScriptedRun
 from cerebro.lookup import StoreLookup
+from cerebro.records import Proposal, propose
 from cerebro.run import AgentRun, Run
 from cerebro.workspace import Workspace
 
@@ -249,13 +250,6 @@ def test_a_part_a_composer_hands_in_as_its_subagent_returned_it_keeps_its_scores
     # once, as returned
     assert body(compiled.article) == ("## Risks\n\nRisks one [^r0].[^unsupported]\n\n## Verdict\n\nAlder holds [^r0]."
                                       "[^unsupported]\n\n[^unsupported]: Not fully backed by the facts it cites.")
-    risks = tmp_path / "agents/briefs/subagents/risks.md"
-    risks.write_text(risks.read_text() + "\nSay more.\n")  # risks alone runs again, returning what it did before
-    decider.asked.clear()
-    agents = workspace(tmp_path, {})
-    compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", decider=decider, **common,
-                    subagents=list(agents.values()))
-    assert [[s["sentence"] for s in state["passage"]] for state, _ in decider.asked] == [["Risks one."]]
 
 
 def test_an_agent_with_subagents_and_no_instructions_of_its_own_joins_their_content_with_no_model(
@@ -284,19 +278,25 @@ def test_an_agent_with_subagents_and_no_instructions_of_its_own_joins_their_cont
         "heading Risks" in seen["Risks"]
     assert {row.data["target"] for row in store.rows("agent-runs")} == {"briefs/alder"}
     assert compile_article(composer, agent_run=run, this="briefs/alder", **common).skipped
-    reordered = replace(composer, subagents=["people", "risks"],
-                        subagent_ids=["briefs/subagents/people", "briefs/subagents/risks"])
+    (tmp_path / "agents/briefs/article.md").write_text(JOINED.replace("[risks, people]", "[people, risks]"))
+    agents = workspace(tmp_path, {})
+    reordered = agents["briefs/article"]
     run.ran.clear()
     again = compile_article(reordered, agent_run=run, this="briefs/alder", **common,
                             subagents=list(agents.values()))
-    assert run.ran == [] and [s.heading for s in again.article.compilations] == ["People", "Risks"]  # no run, no judge
+    assert sorted(run.ran) == ["briefs/subagents/people", "briefs/subagents/risks"]  # an edit runs every part
+    assert [s.heading for s in again.article.compilations] == ["People", "Risks"]
     assert compile_article(reordered, agent_run=run, this="briefs/alder", **common,
                            subagents=list(agents.values())).skipped
 
 
-def test_only_a_subagent_whose_evidence_moved_runs_again_and_the_others_parts_stand_as_they_were(
+def test_only_a_subagent_whose_evidence_moved_runs_again_and_an_edit_to_any_file_of_the_article_runs_every_part(
         tmp_path: Path) -> None:
-    agents, store, _items, common = briefs(tmp_path, JOINED)
+    _, store, _items, common = briefs(tmp_path, JOINED)
+    risks_file = tmp_path / "agents" / "briefs" / "subagents" / "risks.md"
+    agents = workspace(tmp_path, {"briefs/subagents/risks.md": part("Risks").replace("items", "risks")})
+    found = ["Alder may churn."]  # what risks reads, and no other part
+    common["functions"]["risks"] = lambda: [{"id": f"r{n}", "text": text} for n, text in enumerate(found)]
     calls = {"risks": 0, "people": 0}
 
     def draft(name: str, heading: str) -> ScriptedRun:
@@ -310,20 +310,23 @@ def test_only_a_subagent_whose_evidence_moved_runs_again_and_the_others_parts_st
     composer = agents["briefs/article"]
     compile_article(composer, agent_run=run, this="briefs/alder", **common)
     people = next(s for s in store.article("briefs/alder").compilations if s.heading == "People")
-    risks_file = tmp_path / "agents" / "briefs" / "subagents" / "risks.md"
-    risks_file.write_text(risks_file.read_text() + "\nSay more.\n")  # its file moved, so it alone is due
+    found.append("Its sponsor left.")  # its evidence moved, so it alone is due
     run.ran.clear()
     compile_article(composer, agent_run=run, this="briefs/alder", **common)
     assert run.ran == ["briefs/subagents/risks"] and calls == {"risks": 2, "people": 1}
     assert body(store.article("briefs/alder")) == "## Risks\n\nRisks 2 [^r0].\n\n## People\n\nPeople 1 [^r0]."
     assert next(s for s in store.article("briefs/alder").compilations if s.heading == "People") == people
+    risks_file.write_text(risks_file.read_text() + "\nSay more.\n")  # one file of the article edited: every part runs
+    run.ran.clear()
+    compile_article(composer, agent_run=run, this="briefs/alder", **common)
+    assert sorted(run.ran) == ["briefs/subagents/people", "briefs/subagents/risks"]
     run.ran.clear()
     compile_article(composer, agent_run=run, this="briefs/alder", **common, scheduled=True)  # by hand: every one
     assert sorted(run.ran) == ["briefs/subagents/people", "briefs/subagents/risks"]
     run.ran.clear()
     compile_article(composer, agent_run=run, this="briefs/alder", **common, scheduled=True, only="briefs/subagents/people")
     assert run.ran == ["briefs/subagents/people"]  # one subagent by hand: that one alone
-    assert body(store.article("briefs/alder")).startswith("## Risks\n\nRisks 3 [^r0].")
+    assert body(store.article("briefs/alder")).startswith("## Risks\n\nRisks 4 [^r0].")
 
 
 def test_an_agent_with_instructions_of_its_own_runs_after_its_subagents_on_their_content_and_its_own_evidence(
@@ -343,11 +346,15 @@ def test_an_agent_with_instructions_of_its_own_runs_after_its_subagents_on_their
     run = ByAgent({**drafts, "briefs/article": sets})
     composer = agents["briefs/article"]
     assert composer.own == "# Composing\n\nWrite a verdict."
+    propose(_store, Proposal("p_1", "article.instruct", "briefs/alder", Caller("dana", "person"), "2026-11-16T09:00:00Z",
+                             {"text": "Lead with the renewal."}, status="accepted", decided_by=Caller("dana", "person")))
     compiled = compile_article(composer, agent_run=run, this="briefs/alder", **common)
-    assert run.ran[-1] == "briefs/article" and DRAFTS in seen["composer"]
-    assert "### People, from briefs/subagents/people" in seen["composer"] and "People returned [^r0]." in seen["composer"]
+    evidence = seen["composer"].split("<evidence>")[-1].partition("</evidence>")[0]
+    assert run.ran[-1] == "briefs/article" and DRAFTS in evidence
+    assert "### People, from briefs/subagents/people" in evidence and "People returned [^r0]." in evidence
     assert "Write a verdict." in seen["composer"] and "Write a verdict." not in drafts_prompt(run, agents, common)
-    assert "Alder renews in March." in seen["composer"]  # its own evidence, beside the drafts
+    assert "Alder renews in March." in evidence  # its own evidence, beside the drafts
+    assert "Lead with the renewal." in evidence  # what a caller told the article, as a writer is told it
     assert [(s.heading, s.by, s.whole) for s in compiled.article.compilations] == [
         ("briefs/article", "briefs/article", True)]
     assert body(compiled.article) == "## Verdict\n\nAlder holds [^r0]. It renews in March [^t0]."
@@ -1047,12 +1054,12 @@ def test_a_renamed_or_removed_subagents_part_and_material_go_when_the_article_la
                         subagents=list(agents.values()))
     assert body(store.article("briefs/alder")) == "## Threats\n\nNew risks [^r0].\n\n## People\n\nP [^r0]."
     assert set(store.state(material_key("briefs/alder"))) == {"briefs/subagents/threats", "briefs/subagents/people"}
-    (folder / "article.md").write_text(JOINED.replace("[risks, people]", "[people]"))  # nothing re-runs: still due
+    (folder / "article.md").write_text(JOINED.replace("[risks, people]", "[people]"))  # the part it left out goes
     agents = workspace(tmp_path, {})
     run.ran.clear()
     compiled = compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common,
                                subagents=list(agents.values()))
-    assert not compiled.skipped and run.ran == [] and body(compiled.article) == "## People\n\nP [^r0]."
+    assert run.ran == ["briefs/subagents/people"] and body(compiled.article) == "## People\n\nP [^r0]."
     assert set(store.state(material_key("briefs/alder"))) == {"briefs/subagents/people"}
 
 
@@ -1170,12 +1177,9 @@ def test_an_instructed_agent_may_cite_what_a_subagent_that_did_not_run_this_pass
                                                    calls=[("query", {"source": "facts"})]),
             "briefs/article": ScriptedRun(lambda p: f"## Verdict\n\nR [^r0]. {fact.text} [^{fact.id}]")}
     first = compile_article(agents["briefs/article"], agent_run=ByAgent(runs), this="briefs/alder", **common)
-    risks = tmp_path / "agents/briefs/subagents/risks.md"
-    risks.write_text(risks.read_text() + "\nSay more.\n")  # risks alone runs again
-    agents = workspace(tmp_path, {})
     run = ByAgent(runs)
     again = compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common,
-                            subagents=list(agents.values()))
+                            only="briefs/subagents/risks")  # risks alone runs again
     assert run.ran == ["briefs/subagents/risks", "briefs/article"]
     for compiled in (first, again):
         assert fact.id in [c.id for c in compiled.article.compilations[-1].citations]
@@ -1222,7 +1226,7 @@ def test_instructions_taken_out_and_put_back_word_for_word_run_again(tmp_path: P
         run = ByAgent(runs)
         compiled = compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common,
                                    subagents=list(agents.values()))
-    assert run.ran == ["briefs/article"] and body(compiled.article) == "Verdict [^r0]."
+    assert run.ran[-1] == "briefs/article" and body(compiled.article) == "Verdict [^r0]."
 
 
 def test_a_join_that_lands_records_a_run_row_that_says_it_joined_with_no_model(tmp_path: Path) -> None:

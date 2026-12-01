@@ -1249,7 +1249,7 @@ def agents_list(root: Path | None, as_json: bool) -> None:
         return
     for row in data["agents"]:
         last = f"  last run {row['last_run']}" if row["last_run"] else ""
-        beat = ", ".join(row["heartbeat"]) or ("its subagents'" if row["role"] == "composer" else "none")
+        beat = ", ".join(row["heartbeat"]) or "its article's"  # a subagent runs when its article does
         _echo(f"{row['id']}  {row['role']} of {row['target']}  heartbeat {beat}{last}")
     for line in data["refused"]:
         _echo(f"refused  {line}")
@@ -1742,8 +1742,8 @@ def archive(articles: tuple[str, ...], root: Path | None) -> None:
                    "serve --once, would run, and run and write nothing.")
 @_refusing
 def compile(article: str | None, root: Path | None, dry_run: bool) -> None:
-    """Rebuild one article now, with the agent that writes it, or each article of a collection, when what it reads
-    moved. The article is named by its id or its path under articles/, a collection by its folder."""
+    """Rebuild one article now, every part of it, whether or not what it reads moved, or each article of a collection.
+    The article is named by its id or its path under articles/, a collection by its folder."""
     if article is not None and not article:
         raise click.UsageError("Invalid value for '--article': give an article's id, its path under articles/, or a "
                                "collection's folder")

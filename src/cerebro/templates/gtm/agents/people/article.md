@@ -2,6 +2,7 @@
 subagents:                       # files under subagents/ beside this one, in article order; each part reads the evidence its own file lists
   - overview
   - activity
+heartbeat: [change, manual]
 ---
 
 A person article is a briefing for someone about to meet them. Lead with what

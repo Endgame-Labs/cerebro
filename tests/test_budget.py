@@ -255,7 +255,7 @@ def test_a_subagent_that_names_no_model_counts_toward_the_cap_at_the_settings_mo
     (tmp_path / "settings.yaml").write_text("budget: { compilation_daily_usd: 5 }\n")  # it compiles on glm-5p3
     (agents / "weekly.md").write_text("---\nmodel: { provider: fireworks, model: glm-5p3-flash }\nsubagents: [risks]\n"
                                       "---\n\nA weekly brief.\n\n# Composing\n\nJoin the parts.\n")
-    (agents / "subagents" / "risks.md").write_text("---\nheartbeat: [change]\n---\n\nName the risks.\n\n# Output\n\n## Risks\n")
+    (agents / "subagents" / "risks.md").write_text("---\n---\n\nName the risks.\n\n# Output\n\n## Risks\n")
     with Cerebro(tmp_path, store=MemoryStore(), agent_run=Reads(lambda p: "A risk."), trusted=True,
                  clock=lambda: NOON) as workspace:
         workspace.compile(workspace.agent("reports/weekly"))

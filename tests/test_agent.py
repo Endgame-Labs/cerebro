@@ -50,7 +50,7 @@ def test_every_gtm_template_agent_file_loads_into_a_typed_record_with_nothing_dr
                                      "accounts/subagents/stakeholders", "accounts/subagents/work-streams"]
     assert [by[s].output for s in accounts.subagent_ids] == [["Overview"], ["Opportunities"], ["Stakeholders"],
                                                              ["Work streams"]]
-    assert by["accounts/subagents/work-streams"].composers == ["accounts/article"] and accounts.heartbeat == []
+    assert by["accounts/subagents/work-streams"].composers == ["accounts/article"] and accounts.heartbeat == ["change", "manual"]
     assert accounts.context.startswith("An account article") and accounts.own == ""  # it joins, with no model
     assert by["risk-radar/article"].own.startswith("# Composing")  # it runs, after its subagents
     assert by["people/subagents/activity"].output == ["Recent activity"]
@@ -171,7 +171,7 @@ def test_an_agent_with_subagents_resolves_them_and_runs_only_with_instructions_o
     (tmp_path / "board" / "deck.md").write_text("---\nsubagents: [risks]\nevidence:\n  - facts: {}\ntools: [query]\n"
                                                 "heartbeat: [weekly]\n---\nShared.\n\n# Composing\n\nWrite the deck."
                                                 "\n\n# Output\n\n## Lead\n")
-    (tmp_path / "board" / "subagents" / "risks.md").write_text("---\nheartbeat: [change]\n---\nbody")
+    (tmp_path / "board" / "subagents" / "risks.md").write_text("---\n---\nbody")  # a part may set nothing
     agents, refused = load_agents(tmp_path)
     assert refused == []
     stray = next(a for a in agents if a.id == "briefs/subagents/stray")
@@ -179,7 +179,7 @@ def test_an_agent_with_subagents_resolves_them_and_runs_only_with_instructions_o
         "agents/briefs/subagents/stray.md: no composer lists it, so it does not run: list stray under subagents: in "
         "agents/briefs/article.md, where its heading goes")]
     joins = next(a for a in agents if a.id == "briefs/article")
-    assert (joins.own, joins.context, joins.heartbeat, joins.warnings) == ("", "Shared.", [], [])
+    assert (joins.own, joins.context, joins.heartbeat, joins.warnings) == ("", "Shared.", ["change"], [])
     deck = next(a for a in agents if a.id == "board/deck")
     assert (deck.role, deck.target, deck.subagent_ids) == ("composer", "board/deck", ["board/subagents/risks"])
     assert deck.own == "# Composing\n\nWrite the deck." and deck.output == ["Lead"] and deck.context == "Shared."
@@ -194,7 +194,7 @@ def test_two_subagents_under_one_heading_refuse_their_agent_and_name_both_files(
     (tmp_path / "briefs" / "subagents").mkdir(parents=True)
     (tmp_path / "briefs" / "article.md").write_text("---\nsubagents: [risks, people]\n---\nShared.\n")
     (tmp_path / "briefs" / "subagents" / "risks.md").write_text("---\nheading: people\n---\nbody")
-    (tmp_path / "briefs" / "subagents" / "people.md").write_text("---\nheartbeat: [change]\n---\nbody")
+    (tmp_path / "briefs" / "subagents" / "people.md").write_text("---\nevidence:\n  - facts: {}\n---\nbody")
     agents, refused = load_agents(tmp_path)
     assert "briefs/article" not in {a.id for a in agents}
     assert refused == [("agents/briefs/article.md: its subagents agents/briefs/subagents/risks.md and "
@@ -206,7 +206,7 @@ def test_a_query_target_that_lists_subagents_is_refused_with_what_to_do(tmp_path
     (tmp_path / "meetings" / "subagents").mkdir(parents=True)
     (tmp_path / "meetings" / "prep.md").write_text("---\ntarget: { from: meetings }\nsubagents: [a]\n---\n"
                                                    "Prep.\n\n# Own\n\nDo it.\n")
-    (tmp_path / "meetings" / "subagents" / "a.md").write_text("---\nheartbeat: [change]\n---\nbody")
+    (tmp_path / "meetings" / "subagents" / "a.md").write_text("---\nheading: Risks\n---\nbody")
     with pytest.raises(AgentFileError, match="a query agent runs no subagents: delete subagents: and write those "
                                              "parts in its own instructions, or move the subagents to "
                                              "agents/meetings/article.md"):
@@ -222,7 +222,7 @@ def test_a_level_one_heading_is_seen_after_a_tab_and_one_with_nothing_under_it_i
         tmp_path: Path, body: str, own: str, context: str) -> None:
     (tmp_path / "briefs" / "subagents").mkdir(parents=True)
     (tmp_path / "briefs" / "article.md").write_text(f"---\nsubagents: [risks]\n---\n{body}")
-    (tmp_path / "briefs" / "subagents" / "risks.md").write_text("---\nheartbeat: [change]\n---\nbody")
+    (tmp_path / "briefs" / "subagents" / "risks.md").write_text("---\nheading: Risks\n---\nbody")
     agent = load_agent(tmp_path / "briefs" / "article.md", tmp_path)
     assert (agent.own, agent.context) == (own, context)
 
@@ -234,8 +234,6 @@ def test_a_level_one_heading_is_seen_after_a_tab_and_one_with_nothing_under_it_i
     ("model: { provider: fireworks, model: glm-5p3 }\n", "", "so nothing reads model"),
     ("budget: { tool_calls: 4 }\n", "", "so nothing reads budget"),
     ("tools: [query]\n", "", "so nothing reads tools"),
-    ("heartbeat: []\n", "", "so nothing reads heartbeat"),
-    ("heartbeat: { on: [weekly], cooldown: 3h }\n", "", "so nothing reads heartbeat"),
     ("min_grounding: 0.5\n", "", "so nothing reads min_grounding"),
     ("", "\n# Output\n\n## Lead\n", ("# Output says what a model writes, and this file joins its subagents' drafts "
                                      "with no model: delete # Output, or write its instructions after a level-one "
@@ -246,7 +244,7 @@ def test_an_agent_with_subagents_and_no_instructions_of_its_own_refuses_what_onl
         tmp_path: Path, front: str, rest: str, says: str) -> None:
     folder = tmp_path / "briefs"
     (folder / "subagents").mkdir(parents=True)
-    (folder / "subagents" / "risks.md").write_text("---\nheartbeat: [change]\n---\nbody")
+    (folder / "subagents" / "risks.md").write_text("---\nheading: Risks\n---\nbody")
     (folder / "article.md").write_text(f"---\nsubagents: [risks]\n{front}---\nShared.\n{rest}")
     with pytest.raises(AgentFileError) as refused:
         load_agent(folder / "article.md", tmp_path)
@@ -271,7 +269,8 @@ BAD = [  # (path under agents/, text, words the refusal must hold)
     ("reports/bad.md", "---\nheartbeat: { on: [manual], cooldown: 3h }\n---\nbody", "add change"),
     ("reports/bad.md", "---\nheartbeat: { on: [change], cooldown: 20s }\n---\nbody", "20s"),
     ("reports/bad.md", "---\nheartbeat: { on: [change], at_most: 3h }\n---\nbody", "at_most"),
-    ("reports/curator.md", "---\nheartbeat: { on: [change], cooldown: 3h }\n---\nbody", "no article"),
+    ("reports/curator.md", "---\nheartbeat: { cooldown: 3h }\n---\nbody",
+     "a curator runs on no article: delete cooldown, or the heartbeat: line"),
     ("reports/bad.md", "---\ntools: admit\n---\nbody", "tools"),
     ("reports/curator.md", "---\ntools: [admit]\n---\nbody", "delete the tools: line"),
     ("reports/bad.md", "---\nauthority: { admit: true }\n---\nbody", "authority"),
@@ -279,6 +278,10 @@ BAD = [  # (path under agents/, text, words the refusal must hold)
     ("reports/bad.md", "---\nsubagents: overview\n---\nbody", "subagents"),
     ("reports/bad.md", "---\nsubagents: [overview]\n---\nbody", "subagents/overview.md"),
     ("reports/bad.md", "---\nheading: Weekly\n---\nbody", "heading:"),
+    ("reports/subagents/risks.md", "---\nheartbeat: [change]\n---\nbody",
+     "line 2: a part runs on its article's heartbeat: move this line to article.md"),
+    ("reports/article.md", "---\nsubagents: [risks]\nrendered: { Contents: collections }\n---\nbody\n",
+     "line 3: rendered: is for a file that writes its own article, and this one composes its article from subagents"),
     ("reports/bad.md", "---\nbudget: { tool_calls: forty }\n---\nbody", "tool_calls"),
     ("reports/bad.md", "---\nmodel: glm-5p3\n---\nbody", "model"),
     ("reports/bad.md", "---\ntarget: articles/reports/bad.md\n---\nbody", "target:"),

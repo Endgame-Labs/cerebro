@@ -4,7 +4,6 @@ evidence:
   - facts: { about: this, window: last_365_days }
   - due_tasks: { days: 90, system: this }
   - query: { from: contractors }
-heartbeat: [change, manual]
 ---
 
 # Instructions

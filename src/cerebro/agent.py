@@ -46,7 +46,7 @@ KEYS = ("evidence", "heartbeat", "tools", "budget", "model", "subagents", "autho
         "heading", "min_grounding")
 KEEP_ACTED_ON = ("articles",)  # the lines keep and top act on; on any other they are read and not acted on
 HEARTBEAT_WORDS = ("change", "manual", "hourly", "daily", "weekly")
-MODEL_KEYS = ("evidence", "tools", "model", "budget", "heartbeat", "min_grounding")  # what only a model's run reads
+MODEL_KEYS = ("evidence", "tools", "model", "budget", "min_grounding")  # what only a model's run reads
 SCHEDULES = {"hourly": "1h", "daily": "1d", "weekly": "7d"}
 READ_TOOLS = ("query", "read")
 CURATOR_TOOLS = ("admit", "edit", "archive", "merge", "split", "fetch", "reject")
@@ -363,7 +363,7 @@ def _heartbeat(file: _File, value: Any, curates: bool) -> tuple[list[str], str |
                             "as 90m, 3h or 1d, or hourly or daily, or 0 to run on every pass")
         if curates:
             raise file.fail("heartbeat: cooldown makes new evidence wait after an agent rebuilds an article, and a "
-                            "curator runs on no article: delete cooldown")
+                            "curator runs on no article: delete cooldown, or the heartbeat: line")
         if "change" not in value:
             raise file.fail(f"heartbeat: cooldown makes new evidence wait after a rebuild, and on: [{', '.join(value)}]"
                             " has no change, so new evidence never wakes the agent: add change to on:, or delete "
@@ -786,7 +786,7 @@ def load_agent(path: Path, agents_dir: Path) -> Agent:
     match = FRONT.match(text)
     if match is None:
         raise file.fail("has no frontmatter: start the file with --- then its settings, then ---")
-    if not match.group(1).strip():
+    if not match.group(1).strip() and len(file.parts) != 3:  # a part may set nothing: its article runs it
         raise file.fail("frontmatter is empty: write its settings between the --- lines, such as heartbeat: "
                         "[change]")
     front, file.node, problem = _parse(match.group(1), first=2, written=True)
@@ -794,9 +794,9 @@ def load_agent(path: Path, agents_dir: Path) -> Agent:
         fix = "" if problem.endswith(": delete it") else ": fix that line or quote its value"
         at = re.match(r"line (\d+): ", problem)
         raise AgentFileError(f"{file.name}: frontmatter is not YAML at {problem}{fix}", int(at[1]) if at else 0)
-    if not isinstance(front, dict):
+    if not isinstance(front, dict) and not (front is None and len(file.parts) == 3):
         raise file.fail("frontmatter is not a map of settings: write key: value lines")
-    front = {_key(key): value for key, value in front.items()}
+    front = {_key(key): value for key, value in (front or {}).items()}
     for key in front:
         if key not in KEYS:
             raise file.fail(f"frontmatter key {key} is not one an agent file takes: use one of {', '.join(KEYS)}", key)
@@ -826,6 +826,9 @@ def load_agent(path: Path, agents_dir: Path) -> Agent:
                             "the subagents: key")
         if last == "curator":
             raise file.fail("a curator decides which articles exist and composes none: move subagents: to article.md")
+        if front.get("rendered") is not None:
+            raise file.fail("rendered: is for a file that writes its own article, and this one composes its article "
+                            "from subagents: delete the rendered: key", "rendered")
         if not own:
             for key in MODEL_KEYS:
                 if key in front:
@@ -862,8 +865,9 @@ def load_agent(path: Path, agents_dir: Path) -> Agent:
     if authority is not None and not curates:
         raise file.fail("authority is a curator's: this file curates no collection, so drop it")
     file.at = ("heartbeat",)
-    # one that joins runs no model, so its subagents' heartbeats alone wake its article
-    heartbeat, cooldown = _heartbeat(file, front.get("heartbeat"), curates) if own or not composes else ([], None)
+    if is_subagent and "heartbeat" in front:
+        raise file.fail("a part runs on its article's heartbeat: move this line to article.md", "heartbeat")
+    heartbeat, cooldown = ([], None) if is_subagent else _heartbeat(file, front.get("heartbeat"), curates)
     evidence = _evidence(file, front.get("evidence"), curates)
     file.at = ("rendered",)
     rendered = _rendered(file, front.get("rendered"))
@@ -874,9 +878,6 @@ def load_agent(path: Path, agents_dir: Path) -> Agent:
     if heading is not None and not is_subagent:
         raise file.fail("heading: is a subagent's, and this file is not under subagents/: delete the heading: line")
     file.at = ()
-    if composes and rendered:
-        raise file.fail("rendered: is for a file that writes its own article, and this one composes its article "
-                        "from subagents: delete the rendered: key")
     if is_subagent:
         if rendered:
             raise file.fail("rendered: is for a file that writes its own article, and a subagent returns one part of "

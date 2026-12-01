@@ -267,13 +267,13 @@ def week(folder: Path, fake: bool, reasons: list[str]) -> float:
     ran("Monday, a note about a part", "only a part whose evidence changed runs again; on change the article agent "
                                         "runs when its drafts moved")
     clock.at += timedelta(days=7)
-    ran("next Monday, nothing new", "its weekly runs the article agent alone; no part's evidence changed")
+    ran("next Monday, nothing new", "its week runs every part, then the article agent")
     workspace.close()
     file.write_text(weekly.replace("heartbeat:", "budget: { tokens_per_run: 500 }\nheartbeat:"), encoding="utf-8")
     workspace = opened(root, fake, clock)
     clock.at += timedelta(hours=1)
-    ran("its budget runs out", "its file changed, so it runs at once: cut after it hands in, its text lands; cut "
-                               "before, its last text stands")
+    ran("its budget runs out", "its file changed, so every part runs at once: cut after it hands in, its text "
+                               "lands; cut before, its last text stands")
     clock.at += timedelta(minutes=1)
     ran("the pass after", "a run cut short runs again, as a writer's is; one cut before it handed in waits")
     workspace.close()

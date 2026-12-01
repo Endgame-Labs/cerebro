@@ -2,7 +2,6 @@
 evidence:
   - facts: { about: this, classes: [medication, plan, diagnosis] }
   - facts: { about: this, classes: [finding], window: last_60_days }
-heartbeat: [change, manual]
 ---
 
 # Instructions

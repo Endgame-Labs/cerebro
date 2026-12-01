@@ -127,13 +127,16 @@ def test_what_a_person_reads_of_a_joined_article_a_wait_and_the_new_refusals_say
     seen.append(_backs_off(store, agents["briefs/subagents/risks"], "briefs/acme", "sha256:x", now))
     (folder / "subagents" / "people.md").write_text(part.replace("---\nevidence", "---\nheading: Risks\nevidence"))
     seen += load_agents(tmp_path / "agents")[1]
-    for front in ("target: { from: notes }", "heartbeat: [daily]"):
-        (folder / "article.md").write_text(f"---\nsubagents: [risks]\n{front}\n---\n\nA brief.\n")
+    for rel, front in (("article.md", "subagents: [risks]\ntarget: { from: notes }"),
+                       ("article.md", "subagents: [risks]\nmodel: { provider: fireworks, model: glm-5p3 }"),
+                       ("article.md", "subagents: [risks]\nrendered: { Contents: collections }"),
+                       ("subagents/risks.md", "heartbeat: [daily]"), ("curator.md", "heartbeat: { cooldown: 3h }")):
+        (folder / rel).write_text(f"---\n{front}\n---\n\nA brief.\n")
         try:
-            load_agent(folder / "article.md", tmp_path / "agents")
+            load_agent(folder / rel, tmp_path / "agents")
         except AgentFileError as error:
             seen.append(str(error))
-    assert len(seen) == 6 and all(seen) and seen[0] == "joined" and "with no model call and no cost" in seen[1]
+    assert len(seen) == 9 and all(seen) and seen[0] == "joined" and "with no model call and no cost" in seen[1]
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 
 
@@ -785,7 +788,7 @@ def test_the_lines_said_of_work_a_daily_cap_kept_from_starting_say_no_section_br
     `serve`'s line when calls resume."""
     from datetime import timedelta
 
-    from test_pass_at_cap import DAILY_PART, DAY, Logged, collection, composed, opener
+    from test_pass_at_cap import DAY, PART, Logged, collection, composed, opener
 
     from cerebro import cli
 
@@ -795,8 +798,8 @@ def test_the_lines_said_of_work_a_daily_cap_kept_from_starting_say_no_section_br
     capped = composed(tmp_path / "capped")
     seen += opener(capped, Logged(capped, cross_at=1))().run_once().warnings
     priced = composed(tmp_path / "priced")
-    (priced.root / "agents" / "things" / "subagents" / "risks.md").write_text(DAILY_PART.format(h="Risks").replace(
-        "heartbeat: [daily]\n", "heartbeat: [daily]\nmodel: { provider: fireworks, model: made-up-7 }\n"))
+    (priced.root / "agents" / "things" / "subagents" / "risks.md").write_text(PART.format(h="Risks").replace(
+        "\n---\n\n#", "\nmodel: { provider: fireworks, model: made-up-7 }\n---\n\n#"))
     unpriced = opener(priced, Logged(priced))().run_once()
     seen += unpriced.warnings + [f"failed    {key}: {why}" for key, why in unpriced.failed.items()]
     waits = collection(tmp_path / "waits", ("a", "b"))

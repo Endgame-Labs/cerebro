@@ -3,6 +3,7 @@ subagents:          # files under subagents/ beside this one, in article order
   - current-care
   - watch-for
   - history
+heartbeat: [change, manual]
 ---
 
 A patient article is a handover for the vet or technician who sees this animal

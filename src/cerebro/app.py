@@ -735,8 +735,8 @@ class Cerebro:
         """Before a run by hand, birth a fixed agent's article, as a pass does before a due run."""
         runner.ready_by_hand(self, agent, articles)
 
-    def compile(self, agent: Agent, this: str | None = None, scheduled: bool | Collection[str] = False, only: str = "",
-                hold: Callable[[list[str]], str] | None = None, by_hand: bool = False,
+    def compile(self, agent: Agent, this: str | None = None, scheduled: bool = False, only: str = "",
+                hold: Callable[[], str] | None = None, by_hand: bool = False,
                 taken_back: bool = False) -> Compiled:
         """Run one agent on `this`, the article it writes, if anything it reads has moved or the run is scheduled.
         `by_hand` is a person's ask, as `compile --article`: it runs what moved, a failed run's wait or not.
@@ -766,7 +766,7 @@ class Cerebro:
             TALLY.reset(counting)
         compiled.grounding = dict(tally)
         if compiled.article is not None:
-            if not compiled.skipped and (compiled.run is not None or compiled.runs):
+            if not compiled.skipped and any(one.id for one in [compiled.run, *compiled.runs] if one is not None):
                 runner.ran_on(self, agent, compiled.article.identity.id, began)
         elif not compiled.skipped and (shown := runner._shown(compiled)) is not None and shown.status == WROTE_NOTHING:
             runner.ran_on(self, agent, this or agent.target, began)  # as in a pass, a run that wrote nothing moves it
