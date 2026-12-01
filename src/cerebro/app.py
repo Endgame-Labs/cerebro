@@ -163,7 +163,7 @@ class MaskedDecider(Decider):
 
     def bounded(self, seconds: float) -> Decider:
         """The same, its model asking once with the time bound `HttpDecider.bounded` sets, when it has one."""
-        inner = self.inner.bounded(seconds) if isinstance(self.inner, HttpDecider) else self.inner
+        inner = self.inner.bounded(seconds) if isinstance(self.inner, (HttpDecider, JudgeDecider)) else self.inner
         return MaskedDecider(inner, self.masks)
 
 
@@ -911,7 +911,11 @@ class Cerebro:
         def write(system: str, prompt: str, most: int) -> tuple[str, TokenCount]:
             return self.rewriter(spec, "extraction", most).rewrite(system, prompt)
 
-        return Bridge(write if spec.provider not in EMBED else None, self.decider)
+        def check() -> None:
+            for job in ("extraction", "decision"):
+                self.gateway.check(self.models[job].provider)
+
+        return Bridge(write if spec.provider not in EMBED else None, self.decider, check)
 
     def rewriter(self, spec: ModelSpec, what: str, max_tokens: int | None = None) -> Rewriter:
         """A writing model asked one request on `spec`: through its program on a subscription, else its API."""

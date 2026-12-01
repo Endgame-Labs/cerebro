@@ -59,6 +59,7 @@ from .errors import CerebroError
 from .models import DEFAULTS, PROVIDERS, ModelSpec, advice_for
 from .private import make_folder, owner_only
 from .search import Hit
+from .subscription import SLOTS
 
 if TYPE_CHECKING:
     from .bridge import Bridge
@@ -1017,7 +1018,9 @@ class FactoidExtraction(Extraction):
         self._origins: dict[str, tuple[str, str]] = {}  # each document's source and record, by its id
         model = model or DEFAULTS["extraction"]
         models = factoid_models(model, key, gateway, decision, bridge)
-        settings = type("WorkspaceSettings", (Settings,), {"models": models, "concurrency": 16})
+        planned = any(PROVIDERS[s.provider].program for s in (model, decision) if s is not None)
+        # a plan's program runs few calls at once, and a call queued past Factoid's own wait is asked again
+        settings = type("WorkspaceSettings", (Settings,), {"models": models, "concurrency": SLOTS if planned else 16})
         make_folder(self.data)
         with _lock, owner_only():  # making an app makes it Factoid's active one, and opens its three SQLite files
             self.app = Factoid(settings, documents=[], entities=[], facts=self.classes, root=self.root,
@@ -1033,6 +1036,11 @@ class FactoidExtraction(Extraction):
             http._transport = _Bounded(http._transport, tries, gateway, mask)
             http._mounts = {pattern: _Bounded(mounted, tries, gateway, mask) if mounted is not None else None
                             for pattern, mounted in http._mounts.items()}  # a proxy's
+            if bridge is not None:  # the bridge's token and the records it carries never go by way of a proxy
+                from httpx._utils import URLPattern
+
+                direct = _Bounded(httpx.HTTPTransport(), tries, gateway, mask)
+                http._mounts = dict(sorted({**http._mounts, URLPattern("http://127.0.0.1"): direct}.items()))
             self.app.client.meter = _attributing(self.app.client.meter, self._lock_ahead)
             self.app.client._post = self._checked(self.app.client._post)
 

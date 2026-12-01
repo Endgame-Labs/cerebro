@@ -24,12 +24,12 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .errors import CerebroError
-from .models import PROVIDERS, TRIES, WAIT_MOST, ModelSpec, TokenCount, Tried, json_reply
+from .models import DEADLINE, PROVIDERS, TRIES, WAIT_MOST, ModelSpec, TokenCount, Tried, json_reply
 
 if TYPE_CHECKING:
     from .gateway import Route
@@ -41,6 +41,7 @@ OVERRIDES = {"claude-code": "CEREBRO_CLAUDE", "codex": "CEREBRO_CODEX"}
 LOGIN = {"claude-code": "run claude, then /login, once", "codex": "run codex login, once"}
 CALL_SECONDS = 900  # a call is given up after this long: a long reply on a busy plan takes minutes
 SLOTS = 4  # calls a provider runs at once: more only meet the plan's rate limit sooner
+BLOCKED = False  # set by `run.block_model_requests`, as tests need: no call starts a program
 # where the installers put each program, for a process started with the short PATH an app opened from the Dock gets
 PLACES = ("~/.local/bin", "~/.claude/local", "/opt/homebrew/bin", "/usr/local/bin", "~/.npm-global/bin",
           "~/.bun/bin", "~/.volta/bin", "/usr/bin")
@@ -50,7 +51,7 @@ KEPT = ("HOME", "USER", "LOGNAME", "LANG", "TZ", "TMPDIR", "SHELL", "CLAUDE_CONF
         "https_proxy", "http_proxy", "no_proxy", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS")
 LIMITED = re.compile(r"usage limit|hit your limit|limit reached|rate.?limit|too many requests|\b429\b|overloaded",
                      re.IGNORECASE)
-LONG_LIMIT = re.compile(r"usage limit|hit your limit|limit reached", re.IGNORECASE)  # the plan's window, not a blip
+LONG_LIMIT = re.compile(r"usage limit|hit your limit|\bresets\b", re.IGNORECASE)  # the plan's window, not a blip
 SIGNED_OUT = re.compile(r"not logged in|/login|log ?in again|401 unauthorized|invalid api key|authentication",
                         re.IGNORECASE)
 
@@ -94,7 +95,9 @@ def environment(program: str, environ: Mapping[str, str] | None = None) -> dict[
     """The environment a call runs in: `KEPT` and the locale, and a PATH that starts at the program's own folder."""
     environ = os.environ if environ is None else environ
     out = {k: v for k, v in environ.items() if k in KEPT or k.startswith("LC_")}
-    out["PATH"] = os.pathsep.join(dict.fromkeys([str(Path(program).parent), "/usr/bin", "/bin", "/usr/sbin", "/sbin"]))
+    node = shutil.which("node", path=environ.get("PATH", ""))  # an npm or bun install's `#!/usr/bin/env node`
+    folders = [Path(program).parent, Path(os.path.realpath(program)).parent, *([Path(node).parent] if node else [])]
+    out["PATH"] = os.pathsep.join(dict.fromkeys([*map(str, folders), "/usr/bin", "/bin", "/usr/sbin", "/sbin"]))
     return out
 
 
@@ -102,9 +105,12 @@ def signed_in(provider: str, environ: Mapping[str, str] | None = None) -> None:
     """Raise `NotSignedIn` when a provider's program says it has no sign-in, `ProgramMissing` when it is not found."""
     program = find(provider, environ)
     argv = [program, "auth", "status"] if provider == "claude-code" else [program, "login", "status"]
-    done = subprocess.run(argv, check=False, capture_output=True, text=True, env=environment(program, environ),
-                          timeout=60,
-                          stdin=subprocess.DEVNULL)
+    try:
+        done = subprocess.run(argv, check=False, capture_output=True, text=True, env=environment(program, environ),
+                              timeout=60, stdin=subprocess.DEVNULL)
+    except (subprocess.SubprocessError, OSError) as error:
+        raise ProgramError(f"{program} did not say whether it is signed in ({type(error).__name__}): run "
+                           f"{program} --version in a terminal to check it starts") from None
     said = done.stdout + done.stderr
     if provider == "claude-code":
         try:
@@ -133,25 +139,34 @@ _slots: dict[str, threading.BoundedSemaphore] = {name: threading.BoundedSemaphor
 def ask(spec: ModelSpec, system: str, prompt: str, schema: Mapping[str, Any] | None = None, *,
         route: Route | None = None, tried: Tried | None = None,
         run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run, sleep: Callable[[float], None] = time.sleep,
-        environ: Mapping[str, str] | None = None) -> Reply:
+        environ: Mapping[str, str] | None = None, seconds: float = CALL_SECONDS) -> Reply:
     """One call on `spec`'s program: `system` as its system prompt and `prompt` as the one message, its reply held to
     `schema` when given. A rate limit is tried again up to the spec's retries, each try told to `tried`, or to the
-    caller's `models.TRIES`. A plan's usage limit stops `route`'s provider for the pass and raises `PlanLimited`."""
+    caller's `models.TRIES`. A plan's usage limit stops `route`'s provider for the pass and raises `PlanLimited`. A
+    try waits for a slot and runs `seconds` at most, all told."""
+    if BLOCKED and run is subprocess.run:
+        raise ProgramError("model calls are blocked in this process")
+    if (bound := DEADLINE.get()) is not None:  # its caller stops waiting then: no try runs on behind it
+        seconds, spec = min(seconds, bound), replace(spec, retries=0)
     program = find(spec.provider, environ)
     tried = tried or TRIES.get()
     attempt = 0
     while True:
         if attempt and tried is not None:
             tried.again()
+        started = time.monotonic()
+        if not _slots[spec.provider].acquire(timeout=seconds):
+            raise ProgramError(f"{spec.provider} had no free slot in {seconds:g} seconds: {SLOTS} calls were under way")
         try:
-            with _slots[spec.provider], tempfile.TemporaryDirectory(prefix="cerebro-call-") as folder:
+            with tempfile.TemporaryDirectory(prefix="cerebro-call-") as folder:
                 argv, given = _argv(spec, program, system, prompt, schema, Path(folder))
-                done = run(argv, input=given, capture_output=True, text=True, cwd=folder, timeout=CALL_SECONDS,
-                           env=environment(program, environ))
+                done = run(argv, input=given, capture_output=True, text=True, cwd=folder,
+                           timeout=max(1.0, seconds - (time.monotonic() - started)), env=environment(program, environ))
             return (_claude if spec.provider == "claude-code" else _codex)(done, schema is not None)
         except subprocess.TimeoutExpired:
-            failure: ProgramError = ProgramError(f"{spec.provider} {spec.model} gave no reply in {CALL_SECONDS} "
-                                                 "seconds")
+            failure: ProgramError = ProgramError(f"{spec.provider} {spec.model} gave no reply in {seconds:g} seconds")
+        except OSError as error:
+            raise ProgramError(f"{program} did not start ({error.strerror or error})") from None
         except PlanLimited as error:
             failure = error
             if LONG_LIMIT.search(str(error)) or attempt >= spec.retries:
@@ -159,6 +174,8 @@ def ask(spec: ModelSpec, system: str, prompt: str, schema: Mapping[str, Any] | N
                     route.stop(spec.provider, PROVIDERS[spec.provider].program, str(error),
                                "wait for the plan's limit to reset, or switch models in settings.yaml")
                 raise
+        finally:
+            _slots[spec.provider].release()
         if tried is not None:
             tried.spent(TokenCount(input_tokens=(len(system) + len(prompt)) // 4))
         if attempt >= spec.retries:
@@ -172,7 +189,8 @@ def _argv(spec: ModelSpec, program: str, system: str, prompt: str, schema: Mappi
     """The command line of one call, and what it reads on stdin."""
     if spec.provider == "claude-code":
         argv = [program, "-p", "--output-format", "json", "--model", spec.model, "--tools", "", "--strict-mcp-config",
-                "--setting-sources", "", "--no-session-persistence", "--system-prompt", system]
+                "--setting-sources", "", "--no-session-persistence", "--system-prompt-file", str(folder / "system.md")]
+        (folder / "system.md").write_text(system, encoding="utf-8")
         if spec.effort:
             argv += ["--effort", "low" if spec.effort == "none" else spec.effort]
         if schema is not None:
@@ -181,7 +199,7 @@ def _argv(spec: ModelSpec, program: str, system: str, prompt: str, schema: Mappi
     (folder / "instructions.md").write_text(system, encoding="utf-8")
     argv = [program, "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-rules", "--ignore-user-config",
             "-s", "read-only", "-m", spec.model, "-c", f"model_instructions_file={json.dumps(str(folder / 'instructions.md'))}",
-            "-c", 'web_search="disabled"', "-c", "mcp_servers={}"]
+            "-c", 'web_search="disabled"', "-c", "mcp_servers={}", "-c", "project_doc_max_bytes=0"]
     for feature in ("shell_tool", "apps", "plugins", "skill_search", "tool_suggest", "sleep_tool"):
         argv += ["--disable", feature]
     if spec.effort:
@@ -241,9 +259,9 @@ def _codex(done: subprocess.CompletedProcess[str], structured: bool) -> Reply:
                                int(u.get("cached_input_tokens") or 0))
         elif kind == "turn.failed":
             errors.append(str((event.get("error") or {}).get("message") or ""))
-        elif kind == "error" and "configuration setting" not in str(event.get("message")):
+        elif kind == "error":  # a reconnect it recovers from says so too: only a turn with no reply failed
             errors.append(str(event.get("message") or ""))
-    if errors or not text:
+    if not text:
         raise _failed("codex", errors[-1] if errors else done.stderr)
     return Reply(text, _json_in(text, "codex") if structured else None, usage)
 
@@ -257,19 +275,18 @@ def _json_in(text: str, provider: str) -> Any:
 
 class CliRewriter:
     """A `run.Rewriter` on a subscription's program: one request, and the reply's text with what it spent. A failed
-    call raises `run.RewriteFailed`, but for a plan's limit or a missing sign-in, which are raised as they are. With
-`masks`, every value the secrets store holds is masked from what is sent."""
+    call raises `run.RewriteFailed`, but for a plan's limit or a missing sign-in, which are raised as they are. Every
+    value `masks` gives is masked from what is sent, as `run.PydanticRewriter` masks it."""
 
-    def __init__(self, spec: ModelSpec, *, what: str, route: Route | None = None,
-                 masks: Callable[[], Callable[[str], str]] | None = None):
+    def __init__(self, spec: ModelSpec, *, what: str, masks: Callable[[], Callable[[str], str]],
+                 route: Route | None = None):
         self.spec, self.what, self.route, self.masks = spec, what, route, masks
 
     def rewrite(self, system: str, request: str) -> tuple[str, TokenCount]:
         from .run import RewriteFailed
 
-        if self.masks is not None:
-            mask = self.masks()
-            system, request = mask(system), mask(request)
+        mask = self.masks()
+        system, request = mask(system), mask(request)
 
         try:
             reply = ask(self.spec, system, request, route=self.route)

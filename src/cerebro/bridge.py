@@ -27,7 +27,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .errors import CerebroError
-from .models import Choice, Decider, Question, Score, TokenCount, YesNo
+from .models import DEADLINE, Choice, Decider, Question, Score, TokenCount, YesNo
 
 __all__ = ["DIMENSIONS", "EMBEDDING", "Bridge", "embed"]
 
@@ -36,6 +36,7 @@ DIMENSIONS = 512
 _WORD = re.compile(r"\w+", re.UNICODE)
 # Status the bridge answers a failure with: Factoid tries again on 5xx and 429, and fails the call on any other.
 REFUSED, FAILED = 402, 502
+SECONDS = 150  # a call the bridge makes ends inside the facts layer's own wait of 180 seconds
 
 Write = Callable[[str, str, int], tuple[str, TokenCount]]
 
@@ -70,11 +71,12 @@ def _question(wire: dict[str, Any]) -> Question:
 
 
 class Bridge:
-    """The bridge for one workspace: `write` asks its extraction model, and `decider` its decision model. `start`
-    serves it on a free port of 127.0.0.1 until `close`. `token` is the bearer token each request must carry."""
+    """The bridge for one workspace: `write` asks its extraction model, and `decider` its decision model, and `check`
+    refuses a call once the provider it goes to was stopped this pass. It serves on a free port of 127.0.0.1 from its
+    first use until `close`. `token` is the bearer token each request must carry."""
 
-    def __init__(self, write: Write | None, decider: Decider | None):
-        self.write, self.decider = write, decider
+    def __init__(self, write: Write | None, decider: Decider | None, check: Callable[[], None] = lambda: None):
+        self.write, self.decider, self.check = write, decider, check
         self.token = secrets.token_urlsafe(24)
         self._server: ThreadingHTTPServer | None = None
         self._lock = threading.Lock()
@@ -102,7 +104,17 @@ class Bridge:
                 self._server = None
 
     def answer(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
-        """The reply to one request of Factoid's, by the endpoint its path ends in."""
+        """The reply to one request of Factoid's, by the endpoint its path ends in. A model call first asks `check`,
+        which refuses once its provider was stopped this pass, and is given up after `SECONDS`."""
+        if not path.endswith("/embeddings"):
+            self.check()
+        token = DEADLINE.set(SECONDS)
+        try:
+            return self._answer(path, body)
+        finally:
+            DEADLINE.reset(token)
+
+    def _answer(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         if path.endswith("/embeddings"):
             texts = body.get("input")
             texts = [texts] if isinstance(texts, str) else [str(t) for t in texts or []]

@@ -346,9 +346,8 @@ def test_the_judge_asks_many_questions_in_few_requests_and_reads_each_answer_as_
 
     def ask(system: str, request: str, schema: Any) -> tuple[Any, TokenCount]:
         asked.append(request)
-        blocks = [block.split("\n", 1) for block in request.split("- id: ")[1:]]
-        return {"answers": [{"id": i, "probabilities": [3, 1] if "Is " in rest else [0.1, 0.2, 0.7]}
-                            for i, rest in blocks]}, TokenCount(10, 2)
+        return {"answers": [{"id": q["id"], "probabilities": [3, 1] if len(q["options"]) == 2 else [0.1, 0.2, 0.7]}
+                            for q in json.loads(request)["questions"]]}, TokenCount(10, 2)
 
     questions: dict[str, Any] = {f"q{n}": YesNo(f"Is {n} said?") for n in range(JUDGE_QUESTIONS + 1)}
     questions["tone"] = Choice.of("Which tone?", {"good": "Good news", "bad": "Bad news", "flat": "Neither"})
