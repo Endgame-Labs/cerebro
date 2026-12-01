@@ -21,7 +21,7 @@ Words in angle brackets are yours to fill in. `<folder>` is the workspace folder
 Ask these four things together. Some question boxes hold only four.
 
 1. Where should the workspace go? Suggest `~/wikis/team-wiki`. The folder must be new or empty.
-2. A blank workspace, where you write the first agent together, or the `gtm` template, a ready-made set of agents for a sales team?
+2. A blank workspace, where you write the first agent together, or the `gtm` template, a ready-made set of agents for a sales team? For a blank one, also ask which model providers they want, if not the defaults. Facts can come from Fireworks or OpenAI, and articles from Fireworks, OpenAI or Anthropic.
 3. What should Cerebro read? Notes as Markdown files need no login. These need a login the person enters: `calendar`, `github`, `gmail`, `gong`, `granola`, `linear`, `slack`, `salesforce`. A database or an MCP server needs a source file written first, which [Sources](https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/sources.md) covers.
 4. Their time zone and two daily spending caps. Offer the machine's own zone, as an IANA name such as `Europe/Berlin`, and the default caps of 25 dollars each. One cap is for turning records into facts, and one is for writing articles.
 
@@ -66,7 +66,18 @@ With these options, and `</dev/null` so it reads no terminal, `init` asks nothin
 
 ## 4. The person adds the model keys
 
-Cerebro's default models need a Fireworks key and a Typesafe key. The Typesafe key is always needed. [Workspace](https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/workspace.md) says which other providers can stand in for Fireworks.
+**If the person wants other providers,** change the `extraction` or `compilation` line under `models:` in `<folder>/settings.yaml` first. Keep each line's shape, and leave `decision` as it is. For facts from OpenAI and articles from Anthropic:
+
+```yaml
+models:
+  extraction: { provider: openai, model: gpt-6-sol, effort: low }
+  decision: { provider: typesafe, model: jev-1.13.0 }
+  compilation: { provider: anthropic, model: claude-opus-5-5, effort: high }
+```
+
+[Workspace](https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/workspace.md) lists the models each job can run on. Then `cerebro status --workspace <folder>` prints a `key` line for each key the models still need.
+
+Cerebro's default models need a Fireworks key and a Typesafe key. The Typesafe key is always needed. With other providers, use their names, such as `openai` or `anthropic`, in place of `fireworks`, one command for each.
 
 Hand the person these for their own terminal. Each one asks for the key and hides what they type:
 
@@ -75,7 +86,7 @@ cerebro secrets set fireworks --workspace <folder>
 cerebro secrets set typesafe --workspace <folder>
 ```
 
-**Check:** `cerebro secrets list --workspace <folder>` prints `secret   fireworks` and `secret   typesafe`, and `cerebro status --workspace <folder>` has no `key` lines.
+**Check:** `cerebro secrets list --workspace <folder>` prints a `secret` line for each provider, such as `secret   fireworks` and `secret   typesafe`, and `cerebro status --workspace <folder>` has no `key` lines.
 
 If the person cannot add keys now, do steps 5, 6 and 8, skip step 7, and say in your report that these two commands and step 7 are still to do.
 
