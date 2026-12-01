@@ -138,12 +138,12 @@ UNSEEN = ("the keys of mcp.LIMITS, models.JOBS by models.ENTRY_KEYS, project.SCH
 
 
 def _unseen() -> set[tuple[str, ...]]:
-    from cerebro import mcp, models, project
+    from cerebro import gateway, mcp, models, project
 
     out = {("serve", key) for key in mcp.LIMITS} | {("serve", key) for key in project.SERVE_LIMITS}
     out |= {("models", job, key) for job in models.JOBS for key in models.ENTRY_KEYS}
     out |= {("schedule", key) for key in project.SCHEDULE_KEYS}
-    out |= {("providers", name, key) for name in models.PROVIDERS for key in ("base_url", "headers")}
+    out |= {("providers", name, key) for name in gateway.HOSTED for key in ("base_url", "headers")}
     return out
 
 
