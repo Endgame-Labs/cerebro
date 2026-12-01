@@ -102,11 +102,15 @@ class _Answer(BaseHTTPRequestHandler):
 
 class _Claude(_Answer):
     """Claude's Messages API: keeps each request's body, then streams the hand-in, most of what it read from the
-    cache."""
+    cache, or for 429 in the script, the refusal Claude gives once the account's spend limit is reached."""
 
     def do_POST(self) -> None:
         self.server.bodies.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+        step = self.server.script[min(self.server.asked, len(self.server.script) - 1)]
         self.server.asked += 1
+        if step == 429:
+            return self._send(429, {"type": "error", "error": {"type": "rate_limit_error", "message": "scripted",
+                                                              "details": {"error_code": "enforced_spend_limit_reached"}}})
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -192,8 +196,9 @@ def test_each_try_again_of_a_model_call_is_checked_against_the_spending_cap_befo
     ({"retries": 1}, {"retries": 0}, [429], 1, "failed"),
     ({}, None, ["cut", "steady"], 2, "done"),
     ({}, None, [401], 1, "refused"),
+    ({"claude": True}, None, [429], 1, "refused"),
 ])
-def test_a_failed_try_is_tried_again_up_to_the_agents_retries_then_its_jobs_unless_its_key_is_refused(
+def test_a_failed_try_is_tried_again_up_to_the_agents_retries_then_its_jobs_unless_its_key_or_spend_is_refused(
         provider: Any, job: dict[str, int], own: dict[str, int] | None, script: list[Any], asked: int,
         status: str) -> None:
     server, run = provider(script, **job)

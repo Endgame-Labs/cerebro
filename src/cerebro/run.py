@@ -1414,6 +1414,7 @@ class PydanticRun(AgentRun):
         from pydantic_ai import ModelRetry, TextOutput, ToolOutput
         from pydantic_ai.exceptions import (
             ContentFilterError,
+            ModelQuotaExceededError,
             RunCancelled,
             RunTimedOut,
             UnexpectedModelBehavior,
@@ -1493,8 +1494,8 @@ class PydanticRun(AgentRun):
                 self._failed(result, error)
                 if route is not None and isinstance(status := getattr(error, "status_code", None), int):
                     route.refused(status, AGENT_CALL)
-                if getattr(error, "status_code", None) in STOP:  # a refused key or payment due: no retry helps
-                    result.status = "refused"
+                if getattr(error, "status_code", None) in STOP or isinstance(error, ModelQuotaExceededError):
+                    result.status = "refused"  # a refused key, or payment or a spend limit due: no retry helps
             except BaseException as error:  # an interrupt: what the turns made spent counts, then it goes on up
                 result.status, result.note = "stopped", f"stopped by {type(error).__name__}"
                 result.usage = _spent(result.usage.model, list(messages), tries.failed)
