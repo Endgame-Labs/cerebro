@@ -56,7 +56,7 @@ Install from this repository. Cerebro is not on PyPI or any other package index 
 Paste this line into Claude Code, Codex or Cursor:
 
 ```text
-Read https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/agent-setup.md and set up Cerebro for me.
+Run `curl -fsSL https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/agent-setup.md`, read all of it, and set up Cerebro for me.
 ```
 
 It asks you a few questions, installs Cerebro, and builds a first wiki from your notes. If you pick the sales template, it installs Cerebro and hands you the guided setup. You type your model keys and logins into your own terminal, never into the chat. It asks before anything that costs money, and it accepts no article you have not approved.
