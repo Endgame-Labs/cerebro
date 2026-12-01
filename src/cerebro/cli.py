@@ -1178,6 +1178,8 @@ def status(root: Path | None, as_json: bool) -> None:
         _echo(f"notice    {line}")
     for name in data["missing_logins"]:
         _echo(f"login     sources/{name}.yaml needs a login, and none is kept: run cerebro connect {name}")
+    for line in data["plans"]:
+        _echo(f"plan      {line}")
     for line in data["refused"]:
         _echo(f"refused   {line}")
     for line in data["notices"]:

@@ -53,7 +53,39 @@ Each model has one job:
 | `compilation` | Writes articles |
 | `decision` | Scores each sentence against its facts, and answers small yes or no questions |
 
-Extraction can also run on OpenAI, and compilation on OpenAI or Anthropic. Change that job's `provider` and `model`, then keep the key with `cerebro secrets set openai` or `cerebro secrets set anthropic`. The decision job runs on Typesafe or Fireworks. Extraction needs a Typesafe key whatever you set, since it decides on the facts it finds with Typesafe's `jev-1.13.0`.
+Every job also runs on Anthropic, OpenAI, or a Claude or ChatGPT plan, as [Run everything on one provider](#run-everything-on-one-provider) shows. Change that job's `provider` and `model`, then keep the key with `cerebro secrets set openai` or `cerebro secrets set anthropic`. With `decision` on Typesafe or Fireworks, extraction also needs a Typesafe key, since it decides on the facts it finds with Typesafe's `jev-1.13.0`.
+
+### Run everything on one provider
+
+Pick one provider when you make the workspace, and every job runs on it:
+
+```sh
+cerebro init team-wiki --provider anthropic --timezone UTC
+```
+
+| `--provider` | What you need | Models `init` writes |
+|---|---|---|
+| `fireworks` (the default) | A Fireworks key and a Typesafe key | `glm-5p3-flash`, `jev-1.13.0`, `glm-5p3` |
+| `anthropic` | An Anthropic API key | `claude-haiku-5-5` for facts and decisions, `claude-opus-5-5` for articles |
+| `openai` | An OpenAI API key | `gpt-6-luna` for facts and decisions, `gpt-6-sol` for articles |
+| `claude-code` | A Claude plan, with Claude Code signed in | the same Claude models, through `claude -p` |
+| `codex` | A ChatGPT plan, with Codex signed in | the same OpenAI models, through `codex exec` |
+
+With `claude-code` or `codex` you need no API key. Each model call runs the program on your own plan, so it spends your plan's limits, which your own chats and coding share. Sign the program in once, in a terminal: run `claude` then `/login`, or `codex login`. `cerebro status` prints a `plan` line when the program is missing or not signed in.
+
+- **The decision model** is the small model on these providers, asked every question about a text in one request. Leave `decision` out of `models:` and the compilation provider's small model decides. Measured on Cerebro's labelled grounding cases, a small model holds fewer good sentences than Typesafe's Jev and marks more weak ones:
+
+  | Decision model | Good sentences kept | Weak sentences marked |
+  |---|---|---|
+  | `typesafe` `jev-1.13.0` | 96% | 87% |
+  | `fireworks` `rune` | 85% | 93% |
+  | `claude-code` `claude-haiku-5-5` | 88% | 99% |
+  | `openai` `gpt-6-luna` | 75% | 100% |
+
+- **Daily caps** still count dollars. A call on a plan costs nothing, so it counts what the same tokens cost on that model's API. The caps then bound how much one day's passes do.
+- **A plan's limit** stops calls to that program for the rest of the pass, and the line says when the plan resets. A short rate limit is waited out and tried again.
+- **Search** on these providers, and on Anthropic, embeds on your machine, by the words a text shares. It costs nothing, and finds a fact reworded in other words less often.
+- **Where Cerebro looks for the program:** your `PATH`, then `~/.local/bin`, `~/.claude/local` and `/opt/homebrew/bin`. Set `CEREBRO_CLAUDE` or `CEREBRO_CODEX` to its full path to choose one.
 
 `effort` sets how much a model thinks before it answers: `none`, `low`, `medium`, `high`, `xhigh` or `max`. Leave it out to keep the model's own default.
 
@@ -75,7 +107,7 @@ cerebro secrets set anthropic
 - **`effort`** becomes Claude's own effort, with its thinking on. A model with no `xhigh`, such as Opus 4.6, takes `max` for it.
 - **`none`** thinks as little as the model allows. That is `low` on a model that always thinks, such as Opus 5.5, thinking only between tool calls on Sonnet 5.5, and no thinking on the rest.
 - **An older model, such as Haiku 4.5,** takes a thinking budget in place of effort, from 2,048 tokens at `low` to 32,768 at `xhigh` and `max`.
-- **Only compilation runs on Claude.** Extraction stays on Fireworks or OpenAI, and decisions on Typesafe or Fireworks, so keep those keys too.
+- **To run every job on Claude,** start with `init --provider anthropic`, as [above](#run-everything-on-one-provider).
 
 A model call that times out, hits a rate limit or meets a server error is tried again, 3 times by default. Extraction does not try again a call the provider answers with HTTP 408.
 

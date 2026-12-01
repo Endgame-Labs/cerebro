@@ -890,6 +890,18 @@ class Cerebro:
         self.notices.append(f"{why}, so grounding scores no sentence: set the key, or name a decision model")
         return None
 
+    def _plans(self) -> list[str]:
+        """What stops a subscription's program the models run on, one line each: not found, or not signed in."""
+        from .subscription import ProgramError, signed_in
+
+        out = []
+        for provider in dict.fromkeys(spec.provider for spec in self.models.values() if PROVIDERS[spec.provider].program):
+            try:
+                signed_in(provider)
+            except ProgramError as error:
+                out.append(str(error))
+        return out
+
     def _bridge(self) -> Bridge | None:
         """The bridge the facts layer's models need, when they need one: see `facts.factoid_models`."""
         if not bridged(self.models):
@@ -1283,6 +1295,7 @@ class Cerebro:
             "notices": list(self.notices),
             "missing_keys": missing_keys(needed, lambda spec: self.model_key(spec)()),
             "missing_logins": self._missing_logins(),
+            "plans": self._plans(),
             "kinds": self.class_notices(),
             "checks": self.checks(),
             "reads": {name: reads_of(self, c) for name, c in sorted(self.connectors.items()) if not c.lists_nothing},

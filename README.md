@@ -39,7 +39,7 @@ Cerebro is open source software that you customize and deploy yourself, on your 
 **You need**
 
 - Python 3.13 and [uv](https://docs.astral.sh/uv/)
-- A [Fireworks key](https://app.fireworks.ai/settings/users/api-keys) and a [Typesafe key](https://console.typesafe.ai/keys)
+- One of these: a [Fireworks key](https://app.fireworks.ai/settings/users/api-keys) and a [Typesafe key](https://console.typesafe.ai/keys), the default; an Anthropic or OpenAI key; or a Claude or ChatGPT plan with Claude Code or Codex signed in, and no key at all. `cerebro init --provider` picks one, as [Workspace](docs/workspace.md#run-everything-on-one-provider) shows.
 
 **Install and set up**
 
@@ -266,7 +266,7 @@ Spend follows how much Cerebro reads and compiles, so it depends on your data. Y
 - **Daily spending caps.** The two main ones cover turning your sources into facts and compiling articles. `init` starts each at $25, and every model call is checked against its cap before it starts.
 - **How far back it reads.** Most sources read their last 90 days by default. An agent can reach further back, and you can limit that to each article's own subject, so an old customer's history is read for that customer's article and for nothing else.
 - **No change, no call.** An agent that runs on change calls no model until something it reads changes. An agent on a daily or weekly schedule runs once each period.
-- **Your models, your keys.** The defaults are open-weight models served by Fireworks for reading and compiling, and a Typesafe model for decisions and scoring. Articles can also be written by OpenAI or Anthropic's Claude models, as [Workspace](docs/workspace.md) shows. You can send every model call through your own gateway.
+- **Your models, your keys.** The defaults are open-weight models served by Fireworks for reading and compiling, and a Typesafe model for decisions and scoring. Every job can also run on Anthropic or OpenAI alone, as [Workspace](docs/workspace.md#run-everything-on-one-provider) shows, or on your Claude or ChatGPT plan through Claude Code or Codex. You can send every model call through your own gateway.
 
 ## Contributing
 
