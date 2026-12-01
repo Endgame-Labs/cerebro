@@ -48,10 +48,10 @@ The compilation model compiles facts into articles.
 Compilation model
 The compilation model compiles facts into articles.
 
-> claude-fable-5-2    $8.00 in, $40.00 out per million tokens
+> claude-opus-5-5     $4.00 in, $20.00 out per million tokens
+  claude-fable-5-2    $8.00 in, $40.00 out per million tokens
   claude-fable-5-1    $10.00 in, $50.00 out per million tokens
   claude-fable-5      $10.00 in, $50.00 out per million tokens
-  claude-opus-5-5     $4.00 in, $20.00 out per million tokens
   claude-opus-5       $5.00 in, $25.00 out per million tokens
   claude-opus-4-8     $5.00 in, $25.00 out per million tokens
   claude-opus-4-7     $5.00 in, $25.00 out per million tokens

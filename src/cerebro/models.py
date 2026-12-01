@@ -248,11 +248,11 @@ PRICES: dict[tuple[str, str], Price] = {
     ("fireworks", _F + "nemotron-3-ultra-nvfp4"): Price(0.6, 2.4, 0.12),
     # Fireworks decision model, with no output charge. Only the catalog's own id has a price.
     ("fireworks", "accounts/fireworks/routers/rune"): Price(0.042, 0, 0.0084),
-    # Anthropic
+    # Anthropic, its first row the model init starts on
+    ("anthropic", "claude-opus-5-5"): Price(4, 20, 0.2, 5),
     ("anthropic", "claude-fable-5-2"): Price(8, 40, 0.2, 10),
     ("anthropic", "claude-fable-5-1"): Price(10, 50, 0.25, 12.5),
     ("anthropic", "claude-fable-5"): Price(10, 50, 1, 12.5),
-    ("anthropic", "claude-opus-5-5"): Price(4, 20, 0.2, 5),
     ("anthropic", "claude-opus-5"): Price(5, 25, 0.5, 6.25),
     ("anthropic", "claude-opus-4-8"): Price(5, 25, 0.5, 6.25),
     ("anthropic", "claude-opus-4-7"): Price(5, 25, 0.5, 6.25),

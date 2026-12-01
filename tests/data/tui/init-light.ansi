@@ -48,10 +48,10 @@ Time zone [Europe/Berlin]:
 [1mCompilation model[0m
 [38;2;88;114;146mThe compilation model compiles facts into articles.[0m
 
-[38;2;0;75;162m>[0m [1mclaude-fable-5-2[0m    [38;2;88;114;146m$8.00 in, $40.00 out per million tokens[0m
+[38;2;0;75;162m>[0m [1mclaude-opus-5-5[0m     [38;2;88;114;146m$4.00 in, $20.00 out per million tokens[0m
+  claude-fable-5-2    [38;2;88;114;146m$8.00 in, $40.00 out per million tokens[0m
   claude-fable-5-1    [38;2;88;114;146m$10.00 in, $50.00 out per million tokens[0m
   claude-fable-5      [38;2;88;114;146m$10.00 in, $50.00 out per million tokens[0m
-  claude-opus-5-5     [38;2;88;114;146m$4.00 in, $20.00 out per million tokens[0m
   claude-opus-5       [38;2;88;114;146m$5.00 in, $25.00 out per million tokens[0m
   claude-opus-4-8     [38;2;88;114;146m$5.00 in, $25.00 out per million tokens[0m
   claude-opus-4-7     [38;2;88;114;146m$5.00 in, $25.00 out per million tokens[0m
