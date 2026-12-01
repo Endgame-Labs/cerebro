@@ -68,14 +68,15 @@ from .budget import (
     LAYERS,
     BudgetError,
     BudgetSpent,
+    CallRefused,
     Caps,
     Stopped,
     UnpricedModel,
     read_caps,
     spend_digits,
-    spent_words,
     stop_line,
     stopping,
+    waits_for,
 )
 from .caller import Caller
 from .clock import stamp
@@ -273,7 +274,7 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
     first run builds what a person approved, no curator runs and the writers do. With `articles`, only those are
     compiled, and every other one due stays due."""
     result = PassResult(refused=list(workspace.refused), notices=list(workspace.notices), say=say, on=on)
-    workspace.gateway.said = ""  # a host's refusal stops one pass: the next tries again
+    workspace.gateway.stopped.clear()  # a host's refusal stops it for one pass: the next tries again
     if agents and workspace.store.state(FIRST_RUN_KEY) is None and left_first_run(workspace.store):
         pass_first_run(workspace.store, stamp(workspace.clock()))  # a curator's collection left its first run already
     _forget_gone(workspace)
@@ -305,8 +306,7 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
             pass_first_run(workspace.store, stamp(workspace.clock()))  # nothing of a first run holds it or waits
     _render(workspace, result)
     _keep_stop(workspace, result, runs=agents)
-    if workspace.gateway.said:  # a host refused a call: no model call started after it, as at a cap
-        result.stops.insert(0, workspace.gateway.said)
+    result.stops[:0] = map(str, workspace.gateway.stopped.values())  # each host that refused: no call went there after
     return result
 
 
@@ -2515,7 +2515,7 @@ def waits_by_hand(workspace: Cerebro, error: BaseException, runs: list[str]) -> 
     _paused(workspace, "compilation", result, error)
     result.waiting_runs = runs
     _keep_stop(workspace, result, runs=True, writer={run.split(" on ")[0] for run in runs})
-    return spent_words("compilation"), result.stops
+    return waits_for(error, "compilation"), [*map(str, workspace.gateway.stopped.values()), *result.stops]
 
 
 # -- daily caps: what waits for one is no failure ------------------------------------------------------------------
@@ -2534,7 +2534,8 @@ def _paused(workspace: Cerebro, layer: str, result: PassResult, error: BaseExcep
     """Whether a daily cap the day's spend reached holds `layer`'s calls on `model`: with `error`, raised by a call,
     whether it is that cap's refusal; without, whether one stopped the layer earlier in the pass, or the ledger says
     so now. A model with no price is refused first, and is no cap reached. From the first time on, the pass starts no
-    more of that layer's work, which waits for the next pass and is no failure."""
+    more of that layer's work, which waits for the next pass and is no failure. A host's refusal holds only the call it
+    refused, which waits, and the layer's calls to other hosts go on."""
     if error is None and layer not in result.stopped:
         try:
             workspace.ledger.check(layer, workspace.clock(), model)
@@ -2543,6 +2544,8 @@ def _paused(workspace: Cerebro, layer: str, result: PassResult, error: BaseExcep
     if error is not None:
         if not _capped(error):
             return False
+        if isinstance(error, CallRefused):
+            return True
         if layer not in result.stopped:
             result.stopped[layer] = str(error)
             _crossed(workspace, layer, result)

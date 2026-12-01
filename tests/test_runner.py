@@ -384,6 +384,31 @@ def test_agents_run_side_by_side_and_one_failure_stops_no_other(tmp_path: Path) 
     assert result.failed == {"reports/monthly": "RuntimeError: the model went away"}
 
 
+def test_a_host_that_refused_a_call_holds_no_article_on_another_host_for_the_daily_cap(tmp_path: Path) -> None:
+    from cerebro.run import Run, new_run_id
+
+    class Hosts(AgentRun):  # daily's host refuses its key; weekly, on another host, spends its own budget
+        def run(self, agent: Any, *args: Any) -> Run:
+            if agent.id == "reports/daily":
+                cerebro.gateway.route("anthropic").refused(401, "agent_run", "https://api.anthropic.com")
+            return Run(id=new_run_id(), agent=agent.id, target=agent.target,
+                       status="refused" if agent.id == "reports/daily" else "budget spent", note="as scripted")
+
+    settings = ("models:\n  extraction: { provider: fireworks, model: glm-5p3-flash }\n  decision: { provider: typesafe, "
+                "model: jev-1.13.0 }\n  compilation: { provider: anthropic, model: claude-opus-5-5 }\n"
+                "compile: { concurrency: 1 }\n")
+    (tmp_path / "settings.yaml").write_text(settings)
+    (tmp_path / "agents" / "reports").mkdir(parents=True)
+    for name, model in (("daily", ""), ("monthly", ""), ("weekly", "model: { provider: fireworks, model: glm-5p3 }\n")):
+        (tmp_path / "agents" / "reports" / f"{name}.md").write_text(
+            f"---\nevidence:\n  - query: {{ from: facts, source: notes }}\n{model}---\n\n# Output\n\n## Summary\n")
+    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(),
+                      connectors=[FakeConnector("notes", NOTES)], agent_run=Hosts())
+    result = cerebro.run_once()
+    assert result.waiting_runs == ["reports/monthly"]  # on the host that refused: it waits for the next pass
+    assert sorted(result.failed) == ["reports/daily", "reports/weekly"]  # its own ending, not the cap's
+
+
 def test_a_record_that_fails_is_reported_retried_and_holds_back_no_other(tmp_path: Path) -> None:
     class Flaky(FakeExtraction):
         broken = True
