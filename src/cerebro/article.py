@@ -102,8 +102,8 @@ UNSUPPORTED = f"{MARK}: Not fully backed by the facts it cites."  # its one defi
 NOT_FOUND = "not found"  # the footnote of a citation that names nothing the article's runs read
 RETRACTED = "retracted"  # ... and of one that names a fact that was retracted
 # the first line of every copy's body, under its front matter
-READ_ONLY = ("<!-- This is a read-only copy, rewritten after each run. Edits are handled via tell commands. Learn more "
-             "at docs/tell.md. -->")
+READ_ONLY = ("<!-- A read-only copy, rewritten after each run. To change it, tell Cerebro what to change: see docs/tell.md "
+             "in the Cerebro repository. -->")
 ATX = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
 CLOSING = re.compile(r"(?:^|[ \t]+)#+$")
 FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})")

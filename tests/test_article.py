@@ -41,8 +41,8 @@ def test_an_article_reads_as_front_matter_a_read_only_note_parts_and_a_footnote_
                       {"stage": Property("open", YOU, "2026-11-01T09:00:00Z")})
     assert markdown(article) == (
         "---\nid: projects/apollo\ntitle: Apollo\nstage: open\ncompiled_at: '2026-11-02T09:00:00Z'"
-        "\n---\n\n<!-- This is a read-only copy, rewritten after each run. Edits are handled via tell commands. "
-        "Learn more at docs/tell.md. -->\n\n## Overview\n\nIt moved [^f_1].\n\n"
+        "\n---\n\n<!-- A read-only copy, rewritten after each run. To change it, tell Cerebro what to change: see "
+        "docs/tell.md in the Cerebro repository. -->\n\n## Overview\n\nIt moved [^f_1].\n\n"
         '[^f_1]: local/kickoff.md "The review moved to April."\n')
     path = mirror(article, tmp_path)
     assert path == tmp_path / "articles" / "projects" / "apollo.md" and path.read_text() == markdown(article)

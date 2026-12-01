@@ -16,12 +16,12 @@ DIAGRAM = {
              {"group": "core", "row": 0, "col": 0, "span": 3, "label": "Core",
               "cols": 3, "gutter": 16, "pad": 0,
               "items": [
-                  {"box": "mcp", "row": 0, "col": 0, "title": "MCP surface", "lines": ["Six tools over every kind"]},
+                  {"box": "mcp", "row": 0, "col": 0, "title": "MCP surface", "lines": ["Eleven tools over every kind"]},
                   {"box": "human", "row": 0, "col": 1, "title": "Human input",
                    "lines": ["tell, decide, retract, review"]},
                   {"box": "cli", "row": 0, "col": 2, "title": "CLI", "lines": ["Run Cerebro from a terminal"]},
                   {"box": "models", "row": 1, "col": 0, "title": "Model calls and budget",
-                   "lines": ["A cap for each layer"]},
+                   "lines": ["A daily cap for each job"]},
                   {"box": "store", "row": 1, "col": 1, "title": "Store", "lines": ["SQLite to start, hooks for more"]},
                   {"box": "search", "row": 1, "col": 2, "title": "Search", "lines": ["BM25, re-ranked if set"]},
               ]},
@@ -38,7 +38,7 @@ DIAGRAM = {
          ]},
 
         {"box": "systems", "row": 2, "col": 0, "span": 3, "outset": 16, "style": "plain",
-         "title": "Your systems: CRM, call recorder, mailbox, folders"},
+         "title": "Your systems: CRM, Slack, mail, calls, files"},
     ],
     "arrows": [
         {"from": "agents", "to": "mcp"},

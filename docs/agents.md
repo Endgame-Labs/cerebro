@@ -26,10 +26,16 @@ you cannot cite.
 ## Where it stands
 ```
 
-- **`evidence`** is what Cerebro gathers before the model starts. Here, the facts about Atlas from the last 90 days.
+- **`evidence`** is what Cerebro gathers before the model starts. Here, the facts of the last 90 days that carry one of Atlas's keys.
 - **`heartbeat`** says when it runs. `change` runs it when its evidence changes.
 - **`# Instructions`** is the prompt. Write it as you'd brief a colleague.
 - **`# Output`** lists the headings you'd like, in order. The model may add others.
+
+Give Atlas its key first, or `about: this` reads no facts:
+
+```sh
+cerebro admit projects/atlas --title Atlas --identity project=Atlas
+```
 
 Try it before you schedule it. `--show-prompt` prints the instructions and evidence a run would start from, and calls no model:
 
@@ -187,7 +193,7 @@ with a one-line reason, and archive or merge where one is called for. Admit at m
 gives a clear winner, say so in your last line instead of guessing.
 ```
 
-- **Every curator** can add an article with `admit`, change it with `edit`, take one out with `archive`, say two are one thing with `merge`, and say one is several with `split`. It asks a source a question with `fetch` where one answers. Each act can name another collection: it waits there as a proposal, for that collection's curator or for you. `cerebro review` counts these in one line instead of listing them, and you can still decide one by its id.
+- **Every curator** can add an article with `admit`, change it with `edit`, take one out with `archive`, say two are one thing with `merge`, and say one is several with `split`. It asks a source a question with `fetch` where one answers, and turns down a proposal waiting on its collection with `reject`, giving a reason its proposer reads. Each act can name another collection: it waits there as a proposal, for that collection's curator or for you. `cerebro review` counts these in one line instead of listing them, and you can still decide one by its id.
 - **An admit gives a path in slug form and a title,** as `admit { "article": "projects/atlas", "reason": "the notes name it", "frontmatter": { "title": "Atlas", "identity": { "project": ["Atlas"] } } }`. An admit with no keys makes an article with none, and its curator gives it keys with `edit` once it can tell what the name refers to.
 - **`edit` changes a title, each key, the aliases and the links.** A key it leaves out stays, and the path never changes.
 - **A merge or a split states its result.** Nothing of the other article carries over unless the act lists it, and the reply names each key, alias or link that is gone.
@@ -247,6 +253,9 @@ After its run, the article's copy reads:
 ---
 id: projects/atlas
 title: Atlas
+identity:
+  project:
+    - Atlas
 launch_date: '2026-12-09'
 compiled_at: '2026-11-20T16:56:28Z'
 ---

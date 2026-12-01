@@ -2113,9 +2113,9 @@ def secrets(ctx: click.Context, root: Path | None, plain: bool) -> None:
     """The workspace's secrets store: model keys and source logins, kept outside the workspace's folder.
 
     Alone, it shows the model keys the workspace's jobs use and whether each is set: at a terminal, the keys lobby
-    init shows, where Enter opens a provider and takes its key, typed hidden, proven with one small call and kept;
-    at a terminal that draws nothing, the keys as a table, then the names to set; off a terminal, the table, and it
-    exits 2. Outside a workspace it prints this help."""
+    init shows, where Enter opens a provider and takes its key, typed hidden, proven with one small call and kept.
+    At a terminal that draws nothing, it shows the keys as a table, then the names to set. Off a terminal, it shows
+    the table, and it exits 2. Outside a workspace it prints this help."""
     if ctx.invoked_subcommand is not None:  # it acts on the workspace named here, unless it names its own
         return
     if root is not None and not root.exists():  # a folder named and not there is refused
@@ -3693,7 +3693,7 @@ def serve(root: Path | None, once: bool, port: int | None, host: str | None, all
     at a terminal or with --plain it shows the list and asks, with --yes it approves what the list ticks,
     and off a terminal the list waits for cerebro review. With --once, the exit status is 1 when a source could not be read,
     or when something else failed and nothing landed: no article written, no run that ran, no fact stored or
-    retracted, and no article the first run's approval admitted; it is 2 when the first run's list waits.
+    retracted, and no article the first run's approval admitted. It is 2 when the first run's list waits.
     """
     _null_when_closed()
     if once:
