@@ -4,8 +4,12 @@ What changed in each release, newest first.
 
 ## 0.1.6
 
-- **The lantern-lease example writes nothing on its first run.** Its writers now read their article's facts with `about: this`, so the first run writes all four articles from the packet's last 14 days, and the next pass reads the rest. The agreement's writer sets `execution_state` to one word, so the README's query finds it.
+- **The lantern-lease example writes nothing on its first run.** Its writers now read their article's facts with `about: this`, and its register rows carry the `matter` key, so the first run writes all four articles from the packet's last 14 days, and the next pass reads the rest. The agreement's writer sets `execution_state` to one word, so the README's query finds it.
 - **A new agent's facts line reads nothing, and does not say why.** When an `about: this` line finds no fact because its article has no keys, its evidence now says so, and that `cerebro tools edit` gives it a key, or that a line with no `about:` reads every fact of its sources. The file `cerebro agents new` writes says the line reads the facts told to the article or carrying one of its keys.
+
+### Upgrading
+
+- If you copied the lantern-lease example, copy its `agents/` files and `sources/register.yaml` again.
 
 ## 0.1.5
 

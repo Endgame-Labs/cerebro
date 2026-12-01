@@ -35,7 +35,7 @@ cerebro serve --once
 cerebro eval evals/handoff.yaml
 ```
 
-The packet ends on 20 November 2026, so `CEREBRO_TODAY` makes that day today, and the first run's 14 days hold its newest documents. `--yes` takes what the first run's list ticks, and the first run writes the four articles from those documents. Decide anything it leaves with `cerebro review`. The two passes after it read the whole packet, so each article links what it should.
+The packet ends on 20 November 2026, so `CEREBRO_TODAY` makes that day today, and the first run's 14 days hold its newest documents. `--yes` takes what the first run's list ticks. Decide anything it leaves with `cerebro review`. The first run writes the four articles from those newest documents, so the agreement and roof articles give the lease's terms only after the next pass: the lease and its amendments are older than the preview's 14 days. The two passes after it read the whole packet, so each article links what it should. Each pass warns that two register rows, the office errands, name no matter: they carry no key, so no article reads them.
 
 ## What you can try
 
@@ -59,25 +59,26 @@ cerebro tools query --json '{"from":"agreements","notice_due":"2026-11-15","exec
 
 ## From the real run
 
-The final run reads 18 source records and writes four articles from 94 current facts.
-Cerebro reports 16 fact-bearing records because the two office-only register entries yield no kept facts.
-The total cost is $1.012014, including prompt revisions and six real-model eval cases, all of which pass.
+The first run, its next pass and the eval cost $0.53 together. After the next pass the workspace holds 97 current
+facts and 6 contradicted ones from 18 records, and all six eval cases pass.
 
-The roof article includes this paragraph, copied with its footnotes:
+The roof article opens with this paragraph, copied with its footnotes:
 
-Mira Vale states the $38,600 estimate is Morrow's project, not Lantern's agreed debt [^fact_01m8ddctv3pxeh9nwd], and Eda Moss states it is a contractor estimate, not an agreed invoice [^fact_01m8ddcg8t4wgyza67]. Tess Imani states Lantern rejects the unsigned draft's $12,000 roof contribution [^fact_01m8ddcnzszyp9rdbm], and neither party has signed or accepted that draft [^fact_01m8ddcmgp1871dthx]. Lantern's remaining duties under Amendment Two are to report leaks promptly and permit contractor access [^fact_01m8ddcjb843grmfz4] [^fact_01m8ddcjfdprcn78vm].
+The governing roof term is Amendment Two to Lease L-17, effective 2 November 2026, which replaces clause 6 to provide that Morrow maintains and replaces the roof at Morrow's sole cost [^fact_01m8ssh88a3g508tpy]. The lease originally placed that obligation on Lantern at its own cost [^fact_01m8ssj0f7s1enhgbe], and no roof cost passes through to Lantern as rent or a service charge under Amendment Two [^fact_01m8ssh88abb3cy647]. Eda confirmed on 19 November 2026 that Amendment Two is signed and that Morrow accepts roof maintenance and replacement responsibility [^fact_01m8ssaqwm8zejd7qf] [^fact_01m8ssar0v7rm8ta4q]; the register entry marking it unsigned on 3 November was mistaken, and Mira Vale instructs correcting it to executed [^fact_01m8ssan6cqhan62ze] [^fact_01m8ssan6c86x5hjnk].
 
-[^fact_01m8ddctv3pxeh9nwd]: local/08-handoff-correction.md "The $38,600 estimate is Morrow's project, not Lantern's agreed debt."
+[^fact_01m8ssh88a3g508tpy]: local/04-amendment-two.md "Effective 2 November 2026, replace clause 6: Morrow maintains and replaces the roof at Morrow's sole cost."
 
-[^fact_01m8ddcg8t4wgyza67]: local/03-landlord-letter.md "The attached contractor estimate totals $38,600, not an agreed invoice."
+[^fact_01m8ssj0f7s1enhgbe]: local/01-lease.md "Clause 6: Lantern maintains the roof, including replacement, at its own cost."
 
-[^fact_01m8ddcnzszyp9rdbm]: local/06-client-instructions.md "We reject the unsigned draft's $12,000 roof contribution and two-year negotiation."
+[^fact_01m8ssh88abb3cy647]: local/04-amendment-two.md "No roof cost is passed through as rent or a service charge."
 
-[^fact_01m8ddcmgp1871dthx]: local/05-draft.md "UNSIGNED DRAFT. Neither party has signed or accepted this proposal dated 4 November 2026. … No agreement is recorded."
+[^fact_01m8ssaqwm8zejd7qf]: local/08-handoff-correction.md "Eda confirmed on 19 November that Amendment Two is signed and Morrow now accepts responsibility for roof maintenance and replacement."
 
-[^fact_01m8ddcjb843grmfz4]: local/04-amendment-two.md "Lantern reports leaks promptly and permits contractor access."
+[^fact_01m8ssar0v7rm8ta4q]: local/08-handoff-correction.md "Eda confirmed on 19 November that Amendment Two is signed and Morrow now accepts responsibility for roof maintenance and replacement."
 
-[^fact_01m8ddcjfdprcn78vm]: local/04-amendment-two.md "Lantern reports leaks promptly and permits contractor access."
+[^fact_01m8ssan6cqhan62ze]: local/08-handoff-correction.md "Our register mistakenly marked Amendment Two unsigned on 3 November."
 
-The run uses the exe.dev provider gateways in a separate copy. You supply your own provider keys with the commands above.
-Direct-provider keys, continuous serving, and archive, merge, and split review actions were not exercised.
+[^fact_01m8ssan6c86x5hjnk]: local/08-handoff-correction.md "Correct that entry to executed."
+
+You supply your own provider keys with the commands above. Continuous serving, and archive, merge, and split review
+actions, were not exercised.
