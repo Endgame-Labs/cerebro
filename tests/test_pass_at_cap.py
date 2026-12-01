@@ -817,7 +817,9 @@ def test_a_part_on_a_model_with_no_price_fails_with_its_reason_and_waits_for_no_
     risks = space.root / "agents" / "things" / "subagents" / "risks.md"
     risks.write_text(PART.format(h="Risks").replace(
         "\n---\n\n#", "\nmodel: { provider: fireworks, model: made-up-7 }\n---\n\n#"))
-    result = opener(space, ScriptedRun(cited))().run_once()
+    run = Logged(space)
+    result = opener(space, run)().run_once()
+    assert not run.by  # refused before any part starts, so no other part is paid for on every pass
     assert result.stops == [] and "compilation" not in result.stopped and result.waiting_runs == []
     assert not [line for line in result.warnings if "waits for the daily cap" in line], result.warnings
     assert "UnpricedModel" in result.failed.get("things/article on things/a", ""), result.failed  # as a writer's

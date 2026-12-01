@@ -737,14 +737,14 @@ class Cerebro:
 
     def compile(self, agent: Agent, this: str | None = None, scheduled: bool = False, only: str = "",
                 hold: Callable[[], str] | None = None, by_hand: bool = False,
-                taken_back: bool = False) -> Compiled:
+                taken_back: bool = False, since: str = "") -> Compiled:
         """Run one agent on `this`, the article it writes, if anything it reads has moved or the run is scheduled.
         `by_hand` is a person's ask, as `compile --article`: it runs what moved, a failed run's wait or not.
         `compile.targets` lists the articles an agent writes. Its runs' transcripts and its lines come masked. With
-        no key for its model, it is refused in one line before anything runs. `hold` is the cooldown, and `taken_back`
-        says the article cites what a caller took back, as `compile_article` takes them. A run that lands, or that ran
-        and wrote nothing, moves the article's clock, by hand or in a pass; one that fails does not. What grounding did
-        on it is counted in its `grounding`."""
+        no key for its model, it is refused in one line before anything runs. `hold` is the cooldown, `taken_back` says
+        the article cites what a caller took back, and `since` is when a scheduled run's period began, as
+        `compile_article` takes them. A run that lands, or that ran and wrote nothing, moves the article's clock, by
+        hand or in a pass; one that fails does not. What grounding did on it is counted in its `grounding`."""
         self.files_read()
         self.need_key(agent)
         self.refresh_mask()
@@ -761,12 +761,12 @@ class Cerebro:
                                            zone=self.zone, starter=self.start_script, sources=self.connectors,
                                            descriptions=descriptions(self.settings), only=only, hold=hold,
                                            by_hand=by_hand, min_grounding=min_grounding(self.settings),
-                                           taken_back=taken_back)
+                                           taken_back=taken_back, since=since)
         finally:
             TALLY.reset(counting)
         compiled.grounding = dict(tally)
         if compiled.article is not None:
-            if not compiled.skipped and any(one.id for one in [compiled.run, *compiled.runs] if one is not None):
+            if not compiled.skipped and (compiled.run is not None or compiled.runs):
                 runner.ran_on(self, agent, compiled.article.identity.id, began)
         elif not compiled.skipped and (shown := runner._shown(compiled)) is not None and shown.status == WROTE_NOTHING:
             runner.ran_on(self, agent, this or agent.target, began)  # as in a pass, a run that wrote nothing moves it

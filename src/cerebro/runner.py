@@ -446,6 +446,14 @@ def _due(workspace: Cerebro, agents: list[Agent], result: PassResult,
     return due
 
 
+def period_start(workspace: Cerebro, agent: Agent) -> str:
+    """When the period `agent`'s schedule runs it for now began, or empty when no period is due: what its parts
+    drafted since then counts toward that period's run."""
+    now, zone = workspace.clock(), zone_of(workspace.settings)
+    word = _wake(agent, _beat(workspace, agent), False, now, zone)[0]
+    return stamp(_period(word, now.astimezone(zone))[0]) if word else ""
+
+
 def _left(workspace: Cerebro, agent: Agent, word: str | None) -> dict[str, str] | None:
     """The articles a scheduled run of `agent` left to do in the period `word` names now, or None: in another period,
     or a run of no schedule word, every article runs."""
@@ -2152,7 +2160,7 @@ def _compile_one(workspace: Cerebro, result: PassResult, agent: Agent, word: str
         taken = article in result.taken_back.get(agent.id, [])  # it runs at once, its cooldown or not
         compiled = workspace.compile(agent, this=article, scheduled=not change,
                                  hold=_hold(workspace, agent, article, served) if change and not taken else None,
-                                 taken_back=taken)
+                                 taken_back=taken, since="" if change else period_start(workspace, agent))
     except Stopped:
         result.step("compile", "end", article, mark="skipped", text="serve stopped before it ended")
         raise
@@ -2233,9 +2241,8 @@ def _settle_ran(workspace: Cerebro, turn: _Turn, article: str, compiled: Any, re
                         and (not one.result or compiled.article is None)), None)  # one the day's cap refused has no id
         _waited(workspace, agent, article, spent=_budget_key(stopped) if stopped is not None else "")
     result.runs += compiled.runs or ([run] if run is not None else [])
-    if (compiled.article is not None or shown is not None and shown.status == WROTE_NOTHING) and (
-            not compiled.runs or any(one.id for one in compiled.runs)):
-        turn.wrote.append(article)  # its clock moves; a failed run keeps it, and a run the day's cap refused is none
+    if compiled.article is not None or shown is not None and shown.status == WROTE_NOTHING:
+        turn.wrote.append(article)  # its clock moves; a failed run keeps it
     turn.run = turn.run or run
     result.warnings += [f"{key}: {line}" for line in compiled.dropped]  # each line says what went and why
     # each line kept on its run's line, and counted for its end
@@ -2285,16 +2292,6 @@ def refusal(workspace: Cerebro, who: str) -> BudgetSpent | None:
     except BudgetSpent as error:
         return error
     return None
-
-
-
-
-
-
-
-
-
-
 
 
 def _usd(workspace: Cerebro, runs: list[Run], checks: float = 0.0) -> str:

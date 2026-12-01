@@ -78,6 +78,7 @@ from .runner import (
     curators_due,
     due_articles,
     hold,
+    period_start,
     ready_by_hand,
     waits_after,
     writers_due,
@@ -621,8 +622,10 @@ def _composer_stale(reading: _Reading, composer: Agent, article: str, by_hand: b
     every = bool(woke) or by_hand
     current = store.article(article)
     cut = {s.by for s in current.compilations} if taken and current is not None else set()  # as compile runs them
-    unlanded = [held[n].get("landed") is False for n in range(len(subs))]  # a draft kept since it last landed
-    rows = [Row(article, "stale" if every and not unlanded[n] or moves[n] or sub.id in cut else "fresh", sub.id)
+    since = period_start(overlay, composer) if woke else ""  # type: ignore[arg-type]
+    reused = [held[n].get("landed") is False and bool(since) and held[n].get("at", "") >= since
+              for n in range(len(subs))]  # a draft kept in this period, as compile reuses it
+    rows = [Row(article, "stale" if every and not reused[n] or moves[n] or sub.id in cut else "fresh", sub.id)
             for n, sub in enumerate(subs)]
     if instructed:
         rows.append(Row(article, "stale" if every or own_moved or composer.id in cut else "fresh", composer.id))

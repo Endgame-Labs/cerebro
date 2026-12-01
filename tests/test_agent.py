@@ -3,6 +3,7 @@ with one line that names the file, the key, and what to write."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -266,7 +267,7 @@ def test_an_agent_with_subagents_and_no_instructions_of_its_own_refuses_what_onl
 
 
 OK = "evidence:\n  - query: { from: notes }\n"
-BAD = [  # (path under agents/, text, words the refusal must hold)
+BAD = [  # (path under agents/, text, a pattern the refusal must hold: $ when nothing may follow it)
     ("weekly.md", "---\nheartbeat: [daily]\n---\nbody", "root of agents/"),
     ("reports/old/weekly.md", "---\nheartbeat: [daily]\n---\nbody", "subagents/ is the only folder"),
     ("reports/Weekly.md", "---\nheartbeat: [daily]\n---\nbody", "lower case"),
@@ -281,8 +282,8 @@ BAD = [  # (path under agents/, text, words the refusal must hold)
     ("reports/bad.md", "---\nheartbeat: { on: [change], cooldown: 20s }\n---\nbody", "20s"),
     ("reports/bad.md", "---\nheartbeat: { on: [change], at_most: 3h }\n---\nbody", "at_most"),
     ("reports/curator.md", "---\nheartbeat: { cooldown: 3h }\n---\nbody",
-     "a curator runs on no article: delete cooldown, or the heartbeat: line"),
-    ("reports/curator.md", "---\nheartbeat: { }\n---\nbody", "the map says nothing: delete the heartbeat: line"),
+     "a curator runs on no article: delete cooldown, or the heartbeat: line$"),
+    ("reports/curator.md", "---\nheartbeat: { }\n---\nbody", "the map says nothing: delete the heartbeat: line$"),
     ("reports/bad.md", "---\ntools: admit\n---\nbody", "tools"),
     ("reports/curator.md", "---\ntools: [admit]\n---\nbody", "delete the tools: line"),
     ("reports/bad.md", "---\nauthority: { admit: true }\n---\nbody", "authority"),
@@ -323,7 +324,7 @@ def test_a_bad_agent_file_is_refused_alone_with_one_line_naming_the_file_and_the
         (root / "notes" / "good.md").write_text(f"---\n{OK}---\nbody")
         agents, refused = load_agents(root)
         assert [a.id for a in agents] == ["notes/good"], rel
-        assert len(refused) == 1 and refused[0].startswith(f"agents/{rel}: ") and culprit in refused[0], (text, refused)
+        assert len(refused) == 1 and refused[0].startswith(f"agents/{rel}: ") and re.search(culprit, refused[0]), (text, refused)
         assert "\n" not in refused[0] and refused[0][len(f"agents/{rel}: "):][0].islower(), refused[0]
 
 

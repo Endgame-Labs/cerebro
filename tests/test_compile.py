@@ -339,7 +339,8 @@ def test_an_agent_with_instructions_of_its_own_runs_after_its_subagents_on_their
         seen["composer"] = prompt
         return "## Verdict\n\nAlder holds [^r0]. It renews in March [^t0]."
 
-    drafts = {id: ScriptedRun(lambda p, h=h: {h: f"{h} returned [^r0]."})
+    clock = common["clock"] = Ticking()
+    drafts = {id: ScriptedRun(lambda p, h=h: {h: f"{h} returned [^r0]."}, clock=clock)
               for id, h in (("briefs/subagents/risks", "Risks"), ("briefs/subagents/people", "People"))}
     sets = ScriptedRun(compose, calls=[("override", {"field": "level", "value": "high", "cites": ["r0"]}),
                                        ("override", {"field": "id", "value": "elsewhere"})])
@@ -368,6 +369,7 @@ def test_an_agent_with_instructions_of_its_own_runs_after_its_subagents_on_their
     for item in ("two", "three"):  # each part's evidence moved, and the second time each returns its last draft
         _items.append(item)
         run.ran.clear()
+        clock.ahead(60)
         compile_article(composer, agent_run=run, this="briefs/alder", **common)
     assert sorted(run.ran) == ["briefs/subagents/people", "briefs/subagents/risks"]  # nothing the agent reads moved
 
@@ -437,6 +439,27 @@ def test_a_subagent_that_fails_fails_the_articles_run_and_nothing_of_it_lands(tm
     compile_article(composer, agent_run=fixed_, this="briefs/alder", **common)
     assert fixed_.ran == ["briefs/subagents/risks"]  # what people returned was kept with what it read: not paid again
     assert [s.heading for s in store.article("briefs/alder").compilations] == ["Risks", "People"]
+
+
+@pytest.mark.parametrize("instructed", [False, True])
+def test_a_kept_draft_lands_what_its_run_set_and_cites_the_articles_its_run_read(tmp_path: Path, instructed: bool) -> None:
+    from cerebro.article import Compilation
+
+    agents, store, _items, common = briefs(tmp_path, BRIEF if instructed else JOINED)
+    clock = common["clock"] = Ticking()
+    store.create(Identity("briefs/birch", "briefs", "Birch"))
+    store.write_compilation(Compilation("briefs/birch", "briefs/birch", "Birch ships in May.", by="x", whole=True))
+    people = ScriptedRun(lambda p: {"People": "Birch ships in May [^briefs/birch]."},
+                         calls=[("read", {"ids": ["briefs/birch"]}), ("override", {"field": "level", "value": "high"})])
+    run = ByAgent({"briefs/subagents/risks": Fails(), "briefs/subagents/people": people,
+                   "briefs/article": ScriptedRun(lambda p: "## Verdict\n\nBirch ships in May [^briefs/birch].")})
+    compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common)  # risks fails: none lands
+    run.runs["briefs/subagents/risks"] = ScriptedRun(lambda p: "R [^r0].")
+    clock.ahead(30)
+    run.ran.clear()
+    landed = compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common).article
+    assert "briefs/subagents/people" not in run.ran and landed.properties["level"].value == "high"
+    assert "briefs/birch" in {c.id for part in landed.compilations for c in part.citations}
 
 
 def test_an_agent_with_instructions_that_fails_lands_nothing_of_the_articles_run_and_leaves_its_last_article(
@@ -648,7 +671,7 @@ def test_a_composer_stopped_by_the_cap_lands_nothing_and_its_next_run_pays_for_n
 
         def check(self, *args: Any) -> None:
             self.checks += 1
-            if self.checks > 2:
+            if self.checks > 5:  # three before any part starts, then one as each part's run starts
                 raise BudgetSpent("compilation spent its cap")
 
         def record(self, *args: Any) -> None:
@@ -1273,15 +1296,18 @@ def test_an_article_whose_part_keeps_failing_waits_a_doubling_while_and_each_try
     found.append("Its sponsor left.")  # then risks alone has something new, and its run fails
     run.runs["briefs/subagents/risks"] = Fails()
 
+    people: list[str] = []  # each run of people from here on
+
     def tries(seconds: float) -> int:
         clock.ahead(seconds)
         run.ran.clear()
         compile_article(composer, agent_run=run, this="briefs/alder", **common)
+        people.extend(one for one in run.ran if one == "briefs/subagents/people")
         return run.ran.count("briefs/subagents/risks")
 
-    assert tries(0) == 1 and "briefs/subagents/people" not in run.ran
+    assert tries(0) == 1
     assert [tries(s) for s in (29, 1, 59, 1, 119, 1)] == [0, 1, 0, 1, 0, 1]  # 30 s, then 60, then 120
-    assert "briefs/subagents/people" not in run.ran  # a try after a failure runs only what is stale, as any run
+    assert people == []  # a try after a failure runs only what is stale, as any run
     for _ in range(10):
         tries(3600)
     assert tries(3599) == 0 and tries(1) == 1  # never more than an hour

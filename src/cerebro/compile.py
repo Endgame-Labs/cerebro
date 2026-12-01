@@ -753,7 +753,7 @@ def compile_article(agent: Agent, *, lookup: Lookup, store: Store, agent_run: Ag
                     starter: Starter | None = None, sources: Mapping[str, Connector] | None = None,
                     descriptions: Mapping[str, str] | None = None, only: str = "",
                     hold: Callable[[], str] | None = None, by_hand: bool = False,
-                    min_grounding: float = FLOOR, taken_back: bool = False) -> Compiled:
+                    min_grounding: float = FLOOR, taken_back: bool = False, since: str = "") -> Compiled:
     """Run `agent` on the article it writes, if anything it reads has moved, score what it hands in, and land it.
 
     `this` names the article, for an agent that writes many. `subagents` are the loaded agents a composer's names are
@@ -763,7 +763,8 @@ def compile_article(agent: Agent, *, lookup: Lookup, store: Store, agent_run: Ag
     subagent of a composed article as `scheduled` would, and the agent that lists it after it. `hold`, serve's
     cooldown, is asked only when what moved is evidence: a line that says why that rebuild waits, or empty to run
     it. `taken_back` says the article cites what a caller took back since its agent last ran there: it runs as for
-    a change though nothing it reads moved, a composed one's own agent too, so the cut takes the line out.
+    a change though nothing it reads moved, a composed one's own agent too, so the cut takes the line out. `since`
+    is when the period a scheduled compile runs for began: a draft a subagent kept since then is not run again.
 
     With a `decider`, grounding and the keep judge of an `articles` line ask the decision model, priced on
     `decision` and held to the compilation cap. `min_grounding` is the workspace's floor, which an agent file's own
@@ -782,7 +783,7 @@ def compile_article(agent: Agent, *, lookup: Lookup, store: Store, agent_run: Ag
     c = _Compile(lookup=lookup, store=store, agent_run=agent_run, root=root, functions=functions,
                  agent_tools=agent_tools, workspace=workspace, ledger=ledger, model=model, clock=clock, grounding=grounding,
                  scheduled=scheduled, hold=hold, by_hand=by_hand, starter=starter, zone=zone, sources=sources,
-                 judge=keep_judge(decider, store, clock, ledger, decision, root), taken_back=taken_back)
+                 judge=keep_judge(decider, store, clock, ledger, decision, root), taken_back=taken_back, since=since)
     if agent.role == "composer":
         compiled = _Composing(c, agent, article, _subagents(agent, subagents), subagents, only).compose()
     else:
@@ -824,6 +825,7 @@ class _Compile:
     sources: Mapping[str, Connector] | None  # the connectors a `sql` line reads
     judge: DecisionKeepJudge | None  # what cuts an `articles` line with `keep`
     taken_back: bool  # the article cites what a caller took back since its agent last ran there
+    since: str  # when the period a scheduled compile runs for began
 
     def gather(self, agent: Agent, article: str, writers: list[str], now: datetime) -> list[Evidence]:
         """What a run reads: the agent's evidence on `article`, then what people left for it, which counts in its digest
@@ -1200,7 +1202,7 @@ def _keep_material(store: Store, article_id: str, subs: list[Agent], held: list[
         article = store.article(article_id)
         if article is not None and not in_working_set(article.identity):
             return
-        kept = {sub.id: {k: v for k, v in h.items() if not (landed and k == "landed")}
+        kept = {sub.id: {k: v for k, v in h.items() if not (landed and k in ("landed", "sets"))}
                 for sub, h in zip(subs, held) if h}
         store.set_state(material_key(article_id), kept or None)
 
@@ -1288,7 +1290,8 @@ class _Composing:
         self.current: Article | None = None  # the article as the compile found it
         self.own_read = ""  # the digest of what the agent itself reads
         self.every = False  # every part runs, then the agent, on its schedule or by hand, but a draft kept unlanded
-        self.cut: set[str] = set()  # the agents whose text a caller's take-back cuts: each runs, as a writer does
+        self.cut: set[str] = set()  # on a caller's take-back, the agents whose text stands on the article, as a writer
+        # runs: every part of a join, or the agent of an article it wrote whole
         self.stale: list[int] = []  # the subagents that run
         self.orphans: list[str] = []  # subagents no agent lists any more, whose parts and material go
         # draft
@@ -1360,8 +1363,9 @@ class _Composing:
         self.every = not self.only and c.scheduled
         self.cut = {s.by for s in self.current.compilations} if c.taken_back and self.current is not None else set()
         unlanded = [n for n in range(len(subs)) if self.held[n].get("landed") is False]  # kept since it last landed
+        reused = [n for n in unlanded if c.since and self.held[n].get("at", "") >= c.since]  # kept in this period
         self.stale = [n for n, sub in enumerate(subs) if (sub.id == self.only if self.only else n in moved or (
-            self.every and n not in unlanded) or sub.id in self.cut)]
+            self.every and n not in reused) or sub.id in self.cut)]
         due = self.instructed and (self.every or own_moved or composer.id in self.cut)
         order = [s.by for s in (self.current.compilations if self.current is not None else []) if s.by in self.writers]
         joined = [sub.id for sub in subs if sub.id in order]
@@ -1390,6 +1394,9 @@ class _Composing:
         self.sub_writes = {n: _Writes(article, store, subs[n].id) for n in self.stale}
         self.editors = editors = {n: c.grounding.editor(subs[n], partial(self.read_by, n, seen[n]))
                                   for n in self.stale}
+        if self.stale and c.ledger is not None:  # a model with no price, or a cap met, before any part is paid for
+            for who in [*(subs[n] for n in self.stale), *([self.composer] if self.instructed else [])]:
+                c.ledger.check("compilation", c.clock(), _model(who, c.model))
         stops: list[BudgetSpent | Stopped] = []
 
         def one(n: int) -> Run:
@@ -1450,9 +1457,12 @@ class _Composing:
             self.kept_parts[n] = text
         written = (held[n].get("started", ""), held[n].get("at", "")) if n in self.kept_parts else (run.started_at,
                                                                                                    run.ended_at)
+        articles = sorted({a.identity.id for a in seen if isinstance(a, Article)})  # read again when it is reused
         held[n] = {"text": text, "digest": self.stamps[n] if run.status != "budget spent" else "", "run": run.id,
                    "started": written[0], "at": written[1], "landed": False,
-                   **({"kept": True} if n in self.kept_parts else {"scores": editor.kept(text)} if text else {})}
+                   **({"kept": True} if n in self.kept_parts else {"scores": editor.kept(text)} if text else {}),
+                   **({"articles": articles} if articles else {}),
+                   **({"sets": [list(one) for one in self.sub_writes[n].sets]} if self.sub_writes[n].sets else {})}
 
     def run_own(self) -> Compiled | None:
         """Run the agent itself on what its subagents returned, when it has instructions of its own and what it reads
@@ -1460,11 +1470,13 @@ class _Composing:
         at the cap or a stop of serve is raised."""
         c, store, article, subs, composer = self.c, self.c.store, self.article, self.subs, self.composer
         compiled = self.compiled
-        self.citable = [_citable(part, by, _articles_read(self.sub_seen.get(n, [])))
-                        for n, (part, by) in enumerate(zip(self.parts, self.before))]
+        seen = [self.sub_seen[n] if n in self.ran else [a for id in held.get("articles", []) if (a := store.article(id))]
+                for n, held in enumerate(self.held)]  # a draft not run here may cite what its run read
+        self.citable = [_citable(part, by, _articles_read(seen[n])) for n, (part, by) in enumerate(zip(self.parts,
+                                                                                                    self.before))]
         self.reads = [part if n in self.ran else part + by
                       for n, (part, by) in enumerate(zip(self.parts, self.before))]
-        subs_read = _articles_read([a for seen in self.sub_seen.values() for a in seen])
+        subs_read = _articles_read([a for one in seen for a in one])
         self.everything = _citable(self.lead, *self.reads, subs_read)  # one that did not run read by its tools before
         own_now = _stamp_of(self.own_read, *_returned(subs, self.held))
         own_due = self.instructed and (self.every or composer.id in self.cut
@@ -1565,6 +1577,11 @@ class _Composing:
         for n, run in self.ran.items():
             if _lands(run, self.subs[n].id in self.stood):
                 self.sub_writes[n].land(run.ended_at)
+        for n, sub in enumerate(self.subs):  # a draft kept from an earlier run lands what that run set
+            if n not in self.ran and self.held[n].get("landed") is False and self.held[n].get("sets"):
+                kept = _Writes(self.article, self.c.store, sub.id)
+                kept.sets = [(name, value, cites) for name, value, cites in self.held[n]["sets"]]
+                kept.land(self.held[n].get("at", ""))
         if own is not None and _lands(own, self.composer.id in self.stood):
             self.writes.land(own.ended_at)
 

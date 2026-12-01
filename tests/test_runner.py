@@ -160,9 +160,11 @@ def test_an_article_agent_cut_with_nothing_handed_in_in_its_week_gets_one_more_t
     run.cut = "things/article"
     hands.move(days=7)
     assert "things/article on things/first" in cerebro.run_once().failed
-    run.cut = ""
-    hands.move(hours=1)  # past the wait after it: its week's one more try runs what did not finish
+    hands.move(hours=1)  # past the wait after it: its week's one more try runs what did not finish, and is cut again
     assert [run.agent for run in cerebro.run_once().runs] == ["things/article"]
+    run.cut = ""
+    hands.move(days=7)  # the next week runs every part: a draft kept in a week that ended unfinished is not reused
+    assert [run.agent for run in cerebro.run_once().runs] == ["things/subagents/early", "things/article"]
 
 
 def test_a_writer_whose_run_fails_after_its_file_is_edited_waits_longer_after_each_failure(tmp_path: Path) -> None:
