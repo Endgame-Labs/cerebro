@@ -51,10 +51,10 @@ With no options at a terminal, `init` walks them through it: the template, where
 **For a blank workspace,** fill in their answers:
 
 ```sh
-cerebro init <folder> --timezone <zone> --extraction-daily-usd 25 --compilation-daily-usd 25
+cerebro init <folder> --timezone <zone> --extraction-daily-usd 25 --compilation-daily-usd 25 </dev/null
 ```
 
-With these options and no terminal, as in your shell, `init` asks nothing. At a terminal it still asks for a name, email, team and web domain. Save its output now. The `claude mcp add` line and the JSON block under it are what step 8 needs, and Cerebro does not print them again. `init` refuses a folder that is already a workspace, but not a folder that holds other files, so check first that `<folder>` is new or empty.
+With these options, and `</dev/null` so it reads no terminal, `init` asks nothing. Save its output now. The `claude mcp add` line and the JSON block under it are what step 8 needs, and Cerebro does not print them again. `init` refuses a folder that is already a workspace, but not a folder that holds other files, so check first that `<folder>` is new or empty.
 
 **Check:** `cerebro status --workspace <folder>` prints `workspace`, `agents` and `sources   local` lines. Until step 4 it also prints two `key ... is not set` lines, may print `notice` lines, and ends `[!] Done with warnings`. That is expected. `init` trusts the folder it makes, so `cerebro trust` is not needed.
 
