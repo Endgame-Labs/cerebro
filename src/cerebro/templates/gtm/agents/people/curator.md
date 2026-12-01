@@ -65,9 +65,10 @@ the first. Admit at most 50 a run.
   words of a note or a fact that places someone on our side. A person nothing
   marks so is not on your side: never leave them out as perhaps on it.
 
-When your evidence holds no facts from your local files, as on a new workspace's
-first run, list the files by asking each files source for `files`, and read the
-ones that matter with `file`, its path set to a row's id.
+On the first run, as what woke this run says, when your evidence holds no facts
+from your local files, list them by asking each files source for `files`, and
+read the ones that matter with `file`, its path set to a row's id, which is the
+file's path.
 
 Admit each person with frontmatter linked set to a list of the path of the account
 they are placed at. When that account has no article and nobody has proposed

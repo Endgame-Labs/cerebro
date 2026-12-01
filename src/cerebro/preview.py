@@ -64,6 +64,7 @@ from .curate import (
 from .errors import CerebroError
 from .evidence import DecisionKeepJudge, Evidence, Finished, Item, KeepScores, Launch, digest, gather
 from .facts import Extracted
+from .held import BUILDING
 from .models import PROVIDERS
 from .run import DECIDE_NOTE, NOTHING, _Room, hand_in, instructions, opening
 from .runner import (
@@ -750,6 +751,8 @@ def _first_run(reading: _Reading) -> str:
             first_run._spent(overlay, session) < first_run._cap(overlay, session):  # type: ignore[arg-type]
         return FIRST_RUN
     pile = first_run.LocalApproval(overlay).pile()  # type: ignore[arg-type]
+    if status == BUILDING or first_run._decided_since(overlay, str(session.get("at") or ""))[0]:  # type: ignore[arg-type]
+        return FIRST_BUILDS
     return FIRST_WAITS if status == "stopped" or pile.waiting() or pile.stopped else FIRST_BUILDS
 
 

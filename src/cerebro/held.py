@@ -20,6 +20,7 @@ from .records import Proposal, proposals
 from .store import Store, own_key, update_state
 
 __all__ = [
+    "BUILDING",
     "DECLINED",
     "FIRST_RUN_KEY",
     "FIRST_RUN_PASSED",
@@ -46,6 +47,7 @@ __all__ = [
 OWN_SIDE = "of_this_workspaces_own_side"  # the mark of a name a record lists as the workspace's own
 FIRST_RUN_KEY = own_key("first-run")  # the workspace's first run, as `first_run` keeps it: its status and its pile
 DECLINED = "declined"  # a session whose list a person declined whole: the next run begins a new one
+BUILDING = "building"  # a session whose build began: only it reads, and a stopped one goes on at the next pass
 # When a run went past the workspace's first run: kept apart from the session row,
 # so a workspace that loses that row is still past it.
 FIRST_RUN_PASSED = own_key("first-run-passed")

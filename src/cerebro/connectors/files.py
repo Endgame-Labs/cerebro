@@ -79,7 +79,6 @@ from .questions import Text, asked
 __all__ = ["CursorError", "FilesConnector", "content", "header_lines"]
 
 SOURCE_KEYS = ("extract", "ingest", "default_window", "select", "files", "refresh")
-REFUSED_KEYS = {"notes": "rename it to files"}
 INGEST = DEFAULT_WINDOW = ("all",)  # what you drop into a folder you mean to read
 SELECT_KEYS = ("glob", "extract", "rows", "id", "url", "identity", "fields", "at")
 TEXT_TYPES = (".md", ".markdown", ".txt")
@@ -106,8 +105,8 @@ QUESTIONS = {
              "date, the most files first; with no `each`, one row for each file, or each that carries `with`, the "
              "newest first, its id the path its file key holds, with that line's values and the file's date; params: "
              "each and with, the source file's files: words when left out",
-    "file": "one row for the file at `path`, an id the files question gives, with its whole text, whatever its date; "
-            "params: path (required)",
+    "file": "one row for the file at `path`, an id the files question gives, with its text, cut to fit a reply when "
+            "it is long, whatever its date; params: path (required)",
 }
 TAKES = {"header_values": {"word": Text("topic", required=True, what="the header line to read")},
          "files": {"each": Text("topic", what="the header line each row is a value of"),
@@ -1243,8 +1242,8 @@ class FilesConnector(Connector):
             try:
                 return Listing([self.get(read["path"])], None, [], False, [])
             except RecordNotFound:
-                raise QuestionError(f"files source {self.name} selects no file {read['path']!r}: ask files for the "
-                                    "ids of the files it selects") from None
+                raise QuestionError(f"files source {self.name} selects no file {read['path']!r}: ask the files "
+                                    "question for the ids of the files it selects") from None
         word = "_".join(read["word"].lower().split())
         found: dict[str, dict[str, Any]] = {}
         for record in self._current():

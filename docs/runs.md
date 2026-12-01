@@ -68,7 +68,7 @@ When two collections read each other, `cerebro status` shows `compile order: par
 The first pass on a new workspace with curators writes nothing until you agree. It lists your sources and reads none of their records into facts. Each curator looks up what it needs in your sources with `fetch`, and proposes what clearly matters to its collection:
 
 ```text
-stage     discover: listing the sources, then each curator in proposal mode; nothing is read, written or compiled until you decide
+stage     discover: listing the sources, then each curator in proposal mode: no record from a source is read into facts, and nothing is written or compiled until you decide
 listed    local: 12 records
 ```
 
@@ -108,12 +108,12 @@ Tick a line, and everything under it is ticked too. Untick it, and everything un
 
 Change what is ticked, then approve, or quit to keep nothing. What you leave unticked waits for you. `--yes` takes what the tree ticks.
 
-Cerebro then reads two things for each article you approved, and nothing else:
+Cerebro then reads two things for each article you approved, or admitted yourself, and nothing else:
 
-- Its own record, whatever its date: the record whose id is one of the article's keys, such as the issue `ENG-42` for an article keyed `linear_issues: ENG-42`.
-- What its writers' lines reach through its keys, in the days you chose. A line that asks for `last_90_days` reads only those days, and a line that asks for fewer keeps its own.
+- Its own record, whatever its date, from a source its writers' lines read: the record whose id is one of the article's keys, such as the issue `ENG-42` for an article keyed `linear_issues: ENG-42`.
+- What its writers' lines reach through its keys, in the days you chose. A line that asks for `last_90_days` still reads only the days you chose, and a line that asks for fewer keeps its own.
 
-On a terminal you see each source's count as it reads, as `120 of 1,910 records • 240 with text • 340 facts`. A record with text takes longer to read than one read by its fields alone. Then it writes what you approved. The run ends by saying what waits and what comes next:
+On a terminal you see each source's count as it reads, as `120 of 1,910 records • 240 with text • 340 facts`. A record with text takes longer to read than one read by its fields alone. Then it writes what you approved. If a stop or the extraction cap cuts the build short, the next pass goes on with it. The run ends by saying what waits and what comes next:
 
 ```text
 Done: 15 written.

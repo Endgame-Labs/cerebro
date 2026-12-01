@@ -77,6 +77,8 @@ Choose providers and models for the following processes.
 
 ↑↓ move   ⏎ select   esc done
 
+
+Model selection
 -- Model keys --
 
 Model keys
@@ -210,6 +212,11 @@ MCP clients
   Done
 
 ↑↓ move   ⏎ select   esc done
+
+
+Ready to compile an initial set of articles
+Preview your workspace setup by compiling a small set of articles from a limited read of configured
+data sources.
 
 -- asked --
 How many days of data to preview? [14]: 

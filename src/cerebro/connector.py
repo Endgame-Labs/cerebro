@@ -563,9 +563,9 @@ class Connector:
     def ask(self, question: str, params: Mapping[str, Any] | None = None, *, limit: int = 25) -> Listing:
         """Optional, and read only like `list` and `get`: a curator's question to the source, one of `questions` by
         its name, with its params, such as the records the login owns. It gives at most `limit` rows as a `Listing`
-        with no cursor: each row a `Record` with no body, the source's own id, its name under `fields`, the keys
-        that would bind the source's records to an article, the collection it would land in as `into`, and what
-        else the source says of it, as fields. `more` says rows were left past the limit. Nothing it gives is kept
+        with no cursor: each row a `Record`, the source's own id, its name under `fields`, the keys an article
+        admitted with them reads the records of, and what else the source says of it, as fields, with no body but
+        for a question that gives a row's own text. `more` says rows were left past the limit. Nothing it gives is kept
         or becomes a fact. Raises `QuestionError` for a question the source does not answer, or params the
         question does not take; a source that answers no question raises it for every one, as this one does."""
         raise QuestionError(f"source {self.name} answers no questions: it lists its records for a pass, and a "

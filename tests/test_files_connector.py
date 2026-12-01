@@ -361,7 +361,7 @@ def test_the_file_question_refuses_a_file_the_source_does_not_select_and_names_t
 
     (root / "away.md").write_text("Date: 2026-11-07\n\nNot a note.\n")
     connector = make(notes_root(root))
-    with pytest.raises(QuestionError, match="selects no file 'away.md': ask files for the ids of the files it selects"):
+    with pytest.raises(QuestionError, match="selects no file 'away.md': ask the files question for the ids of the files it selects"):
         connector.ask("file", {"path": "away.md"})
     with pytest.raises(QuestionError, match="ask one of header_values, files, file$"):  # the question renamed
         connector.ask("notes")

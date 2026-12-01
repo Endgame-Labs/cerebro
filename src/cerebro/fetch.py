@@ -70,9 +70,17 @@ def _row(record: Record) -> dict[str, Any] | None:
 
 
 def _sized(reply: dict[str, Any]) -> dict[str, Any]:
-    """The reply within `MAX_BYTES`, rows left out from its end, with a line that counts them."""
+    """The reply within `MAX_BYTES`, rows left out from its end, with a line that counts them; a reply of one row with
+    its own text keeps the row, its text cut to fit, with a line that says so."""
     rows, total = reply["rows"], len(reply["rows"])
     while rows and len(json.dumps(reply, ensure_ascii=False).encode()) > MAX_BYTES:
+        if len(rows) == 1 and rows[0].get("text"):
+            whole = len(rows[0]["text"])
+            while rows[0]["text"] and len(json.dumps(reply, ensure_ascii=False).encode()) > MAX_BYTES:
+                rows[0]["text"] = rows[0]["text"][:len(rows[0]["text"]) * 9 // 10]
+                reply["cut"] = (f"the text of {rows[0]['id']} is cut to its first {len(rows[0]['text'])} of {whole} "
+                                f"characters, to keep the reply in {MAX_BYTES} bytes")
+            continue
         rows.pop()
         reply["left_out"] = (f"{total - len(rows)} of {total} rows not loaded, to keep the reply in "
                              f"{MAX_BYTES} bytes: ask for fewer rows, or a narrower question")

@@ -54,9 +54,10 @@ its own. Admit a call two lines find once, under the first.
   land on it.
   Reason: a call in your notes.
 
-When your evidence holds no facts from your local files, as on a new workspace's
-first run, list the files by asking each files source for `files`, and read the
-ones that matter with `file`, its path set to a row's id.
+On the first run, as what woke this run says, when your evidence holds no facts
+from your local files, list them by asking each files source for `files`, and
+read the ones that matter with `file`, its path set to a row's id, which is the
+file's path.
 
 One call, one article. A recording or notes may be of a meeting this
 collection keeps already.

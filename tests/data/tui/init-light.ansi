@@ -77,6 +77,8 @@ Time zone [Europe/Berlin]:
 
 [38;2;0;75;162m↑↓[0m[38;2;88;114;146m move[0m   [38;2;0;75;162m⏎[0m[38;2;88;114;146m select[0m   [38;2;0;75;162mesc[0m[38;2;88;114;146m done[0m
 
+
+[1mModel selection[0m
 -- Model keys --
 
 [1mModel keys[0m
@@ -210,6 +212,11 @@ Anthropic API key:
   Done
 
 [38;2;0;75;162m↑↓[0m[38;2;88;114;146m move[0m   [38;2;0;75;162m⏎[0m[38;2;88;114;146m select[0m   [38;2;0;75;162mesc[0m[38;2;88;114;146m done[0m
+
+
+Ready to compile an initial set of articles
+[38;2;88;114;146mPreview your workspace setup by compiling a small set of articles from a limited read of configured[0m
+[38;2;88;114;146mdata sources.[0m
 
 -- asked --
 How many days of data to preview? [14]: 

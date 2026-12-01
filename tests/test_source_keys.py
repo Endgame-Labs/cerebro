@@ -201,7 +201,6 @@ def test_a_module_no_kind_owns_reads_nothing_of_a_source() -> None:
     ("kind: granola\nselect:\n  - glob: a\n",
      "sources/s.yaml line 2: select: a granola source reads folders alone, never a glob"),
     ("kind: files\nselect: { folders: [x] }\n", "sources/s.yaml line 2: select: a source of kind files takes select:"),
-    ("kind: files\nnotes: { each: a, with: b }\n", "sources/s.yaml line 2: notes: rename it to files"),
     ("kind: github\nrepos: [things-org/parts]\nteams: [ENG]\n", "line 3: teams belongs to a source of kind linear"),
     ("kind: gong\nchannels: [x]\n", "line 2: channels belongs to a source of kind slack"),
     ("kind: linear\ncommand: run\n", "line 2: command: a linear source reads linear's own server: delete command"),

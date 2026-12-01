@@ -6,8 +6,8 @@ keeps holds an article, until its list is decided. Its session is kept in the st
 its status, the curators' runs whose spend counts toward its cap, each curator's state, and where a stop left it. A
 library call (`Cerebro.run_once`) never begins one: `serve --once` and the loop behind `serve` run it.
 
-- **Discover.** Every source is listed, and no record is read into facts: every record waits unread until a person
-  approves the list. The curators then run once each, side by side, in proposal mode (`curate.proposing`): each admit waits for a person whatever its authority.
+- **Discover.** Every source is listed, and no record from a source is read into facts: every one waits unread until
+  a person approves the list. The curators then run once each, side by side, in proposal mode (`curate.proposing`): each admit waits for a person whatever its authority.
   Each is told to propose what clearly
   matters and stop, and finds records with `fetch`, as its prompt asks. Each reads the
   proposals as they stood when discovery began, the session's `pinned` ids, where a pending admit stands in for its
@@ -24,7 +24,8 @@ library call (`Cerebro.run_once`) never begins one: `serve --once` and the loop 
   decision is a new row of the `proposals` log.
 - **Build.** A yes makes its article at once. Once anything is approved, or nothing waits, a pass with no curator
   reads each article's own record, whatever its date, and what its writers' lines reach through its keys in the
-  preview days `init` asked for, 14 unless it asked, compiles each article once, and the first run is done.
+  preview days `init` asked for, 14 unless it asked, compiles each article once, and the first run is done. A build
+  a stop cut short, or whose reads the extraction cap held back, goes on at the next pass.
   The next pass reads everything the sources and lines declare, and the writers run again as their evidence changes,
   as on any day. A curator still in its own first run runs on those passes in proposal mode, when its heartbeat makes
   it due or a person runs it: at a terminal the next `serve --once` shows its list (`_late_waits`), and otherwise the
@@ -64,6 +65,7 @@ from .curate import (
 )
 from .errors import CerebroError
 from .held import (
+    BUILDING,
     DECLINED,
     PREVIEW_DAYS,
     own_names,
@@ -116,7 +118,7 @@ NAME_CAP = 200  # characters of a name a row shows
 WRITERS = ("article", "composer", "subagent", "query")  # the roles whose runs compile an article of a collection
 OWNER = Caller("you", "person")
 SERVED = ("A client with a person token can decide them over MCP or the JSON API with decide. Until then the sources "
-          "are checked, and no record is read.")
+          "are checked, and no record from them is read into facts.")
 FAILED = f"{KEY}:failed"  # what a failed first run left under `serve`: when, how often, and what it lacked
 QUIT_LINE = "Nothing recorded. Run again when you are ready, or admit one with {form}."  # said on Escape;
 # running again shows the list with no model call
@@ -734,8 +736,8 @@ def _own_budget(agent: Agent) -> int | None:
 def _discover(workspace: Cerebro, session: dict[str, Any], tell: Callable[[str], None],
               ask_more: Callable[[float, float], bool] | None) -> None:
     if not session.get("read"):
-        tell("stage     discover: listing the sources, then each curator in proposal mode; nothing is read, written "
-             "or compiled until you decide")
+        tell("stage     discover: listing the sources, then each curator in proposal mode: no record from a source is "
+             "read into facts, and nothing is written or compiled until you decide")
         _emit(workspace, "read", "start")
         result = run_pass(workspace, agents=False, on=_heard(workspace))
         _emit(workspace, "read", "end", total=sum(result.listed.values()))
@@ -1010,26 +1012,29 @@ def _run(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None, sa
     pile = discover(workspace, say=say, ask_more=ask_more)
     if pile is None:
         return _late_waits(workspace, choose, say)
-    since = str((_state(workspace) or {}).get("at") or "")
+    session = _state(workspace) or {}
+    since = str(session.get("at") or "")
     seam = approval or LocalApproval(workspace)
     out = Outcome(pile)
     rest: list[str] = []
-    if pile.waiting() or pile.stopped:
+    # once a person approved any of the list, what they approved is built, and a build a stop cut short goes on
+    if (pile.waiting() or pile.stopped) and session.get("status") != BUILDING:
         stamp_shown(workspace)
-        if choose is None:  # off a terminal: nothing is decided, and a stop at the cap is said first
-            said = [pile.stopped] if pile.stopped else []
+        if choose is None and not _decided_since(workspace, since)[0]:  # off a terminal, with nothing approved yet
+            said = [pile.stopped] if pile.stopped else []  # a stop at the cap is said first
             return replace(out, waits=True, lines=[*said, *held_lines(workspace), waiting_line(pile)]
                            if pile.waiting() else said)
-        choices = choose(arranged(workspace, pile))
-        if choices is None:
-            return replace(out, quit=True, lines=[*quit_lines(workspace, pile), QUIT_NEXT])
-        out.applied.append(_apply(workspace, seam, pile, choices))
-        pile = seam.pile()
-        if pile.waiting() and not out.applied[-1].accepted:  # what was selected is built; the rest waits for a person
-            rest = [row.id for row in pile.rows()]
-            return replace(out, waits=True, lines=[*held_lines(workspace), waiting_line(pile, chosen=True)],
-                           after=rest_lines(workspace, rest, more=False))
-        rest = [row.id for row in pile.rows()]
+        if choose is not None:
+            choices = choose(arranged(workspace, pile))
+            if choices is None:
+                return replace(out, quit=True, lines=[*quit_lines(workspace, pile), QUIT_NEXT])
+            out.applied.append(_apply(workspace, seam, pile, choices))
+            pile = seam.pile()
+            if pile.waiting() and not out.applied[-1].accepted and not _decided_since(workspace, since)[0]:
+                rest = [row.id for row in pile.rows()]
+                return replace(out, waits=True, lines=[*held_lines(workspace), waiting_line(pile, chosen=True)],
+                               after=rest_lines(workspace, rest, more=False))
+    rest = [row.id for row in pile.rows()]
     accepted, declined = _decided_since(workspace, since)
     failures = _failures(workspace)
     if not accepted and not any(applied.accepted for applied in out.applied):
@@ -1098,12 +1103,15 @@ def _build(workspace: Cerebro, say: Callable[[str], None] | None) -> PassResult:
 
 
 def build(workspace: Cerebro, *, say: Callable[[str], None] | None = None) -> PassResult:
-    """Build what the person approved, once nothing of the list waits: the yes made the articles, so a pass with no
-    curator compiles them while the preview still holds, so it reads only what their keys reach, as `reach` says.
-    Then the first run is done, and the next pass reads everything the sources and lines declare."""
+    """Build what the person approved: the yes made the articles, so a pass with no curator compiles them while the
+    preview still holds, so it reads only what their keys reach, as `reach` says. Then the first run is done, and the
+    next pass reads everything the sources and lines declare."""
     told = None if say is None else (lambda line: say(workspace.mask_every()(line)))
+    if (session := _state(workspace)) is not None:
+        _save(workspace, {**session, "status": BUILDING})
     result = run_pass(workspace, say=told, curators=False, on=_heard(workspace))
-    _done(workspace)
+    if "extraction" not in result.stopped:  # what the cap held back is read when the build goes on, on the next pass
+        _done(workspace)
     return _masked(workspace, result)
 
 
@@ -1246,11 +1254,11 @@ class by_hand:
 
 def distill_line(workspace: Cerebro) -> str:
     """The line `distill` ends with while the workspace is in its first run, or "": that a first run is waiting, and
-    no record is read until its list is decided."""
+    no record from a source is read into facts until its list is decided."""
     if reach_of(workspace).preview is None:
         return ""
-    return ("a first run is waiting, and no record is read until its list is decided: run cerebro serve --once at a "
-            "terminal, or decide it with cerebro review")
+    return ("a first run is waiting, and no record from a source is read into facts until its list is decided: run "
+            "cerebro serve --once at a terminal, or decide it with cerebro review")
 
 
 def served(workspace: Cerebro, *, say: Callable[[str], None] | None = None) -> PassResult | None:

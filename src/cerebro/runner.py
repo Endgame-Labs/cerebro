@@ -58,7 +58,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta, tzinfo
 from functools import partial
-from itertools import islice
+from itertools import chain, islice
 from typing import TYPE_CHECKING, Any
 
 from . import rendered
@@ -95,7 +95,7 @@ from .compile import (
     targets,
     unmirrored,
 )
-from .connector import Connector, CursorError, Record
+from .connector import Connector, CursorError, Record, RecordNotFound
 from .connectors.files import FilesConnector
 from .curate import (
     FIRST_RUN_KEY,
@@ -105,6 +105,7 @@ from .curate import (
     left_first_run,
     new_yes,
     proposing,
+    working_set,
     yes_left,
 )
 from .errors import CerebroError
@@ -1481,18 +1482,42 @@ def queue_of(workspace: Cerebro, sources: list[_Listed], reach: Reach) -> tuple[
     for listed in sources:
         name, fresh = listed.connector.name, {record.id for record in listed.records} | set(listed.removed)
         depth = getattr(listed.connector, "inner", listed.connector).depth
-        start, aged[name], kept = depth.reach(now)[0], set(), []
+        start, aged[name], read = depth.reach(now)[0], set(), []  # whether each record read is read with its text
         since = None if start is None else (Span("depth", start, ONWARD),)  # read as reach reads a record's time
         for record in workspace.store.unread(name):
-            if not inside(since, record.at, depth.zone):
+            if not inside(since, record.at, depth.zone) and not reach.owns(record):  # its own record, whatever its date
                 aged[name].add(record.id)
-            elif record.id not in fresh:
-                kept.append(record)
-        reads = [record for record in [*kept, *listed.records] if reach.reads(record)]
-        totals[name] = (len(reads), sum(record.extract != "records" for record in reads))
+            elif record.id not in fresh and reach.reads(record):
+                read.append(record.extract != "records")
+        read += [record.extract != "records" for record in listed.records if reach.reads(record)]
+        totals[name] = (len(read), sum(read))
         streams += [_rows(workspace, listed, fresh | aged[name]),
                     sorted(((record, listed) for record in listed.records), key=_newest, reverse=True)]
     return heapq.merge(*streams, key=_newest, reverse=True), totals, aged
+
+
+def _unlisted_own(workspace: Cerebro, sources: list[_Listed], result: PassResult) -> None:
+    """Add to each source's listing, in a first run's build, the record an article of the working set names by its
+    own id that the source holds but did not list, as one past its depth: got by that id from each of `sources`, the
+    sources a line reaches, whose records carry their own id under that key. A source that holds no record of that id
+    is passed over."""
+    wanted = sorted({(key, value) for who in working_set(workspace.store) for key, values in who.keys.items()
+                     for value in values})
+    for listed in sources:
+        name, held, keyed = listed.connector.name, set(), set()
+        for record in chain(listed.records, workspace.store.unread(name)):
+            held.add(record.id)
+            keyed |= {key for key, values in record.keys.items() if record.id in values}
+        for key, value in wanted:
+            if key not in keyed or value in held or saved_revision(workspace.store, name, value) or \
+                    workspace.store.state(f"{SAVED}{name}/{value}{FIELDS}") is not None:
+                continue
+            try:
+                listed.records.append(listed.connector.get(value))
+            except RecordNotFound:
+                continue
+            except Exception as error:  # noqa: BLE001 - one record's failure is reported, and the rest go on
+                result.failed[f"sources/{name}/{value}"] = f"{type(error).__name__}: {error}"
 
 
 def _rows(workspace: Cerebro, listed: _Listed, skip: set[str]) -> Iterator[tuple[Record, _Listed]]:
@@ -1512,6 +1537,8 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult)
     says, and keep each source's cursor and what is left unread: a record nothing the pass reads reaches, one that
     waits for the extraction cap, and one whose read failed, which goes on `failed:<source>` too."""
     reach, landed = reach_of(workspace), []
+    if reach.working:
+        _unlisted_own(workspace, [listed for listed in sources if reach.lines.get(listed.connector.name)], result)
     result.step("distill", "open", total=len(sources))
     for listed in sources:
         result.step("distill", "start", listed.connector.name)

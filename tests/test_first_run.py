@@ -520,6 +520,86 @@ def test_the_first_run_builds_from_its_articles_own_records_and_what_their_keys_
         assert {f.record for f in workspace.extraction.facts()} == {"001A", "001O", "001K", "002T"}
 
 
+def test_an_articles_own_record_past_its_sources_depth_or_never_listed_is_read_at_the_build_where_a_line_reaches(
+        tmp_path: Path) -> None:
+    aged = replace(account("001K", "Alder Works", "alder.example", at="2025-10-14T09:00:00Z"), keys={"ref": ["001K"]})
+    unlisted = replace(aged, id="001Q", keys={"ref": ["001Q"]})  # as a source that lists only its depth leaves it out
+    stray = replace(aged, id="Z9", source="other", keys={"ref": ["Z9"]})  # of a source no line reaches
+    admit = {**ADMITS[0][1], "frontmatter": {"title": "Alder Works", "identity": {"ref": ["001K", "001Q", "Z9"]}}}
+    script = Script({"things/curator": [("admit", admit)]})
+    with Cerebro(lay_out_workspace(tmp_path), agent_run=script, extraction=FakeExtraction(), clock=lambda: NOW,
+                 connectors=[FakeConnector("crm", [aged]), FakeConnector("other", [stray], ingest=("none",))]) as workspace:
+        script.store = workspace.store
+        workspace.connectors["crm"].inner.records["001Q"] = unlisted
+        LocalApproval(workspace).apply(Choices([[row.id] for row in run(workspace, choose=None).pile.rows()]))
+        run(workspace, choose=None)
+        assert {f.record for f in workspace.extraction.facts()} == {"001K", "001Q"}
+
+
+def test_a_line_with_keys_of_its_own_reads_at_the_build_only_those_of_an_approved_article(tmp_path: Path) -> None:
+    root = lay_out_workspace(tmp_path)
+    (root / "agents" / "things" / "article.md").write_text(ARTICLE.replace(
+        "about: this }", "about: this }\n  - facts: { about: { domain: birch.example }, source: crm }"))
+    with open_it(root, Script({"things/curator": list(ADMITS)})) as workspace:
+        run(workspace, choose=lambda pile: settled(pile, {r.id for r in pile.rows() if r.name == "Alder Works"}))
+        assert {f.record for f in workspace.extraction.facts()} == {"001A"}  # never Birch Yard's, not approved
+
+
+def test_a_line_that_asks_for_fewer_days_than_the_preview_keeps_its_own_at_the_build(tmp_path: Path) -> None:
+    root = lay_out_workspace(tmp_path)
+    (root / "agents" / "things" / "article.md").write_text(ARTICLE.replace("about: this }",
+                                                                          "about: this, window: last_7_days }"))
+    recent = account("001A", "Alder Works", "alder.example", at="2026-11-15T09:00:00Z")  # 3 days before NOW
+    week = replace(recent, id="001W", at="2026-11-08T09:00:00Z")  # 10: inside the preview, past the line's window
+    with open_it(root, Script({"things/curator": ADMITS[:1]}), [recent, week]) as workspace:
+        run(workspace, choose=lambda pile: settled(pile, {row.id for row in pile.rows()}))
+        assert {f.record for f in workspace.extraction.facts()} == {"001A"}
+
+
+def test_a_list_approved_in_part_off_a_terminal_builds_what_was_approved_and_the_rest_waits(tmp_path: Path) -> None:
+    with open_it(lay_out_workspace(tmp_path), Script({"things/curator": list(ADMITS)})) as workspace:
+        assert run(workspace, choose=None).waits
+        alder = next(p for p in proposals(workspace.store, "waiting") if p.target == "things/alder-works")
+        workspace.decide(YOU, accept=[alder.id])  # as cerebro review does
+        out = run(workspace, choose=None)
+        assert out is not None and out.result is not None and out.result.compiled == ["things/alder-works"]
+        assert [p.target for p in proposals(workspace.store, "waiting")] == ["things/birch-yard"]
+        assert not in_first_run(workspace)
+
+
+def test_a_build_a_stop_cut_short_goes_on_at_the_next_run_without_the_list(tmp_path: Path) -> None:
+    from cerebro.budget import Stopped, stop
+
+    root, script = lay_out_workspace(tmp_path), Script({"things/curator": list(ADMITS)})
+    with open_it(root, script) as workspace:
+        read = workspace.extraction.extract
+        workspace.extraction.extract = lambda record: (stop(workspace.store), read(record))[1]  # type: ignore[method-assign]
+        with pytest.raises(Stopped):
+            run(workspace, choose=lambda pile: settled(pile, {r.id for r in pile.rows() if r.name == "Alder Works"}))
+    with open_it(root, script) as workspace:
+        out = run(workspace, choose=lambda pile: None)  # a person who would quit the list
+        assert out is not None and out.result is not None and out.result.compiled == ["things/alder-works"]
+
+
+def test_a_build_whose_reads_the_extraction_cap_held_back_reads_them_on_the_next_pass(tmp_path: Path) -> None:
+    clock = [NOW]
+    own = replace(account("001K", "Alder Works", "alder.example", at="2025-10-14T09:00:00Z"), keys={"ref": ["001K"]})
+    admit = {**ADMITS[0][1], "frontmatter": {"title": "Alder Works", "identity": {"ref": ["001K"]}}}
+    script = Script({"things/curator": [("admit", admit)]})
+    with Cerebro(lay_out_workspace(tmp_path, budget="  extraction_daily_usd: 1\n"), agent_run=script,
+                 extraction=FakeExtraction(), clock=lambda: clock[0], connectors=[FakeConnector("crm", [own])]) as workspace:
+        script.store = workspace.store
+        workspace.store.append("spend", {"at": "2026-11-18T08:00:00Z", "day": "2026-11-18", "layer": "extraction",
+                                         "usd": 2.0, "provider": "fireworks", "model": "glm-5p3", "run": ""})
+        LocalApproval(workspace).apply(Choices([[row.id] for row in run(workspace, choose=None).pile.rows()]))
+        run(workspace, choose=None)
+        assert workspace.extraction.facts() == []  # its own record waits for the cap
+        clock[0] = NOW + timedelta(days=1)
+        run(workspace, choose=None)
+        workspace.run_once()
+        assert {f.record for f in workspace.extraction.facts()} == {"001K"}
+
+
 def test_a_list_left_waiting_a_day_still_builds_from_the_days_before_the_first_run_began(tmp_path: Path) -> None:
     clock = [NOW]
     crm = FakeConnector("crm", [account("001A", "Alder Works", "alder.example", at="2026-11-15T09:00:00Z")])
@@ -862,7 +942,7 @@ def test_a_long_lived_serve_off_a_terminal_holds_the_list_says_so_once_and_goes_
         assert passes[4].compiled == [rest[0].target] and articles(workspace) == [rest[0].target]
 
 
-def test_distill_in_a_first_run_reads_only_what_its_articles_keys_reach_in_its_preview_and_says_so(
+def test_distill_in_a_first_run_reads_nothing_before_its_build_though_a_person_admitted_an_article_and_says_so(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     held = account("n1", "Kestrel Foods", "kestrel.example", at="2026-10-01T09:00:00Z")  # past the preview's days
     crm, extraction = FakeConnector("crm", [*RECORDS, held]), FakeExtraction()
@@ -871,14 +951,14 @@ def test_distill_in_a_first_run_reads_only_what_its_articles_keys_reach_in_its_p
                                                                 clock=lambda: NOW, connectors=[crm]))
     root = lay_out_workspace(tmp_path)
     assert CliRunner().invoke(main, ["serve", "--once", "--workspace", str(root)]).exit_code == 2
-    keyed(root, "things/larkspur-media", {"domain": ["larkspur.example"]})
+    keyed(root, "things/larkspur-media", {"domain": ["larkspur.example"]})  # a person's own admit
     crm.add(replace(account("n2", "Larkspur Media", "larkspur.example")))  # new, and an article has its key
     distilled = CliRunner().invoke(main, ["distill", "--workspace", str(root)])
     assert distilled.exit_code == 0, distilled.output
-    assert {f.record for f in extraction.facts()} == {"n2"}  # never n1, past the preview, or what no article reaches
+    assert extraction.facts() == []  # its articles' records wait for the build, so a curator reads no fact
     assert distilled.output.splitlines()[-1] == (
-        "waiting   a first run is waiting, and no record is read until its list is decided: run cerebro serve --once "
-        "at a terminal, or decide it with cerebro review")
+        "waiting   a first run is waiting, and no record from a source is read into facts until its list is decided: "
+        "run cerebro serve --once at a terminal, or decide it with cerebro review")
 
 
 def test_distill_before_any_first_run_reads_nothing_as_a_first_run_begun_now_would_not(
@@ -891,7 +971,7 @@ def test_distill_before_any_first_run_reads_nothing_as_a_first_run_begun_now_wou
     distilled = CliRunner().invoke(main, ["distill", "--workspace", str(lay_out_workspace(tmp_path))])
     assert distilled.exit_code == 0, distilled.output
     assert extraction.facts() == []  # as serve would, which begins one
-    assert "no record is read until its list is decided" in distilled.output.splitlines()[-1]
+    assert "no record from a source is read into facts until its list is decided" in distilled.output.splitlines()[-1]
 
 
 def test_a_curators_discovery_run_is_its_schedules_run_so_a_pass_the_same_day_does_not_run_it_again(
