@@ -1,0 +1,11 @@
+# The support desk's ticket export, one record per row, keyed by the customer and the feature it names.
+kind: files
+ingest: last_90_days
+default_window: last_90_days
+select:
+  - glob: "support/tickets.csv"
+    rows: csv
+    id: "{row.ticket_id}"
+    at: "{row.created}"
+    identity: { customer: "{row.customer}", feature: "{row.feature}" }
+    extract: facts   # read what each ticket says, not only its columns

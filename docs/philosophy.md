@@ -26,7 +26,9 @@ A curator does not need a step for each record. Once an article has the right ke
 
 An article's agents write its text from the evidence their file asks for: facts, records, other articles. Every sentence cites the fact behind it. An editor scores each sentence from 0 to 1 by what its facts mean, in any words, language or style, and the writer sees the scores once while it can still revise.
 
-Grounding never cuts or rewrites what a writer wrote. A sentence that still scores under the floor, `min_grounding`, lands marked with a footnote that says it is not fully backed by the facts it cites. You read the whole article, and see which claims are weak. When you take a fact back, at the command line or through a client over MCP or the JSON API, Cerebro takes out the lines whose every cited fact was taken back, from text its writer did not rewrite in that run. When a source removes a record, its facts that no other record states stop standing, and the agents that cite them write again.
+Grounding never cuts or rewrites what a writer wrote. A sentence that still scores under the floor, `min_grounding`, lands marked with a footnote that says it is not fully backed by the facts it cites. You read the whole article, and see which claims are weak.
+
+When you take a fact back, at the command line or through a client over MCP or the JSON API, Cerebro takes out the lines whose every cited fact was taken back, from text its writer did not rewrite in that run. When a source removes a record, its facts that no other record states stop standing, and the agents that cite them write again.
 
 Cerebro hides nothing from a writer. When a fact is old, retired, or about the workspace's own side, Cerebro labels it and lets the writer judge. What makes a fact relevant is what it says, not where it came from.
 
@@ -57,7 +59,9 @@ An article can be built by several agents, each writing a part. Only the part wh
 
 ## You decide, and curators carry it out
 
-A caller is you, at the command line, or any client you connect over MCP or the JSON API. What a caller asks for is decided as it is sent. A change you state in full lands at once, and so does a yes to one a curator stated in full. A request for the curator, such as a tell's, waits for it, and the curator carries it out on its next run with the authority of whoever asked. An instruction to writers lands at once.
+A caller is you, at the command line, or any client you connect over MCP or the JSON API. What a caller asks for is decided as it is sent.
+
+A change you state in full lands at once, and so does a yes to one a curator stated in full. A request for the curator, such as a tell's, waits for it, and the curator carries it out on its next run with the authority of whoever asked. An instruction to writers lands at once.
 
 A token proves who may call. It does not limit what that caller may decide.
 

@@ -105,7 +105,9 @@ A curator that proposed nothing proposes again when its [heartbeat](agents.md#wh
 
 Tick a line, and everything under it is ticked too. Untick it, and everything under it goes. A line you tick again on its own lands on its own, even when what it sits under stays unticked.
 
-Change what is ticked, then approve, or quit to keep nothing. What you leave unticked waits for you. `--yes` takes what the tree ticks. Cerebro writes what you approved from the facts of the preview. It also reads each approved article's own record, even one older than the preview: the record whose id is one of the article's keys, such as the issue `ENG-42` for an article keyed `linear_issues: ENG-42`. The run ends by saying what waits and what comes next:
+Change what is ticked, then approve, or quit to keep nothing. What you leave unticked waits for you. `--yes` takes what the tree ticks.
+
+Cerebro writes what you approved from the facts of the preview. It also reads each approved article's own record, even one older than the preview: the record whose id is one of the article's keys, such as the issue `ENG-42` for an article keyed `linear_issues: ENG-42`. The run ends by saying what waits and what comes next:
 
 ```text
 Done: 15 written.
@@ -114,6 +116,8 @@ Built 15 articles. The next pass reads the rest: run cerebro serve.
 ```
 
 The next pass reads everything your sources and agents declare, and each writer runs again as its facts change. Leave `cerebro serve` running and the wiki fills in.
+
+On a large source, such as a CRM with tens of thousands of records, that next pass can take many hours, and your articles update when it ends.
 
 Your agent can list and decide what waits, as you can. Off a terminal, the whole list waits:
 
@@ -125,7 +129,9 @@ Accepted p_49e21e748ccb. projects/vega is a new article in the working set.
 
 A yes makes the articles at once, and the next pass reads the sources for them and writes them. An article you reject in `cerebro review` stays out until something new names it.
 
-At a terminal, `cerebro review` opens the same tree for what waits. What links to an article you have sits under it. Archives, merges and splits are lines of their own, each saying what it would change, and never come ticked. Press `r` on a line to reject it with a reason. What you leave unticked waits.
+At a terminal, `cerebro review` opens the same tree for what waits. What links to an article you have sits under it.
+
+Archives, merges and splits are lines of their own, each saying what it would change, and never come ticked. Press `r` on a line to reject it with a reason. What you leave unticked waits.
 
 If a row is decided somewhere else while either screen is open, that decision stands and the rest of what you chose lands. When it went the other way from your choice, the end says so, as `p_4823559b1ff9 is already rejected`.
 

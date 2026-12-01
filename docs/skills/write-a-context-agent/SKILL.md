@@ -15,6 +15,8 @@ description: Add or change a context agent in this Cerebro workspace, then check
 3. Edit the file:
    - `evidence:` is what code gathers before the model starts, such as
      `- facts: { about: this, source: local }` for the facts of the article being written.
+   - `about: this` reads the facts that carry one of the article's keys, and those told to it. For one article,
+     give it its keys with `cerebro admit <collection>/<name> --title "<title>" --identity <key>=<value>`.
    - The body says what the article is for, for whom, and from what. Every sentence cites a fact.
    - `# Output` lists each heading the agent writes, as `## Summary`.
 4. Run `cerebro agents list`. If the file is refused, fix the line it names and run it again.

@@ -1,0 +1,11 @@
+# The #feedback Slack channel, exported as JSON Lines, one message a line. A message names no feature on a line of
+# its own, so it carries no feature key: a theme finds it by what it says.
+kind: files
+ingest: last_90_days
+default_window: last_90_days
+select:
+  - glob: "slack/feedback.jsonl"
+    rows: jsonl
+    id: "{row.ts}"
+    at: "{row.time}"
+    extract: facts

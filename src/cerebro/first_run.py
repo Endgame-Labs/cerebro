@@ -8,8 +8,8 @@ library call (`Cerebro.run_once`) never begins one: `serve --once` and the loop 
 
 - **Discover.** Every source is listed, and what its floor and the agents' lines reach is read into facts, of the
   records dated in the preview days `init` asked for, 14 unless it asked, or undated: the rest waits unread until a
-  person approves the list. The curators then run once each, side by side, in proposal mode (`curate.proposing`): each admit waits for a person whatever its authority,
-  and each candidate a curator leaves out is a row of the `left-out` log. Each is told to propose what clearly
+  person approves the list. The curators then run once each, side by side, in proposal mode (`curate.proposing`): each admit waits for a person whatever its authority.
+  Each is told to propose what clearly
   matters and stop, and finds records with `fetch`, as its prompt asks. Each reads the
   proposals as they stood when discovery began, the session's `pinned` ids, where a pending admit stands in for its
   article (`held.stand_ins`), so none weighs what another proposes beside it. What each did lands in id order,

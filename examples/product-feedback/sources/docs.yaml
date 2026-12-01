@@ -1,0 +1,7 @@
+# PRDs, launch notes and decision notes. Their Feature:, Launch:, Decision: and Replaces: lines say what each is about.
+kind: files
+ingest: all            # a decision holds until a later one replaces it, so every note is read, however old
+default_window: all
+select:
+  - glob: "docs/**/*.md"
+    extract: facts

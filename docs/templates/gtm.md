@@ -51,7 +51,9 @@ Next step: a demo for her team on 2 December.
 cerebro serve --once
 ```
 
-The list opens as a tree: each account with its people and calls under it, the ones worth your time first and ticked. Change what you like and approve, and the pass writes those articles. The rest wait for you in `cerebro review`. A curator that found nothing to read the first time, such as the risk radar's, is asked again once the sources are read, and may show you one more, shorter list in the same run.
+The list opens as a tree: each account with its people and calls under it, the ones worth your time first and ticked. Change what you like and approve, and the pass writes those articles. The rest wait for you in `cerebro review`.
+
+A curator that found nothing to read the first time, such as the risk radar's, proposes on a later pass, once the sources are read. At a terminal, the next `cerebro serve --once` shows its list.
 
 **4. Check who is proposed, and run a second pass for the rest.** An attendee whose address is at an account's domain, such as `nessa@tidewater.example` on a Tidewater Freight note, is proposed in the first list. An attendee with no address, or one at a personal mailbox such as `gmail.com`, waits until a fact from your notes places them at an account. Those facts come only after you approve the first list, so the next `cerebro serve --once` proposes them, and they wait for you in `cerebro review`.
 
@@ -141,7 +143,7 @@ objects:                  # what each record's keys and fields are; a file that 
     fields: { title: Title }
 ```
 
-Each mapped field becomes a fact, and the template's writers keep the frontmatter its lookups read: the opportunities curator gives a deal's stage, amount, close date and owner as it admits it, the opportunities agent keeps them current from the facts, and the account overview sets an account's close date from its next open deal. Then run `cerebro serve --once`. Until the CLI has a login, the source fails with a line that says what to run.
+Each mapped field becomes a fact, and the template's writers keep the frontmatter its lookups read: the opportunities agent sets a deal's stage, amount, close date and owner from the facts, and the account overview sets an account's close date from its next open deal. Then run `cerebro serve --once`. Until the CLI has a login, the source fails with a line that says what to run.
 
 The writers read each source's `default_window:`: the last 90 days, and for Salesforce and your calendar the next 14 days too. A Salesforce deal is dated by its last change, so one untouched for 90 days reads nothing, unless you set `default_window: all` on that source.
 
