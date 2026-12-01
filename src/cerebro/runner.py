@@ -56,7 +56,7 @@ from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
-from datetime import datetime, timedelta, tzinfo
+from datetime import UTC, datetime, timedelta, tzinfo
 from functools import partial
 from itertools import islice
 from typing import TYPE_CHECKING, Any
@@ -2672,9 +2672,9 @@ def _keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: se
 def _read_caps(workspace: Cerebro, kept: dict[str, Any], say: Callable[[str], None] | None) -> None:
     """Read the daily caps and the time zone in settings.yaml again at a wake of `serve`, so a cap a person raised or
     lowered, and the day a zone they set counts, hold from this pass on, and say each cap that was reached and is no
-    longer. A cap taken out is taken once two wakes in a row read it so, so a file caught half written lifts none. A
-    file that does not read, is empty, or that the check every command runs refuses keeps the caps and the zone serve
-    holds, said once until it changes. `kept` is the loop's."""
+    longer. A cap or the `timezone` line taken out is taken once two wakes in a row read it so, so a file caught half
+    written lifts no cap and moves no day. A file that does not read, is empty, or that the check every command runs
+    refuses keeps the caps and the zone serve holds, said once until it changes. `kept` is the loop's."""
     try:
         if not (workspace.root / "settings.yaml").read_text(encoding="utf-8").strip("\ufeff \t\r\n"):
             raise BudgetError("settings.yaml is empty, as a save may leave it for a moment")
@@ -2687,13 +2687,14 @@ def _read_caps(workspace: Cerebro, kept: dict[str, Any], say: Callable[[str], No
         kept["error"], kept["gone"] = line, None  # a cap taken out needs two reads in a row: the count restarts
         return
     kept.pop("error", None)
-    workspace.ledger.zone = zone
-    held: Caps = workspace.ledger.caps
-    gone = any(held.of(layer) is not None and caps.of(layer) is None for layer in LAYERS)
-    if caps == held or gone and kept.get("gone") != caps:
-        kept["gone"] = caps if caps != held else None
+    held: tuple[Caps, tzinfo] = (workspace.ledger.caps, workspace.ledger.zone)
+    gone = any(held[0].of(layer) is not None and caps.of(layer) is None for layer in LAYERS) or (
+        settings.get("timezone") is None and held[1] != UTC)
+    if (caps, zone) == held or gone and kept.get("gone") != (caps, zone):
+        kept["gone"] = (caps, zone) if (caps, zone) != held else None
         return
     kept.pop("gone", None)
+    workspace.ledger.zone = zone
     now = workspace.clock()
     was = {reached["cap"] for reached in workspace.ledger.reached(now)}
     workspace.ledger.caps = caps

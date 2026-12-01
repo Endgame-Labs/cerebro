@@ -559,6 +559,19 @@ def test_serve_says_a_stop_once_and_says_when_calls_resume(tmp_path: Path, capsy
         "Daily budgets: a new day began, so model calls resume"]
 
 
+def test_a_stop_line_reads_in_the_zone_serve_read_at_its_last_wake(tmp_path: Path) -> None:
+    from cerebro.runner import _read_caps
+
+    space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50 }\n")
+    space.primed()
+    space.spent("2026-11-19T09:05:00Z", "extraction", 60.0)
+    workspace = space.open()
+    space.settings("timezone: Asia/Tokyo\nbudget: { extraction_daily_usd: 50 }\n")
+    _read_caps(workspace, {}, None)
+    assert workspace.run_once(scheduled=True).stops == [
+        "Daily extraction budget: $60.00 of $50.00 spent at 18:05 JST. 2 records wait."]
+
+
 def test_serve_says_a_stop_once_beside_an_article_grounding_changed(
         tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     space = Workspace(tmp_path, "budget: { extraction_daily_usd: 5 }\n")  # compilation goes on past extraction's cap

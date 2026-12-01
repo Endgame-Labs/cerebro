@@ -849,10 +849,11 @@ class _Surface:
     """What every tool call shares: the workspace, the budget, the request log, and the clock it is stamped by."""
 
     def __init__(self, workspace: Cerebro, budget: int, log: bool, clock: Callable[[], datetime],
-                 calls: Calls | None = None):
+                 calls: Calls | None = None, reads_settings: bool = True):
         self.workspace, self.budget, self.log, self.clock = workspace, budget, log, clock
         self.calls = calls or Calls()
-        self.settings_read: dict[str, Any] = {}  # what `_read_caps` keeps between calls
+        # what `_read_caps` keeps between calls, or None under serve, whose own wake reads the file
+        self.settings_read: dict[str, Any] | None = {} if reads_settings else None
 
     def call(self, ctx: Context, name: str, args: dict[str, Any], act: Callable[[Caller], Any],
              text: Callable[[Any], str] | None = None) -> Any:
@@ -867,7 +868,8 @@ class _Surface:
         came by and `client` the name its client gave. Data that was cut as its text was carries `cut`, the lines that
         say what was left out and how to ask for the rest."""
         result, refusal = None, None
-        _read_caps(self.workspace, self.settings_read, None)  # a server that lives for days takes edits as serve does
+        if self.settings_read is not None:  # a server that lives for days in a client takes edits as serve does
+            _read_caps(self.workspace, self.settings_read, None)
         try:
             mask = self.workspace.mask_every()
         except CerebroError as error:  # the secrets store cannot be read: nothing leaves unmasked
@@ -1048,12 +1050,14 @@ def _acting(name: str, fn: Callable[..., Any], surface: _Surface) -> Callable[..
 
 
 def server(workspace: Cerebro, *, budget: int = BUDGET, log: bool | None = None,
-           clock: Callable[[], datetime] | None = None, calls: Calls | None = None) -> MCPServer:
+           clock: Callable[[], datetime] | None = None, calls: Calls | None = None,
+           reads_settings: bool = True) -> MCPServer:
     """An MCP server over `workspace`, named after its folder. `budget` caps each reply's text in tokens,
     `log` writes each call to the `mcp-requests` log, as `CEREBRO_NO_REQUEST_LOG` says when it is not given, and
-    `clock` stamps those rows. `calls` keeps the tool calls under way, for a stop to count."""
+    `clock` stamps those rows. `calls` keeps the tool calls under way, for a stop to count. Each call reads the caps
+    and the zone in settings.yaml again, unless `reads_settings` is False, as under serve, which reads them itself."""
     log = request_log_on(os.environ) if log is None else log
-    surface = _Surface(workspace, budget, log, clock or workspace.clock, calls)
+    surface = _Surface(workspace, budget, log, clock or workspace.clock, calls, reads_settings)
 
     def find(ctx: Context, name: Annotated[str, Field(description=NAME)]) -> dict[str, Any]:
         return surface.call(ctx, "find", {"name": name}, lambda caller: workspace.find(caller, name),
@@ -1482,7 +1486,7 @@ def http_app(workspace: Cerebro, host: str = LOOPBACK, allowed: Sequence[str] | 
         allowed_hosts=[form for name in shown for form in (name, f"{name}:*")],
         allowed_origins=[f"{scheme}://{name}{port}" for name in shown for scheme in ("http", "https")
                          for port in ("", ":*")])
-    mcp = server(workspace, calls=calls)
+    mcp = server(workspace, calls=calls, reads_settings=False)
     app = framed(mcp.streamable_http_app(host=host, transport_security=checks, json_response=True))
     return Gate(beside(app, Api(ToolCalls(mcp))), tokens,
                 hosts=names, origins=listed, body_timeout=limits(workspace.settings)["body_timeout"])

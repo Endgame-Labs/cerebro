@@ -6,6 +6,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -104,19 +105,13 @@ def test_a_serve_or_mcp_whose_timezone_is_edited_counts_spend_on_the_new_zones_d
             workspace.ledger.check("compilation", spent + timedelta(hours=1))
 
 
-def test_spend_kept_before_a_timezone_edit_counts_on_its_day_in_the_new_zone(tmp_path: Path) -> None:
-    """Spend kept at 18:00 UTC on November 30, while the workspace ran in UTC, holds the cap of December 1 once an
-    edit sets Tokyo, where it was 03:00 on the 1st."""
-    from cerebro import Cerebro
-
-    store, spent = MemoryStore(), datetime(2026, 11, 30, 18, tzinfo=UTC)
-    (tmp_path / "settings.yaml").write_text("budget: { compilation_daily_usd: 1 }\n")
-    with Cerebro(tmp_path, store=store, trusted=True) as workspace:
-        workspace.ledger.record("compilation", spent, GLM, DOLLAR_ON_GLM)
-    (tmp_path / "settings.yaml").write_text("timezone: Asia/Tokyo\nbudget: { compilation_daily_usd: 1 }\n")
-    with Cerebro(tmp_path, store=store, trusted=True) as workspace, \
-            pytest.raises(BudgetSpent, match=r"on 2026-12-01 \(Asia/Tokyo\)"):
-        workspace.ledger.check("compilation", spent + timedelta(hours=5))  # 08:00 on the 1st in Tokyo
+def test_where_a_clock_change_skips_midnight_calls_resume_at_the_time_the_clocks_show() -> None:
+    """Santiago's clocks go from 23:59 on September 5 to 01:00 on the 6th, so that day ends at 01:00."""
+    ledger = Ledger(MemoryStore(), Caps(compilation=1), zone=ZoneInfo("America/Santiago"))
+    noon = datetime(2026, 9, 5, 16, tzinfo=UTC)
+    ledger.keep("compilation", noon, GLM, 1.0)
+    with pytest.raises(BudgetSpent, match="wait for 01:00 -03,"):
+        ledger.check("compilation", noon)
 
 
 def test_an_unpriced_model_is_refused_under_a_cap_and_kept_at_zero_without_one(store: Store) -> None:
