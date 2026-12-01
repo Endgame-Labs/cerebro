@@ -4,8 +4,8 @@
 
 Each check prints one line: its name, pass, fail, skip, or note for what is seen and claimed neither way, and a few
 words. Calls are kept short and few. A check runs through Cerebro's own `run` module where it can, and through
-Pydantic AI, or the OpenAI client Pydantic AI uses, where it must. With no Fireworks key the Fireworks checks are
-skipped, and with no Anthropic key the Claude check is not run.
+Pydantic AI, or the OpenAI client Pydantic AI uses, where it must. With no Fireworks key the checks are skipped.
+`checks/live_pass.py --compilation anthropic:<model>` proves a run on Claude.
 """
 
 from __future__ import annotations
@@ -230,26 +230,6 @@ def check_quirks() -> None:
                f"{raw_seen}; through run: {run.status}, {summary(run)[:30]!r}")
 
 
-def check_claude_cache() -> None:
-    """5. Prompt cache control on Claude: the second of two runs on one long prompt reads it from the cache."""
-    if not os.environ.get("ANTHROPIC_API_KEY") or not os.environ.get("ANTHROPIC_MODEL"):
-        report("5 prompt cache on Claude", "skip", "not run: needs a key (ANTHROPIC_API_KEY, and ANTHROPIC_MODEL)")
-        return
-    try:
-        from pydantic_ai.models.anthropic import AnthropicModelSettings
-    except ImportError as error:
-        report("5 prompt cache on Claude", "skip", f"not run: {error}")
-        return
-    rules = "Write plainly and cite every claim. " * 400
-    loop = LoopAgent(f"anthropic:{os.environ['ANTHROPIC_MODEL']}", instructions=rules)
-    settings = AnthropicModelSettings(max_tokens=50, anthropic_cache_instructions=True)
-    first = loop.run_sync("Say ok.", model_settings=settings).usage
-    second = loop.run_sync("Say ok again.", model_settings=settings).usage
-    ok = first.cache_write_tokens > 0 and second.cache_read_tokens > 0
-    report("5 prompt cache on Claude", "pass" if ok else "fail",
-           f"written {first.cache_write_tokens}, read {second.cache_read_tokens} tokens")
-
-
 def main() -> int:
     if not os.environ.get("FIREWORKS_API_KEY"):
         print("skip: no FIREWORKS_API_KEY: set it, or a placeholder where a proxy adds the key")
@@ -262,7 +242,6 @@ def main() -> int:
         check_images_and_files()
         check_many_runs()
         check_quirks()
-    check_claude_cache()
     return 1 if failures else 0
 
 
