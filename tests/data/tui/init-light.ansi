@@ -48,17 +48,19 @@ Time zone [Europe/Berlin]:
 [1mCompilation model[0m
 [38;2;88;114;146mThe compilation model compiles facts into articles.[0m
 
-[38;2;0;75;162m>[0m [1mclaude-fable-5-1[0m            [38;2;88;114;146m$10.00 in, $50.00 out per million tokens[0m
-  claude-fable-5              [38;2;88;114;146m$10.00 in, $50.00 out per million tokens[0m
-  claude-opus-5-5             [38;2;88;114;146m$4.00 in, $20.00 out per million tokens[0m
-  claude-opus-5               [38;2;88;114;146m$5.00 in, $25.00 out per million tokens[0m
-  claude-opus-4-8             [38;2;88;114;146m$5.00 in, $25.00 out per million tokens[0m
-  claude-sonnet-5-5           [38;2;88;114;146m$2.00 in, $10.00 out per million tokens[0m
-  claude-sonnet-5             [38;2;88;114;146m$2.00 in, $10.00 out per million tokens[0m
-  claude-sonnet-4-6           [38;2;88;114;146m$3.00 in, $15.00 out per million tokens[0m
-  claude-sonnet-4-5           [38;2;88;114;146m$3.00 in, $15.00 out per million tokens[0m
-  claude-haiku-5-5            [38;2;88;114;146m$0.10 in, $0.50 out per million tokens[0m
-  claude-haiku-4-5-20251001   [38;2;88;114;146m$1.00 in, $5.00 out per million tokens[0m
+[38;2;0;75;162m>[0m [1mclaude-fable-5-2[0m    [38;2;88;114;146m$8.00 in, $40.00 out per million tokens[0m
+  claude-fable-5-1    [38;2;88;114;146m$10.00 in, $50.00 out per million tokens[0m
+  claude-fable-5      [38;2;88;114;146m$10.00 in, $50.00 out per million tokens[0m
+  claude-opus-5-5     [38;2;88;114;146m$4.00 in, $20.00 out per million tokens[0m
+  claude-opus-5       [38;2;88;114;146m$5.00 in, $25.00 out per million tokens[0m
+  claude-opus-4-8     [38;2;88;114;146m$5.00 in, $25.00 out per million tokens[0m
+  claude-opus-4-7     [38;2;88;114;146m$5.00 in, $25.00 out per million tokens[0m
+  claude-opus-4-6     [38;2;88;114;146m$5.00 in, $25.00 out per million tokens[0m
+  claude-sonnet-5-5   [38;2;88;114;146m$2.00 in, $10.00 out per million tokens[0m
+  claude-sonnet-5     [38;2;88;114;146m$2.00 in, $10.00 out per million tokens[0m
+  claude-sonnet-4-6   [38;2;88;114;146m$3.00 in, $15.00 out per million tokens[0m
+  claude-haiku-5-5    [38;2;88;114;146m$0.10 in, $0.50 out per million tokens[0m
+  claude-haiku-4-5    [38;2;88;114;146m$1.00 in, $5.00 out per million tokens[0m
 
   Done
 
