@@ -169,7 +169,7 @@ Tell the person, in a few lines:
 - What is set up: the workspace folder, blank or `gtm`, each source, and which agent is connected.
 - What the run cost: the `spent` line from `cerebro status --workspace <folder>`.
 - What needs them: each `key`, `login`, `price`, `failing`, `held`, `failed`, `notice`, `pending`, `review`, `expire`, `waiting` or `refused` line from that same output, and what its last line names after `Check:`.
-- What Cerebro proposes: `cerebro review --json --workspace <folder>` lists it. Show them each proposal's `id`, `title`, `target` and `reason`. Accept only the ones they approve, with `cerebro review --accept <id>,<id> --workspace <folder>`, and use `--reject` for any they turn down.
+- What Cerebro proposes: `cerebro review --json --workspace <folder>` lists it. Show them each proposal's `id`, `change`, `target` and `reason`. Accept only the ones they approve, with `cerebro review --accept <id>,<id> --workspace <folder>`, and use `--reject` for any they turn down.
 - What to try first: ask their agent about an article, add a note, and read one article under `<folder>/articles/`.
 - Before they update Cerebro: a newer version can refuse a workspace an older one made, so they should read the [changelog](https://github.com/Endgame-Labs/cerebro/blob/main/CHANGELOG.md) first.
 
