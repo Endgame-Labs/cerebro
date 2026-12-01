@@ -38,7 +38,7 @@ cerebro secrets set fireworks --workspace examples/tabletop-lore
 cerebro secrets set typesafe --workspace examples/tabletop-lore
 ```
 
-Run the first pass to discover the factions, locations, and recurring characters, then compile the initial wiki. The notes end on 26 November 2026, so `CEREBRO_TODAY` makes that day today and the first run previews the two weeks before it.
+Run the first pass to discover the factions, locations, and recurring characters, then compile the initial wiki. The notes end on 26 November 2026, so `CEREBRO_TODAY` makes that day today and the first run builds from the two weeks before it.
 
 ```sh
 export CEREBRO_TODAY=2026-11-26

@@ -19,6 +19,10 @@ attendees of the call notes. Ask the local source for `files` with each set to a
 row for each Attendees: line, as written with each address beside each name, and the Account: lines of the notes
 that carry it.
 
+On the first run, as what woke this run says, when your evidence holds no facts from your local files, list them by
+asking each files source for `files`, and read the ones that matter with `file`, its path set to a row's id, which is
+the file's path.
+
 Admit each person with their full name as its title, such as Wren Adair, keyed by their own address as email, never
 by their company's domain, so their article reads their CRM row and every note that gives their address. Admit each
 with frontmatter linked set to a list of the path of the account they are at. When that account has no article and

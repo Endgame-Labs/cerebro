@@ -18,6 +18,10 @@ collection keeps is not a question: its article already weighs the papers
 for and against it. Logistics, deadlines and admin are not questions of the
 review.
 
+On the first run, as what woke this run says, when your evidence holds no facts,
+list the notes by asking the meetings and reading sources for `files`, and read
+the ones that matter with `file`, its path set to a row's id.
+
 Name each question as a short phrase a reader would recognise, such as
 Night sleep versus naps, and give as aliases the other words the notes use
 for it.

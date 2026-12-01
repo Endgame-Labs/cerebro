@@ -40,12 +40,12 @@ The records end on 25 November 2026, so set today to two days later. Every windo
 
 ```sh
 export CEREBRO_TODAY=2026-11-27
-cerebro serve --once --yes   # the first run: the curators propose from the last 14 days, and --yes takes what is ticked
+cerebro serve --once --yes   # the first run: the curators propose, and --yes takes what is ticked
 cerebro serve --once         # the next pass: reads everything the sources and agents declare
 cerebro eval evals/roadmap.yaml
 ```
 
-The first run reads 14 records, the ones dated 13 to 27 November, and builds what you approved from them. A proposal it leaves unticked waits for `cerebro review`. The next pass reads the rest and writes again what has new facts.
+The first run builds what you approved from the records dated 13 to 27 November that its keys reach. A proposal it leaves unticked waits for `cerebro review`. The next pass reads the rest and writes again what has new facts.
 
 ## What it reads
 

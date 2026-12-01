@@ -40,7 +40,7 @@ export CEREBRO_TODAY=2026-11-27
 cerebro serve --once --yes
 ```
 
-The first run reads the last 14 days and shows what each curator proposes. `--yes` takes what the list ticks, and Cerebro writes those articles from what it read. Decide anything left with `cerebro review`. The next pass reads everything the sources and the agents declare, and writes each article again. Then ask the wiki the suite's questions:
+The first run lists the sources and shows what each curator proposes from what it looks up there. `--yes` takes what the list ticks, and Cerebro writes those articles from what their keys reach in the last 14 days. Decide anything left with `cerebro review`. The next pass reads everything the sources and the agents declare, and writes each article again. Then ask the wiki the suite's questions:
 
 ```sh
 cerebro review

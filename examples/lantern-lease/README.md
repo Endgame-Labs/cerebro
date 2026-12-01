@@ -31,12 +31,13 @@ cerebro secrets set typesafe
 cerebro serve --once --yes
 ```
 
-If the first run leaves proposals waiting, accept each collection and run another pass:
+If the first run leaves proposals waiting, accept each collection. Then run two more passes, so each article reads the whole packet and links what it should:
 
 ```sh
 cerebro review --accept-from agents/matters/curator.md
 cerebro review --accept-from agents/agreements/curator.md
 cerebro review --accept-from agents/issues/curator.md
+cerebro serve --once
 cerebro serve --once
 cerebro eval evals/handoff.yaml
 ```

@@ -41,8 +41,8 @@ cerebro serve --once --yes
 cerebro serve --once
 ```
 
-The records end on 18 November 2026, so `CEREBRO_TODAY` makes that day today. The first run previews the two weeks
-before it, proposes the patients, and `--yes` takes what the list ticks. The second pass reads the older records and
+The records end on 18 November 2026, so `CEREBRO_TODAY` makes that day today. The first run proposes the patients,
+`--yes` takes what the list ticks, and Cerebro writes them from the two weeks before it. The second pass reads the older records and
 writes each article again. If proposals still wait after it, run `cerebro review` to decide them, then `cerebro serve
 --once` a third time. Read the results in `articles/patients/`, and check them with `cerebro eval evals/patients.yaml`.
 
