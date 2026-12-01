@@ -2137,7 +2137,9 @@ def _compile_due(workspace: Cerebro, due: list[tuple[Agent, str | None]], result
         agent = turn.agent
         _read_on(workspace, agent, turn.read)
         if turn.skipped:
-            result.skipped[agent.id] = turn.waits or unmoved(workspace, agent, [p for a, _, p in plan if a.id == agent.id])
+            if turn.waits != UNREAD_YET:  # each article it left for the next pass has a line of its own
+                result.skipped[agent.id] = turn.waits or unmoved(workspace, agent,
+                                                                 [p for a, _, p in plan if a.id == agent.id])
             del result.due[agent.id]
         if (turn.held or turn.waits or turn.stopped) and turn.run is None and not turn.failed:
             continue  # held, stopped, cooling down or backing off: no run, so its heartbeat stands and it is due again
@@ -2287,7 +2289,7 @@ def _settle(workspace: Cerebro, turn: _Turn, article: str, compiled: Any, error:
                                   "key says")
         if compiled.waiting == UNREAD_YET:
             result.unread_yet.append(article)
-            result.notices.append(f"{article} {UNREAD_YET}")
+            result.skipped[article] = UNREAD_YET
         if compiled.waiting:
             turn.waits = compiled.waiting
         else:

@@ -113,7 +113,7 @@ Cerebro then reads two things for each article you approved, or admitted yoursel
 - Its own record, whatever its date, from a source its writers' lines read with that key: the record whose id is one of the article's keys, such as the issue `ENG-42` for an article keyed `linear_issues: ENG-42`.
 - What its writers' lines reach through its keys, in the days you chose. A line that asks for `last_90_days` still reads only the days you chose, and a line that asks for fewer keeps its own.
 
-On a terminal you see each source's count as it reads, as `120 of 1,910 records • 240 with text • 340 facts`. A record with text takes longer to read than one read by its fields alone. Then it writes what you approved. An article whose writers have nothing to read yet waits for the next pass, which reads its sources, and the run says so, as `notice    accounts/acme waits for the next pass: nothing it reads has been read yet`. If a stop or the extraction cap cuts the build short, the next pass goes on with it. The run ends by saying what waits and what comes next:
+On a terminal you see each source's count as it reads, as `120 of 1,910 records • 240 with text • 340 facts`. A record with text takes longer to read than one read by its fields alone. Then it writes what you approved. An article whose writers have nothing to read yet is skipped until the next pass, which reads its sources, and the run says so, as `skipped   accounts/acme: no sources it reads have been distilled yet`. The last line counts them, as `Built 12 articles, skipped 3.` If a stop or the extraction cap cuts the build short, the next pass goes on with it. The run ends by saying what waits and what comes next:
 
 ```text
 Done: 15 written.

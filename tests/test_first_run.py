@@ -644,8 +644,8 @@ def test_a_writer_with_nothing_to_read_at_the_first_build_asks_no_model_and_wait
     with open_it(lay_out_workspace(tmp_path), script) as workspace:
         out = run(workspace, choose=lambda pile: settled(pile, {row.id for row in pile.rows()}))
         assert out is not None and out.result is not None and "things/article" not in script.ran
-        assert "things/alder-works waits for the next pass: nothing it reads has been read yet" in out.result.notices
-        assert out.ending == ["Built 0 articles. 1 waits for the next pass, which reads its sources: run cerebro serve."]
+        assert out.result.skipped == {"things/alder-works": "no sources it reads have been distilled yet"}
+        assert out.ending == ["Built 0 articles, skipped 1. The next pass reads the rest: run cerebro serve."]
         workspace.run_once()  # the next pass runs it as normal
         assert "things/article" in script.ran
 

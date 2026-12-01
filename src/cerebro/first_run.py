@@ -1115,14 +1115,11 @@ def build(workspace: Cerebro, *, say: Callable[[str], None] | None = None) -> Pa
     return _masked(workspace, result)
 
 
-def built_line(articles: int, waiting: int) -> str:
-    """The line said after the first run's build: what it built, and how many articles wait for the next pass, as
-    nothing they read was read yet."""
-    if not waiting:
-        return f"Built {_n(articles, 'article')}. The next pass reads the rest: run cerebro serve."
-    wait = "1 waits for the next pass, which reads its sources" if waiting == 1 else \
-        f"{waiting} wait for the next pass, which reads their sources"
-    return f"Built {_n(articles, 'article')}. {wait}: run cerebro serve."
+def built_line(articles: int, skipped: int) -> str:
+    """The line said after the first run's build: what it built, and how many articles it skipped for the next pass,
+    as no source they read was distilled yet."""
+    built = f"Built {_n(articles, 'article')}" + (f", skipped {skipped}" if skipped else "")
+    return f"{built}. The next pass reads the rest: run cerebro serve."
 
 
 def _masked(workspace: Cerebro, result: PassResult) -> PassResult:

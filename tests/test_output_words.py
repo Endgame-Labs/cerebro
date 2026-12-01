@@ -1037,7 +1037,7 @@ def test_the_first_runs_nothing_to_propose_row_and_its_build_line_say_no_section
     drawn = strip_escapes(out.getvalue())
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     for line in ("Nothing new for parts collection", built_line(1, 0), built_line(12, 0), built_line(12, 3),
-                 built_line(0, 1), f"accounts/acme {UNREAD_YET}"):
+                 built_line(0, 1), f"skipped   accounts/acme: {UNREAD_YET}"):
         assert not words.search(line) and not WORDS.search(line), line
     assert "Nothing new for parts collection" in drawn
 
