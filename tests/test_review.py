@@ -74,7 +74,7 @@ def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Workspace:
     return Workspace(tmp_path / "wiki", monkeypatch)
 
 
-def test_an_admit_waiting_on_an_article_in_the_working_set_says_so_and_a_row_its_answer_cites_names_it(
+def test_an_admit_waiting_on_an_article_in_the_working_set_says_so_and_shows_the_row_it_cites_as_what_it_resolves(
         workspace: Workspace) -> None:
     (lumen,) = workspace.curate("Lumen")
     assert workspace.run("review", "--accept", lumen).exit_code == 0
@@ -84,7 +84,8 @@ def test_an_admit_waiting_on_an_article_in_the_working_set_says_so_and_a_row_its
                    reason="Lumen again", cites=["p_ask000000001"]))
     rows = {row["id"]: row for row in workspace.waiting()}
     assert rows["p_again0000001"]["change"] == "projects/lumen is in the working set already"
-    assert rows["p_ask000000001"]["answered_by"] == ["p_again0000001"] and "answered_by" not in rows["p_again0000001"]
+    assert "p_ask000000001" not in rows and rows["p_again0000001"]["resolves"] == [
+        {"id": "p_ask000000001", "kind": "article.admit", "target": "projects/orion", "by": "scout"}]
 
 
 def test_a_person_accepts_rejects_and_skips_what_a_curator_filed_and_each_answer_holds(workspace: Workspace) -> None:

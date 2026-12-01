@@ -840,44 +840,75 @@ HOOLI = {"article": "things/hooli", "frontmatter": {"title": "Hooli", "identity"
          "reason": "On two calls this month."}
 
 
-def aimed_first_run(tmp_path: Path, kind: type[Script] = Script, on: Any = None) -> tuple[Cerebro, Script, Any]:
-    """A first run that waits on one admit things/curator filed and one visits/curator filed for things, run by a
-    script of `kind` with its events told `on`, and what the run gave."""
+def aimed_first_run(tmp_path: Path) -> tuple[Cerebro, Any]:
+    """A first run that waits on one admit things/curator filed and one visits/curator filed for things, and
+    what the run gave."""
     root = lay_out_workspace(tmp_path)
     (root / "agents" / "visits").mkdir(parents=True)
     (root / "agents" / "visits" / "curator.md").write_text(CALLS)
-    script = kind({"things/curator": list(ADMITS[:1]), "visits/curator": [("admit", HOOLI)]})
-    workspace = open_it(root, script)
-    return workspace, script, run(workspace, choose=None, on=on)
+    workspace = open_it(root, Script({"things/curator": list(ADMITS[:1]), "visits/curator": [("admit", HOOLI)]}))
+    return workspace, run(workspace, choose=None)
+
+
+OWN_HOOLI = {**HOOLI, "frontmatter": {"title": "Hooli", "identity": {"domain": ["hooli.example"], "ref": ["001H"]}}}
 
 
 class Answers(Script):
-    """A script whose things curator, asked again, answers each row another curator filed that it is shown."""
+    """A script whose things curator, asked again, takes up each row another curator filed that it is shown."""
 
     def run(self, agent: Agent, evidence: list[Evidence], tools: list[Any], budget: Budget) -> Run:
         if agent.id == "things/curator" and agent.id in self.ran:
             ids = [item.key.removeprefix("proposal:") for entry in evidence for item in entry.items
                    if item.key.startswith("proposal:")]
-            self.calls[agent.id] = [("admit", {**HOOLI, "proposals": ids, "reason": "Visits named it twice."})] if ids \
-                else []
+            self.calls[agent.id] = [("admit", {**OWN_HOOLI, "proposals": ids, "reason": "Visits named it twice."})] \
+                if ids else []
         return super().run(agent, evidence, tools, budget)
 
 
 @pytest.mark.usefixtures("every_curator_weighs")
 def test_a_curator_answers_what_another_curator_proposed_for_its_collection_before_the_list_shows(
         tmp_path: Path) -> None:
-    from cerebro.curate import working_set
     from cerebro.first_run import ANSWERING
 
+    root = lay_out_workspace(tmp_path)
+    (root / "agents" / "visits").mkdir(parents=True)
+    (root / "agents" / "visits" / "curator.md").write_text(CALLS)
+    theirs = {**HOOLI, "frontmatter": {"title": "Hooli Inc", "identity": {"name": ["Hooli Inc"]}}}
+    script = Answers({"things/curator": [("admit", OWN_HOOLI)], "visits/curator": [("admit", theirs)]})
     events: list[Any] = []
-    workspace, script, _ = aimed_first_run(tmp_path, Answers, events.append)
-    with workspace:
+    told, say = said()
+    with open_it(root, script) as workspace:
+        run(workspace, choose=None, say=say, on=events.append)
         assert sorted(script.ran) == ["things/curator", "things/curator", "visits/curator"]  # none proposed for visits
         assert [e.why for e in events if e.kind == "start" and e.key == "things/curator"][-1] == ANSWERING  # as drawn
-        things = next(listed for listed in LocalApproval(workspace).pile().lists if listed.collection == "things")
-        assert ("Hooli", "things/curator") in [(row.name, row.agent) for row in things.rows]  # its own row
-        run(workspace, choose=lambda pile: Choices(accept=[[row.id] for row in pile.rows()]))
-        assert "things/hooli" in [identity.id for identity in working_set(workspace.store)]
+        assert [line for line in told if "by agents/things/curator.md" in line] == [
+            "proposed  1 article to things collection, by agents/things/curator.md",
+            "answered  1 proposal of other curators for things collection, by agents/things/curator.md"]
+        # its answer shows what it resolves, and the row it resolves is no item of its own, nor counted
+        left = run(workspace, choose=lambda pile: Choices(leave=[row.id for row in pile.rows()]))
+        assert left is not None and left.after == ["2 are waiting. Run cerebro review, or ask your agent what is waiting."]
+        assert [[q.by.name for q in item.resolves] for item in workspace.review(YOU)] == [[], ["visits/curator"]]
+        assert workspace.awaiting() == 2
+        run(workspace, choose=lambda pile: Choices(accept=[[row.id] for row in sorted(  # each a line apart, theirs first
+            pile.rows(), key=lambda row: row.agent != "visits/curator")]))
+        hooli = workspace.store.article("things/hooli")
+        assert hooli is not None and hooli.identity.keys == {"domain": ["hooli.example"], "ref": ["001H"],
+                                                             "name": ["Hooli Inc"]}
+        assert proposals(workspace.store, "waiting") == []
+
+
+@pytest.mark.usefixtures("every_curator_weighs")
+def test_a_curator_shown_another_curators_row_as_discovery_began_is_not_asked_again_for_it(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    script = Script({"visits/curator": [("admit", HOOLI)]})
+    monkeypatch.setattr(cli, "open_workspace", lambda root: open_it(root, script))
+    root = lay_out_workspace(tmp_path)
+    (root / "agents" / "visits").mkdir(parents=True)
+    (root / "agents" / "visits" / "curator.md").write_text(CALLS)
+    assert CliRunner().invoke(main, ["agents", "run", "visits/curator", "--workspace", str(root)]).exit_code == 0
+    with open_it(root, script) as workspace:
+        run(workspace, choose=None)
+        assert script.ran.count("things/curator") == 1  # its first round showed it the row
 
 
 @pytest.mark.usefixtures("every_curator_weighs")  # the visits curator holds no record of its own
@@ -885,7 +916,7 @@ def test_an_admit_into_another_collection_is_a_row_of_that_collections_list_and_
         tmp_path: Path) -> None:
     from cerebro.curate import carried_out, working_set
 
-    workspace, _, out = aimed_first_run(tmp_path)
+    workspace, out = aimed_first_run(tmp_path)
     with workspace:
         things = next(listed for listed in LocalApproval(workspace).pile().lists if listed.collection == "things")
         assert ("Hooli", "visits/curator") in [(row.name, row.agent) for row in things.rows]

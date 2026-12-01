@@ -12,6 +12,7 @@ import pytest
 from test_first_run import Script, every_curator_weighs  # noqa: F401  (a fixture)
 
 from cerebro import Cerebro
+from cerebro.caller import Caller
 from cerebro.connector import Record
 from cerebro.fakes import FakeConnector, FakeExtraction
 from cerebro.first_run import KEY, Choices, run
@@ -131,8 +132,14 @@ def test_an_admit_one_curator_filed_into_another_collection_and_the_person_left_
         run(workspace, choose=own_only)
         [left] = [p for p in proposals(workspace.store, "waiting") if p.by.name == "parts/curator"]
         assert left.id in [item.proposal.id for item in workspace.review()]  # still the person's to decide
+        script.calls["things/curator"] = [("reject", {"proposals": [{"id": left.id, "reason": "Not ours."}]}),
+                                          ("admit", {"article": left.target, "proposals": [left.id], "reason": "Ours.",
+                                                     "frontmatter": {"title": "Alder Works"}})]
         workspace.curate(next(agent for agent in workspace.agents if agent.id == "things/curator"))
-        assert left.id not in script.read["things/curator"][-1]  # its keeper does not take it up
+        assert left.id not in script.read["things/curator"][-1]  # its keeper does not take it up, nor turn it down
+        assert left.id in [p.id for p in proposals(workspace.store, "waiting")]  # and names it in no act of its own
+        assert not any(left.id in p.cites for p in proposals(workspace.store))
+        assert left.id not in [item.proposal.id for item in workspace.review(Caller("things/curator", "agent"))]
 
 
 # -- what a curator reads on a first run ----------------------------------------------------------------------------
@@ -225,8 +232,6 @@ class Fails(Script):
 
 
 def test_a_query_of_a_collection_on_a_first_run_gives_its_pending_admits_as_marked_stand_ins(tmp_path: Path) -> None:
-    from cerebro.caller import Caller
-
     curator = Caller("parts/curator", "agent")
     script = Script({"things/curator": [by_record("T1")], "parts/curator": []})
     with open_it(lay_out_workspace(tmp_path), script) as workspace:

@@ -277,7 +277,7 @@ class _Reading:
         self.unrun = False
         self.capped = ""  # the cap's own line, once a daily cap stops a run
         self.unread = ""  # why a run's evidence may change before it runs, which a dry run cannot read, or empty
-        self.first_build = False  # the next pass is a first run's build, where a writer with nothing read yet waits
+        self.first_build = False  # the rows are a first run's build's, where a writer with nothing read yet waits
         self.taken_back: dict[str, list[str]] = {}  # as the next pass's `writers_due` finds it
 
     def _unstarted(self, launch: Launch) -> Finished:
@@ -739,9 +739,8 @@ def stale(workspace: Cerebro, article: str = "") -> Stale:
         _rows(reading, out, [(agent, articles, BY_HAND) for agent, articles in picked.jobs], by_hand=True)
     elif first_run.in_first_run(reading.overlay):  # type: ignore[arg-type]
         out.first = _first_run(reading)
-        reading.first_build = out.first == FIRST_BUILDS
         if out.first != FIRST_WAITS:  # the build runs these, at once when the curators propose nothing
-            reading.unread = _held_for_first_run(reading, out.first)
+            reading.unread, reading.first_build = _held_for_first_run(reading, out.first), True
             _next_pass(reading, out, curators=False)
     else:
         _next_pass(reading, out)

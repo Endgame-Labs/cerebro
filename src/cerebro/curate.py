@@ -824,7 +824,7 @@ class _Curation:
         gives the ids it took."""
         with self.store.exclusive():
             rows = {p.id: p for p in proposals(self.store)}
-            named = cited(rows.values())
+            named = cited(rows.values()) | offered(self.store)  # a row a list showed a person is theirs
             if wrong := [id for id in ids or [] if id not in rows or not self.may_answer(rows[id], named)]:
                 raise CurateError(f"{_either(wrong, 'and')} {'is not one' if len(wrong) == 1 else 'are not ones'} you "
                                   "decide: answer the proposals that wait or that a caller accepted")

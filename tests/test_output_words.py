@@ -1042,7 +1042,9 @@ def test_the_first_runs_nothing_to_propose_row_and_its_build_line_say_no_section
     for line in ("Nothing new for parts collection", built_line(1, 0), built_line(12, 0), built_line(12, 3),
                  built_line(0, 1), f"skipped   accounts/acme: {UNREAD_YET}",
                  f"skipped   accounts/acme at 2026-11-18T09:00:00Z: {UNREAD_YET}",
-                 f"stage     discover: {ANSWERING} accounts collection"):
+                 f"stage     discover: {ANSWERING} accounts collection",
+                 "answered  1 proposal of other curators for accounts collection, by agents/accounts/curator.md",
+                 "  resolves p_1 admit of accounts/acme, by people/curator, a context agent: Named on a call."):
         assert not words.search(line) and not WORDS.search(line), line
     assert "Nothing new for parts collection" in drawn
 

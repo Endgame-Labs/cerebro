@@ -1104,9 +1104,10 @@ class Cerebro:
         return self.masked(found)
 
     def awaiting(self) -> int:
-        """How many waiting proposals a person is asked about, as `review` lists them."""
+        """How many waiting proposals a person is asked about, as `review` lists them: not one a curator holds, or
+        one another waiting proposal cites, which shows under it."""
         waiting = proposals(self.store, "waiting")
-        held = {p.id for p in self.with_curators(waiting)}
+        held = {p.id for p in self.with_curators(waiting)} | cited(waiting)
         return sum(p.id not in held for p in waiting)
 
     def with_curators(self, waiting: list[Proposal] | None = None) -> list[Proposal]:

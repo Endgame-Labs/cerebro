@@ -202,6 +202,7 @@ class Review:
     why: str
     title: str = ""  # the plain name of the record an expire names
     answered: list[str] = field(default_factory=list)  # the proposals that cite it
+    resolves: list[Proposal] = field(default_factory=list)  # the waiting proposals it cites, which its yes settles
 
 
 # -- the proposals log ----------------------------------------------------------------------------------------------
@@ -344,13 +345,13 @@ def _may_decide(store: Store, caller: Caller, proposal: Proposal, root: Path | N
     if caller.kind != "agent" or root is None:
         return caller.kind == "person"
     from .agent import AgentFileError, load_agent  # imported here: agent files are read only for this
-    from .curate import cited, may_answer
+    from .curate import cited, may_answer, offered
 
     try:
         agent = load_agent(root / "agents" / f"{caller.name}.md", root / "agents")
     except (AgentFileError, OSError):
         return False
-    return agent.role == "curator" and may_answer(agent, proposal, cited(proposals(store, WAITING)))
+    return agent.role == "curator" and may_answer(agent, proposal, cited(proposals(store, WAITING)) | offered(store))
 
 
 def _reaches(caller: Caller, by: Caller | None) -> bool:
@@ -1700,15 +1701,18 @@ def _change(store: Store, extraction: Extraction | None, p: Proposal) -> str:
 def review(store: Store, caller: Caller | None = None, *, extraction: Extraction | None = None,
            root: Path | None = None) -> list[Review]:
     """The proposals waiting for `caller` to decide, a person when none is given, oldest first: each row, what
-    accepting it would change, and why it was asked, with who asked and what it cites. With the workspace's `root`,
-    a curator is given the rows `_may_decide` reads its file to give it."""
+    accepting it would change, and why it was asked, with who asked and what it cites. A waiting row another waiting
+    row cites is no item of its own: it shows under that row, as what it resolves. With the workspace's `root`, a
+    curator is given the rows `_may_decide` reads its file to give it."""
     deciding = caller or OWNER
     found, answered = [], {}
     for q in proposals(store):
         for id in q.cites:
             answered.setdefault(id, []).append(q.id)
-    for p in proposals(store, WAITING):
-        if not _may_decide(store, deciding, p, root):
+    waiting = {p.id: p for p in proposals(store, WAITING)}
+    resolved = {id for q in waiting.values() for id in q.cites if id in waiting}
+    for p in waiting.values():
+        if p.id in resolved or not _may_decide(store, deciding, p, root):
             continue
         why = f"{p.by.name or 'unknown'} ({p.by.kind}) asks: {p.reason or 'no reason given'}"
         if p.cites:
@@ -1718,5 +1722,6 @@ def review(store: Store, caller: Caller | None = None, *, extraction: Extraction
             from .expiry import record_title
 
             title = record_title(store, p.target)
-        found.append(Review(p, _change(store, extraction, p), why, title, answered.get(p.id, [])))
+        found.append(Review(p, _change(store, extraction, p), why, title, answered.get(p.id, []),
+                            [waiting[id] for id in p.cites if id in waiting]))
     return found
