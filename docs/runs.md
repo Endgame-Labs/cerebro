@@ -115,6 +115,8 @@ Built 15 articles. The next pass reads the rest: run cerebro serve.
 
 The next pass reads everything your sources and agents declare, and each writer runs again as its facts change. Leave `cerebro serve` running and the wiki fills in.
 
+On a large source, such as a CRM with tens of thousands of records, that next pass can take many hours, and your articles update when it ends.
+
 Your agent can list and decide what waits, as you can. Off a terminal, the whole list waits:
 
 ```text
