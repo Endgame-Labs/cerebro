@@ -192,7 +192,7 @@ def test_a_refused_key_through_base_url_is_one_request_says_no_secret_it_echoes_
         todo = "payment is due at the provider" if status == 402 else "check providers in settings.yaml"
         tail = {"decision": f": {todo}", "facts layer": f": {todo}; the record is tried again next pass"}
         assert road not in tail or said.partition(". The reply said: ")[0].endswith(tail[road]), said
-        [stop] = workspace.gateway.stopped.values()
+        [stop] = map(str, workspace.gateway.stopped.values())
         assert stop.startswith(f"Model calls stopped: {HOST} refused a ")
         assert f"HTTP {status} at 09:00 UTC. Nothing more goes to gateway.example.internal this pass: {todo}, and" in stop
         with pytest.raises(CallRefused):  # the gateway carries every provider: a compile's call stops too

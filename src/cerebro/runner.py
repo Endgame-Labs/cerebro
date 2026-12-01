@@ -74,9 +74,9 @@ from .budget import (
     UnpricedModel,
     read_caps,
     spend_digits,
-    spent_words,
     stop_line,
     stopping,
+    waits_for,
 )
 from .caller import Caller
 from .clock import stamp
@@ -306,7 +306,7 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
             pass_first_run(workspace.store, stamp(workspace.clock()))  # nothing of a first run holds it or waits
     _render(workspace, result)
     _keep_stop(workspace, result, runs=agents)
-    result.stops[:0] = workspace.gateway.stopped.values()  # each host that refused a call: none went there after
+    result.stops[:0] = map(str, workspace.gateway.stopped.values())  # each host that refused: no call went there after
     return result
 
 
@@ -2515,7 +2515,7 @@ def waits_by_hand(workspace: Cerebro, error: BaseException, runs: list[str]) -> 
     _paused(workspace, "compilation", result, error)
     result.waiting_runs = runs
     _keep_stop(workspace, result, runs=True, writer={run.split(" on ")[0] for run in runs})
-    return spent_words("compilation"), result.stops
+    return waits_for(error, "compilation"), [*map(str, workspace.gateway.stopped.values()), *result.stops]
 
 
 # -- daily caps: what waits for one is no failure ------------------------------------------------------------------

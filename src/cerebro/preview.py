@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import first_run, prompts
 from .agent import Agent, refusal_of
-from .budget import BudgetSpent, UnpricedModel, spent_words
+from .budget import BudgetSpent, UnpricedModel, waits_for
 from .clock import stamp
 from .compile import (
     DRAFTS,
@@ -572,7 +572,7 @@ def _capped(reading: _Reading, agent: Agent, row: Row) -> Row:
     except BudgetSpent as error:
         line = said(workspace, error)
         reading.capped = reading.capped or line
-        return Row(row.article, "waiting", row.agent, spent_words("compilation"))
+        return Row(row.article, "waiting", row.agent, waits_for(error, "compilation"))
     return row
 
 

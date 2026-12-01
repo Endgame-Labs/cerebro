@@ -88,6 +88,7 @@ __all__ = [
     "stop_line",
     "stopping",
     "under",
+    "waits_for",
 ]
 
 LAYERS = ("extraction", "compilation", "evaluation", "rerank")
@@ -114,7 +115,12 @@ class BudgetSpent(CerebroError):
 
 
 class CallRefused(BudgetSpent):
-    """A host refused a model call for its key, for payment due or for a spend limit: the pass sends it no more."""
+    """A host refused a model call for its key, for payment due or for a spend limit: the pass sends it no more. Its
+    text is the stop line, and `said` what the host refused, for the line of each piece of work it holds."""
+
+    def __init__(self, line: str, said: str):
+        super().__init__(line)
+        self.said = said
 
 
 class RoundCut(BudgetSpent):
@@ -364,6 +370,11 @@ def _clock(at: str, zone: tzinfo) -> str:
 def spent_words(layer: str) -> str:
     """What work a daily cap holds is told: the cap of its job, `layer`."""
     return f"the daily {layer} budget is spent"
+
+
+def waits_for(error: BaseException | None, layer: str) -> str:
+    """Why work `error` refused waits: what a host refused, else the daily cap of `layer`."""
+    return error.said if isinstance(error, CallRefused) else spent_words(layer)
 
 
 def stop_line(reached: Mapping[str, Any], zone: tzinfo) -> str:

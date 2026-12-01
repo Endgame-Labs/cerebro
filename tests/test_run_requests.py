@@ -17,10 +17,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from click.testing import CliRunner
 from suites.agent_run import AGENT, EVIDENCE
 from test_tokens import LOOPBACK, no_network  # noqa: F401  autouse: sockets reach 127.0.0.1 alone
 
-from cerebro import Cerebro, Record
+from cerebro import Cerebro, Record, cli
 from cerebro.agent import Budget
 from cerebro.budget import METER, Meter, MeterTurn
 from cerebro.fakes import FakeConnector, FakeExtraction
@@ -266,6 +267,28 @@ def test_a_curators_refused_key_on_claude_leaves_extraction_on_fireworks_to_run_
         server.shutdown()
         server.server_close()
     assert server.asked == 1 and "things/curator" in result.failed and result.extracted == 1
+
+
+def test_an_article_a_refused_host_left_waiting_says_the_host_refused_and_no_budget_is_spent(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    server = _on_claude(tmp_path, monkeypatch, 401)
+    (tmp_path / "agents" / "reports").mkdir(parents=True)
+    for name in ("daily", "weekly"):
+        (tmp_path / "agents" / "reports" / f"{name}.md").write_text(WRITER)
+
+    def opened(root: Path) -> Cerebro:
+        return Cerebro(root, extraction=FakeExtraction(), connectors=[FakeConnector("notes", [NOTE])], clock=lambda: NOW)
+
+    monkeypatch.setattr(cli, "open_workspace", opened)
+    try:
+        with opened(tmp_path) as workspace:
+            workspace.run_once()  # the facts its articles are written from
+        done = CliRunner().invoke(cli.main, ["compile", "--article", "reports", "--workspace", str(tmp_path)])
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert [line for line in done.output.splitlines() if line.startswith("waiting")] == [
+        f"waiting  reports/weekly  reports/weekly: {LOOPBACK} refused an anthropic agent run call with HTTP 401"]
 
 
 @pytest.mark.parametrize(("step", "asked", "stop"), [

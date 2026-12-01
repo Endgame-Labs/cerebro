@@ -126,7 +126,7 @@ class Gateway:
 
     def __init__(self, routes: Mapping[str, Route], clock: Callable[[], datetime], zone: tzinfo,
                  secret: Callable[[str], str] = _no_secret):
-        self.stopped: dict[str, str] = {}  # each host that refused a call this pass, and its stop line
+        self.stopped: dict[str, CallRefused] = {}  # each host that refused a call this pass, and its refusal
         self.clock, self.zone = clock, zone
         self.routes = {name: Route(name, route.base_url, route.headers, secret, self._refuse)
                        for name, route in routes.items()}
@@ -139,8 +139,8 @@ class Gateway:
     def _refuse(self, provider: str, host: str, said: str, advice: str) -> None:
         at = self.clock().astimezone(self.zone).strftime("%H:%M %Z")
         self.hosts[provider] = host
-        self.stopped.setdefault(host, f"Model calls stopped: {said} at {at}. Nothing more goes to {host} this pass: "
-                                      f"{advice}, and the next pass tries again.")
+        self.stopped.setdefault(host, CallRefused(f"Model calls stopped: {said} at {at}. Nothing more goes to {host} "
+                                                  f"this pass: {advice}, and the next pass tries again.", said))
 
     def refused_at(self, url: str, status: int, call: str) -> None:
         """Stop the pass when the host of `url`, a route's, refused a call with a status in `STOP`, for a caller that
@@ -157,8 +157,8 @@ class Gateway:
     def check(self, provider: str = "", url: str = "") -> None:
         """Refuse a call before it starts when the host it is bound for, `url`'s, else `provider`'s, refused one this
         pass."""
-        if line := self.stopped.get(httpx.URL(url).host if url else self.hosts.get(provider, "")):
-            raise CallRefused(line)
+        if (refused := self.stopped.get(httpx.URL(url).host if url else self.hosts.get(provider, ""))) is not None:
+            raise refused.with_traceback(None)
 
 
 def shown_call(call: str) -> str:
