@@ -55,6 +55,26 @@ Each model has one job:
 
 Extraction can also run on OpenAI, and compilation on OpenAI or Anthropic. Change that job's `provider` and `model`, then keep the key with `cerebro secrets set openai` or `cerebro secrets set anthropic`. The decision job runs on Typesafe or Fireworks. Extraction needs a Typesafe key whatever you set, since it decides on the facts it finds with Typesafe's `jev-1.13.0`.
 
+`effort` sets how much a model thinks before it answers: `none`, `low`, `medium`, `high`, `xhigh` or `max`. Leave it out to keep the model's own default.
+
+### Write articles with Claude
+
+To have Claude write your articles, point the compilation job at Anthropic and keep your key:
+
+```yaml
+models:
+  extraction: { provider: fireworks, model: glm-5p3-flash, effort: low }
+  decision: { provider: typesafe, model: jev-1.13.0 }
+  compilation: { provider: anthropic, model: claude-opus-5-5, effort: high }
+```
+
+```sh
+cerebro secrets set anthropic
+```
+
+- **`effort`** becomes Claude's own effort, with its thinking on. `none` thinks as little as the model allows, which on a model that always thinks is `low`.
+- **Only compilation runs on Claude.** Extraction stays on Fireworks or OpenAI, and decisions on Typesafe or Fireworks, so keep those keys too.
+
 A model call that times out, hits a rate limit or meets a server error is tried again, 3 times by default. A refused key is never tried again. Extraction also does not try again a call the provider answers with HTTP 408. To change how many times a job's calls are tried again, add `retries` to its model in `settings.yaml`:
 
 ```yaml
