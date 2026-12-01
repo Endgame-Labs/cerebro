@@ -6,6 +6,7 @@ What changed in each release, newest first.
 
 - **The lantern-lease example writes nothing on its first run.** Its writers now read their article's facts with `about: this`, so the first run writes all four articles from the packet's last 14 days, and the next pass reads the rest. The agreement's writer sets `execution_state` to one word, so the README's query finds it.
 - **A new agent's facts line reads nothing, and does not say why.** When an `about: this` line finds no fact because its article has no keys, its evidence now says so and how to give it some: `cerebro admit <path> --title <title> --identity name=value`, edit once it is written, or a `query:` line that names no `about:`. The file `cerebro agents new` writes says the line reads only the article's keys, which a curator or `cerebro admit --identity` gives it.
+- **The gtm open-pipeline curator may propose no brief on a first run.** Its file said its evidence holds every open deal, and on a first run no deal has an article yet. It now asks the CRM for `opportunities_closing` on the first run, and proposes a brief for each deal it lists, linked to the paths the deal and its account will have.
 
 ## 0.1.5
 

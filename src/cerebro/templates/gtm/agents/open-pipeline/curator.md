@@ -18,6 +18,10 @@ writers draft it from the deal's facts. You only decide which briefs exist.
 
 Your evidence holds every open deal with its frontmatter, the briefs you
 keep and the briefs archived, each brief with the deal it is about.
+On the first run, as what woke this run says, no deal has an article yet, so
+ask your CRM for `opportunities_closing` with owner set to company, and admit
+a brief about each deal it lists, linked to the paths its deal and its account
+will have: each one's name in slug form, under opportunities/ and accounts/.
 
 Admit a brief about each open deal that has none: admit with frontmatter linked
 set to the deal's path and its account's, the deal's name followed by brief as
