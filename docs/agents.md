@@ -31,10 +31,16 @@ you cannot cite.
 - **`# Instructions`** is the prompt. Write it as you'd brief a colleague.
 - **`# Output`** lists the headings you'd like, in order. The model may add others.
 
-Give Atlas its key first, or `about: this` reads no facts:
+Give Atlas its key before its first run, or `about: this` reads no facts:
 
 ```sh
 cerebro admit projects/atlas --title Atlas --identity project=Atlas
+```
+
+After its first run, Atlas is in the working set, and takes a key with the `edit` tool:
+
+```sh
+cerebro tools edit --json '{"article": "projects/atlas", "reason": "its code name", "frontmatter": {"identity": {"project": ["Atlas"]}}}'
 ```
 
 Try it before you schedule it. `--show-prompt` prints the instructions and evidence a run would start from, and calls no model:

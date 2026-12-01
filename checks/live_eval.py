@@ -15,7 +15,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from live_pass import AGENT, NOTES, show
+from live_pass import NOTES, launch, show
 
 from cerebro import evals, scaffold
 from cerebro.app import Cerebro
@@ -74,8 +74,7 @@ def main() -> int:
         scaffold.init(root, extraction_usd=1, compilation_usd=1, environ=os.environ)
         for rel, text in NOTES.items():
             (root / rel).write_text(text, encoding="utf-8")
-        (root / "agents" / "projects").mkdir(parents=True)
-        (root / "agents" / "projects" / "launch.md").write_text(AGENT, encoding="utf-8")
+        launch(root)
         suite_path = Path(folder) / "launch.yaml"
         suite_path.write_text(SUITE, encoding="utf-8")
         with Cerebro(root, trusted=True) as workspace:

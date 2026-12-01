@@ -1003,6 +1003,7 @@ def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_
         store.create(Identity(id, "things", id[-1].upper()))
     store.set_field("things/b", "stage", Property("open", you, "2026-11-01T09:00:00Z"))
     said += lookup.query(you, "things", {"stage": "open"}).warnings  # things/c has no stage
+    said += lookup.query(you, "facts", {"about": "this"}, this="things/c").warnings  # an article with no keys
 
     class Failing(FakeExtraction):  # a retract whose take-back stops partway
         def retract(self, fact_id: str) -> None:
@@ -1029,7 +1030,7 @@ def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_
     said += [line for line in cerebro.run_once().notices if "retracted" in line]
     said += cerebro.query(you, "facts", {"source": ["note", "gong"]}).warnings  # a source the workspace lacks
     said += lookup.query(you, "things", matching="pricing").warnings  # a search that found none of them
-    assert len(said) == 17 and not [line for line in said if words.search(line) or WORDS.search(line)], said
+    assert len(said) == 18 and not [line for line in said if words.search(line) or WORDS.search(line)], said
 
 
 def test_the_first_runs_nothing_to_propose_row_and_its_build_line_say_no_section_brain_or_page() -> None:

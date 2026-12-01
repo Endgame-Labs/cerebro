@@ -29,13 +29,13 @@ from pathlib import Path
 from typing import Any
 
 import anyio
-from live_pass import AGENT, ARTICLE, NOTES, show
+from live_pass import AGENT, ARTICLE, NOTES, launch, show
 from mcp import Client
 from mcp.types import Implementation
 
 from cerebro import scaffold
 from cerebro.app import Cerebro
-from cerebro.article import Identity, cut, passages
+from cerebro.article import cut, passages
 from cerebro.budget import LOG
 from cerebro.lookup import reads
 from cerebro.search import TOP
@@ -119,10 +119,8 @@ def main() -> int:
         scaffold.init(root, extraction_usd=1, compilation_usd=1, environ=os.environ)
         for rel, text in NOTES.items():
             (root / rel).write_text(text, encoding="utf-8")
-        (root / "agents" / "projects").mkdir(parents=True)
-        (root / "agents" / "projects" / "launch.md").write_text(ONE_AGENT, encoding="utf-8")
+        launch(root, ONE_AGENT)
         with Cerebro(root, trusted=True) as workspace:
-            workspace.store.create(Identity(ARTICLE, "projects", "Launch", {"project": ["Launch"]}))  # its notes' key
             result = workspace.run_once()
             show(1, result)
             article = workspace.store.article(ARTICLE)

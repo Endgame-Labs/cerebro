@@ -36,8 +36,8 @@ The JSON API half, on the same server, with one token of its own, made with no k
   since the article is archived after it.
 
 To check a workspace served somewhere else, such as a container, give its URL and token, the token best in the
-environment. The workspace must hold `live_pass.AGENT` at `agents/projects/launch.md` and have run one pass over
-`live_pass.NOTES`. `--revoke-command` revokes the token, and `--logs-command` prints the server's output:
+environment. The workspace must hold `live_pass.AGENT` at `agents/projects/launch.md`, with `projects/launch` keyed
+`project=Launch` as `live_pass.launch` keys it, and have run one pass over `live_pass.NOTES`. `--revoke-command` revokes the token, and `--logs-command` prints the server's output:
 
     CEREBRO_TOKEN=<token> uv run python checks/live_serve.py --url http://127.0.0.1:4747/mcp \\
         --revoke-command 'docker compose run --rm workspace tokens revoke desk-agent' \\
@@ -66,7 +66,7 @@ from typing import Any
 
 import anyio
 import httpx
-from live_pass import AGENT, ARTICLE, NOTES
+from live_pass import ARTICLE, NOTES, launch
 
 from cerebro.app import Cerebro
 from cerebro.caller import Caller
@@ -429,8 +429,7 @@ def local() -> int:
             settings.write("serve:\n  interval: 5\nschedule: { articles: 0 }\n")
         for rel, text in NOTES.items():
             (root / rel).write_text(text, encoding="utf-8")
-        (root / "agents" / "projects").mkdir(parents=True)
-        (root / "agents" / "projects" / "launch.md").write_text(AGENT, encoding="utf-8")
+        launch(root)
         first = cerebro("serve", "--once")
         print(first.stdout.strip())
         if first.returncode:

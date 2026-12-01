@@ -1,10 +1,10 @@
 ---
 evidence:
-  - query: { from: facts, classes: obligation }
-  - query: { from: facts, classes: deadline }
-  - query: { from: facts, classes: disputed_claim }
-  - query: { from: facts, classes: document_state }
-  - query: { from: facts, classes: client_instruction }
+  - query: { from: facts, about: this, classes: obligation }
+  - query: { from: facts, about: this, classes: deadline }
+  - query: { from: facts, about: this, classes: disputed_claim }
+  - query: { from: facts, about: this, classes: document_state }
+  - query: { from: facts, about: this, classes: client_instruction }
 heartbeat: [change]
 ---
 

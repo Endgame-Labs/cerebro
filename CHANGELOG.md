@@ -11,11 +11,14 @@ What changed in each release, newest first.
 - **A refused key, or a spent credit balance or spend limit, fails every article in turn.** A run now ends as `refused` when the provider says your credit or your spend limit is spent, as it does when the provider refuses your key, and no more calls go to that host for the pass, with or without a gateway. Calls to other hosts go on. Its line says what to do, and the next pass tries again. A first run stops there too.
 - **A spending cap refuses Claude Fable 5.2 for want of a price.** Fable 5.2, Opus 4.7 and Opus 4.6 now have their list prices.
 - **`init` offers a retired Claude model and a dated id, and starts on the dearest.** Haiku 4.5 is now priced as `claude-haiku-4-5`, Sonnet 4.5, which Anthropic has retired, is gone, and picking Anthropic starts on Claude Opus 5.5.
+- **The lantern-lease example writes nothing on its first run.** Its writers now read their article's facts with `about: this`, and its register rows carry the `matter` key, so the first run writes all four articles from the packet's last 14 days, and the next pass reads the rest. The agreement's writer sets `execution_state` to one word, so the README's query finds it.
+- **A new agent's facts line reads nothing, and does not say why.** When an `about: this` line finds no fact because its article has no keys, its evidence now says so, and how to give it a key: `cerebro tools edit`, or for a one-article agent's article before its first run, `cerebro admit <path> --identity name=value`. A line with no `about:` reads every fact of its sources. An `edit` of a one-article agent's article before its first run now says to admit it, and the file `cerebro agents new` writes says the line reads the facts told to the article or carrying its keys.
 
 ### Upgrading
 
 - 0.1.6 needs the Anthropic library to compile on Claude, which `uv tool install .` brings in.
 - If `settings.yaml` or an agent file names `claude-haiku-4-5-20251001`, change it to `claude-haiku-4-5`. If it names `claude-sonnet-4-5`, which Anthropic has retired, pick another model, such as `claude-sonnet-5-5`. Under a daily cap, either old id is now refused as unpriced.
+- If you copied the lantern-lease example, copy its `agents/` files and `sources/register.yaml` again.
 
 ## 0.1.5
 
