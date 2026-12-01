@@ -195,15 +195,13 @@ def model_name(block: dict[str, Any]) -> str:
 def model_settings(block: dict[str, Any]) -> dict[str, Any]:
     """The Pydantic AI model settings a `models:` block asks for: its `effort`, sent as `reasoning_effort` to an
     OpenAI-compatible provider such as Fireworks, and to Anthropic as Pydantic AI's `thinking`, which sets each Claude
-    model's own effort and thinking, `none` the least thinking the model allows; `max_tokens`; and its `retries` as
-    `max_retries`, which the model `_provided` gives counts itself."""
+    model's own effort and thinking, `none` the least thinking the model allows, and its `retries` as `max_retries`,
+    which the model `_provided` gives counts itself."""
     settings: dict[str, Any] = {}
     if block.get("effort") and block["provider"] == "anthropic":
         settings["thinking"] = False if block["effort"] == "none" else block["effort"]
     elif block.get("effort"):
         settings["openai_reasoning_effort"] = block["effort"]
-    if block.get("max_tokens"):
-        settings["max_tokens"] = int(block["max_tokens"])
     if block.get("retries") is not None:
         settings["max_retries"] = int(block["retries"])
     return settings
@@ -1342,11 +1340,6 @@ class PydanticRun(AgentRun):
 
     def _mask(self) -> Callable[[str], str] | None:
         return self.masks() if self.masks is not None else None
-
-    @classmethod
-    def from_block(cls, block: dict[str, Any]) -> PydanticRun:
-        """A run on the model a `models:` block of `settings.yaml` names."""
-        return cls(model_name(block), model_settings(block))
 
     @classmethod
     def from_spec(cls, spec: ModelSpec, *, clock: Clock = system_clock, zone: tzinfo = UTC,

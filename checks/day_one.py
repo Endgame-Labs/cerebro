@@ -27,7 +27,7 @@ from cerebro.agent import Agent, Budget
 from cerebro.article import Citation, cut
 from cerebro.evidence import Evidence
 from cerebro.file import File
-from cerebro.run import PydanticRun, Run, model_name
+from cerebro.run import PydanticRun, Run, model_name, model_settings
 
 pydantic_ai.BANNER_ENABLED = False
 
@@ -68,7 +68,8 @@ def agent(prompt: str) -> Agent:
 def run_on(model: str, prompt: str, evidence: list[Evidence] | None = None, tools: list[Any] | None = None,
            **block: Any) -> Run:
     """One run through our `run` module, on a Fireworks model, with a short output limit."""
-    runner = PydanticRun.from_block({"provider": "fireworks", "model": model, **SHORT, **block})
+    block = {"provider": "fireworks", "model": model, **block}
+    runner = PydanticRun(model_name(block), {**model_settings(block), **SHORT})
     return runner.run(agent(prompt), evidence or [], tools or [], Budget(tokens_per_run=20_000, tool_calls=6))
 
 
