@@ -2,7 +2,7 @@
 
 What changed in each release, newest first.
 
-## 0.1.5 (unreleased)
+## 0.1.5
 
 - **A fact the facts layer found out of date reads `retracted`.** Each fact now reads the status Factoid gives it. A fact a later fact took the place of reads `superseded`, `ended` or `corrected`. A fact another one disagrees with reads `contradicted` and still stands, so a query, a `read` and an article's count of facts keep it. A fact only an earlier save of its record gave reads `replaced`, where it read `superseded`, and a reply gives when it was replaced as `replaced_at`, in place of `superseded_at` and `revision`. The writer and the judge see each status, and the judge is told that a fact that no longer holds backs only what was.
 - **A writer states a disputed fact as plain truth.** A contradicted fact's line in a writer's evidence now names the fact it disagrees with, which the writer may cite, and the writer is told to say the facts disagree and give the other side. The judge backs a sentence that says so, and marks a plain statement of either side. Once the other side is taken back, the fact reads to both as one that stands.
@@ -62,7 +62,7 @@ What changed in each release, newest first.
 ### Upgrading
 
 - 0.1.5 needs Factoid 0.1.34, which `uv tool install .` brings in.
-- 0.1.5 cannot read a workspace an older Cerebro made, and stops with a line that says so. Move `.cerebro/cerebro.sqlite` and `.cerebro/factoid/` aside, and the next run starts anew.
+- 0.1.5 cannot read a workspace an older Cerebro made, and stops with a line that says so. Move `.cerebro/cerebro.sqlite` and `.cerebro/factoid/` aside, then run `cerebro trust` in the folder, and the next run starts anew.
 - Starting anew loses what people told Cerebro, their decisions on proposals, and app records such as notes. Every record is extracted again. On the default models that cost about 3 cents for each 1,000 words of a record's text, so a 300-word email cost under a cent. The figure comes from one run of three made-up records, of 47, 284 and 1,138 words, on an empty workspace, which cost $0.0395 in all.
 - Delete `facts: revisions_kept:` from `settings.yaml` if you set it.
 - An app or an agent of your own that read a fact's `superseded_at` or `revision` reads `replaced_at` now. No reply numbers the saves.
@@ -72,7 +72,6 @@ What changed in each release, newest first.
 - An `Extraction` of your own needs `withdraw(source, record)`, which takes back what one record states and gives the ids of the facts it replaced. Its `facts` also takes `keys`, which keeps the facts that carry any of those keys, and `latest=None`, which keeps every status.
 - Delete `into:` from each source file, and `- held: {}` from each curator file. Cerebro refuses both and names the line.
 - Give each article the keys of what it is about. A note headed `Project: Atlas` reaches an article that has the key `project: Atlas` through its writer's `about: this`. An article with no key reads only what is told to it.
-- A files source lists everything again once, since its settings no longer hold a collection.
 - A script that writes to `articles/` stops, since the copies are read-only. Tell Cerebro what to change instead.
 - A script that called `cerebro admit --from`, `link` or `instruct` uses `cerebro admit --title --identity` and `edit` now.
 - In each source file, `window: { behind: 30d }` is `default_window: last_30_days`, with `ingest: none` to read nothing unasked, and `behind: all` is `default_window: all`. A calendar's `{ behind: 90d, ahead: 14d }` is `default_window: [last_90_days, next_14_days]`, with `ingest:` the same to read it wide.
@@ -85,7 +84,8 @@ What changed in each release, newest first.
 - In `settings.yaml`, `daily_usd` becomes `extraction_daily_usd` and `compilation_daily_usd`. Cerebro refuses `daily_usd` as an unknown key. A script that ran `cerebro init --daily-usd` passes `--extraction-daily-usd` and `--compilation-daily-usd`.
 - In a files source's file, rename `notes:` to `files:`.
 - A curator prompt of your own that asks a files source for `notes` asks for `files` now.
-- Move each subagent's `heartbeat:` line to its article.md. Until you do, Cerebro refuses that subagent's file with a line that names where it goes. The first pass after upgrading runs each article built from parts whole once.
+- A curator prompt of your own that asks Gong `calls` for one row for each outside domain asks `calls_by_domain` now.
+- Move each subagent's `heartbeat:` line to its article.md. Until you do, Cerebro refuses that subagent's file with a line that names where it goes.
 
 ## 0.1.4
 
