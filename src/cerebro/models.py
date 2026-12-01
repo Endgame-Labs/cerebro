@@ -248,18 +248,20 @@ PRICES: dict[tuple[str, str], Price] = {
     ("fireworks", _F + "nemotron-3-ultra-nvfp4"): Price(0.6, 2.4, 0.12),
     # Fireworks decision model, with no output charge. Only the catalog's own id has a price.
     ("fireworks", "accounts/fireworks/routers/rune"): Price(0.042, 0, 0.0084),
-    # Anthropic
+    # Anthropic, its first row the model init starts on
+    ("anthropic", "claude-opus-5-5"): Price(4, 20, 0.2, 5),
+    ("anthropic", "claude-fable-5-2"): Price(8, 40, 0.2, 10),
     ("anthropic", "claude-fable-5-1"): Price(10, 50, 0.25, 12.5),
     ("anthropic", "claude-fable-5"): Price(10, 50, 1, 12.5),
-    ("anthropic", "claude-opus-5-5"): Price(4, 20, 0.2, 5),
     ("anthropic", "claude-opus-5"): Price(5, 25, 0.5, 6.25),
     ("anthropic", "claude-opus-4-8"): Price(5, 25, 0.5, 6.25),
+    ("anthropic", "claude-opus-4-7"): Price(5, 25, 0.5, 6.25),
+    ("anthropic", "claude-opus-4-6"): Price(5, 25, 0.5, 6.25),
     ("anthropic", "claude-sonnet-5-5"): Price(2, 10, 0.1, 2.5),
     ("anthropic", "claude-sonnet-5"): Price(2, 10, 0.2, 2.5),
     ("anthropic", "claude-sonnet-4-6"): Price(3, 15, 0.3, 3.75),
-    ("anthropic", "claude-sonnet-4-5"): Price(3, 15, 0.3, 3.75),
     ("anthropic", "claude-haiku-5-5"): Price(0.1, 0.5, 0.01, 0.125, 100000, Price(0.5, 2.5, 0.05, 0.625)),
-    ("anthropic", "claude-haiku-4-5-20251001"): Price(1, 5, 0.1, 1.25),
+    ("anthropic", "claude-haiku-4-5"): Price(1, 5, 0.1, 1.25),
     # OpenAI
     ("openai", "gpt-6-astra"): Price(10, 50, 1),
     ("openai", "gpt-6-sol"): Price(2, 10, 0.2),

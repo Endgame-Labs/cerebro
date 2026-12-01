@@ -614,8 +614,8 @@ fact. If facts disagree, say so and cite both. Leave out anything you cannot
 cite.
 """
 OUTPUT = "\n# Output\n\n## Summary\n"
-FACTS = ("evidence:\n  - facts: { about: this, window: last_90_days }   # the facts that carry the article's keys, "
-         "from the last 90 days\n")
+FACTS = ("evidence:\n  - facts: { about: this, window: last_90_days }   # the last 90 days' facts told to this "
+         "article or carrying its keys: cerebro admit --identity gives it keys before its first run\n")
 MANUAL = "heartbeat: [manual]   # try it with agents run, then set [change] once it reads well\n"
 SUBAGENTS_HINT = ("# subagents: [overview]   # files under subagents/ beside this one, each returns one part; "
                   "leave it out to write the whole article\n")

@@ -56,7 +56,7 @@ Install from this repository. Cerebro is not on PyPI or any other package index 
 Paste this line into Claude Code, Codex or Cursor:
 
 ```text
-Run `curl -fsSL https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/agent-setup.md`, read all of it, and set up Cerebro for me.
+Run `curl -fsSL https://open.endgame.io/cerebro/setup.md`, read all of it, and set up Cerebro for me.
 ```
 
 It asks you a few questions, installs Cerebro, and builds a first wiki from your notes. If you pick the sales template, it installs Cerebro and hands you the guided setup. You type your model keys and logins into your own terminal, never into the chat. It asks before anything that costs money, and it accepts no article you have not approved.
@@ -266,7 +266,7 @@ Spend follows how much Cerebro reads and compiles, so it depends on your data. Y
 - **Daily spending caps.** The two main ones cover turning your sources into facts and compiling articles. `init` starts each at $25, and every model call is checked against its cap before it starts.
 - **How far back it reads.** Most sources read their last 90 days by default. An agent can reach further back, and you can limit that to each article's own subject, so an old customer's history is read for that customer's article and for nothing else.
 - **No change, no call.** An agent that runs on change calls no model until something it reads changes. An agent on a daily or weekly schedule runs once each period.
-- **Your models, your keys.** The defaults are open-weight models served by Fireworks for reading and compiling, and a Typesafe model for decisions and scoring. You can send every model call through your own gateway.
+- **Your models, your keys.** The defaults are open-weight models served by Fireworks for reading and compiling, and a Typesafe model for decisions and scoring. Articles can also be written by OpenAI or Anthropic's Claude models, as [Workspace](docs/workspace.md) shows. You can send every model call through your own gateway.
 
 ## Contributing
 

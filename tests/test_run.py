@@ -16,6 +16,7 @@ from suites.agent_run import *
 from cerebro.apps import check_tool
 from cerebro.fakes import ScriptedRun
 from cerebro.file import File
+from cerebro.models import PROVIDERS
 from cerebro.run import AgentRun, PydanticRun
 
 
@@ -251,8 +252,8 @@ def test_a_held_hand_in_that_lands_after_the_run_failed_says_in_plain_words_that
         assert run.status == "done" and run.result is not None and run.result.text == "Uncited."
     assert malformed.note == ("it failed after its first hand-in (its hand-in was malformed, also after the turn that "
                               "asked for it again), so the text it handed in lands")  # not the library's words
-    assert refused.note.startswith("it failed after its first hand-in (the provider refused the call, for its key or "
-                                   "for payment due: ") and "status_code: 401" in refused.note
+    assert refused.note.startswith("it failed after its first hand-in (the provider refused the call, for its key, "
+                                   "for payment due or for a spend limit: ") and "status_code: 401" in refused.note
 
 
 def test_a_run_that_hands_in_nothing_even_after_the_turn_that_asks_fails() -> None:
@@ -553,18 +554,20 @@ def test_a_one_request_call_sends_its_prompt_and_request_and_counts_what_it_read
     assert settings == {"openai_reasoning_effort": "low", "max_tokens": ASK_MAX_TOKENS}
 
 
-def test_a_one_request_call_keeps_the_effort_its_block_names_and_the_key_the_workspace_keeps(
-        monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("provider", [name for name, p in PROVIDERS.items() if "compilation" in p.jobs])
+def test_a_one_request_call_on_each_compilation_provider_keeps_the_effort_its_block_names_and_the_key_kept(
+        monkeypatch: pytest.MonkeyPatch, provider: str) -> None:
     from cerebro.run import PydanticRewriter
 
+    effort = {"thinking": "high"} if provider == "anthropic" else {"openai_reasoning_effort": "high"}
     replied = _Replied(monkeypatch)
     asked: list[str] = []
-    rewriter = PydanticRewriter({"provider": "fireworks", "model": "glm-5p3", "effort": "high"}, what="ask",
+    rewriter = PydanticRewriter({"provider": provider, "model": "m-1", "effort": "high"}, what="ask",
                                 key=lambda provider: asked.append(provider) or "kept-test-key")
     rewriter.rewrite("the prompt", "the claim")
     [(model, _, settings)] = replied.asked
-    assert settings["openai_reasoning_effort"] == "high" and asked == ["fireworks"]
-    assert model.client.api_key == "kept-test-key"
+    assert effort.items() <= settings.items() and asked == [provider]
+    assert model.system == provider and model.client.api_key == "kept-test-key"
 
 
 def test_the_writing_rules_tell_the_writer_not_to_state_the_day_it_writes() -> None:

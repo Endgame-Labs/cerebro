@@ -40,7 +40,7 @@ from . import review as reviewing
 from . import trust as trusting
 from .agent import Agent, refusal_of, refused_ids
 from .app import Cerebro, PassResult
-from .budget import BudgetSpent, UnpricedModel, spend_digits, spent_words
+from .budget import BudgetSpent, UnpricedModel, spend_digits, waits_for
 from .caller import KIND_WORDS, Caller
 from .compile import Compiled, keep_grounding, left_alone, made_safe, out_of_working_set, targets
 from .connector import one_line
@@ -1790,7 +1790,8 @@ def compile(article: str | None, root: Path | None, dry_run: bool) -> None:
                         counts[_by_hand_failed(workspace, agent, article_id, error)] += 1
                         continue
                     except BudgetSpent as error:  # the cap refused its model call: it waits
-                        counts[_capped(workspace, agent, article_id, preview.said(workspace, error), capped)] += 1
+                        counts[_capped(workspace, agent, article_id, waits_for(error, "compilation"),
+                                       preview.said(workspace, error), capped)] += 1
                         continue
                     except Exception as error:  # noqa: BLE001
                         counts[_by_hand_failed(workspace, agent, article_id, error)] += 1
@@ -1842,10 +1843,10 @@ def _failed_runs(failed: int, refused: int) -> None:
                                    "above")
 
 
-def _capped(workspace: Cerebro, agent: Agent, article: str, line: str, capped: list[str]) -> str:
-    """Print that a daily cap stopped one run of `compile --article`, keep the cap's own
-    `line` to say once after the runs, and count it waiting."""
-    _echo(f"waiting  {article}  {agent.id}: {spent_words('compilation')}")
+def _capped(workspace: Cerebro, agent: Agent, article: str, why: str, line: str, capped: list[str]) -> str:
+    """Print that a daily cap or a host's refusal stopped one run of `compile --article`, with `why`, keep the stop's
+    own `line` to say once after the runs, and count it waiting."""
+    _echo(f"waiting  {article}  {agent.id}: {why}")
     if not capped:
         capped.append(line)
     return "waiting"
@@ -1881,8 +1882,9 @@ def _by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Compiled,
         return "written"
     run = compiled.run
     if run is not None and run.status == "budget spent" and not run.id and not isinstance(
-            refusal(workspace, run.agent), UnpricedModel):  # a daily cap refused it before it ran
-        return _capped(workspace, agent, article, workspace.mask_every()(" ".join(run.note.split())), capped)
+            refused := refusal(workspace, run.agent), UnpricedModel):  # a daily cap or a host refused it before it ran
+        return _capped(workspace, agent, article, waits_for(refused, "compilation"),
+                       workspace.mask_every()(" ".join(run.note.split())), capped)
     if run is not None and run.status == WROTE_NOTHING:
         key = agent.id if article == agent.id else f"{agent.id} on {article}"  # as agents run says it
         _echo(f"ran      {key}: wrote nothing: {run.note or 'it handed in nothing'}")

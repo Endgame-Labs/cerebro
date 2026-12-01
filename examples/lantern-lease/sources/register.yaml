@@ -4,4 +4,5 @@ select:
     rows: json
     id: "{row.id}"
     at: "{row.date}"
+    identity: { matter: "{row.matter}" }
     extract: facts

@@ -55,7 +55,33 @@ Each model has one job:
 
 Extraction can also run on OpenAI, and compilation on OpenAI or Anthropic. Change that job's `provider` and `model`, then keep the key with `cerebro secrets set openai` or `cerebro secrets set anthropic`. The decision job runs on Typesafe or Fireworks. Extraction needs a Typesafe key whatever you set, since it decides on the facts it finds with Typesafe's `jev-1.13.0`.
 
-A model call that times out, hits a rate limit or meets a server error is tried again, 3 times by default. A refused key is never tried again. Extraction also does not try again a call the provider answers with HTTP 408. To change how many times a job's calls are tried again, add `retries` to its model in `settings.yaml`:
+`effort` sets how much a model thinks before it answers: `none`, `low`, `medium`, `high`, `xhigh` or `max`. Leave it out to keep the model's own default.
+
+### Write articles with Claude
+
+To have Claude write your articles, point the compilation job in `settings.yaml` at Anthropic, then keep your key:
+
+```yaml
+models:
+  extraction: { provider: fireworks, model: glm-5p3-flash, effort: low }
+  decision: { provider: typesafe, model: jev-1.13.0 }
+  compilation: { provider: anthropic, model: claude-opus-5-5, effort: high }
+```
+
+```sh
+cerebro secrets set anthropic
+```
+
+- **`effort`** becomes Claude's own effort, with its thinking on. A model with no `xhigh`, such as Opus 4.6, takes `max` for it.
+- **`none`** thinks as little as the model allows. That is `low` on a model that always thinks, such as Opus 5.5, thinking only between tool calls on Sonnet 5.5, and no thinking on the rest.
+- **An older model, such as Haiku 4.5,** takes a thinking budget in place of effort, from 2,048 tokens at `low` to 32,768 at `xhigh` and `max`.
+- **Only compilation runs on Claude.** Extraction stays on Fireworks or OpenAI, and decisions on Typesafe or Fireworks, so keep those keys too.
+
+A model call that times out, hits a rate limit or meets a server error is tried again, 3 times by default. Extraction does not try again a call the provider answers with HTTP 408.
+
+A refused key is never tried again, and neither is a credit balance or spend limit the provider says is spent, even when it sends that as a rate limit. When an article's run meets either, no more calls go to that host until the next pass, and calls to other hosts go on. Through a gateway, that host is the gateway's.
+
+To change how many times a job's calls are tried again, add `retries` to its model in `settings.yaml`:
 
 ```yaml
 models:

@@ -39,7 +39,7 @@ from .article import Identity, made_by_its_agent, pending
 from .budget import Held, Ledger, Metered
 from .caller import Caller
 from .clock import Clock, pinned, system_clock
-from .compile import Compiled, _workspace, compile_article
+from .compile import Compiled, _workspace, compile_article, fixed
 from .connector import Ask, Connector, Listing, Offer, Ours, Record, RecordNotFound, masking, one_line
 from .connectors import CONNECTORS
 from .connectors.mcp_oauth import LiveToken, is_login
@@ -931,8 +931,9 @@ class Cerebro:
         """Prove a key not yet kept with one small call on `spec`, the model of `job`, held to the day's budget try by
         try as `budget.Held` holds a call, so a model with no known price is refused under a daily cap before any call,
         with the runtime's line, and what it spent recorded under `keys.PROOF`. A decision model is asked one yes or no on its decision
-        API; any other model is asked to reply with a word. `asker` stands in for the model, as a test's does. The
-        value is masked from then on. Raises with why it did not verify."""
+        API; any other model is asked to reply with a word, at low effort, since a word needs no thinking. `asker`
+        stands in for the model, as a test's does. The value is masked from then on. Raises with why it did not
+        verify."""
         from .keys import PROOF
 
         self.mask.add(value)
@@ -943,8 +944,8 @@ class Cerebro:
             Held(asked, self.ledger, layer, spec, self.clock, PROOF).decide(
                 "The sky is above the ground.", {"proof": YesNo("Is the sky above the ground?")})
             return
-        asker = self.asker or PydanticRewriter.from_spec(spec, key=lambda provider: value, masks=self.mask_every,
-                                                         what=PROOF, gateway=self.gateway)
+        asker = self.asker or PydanticRewriter.from_spec(replace(spec, effort="low"), key=lambda provider: value,
+                                                         masks=self.mask_every, what=PROOF, gateway=self.gateway)
         try:
             Held(asker, self.ledger, layer, spec, self.clock, PROOF).rewrite("Reply with the word ok.", "ok")
         except RewriteFailed as error:
@@ -1087,6 +1088,10 @@ class Cerebro:
     def act(self, caller: Caller, name: str, args: dict[str, Any]) -> dict[str, Any]:
         """A caller's admit, edit, archive, merge or split, the act a curator makes with the same tool, landed at once:
         what it changed, or refused with its line."""
+        article = str(args.get("article") or "").strip()
+        if name == "edit" and self.store.article(article) is None and \
+                any(fixed(a) and a.target == article for a in self.agents):  # born at its first run
+            raise OperationError(f"edit: {article} is not in the working set yet: cerebro admit {article} adds it")
         acts = _Curation(None, self.store, self.clock, Curated(), self.extraction, caller=caller)
         reply = self.masked(acts.acts()[name](**args))
         if "refused" in reply:

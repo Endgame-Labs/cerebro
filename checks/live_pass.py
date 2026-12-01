@@ -1,7 +1,9 @@
-"""One live check of a whole pass on real models: a blank workspace, two short notes with header lines, one agent file.
+"""One live check of a whole pass on real models: a blank workspace, two short notes with header lines, one agent file
+whose article is admitted with the key the notes carry.
 Not part of the test suite: it calls real models and costs a few cents.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_pass.py
+    ... ANTHROPIC_API_KEY=your-key uv run python checks/live_pass.py --compilation anthropic:claude-opus-5-5
 
 The workspace is a temporary folder made as `cerebro init`
 makes one, with its config folder beside it, so nothing is left behind and no call is replayed. It runs three passes:
@@ -12,11 +14,14 @@ or FAIL with every reason. It never prints a key. It passes only when:
 - no fact's text holds `cerebro:`;
 - the article has a part, and every citation in it is a fact the workspace holds;
 - the second pass runs nothing;
-- after the edit, the third pass rewrites the article.
+- after the edit, the third pass rewrites the article;
+- with `--compilation anthropic:<model>`, which writes on that Claude model in place of the default, a run read from
+  Claude's cache.
 """
 
 from __future__ import annotations
 
+import argparse
 import os
 import re
 import sys
@@ -29,9 +34,11 @@ from spend import spent_line, table
 from cerebro import scaffold
 from cerebro.app import Cerebro
 from cerebro.article import MARK, cut, passages
+from cerebro.caller import Caller
 from cerebro.evidence import CITE
 from cerebro.ground import unmarked
 from cerebro.lookup import reads
+from cerebro.models import PROVIDERS
 from cerebro.runner import PassResult
 
 NOTES = {
@@ -74,6 +81,18 @@ ARTICLE = "projects/launch"
 HEADER = re.compile(r"^(Project|Date):", re.MULTILINE)
 
 
+def launch(root: Path, agent: str = AGENT) -> None:
+    """Write the launch agent's file into the workspace at `root`, and admit its article with the key its notes carry,
+    as `cerebro admit projects/launch --title Launch --identity project=Launch` does: with no key, about: this reads
+    no fact."""
+    (root / "agents" / "projects").mkdir(parents=True, exist_ok=True)
+    (root / "agents" / "projects" / "launch.md").write_text(agent, encoding="utf-8")
+    with Cerebro(root, trusted=True) as workspace:
+        workspace.call(Caller("you", "person"), "admit", {"article": ARTICLE, "reason": "admitted with cerebro admit",
+                                                          "frontmatter": {"title": "Launch",
+                                                                          "identity": {"project": ["Launch"]}}})
+
+
 def show(n: int, result: PassResult) -> None:
     print(f"pass {n}: listed {result.listed}, {result.read} records read, {result.extracted} facts extracted, "
           f"compiled {result.compiled}, {len(result.runs)} runs")
@@ -93,9 +112,14 @@ def show(n: int, result: PassResult) -> None:
         print(f"  warning {line}")
 
 
-def main() -> int:
-    if not os.environ.get("FIREWORKS_API_KEY") or not os.environ.get("TYPESAFE_API_KEY"):
-        print("skip: set FIREWORKS_API_KEY and TYPESAFE_API_KEY")
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--compilation", metavar="PROVIDER:MODEL", default="",
+                        help="write on this model in place of the default, such as anthropic:claude-opus-5-5")
+    provider, _, model = parser.parse_args(argv).compilation.partition(":")
+    needs = ["FIREWORKS_API_KEY", "TYPESAFE_API_KEY", *([PROVIDERS[provider].variable] if provider else [])]
+    if missing := [name for name in needs if not os.environ.get(name)]:
+        print(f"skip: set {' and '.join(missing)}")
         return 0
     reasons: list[str] = []
     with tempfile.TemporaryDirectory() as folder:
@@ -103,11 +127,15 @@ def main() -> int:
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(folder) / "workspace"
         done = scaffold.init(root, extraction_usd=1, compilation_usd=1, environ=os.environ)
+        if provider:  # the default compilation line, its effort kept, on another provider's model
+            settings = root / "settings.yaml"
+            settings.write_text(re.sub(r"(?m)^(  compilation: \{ )provider: \S+, model: [^,}]+",
+                                       rf"\1provider: {provider}, model: {model}",
+                                       settings.read_text(encoding="utf-8")), encoding="utf-8")
         print(f"init: {root.name}, missing keys {done.missing_keys or 'none'}")
         for rel, text in NOTES.items():
             (root / rel).write_text(text, encoding="utf-8")
-        (root / "agents" / "projects").mkdir(parents=True)
-        (root / "agents" / "projects" / "launch.md").write_text(AGENT, encoding="utf-8")
+        launch(root)
         with Cerebro(root, trusted=True) as workspace:
             first = workspace.run_once()
             show(1, first)
@@ -165,6 +193,8 @@ def main() -> int:
             now = workspace.clock()
             print(f"spent: ${workspace.ledger.spent(now):.4f} (extraction ${workspace.ledger.spent(now, 'extraction'):.4f}, "
                   f"compilation ${workspace.ledger.spent(now, 'compilation'):.4f})")
+            if provider == "anthropic" and not any(run.usage.cache_read_tokens for run in first.runs + third.runs):
+                reasons.append(f"no run on {model} read from Claude's cache")
     if reasons:
         print("FAIL")
         for reason in reasons:

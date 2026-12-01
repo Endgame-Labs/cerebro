@@ -241,6 +241,31 @@ def test_each_form_of_about_reads_the_facts_of_what_it_names_and_no_other(tmp_pa
     assert nothing == [] and said[-1].startswith("about things/none names no article")
 
 
+def test_a_line_about_this_on_an_article_with_no_keys_says_how_to_give_it_one(tmp_path: Path) -> None:
+    from cerebro.connector import Record
+    from cerebro.fakes import FakeExtraction, MemoryStore
+    from cerebro.lookup import StoreLookup
+
+    store, extraction = MemoryStore(), FakeExtraction()
+    store.create(Identity("things/bare", "things", "Bare", admitted_by=Caller("you", "person")))
+    store.create(Identity("probe/scaffold", "probe", "Scaffold", admitted_by=Caller("probe/scaffold", "agent")))
+    store.create(Identity("things/keyed", "things", "Keyed", {"project": ["Atlas"]}))
+    extraction.extract(Record(id="loose", source="notes", revision="1", at="2026-11-01T09:00:00Z", body="A note."))
+    lookup = StoreLookup(store, extraction)
+
+    def said(this: str) -> list[str]:
+        [entry] = gather(agent(tmp_path, "things/subagents/part.md", "evidence:\n  - facts: { about: this }\n"),
+                         lookup, {}, this=this)
+        return entry.lines
+
+    def line(this: str) -> str:
+        return next((line for line in said(this) if line.startswith("this article has no keys")), "")
+
+    assert "cerebro tools edit" in line("things/bare") and "cerebro admit" not in line("things/bare")  # stored
+    assert "cerebro admit probe/scaffold --identity" in line("probe/scaffold")  # born by its agent, never run
+    assert line("things/keyed") == ""  # keys that reach no fact yet
+
+
 def test_a_line_with_no_window_reaches_each_sources_default_window_and_a_writers_own_query_all_time(
         tmp_path: Path) -> None:
     from cerebro.clock import stamp
