@@ -391,11 +391,7 @@ def _abbreviated(text: str) -> bool:
     if not fields:
         return False
     w = fields[-1].lstrip("(\"'“‘").lower()
-    if w in ABBREVIATIONS:
-        return True
-    if INITIALISM.match(w):
-        return w not in ("a.m", "p.m")
-    return len(w) == 1 and w.isalpha()
+    return w in ABBREVIATIONS or bool(INITIALISM.match(w)) or len(w) == 1 and w.isalpha()
 
 
 def split_sentences(body: str, start: int = 0, end: int | None = None) -> list[_Sentence]:
