@@ -33,7 +33,7 @@ MIN_FACTS = 3  # the note states a move, its reason, an owner and a budget
 
 NOTE = Record(id="notes/2026-11-12-launch.md", source="notes", revision="1", at="2026-11-12T16:30:00Z", body=(
     "Weekly launch sync, 12 November 2026.\n\n"
-    "Priya Raman said the Halcyon launch moves from 1 December to 8 December, because the payments review "
+    "Priya Raman said the Brindlewick launch moves from 1 December to 8 December, because the payments review "
     "is not finished.\n\n"
     "Tomas Weber owns the payments review and expects to sign it off by 3 December.\n\n"
     "The launch budget stays at $40,000."))

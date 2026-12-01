@@ -13,7 +13,7 @@ Say where the deal this brief is about stands now.
 
 Start with the deal's row: a table under the columns Deal, Stage, Amount,
 Close date and Owner, with the deal linked to its article, such as
-[Halcyon Platform Expansion](../opportunities/halcyon-mills-platform-expansion.md).
+[Brindlewick Platform Expansion](../opportunities/brindlewick-mills-platform-expansion.md).
 Copy each value as the deal's frontmatter holds it. The owner is You when the
 frontmatter says me. The row rests on the frontmatter, so it carries no
 footnotes.

@@ -21,7 +21,7 @@ keep and the briefs archived, each brief with the deal it is about.
 
 Admit a brief about each open deal that has none: admit with frontmatter linked
 set to the deal's path and its account's, the deal's name followed by brief as
-the brief's name, such as "Halcyon renewal brief", the reason "an open deal"
+the brief's name, such as "Brindlewick renewal brief", the reason "an open deal"
 with its close date, such as
 "an open deal closing Nov 20 (open deals)". Admit the deals
 that close soonest first, so a run that stops early leaves the later ones
