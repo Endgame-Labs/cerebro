@@ -46,7 +46,7 @@ from .compile import Compiled, fixed, keep_grounding, left_alone, made_safe, out
 from .connector import one_line
 from .errors import CerebroError
 from .forget import Outside, claims_file, left_behind, of_workspace, remove, there
-from .models import PROVIDERS
+from .models import PROVIDERS, SETUPS
 from .reach import reads_line
 from .run import WROTE_NOTHING
 from .runner import (
@@ -893,12 +893,16 @@ def _init_summary(done: Any, timezone: str | None) -> None:
               "placeholder from your email's domain.")
 @click.option("--preview-days", "preview_days", default=None, metavar="DAYS",
               help="How many days of data the first run previews. The default is 14.")
+@click.option("--provider", type=click.Choice(sorted(SETUPS)), default="fireworks",
+              help="Run every job on one provider: an API key of anthropic, openai or fireworks (with typesafe), or "
+                   "a Claude or ChatGPT plan through the claude-code or codex program, with no key. The default is "
+                   "fireworks.")
 @click.option("--plain", is_flag=True, help="Ask on plain lines, one question at a time: no walk is drawn.")
 @_refusing
 def init(folder: Path | None, root: Path | None, template: str | None, extraction_usd: float | None,
          compilation_usd: float | None, no_cap: bool, timezone: str | None, domains: tuple[str, ...],
          your_name: str = "", email: str = "", org: str = "", preview_days: str | None = None,
-         plain: bool = False) -> None:
+         provider: str = "fireworks", plain: bool = False) -> None:
     """Create a workspace in FOLDER, or the current folder: settings, a local/ folder and the files source over it, an
     AGENTS.md for any agent working there, and a .gitignore. It is blank,
     with no agent, unless --template names one. It stores no key, and writes no client's config.
@@ -954,7 +958,7 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
     caps = [None if no_cap else DAILY_USD if usd is None else usd for usd in (extraction_usd, compilation_usd)]
     done = scaffold.init(target, template=template, extraction_usd=caps[0], compilation_usd=caps[1],
                          timezone=timezone, domains=domains, environ=os.environ,
-                         command=_own_command(), name=your_name, email=email, org=org)
+                         command=_own_command(), name=your_name, email=email, org=org, provider=provider)
     if days is not None:  # its first run begins now, with the days it previews, and serve --once carries it on
         from . import first_run
 

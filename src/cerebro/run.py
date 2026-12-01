@@ -66,7 +66,7 @@ from .errors import ArgumentsRefused, CerebroError
 from .evidence import Evidence
 from .file import File
 from .gateway import STOP
-from .models import RETRIES, TRIES, WAIT_MOST, ModelSpec, TokenCount, Tried, cost, wire_id
+from .models import PROVIDERS, RETRIES, TRIES, WAIT_MOST, ModelSpec, TokenCount, Tried, cost, wire_id
 
 if TYPE_CHECKING:
     from pydantic_ai.messages import BinaryContent, ModelMessage, ModelResponse
@@ -221,6 +221,8 @@ def _provided(model: Any, key: Callable[[str], str] | None, route: Any, tries: T
     its tries held to `tries`. A model that is no id is as it is."""
     if not isinstance(model, str):
         return model
+    if PROVIDERS.get(model.partition(":")[0], PROVIDERS["openai"]).program:
+        return _subscribed(model, route, tries)
     from pydantic_ai.models import infer_model
     from pydantic_ai.providers import infer_provider_class
 
@@ -233,6 +235,98 @@ def _provided(model: Any, key: Callable[[str], str] | None, route: Any, tries: T
         return infer_provider_class(provider)(api_key=secret, base_url=route.url(made.base_url))
 
     return _streamed()(infer_model(model, provider_factory=make) if secret else model, tries)
+
+
+TURN_SYSTEM = """{instructions}
+
+# How you act
+
+You act only by replying with one JSON object: {{"text": "...", "calls": [...]}}. Each call names a tool below and
+gives its arguments as one JSON object written as a string. The tools' results come back in the next message, and you
+then reply again. Put in "text" anything you say outside a tool, or leave it empty.{finish}
+
+# Tools
+{tools}"""
+TURN_FINISH = " You finish by calling the tool that hands in your work."
+
+
+def _subscribed(model: str, route: Any, tries: Tried | None) -> Any:
+    """`model`, such as `claude-code:claude-opus-5-5`, as a Pydantic AI function model whose every turn is one call
+    to the subscription's program (see `subscription`). The program runs no tool of its own: each turn shows it the
+    run so far and this run's tools, and it answers with the tools it calls, held to a schema, so each call runs in
+    this run's loop with its bounds, its masks and its budget, as on any other model."""
+    from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+    from pydantic_ai.usage import RequestUsage
+
+    from .subscription import ask
+
+    provider, _, name = model.partition(":")
+
+    def turn(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        settings = dict(info.model_settings or {})
+        effort = str(settings.get("openai_reasoning_effort") or "")
+        spec = ModelSpec(provider, name, effort, "compilation", int(settings.get("max_retries", RETRIES)))
+        tools = [*info.function_tools, *info.output_tools]
+        shown_tools = "\n\n".join(f"## {t.name}\n\n{t.description or ''}\n\nArguments, as JSON Schema: "
+                                   f"{json.dumps(t.parameters_json_schema)}" for t in tools)
+        system = TURN_SYSTEM.format(instructions=info.instructions or "", tools=shown_tools,
+                                    finish="" if info.allow_text_output else TURN_FINISH)
+        schema = {"type": "object", "additionalProperties": False, "required": ["text", "calls"], "properties": {
+            "text": {"type": "string"},
+            "calls": {"type": "array", "items": {
+                "type": "object", "additionalProperties": False, "required": ["tool", "arguments"],
+                "properties": {"tool": {"type": "string", "enum": [t.name for t in tools] or [""]},
+                               "arguments": {"type": "string"}}}}}}
+        reply = ask(spec, system, _transcript(messages), schema, route=route, tried=tries)
+        data = reply.data if isinstance(reply.data, dict) else {}
+        parts: list[Any] = [TextPart(str(data["text"]))] if str(data.get("text") or "").strip() else []
+        parts += [ToolCallPart(str(c.get("tool")), str(c.get("arguments") or "{}"))
+                  for c in data.get("calls") or [] if isinstance(c, dict)]
+        u = reply.usage
+        return ModelResponse(parts=parts or [TextPart("")], usage=RequestUsage(
+            input_tokens=u.input_tokens, output_tokens=u.output_tokens, cache_read_tokens=u.cache_read_tokens,
+            cache_write_tokens=u.cache_write_tokens), model_name=model)
+
+    return FunctionModel(turn, model_name=model)
+
+
+def _transcript(messages: list[ModelMessage]) -> str:
+    """The run so far as one message: what it was given, what it said and called, and what each call gave back."""
+    from pydantic_ai.messages import (
+        BinaryContent,
+        ModelResponse,
+        RetryPromptPart,
+        TextPart,
+        ToolCallPart,
+        ToolReturnPart,
+        UserPromptPart,
+    )
+
+    def given(content: Any) -> str:
+        if isinstance(content, str):
+            return content
+        if isinstance(content, BinaryContent):
+            return content.data.decode("utf-8", "replace") if text_like(content.media_type) else \
+                f"[a file of type {content.media_type}, which this model cannot read]"
+        if isinstance(content, (list, tuple)):
+            return "\n\n".join(given(c) for c in content)
+        return _json(content)
+
+    out = []
+    for message in messages:
+        for part in message.parts:
+            if isinstance(message, ModelResponse) and isinstance(part, TextPart) and part.content.strip():
+                out.append(f"## You said\n\n{part.content}")
+            elif isinstance(part, ToolCallPart):
+                out.append(f"## You called {part.tool_name}\n\n{part.args_as_json_str()}")
+            elif isinstance(part, ToolReturnPart):
+                out.append(f"## What {part.tool_name} gave back\n\n{given(part.content)}")
+            elif isinstance(part, RetryPromptPart):
+                out.append(f"## Refused{f' ({part.tool_name})' if part.tool_name else ''}\n\n{part.model_response()}")
+            elif isinstance(part, UserPromptPart):
+                out.append(f"## Message\n\n{given(part.content)}")
+    return "\n\n".join(out)
 
 
 @functools.cache

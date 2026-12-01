@@ -38,6 +38,8 @@ The compilation model compiles facts into articles.
 > fireworks
   openai
   anthropic
+  claude-code
+  codex
 
   Done
 

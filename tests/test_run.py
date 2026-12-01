@@ -554,7 +554,7 @@ def test_a_one_request_call_sends_its_prompt_and_request_and_counts_what_it_read
     assert settings == {"openai_reasoning_effort": "low", "max_tokens": ASK_MAX_TOKENS}
 
 
-@pytest.mark.parametrize("provider", [name for name, p in PROVIDERS.items() if "compilation" in p.jobs])
+@pytest.mark.parametrize("provider", [name for name, p in PROVIDERS.items() if "compilation" in p.jobs and not p.program])
 def test_a_one_request_call_on_each_compilation_provider_keeps_the_effort_its_block_names_and_the_key_kept(
         monkeypatch: pytest.MonkeyPatch, provider: str) -> None:
     from cerebro.run import PydanticRewriter

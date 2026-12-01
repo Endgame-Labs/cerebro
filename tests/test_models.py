@@ -13,7 +13,9 @@ from cerebro.models import (
     Choice,
     DecisionError,
     DecisionTooLarge,
+    JUDGE_QUESTIONS,
     HttpDecider,
+    JudgeDecider,
     ModelSettingsError,
     ModelSpec,
     Score,
@@ -63,8 +65,7 @@ def test_the_default_models_are_named_to_the_version_and_the_decision_one_has_a_
     ("extraction", {"provider": "fireworks"}, "models.extraction needs a provider and a model"),
     ("extraction", {"provider": "fireworkz", "model": "x"}, "models.extraction.provider is 'fireworkz'"),
     ("compilation", {"provider": "typesafe", "model": "jev-latest"}, "models.compilation.provider is typesafe"),
-    ("extraction", {"provider": "anthropic", "model": "claude"}, "does not run extraction: use fireworks or openai"),
-    ("decision", {"provider": "openai", "model": "gpt-5"}, "use fireworks or typesafe"),
+    ("extraction", {"provider": "typesafe", "model": "jev"}, "models.extraction.provider is typesafe, which does not run"),
     ("decision", {"provider": "fireworks", "model": "glm-5p3"}, "models.decision.model is 'glm-5p3'"),
     ("compilation", {"provider": "openai", "model": "gpt-5", "effort": "huge"}, "models.compilation.effort"),
     ("compilation", {"provider": "openai", "model": "gpt-5", "temp": 1}, "has 'temp'"),
@@ -78,8 +79,11 @@ def test_a_bad_models_entry_is_refused_with_one_line_that_names_its_key(job: str
 
 
 def test_a_models_block_must_name_every_job_by_its_present_name() -> None:
+    with pytest.raises(ModelSettingsError, match="models.compilation is missing"):
+        read_models({"models": {k: v for k, v in TODAY["models"].items() if k != "compilation"}})
+    fireworks = {**TODAY["models"], "compilation": {"provider": "fireworks", "model": "glm-5p3"}}
     with pytest.raises(ModelSettingsError, match="models.decision is missing"):
-        read_models({"models": {k: v for k, v in TODAY["models"].items() if k != "decision"}})
+        read_models({"models": {k: v for k, v in fireworks.items() if k != "decision"}})
     with pytest.raises(ModelSettingsError, match="models.write is not a job"):
         read_models({"models": {**TODAY["models"], "write": TODAY["models"]["compilation"]}})
 
@@ -325,3 +329,39 @@ def test_every_listed_model_has_its_own_price_and_an_unknown_one_has_none() -> N
             assert price_of(provider, "no-such-model") is None
     assert price_of("fireworks", "glm-5p3-flash") != price_of("fireworks", "glm-5p3")
     assert price_of("openai", "accounts/fireworks/models/glm-5p3") is None  # the provider is part of the key
+
+
+def test_with_no_decision_model_named_the_compilation_providers_small_model_judges() -> None:
+    models = read_models({"models": {k: v for k, v in TODAY["models"].items() if k != "decision"}})
+    assert models["decision"] == ModelSpec("anthropic", "claude-haiku-5-5", "", "decision")
+
+
+def test_a_subscriptions_call_is_priced_as_the_same_model_on_its_api() -> None:
+    assert price_of("claude-code", "claude-opus-5-5") == price_of("anthropic", "claude-opus-5-5") is not None
+    assert price_of("codex", "gpt-6-luna") == price_of("openai", "gpt-6-luna") is not None
+
+
+def test_the_judge_asks_many_questions_in_few_requests_and_reads_each_answer_as_the_decision_api_gives_it() -> None:
+    asked: list[str] = []
+
+    def ask(system: str, request: str, schema: Any) -> tuple[Any, TokenCount]:
+        asked.append(request)
+        blocks = [block.split("\n", 1) for block in request.split("- id: ")[1:]]
+        return {"answers": [{"id": i, "probabilities": [3, 1] if "Is " in rest else [0.1, 0.2, 0.7]}
+                            for i, rest in blocks]}, TokenCount(10, 2)
+
+    questions: dict[str, Any] = {f"q{n}": YesNo(f"Is {n} said?") for n in range(JUDGE_QUESTIONS + 1)}
+    questions["tone"] = Choice.of("Which tone?", {"good": "Good news", "bad": "Bad news", "flat": "Neither"})
+    questions["term"] = Score.of("How long?", ["short", "middling", "long"])
+    decision = JudgeDecider(ModelSpec("claude-code", "claude-haiku-5-5"), ask).decide({"note": "x"}, questions)
+    assert len(asked) == 2 and decision.usage == TokenCount(20, 4)
+    assert decision.answers["q0"].yes == 0.75
+    assert decision.answers["tone"].choice == "flat" and decision.answers["tone"].confidence == pytest.approx(0.7)
+    assert decision.answers["term"].score == pytest.approx(1.6)
+
+
+def test_the_judge_refuses_a_reply_without_a_probability_for_each_option() -> None:
+    judge = JudgeDecider(ModelSpec("openai", "gpt-6-luna"),
+                         lambda system, request, schema: ({"answers": [{"id": "x", "probabilities": [1]}]}, TokenCount()))
+    with pytest.raises(DecisionError, match="no probability for each option"):
+        judge.decide("a note", {"said": YesNo("Is it said?")})
