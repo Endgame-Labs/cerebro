@@ -1496,20 +1496,24 @@ def queue_of(workspace: Cerebro, sources: list[_Listed], reach: Reach) -> tuple[
     return heapq.merge(*streams, key=_newest, reverse=True), totals, aged
 
 
-def _unlisted_own(workspace: Cerebro, sources: list[_Listed], result: PassResult) -> None:
+def _unlisted_own(workspace: Cerebro, sources: list[_Listed], reach: Reach, result: PassResult) -> None:
     """Add to each source's listing, in a first run's build, the record an article of the working set names by its
-    own id that the source holds but did not list, as one past its depth: got by that id from each of `sources`, the
-    sources a line reaches, whose records carry their own id under that key. A source that holds no record of that id
-    is passed over."""
+    own id that the source holds but did not list, as one past its depth: got by that id from each source a line
+    reaches with that key, whose records carry their own id under it. A source that holds no record of that id is
+    passed over."""
     wanted = sorted({(key, value) for who in working_set(workspace.store) for key, values in who.keys.items()
                      for value in values})
     for listed in sources:
         name, held, keyed = listed.connector.name, set(), set()
+        reached = {pair for keys, _ in reach.lines.get(name, []) for pair in keys or ()}
+        if not reached:
+            continue
         for record in chain(listed.records, workspace.store.unread(name)):
             held.add(record.id)
             keyed |= {key for key, values in record.keys.items() if record.id in values}
         for key, value in wanted:
-            if key not in keyed or value in held or saved_revision(workspace.store, name, value) or \
+            if (key, value.strip().casefold()) not in reached or key not in keyed or value in held or \
+                    saved_revision(workspace.store, name, value) or \
                     workspace.store.state(f"{SAVED}{name}/{value}{FIELDS}") is not None:
                 continue
             try:
@@ -1538,7 +1542,7 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult)
     waits for the extraction cap, and one whose read failed, which goes on `failed:<source>` too."""
     reach, landed = reach_of(workspace), []
     if reach.working:
-        _unlisted_own(workspace, [listed for listed in sources if reach.lines.get(listed.connector.name)], result)
+        _unlisted_own(workspace, sources, reach, result)
     result.step("distill", "open", total=len(sources))
     for listed in sources:
         result.step("distill", "start", listed.connector.name)

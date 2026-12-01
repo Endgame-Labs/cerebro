@@ -110,7 +110,7 @@ Change what is ticked, then approve, or quit to keep nothing. What you leave unt
 
 Cerebro then reads two things for each article you approved, or admitted yourself, and nothing else:
 
-- Its own record, whatever its date, from a source its writers' lines read: the record whose id is one of the article's keys, such as the issue `ENG-42` for an article keyed `linear_issues: ENG-42`.
+- Its own record, whatever its date, from a source its writers' lines read with that key: the record whose id is one of the article's keys, such as the issue `ENG-42` for an article keyed `linear_issues: ENG-42`.
 - What its writers' lines reach through its keys, in the days you chose. A line that asks for `last_90_days` still reads only the days you chose, and a line that asks for fewer keeps its own.
 
 On a terminal you see each source's count as it reads, as `120 of 1,910 records • 240 with text • 340 facts`. A record with text takes longer to read than one read by its fields alone. Then it writes what you approved. If a stop or the extraction cap cuts the build short, the next pass goes on with it. The run ends by saying what waits and what comes next:

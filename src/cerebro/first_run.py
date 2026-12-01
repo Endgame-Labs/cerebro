@@ -1254,9 +1254,12 @@ class by_hand:
 
 def distill_line(workspace: Cerebro) -> str:
     """The line `distill` ends with while the workspace is in its first run, or "": that a first run is waiting, and
-    no record from a source is read into facts until its list is decided."""
+    no record from a source is read into facts until its list is decided, or that its build goes on at the next pass
+    of serve."""
     if reach_of(workspace).preview is None:
         return ""
+    if (_state(workspace) or {}).get("status") == BUILDING:
+        return "the first run's build stopped before it ended, and goes on at the next cerebro serve --once"
     return ("a first run is waiting, and no record from a source is read into facts until its list is decided: run "
             "cerebro serve --once at a terminal, or decide it with cerebro review")
 

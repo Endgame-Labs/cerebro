@@ -30,10 +30,12 @@ from cerebro.first_run import (
     LocalApproval,
     Pile,
     admit_form,
+    distill_line,
     in_first_run,
     lines,
     run,
 )
+from cerebro.preview import FIRST_BUILDS, stale
 from cerebro.records import NotAllowed, proposals
 from cerebro.run import AgentRun, Run
 from cerebro.runner import run_forever, run_pass
@@ -525,15 +527,24 @@ def test_an_articles_own_record_past_its_sources_depth_or_never_listed_is_read_a
     aged = replace(account("001K", "Alder Works", "alder.example", at="2025-10-14T09:00:00Z"), keys={"ref": ["001K"]})
     unlisted = replace(aged, id="001Q", keys={"ref": ["001Q"]})  # as a source that lists only its depth leaves it out
     stray = replace(aged, id="Z9", source="other", keys={"ref": ["Z9"]})  # of a source no line reaches
-    admit = {**ADMITS[0][1], "frontmatter": {"title": "Alder Works", "identity": {"ref": ["001K", "001Q", "Z9"]}}}
+
+    class Asked(FakeConnector):
+        def get(self, id: str) -> Record:
+            asked.append(id)
+            return super().get(id)
+
+    asked: list[str] = []
+    other = Asked("other", [stray], ingest=("none",))
+    other.records["Z8"] = replace(stray, id="Z8", keys={"ref": ["Z8"]})  # never listed: and never asked for
+    admit = {**ADMITS[0][1], "frontmatter": {"title": "Alder Works", "identity": {"ref": ["001K", "001Q", "Z9", "Z8"]}}}
     script = Script({"things/curator": [("admit", admit)]})
     with Cerebro(lay_out_workspace(tmp_path), agent_run=script, extraction=FakeExtraction(), clock=lambda: NOW,
-                 connectors=[FakeConnector("crm", [aged]), FakeConnector("other", [stray], ingest=("none",))]) as workspace:
+                 connectors=[FakeConnector("crm", [aged]), other]) as workspace:
         script.store = workspace.store
         workspace.connectors["crm"].inner.records["001Q"] = unlisted
         LocalApproval(workspace).apply(Choices([[row.id] for row in run(workspace, choose=None).pile.rows()]))
         run(workspace, choose=None)
-        assert {f.record for f in workspace.extraction.facts()} == {"001K", "001Q"}
+        assert {f.record for f in workspace.extraction.facts()} == {"001K", "001Q"} and asked == []
 
 
 def test_a_line_with_keys_of_its_own_reads_at_the_build_only_those_of_an_approved_article(tmp_path: Path) -> None:
@@ -543,6 +554,24 @@ def test_a_line_with_keys_of_its_own_reads_at_the_build_only_those_of_an_approve
     with open_it(root, Script({"things/curator": list(ADMITS)})) as workspace:
         run(workspace, choose=lambda pile: settled(pile, {r.id for r in pile.rows() if r.name == "Alder Works"}))
         assert {f.record for f in workspace.extraction.facts()} == {"001A"}  # never Birch Yard's, not approved
+
+
+def test_a_build_reads_through_the_lines_of_an_approved_articles_own_writers_alone(tmp_path: Path) -> None:
+    root = lay_out_workspace(tmp_path, knowledge=True)
+    (root / "agents" / "things" / "curator.md").write_text(CURATOR.replace(
+        "  - query: { from: facts }\n", "  - query: { from: facts }\n  - facts: { about: things/*, source: chat }\n"))
+    (root / "agents" / "topics" / "article.md").write_text(ARTICLE.replace("source: crm", "source: wiki"))
+    own = replace(account("001K", "Kestrel", "kestrel.example", at="2025-10-14T09:00:00Z"), keys={"ref": ["001K"]})
+    chat = replace(account("C1", "Alder Works", "alder.example"), source="chat")  # only a curator's line names it
+    script = Script({"things/curator": ADMITS[:1]})
+    with Cerebro(root, agent_run=script, extraction=FakeExtraction(), clock=lambda: NOW,
+                 connectors=[FakeConnector("crm", [RECORDS[0], own]), FakeConnector("chat", [chat], ingest=("none",)),
+                             FakeConnector("wiki", [], ingest=("none",))]) as workspace:
+        script.store = workspace.store
+        workspace.call(YOU, "admit", {"article": "topics/pricing", "frontmatter": {
+            "title": "Pricing", "identity": {"ref": ["001K"]}}, "reason": "mine"})  # its own writer reads wiki alone
+        run(workspace, choose=lambda pile: settled(pile, {row.id for row in pile.rows()}))
+        assert {f.record for f in workspace.extraction.facts()} == {"001A"}
 
 
 def test_a_line_that_asks_for_fewer_days_than_the_preview_keeps_its_own_at_the_build(tmp_path: Path) -> None:
@@ -561,6 +590,7 @@ def test_a_list_approved_in_part_off_a_terminal_builds_what_was_approved_and_the
         assert run(workspace, choose=None).waits
         alder = next(p for p in proposals(workspace.store, "waiting") if p.target == "things/alder-works")
         workspace.decide(YOU, accept=[alder.id])  # as cerebro review does
+        assert stale(workspace).first == FIRST_BUILDS  # as a dry run says
         out = run(workspace, choose=None)
         assert out is not None and out.result is not None and out.result.compiled == ["things/alder-works"]
         assert [p.target for p in proposals(workspace.store, "waiting")] == ["things/birch-yard"]
@@ -577,6 +607,7 @@ def test_a_build_a_stop_cut_short_goes_on_at_the_next_run_without_the_list(tmp_p
         with pytest.raises(Stopped):
             run(workspace, choose=lambda pile: settled(pile, {r.id for r in pile.rows() if r.name == "Alder Works"}))
     with open_it(root, script) as workspace:
+        assert stale(workspace).first == FIRST_BUILDS  # as a dry run says
         out = run(workspace, choose=lambda pile: None)  # a person who would quit the list
         assert out is not None and out.result is not None and out.result.compiled == ["things/alder-works"]
 
@@ -594,6 +625,8 @@ def test_a_build_whose_reads_the_extraction_cap_held_back_reads_them_on_the_next
         LocalApproval(workspace).apply(Choices([[row.id] for row in run(workspace, choose=None).pile.rows()]))
         run(workspace, choose=None)
         assert workspace.extraction.facts() == []  # its own record waits for the cap
+        assert distill_line(workspace) == ("the first run's build stopped before it ended, and goes on at the next "
+                                           "cerebro serve --once")
         clock[0] = NOW + timedelta(days=1)
         run(workspace, choose=None)
         workspace.run_once()
