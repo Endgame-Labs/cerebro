@@ -1020,7 +1020,7 @@ def test_the_first_runs_nothing_to_propose_row_and_its_build_line_say_no_section
     import io
 
     from cerebro.compile import UNREAD_YET
-    from cerebro.first_run import built_line
+    from cerebro.first_run import ANSWERING, built_line
     from cerebro.output import Printer, strip_escapes
     from cerebro.progress import FirstRunScreen
     from cerebro.runner import Progress
@@ -1037,7 +1037,9 @@ def test_the_first_runs_nothing_to_propose_row_and_its_build_line_say_no_section
     drawn = strip_escapes(out.getvalue())
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     for line in ("Nothing new for parts collection", built_line(1, 0), built_line(12, 0), built_line(12, 3),
-                 built_line(0, 1), f"skipped   accounts/acme: {UNREAD_YET}"):
+                 built_line(0, 1), f"skipped   accounts/acme: {UNREAD_YET}",
+                 f"skipped   accounts/acme at 2026-11-18T09:00:00Z: {UNREAD_YET}",
+                 f"stage     discover: {ANSWERING} accounts collection"):
         assert not words.search(line) and not WORDS.search(line), line
     assert "Nothing new for parts collection" in drawn
 

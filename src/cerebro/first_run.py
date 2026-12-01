@@ -13,6 +13,8 @@ library call (`Cerebro.run_once`) never begins one: `serve --once` and the loop 
   proposals as they stood when discovery began, the session's `pinned` ids, where a pending admit stands in for its
   article (`held.stand_ins`), so none weighs what another proposes beside it. What each did lands in id order,
   whichever finished first. A curator that fails is shown on the list, and runs again on a later pass of `serve`.
+  Then each curator another curator proposed for runs once more, side by side, reading the proposals as that round
+  left them, so it answers them before the list shows.
 - **The list.** The waiting admits are the list. Shown to a person, it
   is a tree one model call arranges (`tree.arrange`): what is one thing is one line, the groups are ordered and
   ticked, and each sits under what its `linked` names. A group the checks refuse stays separate items. With no
@@ -59,7 +61,10 @@ from .clock import stamp
 from .compile import FAILED_WAIT, FAILED_WAIT_MOST
 from .curate import (
     FIRST_RUN_KEY,
+    cited,
     curator_order,
+    may_answer,
+    offered,
     proposing,
     working_set,
 )
@@ -775,10 +780,24 @@ def _discover(workspace: Cerebro, session: dict[str, Any], tell: Callable[[str],
     for id in todo:
         _emit(workspace, "discover", "queue", id, text=curators[id].target)
     with ThreadPoolExecutor(max_workers=width) as pool:
-        if _round(workspace, session, todo, curators, width, pool, tell, ask_more):
+        if not session.get("answering"):
+            if _round(workspace, session, todo, curators, width, pool, tell, ask_more, "reviewing sources for"):
+                return
+            # once more, each curator another curator proposed for in that round, so it answers before the list shows
+            before, named = set(session["pinned"]), cited(proposals(workspace.store)) | offered(workspace.store)
+            waiting = proposals(workspace.store, "waiting")
+            session["pinned"] = sorted(p.id for p in waiting)
+            todo[:] = [id for id, agent in curators.items()
+                       if any(p.id not in before and may_answer(agent, p, named) for p in waiting)]
+            session["answering"] = True
+            _save(workspace, session)
+        if _round(workspace, session, todo, curators, width, pool, tell, ask_more, ANSWERING):
             return
-    session.update(status="waiting", todo=None, pinned=None)
+    session.update(status="waiting", todo=None, pinned=None, answering=None)
     _save(workspace, session)
+
+
+ANSWERING = "answering what other curators proposed for"  # a curator's second round of discovery, as said
 
 
 class RoundStopped(FirstRunError):
@@ -789,9 +808,9 @@ class RoundStopped(FirstRunError):
 
 def _round(workspace: Cerebro, session: dict[str, Any], todo: list[str], curators: dict[str, Agent],
            width: int, pool: ThreadPoolExecutor, tell: Callable[[str], None],
-           ask_more: Callable[[float, float], bool] | None) -> bool:
-    """Ask the curators of `todo` side by side: each starts in the round's order once a slot is free, and lands, said
-    and kept, once those before it have, whichever finished first. Every model call is metered against the first
+           ask_more: Callable[[float, float], bool] | None, doing: str) -> bool:
+    """Ask the curators of `todo` side by side, each said as `doing` its collection: each starts in the round's order
+    once a slot is free, and lands, said and kept, once those before it have, whichever finished first. Every model call is metered against the first
     run's cap as each reply comes, so once it is reached the runs under way are cut at their next call and no curator
     starts; a curator it cut stays in `todo`, asked again first. A paused budget or a provider's refusal stops the
     round as `RoundStopped`, and an interrupt goes on up: the curators that did not finish stay in `todo`, and the
@@ -830,7 +849,7 @@ def _round(workspace: Cerebro, session: dict[str, Any], todo: list[str], curator
                     agent = curators[order[len(started)]]
                     _emit(workspace, "discover", "start", agent.id, text=agent.target)
                     if agent.id not in said:
-                        tell(f"stage     discover: reviewing sources for {agent.target} collection")
+                        tell(f"stage     discover: {doing} {agent.target} collection")
                         said.add(agent.id)
                     started.append(pool.submit(_turn, workspace, agent, meter, ended))
                     continue

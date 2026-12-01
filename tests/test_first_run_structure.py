@@ -116,7 +116,6 @@ def test_a_curator_proposing_the_parent_of_what_it_found_files_a_row_of_that_col
         pile = LocalApproval(workspace).pile()
         things = next(listed for listed in pile.lists if listed.collection == "things")
         assert [row.agent for row in things.rows] == ["things/curator", "parts/curator", "parts/curator"]
-        assert script.ran.count("things/curator") == 1  # one round: the row aimed at it is the person's to tick
 
 
 def test_an_admit_one_curator_filed_into_another_collection_and_the_person_left_stays_theirs_after_the_build(

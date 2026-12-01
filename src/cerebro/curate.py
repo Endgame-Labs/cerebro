@@ -190,13 +190,17 @@ def proposing(store: Store, agent: str) -> bool:
 
 def for_a_person(store: Store, waiting: Iterable[Proposal]) -> set[str]:
     """The ids of the `waiting` proposals a person decides, whatever collection they are for, so no curator holds
-    them: each a list showed a person who left it, as the first run's session keeps it offered, and each admit a
-    curator in proposal mode filed, a row of its late list."""
-    session = store.state(FIRST_RUN_KEY)
-    offered = {str(id) for id in session.get("offered") or []} if isinstance(session, dict) else set()
+    them: each a list showed a person who left it, and each admit a curator in proposal mode filed, a row of its late
+    list."""
     admits = [p for p in waiting if p.kind == "article.admit" and p.by.kind == "agent"]
     listing = {name for name in {p.by.name for p in admits} if name.endswith("/curator") and proposing(store, name)}
-    return offered | {p.id for p in admits if p.by.name in listing}
+    return offered(store) | {p.id for p in admits if p.by.name in listing}
+
+
+def offered(store: Store) -> set[str]:
+    """The ids of the rows a list showed a person who left them, as the first run's session keeps them: theirs."""
+    session = store.state(FIRST_RUN_KEY)
+    return {str(id) for id in session.get("offered") or []} if isinstance(session, dict) else set()
 
 
 def in_own_first_run(store: Store, agent: str) -> bool:
@@ -1137,7 +1141,7 @@ def _asks(p: Proposal) -> str:
 def _on_yours(store: Store, agent: Agent) -> list[Evidence]:
     """The waiting proposals other curators filed on this curator's collection that it may answer, oldest first, as
     the first run's discovery pinned them when it began."""
-    named = cited(proposals(store)) | for_a_person(store, proposals(store, "waiting"))
+    named = cited(proposals(store)) | offered(store)
     rows = [p for p in pinned_waiting(store) if may_answer(agent, p, named)]
     items = [Item(f"proposal:{p.id}", f"- {p.id} {_asks(p)}, by {p.by.name}: {_why(store, p)}, {p.at[:10]}")
              for p in rows[:MAX_WAITING]]
