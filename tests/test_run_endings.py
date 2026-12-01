@@ -110,8 +110,6 @@ def test_after_its_calls_are_spent_a_run_with_nothing_to_take_fails_so_it_runs_a
     assert run.status == "failed" and run.result is None and run.note == SPENT_NOTHING
 
 
-
-
 # -- what a pass records of it
 
 
