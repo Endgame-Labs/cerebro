@@ -931,9 +931,8 @@ class Cerebro:
         """Prove a key not yet kept with one small call on `spec`, the model of `job`, held to the day's budget try by
         try as `budget.Held` holds a call, so a model with no known price is refused under a daily cap before any call,
         with the runtime's line, and what it spent recorded under `keys.PROOF`. A decision model is asked one yes or no on its decision
-        API; any other model is asked to reply with a word, at low effort, since a word needs no thinking. `asker`
-        stands in for the model, as a test's does. The value is masked from then on. Raises with why it did not
-        verify."""
+        API; any other model is asked to reply with a word. `asker` stands in for the model, as a test's does. The
+        value is masked from then on. Raises with why it did not verify."""
         from .keys import PROOF
 
         self.mask.add(value)
@@ -944,8 +943,8 @@ class Cerebro:
             Held(asked, self.ledger, layer, spec, self.clock, PROOF).decide(
                 "The sky is above the ground.", {"proof": YesNo("Is the sky above the ground?")})
             return
-        asker = self.asker or PydanticRewriter.from_spec(replace(spec, effort="low"), key=lambda provider: value,
-                                                         masks=self.mask_every, what=PROOF, gateway=self.gateway)
+        asker = self.asker or PydanticRewriter.from_spec(spec, key=lambda provider: value, masks=self.mask_every,
+                                                         what=PROOF, gateway=self.gateway)
         try:
             Held(asker, self.ledger, layer, spec, self.clock, PROOF).rewrite("Reply with the word ok.", "ok")
         except RewriteFailed as error:

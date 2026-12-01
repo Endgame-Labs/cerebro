@@ -1561,8 +1561,8 @@ ASK_MAX_TOKENS = 4096  # a reply is short, but a model that reasons thinks from 
 class PydanticRewriter(Rewriter):
     """A writing model asked one request through Pydantic AI on the model `block` names: `system` as the system
     prompt, `request` as the one message, and the reply's text with what the call spent. `what` names the kind of call
-    to a gateway. Its effort is `low` unless the block names one: the reply is short. A failed call's error is masked
-    by `quoted` when given, else by `masks`."""
+    to a gateway. Its effort is `low`, whatever the block names: the reply needs no thinking. A failed call's error is
+    masked by `quoted` when given, else by `masks`."""
 
     def __init__(self, block: dict[str, Any], *, what: str, key: Callable[[str], str] | None = None,
                  masks: Masks | None = None, gateway: Gateway | None = None, max_tokens: int | None = None,
@@ -1585,7 +1585,7 @@ class PydanticRewriter(Rewriter):
             mask = self.masks()
             system, request = masked(system, mask), masked(request, mask)
         _loop()
-        block = {"effort": "low", **self.block}
+        block = {**self.block, "effort": "low"}
         model: Any = model_name(block)
         route = self.gateway.route(model.partition(":")[0]) if self.gateway is not None else None
         sent = {"extra_headers": route.sent(self.what)} if route is not None and route.headers else {}

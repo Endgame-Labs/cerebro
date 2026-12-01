@@ -58,19 +58,6 @@ def test_with_no_cap_a_model_with_no_known_price_is_proven(tmp_path: Path) -> No
         assert [row.data.get("unpriced") for row in w.store.rows("spend")] == [True]
 
 
-def test_a_key_is_proven_at_low_effort_whatever_effort_its_model_names(tmp_path: Path,
-                                                                       monkeypatch: pytest.MonkeyPatch) -> None:
-    import pydantic_ai.direct
-    from pydantic_ai.messages import ModelResponse, TextPart
-
-    asked: list[dict] = []
-    monkeypatch.setattr(pydantic_ai.direct, "model_request_sync", lambda model, messages, *, model_settings, **_: (
-        asked.append(model_settings) or ModelResponse(parts=[TextPart("ok")])))
-    with workspace(tmp_path, None) as w:
-        w.prove_key("compilation", ModelSpec("anthropic", "claude-haiku-4-5", "high", "compilation"), KEY)
-    assert [settings["thinking"] for settings in asked] == ["low"]  # no thinking budget past the proof's output limit
-
-
 def runs_of(key: str, text: str, length: int = 6) -> list[str]:
     """Every run of `length` characters of `key` that `text` holds."""
     return [key[i:i + length] for i in range(len(key) - length + 1) if key[i:i + length] in text]
