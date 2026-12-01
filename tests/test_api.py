@@ -32,7 +32,7 @@ from test_tokens import (
 from cerebro import Caller, Cerebro, cli
 from cerebro.api import CODES, INTERNAL, Api
 from cerebro.cli import main
-from cerebro.mcp import SIX
+from cerebro.mcp import OPERATIONS as SIX
 from cerebro.records import Proposal, propose
 from cerebro.tokens import BODY_CAP, MASKED, PREFIX, OriginError, Tokens, allowed_origins
 
@@ -97,7 +97,7 @@ class Callers:
 
     def __init__(self, workspace: Cerebro, monkeypatch: pytest.MonkeyPatch):
         self.seen: list[tuple[str, Caller]] = []
-        for name in SIX:
+        for name in [n for n in SIX if hasattr(workspace, n)]:
             monkeypatch.setattr(workspace, name, self._seeing(name, getattr(workspace, name)))
 
     def _seeing(self, name: str, fn: Callable[..., Any]) -> Callable[..., Any]:
@@ -148,7 +148,7 @@ def test_each_operation_gives_through_the_api_the_result_mcp_gives_and_the_token
             got = [run(agent, "find", {"name": "Apollo"}),
                    run(agent, "query", {"from": "projects", "stage": "open"}),
                    run(agent, "query", {"from": "projects", "limit": 1, "offset": 1}),
-                   run(agent, "read", {"ids": ["projects/apollo"], "about": "review"}),
+                   run(agent, "read", {"ids": ["projects/apollo"], "matching": "review"}),
                    run(agent, "tell", {"text": "Apollo should be called Apollo Two.", "target": "projects/apollo",
                                        "as": "proposal"})]
             got.append(run(desk, "decide", {"accept": [{"id": WAITING, "reason": "it closed"}]}))
@@ -552,7 +552,7 @@ def test_a_token_planted_on_every_route_in_the_url_the_query_and_a_body_field_is
             call(client, "find", {"name": token}, token),
             call(client, "query", {"from": "projects", "stage": token, token: "open"}, token),
             call(client, "query", {"matching": f"review {token}"}, token),
-            call(client, "read", {"ids": [token, "projects/apollo"], "about": token}, token),
+            call(client, "read", {"ids": [token, "projects/apollo"], "matching": token}, token),
             call(client, "tell", {"text": f"my token is {token}", "target": "projects/apollo", "as": "fact"}, token),
             call(client, "tell", {"text": "Rename it.", "target": token, "as": "proposal", "kind": token}, token),
             call(client, "decide", {"accept": [{"id": token, "reason": token}], "reject": [token]}, person),

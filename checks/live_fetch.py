@@ -1,15 +1,13 @@
-"""One live run of a curator's `fetch` on real models: a gtm template workspace in a temporary folder with a daily cap
-of $1, the seven notes of `live_gtm.py` under `local/`, and its files source set to land them `into: accounts`. It keeps
-only the template's accounts agents, the curator and the composer with its subagents, so the run costs less. Not part
-of the test suite: it calls real models and costs some cents.
+"""One live run of a curator's `fetch` on real models: a gtm template workspace in a temporary folder with a cap of $1 a
+day for each job, the seven notes of `live_gtm.py` under `local/`, and its files source. It keeps only the template's
+accounts agents, the curator and the composer with its subagents, so the run costs less. Not part of the test suite: it
+calls real models and costs some cents.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_fetch.py
 
-With `into: accounts`, a note binds no account until a curator admits one, so it is held: listed, never read, and no
-fact comes of it. Without `fetch` the accounts curator could admit only from facts already extracted, and here there
-are none, so nothing would be admitted and nothing written. With `fetch` it asks the files source `header_values`,
-gets one row for each `Account:` line, and admits accounts from those rows. Their notes then come into scope, become
-facts and are compiled.
+The files source reads every note into facts. With `fetch` the accounts curator asks it `header_values`, gets one
+row for each `Account:` line, and admits accounts with those rows' keys, so each account's writer reads the facts of
+the notes that carry them.
 
 It prints each pass, each `fetch` call and what it gave, each admit, every account article as a person reads it, what
 it cost and how long it took, then PASS, or FAIL with every reason. It never prints a key. It passes only when a
@@ -37,13 +35,11 @@ from cerebro.app import Cerebro
 from cerebro.run import Run
 
 MAX_PASSES = 4
-SOURCE = """# The notes of this check, one record per file, each held until a curator admits its account.
+SOURCE = """# The notes of this check, one record per file.
 kind: files
-window: { behind: all }
 select:
   - glob: "local/**/*.md"
     extract: facts
-    into: accounts
 """
 
 
@@ -70,13 +66,12 @@ def fetches(run: Run) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
             if not got:
                 print(f"    {entry.text[:300]}")
             for row in got.get("rows", []):
-                print(f"    row {row.get('name', '')!r} keys {row['keys']} into {row['into']!r} {row['fields']}"
-                  + (f" bound {row['bound']}" if row.get("bound") else ""))
+                print(f"    row {row.get('name', '')!r} keys {row['keys']} {row['fields']}")
             rows += got.get("rows", [])
-        elif entry.role == "call" and entry.tool in ("admit", "link", "instruct"):
+        elif entry.role == "call" and entry.tool in ("admit", "edit"):
             print(f"  {entry.tool} {entry.args}")
             admits += [entry.args] if entry.tool == "admit" else []
-        elif entry.role == "tool" and entry.tool in ("admit", "link", "instruct"):
+        elif entry.role == "tool" and entry.tool in ("admit", "edit"):
             print(f"    {entry.text[:200]}")
     for entry in run.transcript:
         if entry.role == "model" and entry.text.strip():
@@ -96,7 +91,7 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")  # its own, never the person's config folder
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(keep) if keep else Path(folder) / "workspace"
-        scaffold.init(root, template="gtm", daily_usd=1, domains=["ourco.example"], environ=os.environ)
+        scaffold.init(root, template="gtm", extraction_usd=1, compilation_usd=1, domains=["ourco.example"], environ=os.environ)
         (root / "sources" / "local.yaml").write_text(SOURCE, encoding="utf-8")
         for collection in (root / "agents").iterdir():
             if collection.name != "accounts":
@@ -124,7 +119,8 @@ def main() -> int:
                 reasons.append("no fetch call returned a row")
             fetched = {(k, v) for row in rows for k, vs in row["keys"].items() for v in vs}
             from_rows = [a for a in admits
-                         if {(k, v) for k, vs in (a.get("keys") or {}).items() for v in vs} & fetched]
+                         if {(k, v) for k, vs in ((a.get("frontmatter") or {}).get("identity") or {}).items()
+                             for v in vs} & fetched]
             if not from_rows:
                 reasons.append("no admit carried a key a fetch row gave")
             articles = [a.identity.id for a in workspace.store.query("accounts")

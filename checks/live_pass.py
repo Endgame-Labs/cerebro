@@ -31,13 +31,14 @@ from cerebro.app import Cerebro
 from cerebro.article import MARK, cut, passages
 from cerebro.evidence import CITE
 from cerebro.ground import unmarked
+from cerebro.lookup import reads
 from cerebro.runner import PassResult
 
 NOTES = {
     "local/2026-11-12-launch-sync.md": (
         "Project: Launch\nDate: 2026-11-12\n\n"
-        "Priya Raman said the Halcyon launch moves from 1 December to 8 December, because the payments review is not "
-        "finished.\nTomas Weber owns the payments review and expects to sign it off by 3 December.\n"
+        "Priya Raman said the Brindlewick launch moves from 1 December to 8 December, because the payments review is "
+        "not finished.\nTomas Weber owns the payments review and expects to sign it off by 3 December.\n"
         "The launch budget stays at $40,000.\n"),
     "local/2026-11-16-launch-risks.md": (
         "Project: Launch\nDate: 2026-11-16\n\n"
@@ -50,13 +51,13 @@ EDIT = ("local/2026-11-16-launch-risks.md",
         "Tomas Weber said both refund issues are fixed, and the payments review was signed off on 17 November.\n")
 AGENT = """---
 evidence:
-  - facts: { window: last_90_days }
+  - facts: { about: this, window: last_90_days }
 heartbeat: [change]
 ---
 
 # Instructions
 
-Write where the Halcyon launch stands for someone joining the project today:
+Write where the Brindlewick launch stands for someone joining the project today:
 the date, what blocks it, who owns what, and what happens next. Every sentence
 cites a fact. If facts disagree, say so and cite both. Leave out anything you
 cannot cite.
@@ -75,7 +76,7 @@ HEADER = re.compile(r"^(Project|Date):", re.MULTILINE)
 
 def show(n: int, result: PassResult) -> None:
     print(f"pass {n}: listed {result.listed}, {result.read} records read, {result.extracted} facts extracted, "
-          f"{result.linked} linked, compiled {result.compiled}, {len(result.runs)} runs")
+          f"compiled {result.compiled}, {len(result.runs)} runs")
     for run in result.runs:
         print(f"  run {run.agent}: {run.status}{': ' + run.note if run.note else ''}, wrote {([h for h, _ in cut(run.result.text)] if run.result else [])}, "
               f"{spent_line(run)}")
@@ -101,7 +102,7 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")  # the workspace's secrets folder, outside the workspace
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(folder) / "workspace"
-        done = scaffold.init(root, daily_usd=1, environ=os.environ)
+        done = scaffold.init(root, extraction_usd=1, compilation_usd=1, environ=os.environ)
         print(f"init: {root.name}, missing keys {done.missing_keys or 'none'}")
         for rel, text in NOTES.items():
             (root / rel).write_text(text, encoding="utf-8")
@@ -127,8 +128,8 @@ def main() -> int:
                     reasons.append(f"{fact.id} names an internal address: {fact.text!r}")
             held = {f.id for f in facts}
             article = workspace.store.article(ARTICLE)
-            linked = workspace.store.facts_of(ARTICLE)
-            print(f"linked to {ARTICLE}: {len(linked)} facts")
+            linked = [f.id for f in reads(workspace.store, workspace.extraction, ARTICLE)]
+            print(f"read by {ARTICLE}: {len(linked)} facts")
             if article is None or not article.compilations:
                 reasons.append(f"{ARTICLE} has no part")
             for part in (passages(article) if article else []):

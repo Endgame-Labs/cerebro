@@ -1,0 +1,73 @@
+# Questions the marketing team would ask the wiki. Run after a pass:
+#   cerebro eval evals/team.yaml --no-model   # scored by holds and lacks alone
+#   cerebro eval evals/team.yaml              # the decision model judges each answer too
+context: The marketing team's wiki at Larkmoor, a maker of shift scheduling software for warehouses, built from campaign briefs, a weekly analytics export, notes on competitors and the #marketing Slack channel.
+questions:
+  - id: night25-ended
+    group: campaigns
+    ask: Can a customer still use the NIGHT25 code?
+    find: Night Shift Launch
+    expect:
+      article: campaigns/night-shift-launch
+      holds: ["October 30"]
+      judge: The answer says no. NIGHT25 was switched off on October 30, 2026, when Night Shift Launch ended.
+  - id: peak-end-date
+    group: campaigns
+    ask: When does Peak Season Readiness end now, and why did it move?
+    find: Peak Season Readiness
+    expect:
+      article: campaigns/peak-season-readiness
+      holds: ["December 23"]
+      judge: The answer says it ends on December 23, moved from December 18 so it covers the last shipping week before the holidays.
+  - id: linkedin-paused
+    group: campaigns
+    ask: Why were the LinkedIn ads on Peak Season Readiness paused?
+    find: Peak Season Readiness
+    expect:
+      holds: ["$96"]
+      judge: The answer says LinkedIn's cost per signup reached $96 against a $45 target, so the ads were paused on November 18 and the budget moved to paid search and retargeting.
+  - id: overtime-week
+    group: campaigns
+    ask: How many trial signups did Overtime Without Surprises get in the week of November 16?
+    find: Overtime Without Surprises
+    expect:
+      article: campaigns/overtime-without-surprises
+      holds: ["34"]
+      judge: The answer gives 34 trial signups for the week of November 16, 2026.
+  - id: webinar-attendance
+    group: content
+    ask: How many people joined the Running the night shift webinar live?
+    find: Running the night shift
+    expect:
+      article: content/running-the-night-shift
+      holds: ["104"]
+      judge: The answer says 104 people attended live, out of 236 who registered.
+  - id: ops-lead-message
+    group: personas
+    ask: Which message worked best with ops leads?
+    find: Ops Lead
+    expect:
+      article: personas/ops-lead
+      judge: The answer says the cost of overtime on nights worked far better than the rest-gap rules, and may add that the ad leading with nights without surprise overtime had twice the click rate.
+  - id: corvane-free-plan
+    group: competitors
+    ask: When did Corvane drop its free plan, and what do new customers get instead?
+    find: Corvane
+    expect:
+      article: competitors/corvane
+      holds: ["June"]
+      judge: The answer says Corvane ended its free plan on June 8, 2026, and new customers now start on a 14-day trial.
+  - id: brindlecast-quote
+    group: competitors
+    ask: What price did a prospect say Brindlecast quoted them?
+    read: [reports/pricing-watch]
+    expect:
+      holds: ["$3"]
+      judge: The answer says a prospect at a 40-person cold storage site was quoted $3 per worker per month.
+  - id: quarter-campaigns
+    group: reports
+    ask: Which campaigns ran this quarter, and which of them has ended?
+    read: [reports/active-campaigns]
+    expect:
+      holds: [Night Shift Launch, Peak Season Readiness, Overtime Without Surprises]
+      judge: The answer names the three campaigns, says Peak Season Readiness and Overtime Without Surprises are still running, and says Night Shift Launch ended on October 30.

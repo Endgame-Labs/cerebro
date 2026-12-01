@@ -1,17 +1,21 @@
-"""A source whose file is refused keeps its lists of records that wait and records held, and after the person mends
-the file the record that waited is tried again. Each pass loads the workspace anew from its files, as a pass does."""
+"""A source whose file is refused keeps the records whose read failed and those left unread, and after the person
+mends the file the record that failed is tried again. Each pass loads the workspace anew from its files, as a pass
+does."""
 
 from __future__ import annotations
 
 from pathlib import Path
+
+from conftest import desk
 
 from cerebro import Cerebro
 from cerebro.facts import ExtractionFailed
 from cerebro.fakes import FakeExtraction, MemoryStore
 from cerebro.runner import PassResult, _extract_all, _forget_gone, _list
 
-SOURCE = ('kind: files\nwindow: { behind: all }\nselect:\n  - glob: "notes/*.md"\n    extract: facts\n'
-          '  - glob: "held/*.md"\n    extract: facts\n    into: things\n')
+READER = "---\nevidence:\n  - facts: { about: this }\n---\n\n# Output\n\n## Summary\n"  # the notes of its desk
+SOURCE = ('kind: files\ningest: none\nselect:\n  - glob: "notes/*.md"\n    extract: facts\n'
+          '  - glob: "held/*.md"\n    extract: facts\n')
 
 
 class Failing(FakeExtraction):
@@ -29,29 +33,29 @@ def one_pass(root: Path, store: MemoryStore, extraction: FakeExtraction) -> tupl
     return workspace, result
 
 
-def test_a_refused_source_keeps_what_waits_and_what_is_held_until_its_file_loads_again(tmp_path: Path) -> None:
+def test_a_refused_source_keeps_what_failed_and_what_is_unread_until_its_file_loads_again(tmp_path: Path) -> None:
     (tmp_path / "settings.yaml").write_text("{}\n")
-    (tmp_path / "agents/things").mkdir(parents=True)
-    (tmp_path / "agents/things/curator.md").write_text("---\nheartbeat: [change]\n---\nKeep things.\n")
+    (tmp_path / "agents" / "desks").mkdir(parents=True)
+    (tmp_path / "agents" / "desks" / "all.md").write_text(READER)
     (tmp_path / "sources").mkdir()
     (tmp_path / "sources/notes.yaml").write_text(SOURCE)
     (tmp_path / "notes").mkdir()
-    (tmp_path / "notes/n1.md").write_text("Date: 2026-11-01\n\nThing one went well.\n")
-    (tmp_path / "notes/n2.md").write_text("Date: 2026-11-02\n\nFAILME this one waits.\n")
+    (tmp_path / "notes/n1.md").write_text("Date: 2026-11-01\nDesk: all\n\nThing one went well.\n")
+    (tmp_path / "notes/n2.md").write_text("Date: 2026-11-02\nDesk: all\n\nFAILME this one waits.\n")
     (tmp_path / "held").mkdir()
     (tmp_path / "held/h1.md").write_text("Date: 2026-11-03\n\nA thing no article holds yet.\n")
-    store, extraction = MemoryStore(), Failing()
+    store, extraction = desk(), Failing()  # an article that reads the notes, and none the held one
     one_pass(tmp_path, store, extraction)
-    failed, held = store.state("failed:notes"), store.state("held:notes")
-    assert failed == ["notes/n2.md"] and [row["id"] for row in held] == ["held/h1.md"]
+    failed, unread = store.state("failed:notes"), [record.id for record in store.unread("notes")]
+    assert failed == ["notes/n2.md"] and unread == ["held/h1.md", "notes/n2.md"]
     (tmp_path / "sources/notes.yaml").write_text(SOURCE + "scope: private\n")
     _, refused = one_pass(tmp_path, store, extraction)
-    assert any(line.startswith("sources/notes.yaml line 9: scope is not a key") for line in refused.refused)
-    assert store.state("failed:notes") == failed and store.state("held:notes") == held
+    assert any(line.startswith("sources/notes.yaml line 8: scope is not a key") for line in refused.refused)
+    assert store.state("failed:notes") == failed and [record.id for record in store.unread("notes")] == unread
     (tmp_path / "sources/notes.yaml").write_text(SOURCE)
-    (tmp_path / "notes/n2.md").write_text("Date: 2026-11-02\n\nThis one waited and reads now.\n")
+    (tmp_path / "notes/n2.md").write_text("Date: 2026-11-02\nDesk: all\n\nThis one waited and reads now.\n")
     one_pass(tmp_path, store, FakeExtraction())
-    assert store.state("failed:notes") == [] and [row["id"] for row in store.state("held:notes")] == ["held/h1.md"]
+    assert store.state("failed:notes") == [] and [record.id for record in store.unread("notes")] == ["held/h1.md"]
     (tmp_path / "sources/notes.yaml").unlink()
     one_pass(tmp_path, store, FakeExtraction())
-    assert store.state("held:notes") is None
+    assert list(store.unread("notes")) == []

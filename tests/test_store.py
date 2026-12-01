@@ -60,15 +60,14 @@ def test_a_sqlite_file_keeps_everything_written_when_opened_again(tmp_path: Path
         store.keep(Record(id="r_1", source="note", revision="1", body="kept"))
         row = store.append("agent-runs", {"agent": "projects/article"})
         store.set_state("cursor:notes", {"page": 2})
-        store.link("f_1", ["projects/apollo"])
         mark = store.cursor()
         before = store.article("projects/apollo")
     with SQLiteStore(path) as store:
         assert store.article("projects/apollo") == before
         assert [a.identity.id for a in store.query("projects", [Where("due", ">", "2026-11")])] == ["projects/apollo"]
-        assert store.bound("email", "a@apollo.example") == store.named("apollo") == ["projects/apollo"]
+        assert store.named("apollo") == ["projects/apollo"]
         assert store.record("r_1").body == "kept" and store.rows("agent-runs") == [row]
-        assert store.state("cursor:notes") == {"page": 2} and store.facts_of("projects/apollo") == ["f_1"]
+        assert store.state("cursor:notes") == {"page": 2}
         assert store.cursor() == mark and store.changed_since(mark) == ([], mark)
         store.set_field("projects/apollo", "due", Property("2026-12-15", YOU, "2026-11-02T09:00:00Z"))
         assert store.article("projects/apollo").properties["due"].value == "2026-12-15"
@@ -175,7 +174,8 @@ def test_a_file_of_another_schema_version_or_program_is_refused_with_what_to_do(
     SQLiteStore(old).close()
     with sqlite3.connect(old) as db:
         db.execute("pragma user_version = 99")
-    with pytest.raises(SchemaError, match=r"made by a different version of Cerebro, which this one cannot read: move the file aside"):
+    with pytest.raises(SchemaError, match=r"made by a different version of Cerebro, which this one cannot read: move it "
+                                          r"and \.cerebro/factoid/ aside"):
         SQLiteStore(old)
     other = tmp_path / "other.sqlite"
     with sqlite3.connect(other) as db:

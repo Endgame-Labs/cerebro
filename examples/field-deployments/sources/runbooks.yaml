@@ -1,0 +1,7 @@
+# The team's runbooks, one record per file. Each carries its path as its file key, and its Integration: line, if it
+# has one, as a key too.
+kind: files
+ingest: all
+default_window: all
+select:
+  - glob: "runbooks/*.md"

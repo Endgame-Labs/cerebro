@@ -1,7 +1,7 @@
 ---
 evidence:
-  - query: { from: facts, articles: this.linked, classes: risk_objection, window: last_365_days, limit: 30 }   # the account's concerns first
-  - articles: [this.linked]       # the account this brief is about, with its front matter and facts
+  - query: { from: facts, about: this.linked, classes: risk_objection, limit: 30 }   # the account's concerns first
+  - articles: [this.linked]       # the account this brief is about, with its frontmatter and facts
 heartbeat: [change, manual]
 ---
 

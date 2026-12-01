@@ -182,12 +182,8 @@ def test_the_evaluation_layer_stops_at_its_cap_and_the_rest_of_the_run_says_why(
     assert other_day.calls == 4 and other_day.stopped == ""
 
 
-def test_the_workspaces_cap_on_all_spend_and_an_unpriced_model_stop_the_judge_too() -> None:
+def test_an_unpriced_model_stops_the_judge_under_a_cap_and_runs_with_none() -> None:
     suite = load(DATA / "questions.yaml")
-    full = ledger(Caps(total=1.0))
-    full.store.append(LOG, {"day": "2026-11-17", "layer": "compilation", "usd": 1.0})
-    report = run(stand_in(), suite, decider=Priced(), model=RUNE, ledger=full, cap_usd=None, clock=lambda: NOW)
-    assert report.stopped.startswith("model calls spent $1.00 of the $1 daily cap on 2026-11-17") and report.calls == 0
     odd = ModelSpec("fireworks", "no-such-model", job="decision")
     unpriced = run(stand_in(), suite, decider=Priced(), model=odd, ledger=ledger(), clock=lambda: NOW)
     assert unpriced.stopped.startswith("fireworks model no-such-model has no known price") and unpriced.calls == 0
@@ -234,7 +230,8 @@ SLICE = ["r01", "r02", "r05", "r09", "y01"]  # each cites facts of its own, so a
 
 def test_the_grounding_cases_run_through_the_same_entry_point_and_score_as_labelled() -> None:
     suite = load(GROUND)
-    assert suite.kind == "ground" and len(suite.cases) == 260
+    assert suite.kind == "ground" and len(suite.cases) == 262
+    assert [f.id for f in suite.facts["f_d001"].disputed_by] == ["f_d002"]  # a dispute's other side, by its id
     cases = corpus_ids()
     cited = {id: frozenset(re.findall(r"\[\^([^\]\s]+)\]", cases[id]["sentence"])) for id in SLICE}
     assert len(set(cited.values())) == len(SLICE)
@@ -288,21 +285,21 @@ def test_what_a_test_does_to_its_corpus_report_leaves_the_run_the_next_test_is_h
         corpus_report: Any, corpus_run: Any) -> None:
     corpus_report.scored.clear()
     corpus_report.groups["all"].supported = -1
-    assert len(corpus_run.scored) == 260 and corpus_run.groups["all"].supported == 111
+    assert len(corpus_run.scored) == 262 and corpus_run.groups["all"].supported == 112
 
 
 def test_the_whole_corpus_runs_case_by_case_and_with_no_decision_model_each_case_is_unscored(
         corpus_report: Any) -> None:
     report = corpus_report
-    assert len(report.scored) == 260 and not report.unscored and report.calls == 260
+    assert len(report.scored) == 262 and not report.unscored and report.calls == 262
     groups = report.groups
     assert set(groups) == {"all", "rows", "sense", "claims", "held_out", "structure", "steering", "lead_value", "joins",
-                           "saves", "expired", "roles", "data", "planted", "voice", "injection"}
-    assert groups["all"].supported == 111 and groups["all"].unsupported == 149
+                           "saves", "expired", "roles", "data", "planted", "voice", "injection", "disputes"}
+    assert groups["all"].supported == 112 and groups["all"].unsupported == 150
     assert groups["all"].scored == sum(g.scored for name, g in groups.items() if name != "all")
     printed = lines(report)
-    assert printed[0].startswith("corpus: ground, 260 cases, judge ") and ", score " in printed[0]
-    assert printed[1].startswith("all: supported at or above 0.6 111 of 111 ")
+    assert printed[0].startswith("corpus: ground, 262 cases, judge ") and ", score " in printed[0]
+    assert printed[1].startswith("all: supported at or above 0.6 112 of 112 ")
     quiet = run(None, load(GROUND), group="steering")
     assert len(quiet.unscored) == 4 and quiet.score is None and quiet.calls == 0
 
@@ -449,10 +446,9 @@ def test_a_query_takes_its_filters_and_reads_its_top_articles_and_says_when_it_r
     assert report.scored[0].read == ["projects/brightpine"] and report.score == 1.0
     both = run(stand_in(), replace(suite, probes=[replace(open_only, filters={}, top=2)]), clock=lambda: NOW)
     assert len(both.scored[0].read) == 2
-    none = run(stand_in(), replace(suite, probes=[replace(open_only, matching="pricing", filters={})]),
-               clock=lambda: NOW)
-    assert none.scored[0].misses[0].why == ("query of projects read no article: matching 'pricing' matched none of "
-                                            "the 3 articles of projects: try other words, or fewer filters")
+    none = run(stand_in(), replace(suite, probes=[replace(open_only, filters={"stage": "won"})]), clock=lambda: NOW)
+    assert none.scored[0].misses[0].why.startswith("query of projects read no article: no article of projects holds "
+                                                   "stage: won")
     missing = run(stand_in(), replace(suite, probes=[replace(suite.probes[4], target=["projects/nope"])]),
                   clock=lambda: NOW)
     assert missing.scored[0].misses[0].why == "read projects/nope gave no article: missing projects/nope"

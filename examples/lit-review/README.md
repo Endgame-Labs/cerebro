@@ -9,7 +9,7 @@ lit-review/
 ├── settings.yaml, workspace.md, profile.md, AGENTS.md
 ├── sources/
 │   ├── reading.yaml          # reading/*.md, one note per paper read
-│   ├── meetings.yaml         # meetings/*.md, advisor and committee notes
+│   ├── meetings.yaml         # meetings/*.md, advisor and committee notes, a Paper: line for each paper discussed
 │   └── reading-list.yaml     # lists/reading-list.csv, one record per row
 ├── reading/                  # 10 reading notes, September to November 2026
 ├── meetings/                 # 7 meeting notes, two of them lab admin

@@ -1,7 +1,7 @@
 ---
 authority: { admit: true, archive: false, merge: false, split: false }   # admits questions on its own, and asks before it archives or merges
 evidence:
-  - query: { from: facts, window: last_365_days }   # what the reading notes and meetings say
+  - query: { from: facts, source: [meetings, reading-list, reading], window: last_365_days }   # what the reading notes and meetings say
   - query: { from: papers }                          # the papers kept, to link each question to them
   - query: { from: concepts }                        # the ideas kept, to link each question to them
   - query: { from: open-questions }                  # the questions kept already
@@ -27,7 +27,7 @@ by setting linked to a list of their ids as you admit it, such as
 papers/brandt-et-al-2025 and concepts/sleep-replay. Link only articles your
 evidence lists. Each run, check every question you keep: when it links no
 paper, or a paper or idea that bears on it is missing from its list, give it
-its whole new list with link and a one-line reason.
+its whole new list with edit and a one-line reason.
 
 Admit at most 5, each with a one-line reason that names who raised it and
 when, or the papers that disagree.

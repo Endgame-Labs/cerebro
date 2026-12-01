@@ -38,7 +38,7 @@ On a terminal, `serve --once` shows each article as it is written, with its time
 
 1. **Read.** Each source lists what changed since last time.
 2. **Curate.** Each curator decides which articles its collection holds.
-3. **Extract.** New and changed records become facts, each linked to the articles it's about.
+3. **Extract.** The records each source reads become facts: those its `ingest:` holds, and those a line of an agent file reaches, as [Sources](sources.md#common-settings) says. The newest go first. A record nothing reaches waits unread until a line reaches it.
 4. **Write.** Each agent whose evidence changed writes its articles. Cerebro checks each sentence against its facts before it lands.
 
 The pass prints a line for each thing it did:
@@ -65,7 +65,15 @@ When two collections read each other, `cerebro status` shows `compile order: par
 
 ## The first run
 
-The first pass on a new workspace with curators writes nothing until you agree. Each curator starts from what your sources hold of the last 14 days, and proposes what clearly matters to its collection. Later passes fill in the rest. You see the proposals as one tree:
+The first pass on a new workspace with curators writes nothing until you agree. It reads the records of the last 14 days, or the days you chose when `cerebro init` asked, and each curator proposes from their facts what clearly matters to its collection:
+
+```text
+read      12 records from 2 sources, of the last 14 days: the rest is read after you approve the list
+```
+
+`cerebro init` asks how many days when you run it with no options at a terminal, once your keys are set and there is something to read, then runs the first pass. With options, `--preview-days 30` sets the days, as in `cerebro init team-wiki --template gtm --preview-days 30`.
+
+You see the proposals as one tree:
 
 ```text
 $ cerebro serve --once
@@ -83,49 +91,47 @@ by agents/projects/curator.md, agents/notes/curator.md
 [ ] Not grouped (1)
     [ ] Borealis  projects
           named once
-[ ] Left out (1)
-    [ ] Cygnus  projects
-          a vendor, not a project
 
-3 of 5 selected
+3 of 4 selected
 ```
 
 Each line is one article. What an article links to sits under it, by collection. Proposals of the same thing under two names are one line.
 
-When an article would take more than one record, a line under its name counts them, as `4 records`. The count is what that article binds when it lands. Two articles that share a key or a name may count the same records. A record that shares only its name with the article is not counted when its `email`, its `domain`, or any key a source weighs above 0 differs from the article's.
-
 One model call arranges the tree and says what to tick. When the checks refuse one of its joins, those lines stay apart, and a line says why. When it cannot arrange the tree at all, you see the order the curators filed them, with nothing ticked, and a line that says why.
 
-If a curator fails, the run ends with a line that says so, and that curator runs again on a later pass. A curator with nothing to read yet, such as one that reads only facts, proposes nothing at first. It runs once more once the sources are read, and you decide what it proposes then as a late list, the same way.
+If a curator fails, the run ends with a line that says so, and that curator runs again on a later pass. A curator with nothing to read yet, such as one that reads only facts, proposes nothing at first.
 
-Tick a line, and everything under it is ticked too. Untick it, and everything under it goes. A line you tick again on its own lands on its own, even when what it sits under stays unticked. Tick one under "Left out" to admit what a curator left out.
+A curator that proposed nothing proposes again when its [heartbeat](agents.md#when-it-runs) makes it due, or when you run it with `cerebro agents run`. A `manual` curator proposes only when you run it. At a terminal, the next `cerebro serve --once` shows what it proposes. Otherwise it waits for `cerebro review`.
 
-Change what is ticked, then approve, or quit to keep nothing. What you leave unticked waits for you. `--yes` takes what the tree ticks, and the run ends by saying what waits:
+Tick a line, and everything under it is ticked too. Untick it, and everything under it goes. A line you tick again on its own lands on its own, even when what it sits under stays unticked.
+
+Change what is ticked, then approve, or quit to keep nothing. What you leave unticked waits for you. `--yes` takes what the tree ticks.
+
+Cerebro writes what you approved from the facts of the preview. It also reads each approved article's own record, even one older than the preview: the record whose id is one of the article's keys, such as the issue `ENG-42` for an article keyed `linear_issues: ENG-42`. The run ends by saying what waits and what comes next:
 
 ```text
 Done: 15 written.
 9 more are waiting. Run cerebro review, or ask your agent what is waiting.
+Built 15 articles. The next pass reads the rest: run cerebro serve.
 ```
 
-What you approve is written once, from the same 14 days and from any older line you tick. When older records wait, a line says how many:
+The next pass reads everything your sources and agents declare, and each writer runs again as its facts change. Leave `cerebro serve` running and the wiki fills in.
 
-```text
-notice    The wiki starts from the last 14 days. cerebro serve reads 30 older records on its next passes and rewrites the articles they change.
-```
-
-Leave `cerebro serve` running and the wiki fills in.
+On a large source, such as a CRM with tens of thousands of records, that next pass can take many hours, and your articles update when it ends.
 
 Your agent can list and decide what waits, as you can. Off a terminal, the whole list waits:
 
 ```text
 $ cerebro review --accept-from agents/projects/curator.md
-Accepted p_a9364f215ae8: its curator carries it out on its next run.
-Accepted p_49e21e748ccb: its curator carries it out on its next run.
+Accepted p_a9364f215ae8. projects/atlas is a new article in the working set.
+Accepted p_49e21e748ccb. projects/vega is a new article in the working set.
 ```
 
-On its next pass the curator makes those articles, and the pass reads the sources for them and writes them. An article you reject in `cerebro review` stays out until something new names it.
+A yes makes the articles at once, and the next pass reads the sources for them and writes them. An article you reject in `cerebro review` stays out until something new names it.
 
-At a terminal, `cerebro review` opens the same tree for what waits. What links to an article you have sits under it. Archives, merges and splits are lines of their own, each saying what it would change, and never come ticked. Press `r` on a line to reject it with a reason. What you leave unticked waits.
+At a terminal, `cerebro review` opens the same tree for what waits. What links to an article you have sits under it.
+
+Archives, merges and splits are lines of their own, each saying what it would change, and never come ticked. Press `r` on a line to reject it with a reason. What you leave unticked waits.
 
 If a row is decided somewhere else while either screen is open, that decision stands and the rest of what you chose lands. When it went the other way from your choice, the end says so, as `p_4823559b1ff9 is already rejected`.
 
@@ -144,27 +150,28 @@ serve:
 
 The four-hour wait means a busy afternoon of notes gives one rewrite, not twenty. Set `articles: 0` to rewrite on every pass. A new article, or a change to the agent's file, skips the wait. An agent woken only by a schedule writes a new article in its next period, as [When it runs](agents.md#when-it-runs) says.
 
-To give one source or one agent its own timing, set `freshness: 1h` in the source's file, or `heartbeat: { on: [change], cooldown: 30m }` in the agent's.
+To give one source or one agent its own timing, set `refresh: 1h` in the source's file, or `heartbeat: { on: [change], cooldown: 30m }` in the agent's. A source that lists what changed also lists in full once a day.
 
 ## Cap what it spends
 
-Three jobs spend money: turning records into facts, writing articles, and running evals. Turning records into facts counts each model it calls at that model's price: the extraction model, the decision model and the embedding model. A model with no known price, such as OpenAI's embedding model, counts at the extraction model's price. `init` writes one daily cap for all of them. You can cap each job too, in dollars per day, in `settings.yaml`:
+Three jobs spend money: turning records into facts, writing articles, and running evals. Turning records into facts counts each model it calls at that model's price: the extraction model, the decision model and the embedding model. A model with no known price, such as OpenAI's embedding model, counts at the extraction model's price. Each job has its own cap, in dollars per day, in `settings.yaml`. `init` writes the first two, $25 each unless you give it others:
 
 ```yaml
 budget:
-  daily_usd: 50              # one cap on everything
-  extraction_daily_usd: 5    # turning records into facts
-  compilation_daily_usd: 15  # writing articles
+  extraction_daily_usd: 25   # turning records into facts
+  compilation_daily_usd: 25  # writing articles
   evaluation_daily_usd: 2    # cerebro eval
   first_run_usd: 10          # what a first run may spend proposing articles
 ```
 
-Every model call is checked against its cap before it starts. Past a cap, that job stops until midnight UTC and the others go on. `find`, `read` and `query` keep working past every cap. A `query` with `matching` costs a few tokens, counted as extraction, and past that cap it searches articles alone.
+Every model call is checked against its job's cap before it starts, each turn of an agent's run included. Past a cap, that job stops until midnight UTC and the others go on. A day can end past a cap by the model calls already under way when it is reached.
+
+`find`, `read` and `query` keep working past every cap, except a search of the facts. That search costs a few tokens, counted as extraction. Past the extraction cap, `query` with `matching` and no `from` searches articles alone. A `query` with `from: facts` and `matching`, or a `read` with `matching`, is refused until midnight UTC.
 
 `cerebro status` shows the day so far:
 
 ```text
-spent     today $0.007 of $50.00: extraction $0.003, compilation $0.004
+spent     today $0.007: extraction $0.003 of $25.00, compilation $0.004 of $25.00
 ```
 
 As each run in a pass ends, the pass prints a `ran` line that says what the run cost. Once the [checks](agents.md#how-cerebro-checks-what-an-agent-writes) of its sentences cost anything, that line splits the cost into writing and checks:

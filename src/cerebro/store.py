@@ -5,8 +5,7 @@ store holds everything Cerebro produces for a workspace, in one file:
 - articles in pieces: an identity, a part of text for each heading or agent, and properties, each a row of its own;
 - first-party records, whole;
 - named append-only logs, such as `proposals` and `agent-runs`, and a small space of state by key;
-- links from facts to articles, each saying how the fact is tied to the article;
-- the facts of each record's earlier saves, superseded, up to a bound of saves per record.
+- what the facts layer's checks dropped from each document it read, one row a document.
 
 Nothing is overwritten wholesale. A part is replaced only by another write of that heading, and a property only
 by another write of that field, by the article's curator when it admits it or by one of the article's agents, each
@@ -52,7 +51,7 @@ import sqlite3
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import asdict, astuple, dataclass, fields, replace
 from datetime import UTC, datetime
@@ -65,10 +64,11 @@ from .connector import Record
 from .errors import CerebroError
 from .private import make_file, make_folder
 from .search import DurableIndex, Hit
+from .window import utc_text
 
 __all__ = [
-    "DEFAULT_PATH", "LOGS", "MENTIONS", "OPS", "RECORD", "RELATIONS", "SCHEMA_VERSION", "SETTINGS_KEYS", "SUBJECT", "TIES", "LogRow", "PropertyError", "SQLiteIndex", "SQLiteStore", "SchemaError", "Store",
-    "StoreError", "StoreSettingsError", "Where", "check_id", "check_tie", "check_value", "check_where", "compares", "made_unique", "open_store", "order_key", "own_key",
+    "DEFAULT_PATH", "LOGS", "OPS", "SCHEMA_VERSION", "SETTINGS_KEYS", "LogRow", "PropertyError", "SQLiteIndex", "SQLiteStore", "SchemaError", "Store",
+    "StoreError", "StoreSettingsError", "Where", "check_id", "check_value", "check_where", "compares", "made_unique", "open_store", "order_key", "own_key",
     "scrubbed", "update_state",
 ]
 
@@ -76,15 +76,9 @@ __all__ = [
 # -- What every store keeps, and how a value compares
 OPS = ("=", "<", "<=", ">", ">=", "in")
 
-# How a fact is tied to an article: it is about the article, it names it, or it came from a record bound to it.
-SUBJECT, MENTIONS, RECORD = "subject", "mentions", "record"
-
-TIES = (SUBJECT, MENTIONS, RECORD)
-RELATIONS = (SUBJECT, MENTIONS)  # what a fact says of an article, as a person or a caller is shown it
-
 # The named logs Cerebro writes, each a query can read: proposals and merges, every agent run, every MCP call, the
-# spend ledger, and the candidates curators left out. An app's own logs are named by the app.
-LOGS = ("proposals", "merges", "agent-runs", "mcp-requests", "spend", "left-out")
+# spend ledger. An app's own logs are named by the app.
+LOGS = ("proposals", "merges", "agent-runs", "mcp-requests", "spend")
 
 
 class StoreError(CerebroError, ValueError):
@@ -152,11 +146,6 @@ def check_id(id: str) -> str:
         raise StoreError(f"article id {id!r} is no collection and name such as things/a-thing: each part a "
                          "name, never empty, . or ..")
     return id
-
-
-def check_tie(how: str) -> None:
-    if how not in TIES:
-        raise StoreError(f"a link ties a fact as one of {', '.join(TIES)}, and got {how!r}: pass one of them")
 
 
 def check_value(where: str, name: str, value: Any) -> None:
@@ -287,13 +276,11 @@ class Store:
     A store is a context manager, and `close()` releases what it holds. `scrub`, which the app sets, masks secrets:
     every string in a log row, and a kept record's text and fields, goes through it before it is written. `masks`,
     which the app sets too, gives a mask of every value the secrets store holds, built anew for each write, in its
-    place: `scrubbing` gives the one a write uses. `weights`, which the app sets too, is how strong each key its
-    sources issue is, its own connectors' included.
+    place: `scrubbing` gives the one a write uses.
     """
 
     scrub: Callable[[str], str] | None = None
     masks: Callable[[], Callable[[str], str]] | None = None
-    weights: Mapping[str, int] | None = None
 
     def scrubbing(self) -> Callable[[str], str] | None:
         """The mask one write uses: of every value the secrets store holds when `masks` is set, else `scrub`."""
@@ -339,7 +326,8 @@ class Store:
             return identity
         from .clean import masked
 
-        return replace(identity, title=masked(identity.title, mask), keys=_all_masked(identity.keys, mask))
+        return replace(identity, title=masked(identity.title, mask), keys=_all_masked(identity.keys, mask),
+                       aliases=[masked(alias, mask) for alias in identity.aliases])
 
     def valued(self, name: str, prop: Property) -> tuple[str, Property]:
         """A field as it is written: its name and each text in its value, a map's keys too, masked as `clean.masked`
@@ -412,12 +400,8 @@ class Store:
         """The articles of one collection whose properties meet every predicate, ordered by a property or by id."""
         raise NotImplementedError
 
-    def bound(self, key: str, value: str) -> list[str]:
-        """The ids of articles whose identity holds `value` under `key`, ignoring case."""
-        raise NotImplementedError
-
     def named(self, name: str) -> list[str]:
-        """The ids of articles whose title is `name`, ignoring case."""
+        """The ids of articles whose title or an alias is `name`, ignoring case in any script."""
         raise NotImplementedError
 
     def keyed(self, value: str) -> list[str]:
@@ -448,6 +432,17 @@ class Store:
         """The first-party records of one source, such as an app's kind, in the order they were kept."""
         raise NotImplementedError
 
+    # -- records a source listed and a pass has not read yet
+    def keep_unread(self, source: str, records: Sequence[Record], drop: Collection[str] = ()) -> None:
+        """Keep each of `records`, a listing of `source` without its body, masked as `keep` masks it, as not read yet,
+        in place of any row of its id, and drop the rows of the ids in `drop`, as one write."""
+        raise NotImplementedError
+
+    def unread(self, source: str) -> Iterator[Record]:
+        """The records of `source` kept as not read yet, each once, the newest first and an undated one last, read a
+        page at a time."""
+        raise NotImplementedError
+
     # -- logs and state
     def append(self, log: str, data: dict[str, Any]) -> LogRow:
         """Append a row of JSON data to a named log."""
@@ -455,7 +450,8 @@ class Store:
 
     def rows(self, log: str, where: dict[str, Any] | None = None, *, since: int = 0,
              limit: int | None = None) -> list[LogRow]:
-        """The rows of a log after `since`, oldest first, whose fields equal every value in `where`."""
+        """The rows of a log after `since`, oldest first, whose fields equal every value in `where`. A row never
+        appears at or below a seq already returned, so the ledger reads on from the last seq it read."""
         raise NotImplementedError
 
     def latest(self, log: str, key: str = "id", where: dict[str, Any] | None = None) -> list[LogRow]:
@@ -473,6 +469,10 @@ class Store:
         """The value kept under `key`, or None."""
         raise NotImplementedError
 
+    def states_ending(self, suffix: str) -> list[str]:
+        """The keys of the state kept whose name ends with `suffix`, in no set order."""
+        raise NotImplementedError
+
     def set_state(self, key: str, value: Any) -> None:
         raise NotImplementedError
 
@@ -482,48 +482,15 @@ class Store:
         nest. `decide` reads a proposal's state and applies it inside one, so a proposal is applied once."""
         raise NotImplementedError
 
-    # -- links
-    def link(self, fact_id: str, article_ids: list[str], at: str = "", how: str = SUBJECT) -> None:
-        """Link a fact to articles, tied as `how`, one of `TIES`. When the fact was learned is `at`, ISO 8601 with an
-        offset, or empty for unknown, and a fact linked to an article already keeps the time it was first linked
-        there. Linking again changes nothing."""
+    # -- what the facts layer dropped
+    def keep_drops(self, document: str, drops: dict[str, Any] | None) -> None:
+        """Keep what the facts layer's checks dropped from one document at its last extraction, in place of what was
+        kept for it: a map of the `record` it is of, as `<source>/<record>`, how many `candidates`, and how many
+        failed each check, as `why`. None keeps nothing for it."""
         raise NotImplementedError
 
-    def unlink(self, fact_id: str, article_ids: list[str], how: str | None = None) -> None:
-        """Take links back: each tie, or only the one `how` names. Taking back a link that is not there changes
-        nothing."""
-        raise NotImplementedError
-
-    def articles_of(self, fact_id: str) -> list[str]:
-        """The ids of the articles a fact is linked to, each once, in the order first linked."""
-        raise NotImplementedError
-
-    def ties_of(self, fact_id: str) -> dict[str, list[str]]:
-        """How a fact is tied to each article it is linked to, by article id in the order first linked, each tie in
-        the order of `TIES`."""
-        raise NotImplementedError
-
-    def facts_of(self, article_id: str, since: str | None = None) -> list[str]:
-        """The ids of the facts linked to an article, each once, in the order first linked. With `since`, only the facts
-        learned at or after it, as UTC: a link with no time is never after it."""
-        raise NotImplementedError
-
-    # -- earlier saves
-    def supersede(self, source: str, record: str, revision: str, at: str, facts: list[dict[str, Any]],
-                  keep: int) -> int:
-        """Keep the facts one earlier revision of a record gave, each a map with its `id`, as superseded at `at`, the
-        time a later revision replaced it. A fact kept already keeps its first row. Then keep only the `keep` latest
-        saves of the record, and drop the facts of older ones, the oldest first. Gives how many facts it dropped."""
-        raise NotImplementedError
-
-    def superseded(self, *, source: str | None = None, record: str | None = None,
-                   ids: list[str] | None = None) -> list[dict[str, Any]]:
-        """The superseded facts kept that meet every filter given, the latest superseded first, each a map of
-        `source`, `record`, `revision`, `at`, `status` (`superseded` or `retracted`) and `fact`, as it was kept."""
-        raise NotImplementedError
-
-    def retract_superseded(self, ids: list[str]) -> int:
-        """Mark superseded facts retracted. They stay readable by id. Gives how many were superseded until now."""
+    def drops(self) -> dict[str, dict[str, Any]]:
+        """What `keep_drops` keeps, by document."""
         raise NotImplementedError
 
     # -- history
@@ -624,7 +591,7 @@ def open_store(root: Path, settings: dict[str, Any] | None = None) -> Store:
 
 
 # -- The SQLite file: its schema, and the files it refuses
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 5
 APPLICATION_ID = 0x43455242  # "CERB" in the file's header, so a SQLite file of another program is told apart
 
 # Every table, and an index for each way the store reads it. A property's values sit in `property_values`, one row
@@ -653,15 +620,11 @@ create index records_source on records (source, seq);
 create table logs (seq integer primary key autoincrement, log text not null, body text not null);
 create index logs_log on logs (log, seq);
 create table state (key text primary key, value text not null);
-create table links (fact_id text not null, article_id text not null, how text not null, at text not null,
-    primary key (fact_id, article_id, how));
-create index links_fact on links (fact_id);
-create index links_article on links (article_id);
 create table changes (seq integer primary key autoincrement, kind text not null, id text not null);
-create table superseded (seq integer primary key autoincrement, save integer not null, source text not null,
-    record text not null, revision text not null, at text not null, fact_id text not null unique,
-    status text not null, body text not null);
-create index superseded_record on superseded (source, record, save)
+create table drops (document text primary key, body text not null);
+create table unread (source text not null, id text not null, at text not null, body text not null,
+    primary key (source, id));
+create index unread_at on unread (source, at, id);
 """
 
 OPEN_WAIT = 2.0  # seconds an open that must write waits for another process's write before it says the store is busy
@@ -680,9 +643,10 @@ def _refused(path: Path | str, owner: int, version: int, tables: set[str]) -> Sc
     if owner != APPLICATION_ID:
         return _not_a_store(path, "it holds another program's tables")
     if version != SCHEMA_VERSION:
-        return SchemaError(f"{path} was made by a different version of Cerebro, which this one cannot read: move the "
-                           "file aside and the next run starts a new store, which loses what people told, their "
-                           "decisions and app records while sources are read again, or run the version that made it")
+        return SchemaError(f"{path} was made by a different version of Cerebro, which this one cannot read: move it "
+                           "and .cerebro/factoid/ aside and the next run starts anew, which loses what people told, "
+                           "their decisions and app records while every record is extracted again, or run the "
+                           "version that made it")
     return None
 
 
@@ -870,6 +834,12 @@ def _finish_later() -> None:
 atexit.register(_finish_later)
 
 
+def _folding(db: sqlite3.Connection) -> sqlite3.Connection:
+    """`db` with `casefold`, Python's case fold: SQLite's own `lower` folds ASCII letters alone."""
+    db.create_function("casefold", 1, lambda value: str(value).casefold(), deterministic=True)
+    return db
+
+
 class SQLiteStore(Store):
     """The basic store for one person: a SQLite file, or memory when `path` is None.
 
@@ -886,12 +856,13 @@ class SQLiteStore(Store):
         self._waits = threading.local()  # a `brief_wait`'s seconds, for the thread inside it
         self._unwritable: str | None = None  # the line a write is refused with, for a store opened to read alone
         if path is None:
-            self.db = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+            self.db = _folding(sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None))
         else:
             _look(path)
             make_folder(path.parent)
             make_file(path)  # SQLite gives the files it makes beside it this file's mode
-            self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None, timeout=timeout)
+            self.db = _folding(sqlite3.connect(path, check_same_thread=False, isolation_level=None,
+                                               timeout=timeout))
         try:
             if path is not None:
                 self.db.execute("pragma journal_mode=wal")
@@ -969,8 +940,8 @@ class SQLiteStore(Store):
             if "immutable" in query and wal.exists():
                 break
             try:
-                self.db = sqlite3.connect(uri + query, uri=True, check_same_thread=False, isolation_level=None,
-                                          timeout=self.timeout)
+                self.db = _folding(sqlite3.connect(uri + query, uri=True, check_same_thread=False,
+                                                   isolation_level=None, timeout=self.timeout))
             except sqlite3.Error:
                 continue
             try:
@@ -1115,7 +1086,8 @@ class SQLiteStore(Store):
             if db.execute("select 1 from articles where id = ?", (identity.id,)).fetchone():
                 raise StoreError(f"article {identity.id} exists already: write its parts or set its fields")
             db.execute("insert into articles values (?,?,?,?)", (identity.id, identity.collection,
-                                                                 identity.title.lower(), json.dumps(asdict(identity))))
+                                                                 identity.title.casefold(),
+                                                                 json.dumps(asdict(identity))))
             self._index_keys(db, identity)
             self._changed(db, "article", identity.id)
 
@@ -1127,7 +1099,7 @@ class SQLiteStore(Store):
                 raise StoreError(f"article {identity.id} is in {collection}, and its collection cannot change: "
                                  "create an article in the other collection")
             db.execute("update articles set title = ?, body = ? where id = ?",
-                       (identity.title.lower(), json.dumps(asdict(identity)), identity.id))
+                       (identity.title.casefold(), json.dumps(asdict(identity)), identity.id))
             self._index_keys(db, identity)
             self._changed(db, "article", identity.id)
 
@@ -1247,12 +1219,10 @@ class SQLiteStore(Store):
             found = [self._assemble(db, id) for (id,) in db.execute(sql, params).fetchall()]
         return [a for a in found if a is not None]
 
-    def bound(self, key: str, value: str) -> list[str]:
-        return [id for (id,) in self._all("select distinct article_id from keys where key = ? and value = ? "
-                                          "order by article_id", (key, str(value).lower()))]
-
     def named(self, name: str) -> list[str]:
-        return [id for (id,) in self._all("select id from articles where title = ? order by id", (name.lower(),))]
+        return [id for (id,) in self._all(
+            "select id from articles where title = ? or exists (select 1 from json_each(body, '$.aliases') "
+            "where casefold(value) = ?) order by id", (name.casefold(), name.casefold()))]
 
     def keyed(self, value: str) -> list[str]:
         return [id for (id,) in self._all("select distinct article_id from keys where value = ? order by article_id",
@@ -1287,6 +1257,21 @@ class SQLiteStore(Store):
     def records(self, source: str) -> list[Record]:
         return [record_from(json.loads(body)) for (body,) in
                 self._all("select body from records where source = ? order by seq", (source,))]
+
+    # -- records a source listed and a pass has not read yet
+    def keep_unread(self, source: str, records: Sequence[Record], drop: Collection[str] = ()) -> None:
+        rows = [(source, record.id, utc_text(record.at), json.dumps(asdict(self.masked(replace(record, body=None))),
+                                                                     default=str)) for record in records]
+        with self._tx() as db:
+            db.executemany("delete from unread where source = ? and id = ?", [(source, id) for id in drop])
+            db.executemany("insert or replace into unread values (?,?,?,?)", rows)
+
+    def unread(self, source: str) -> Iterator[Record]:
+        last = ("\uffff", "")  # past every time and id: the first page starts at the newest
+        while page := self._all("select at, id, body from unread where source = ? and (at < ? or at = ? and id < ?) "
+                                "order by at desc, id desc limit 500", (source, last[0], last[0], last[1])):
+            yield from (record_from(json.loads(body)) for _, _, body in page)
+            last = page[-1][:2]
 
     # -- logs and state
     def append(self, log: str, data: dict[str, Any]) -> LogRow:
@@ -1343,93 +1328,25 @@ class SQLiteStore(Store):
         row = self._all("select value from state where key = ?", (key,))
         return json.loads(row[0][0]) if row else None
 
+    def states_ending(self, suffix: str) -> list[str]:
+        return [row[0] for row in self._all("select key from state where substr(key, -?) = ?", (len(suffix), suffix))]
+
     def set_state(self, key: str, value: Any) -> None:
         check_value(f"state {key}", "value", value)
         with self._tx() as db:
             db.execute("insert or replace into state values (?,?)", (key, json.dumps(value)))
             self._changed(db, "state", key)
 
-    # -- links
-    def link(self, fact_id: str, article_ids: list[str], at: str = "", how: str = SUBJECT) -> None:
-        check_tie(how)
-        learned = utc(at, fact_id, "learned") if at else ""
+    # -- what the facts layer dropped
+    def keep_drops(self, document: str, drops: dict[str, Any] | None) -> None:
         with self._tx() as db:
-            for article_id in article_ids:
-                first = db.execute("select at from links where fact_id = ? and article_id = ? order by rowid limit 1",
-                                   (fact_id, article_id)).fetchone()
-                db.execute("insert or ignore into links values (?,?,?,?)",
-                           (fact_id, article_id, how, learned if first is None else first[0]))
-                if first is None:
-                    self._changed(db, "article", article_id)
+            if drops is None:
+                db.execute("delete from drops where document = ?", (document,))
+            else:
+                db.execute("insert or replace into drops values (?,?)", (document, json.dumps(drops)))
 
-    def unlink(self, fact_id: str, article_ids: list[str], how: str | None = None) -> None:
-        with self._tx() as db:
-            for article_id in article_ids:
-                if db.execute("delete from links where fact_id = ? and article_id = ? and (? is null or how = ?)",
-                              (fact_id, article_id, how, how)).rowcount:
-                    self._changed(db, "article", article_id)
-
-    def articles_of(self, fact_id: str) -> list[str]:
-        return [id for (id,) in self._all("select article_id from links where fact_id = ? group by article_id "
-                                          "order by min(rowid)", (fact_id,))]
-
-    def ties_of(self, fact_id: str) -> dict[str, list[str]]:
-        found: dict[str, list[str]] = {}
-        for article_id, how in self._all("select article_id, how from links where fact_id = ? order by rowid",
-                                         (fact_id,)):
-            found.setdefault(article_id, []).append(how)
-        return {id: sorted(hows, key=TIES.index) for id, hows in found.items()}
-
-    def facts_of(self, article_id: str, since: str | None = None) -> list[str]:
-        if since is not None:
-            return [id for (id,) in self._all("select fact_id from links where article_id = ? and at != '' and at >= ? "
-                                              "group by fact_id order by min(rowid)",
-                                              (article_id, utc(since, article_id, "since")))]
-        return [id for (id,) in self._all("select fact_id from links where article_id = ? group by fact_id "
-                                          "order by min(rowid)", (article_id,))]
-
-    # -- earlier saves
-    def supersede(self, source: str, record: str, revision: str, at: str, facts: list[dict[str, Any]],
-                  keep: int) -> int:
-        scrub = self.scrubbing()
-        with self._tx() as db:
-            save = db.execute("select coalesce(max(save), 0) + 1 from superseded").fetchone()[0]
-            for fact in facts:
-                db.execute("insert or ignore into superseded (save, source, record, revision, at, fact_id, status, "
-                           "body) values (?,?,?,?,?,?,?,?)", (save, source, record, revision, at, fact["id"],
-                                                              "superseded", json.dumps(scrubbed(fact, scrub))))
-            saves = [s for (s,) in db.execute("select distinct save from superseded where source = ? and record = ? "
-                                              "order by save desc", (source, record))]
-            old = saves[max(keep, 0):]
-            if not old:
-                return 0
-            marks = ",".join("?" * len(old))
-            return db.execute(f"delete from superseded where source = ? and record = ? and save in ({marks})",
-                              (source, record, *old)).rowcount
-
-    def superseded(self, *, source: str | None = None, record: str | None = None,
-                   ids: list[str] | None = None) -> list[dict[str, Any]]:
-        where, params = [], []
-        for column, value in (("source", source), ("record", record)):
-            if value is not None:
-                where.append(f"{column} = ?")
-                params.append(value)
-        if ids is not None:
-            if not ids:
-                return []
-            where.append(f"fact_id in ({','.join('?' * len(ids))})")
-            params += ids
-        rows = self._all("select source, record, revision, at, status, body from superseded"
-                         + (" where " + " and ".join(where) if where else "") + " order by save desc, seq", params)
-        return [{"source": s, "record": r, "revision": v, "at": a, "status": st, "fact": json.loads(b)}
-                for s, r, v, a, st, b in rows]
-
-    def retract_superseded(self, ids: list[str]) -> int:
-        if not ids:
-            return 0
-        with self._tx() as db:
-            return db.execute(f"update superseded set status = 'retracted' where status = 'superseded' and fact_id in "
-                              f"({','.join('?' * len(ids))})", ids).rowcount
+    def drops(self) -> dict[str, dict[str, Any]]:
+        return {document: json.loads(body) for document, body in self._all("select document, body from drops")}
 
     # -- history
     def cursor(self) -> int:

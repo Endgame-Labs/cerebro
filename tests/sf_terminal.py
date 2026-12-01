@@ -165,7 +165,7 @@ def lay_out_workspace(folder: Path) -> Path:
     from cerebro import cli
 
     root = folder / "team"
-    done = CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1"])
+    done = CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1"])
     assert done.exit_code == 0, done.output
     return root
 

@@ -1,0 +1,13 @@
+# The export of a Slack channel shared with a customer, one message per line, read as files so no login is needed.
+# Each message carries its channel under slack_channel, as the slack source keys it: an account with the channel as
+# a key reads every message in it.
+kind: files
+ingest: last_90_days
+default_window: last_90_days
+select:
+  - glob: "slack/*.jsonl"
+    rows: jsonl
+    extract: facts   # read each message's text, not only mapped fields
+    id: "{row.channel}/{row.ts}"
+    at: "{row.ts}"
+    identity: { slack_channel: "{row.channel}" }

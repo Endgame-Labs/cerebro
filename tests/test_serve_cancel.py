@@ -29,7 +29,7 @@ YOU = Caller("you", "person")
 AGENT = """\
 ---
 evidence:
-  - facts: {}
+  - facts: { about: this }
 heartbeat: [change]
 ---
 
@@ -40,7 +40,7 @@ KEY = "kestrel-made-up-7c1d-value"  # made up, held in a stand-in secrets store
 
 def lay_out_workspace(root: Path) -> None:
     (root / "agents" / "digests").mkdir(parents=True)
-    (root / "settings.yaml").write_text("timezone: UTC\nbudget:\n  daily_usd: 5\n")
+    (root / "settings.yaml").write_text("timezone: UTC\nbudget:\n  extraction_daily_usd: 5\n  compilation_daily_usd: 5\n")
     (root / "agents" / "digests" / "weekly.md").write_text(AGENT)
 
 
@@ -94,7 +94,6 @@ def test_once_serve_is_stopping_a_model_call_inside_an_agents_run_is_refused_and
     stop(store)
     assert stopping(store) and not stopping(MemoryStore())
     ledger.check("rerank", datetime.now(UTC))
-    ledger.reserve("compilation", datetime.now(UTC), None, 1000)
     with under(store), pytest.raises(Stopped):
         ledger.check("rerank", datetime.now(UTC))
 
@@ -421,3 +420,27 @@ def test_a_stopped_writer_keeps_its_periods_run_due_and_records_the_article_it_f
         beat = workspace.store.state(f"heartbeat:{agent.id}") or {}
     assert not beat.get("scheduled") and not beat.get("retried"), beat  # the day's run is still due
     assert "things/a" in (beat.get("articles") or {}) and "things/b" not in (beat.get("articles") or {}), beat
+
+
+def test_the_records_a_pass_reaches_after_the_stop_stay_unread_and_off_the_retry_list(tmp_path: Path) -> None:
+    from cerebro.connector import Record
+    from cerebro.fakes import FakeConnector
+
+    class StopsAfterOne(FakeExtraction):
+        store: Any = None
+
+        def extract(self, record: Record) -> Any:
+            done = super().extract(record)
+            stop(self.store)
+            return done
+
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    notes = FakeConnector("notes", [Record(id=f"n{k}", source="notes", revision="1", at=f"2026-11-2{k}",
+                                           body=f"Note {k}.") for k in range(3)])
+    extraction = StopsAfterOne()
+    with Cerebro(tmp_path, store=MemoryStore(), extraction=extraction, connectors=[notes], trusted=True) as workspace:
+        extraction.store = workspace.store
+        workspace.run_once(agents=False)
+        assert {fact.record for fact in extraction.facts()} == {"n2"}  # the newest, then the stop came
+        assert workspace.store.state("failed:notes") == []  # none failed: each waits for the next pass
+        assert sorted(record.id for record in workspace.store.unread("notes")) == ["n0", "n1"]

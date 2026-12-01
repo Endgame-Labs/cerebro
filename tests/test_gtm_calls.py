@@ -18,12 +18,13 @@ from cerebro.fakes import FakeExtraction, MemoryStore, ScriptedRun
 from cerebro.lookup import StoreLookup
 
 ARTICLE = "calls/acme-qbr"
+CALL = {"calendar_event_id": ["evt-qbr#20261201"]}  # the key the call's article has, which its records carry
 
 
 def _facts(extraction: FakeExtraction, store: MemoryStore, record: Record, fields: bool = False) -> None:
-    made = extraction.extract_fields(record) if fields else extraction.extract(record)
-    for fact in made.facts:
-        store.link(fact.id, [ARTICLE])
+    """The record's facts, read by the call's article by the key they carry."""
+    record.keys = CALL
+    extraction.extract_fields(record) if fields else extraction.extract(record)
 
 
 def test_a_call_holds_the_prep_until_the_calendar_says_it_happened_then_only_the_write_up(tmp_path: Path) -> None:
@@ -32,7 +33,7 @@ def test_a_call_holds_the_prep_until_the_calendar_says_it_happened_then_only_the
     store, extraction = MemoryStore(), FakeExtraction()
     lookup = StoreLookup(store, extraction, clock=lambda: datetime(2026, 11, 25, tzinfo=UTC))
     store.create(Identity("accounts/acme", "accounts", "Acme"))
-    store.create(Identity(ARTICLE, "calls", "Acme QBR"))
+    store.create(Identity(ARTICLE, "calls", "Acme QBR", CALL))
     _facts(extraction, store, Record(id="local/acme.md", source="local", revision="1", at="2026-11-10T09:00:00Z",
                                      body="Ann said Acme renewed."))
     seen: list[str] = []
@@ -44,7 +45,7 @@ def test_a_call_holds_the_prep_until_the_calendar_says_it_happened_then_only_the
 
     def event(status: str, start: str) -> None:  # the calendar's record as its connector lists it, a fact a field
         store.set_field(ARTICLE, "start", Property(start, Caller("calls/curator", "agent"), "2026-11-01T00:00:00Z"))
-        _facts(extraction, store, Record(id="evt-qbr", source="calendar", revision=status, at=start, into="calls",
+        _facts(extraction, store, Record(id="evt-qbr", source="calendar", revision=status, at=start,
                                          fields={"title": "Acme QBR", "start": start, "status": status}), fields=True)
 
     def run() -> None:

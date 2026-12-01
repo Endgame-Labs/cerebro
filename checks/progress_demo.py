@@ -82,6 +82,7 @@ def stand_in_pass(plain: bool, pause: float = 1.0) -> int:
     from cerebro import cli
     from cerebro.agent import Agent, Budget
     from cerebro.app import Cerebro
+    from cerebro.article import Identity
     from cerebro.evidence import Evidence
     from cerebro.fakes import FakeExtraction, ScriptedRun
     from cerebro.run import AgentRun, Run
@@ -113,13 +114,15 @@ def stand_in_pass(plain: bool, pause: float = 1.0) -> int:
     real_trusted = cerebro.trust.trusted
     cerebro.trust.trusted = lambda path, *args, **kwargs: (Path(path).resolve().is_relative_to(folder.resolve())
                                                            or real_trusted(path, *args, **kwargs))
-    made = CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1", "--timezone", "UTC"])
+    made = CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1", "--compilation-daily-usd", "1", "--timezone", "UTC"])
     if made.exit_code != 0:
         print(made.output, file=sys.stderr)
         return 1
     for n, line in enumerate(["Alpha moves to March.", "Beta ships in May.", "Gamma waits on Delta.",
                               "Delta is unchanged.", "Alpha and Beta share a review."]):
-        (root / "local" / f"note-{n}.md").write_text(f"Date: 2026-11-1{n}\n\n{line}\n", encoding="utf-8")
+        (root / "local" / f"note-{n}.md").write_text(f"Date: 2026-11-1{n}\nProject: Atlas\n\n{line}\n", encoding="utf-8")
+    with Cerebro(root, trusted=True) as workspace:  # an article that has the notes' key, so the pass reads them
+        workspace.store.create(Identity("projects/atlas", "projects", "Atlas", {"project": ["Atlas"]}))
     agent = "---\nevidence:\n  - query: {{ from: facts, source: local }}\nheartbeat: [change]\n---\n\n{}\n\n# Output\n\n## Summary\n"
     for name, about in (("things/notes", "Summarize the notes."), ("parts/writer", "Write the parts."),
                         ("things/review", "Write the review.")):

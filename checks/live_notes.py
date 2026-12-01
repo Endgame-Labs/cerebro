@@ -61,7 +61,7 @@ def call(workspace: Cerebro, name: str, args: dict[str, Any]) -> dict[str, Any]:
 
 def show(n: int, result: PassResult) -> None:
     print(f"pass {n}: {result.read} records read, {result.extracted} facts extracted, {result.retracted} retracted, "
-          f"{result.linked} linked, compiled {result.compiled}, {len(result.runs)} runs")
+          f"compiled {result.compiled}, {len(result.runs)} runs")
     for run in result.runs:
         print(f"  run {run.agent}: {run.status}{': ' + run.note if run.note else ''}, wrote {([h for h, _ in cut(run.result.text)] if run.result else [])}, "
               f"{run.usage.requests} requests, {run.usage.tool_calls} tool calls")
@@ -104,7 +104,7 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(folder) / "workspace"
-        scaffold.init(root, daily_usd=1, environ=os.environ)
+        scaffold.init(root, extraction_usd=1, compilation_usd=1, environ=os.environ)
         (root / "extensions.py").write_text(f"from cerebro import load_app\n\nnotes = load_app({str(NOTES)!r})\n")
         shift = [timedelta()]
         with Cerebro(root, trusted=True, clock=lambda: datetime.now(UTC) + shift[0]) as workspace:

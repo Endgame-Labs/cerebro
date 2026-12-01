@@ -64,7 +64,7 @@ def test_linked_on_facts_or_a_log_is_refused_with_what_to_ask_instead(store: Sto
     lookup = StoreLookup(store, FakeExtraction())
     for source in ("facts", "proposals"):
         with pytest.raises(OperationError, match=f"query: linked keeps the articles of a collection .* {source} is "
-                                                 "no collection: .*articles: <id>"):
+                                                 "no collection: .*about: <id>"):
             lookup.query(YOU, source, {"linked": "labs/optics"})
 
 

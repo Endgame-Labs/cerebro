@@ -2,17 +2,17 @@
 
 The connector reads `[Gmail]/All Mail`, found by its \\All attribute, opened read only, so sent and received mail
 come together and nothing is marked read: every command passes the read-only gate in `gmail_imap`. A message is a
-record and never an article, so a record lands nowhere and a source file that names `into:` is refused.
+record and never an article.
 
 A record's id is the message's X-GM-MSGID, which Gmail never changes, and its url opens it in Gmail. Its revision is
 a hash of its header block and its size, so it holds when Gmail renumbers the mailbox and moves when the message's
 bytes do. Its time is its Date line, else when it arrived. Its keys are the addresses of the people on it and their
-domains, never yours or your company's, which the caller hands in, and never a public mail service's domain. It links
-to its thread. Bulk mail, by its headers, is no record.
+domains, never yours or your company's, which the caller hands in, and never a public mail service's domain, and its
+thread's id under `gmail_thread`. It links to its thread. Bulk mail, by its headers, is no record.
 
 A listing reads headers alone, in pages, from a cursor that carries the mailbox's UIDVALIDITY and the UID and
-message id of each message seen, and no text. A pass searches the window, `window.behind` from now and 90 days when
-the file says none, and lists the UIDs it has not seen. A message seen that the search no longer finds is listed as
+message id of each message seen, and no text. A pass searches the window, as far back as the source's depth, 90
+days by default, and lists the UIDs it has not seen. A message seen that the search no longer finds is listed as
 removed when Gmail no longer holds its message id at all; one that only aged out of the window, or lives on under
 another UID, is not. When Gmail renumbers the mailbox, the window is listed again, and what is gone is still listed
 as removed. `get` fetches the
@@ -36,7 +36,7 @@ import imaplib
 import json
 import zlib
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from email.utils import format_datetime
 from pathlib import Path
@@ -64,10 +64,9 @@ from .questions import Days, asked, machine_address
 
 __all__ = ["GmailConnector", "GmailCursorError"]
 
-SOURCE_KEYS = ("auth", "extract", "window", "owner", "freshness", "full_every")
+SOURCE_KEYS = ("auth", "extract", "ingest", "default_window", "owner", "refresh")
 _ELSEWHERE = "a gmail source reads imap.gmail.com and takes no url or command, so the login is sent nowhere else"
-REFUSED_KEYS = {"url": f"{_ELSEWHERE}: delete url", "command": f"{_ELSEWHERE}: delete command",
-                "into": "a message is a record and never an article, so mail lands nowhere: delete into"}
+REFUSED_KEYS = {"url": f"{_ELSEWHERE}: delete url", "command": f"{_ELSEWHERE}: delete command"}
 IMAP_TIMEOUT = 30.0  # seconds a connection may wait on the network
 PAGE_SIZE = 100
 PART_LIMIT = 1 << 20  # bytes of a text part fetched, in its transfer encoding, so a huge body never comes whole
@@ -219,13 +218,13 @@ class GmailConnector(Connector):
         self.page_size = max(1, page_size)
         self.now = now or system_clock
         self.zone = zone  # the workspace's zone, in which a question's days are counted
-        self.behind = source.behind()
+        self.depth = replace(source.depth(), zone=zone)
         self.extract = source.extract or "facts"
         self.ours = Ours(tuple(lower_ascii(a.strip()) for a in ours.addresses if a.strip()),
                          tuple(lower_ascii(d.strip()).lstrip("@.") for d in ours.domains if d.strip()))
         self._open = open
         self._session: Session | None = None
-        config = json.dumps([source.window.behind, self.extract], sort_keys=True)
+        config = json.dumps([self.extract], sort_keys=True)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
 
     # -- the connection
@@ -271,7 +270,7 @@ class GmailConnector(Connector):
         block = self._block(item)
         headers = parse_headers(block)
         when = headers.date or item.arrived
-        keys = address_keys((a.email for a in headers.participants()), self.ours)
+        keys = address_keys((a.email for a in headers.participants()), self.ours) | {"gmail_thread": [str(item.thrid)]}
         lines = [f"{name}: {' '.join(value.split())}\n" for name, value in (
             ("From", ", ".join(a.format() for a in headers.from_)), ("To", ", ".join(a.format() for a in headers.to)),
             ("Cc", ", ".join(a.format() for a in headers.cc)),
@@ -284,8 +283,7 @@ class GmailConnector(Connector):
         revision = "sha256:" + hashlib.sha256(f"{item.size}\n".encode() + block).hexdigest()
         record = Record(id=str(item.msgid), source=self.name, revision=revision, at=_stamp(when) if when else "",
                         url=f"https://mail.google.com/mail/u/0/#all/{item.msgid:x}", keys=keys,
-                        links=[f"thread:{item.thrid}"], fields=fields, extract=self.extract,
-                        carried=list(keys))  # its parties' keys point at them: a message names nothing
+                        links=[f"thread:{item.thrid}"], fields=fields, extract=self.extract)
         return record, headers.bulk(), "".join(lines)
 
     def _text(self, session: Session, uid: int, item: Item) -> str:
@@ -349,9 +347,10 @@ class GmailConnector(Connector):
         return self._cursor(validity, seen, self._set(cursor)[0], "full" if full else "changes")
 
     def _criteria(self) -> str:
-        if self.behind is None:
+        floor = self.depth.reach(self.now())[0]
+        if floor is None:
             return "ALL"
-        day = (self.now() - self.behind).astimezone(UTC)
+        day = floor.astimezone(UTC)
         return f"SINCE {day.day}-{_MONTHS[day.month - 1]}-{day.year}"
 
     def _from_uid(self, start: int) -> str:

@@ -20,9 +20,8 @@ that scored. The report says, for each case, its score, what it read, what it sp
 each miss what was found instead.
 
 Every decision call goes through the ledger under a layer of its own, `evaluation`, held to its own cap in dollars per
-UTC day, and to the workspace's cap on all spend. The report names the layer. Nothing here reads the time: the clock and
-the timer are handed in, as are the workspace, the decider, its model and the ledger, so a run in a test needs no
-network and no model.
+UTC day. The report names the layer. Nothing here reads the time: the clock and the timer are handed in, as are the
+workspace, the decider, its model and the ledger, so a run in a test needs no network and no model.
 """
 
 from __future__ import annotations
@@ -281,8 +280,7 @@ def _probe(where: str, raw: Any, seen: set[str]) -> Probe:
 def _fact(row: dict[str, Any]) -> Fact:
     quotes = [Quote(row["quote"], row.get("speaker", ""), row["at"])] if row.get("quote") else []
     return Fact(row["id"], row["text"], row["subject"], "", row["at"], "local", row["source"], quotes,
-                status=row.get("status", "current"), revision=row.get("revision", ""),
-                superseded_at=row.get("superseded_at", ""))
+                status=row.get("status", "current"), replaced_at=row.get("replaced_at", ""))
 
 
 def load(path: Path | str) -> Suite:
@@ -308,6 +306,8 @@ def load(path: Path | str) -> Suite:
     if "cases" in raw and "facts" in raw:
         try:
             facts = {row["id"]: _fact(row) for row in raw["facts"]}
+            for row in raw["facts"]:  # the other side of each dispute, by id, each without its own
+                facts[row["id"]].disputed_by = [replace(facts[id], disputed_by=[]) for id in row.get("disputed_by", [])]
             cases = [Case(c["id"], c["sentence"], c["label"], c.get("group", ""), c.get("kind", ""))
                      for c in raw["cases"]]
         except (KeyError, TypeError) as error:
@@ -322,8 +322,7 @@ def load(path: Path | str) -> Suite:
 
 class _Spend:
     """The decision calls of one run, held through the ledger to the evaluation layer's daily cap, `cap` for this run,
-    and to the workspace's cap on all spend, and kept as rows of the ledger's spend log under the evaluation layer, as
-    every other model call is kept."""
+    and kept as rows of the ledger's spend log under the evaluation layer, as every other model call is kept."""
 
     def __init__(self, ledger: Ledger, model: ModelSpec, cap: float | None, clock: Clock):
         self.ledger = Ledger(ledger.store, replace(ledger.caps, evaluation=cap))

@@ -1,7 +1,7 @@
 ---
 evidence:
-  - facts: { classes: [contractor_quote, seasonal_task], window: last_365_days }
-  - facts: { window: last_365_days }
+  - facts: { about: this, classes: [contractor_quote, seasonal_task], window: last_365_days }
+  - facts: { about: this, window: last_365_days }
   - due_tasks: { days: 90, system: this }
   - query: { from: contractors }
 heartbeat: [change, manual]
@@ -20,7 +20,7 @@ specifications, radiator bleed sequences, or paint codes that Specs and quirks
 already carries; mention a quirk only in one brief phrase when a scheduled
 visit directly depends on it.
 
-Keep the system's front matter current with `override`:
+Keep the system's frontmatter current with `override`:
 - Set `next_service_due` to the soonest upcoming scheduled service or
   maintenance due date for this system, formatted as `YYYY-MM-DD`. When a date
   was moved or logged in `due_tasks`, use the active date rather than the

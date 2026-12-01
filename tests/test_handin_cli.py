@@ -11,20 +11,22 @@ from typing import Any, Self
 
 import pytest
 from click.testing import CliRunner
+from conftest import desk
 
-from cerebro import Cerebro, Record, cli
+from cerebro import Caller, Cerebro, Record, cli
 from cerebro.agent import Agent
 from cerebro.cli import main
 from cerebro.compile import Compiled
 from cerebro.fakes import FakeConnector, FakeExtraction, ScriptedRun
-from cerebro.first_run import _merge
-from cerebro.records import proposals
+from cerebro.records import _slug, proposals
 from cerebro.run import WROTE_NOTHING, Run, Usage
 from cerebro.runner import PassResult
 
 WRITER = ("---\nevidence:\n  - query: { from: facts, source: notes }\nheartbeat: [change]\n---\n\n"
           "# Output\n\n## Summary\n")
-NOTES = [Record(id=f"n{n}", source="notes", revision="1", at="2026-11-10T09:00:00Z", body=f"Note {n} on the yard.")
+KEYS = {"desk": ["all", "alpha", "beta", "gamma"]}  # every note carries the key of each article, so each reads them
+NOTES = [Record(id=f"n{n}", source="notes", revision="1", at="2026-11-10T09:00:00Z", body=f"Note {n} on the yard.",
+                keys=KEYS)
          for n in range(2)]
 CITES = "## Summary\n\nThe yard holds a note.[^{0}]\n"
 
@@ -74,6 +76,7 @@ class Workspace:
         self.notes, self.extraction = FakeConnector("notes", list(NOTES)), FakeExtraction()
         monkeypatch.setattr(cli, "open_workspace", lambda folder: self.open())
         with self.open() as opened:
+            desk(opened.store)
             opened.run_once(agents=False)  # the notes become facts, and no agent runs
 
     def open(self) -> Cerebro:
@@ -105,11 +108,11 @@ def test_a_run_by_hand_that_wrote_nothing_once_its_evidence_moved_says_what_of_i
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     w = Workspace(tmp_path / "w", monkeypatch)
     assert w.cli("agents", "run", "reports/weekly").exit_code == 0
-    for record in NOTES:
-        w.notes.remove(record.id)
     w.notes.add(Record(id="n9", source="notes", revision="1", at="2026-11-12T09:00:00Z",
-                               body="A crane moved to the east quay."))
+                               body="A crane moved to the east quay.", keys=KEYS))
     with w.open() as opened:
+        for fact in opened.extraction.facts(source="notes"):  # a person takes back what the notes said
+            opened.retract(Caller("you", "person"), fact.id, "taken back")
         opened.run_once(agents=False)
     w.said[0] = lambda prompt: ""
     told = w.cli("agents", "run", "reports/weekly")
@@ -147,39 +150,6 @@ def test_a_run_by_hand_prints_what_grounding_dropped_and_its_notes_as_a_pass_doe
                                                     f"warning  things/alpha: {failed}"]
 
 
-# -- the first run's merge
-
-def test_a_run_that_ran_again_in_the_second_pass_is_told_by_that_pass_alone() -> None:
-    wrote = PassResult(compiled=["reports/weekly"], runs=[_run("done")])
-    into = PassResult(ran={"reports/weekly": "nothing new in pass 1"})
-    _merge(into, wrote)
-    assert into.ran == {} and into.compiled == ["reports/weekly"]
-    into = PassResult(failed={"reports/weekly": "run r1: failed: in pass 1"})
-    _merge(into, PassResult(ran={"reports/weekly": "nothing new in pass 2"}, runs=[_run(WROTE_NOTHING)]))
-    assert into.failed == {} and into.ran == {"reports/weekly": "nothing new in pass 2"}
-    into = PassResult(ran={"reports/weekly": "nothing new in pass 1"})
-    _merge(into, PassResult(failed={"reports/weekly": "run r2: failed: in pass 2"}))
-    assert into.ran == {} and into.failed == {"reports/weekly": "run r2: failed: in pass 2"}
-    into = PassResult(held={"reports/weekly": "held for room in pass 1"}, failed={"sources/notes/n1": "a read error"})
-    _merge(into, PassResult(compiled=["reports/weekly"], runs=[_run("done")]))
-    assert into.held == {} and into.failed == {"sources/notes/n1": "a read error"}
-    key = "things/article on things/alpha"
-    into = PassResult(failed={key: "failed in pass 1"}, held={"things/article on things/beta": "held"})
-    _merge(into, PassResult(compiled=["things/alpha"], runs=[_run("done", agent="things/article",
-                                                                   target="things/alpha")]))
-    assert into.failed == {} and into.held == {"things/article on things/beta": "held"}
-
-
-def test_a_first_run_whose_every_failure_ran_again_and_wrote_nothing_exits_0(
-        capsys: pytest.CaptureFixture[str]) -> None:
-    into = PassResult(failed={"reports/weekly": "run r1: failed: e1"})
-    _merge(into, PassResult(ran={"reports/weekly": "n2"}, runs=[_run(WROTE_NOTHING)]))
-    cli._print_first_run(SimpleNamespace(applied=[], quit=False, result=into, lines=[], failed=[]))
-    out = capsys.readouterr().out.splitlines()
-    assert "ran       reports/weekly: wrote nothing: n2" in out and not any(line.startswith("failed") for line in out)
-    assert out[-1] == "Done: 1 ran and wrote nothing."
-
-
 # -- a pass in which a run ran is no failure
 
 def test_a_pass_that_ran_one_run_and_failed_another_writing_nothing_exits_0(
@@ -214,7 +184,10 @@ def test_agents_run_runs_every_article_names_each_that_failed_and_counts_them(
     for name in ("alpha", "beta", "gamma"):
         assert w.cli("admit", f"things/{name}").exit_code == 0
     with w.open() as opened:  # the curator carries out each ask
-        opened.agent_run.calls = [("admit", {"name": p.target.split("/")[1], "keys": {}, "reason": "Asked for.",
+        opened.agent_run.calls = [("admit", {"article": f"things/{_slug(p.target.split("/")[1])}",
+                                             "frontmatter": {"title": (name := p.target.split("/")[1]),
+                                                             "identity": {"desk": [name]}},
+                                             "reason": "Asked for.",
                                              "proposals": [p.id]}) for p in proposals(opened.store, "accepted")]
         opened.curate(next(agent for agent in opened.agents if agent.id == "things/curator"))
     w.failing.add("things/alpha")
@@ -234,12 +207,3 @@ def test_a_writer_of_one_article_whose_run_failed_still_says_why_in_its_one_line
     told = w.cli("agents", "run", "reports/weekly")
     assert told.exit_code == 1
     assert told.stderr.strip() == "Error: reports/weekly: run run_on_weekly: failed: a model error"
-
-
-def test_a_first_pass_row_stays_when_a_different_agent_wrote_the_same_article_in_the_second_pass() -> None:
-    key = "things/article on things/alpha"
-    other = _run("done", agent="things/brief", target="things/alpha")
-    for rows in ("failed", "ran", "held"):
-        into = PassResult(**{rows: {key: "in pass 1"}})
-        _merge(into, PassResult(compiled=["things/alpha"], runs=[other]))
-        assert getattr(into, rows) == {key: "in pass 1"}, (rows, getattr(into, rows))

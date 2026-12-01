@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
+from conftest import DESK, keyed
 from test_cli import NOTE, EachHeading
 from test_output import DATA, on_a_pty
 
@@ -31,13 +32,15 @@ AGENT = ("---\nevidence:\n  - query: { from: facts, source: local }\nheartbeat: 
 
 
 def lay_out_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A blank workspace with one note and one writer on a fixed article, run by the scripted model."""
+    """A blank workspace with one note, an article that reads it, and one writer on a fixed article, run by the
+    scripted model."""
     extraction = FakeExtraction()
     monkeypatch.setattr(cli, "open_workspace", lambda root: Cerebro(root, agent_run=EachHeading(), extraction=extraction,
                                                                 clock=lambda: datetime(2026, 11, 18, 9, tzinfo=UTC)))
     root = tmp_path / "team"
-    assert CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1"]).exit_code == 0
-    (root / "local" / "kickoff.md").write_text(NOTE)
+    assert CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1"]).exit_code == 0
+    (root / "local" / "kickoff.md").write_text("Project: Atlas\n" + NOTE)
+    keyed(root, "projects/atlas", {"project": ["Atlas"]})  # an article that reads the note
     (root / "agents" / "digests").mkdir(parents=True)
     (root / "agents" / "digests" / "weekly.md").write_text(AGENT)
     return root
@@ -72,7 +75,8 @@ def test_off_a_terminal_a_pass_leaves_out_each_count_of_none_but_a_source_listed
     root = tmp_path / "w"
     root.mkdir()
     (root / "settings.yaml").write_text("timezone: UTC\n")
-    dated = Record(id="r1", source="dated", revision="1", body="Date: 2026-11-15")  # a header alone gives no fact
+    keyed(root, "desks/all", DESK)
+    dated = Record(id="r1", source="dated", revision="1", body="Date: 2026-11-15", keys=DESK)  # a header alone gives no fact
     sources = [FakeConnector("empty", []), FakeConnector("dated", [dated])]
     monkeypatch.setattr(cli, "open_workspace", lambda folder: Cerebro(folder, extraction=FakeExtraction(),
                                                                       connectors=sources))

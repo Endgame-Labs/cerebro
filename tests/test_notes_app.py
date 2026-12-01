@@ -40,7 +40,8 @@ models:
   decision: { provider: fireworks, model: rune }
   compilation: { provider: fireworks, model: glm-5p3, effort: high }
 budget:
-  daily_usd: 20
+  extraction_daily_usd: 20
+  compilation_daily_usd: 20
 """
 
 
@@ -277,23 +278,18 @@ def test_the_loop_a_note_becomes_facts_that_write_the_article_and_a_revision_rep
             "We chose the daily cap after all."
 
 
-def test_a_kept_note_reaches_factoid_trimmed_under_its_title_and_links_once_its_article_is_born(
+def test_a_kept_note_reaches_factoid_trimmed_under_its_title(
         tmp_path: Path) -> None:
     from test_facts import on_factoid
-
-    from cerebro.article import Identity
 
     root = workspace_folder(tmp_path / "workspace")
     handler, models = on_factoid(root)
     with Cerebro(root, trusted=True, agent_run=ScriptedRun(lambda prompt: {}), extraction=handler, clock=lambda: DAY) as workspace:
         written = over_mcp(workspace, "note", {"text": "Apollo moved the review.\n\nApollo hired a designer.\n",
                                            "title": "Apollo review"})
-        record = written.structured_content["record"]
+        assert written.structured_content["record"]
         assert workspace.run_once().extracted == 2  # the last paragraph too, though the text ends in a line break
         assert not any("cerebro:" in text for text in models.seen) and any("Apollo review" in t for t in models.seen)
-        workspace.store.create(Identity(id="projects/apollo", collection="projects", title="Apollo"))
-        workspace.run_once()  # the note is unchanged: its facts link to the article born since
-        assert sorted(workspace.store.facts_of("projects/apollo")) == sorted(f.id for f in handler.facts(record=record))
     handler.close()
 
 
@@ -371,8 +367,8 @@ def test_a_context_agents_tools_give_a_notes_facts_and_never_its_text_and_the_ar
 
         query, read = agent_surface(workspace.lookup, Caller("projects/standing", "agent"))
         said = [query("note"), query("note", {"collection": "notes/projects/ship"}), query("note", {"text": text}),
-                query("note", {"matching": "zebra"}), read([record]), read([name]), read([record], about="zebra"),
-                query("facts", {"record": record}), query("facts", {"about": "zebra"})]
+                query("facts", {"matching": "zebra"}), read([record]), read([name]), read([record], matching="zebra"),
+                query("facts", {"record": record}), query("facts", {"about": "projects/standing"})]
         listed = said[0]
         assert listed["count"] == 1 and listed["items"][0]["fields"] == {
             "name": name, "title": "Ship day", "collection": "notes/projects/ship"}

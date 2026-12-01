@@ -1,11 +1,9 @@
 """`cerebro archive <article>`: a caller takes an article out of the working set by hand, at any time. It is their
-decision, so it is accepted as sent, and the collection's curator archives it on its next run. The rules: the article
-is named by its path or id, a merged one by the article it was merged into, else by its title or an alias, ignoring
-case and spacing, and the words given are one name; two articles that answer archive nothing; one out of the working
-set already records nothing; a collection no curator keeps is refused, but for the article a one-article agent left
-behind when its file went, which is archived at once, and admitted back at once; nothing else moves; its file, facts
-and parts stay; and an admit brings it back. A curator's admit of what a caller archived is refused until something
-new arrives."""
+decision, so it lands as sent, whether or not a curator keeps the collection. The rules: the article is named by its
+path or id, a merged one by the article it was merged into, else by its title, an alias or a value of its keys,
+ignoring case, and the words given are one name; two articles that answer archive nothing; one out of the working set
+already records nothing; nothing else moves; its file, facts and parts stay; and an admit brings it back. A
+curator's admit of what a caller archived is refused until something new arrives."""
 
 from __future__ import annotations
 
@@ -20,9 +18,9 @@ from cerebro.agent import load_agent
 from cerebro.article import Compilation, Identity, Property, mirror
 from cerebro.caller import Caller
 from cerebro.cli import main
-from cerebro.compile import birth
 from cerebro.curate import run_curator, yes_left
 from cerebro.fakes import FakeConnector, FakeExtraction, ScriptedRun
+from cerebro.lookup import reads
 from cerebro.records import Proposal, proposals, propose
 
 
@@ -35,14 +33,13 @@ def cited(prompt: str) -> dict[str, str]:
 CURATOR = "---\nauthority: { admit: true, archive: true, merge: true, split: true }\nevidence:\n  - query: { from: facts }\nheartbeat: [manual]\n---\n\nKeep {0}.\n"
 AT = "2026-11-18T09:00:00Z"
 CURATOR_OF = Caller("things/curator", "agent")
-ACTS = {"article.archive": lambda p: {"article": p.target}, "article.admit": lambda p: {"name": p.target},
+ACTS = {"article.archive": lambda p: {"article": p.target}, "article.admit": lambda p: {"article": p.target},
         "article.merge": lambda p: {"article": p.target, "other": p.payload["with"]}}
 
 
 def accepted(output: str, id: str) -> bool:
-    """Whether `cerebro archive` printed its one line: the caller's archive of `id`, accepted."""
-    return re.fullmatch(rf"accepted  {re.escape(id)} as p_\w+: its curator archives it on its next run\. cerebro serve "
-                        r"--once runs one pass now\.\n", output) is not None
+    """Whether `cerebro archive` printed its one line: the caller's archive of `id`, landed."""
+    return output == f"{id} is archived: out of the working set, queries leave it out, and a read by id still serves it.\n"
 
 
 def carry(workspace: Cerebro) -> list[str]:
@@ -81,16 +78,14 @@ class Workspace:
         return CliRunner().invoke(main, ["archive", *args, "--workspace", str(self.root)])
 
     def archive(self, *args: str) -> None:
-        """`cerebro archive`, then the curator's next run, which carries it out."""
         done = self.run(*args)
         assert done.exit_code == 0, done.output
-        with self.open() as workspace:
-            carry(workspace)
 
     def make(self, id: str, title: str, keys: dict[str, list[str]] | None = None, status: str = "active",
-             written: bool = True) -> None:
+             written: bool = True, aliases: tuple[str, ...] = ()) -> None:
         with self.open() as workspace:
-            workspace.store.create(Identity(id, id.rpartition("/")[0], title, keys or {}, status, CURATOR_OF, AT, "kept"))
+            workspace.store.create(Identity(id, id.rpartition("/")[0], title, keys or {}, status, CURATOR_OF, AT, "kept",
+                                            aliases=list(aliases)))
             if written:
                 workspace.store.write_compilation(Compilation(id, "things/article", f"{title} is a thing.", "things/article",
                                                   whole=True))
@@ -108,35 +103,28 @@ class Workspace:
                     for p in proposals(workspace.store) if p.kind == kind]
 
 
-def test_a_caller_archives_an_article_by_its_path_and_its_curator_carries_it_out_on_its_next_run(
+def test_a_caller_archives_an_article_by_its_path_and_it_leaves_the_working_set_in_the_same_call(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     w = Workspace(tmp_path / "w", monkeypatch, "things")
     w.make("things/blue-widget", "Blue Widget")
     done = w.run("things/blue-widget")
     assert done.exit_code == 0, done.output
     assert accepted(done.output, "things/blue-widget"), done.output
-    assert w.status("things/blue-widget") == "active"
-    with w.open() as workspace:  # filed as a tell is, on a record of what the caller said, and accepted
+    assert w.status("things/blue-widget") == "archived"
+    with w.open() as workspace:  # the caller's own act, applied as it was filed
         [row] = [p for p in proposals(workspace.store) if p.kind == "article.archive"]
-        assert (row.status, row.by.kind, row.decided_by, row.applied) == ("accepted", "person", row.by, {})
-        assert row.id in done.output
-        record = workspace.store.record(row.cites[0])
-        assert record is not None and record.body == "archive things/blue-widget" and record.by.kind == "person"
-        carry(workspace)
-        assert workspace.store.article("things/blue-widget").identity.status == "archived"
-        [row] = [p for p in proposals(workspace.store) if p.id == row.id]
-        assert row.applied["article"] == "things/blue-widget"
+        assert (row.status, row.by.kind, row.decided_by, row.applied["article"]) == (
+            "accepted", "person", row.by, "things/blue-widget")
 
 
-def test_an_article_is_found_by_its_file_path_its_title_or_an_alias_whatever_the_case_and_spacing(
+def test_an_article_is_named_by_its_path_alone_never_by_its_title_an_alias_or_a_key(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     w = Workspace(tmp_path / "w", monkeypatch, "things")
-    w.make("things/blue-widget", "Blue Widget")
-    w.make("things/red-widget", "Red Widget")
-    w.make("things/green-widget", "Green Widget", {"alias": ["Verdant"]})
-    assert accepted(w.run("articles/things/blue-widget.md").output, "things/blue-widget")
-    assert accepted(w.run("red", "  WIDGET").output, "things/red-widget")  # the words are one name
-    assert accepted(w.run("verdant").output, "things/green-widget")
+    w.make("things/green-widget", "Green Widget", {"code": ["gw-1"]}, aliases=("Verdant",))
+    for name in ("Green Widget", "Verdant", "gw-1"):
+        refused = w.run(name)
+        assert refused.exit_code == 1 and f'there is no article "{name}": give its path' in refused.output
+    assert w.rows() == [] and accepted(w.run("things/green-widget").output, "things/green-widget")
 
 
 def test_an_article_that_does_not_exist_is_refused_and_nothing_is_recorded(
@@ -149,25 +137,13 @@ def test_an_article_that_does_not_exist_is_refused_and_nothing_is_recorded(
     assert w.rows() == [] and w.status("things/blue-widget") == "active"
 
 
-def test_a_name_that_two_articles_answer_to_archives_neither_and_names_both(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    w = Workspace(tmp_path / "w", monkeypatch, "things", "parts")
-    w.make("things/bolt", "Bolt")
-    w.make("parts/bolt", "Bolt")
-    refused = w.run("Bolt")
-    assert refused.exit_code == 1, refused.output
-    assert '"Bolt" names parts/bolt and things/bolt: give one by its path' in refused.output
-    assert w.rows() == [] and w.status("things/bolt") == w.status("parts/bolt") == "active"
-    assert accepted(w.run("parts/bolt").output, "parts/bolt")
-
-
 def test_an_article_out_of_the_working_set_already_records_nothing(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     w = Workspace(tmp_path / "w", monkeypatch, "things")
     w.make("things/blue-widget", "Blue Widget")
     w.archive("things/blue-widget")
     rows = w.rows()
-    again = w.run("Blue Widget")
+    again = w.run("things/blue-widget")
     assert again.exit_code == 0 and again.output == "things/blue-widget is already out of the working set.\n"
     assert w.rows() == rows
 
@@ -198,7 +174,7 @@ def test_a_merged_articles_path_names_the_article_it_was_merged_into(
     assert w.status("things/blue-widgets") == "archived" and w.status("things/blue-widget") == "merged"
 
 
-def test_its_file_parts_facts_claims_keys_and_runs_stay(
+def test_its_parts_facts_claims_keys_and_runs_stay_and_its_copy_goes(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     w = Workspace(tmp_path / "w", monkeypatch, "things")
     w.make("things/blue-widget", "Blue Widget", {"code": ["bw-1"]}, written=False)
@@ -214,14 +190,14 @@ def test_its_file_parts_facts_claims_keys_and_runs_stay(
     w.archive("things/blue-widget")
     copy = w.root / "articles" / "things" / "blue-widget.md"
     with w.open() as workspace:
-        workspace.run_once(agents=False)  # the pass after the curator's archive writes its copy
-    assert copy.is_file() and "\nstatus: archived\n" in copy.read_text()
+        workspace.run_once(agents=False)  # the pass after the curator's archive takes its copy away
+    assert not copy.exists()
     with w.open() as workspace:
         article = workspace.store.article("things/blue-widget")
         assert article.identity.status == "archived" and [s.by for s in article.compilations] == ["things/article"]
-        assert workspace.store.facts_of("things/blue-widget") == told.facts
+        assert set(told.facts) <= {f.id for f in reads(workspace.store, workspace.extraction, "things/blue-widget")}
         assert article.properties["colour"].value == "blue"
-        assert workspace.store.bound("code", "bw-1") == ["things/blue-widget"]
+        assert article.identity.keys["code"] == ["bw-1"]
         assert workspace.store.rows("agent-runs")[0].data["agent"] == "things/article"
         assert workspace.store.query("things")[0].identity.id == "things/blue-widget"  # the store keeps it in its index
 
@@ -245,44 +221,21 @@ def test_new_facts_and_a_pass_leave_it_out_and_an_admit_brings_it_back(
     assert w.status("things/blue-widget") == "archived"
     back = CliRunner().invoke(main, ["admit", "things/blue-widget", "--workspace", str(w.root)])
     assert back.exit_code == 0, back.output
-    with w.open() as workspace:
-        carry(workspace)
     assert w.status("things/blue-widget") == "active"
 
 
-def test_an_article_of_a_collection_no_curator_keeps_is_refused_and_nothing_is_recorded(
+def test_an_article_of_a_collection_no_curator_keeps_is_archived_and_admitted_back_in_the_call(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     w = Workspace(tmp_path / "w", monkeypatch)
     (w.root / "agents" / "reports").mkdir()
     (w.root / "agents" / "reports" / "weekly.md").write_text(
         "---\nevidence:\n  - query: { from: facts }\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n")
     w.make("reports/weekly", "Weekly")
-    refused = w.run("reports/weekly")
-    assert refused.exit_code == 1, refused.output
-    assert "archive reports/weekly: articles/reports has no curator, so nothing is archived there" in refused.output
-    assert w.rows() == [] and w.status("reports/weekly") == "active"
-
-
-def test_the_article_a_one_article_agent_left_behind_is_archived_at_once_though_no_curator_keeps_its_collection(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """And admitted back at once, and archived at once again."""
-    w = Workspace(tmp_path / "w", monkeypatch)
-    file = w.root / "agents" / "reports" / "week.md"
-    file.parent.mkdir()
-    file.write_text("---\nevidence:\n  - query: { from: facts }\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n")
-    with w.open() as workspace:
-        birth(workspace.store, load_agent(file, w.root / "agents"), "reports/week", AT)
-    refused = w.run("reports/week")  # its agent still writes it
-    assert refused.exit_code == 1 and "articles/reports has no curator" in refused.output, refused.output
-    file.unlink()  # renamed away, so its article stays behind
-    done = w.run("reports/week")
-    assert done.exit_code == 0, done.output
-    assert "reports/week is archived" in done.output and w.status("reports/week") == "archived", done.output
-    assert w.rows() == [("reports/week", "accepted", "person", "person")]
-    back = CliRunner().invoke(main, ["admit", "reports/week", "--workspace", str(w.root)])
-    assert back.exit_code == 0 and "reports/week joins the working set again" in back.output, back.output
-    again = w.run("reports/week")  # still no agent writes it
-    assert again.exit_code == 0 and w.status("reports/week") == "archived", again.output
+    done = w.run("reports/weekly")
+    assert accepted(done.output, "reports/weekly") and w.status("reports/weekly") == "archived", done.output
+    assert w.rows() == [("reports/weekly", "accepted", "person", "person")]
+    back = CliRunner().invoke(main, ["admit", "reports/weekly", "--workspace", str(w.root)])
+    assert back.exit_code == 0 and "reports/weekly joins the working set again" in back.output, back.output
 
 
 def test_a_told_archive_of_the_article_a_one_article_agent_left_behind_is_carried_out_at_once(
@@ -318,17 +271,15 @@ def test_a_curators_admit_of_what_a_caller_archived_is_refused_naming_the_archiv
     with w.open() as workspace:
         [told] = [p.id for p in proposals(workspace.store) if p.kind == "article.archive" and p.by.kind == "person"]
     curator = load_agent(w.root / "agents" / "things" / "curator.md", w.root / "agents")
-    calls = [("admit", {"name": "Blue Widget", "reason": "seen again this week"}),
-             ("admit", {"name": "Widget in blue", "keys": {"code": ["bw-1"]}, "reason": "its code came up"})]
+    calls = [("admit", {"article": "things/blue-widget", "reason": "seen again this week"})]
     with w.open() as workspace:
         done = run_curator(curator, lookup=workspace.lookup, store=workspace.store, agent_run=ScriptedRun(lambda p: {}, calls),
                            root=w.root, functions={}, agent_tools={}, clock=workspace.clock)
         assert done.admitted == [] and done.proposed == []
         replies = [e.text for e in done.run.transcript if e.role == "tool"]  # type: ignore[union-attr]
-    refusal = (f"'refused': 'a caller archived things/blue-widget in {told}: archive things/blue-widget: an admit of it "
-               "is not done until a new fact or record about it arrives'")
+    refusal = (f"'refused': 'a caller archived things/blue-widget in {told}: archived with cerebro archive: an admit "
+               "of it is not done until a new fact or record about it arrives'")
     assert refusal in replies[0], replies
-    assert refusal in replies[1], replies  # by its key
     assert w.status("things/blue-widget") == "archived"
     assert w.rows("article.admit") == []
 

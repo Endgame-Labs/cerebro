@@ -5,6 +5,7 @@ and the `Store` under it, so the suite can write articles through the store's pa
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -30,14 +31,15 @@ from cerebro.store import Store, Where
 
 NOW = datetime(2026, 11, 17, 12, 0, tzinfo=UTC)
 YOU = Caller("you", "person")
-MEMO = Record(id="memo-1", source="notes", revision="1", at="2026-11-01T09:00:00Z", body="The review moved to March.")
+MEMO = Record(id="memo-1", source="notes", revision="1", at="2026-11-01T09:00:00Z", body="The review moved to March.",
+              keys={"project": ["apollo"]})  # a key Apollo's article has, so it reads the memo
 
 
 @pytest.fixture
 def parts(make_lookup: Callable[[list[Record]], tuple[Lookup, Store]]) -> tuple[Lookup, Store]:
     lookup, store = make_lookup([MEMO])
     for path, title, stage, size in (("projects/apollo", "Apollo", "open", 3), ("projects/vega", "Vega", "closed", 8)):
-        store.create(Identity(path, "projects", title))
+        store.create(Identity(path, "projects", title, {"project": [title.lower()]}))
         store.set_field(path, "stage", Property(stage, YOU, "2026-11-01T09:00:00Z"))
         store.set_field(path, "size", Property(size, YOU, "2026-11-01T09:00:00Z"))
     store.write_compilation(Compilation("projects/apollo", "Overview", "It moved.", by="projects/article"))
@@ -128,7 +130,7 @@ def test_every_operation_takes_a_caller_it_can_name(lookup: Lookup) -> None:
         lookup.query(Caller("you", "robot"), "projects")
 
 
-def test_find_resolves_a_name_an_id_a_path_a_key_and_an_email_by_its_domain(parts: tuple[Lookup, Store]) -> None:
+def test_find_resolves_a_name_an_id_a_path_and_any_value_of_a_key(parts: tuple[Lookup, Store]) -> None:
     lookup, store = parts
     store.create(Identity("teams/west", "teams", "West", keys={"email": ["west@example.com"], "domain": ["west.example"]}))
     store.write_compilation(Compilation("teams/west", "Overview", "West sells.", by="teams/article"))
@@ -138,30 +140,28 @@ def test_find_resolves_a_name_an_id_a_path_a_key_and_an_email_by_its_domain(part
     assert lookup.find(YOU, "projects/vega").matched_on == {"projects/vega": "id"}
     assert lookup.find(YOU, "articles/projects/vega.md").matched_on == {"projects/vega": "path"}
     assert lookup.find(YOU, "WEST@example.com").matched_on == {"teams/west": "email"}
-    assert lookup.find(YOU, "ada@west.example").matched_on == {"teams/west": "domain"}
+    assert lookup.find(YOU, "west.example").matched_on == {"teams/west": "domain"}
+    assert lookup.find(YOU, "ada@west.example").matches == []  # an email is not its domain
     assert lookup.find(YOU, "Orion").matches == []
     with pytest.raises(OperationError, match="find needs a name"):
         lookup.find(YOU, " ")
 
 
-def test_tell_keeps_its_record_whole_and_links_its_facts_to_the_target(parts: tuple[Lookup, Store]) -> None:
+def test_tell_keeps_its_record_whole_and_its_target_reads_its_facts(parts: tuple[Lookup, Store]) -> None:
     lookup, store = parts
     result = lookup.tell(YOU, "The review moved to April.", "projects/apollo", as_="fact")
     assert isinstance(result, TellResult) and result.record and result.proposals == []
     kept = store.record(result.record)
     assert kept is not None and kept.body == "The review moved to April." and kept.by == YOU
-    assert len(result.facts) == 1 and result.facts[0] in store.facts_of("projects/apollo")
+    assert len(result.facts) == 1
     assert lookup.read(YOU, "projects/apollo").facts[0].text == "The review moved to April."
 
 
-def test_decide_lands_whole_or_not_at_all_and_an_accept_is_left_for_the_curator(parts: tuple[Lookup, Store]) -> None:
+def test_decide_lands_each_id_on_its_own_and_an_accept_is_left_for_the_curator(parts: tuple[Lookup, Store]) -> None:
     lookup, store = parts
     result = lookup.decide(YOU, accept=["p_2", "p_none"], reject=[Decision("p_1", "not yet")])
     assert isinstance(result, DecideResult)
-    assert result.answers == {"p_2": "not decided", "p_none": "unknown", "p_1": "not decided"}
-    assert store.article("projects/vega").identity.status == "active"
-    assert lookup.decide(YOU, accept=["p_2"], reject=[Decision("p_1", "not yet")]).answers == {
-        "p_2": "decided", "p_1": "decided"}
+    assert result.answers == {"p_2": "decided", "p_none": "unknown", "p_1": "decided"}
     assert store.article("projects/vega").identity.status == "active"
     assert {row["id"]: row["status"] for row in lookup.query(YOU, "proposals").items} == {
         "p_1": "rejected", "p_2": "accepted"}
@@ -176,23 +176,23 @@ def test_retract_takes_back_a_tell_and_what_it_gave(parts: tuple[Lookup, Store])
     result = lookup.retract(YOU, told.record, "it was May")
     assert isinstance(result, RetractResult) and result.id == told.record
     assert result.withdrew == [told.record, *told.facts] and result.kind == "record.retract"
-    assert lookup.read(YOU, "projects/apollo").facts == [] and store.record(told.record) is not None
+    assert told.facts[0] not in [f.id for f in lookup.read(YOU, "projects/apollo").facts]
+    assert store.record(told.record) is not None
     with pytest.raises(NothingStands, match="nothing stands on"):
         lookup.retract(YOU, told.record)
 
 
 def test_query_with_matching_ranks_by_what_the_items_discuss(lookup: Lookup) -> None:
     result = lookup.query(YOU, "projects", matching="moved")
-    assert result.items[0].identity.id == "projects/apollo"
-    assert result.count == 1 and lookup.query(YOU, "projects", {"stage": "open"}, matching="moved").count == 1
-    assert lookup.query(YOU, "projects", {"stage": "closed"}, matching="moved").count == 0
+    assert result.items[0].identity.id == "projects/apollo" and result.count == lookup.query(YOU, "projects").count
 
 
 def test_query_with_matching_and_no_from_searches_articles_and_facts_as_one_list(lookup: Lookup) -> None:
     result = lookup.query(YOU, "", matching="moved")
-    assert result.best_first and result.count == len(result.items) == 2
-    assert {(item.kind, item.id) for item in result.items} == {
-        ("article", "projects/apollo"), ("fact", lookup.query(YOU, "facts").items[0].id)}
+    assert result.best_first and result.count == len(result.items) == 1
+    [found] = result.items  # the memo's fact, folded into the article that reads it
+    assert (found.kind, found.id) == ("article", "projects/apollo")
+    assert [f.id for f in found.folded] == [lookup.query(YOU, "facts").items[0].id]
     assert all(item.id for item in result.items) and lookup.read(YOU, [i.id for i in result.items]).missing == []
     with pytest.raises(OperationError, match="name from"):
         lookup.query(YOU, "", {"stage": "open"}, matching="moved")
@@ -203,12 +203,12 @@ def test_query_with_neither_from_nor_matching_is_refused_naming_both(lookup: Loo
         lookup.query(YOU, "")
 
 
-def test_read_gives_each_article_its_linked_facts_with_quotes_and_when_it_was_compiled(
+def test_read_gives_each_article_the_facts_it_reads_with_quotes_and_when_it_was_compiled(
         parts: tuple[Lookup, Store]) -> None:
     lookup, store = parts
     fact = lookup.query(YOU, "facts", {"record": "memo-1"}).items[0]
-    store.link(fact.id, ["projects/vega"], at="2026-10-30T10:30:00+01:00")  # learned after the run landed
-    store.link(fact.id, ["projects/apollo"], at="2026-10-30T08:00:00Z")
+    vega = store.article("projects/vega").identity
+    store.set_identity(replace(vega, keys={"project": ["vega", "apollo"]}))  # it reads the memo too
     store.write_compilation(Compilation("projects/vega", "Overview", "Moved.", by="projects/article", at="2026-10-30T09:05:00Z",
                                 started="2026-10-30T09:00:00Z"))
     store.write_compilation(Compilation("projects/apollo", "Overview", "It moved.", by="projects/article",
@@ -220,23 +220,7 @@ def test_read_gives_each_article_its_linked_facts_with_quotes_and_when_it_was_co
     assert result.articles[0].properties["stage"].by == YOU and result.articles[0].properties["stage"].at
     assert result.compiled_at == {"projects/vega": "2026-10-30T09:00:00+00:00",
                                   "projects/apollo": "2026-10-30T09:00:00+00:00"}
-    assert result.facts_since_compiled == {"projects/vega": 1, "projects/apollo": 0}
-    assert store.articles_of(fact.id) == ["projects/vega", "projects/apollo"]
-
-
-def test_read_with_about_keeps_the_facts_that_hold_its_words(parts: tuple[Lookup, Store]) -> None:
-    lookup, store = parts
-    fact = lookup.query(YOU, "facts", {"record": "memo-1"}).items[0]
-    store.link(fact.id, ["projects/apollo"])
-    assert lookup.read(YOU, ["projects/apollo"], about="the reviews").facts == [fact]
-    missed = lookup.read(YOU, ["projects/apollo"], about="rev")
-    assert missed.facts == [] and missed.linked == {"projects/apollo": []}
-    assert missed.warnings == [("about 'rev' did not match the one fact of projects/apollo, which holds 'review': "
-                                "about matches a word of three letters whole, and a longer word by its start")]
-    assert "holds no word to search by" in lookup.read(YOU, [fact.id], about="AI").warnings[0]
-    assert lookup.read(YOU, [fact.id], about="budget").warnings == [f"about 'budget' did not match fact {fact.id}"]
-    assert lookup.read(YOU, ["projects/apollo"], about="moved").warnings == []
-    assert lookup.read(YOU, ["memo-1"], about="march").facts == [fact]  # a record's facts, by its id
+    assert result.facts_since_compiled == {"projects/vega": 1, "projects/apollo": 1}  # said after both were written
 
 
 def test_a_date_field_takes_a_window_and_a_collection_comes_newest_first_by_it(parts: tuple[Lookup, Store]) -> None:
@@ -254,8 +238,10 @@ def test_a_date_field_takes_a_window_and_a_collection_comes_newest_first_by_it(p
     assert lookup.query(YOU, "projects", {"due": "this_quarter"}).count == 1
     with pytest.raises(OperationError, match="give the window to a date field, due"):
         lookup.query(YOU, "projects", {"window": "last_30_days"})
-    with pytest.raises(OperationError, match="'last_month' is not a window: use last_N_days"):
-        lookup.query(YOU, "projects", {"due": "last_month"})
+    with pytest.raises(OperationError, match=r"'last_month' is not a window: use last_N_days.*next_fiscal_year$"):
+        lookup.query(YOU, "projects", {"due": "last_month"})  # a date field takes no all
+    with pytest.raises(OperationError, match=r"'last_month' is not a window: use last_N_days.*, or all$"):
+        lookup.query(YOU, "facts", {"window": "last_month"})
 
 
 def test_window_selects_facts_and_log_lines_by_when_they_happened(parts: tuple[Lookup, Store]) -> None:
@@ -267,15 +253,11 @@ def test_window_selects_facts_and_log_lines_by_when_they_happened(parts: tuple[L
     assert lookup.query(YOU, "facts", {"window": "last_7_days"}).count == 0
 
 
-def test_a_query_of_facts_keeps_those_linked_to_an_article_or_holding_a_word(parts: tuple[Lookup, Store]) -> None:
-    lookup, store = parts
+def test_a_query_of_facts_about_an_article_keeps_those_it_reads(parts: tuple[Lookup, Store]) -> None:
+    lookup, _ = parts
     fact = lookup.query(YOU, "facts", {"record": "memo-1"}).items[0]
-    store.link(fact.id, ["projects/apollo"])
-    assert lookup.query(YOU, "facts", {"articles": "articles/projects/apollo.md"}).items == [fact]
-    assert lookup.query(YOU, "facts", {"articles": "projects/vega"}).count == 0
-    assert lookup.query(YOU, "facts", {"about": "moved"}).items == [fact]
-    with pytest.raises(OperationError, match="holds no word to search by"):
-        lookup.query(YOU, "facts", {"about": "to"})
+    assert lookup.query(YOU, "facts", {"about": "articles/projects/apollo.md"}).items == [fact]
+    assert lookup.query(YOU, "facts", {"about": "projects/vega"}).count == 0
 
 
 def test_a_query_that_matches_nothing_says_why(parts: tuple[Lookup, Store]) -> None:

@@ -1,0 +1,7 @@
+# Snippets from customer calls, one file each. The Customer: and Feature: lines say who spoke and what about.
+kind: files
+ingest: last_90_days           # every call of the last 90 days is read, with no agent asking
+default_window: last_90_days   # how far back an agent's line reaches here when it names no window
+select:
+  - glob: "calls/*.md"
+    extract: facts

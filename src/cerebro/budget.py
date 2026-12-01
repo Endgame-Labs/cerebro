@@ -9,28 +9,28 @@ it on. Each has its own cap in dollars per UTC day, set in `settings.yaml`:
       compilation_daily_usd: 15
       evaluation_daily_usd: 2  # evals take $2 a day when it is left out
       rerank_daily_usd: 0.5    # a search's re-ranking takes $0.50 a day when it is left out
-      daily_usd: 20          # optional: a cap on them together
 
-`daily_usd` caps all spend together. Evaluation and rerank keep their own caps when their keys are left out, and
-extraction or compilation left out, or empty, has no cap of its own. A decision call counts toward the layer that asked it.
+Evaluation and rerank keep their own caps when their keys are left out, and extraction or compilation left out, or
+empty, has no cap. A decision call counts toward the layer that asked it.
 
 A workspace's first run has a cap of its own on what discovering spends, `budget.first_run_usd`, $10 when the key is
 left out, beside the day's caps: its curators' runs count toward it in the same ledger, by their run ids, across the
-runs of one first run. `estimate` prices what compiling a number of articles would cost before any of it runs: one
-run of each agent that writes such an article, at what that agent's last run spent, or for an agent with no run that
-spent anything, its file's own `budget.tokens_per_run` when it sets one, else `DEFAULT_RUN`, priced on its model at the
-catalog's prices. A figure with any such run in it is a guess, and says so; a model the catalog has no price for makes
-the cost unknown, never $0.
+runs of one first run. `run_estimate` prices one run of an agent before it runs, for a first run that asks to go on past
+its cap: at what that agent's last run spent, or for an agent with no run that spent anything, its file's own
+`budget.tokens_per_run` when it sets one, else `DEFAULT_RUN`, priced on its model at the catalog's prices. A figure with
+any such run in it is a guess, and says so; a model the catalog has no price for makes the cost unknown, never $0.
 
 Spend is kept as rows of the store's `spend` log: when, which layer, dollars, provider, model, and which run. Rows
-are only appended, one per call or run, so runs that finish at once never lose one another's spend. A layer's spend
-for a day is the sum of that day's rows.
+are only appended, one per call, or per reply and run, so runs that finish at once never lose one another's spend. A
+layer's spend for a day is the sum of that day's rows.
 
-Before a model call a caller asks `may_spend`; after it, `record`. Past its cap a layer's calls stop until 00:00 UTC
-and the other layers carry on. A call that began finishes and counts, so a day can pass a cap by what was in
-flight. Reads never touch the ledger, so they keep working. A model with no known price is refused while its layer
-has a cap, since it would count $0; with no cap it runs and is kept at $0, marked unpriced. The time is always an
-argument: nothing here reads the clock.
+Before a model call a caller asks `check`, which refuses it past a cap; after it, `record`. Each model call of an
+agent run is checked before it starts through its `Spending`, which keeps each reply as a row the moment it comes, so
+a check in any process counts the runs under way. Past its cap a layer's calls stop until 00:00 UTC and the other
+layers carry on. A call that began finishes and counts, so a day can pass a cap by what was in flight. Reads never
+touch the ledger, so they keep working. A model with no known price is refused while its layer has a cap, since it
+would count $0; with no cap it runs and is kept at $0, marked unpriced. The time is always an argument: nothing here
+reads the clock.
 """
 
 from __future__ import annotations
@@ -42,15 +42,15 @@ import weakref
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any
 
 from .connector import Record
 from .errors import CerebroError
-from .facts import Extracted, Extraction, ExtractionFailed, Fact
+from .facts import Extracted, Extraction, ExtractionFailed, Fact, _Hooks, held_calls
 from .models import TRIES, Decider, Decision, ModelSpec, TokenCount, Tokens, cost, price_of
-from .store import Store
+from .store import Store, StoreBusy
 
 __all__ = [
     "DEFAULT_RUN",
@@ -61,27 +61,27 @@ __all__ = [
     "METER",
     "RERANK_DAILY_USD",
     "SETTINGS_KEYS",
+    "SPENDING",
     "BudgetError",
     "BudgetSpent",
     "CallRefused",
     "Caps",
     "Held",
-    "HeldForRoom",
     "Ledger",
     "Meter",
     "MeterTurn",
     "Metered",
     "Priced",
     "RoundCut",
+    "Spending",
     "Stopped",
     "UnpricedModel",
     "cancelling",
-    "estimate",
     "first_run_cap",
     "read_caps",
     "run_estimate",
     "spend_digits",
-    "spent_by_runs",
+    "spent_words",
     "stop",
     "stop_line",
     "stopping",
@@ -95,6 +95,7 @@ EVALUATION_DAILY_USD = 2.0  # the evaluation layer's cap when settings name none
 RERANK_DAILY_USD = 0.5
 SEARCH_CHARS = 400  # the longest facts search a handler is handed
 LOG = "spend"
+ROWS_READ = 5000  # the most rows of the log one read of it holds
 LOWEST, HIGHEST = 1e-9, 1e9  # the amounts a cap may name: a nano-dollar to a billion
 FIRST_RUN_USD = 10.0  # what a first run may spend discovering when settings name no budget.first_run_usd
 # One run of an agent that has spent nothing yet, as an estimate prices it: some $0.01 a run on glm-5p3, where 6,000
@@ -156,7 +157,7 @@ class Meter:
 
 class MeterTurn:
     """One run's share of a `Meter`: `before` refuses a call once the meter's cap is reached, `add` counts what a
-    reply cost, and `close` says the run ended and the ledger has its spend."""
+    reply cost, `usd` for `usage`, and `close` says the run ended and the ledger has its spend."""
 
     def __init__(self, meter: Meter, name: str):
         self.meter, self.name, self.usd, self.closed, self.cut = meter, name, 0.0, False, False
@@ -167,7 +168,7 @@ class MeterTurn:
             raise RoundCut(self.meter.stopped or f"the cap of ${self.meter.cap:g} was reached while {self.name} ran, "
                                                  "so its run stopped there")
 
-    def add(self, usd: float) -> None:
+    def add(self, usd: float, usage: Tokens) -> None:
         with self.meter._lock:
             self.usd += max(usd, 0.0)
 
@@ -178,9 +179,36 @@ class MeterTurn:
 METER: ContextVar[MeterTurn | None] = ContextVar("cerebro_meter", default=None)  # the run's turn of a meter, if any
 
 
-class HeldForRoom(BudgetSpent):
-    """A run that would fit under the cap, held only because runs under way already hold the room it needs. It is
-    no spent budget: it runs on a later pass, once they have ended."""
+class Spending:
+    """One agent run's model calls under `layer`'s daily cap: `before` is the ledger's `check`, made before each call
+    starts as before the run starts, and `add` keeps what each reply cost, `usd` for `usage`, as a row of the ledger
+    under the run `run` the moment it comes, so every process's check counts the runs under way. `close` keeps the
+    rest of what the run spent once it ends."""
+
+    def __init__(self, ledger: Ledger, layer: str, model: ModelSpec, clock: Callable[[], datetime], run: str):
+        self.ledger, self.layer, self.model, self.clock, self.run = ledger, layer, model, clock, run
+        self.kept: list[Tokens] = []  # the replies whose rows the ledger holds
+
+    def before(self) -> None:
+        self.ledger.check(self.layer, self.clock(), self.model)
+
+    def add(self, usd: float, usage: Tokens) -> None:  # a run's replies come one at a time
+        if usd > 0:
+            try:
+                self.ledger.keep(self.layer, self.clock(), self.model, usd, self.run)
+            except StoreBusy:  # another process holds the store's write: `close` keeps this reply's spend
+                return
+            self.kept.append(usage)
+
+    def close(self, usage: Tokens, run: str) -> None:
+        """Keep what the run spent that no reply's row holds, priced on its model: a reply the store was too busy to
+        keep, a request a stop cut, or a run with no replies to count."""
+        left = {kind: max(getattr(usage, kind) - sum(getattr(u, kind) for u in self.kept), 0)
+                for kind in (f.name for f in fields(TokenCount))}
+        self.ledger.record(self.layer, self.clock(), self.model, TokenCount(**left), run)
+
+
+SPENDING: ContextVar[Spending | None] = ContextVar("cerebro_spending", default=None)  # the agent run's, if any
 
 
 class Stopped(BaseException):
@@ -263,11 +291,10 @@ class UnpricedModel(BudgetSpent):
 
 @dataclass(frozen=True)
 class Caps:
-    """Dollars per UTC day: one cap for each layer, and an optional cap on all of them together. None means no cap."""
+    """Dollars per UTC day: one cap for each layer. None means no cap."""
 
     extraction: float | None = None
     compilation: float | None = None
-    total: float | None = None
     evaluation: float | None = EVALUATION_DAILY_USD
     rerank: float | None = RERANK_DAILY_USD
 
@@ -292,8 +319,8 @@ def _cap(block: Mapping[str, Any], key: str) -> float | None:
     return float(value)
 
 
-SETTINGS_KEYS = {"budget": dict.fromkeys(("daily_usd", "extraction_daily_usd", "compilation_daily_usd",
-                                          "evaluation_daily_usd", "rerank_daily_usd", "first_run_usd"))}
+SETTINGS_KEYS = {"budget": dict.fromkeys(("extraction_daily_usd", "compilation_daily_usd", "evaluation_daily_usd",
+                                          "rerank_daily_usd", "first_run_usd"))}
 
 
 def read_caps(settings: Mapping[str, Any]) -> Caps:
@@ -306,7 +333,7 @@ def read_caps(settings: Mapping[str, Any]) -> Caps:
                           "under it")
     evaluation = _cap(block, "evaluation_daily_usd")
     rerank = _cap(block, "rerank_daily_usd")
-    return Caps(_cap(block, "extraction_daily_usd"), _cap(block, "compilation_daily_usd"), _cap(block, "daily_usd"),
+    return Caps(_cap(block, "extraction_daily_usd"), _cap(block, "compilation_daily_usd"),
                 EVALUATION_DAILY_USD if evaluation is None else evaluation,
                 RERANK_DAILY_USD if rerank is None else rerank)
 
@@ -316,11 +343,6 @@ def first_run_cap(settings: Mapping[str, Any]) -> float:
     block = settings.get("budget")
     given = _cap(block, "first_run_usd") if isinstance(block, dict) else None
     return FIRST_RUN_USD if given is None else given
-
-
-def spent_by_runs(store: Store, runs: list[str]) -> float:
-    """Dollars the ledger holds for these runs, by their ids, whatever the day."""
-    return sum(store.total(LOG, "usd", {"run": run}) for run in dict.fromkeys(runs) if run)
 
 
 def spend_digits(total: float, parts: list[float], least: int = 2) -> int:
@@ -337,21 +359,25 @@ def _clock(at: str, zone: tzinfo) -> str:
     return datetime.fromisoformat(at).astimezone(zone).strftime("%H:%M %Z")
 
 
+def spent_words(layer: str) -> str:
+    """What work a daily cap holds is told: the cap of its job, `layer`."""
+    return f"the daily {layer} budget is spent"
+
+
 def stop_line(reached: Mapping[str, Any], zone: tzinfo) -> str:
     """The stop line of a cap reached, as `Ledger.reached` gives it, in the workspace's zone: the
-    sum at the call that reached it, the cap and the minute that was, then what waits, by the counts a pass kept under
-    `records` and `agent_runs`, each kind it looked at counted, none included, or when calls resume, with none kept:
-    `Daily budget: $52.40 of $50.00 spent at 07:02 PDT. 412 records and 18 agent runs wait.`"""
+    sum at the call that reached it, the cap and the minute that was, then what waits, by the count a pass kept under
+    `records` or `agent_runs`, none included, or when calls resume, with none kept:
+    `Daily extraction budget: $52.40 of $50.00 spent at 07:02 PDT. 412 records wait.`"""
     layer = reached["layer"]
-    what = "Daily budget" if layer == "all" else f"Daily {layer} budget"
-    head = f"{what}: ${reached['spent']:,.2f} of ${reached['usd']:,.2f} spent at {_clock(reached['at'], zone)}."
+    head = (f"Daily {layer} budget: ${reached['spent']:,.2f} of ${reached['usd']:,.2f} spent at "
+            f"{_clock(reached['at'], zone)}.")
     counts = [(int(reached[kind]), noun) for kind, noun in (("records", "record"), ("agent_runs", "agent run"))
               if reached.get(kind) is not None]
     if not counts:
-        calls = "Model calls" if layer == "all" else f"{layer.capitalize()} calls"
-        return f"{head} {calls} resume at {_clock(reached['resumes'], zone)}."
-    said = " and ".join(f"{n:,} {noun}" + ("" if n == 1 else "s") for n, noun in counts)
-    return f"{head} {said} {'waits' if len(counts) == 1 and counts[0][0] == 1 else 'wait'}."
+        return f"{head} {layer.capitalize()} calls resume at {_clock(reached['resumes'], zone)}."
+    n, noun = counts[0]  # a cap holds one kind of work: records for extraction, agent runs for compilation
+    return f"{head} {n:,} {noun}{'' if n == 1 else 's'} {'waits' if n == 1 else 'wait'}."
 
 
 @dataclass(frozen=True)
@@ -366,9 +392,6 @@ class Priced:
     def __add__(self, other: Priced) -> Priced:
         return Priced(self.usd + other.usd, self.guessed or other.guessed,
                       tuple(dict.fromkeys([*self.unpriced, *other.unpriced])))
-
-    def times(self, n: int) -> Priced:
-        return Priced(self.usd * n, self.guessed, self.unpriced)
 
 
 def run_estimate(store: Store, agent: str, model: ModelSpec | None, tokens: int | None = None) -> Priced:
@@ -396,18 +419,6 @@ def guessed_run(tokens: int | None = None) -> TokenCount:
                       output_tokens=DEFAULT_RUN.output_tokens * tokens // whole)
 
 
-def estimate(store: Store, writers: list[tuple[str, str, ModelSpec | None, int | None]],
-             articles: Mapping[str, int]) -> Priced:
-    """What compiling articles would cost at catalog prices: for each collection, its count in `articles` times one
-    run of each of `writers`, an agent's id, the collection it writes, its model and its file's own budget per run or
-    None, that writes an article of it. It counts no distill, no curator and no article that compiles again."""
-    total = Priced()
-    for agent, collection, model, tokens in writers:
-        if articles.get(collection):
-            total = total + run_estimate(store, agent, model, tokens).times(articles[collection])
-    return total
-
-
 def _utc(at: datetime) -> datetime:
     if not isinstance(at, datetime) or at.tzinfo is None or at.utcoffset() is None:
         raise BudgetError(f"the time {at!r} has no time zone: pass an aware datetime, such as datetime.now(UTC)")
@@ -428,96 +439,67 @@ class Ledger:
         self.caps = caps
         self.refused = refused  # raises `CallRefused` once a host model calls go through refused one this pass
         self._lock = threading.Lock()
-        self._held: dict[int, tuple[str, str, float]] = {}  # each run under way: its layer, its UTC day, its dollars
-        self._next = 0
         self.recorded = 0  # the calls and runs this ledger kept the cost of: what its command paid for
+        self._seq = 0  # the last row of the log read
+        self._sums: dict[tuple[Any, Any], float] = {}  # the dollars of the rows read, by day and layer
+        self._runs: dict[Any, float] = {}  # and by run
 
-    def reserve(self, layer: str, at: datetime, model: ModelSpec | None, tokens: int, usd: float | None = None) -> int:
-        """Hold what a run may spend, `tokens` priced as input on `model`, before it starts, and give the ticket that
-        `release` settles once its spend is recorded. Under one lock, so runs side by side cannot all pass the cap
-        together: past `check`, a run is refused when runs under way already hold dollars and its own would carry
-        the layer past its cap, or all runs under way, of every layer, would carry the total past its cap. The first run of a layer under its cap always starts, as one call does.
-        `usd`, when given, is an estimate of what the run will spend, held in place of `tokens` when it is less."""
-        with self._lock:
-            self.check(layer, at, model)
-            day = _utc(at).date().isoformat()
-            held = sum(usd for lay, d, usd in self._held.values() if d == day and lay == layer)
-            whole = cost(model.provider, model.model, TokenCount(input_tokens=tokens)) if model is not None and \
-                price_of(model.provider, model.model) is not None else 0.0
-            usd = whole if usd is None else min(max(usd, 0.0), whole)
-            cap = self.caps.of(_layer(layer))
-            spent_layer = self.spent(at, layer) if cap is not None and held else 0.0
-            if cap is not None and held and spent_layer + held + usd > cap:
-                raise HeldForRoom(f"held for room under the cap, runs next pass: {layer} runs under way hold "
-                                  f"${held:.2f} of its ${cap:g} cap on {day} (UTC), with ${spent_layer:.2f} spent")
-            every = sum(usd for _, d, usd in self._held.values() if d == day)  # every layer's, against the total
-            total = self.caps.total
-            spent_all = self.spent(at) if total is not None and every else 0.0
-            if total is not None and every and spent_all + every + usd > total:
-                raise HeldForRoom(f"held for room under the cap, runs next pass: runs under way hold ${every:.2f} of "
-                                  f"the ${total:g} daily cap on {day} (UTC), with ${spent_all:.2f} spent")
-            self._next += 1
-            self._held[self._next] = (layer, day, usd)
-            return self._next
-
-    def release(self, ticket: int) -> None:
-        """Let go of what a run held, once what it spent is recorded."""
-        with self._lock:
-            self._held.pop(ticket, None)
+    def _read(self) -> None:
+        """Add the rows any process kept since the last read to the sums, so each read costs what its new rows do."""
+        while page := self.store.rows(LOG, since=self._seq, limit=ROWS_READ):
+            for row in page:
+                usd, key, run = row.data.get("usd"), (row.data.get("day"), row.data.get("layer")), row.data.get("run")
+                if isinstance(usd, (int, float)) and not isinstance(usd, bool):
+                    self._sums[key] = self._sums.get(key, 0.0) + usd
+                    self._runs[run] = self._runs.get(run, 0.0) + usd
+            self._seq = page[-1].seq
 
     def spent(self, at: datetime, layer: str | None = None) -> float:
         """Dollars spent on the UTC day of `at`, by one layer, or by every layer with no layer."""
-        where: dict[str, Any] = {"day": _utc(at).date().isoformat()}
-        if layer is not None:
-            where["layer"] = _layer(layer)
-        return self.store.total(LOG, "usd", where)
+        day, name = _utc(at).date().isoformat(), None if layer is None else _layer(layer)
+        with self._lock:
+            self._read()
+            return sum(usd for (d, kind), usd in self._sums.items() if d == day and (name is None or kind == name))
+
+    def spent_by_runs(self, runs: list[str]) -> float:
+        """Dollars the ledger holds for these runs, by their ids, whatever the day."""
+        with self._lock:
+            self._read()
+            return sum(self._runs.get(run, 0.0) for run in dict.fromkeys(runs) if run)
 
     def check(self, layer: str, at: datetime, model: ModelSpec | None = None) -> None:
         """Refuse a call `layer` would start at `at`: `BudgetSpent` past a cap, `UnpricedModel` for a model with no
         known price while a cap is set. With no cap, nothing is refused but a call inside an agent's run on a
-        workspace whose serve is stopping, `Stopped`. A call outside a run, such as a request's own, is not: a
-        request has the stop's wait to answer."""
+        workspace whose serve is stopping, `Stopped`. A call outside a run, such as a request's own, is not: a request
+        has the stop's wait to answer."""
         if _UNDER.get() is not None and stopping(self.store):
             raise Stopped(f"serve is stopping, so no {layer} model call starts: it runs on a later pass")
         self.refused()
-        cap, total = self.caps.of(_layer(layer)), self.caps.total
+        cap = self.caps.of(_layer(layer))
         day = _utc(at).date().isoformat()
-        if cap is None and total is None:
+        if cap is None:
             return
         if model is not None and price_of(model.provider, model.model) is None:
             raise UnpricedModel(f"{model.provider} model {model.model} has no known price, so {layer} does not run "
                                 "it while a daily cap is set: pick a priced model, or remove the cap")
-        if cap is not None and (spent := self.spent(at, layer)) >= cap:
+        if (spent := self.spent(at, layer)) >= cap:
             raise BudgetSpent(f"{layer} spent ${spent:.2f} of its ${cap:g} cap on {day} (UTC): its model calls wait "
                               f"for 00:00 UTC, or raise budget.{layer}_daily_usd")
-        if total is not None and (spent := self.spent(at)) >= total:
-            raise BudgetSpent(f"model calls spent ${spent:.2f} of the ${total:g} daily cap on {day} (UTC): they wait "
-                              "for 00:00 UTC, or raise budget.daily_usd")
-
-    def holding(self, layer: str, at: datetime) -> str | None:
-        """The setting of the cap that holds `layer`'s calls at `at`, as `check` finds it, its layer's own before the
-        one on all spend, or None while neither is reached."""
-        cap, total = self.caps.of(_layer(layer)), self.caps.total
-        if cap is not None and self.spent(at, layer) >= cap:
-            return f"{layer}_daily_usd"
-        if total is not None and self.spent(at) >= total:
-            return "daily_usd"
-        return None
 
     def reached(self, at: datetime) -> list[dict[str, Any]]:
-        """Each cap the spend of `at`'s UTC day reached, the cap on all spend first: its setting, its layer, the cap,
-        the sum at the call that reached it, when that was, and when calls resume, at 00:00 UTC."""
+        """Each cap the spend of `at`'s UTC day reached: its setting, its layer, the cap, the sum at the call that
+        reached it, when that was, and when calls resume, at 00:00 UTC."""
         day = _utc(at).date()
         rows = [row.data for row in self.store.rows(LOG, {"day": day.isoformat()})]
         resumes = datetime(day.year, day.month, day.day, tzinfo=UTC) + timedelta(days=1)
         out = []
-        for layer, cap, key in [("all", self.caps.total, "daily_usd"),
-                                *((layer, self.caps.of(layer), f"{layer}_daily_usd") for layer in LAYERS)]:
+        for layer in LAYERS:
+            cap, key = self.caps.of(layer), f"{layer}_daily_usd"
             if cap is None:
                 continue
             spent = 0.0
             for row in rows:
-                if layer != "all" and row.get("layer") != layer:
+                if row.get("layer") != layer:
                     continue
                 spent += float(row.get("usd") or 0)
                 if spent >= cap:
@@ -526,21 +508,16 @@ class Ledger:
                     break
         return out
 
-    def may_spend(self, layer: str, at: datetime, model: ModelSpec | None = None) -> bool:
-        """Whether `layer` may start a model call at `at`. `check` says why not."""
-        try:
-            self.check(layer, at, model)
-        except BudgetSpent:
-            return False
-        return True
-
     def record(self, layer: str, at: datetime, model: ModelSpec, usage: Tokens, run: str = "") -> dict[str, Any]:
         """Keep what one call or run cost, priced on the model it asked for. Gives the row kept."""
+        return self.keep(layer, at, model, cost(model.provider, model.model, usage), run)
+
+    def keep(self, layer: str, at: datetime, model: ModelSpec, usd: float, run: str = "") -> dict[str, Any]:
+        """Keep `usd` spent on `model` at `at` as a row of the log. Gives the row kept."""
         when = _utc(at)
         row: dict[str, Any] = {
             "at": when.isoformat(timespec="seconds").replace("+00:00", "Z"), "day": when.date().isoformat(),
-            "layer": _layer(layer), "usd": cost(model.provider, model.model, usage), "provider": model.provider,
-            "model": model.model, "run": run,
+            "layer": _layer(layer), "usd": usd, "provider": model.provider, "model": model.model, "run": run,
         }
         if price_of(model.provider, model.model) is None:
             row["unpriced"] = True
@@ -564,6 +541,28 @@ class Ledger:
             rows.insert(0, (model, rest))
         for spec, usage in rows:
             self.record("extraction", at, spec, usage, run)
+
+    def billed(self, clock: Callable[[], datetime], model: ModelSpec, run: str) -> Callable[[str, int, int], None]:
+        """What keeps one extraction call's cost the moment it ends, as the facts layer's `settle` hands it over: a
+        row under `run`, priced on the model that billed it, its `provider/model`."""
+
+        def kept(name: str, given: int, taken: int) -> None:
+            if given or taken:
+                self.record_extracted(clock(), model, Extracted([], given, taken, models={name: (given, taken)}), run)
+
+        return kept
+
+    @contextmanager
+    def held(self, model: ModelSpec, clock: Callable[[], datetime], run: str) -> Iterator[None]:
+        """Hold each extraction model call the block makes to the cap: checked before it starts, and kept as a row
+        under `run` the moment it ends. A call the cap refused ends the block as that refusal, not as a failed read."""
+        with held_calls(_Hooks(lambda _: self.check("extraction", clock(), model), self.billed(clock, model, run))):
+            try:
+                yield
+            except ExtractionFailed as error:
+                if isinstance(error.__cause__, BudgetSpent):
+                    raise error.__cause__ from None
+                raise
 
 
 class Held(Decider):
@@ -610,9 +609,10 @@ class Held(Decider):
 
 
 class Metered(Extraction):
-    """An extraction handler held to the extraction cap: each `extract` and `search` is checked against the ledger
-    before it starts, and what it spent is recorded after, priced on each model that spent it, even when it raises. Every other call
-    goes straight through. A tell's extraction goes through one, as the runner's does through its own checks."""
+    """An extraction handler held to the extraction cap: each `extract` and `search`, and each model call of an
+    `extract`, is checked against the ledger before it starts, and what it spent is recorded after, priced on each
+    model that spent it, even when it raises. Every other call goes straight through. A tell's extraction goes through
+    one, as the runner's does through its own checks."""
 
     def __init__(self, handler: Extraction, ledger: Ledger, model: ModelSpec, clock: Callable[[], datetime]):
         self.handler, self.ledger, self.model, self.clock = handler, ledger, model, clock
@@ -625,7 +625,8 @@ class Metered(Extraction):
             self.ledger.check("extraction", self.clock(), self.model)
             extracted = Extracted([])  # a handler that raises spent what its error reports, or nothing
             try:
-                extracted = self.handler.extract(record)
+                with self.ledger.held(self.model, self.clock, record.id):
+                    extracted = self.handler.extract(record)
                 return extracted
             except ExtractionFailed as error:
                 extracted = error.spent
@@ -641,6 +642,9 @@ class Metered(Extraction):
 
     def retract(self, fact_id: str) -> None:
         self.handler.retract(fact_id)
+
+    def withdraw(self, source: str, record: str) -> list[str]:
+        return self.handler.withdraw(source, record)
 
     def search(self, text: str, top_k: int = 10, **options: Any) -> list[Any]:
         """A search, held to the extraction cap, since the handler may embed its words, and to `SEARCH_CHARS`.

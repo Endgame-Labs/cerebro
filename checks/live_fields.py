@@ -1,7 +1,7 @@
-"""One live run of how a source's field values reach an article's front matter on real models: a made-up gtm
-workspace with one files source of CSV rows, three accounts and five deals, whose fields go to Factoid one fact a
-field, and the template's agents that are told to set front matter from those facts. Not part of the test suite: it
-calls real models and costs some cents, under a daily cap of $3.
+"""One live run of how a source's field values reach an article's front matter on real models: a made-up gtm workspace
+with one files source of CSV rows, three accounts and five deals, whose fields go to Factoid one fact a field, and the
+template's agents that are told to set front matter from those facts. Not part of the test suite: it calls real models
+and costs some cents, under a cap of $3 a day for each job.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_fields.py
     uv run python checks/live_fields.py --fake                # the same steps on the stand-ins, as a test runs it
@@ -46,18 +46,15 @@ from cerebro.caller import Caller
 YOU, NAME = "you@ourco.example", "Robin Vale"
 MAX_PASSES = 4
 SOURCE = """kind: files
-window: { behind: all }
 select:
   - glob: "exports/accounts.csv"
     rows: csv
     id: "{row.account_id}"
-    into: accounts
     identity: { crm_id: "{row.account_id}" }
     fields: { name: "{row.name}", industry: "{row.industry}" }
   - glob: "exports/deals.csv"
     rows: csv
     id: "{row.deal_id}"
-    into: opportunities
     identity: { crm_id: "{row.deal_id}" }
     fields: { name: "{row.name}", stage: "{row.stage}", amount: "{row.amount}", close_date: "{row.close_date}",
               owner: "{row.owner}", is_closed: "{row.is_closed}", account: "{row.account_id}" }
@@ -106,7 +103,7 @@ def made(root: Path, fake: bool) -> None:
 
     from cerebro import cli
 
-    cli.main(["init", str(root), "--email", YOU, "--name", NAME, "--daily-usd", "3", "--timezone", "UTC",
+    cli.main(["init", str(root), "--email", YOU, "--name", NAME, "--extraction-daily-usd", "3", "--compilation-daily-usd", "3", "--timezone", "UTC",
               "--template", "gtm"], standalone_mode=False)
     for curator in (root / "agents").glob("*/curator.md"):
         curator.unlink()
@@ -228,7 +225,7 @@ def main() -> int:
             passes(workspace, "first ")
             want, held = expected(DEALS), front(workspace)
             right = 0
-            print("\nfield                                             source              front matter        match")
+            print("\nfield                                             source              frontmatter         match")
             for (article, field), value in sorted(want.items()):
                 got = held.get(article, {}).get(field)
                 right += _same(value, got)
@@ -249,14 +246,14 @@ def main() -> int:
                 row = next(r for r in deals if r[0] == id)
                 got = held.get(deal_path(row), {}).get(field)
                 followed += _same(value, got)
-                print(f"change   {deal_path(row)} {field}: source {value}, front matter {got}: "
+                print(f"change   {deal_path(row)} {field}: source {value}, frontmatter {got}: "
                       f"{'followed' if _same(value, got) else 'did not follow'}")
             standing = [f.text for f in workspace.extraction.facts(record=EMPTIED[0])
                         if f.text.startswith(f"The {EMPTIED[1]} of ")]
             left = held.get(deal_path(gone), {}).get(EMPTIED[1])
             cleared = int(not standing and left is None)
             print(f"emptied  {deal_path(gone)} {EMPTIED[1]}: its fact {'still stands' if standing else 'is retired'}"
-                  f"; front matter holds {left!r}")
+                  f"; frontmatter holds {left!r}")
 
             before, spent_before = front(workspace), len(spending)
             workspace.run_once()

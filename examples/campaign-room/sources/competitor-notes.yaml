@@ -1,0 +1,7 @@
+# Notes on competitors, one file each. The Competitor: line at the top is the key an article reads them by.
+kind: files
+ingest: last_90_days
+default_window: last_90_days   # agents/competitors/article.md reads one competitor's older notes on a line of its own
+select:
+  - glob: "competitors/*.md"
+    extract: facts

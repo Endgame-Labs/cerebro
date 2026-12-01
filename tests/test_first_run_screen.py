@@ -167,11 +167,10 @@ def test_a_question_or_the_list_takes_the_screen_once_what_is_live_has_gone_afte
 
 
 @pytest.mark.parametrize(("n", "end", "want"), [
-    (6, {"mark": "done", "text": "Accepted 6 articles for things collection: its curator makes them as the build runs"},
-     "✓ Accepted 6 articles for things collection: its curator makes them as the build runs  0.0s"),
-    (46, {"mark": "done", "text": "Accepted 46 articles for 2 collections: their curators make them as the build runs",
-          "why": "parts: 25 articles\nthings: 21 articles"},
-     ("✓ Accepted 46 articles for 2 collections: their curators make them as the build runs  0.0s\n"
+    (6, {"mark": "done", "text": "Made 6 articles for things collection"},
+     "✓ Made 6 articles for things collection  0.0s"),
+    (46, {"mark": "done", "text": "Made 46 articles for 2 collections", "why": "parts: 25 articles\nthings: 21 articles"},
+     ("✓ Made 46 articles for 2 collections  0.0s\n"
       "    parts: 25 articles\n    things: 21 articles")),
 ])
 def test_an_approval_is_recorded_on_a_step_that_resolves_to_what_it_admitted(n: int, end: dict[str, str],
@@ -194,7 +193,7 @@ def test_the_list_is_arranged_on_a_step_that_resolves_to_what_it_reviewed(n: int
     assert screen_of(out.getvalue()) == f"✓ Reviewed {n} {noun}  1m 4s"
 
 
-def test_the_approvals_end_counts_the_articles_it_accepted_by_collection_in_name_order() -> None:
+def test_the_approvals_end_counts_the_articles_its_yes_made_by_collection_in_name_order() -> None:
     from cerebro.first_run import Applied, Choices, Listed, Pile, Row, _admitted
 
     pile = Pile([Listed("t/curator", "things", [Row(f"o{n}", "t/curator", "things", f"O{n}")
@@ -203,10 +202,9 @@ def test_the_approvals_end_counts_the_articles_it_accepted_by_collection_in_name
     every = [row.id for row in pile.rows()]
     one_each = Choices([[id] for id in every])
     assert _admitted(pile, one_each, Applied(accepted=every)) == {
-        "mark": "done", "text": "Accepted 46 articles for 2 collections: their curators make them as the build runs",
-        "why": "parts: 25 articles\nthings: 21 articles"}
+        "mark": "done", "text": "Made 46 articles for 2 collections", "why": "parts: 25 articles\nthings: 21 articles"}
     assert _admitted(pile, Choices([["c1", "c2"], ["c3"]]), Applied(accepted=["c1", "c2", "c3"])) == {
-        "mark": "done", "text": "Accepted 2 articles for parts collection: its curator makes them as the build runs"}
+        "mark": "done", "text": "Made 2 articles for parts collection"}
     assert _admitted(pile, one_each, Applied()) == {}
 
 
@@ -325,9 +323,9 @@ def test_a_first_run_hands_its_screen_each_step_in_order_and_changes_nothing_it_
     ended = [e.key for e in events if e.stage == "discover" and e.kind == "end" and e.mark]
     assert queued and ended[:len(queued)] == queued  # round 1's each resolves, in the round's order
     read = next(e for e in events if e.stage == "read" and e.kind == "end")
-    assert read.total == 6 and any(e.stage == "check" and e.kind == "end" and e.total == 6 for e in events)
+    assert read.total == 0 and any(e.stage == "check" and e.kind == "end" and e.total == 5 for e in events)  # all 5 past the preview
     approved = next(e for e in events if e.stage == "approve" and e.kind == "end")
-    assert approved.mark == "done" and approved.text.startswith("Accepted ")
+    assert approved.mark == "done" and approved.text.startswith("Made ")
 
 
 # ---- the end of a run on a terminal ----------------------------------------------------------------------------------
@@ -408,7 +406,8 @@ def test_what_waits_for_the_person_is_what_the_last_line_names_and_nothing_follo
         return settled(pile, {r.id for r in pile.rows() if r.name in ("Alder Works", "Initech")})
 
     screen, out, _ = still()
-    admits = [*ADMITS[:2], ("admit", {"record": {"source": "crm", "id": "001C"}, "reason": "One call.", "group": "you own (crm)"})]
+    admits = [*ADMITS[:2], ("admit", {"article": "things/initech", "frontmatter": {"title": "Initech", "identity": {"domain": ["initech.example"], "name": ["Initech"]}},
+                                      "reason": "One call. (you own (crm))"})]
     with open_it(lay_out_workspace(tmp_path), Script({"things/curator": admits})) as workspace:
         cli._print_first_run(run(workspace, on=screen, choose=choose), workspace, screen=screen)
     shown = screen_of(out.getvalue()).split("\n")
@@ -419,7 +418,7 @@ def test_what_waits_for_the_person_is_what_the_last_line_names_and_nothing_follo
     screen(Progress("build", "start"))
     screen(Progress("build", "end"))
     failed = SimpleNamespace(applied=[], quit=False, result=PassResult(failed={"things/a": "a model error"}), lines=[],
-                             after=["1 more is waiting."])
+                             after=["1 more is waiting."], ending=[])
     with pytest.raises(SystemExit):
         cli._print_first_run(failed, screen=screen)
     assert "cerebro: warning: 1 more is waiting." in screen_of(out.getvalue()).split("\n")
@@ -433,7 +432,7 @@ def test_ctrl_c_during_a_first_run_says_one_line_and_exits_130_with_no_traceback
     from cerebro.app import Cerebro
 
     root = tmp_path / "w"
-    assert CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1", "--timezone", "UTC"]).exit_code == 0
+    assert CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1", "--timezone", "UTC"]).exit_code == 0
     monkeypatch.setattr(cli, "open_workspace", lambda path: Cerebro(path, trusted=True))
 
     def stopped(*args: object, **kwargs: object) -> None:
@@ -519,7 +518,7 @@ def test_inside_init_the_run_stands_apart_from_the_walks_summaries_by_a_blank_li
     from cerebro.app import Cerebro
 
     root = tmp_path / "w"
-    assert CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1", "--timezone", "UTC"]).exit_code == 0
+    assert CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1", "--timezone", "UTC"]).exit_code == 0
     monkeypatch.setattr(cli, "open_workspace", lambda path: Cerebro(path, trusted=True))
     screen, out, _ = still()
     monkeypatch.setattr(cli, "_first_run_screen", lambda workspace, plain, **kwargs: screen)
@@ -538,13 +537,10 @@ def test_inside_init_the_run_stands_apart_from_the_walks_summaries_by_a_blank_li
     assert "Reading sources" in drawn
 
 
-# ---- the late list --------------------------------------------------------------------------------------------------
+# ---- the build ------------------------------------------------------------------------------------------------------
 
 
-def test_the_late_list_opens_under_the_builds_region_drawn_a_last_time_with_its_own_warnings_under_its_rows(
-        ) -> None:
-    # a run: the region's finish draws it a last time, whole, with a blank line, and only
-    # then does the late curator's list open, under it, with its own header and nothing more
+def test_the_builds_region_drawn_a_last_time_keeps_its_own_warnings_under_its_rows() -> None:
     screen, out, clock = still()
     screen(Progress("build", "start"))
     screen(Progress("compile", "open", total=2))
@@ -556,19 +552,10 @@ def test_the_late_list_opens_under_the_builds_region_drawn_a_last_time_with_its_
     clock[0] = 4.0
     screen(Progress("agents", "end", "things/curator", mark="done", text="proposed 2", cost="$0.0000"))
     screen(Progress("build", "end", why="parts/writer on parts/gamma: Summary: dropped one: it cites nothing"))
-    screen.settle()  # the list takes the screen
-    shown = screen_of(out.getvalue() + "Working set proposal")
-    assert not re.search(r"[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]", shown)  # nothing turns as the list opens
-    assert shown.endswith("1 of 1 complete • 0 in flight • 4s\n\nWorking set proposal")
+    screen.close(["parts/writer on parts/gamma: Summary: dropped one: it cites nothing"])  # the run's end
+    shown = screen_of(out.getvalue())
     assert "    Summary: dropped one: it cites nothing" in shown  # the build's own warning, under its own row
-    assert "delta" not in shown  # nothing moved: no line for a fresh article
-    # a later build's region, or the run's end, does not take the first build's warnings again
-    screen(Progress("build", "start"))
-    screen(Progress("compile", "open", total=1))
-    screen(Progress("compile", "end", "parts/gamma", mark="done", text="articles/parts/gamma.md"))
-    threaded = screen.close(["parts/writer on parts/gamma: Summary: dropped one: it cites nothing"])
-    assert threaded == {"parts/writer on parts/gamma: Summary: dropped one: it cites nothing"}
-    assert screen_of(out.getvalue()).count("dropped one") == 1
+    assert shown.count("dropped one") == 1 and "delta" not in shown  # once, and no line for a fresh article
 
 
 
@@ -584,7 +571,7 @@ def test_inside_init_the_approval_goes_under_the_lists_last_frame_and_leaves_it_
     from cerebro.tree import Group, Row
 
     root = tmp_path / "w"
-    assert CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1", "--timezone", "UTC"]).exit_code == 0
+    assert CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1", "--timezone", "UTC"]).exit_code == 0
     monkeypatch.setattr(cli, "open_workspace", lambda path: Cerebro(path, trusted=True))
     stream = Terminal()
     p = Printer(stream, stream, getenv=env(TERM="xterm-256color").get, dark=True, width=lambda: 100,
@@ -618,34 +605,3 @@ def test_a_curator_of_no_collection_with_nothing_to_propose_keeps_the_bare_line(
     assert screen_of(out.getvalue()) == "✓ Nothing new  0.0s"
 
 
-@pytest.mark.parametrize(("curators", "line"), [
-    (1, "One more list: a curator that could not propose before the build proposes now."),
-    (2, "One more list: curators that could not propose before the build propose now.")])
-def test_a_late_list_is_announced_under_the_finished_region(curators: int, line: str) -> None:
-    screen, out, _ = still()
-    screen(Progress("build", "start"))
-    screen(Progress("compile", "open", total=1))
-    screen(Progress("compile", "end", "parts/gamma", mark="done", text="articles/parts/gamma.md"))
-    screen(Progress("build", "end"))
-    screen(Progress("late", "open", total=curators))
-    screen.say(line)  # the run says it too, for a screen that prints its lines: this one shows it once
-    assert screen_of(out.getvalue()).endswith(f"1 of 1 complete • 0 in flight • 0s\n\n{line}")
-
-
-def test_off_a_live_screen_the_run_says_the_line_just_before_the_late_list(tmp_path: Path) -> None:
-    sys.path.insert(0, str(CHECKS))
-    from live_first_run import stand_in
-
-    from cerebro import first_run
-    from cerebro.first_run import Choices, late_line
-
-    said: list[str] = []
-
-    def choose(pile: Any) -> Any:
-        said.append(f"<list late={pile.late}>")
-        return Choices.starter(pile)
-
-    out = first_run.run(stand_in(tmp_path / "a"), choose=choose, say=said.append)
-    assert out is not None and out.late is not None
-    assert said[said.index("<list late=True>") - 1] == late_line(len(out.late.lists))
-    assert said.count(late_line(1)) + said.count(late_line(2)) == 1  # not above the first list

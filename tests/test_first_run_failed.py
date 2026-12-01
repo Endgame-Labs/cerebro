@@ -65,7 +65,7 @@ def test_a_first_run_where_every_curator_failed_fails_keeps_no_session_and_asks_
         assert workspace.store.state(KEY) is None  # no session, decided or not
         assert in_first_run(workspace)
         assert workspace.store.query("digests") == [] and _articles(root) == []  # nothing built, no article written
-        assert not any(line.startswith(("Nothing to propose", "Nothing approved")) for line in out.lines)
+        assert not any(line.startswith(("Nothing to propose", "Nothing approved")) for line in [*out.lines, *out.ending])
         script.failing = set()  # the key is set: the next run asks the curators again, and they propose
         script.calls = {"things/curator": [by_record("T1")], "parts/curator": []}
         again = run(workspace, choose=Choices.starter, say=said.append)
@@ -97,7 +97,7 @@ def test_a_failure_or_an_articles_title_kept_before_its_value_was_saved_as_a_sec
     from cerebro.article import Identity
 
     secrets = FakeSecrets()
-    linked = ("admit", by_record("T1")[1] | {"fields": {"linked": ["things/thing-x"]}})  # a row under that article
+    linked = ("admit", by_record("T1")[1] | {"frontmatter": {"linked": ["things/thing-x"]}})  # a row under that article
     script = Failing({"parts/curator"}, RuntimeError(f"the provider said {VALUE}"), {"things/curator": [linked]})
     with open_it(lay_out_workspace(tmp_path), script, secrets=secrets) as workspace:
         run(workspace, choose=None, say=lambda line: None)  # the list waits, and the failure is kept with it

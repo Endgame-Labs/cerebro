@@ -17,6 +17,7 @@ from typing import Any
 
 import anyio
 import pytest
+from conftest import keyed
 from mcp import Client
 from mcp.types import Implementation
 
@@ -31,7 +32,8 @@ models:
   decision: { provider: fireworks, model: rune }
   compilation: { provider: fireworks, model: glm-5p3, effort: high }
 budget:
-  daily_usd: 20
+  extraction_daily_usd: 20
+  compilation_daily_usd: 20
 """
 
 # Modelled on the gtm template's agents/reports/pipeline.md: one fixed article, written on a schedule.
@@ -82,13 +84,13 @@ def make_workspace(root: Path) -> Path:
 
 LOCAL = """\
 kind: files
-window: { behind: all }
+default_window: all
 select:
   - glob: "local/**/*.md"
     extract: facts
 """
 MAIL_SOURCE = LOCAL.replace("local/**/*.md", "mail/*.md")
-REAL_SETTINGS = SETTINGS.replace("budget:\n  daily_usd: 20", "budget:\n  compilation_daily_usd: 20\nstore:\n  path: data/cerebro.sqlite"
+REAL_SETTINGS = SETTINGS.replace("budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20", "budget:\n  compilation_daily_usd: 20\nstore:\n  path: data/cerebro.sqlite"
                                  "\nschedule:\n  articles: 0   # a changed article is rewritten on the next pass")
 # Modelled on the gtm template's agents/accounts/subagents/overview.md: a query of facts by source in a window.
 REAL_WEEKLY = WEEKLY.replace("  - query: { from: facts, source: notes }   # the facts of every note",
@@ -101,7 +103,7 @@ NOW = datetime(2026, 11, 17, 9, tzinfo=UTC)  # the one time the real pieces read
 def note(root: Path, path: str, days_ago: int, text: str) -> None:
     day = (NOW - timedelta(days=days_ago)).date().isoformat()
     (root / path).parent.mkdir(parents=True, exist_ok=True)
-    (root / path).write_text(f"Date: {day}\n\n{text}\n")
+    (root / path).write_text(f"Date: {day}\nProject: Launch\n\n{text}\n")
 
 
 def real_workspace(root: Path) -> Path:
@@ -114,6 +116,7 @@ def real_workspace(root: Path) -> Path:
     note(root, "local/kickoff.md", 2, "The launch review moved to March 3.\n\nVega leads the review.")
     note(root, "local/budget.md", 1, "The launch budget is set at 40 hours a week.")
     note(root, "mail/newsletter.md", 1, "A newsletter nobody asked for.")
+    keyed(root, "projects/launch", {"project": ["Launch"]})  # an article with the notes' key, so a pass reads them
     return root
 
 
@@ -123,7 +126,7 @@ async def over_mcp(workspace: Cerebro) -> list[Any]:
         return [names, await client.call_tool("find", {"name": "Weekly"}),
                 await client.call_tool("query", {"from": "facts", "window": "last_30_days"}),
                 await client.call_tool("read", {"ids": ["reports/weekly", "reports/none"]}),
-                await client.call_tool("read", {"ids": ["local/kickoff.md"], "about": "vega"}),
+                await client.call_tool("read", {"ids": ["local/kickoff.md"], "matching": "vega"}),
                 await client.call_tool("query", {"from": "reports"})]
 
 
@@ -166,14 +169,15 @@ def test_one_pass_on_the_real_pieces_compiles_an_article_an_outside_agent_reads_
         assert workspace.query(Caller("you", "person"), "spend", {"layer": "compilation"}).count == 1
 
         names, find, window, read, about, query = anyio.run(over_mcp, workspace)
-        assert sorted(names) == ["decide", "find", "query", "read", "retract", "tell"]
+        assert sorted(names) == ["admit", "archive", "decide", "edit", "find", "merge", "query", "read", "retract", "split",
+                                "tell"]
         assert find.structured_content["matches"][0] == "reports/weekly"
         assert window.structured_content["count"] == 4
         served = read.structured_content
         assert served["missing"] == ["reports/none"] and served["articles"][0]["id"] == "reports/weekly"
         assert all(f"[^{c.id}]" in served["articles"][0]["text"] for c in summary.citations)
         assert served["articles"][0]["compiled_at"] and "facts_since_written" not in served["articles"][0]
-        assert [f["text"] for f in about.structured_content["facts"]] == ["Vega leads the review."]
+        assert about.structured_content["facts"][0]["text"] == "Vega leads the review."
         assert [a["id"] for a in query.structured_content["items"]] == ["reports/weekly"]
         logged = [(row.data["tool"], row.data["result"], row.data["caller"]) for row in workspace.store.rows("mcp-requests")]
         assert logged == [("find", "hit", "mcp"), ("query", "hit", "mcp"), ("read", "hit", "mcp"),
@@ -278,7 +282,7 @@ def test_an_mcp_tool_in_extensions_is_served_beside_the_six(tmp_path: Path) -> N
 
     with Cerebro(root, trusted=True, agent_run=PydanticRun.scripted(summarize)) as workspace:
         names, reply = anyio.run(call, workspace)
-    assert "note" in names and len(names) == 7
+    assert "note" in names and len(names) == 12
     assert reply.structured_content == {"kept": "the review moved"}
 
 

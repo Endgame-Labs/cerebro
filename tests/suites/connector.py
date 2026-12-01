@@ -116,13 +116,11 @@ def test_a_cursor_the_source_did_not_give_is_refused_as_one(connector: Connector
         connector.list(since="not-a-cursor-this-source-gave")
 
 
-def test_a_listing_keeps_the_keys_collection_and_extraction_the_runner_reads(connector: Connector,
-                                                                              held: list[Record]) -> None:
+def test_a_listing_keeps_the_keys_and_extraction_the_runner_reads(connector: Connector, held: list[Record]) -> None:
     listed = {r.id: r for r in every_page(connector).records}
     for record in held:
         whole = connector.get(record.id)
-        assert (listed[record.id].keys, listed[record.id].into, listed[record.id].extract) == (
-            whole.keys, whole.into, whole.extract)
+        assert (listed[record.id].keys, listed[record.id].extract) == (whole.keys, whole.extract)
 
 
 @pytest.mark.parametrize("question", ["no-such-question", "", "https://crm.example/api"])

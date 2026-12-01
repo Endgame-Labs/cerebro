@@ -40,7 +40,7 @@ wheels = [
 
 [[package]]
 name = "cerebro"
-version = "0.1.4"
+version = "0.1.5"
 source = { editable = "." }
 dependencies = [
     { name = "click" },
@@ -72,7 +72,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "click", specifier = "==8.5.1" },
-    { name = "factoid", specifier = "==0.1.30" },
+    { name = "factoid", specifier = "==0.1.34" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "keyring", specifier = ">=25.7.0" },
     { name = "markdown-it-py", specifier = "==4.3.0" },
@@ -511,7 +511,7 @@ wheels = [
 
 [[package]]
 name = "factoid"
-version = "0.1.30"
+version = "0.1.34"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -520,9 +520,9 @@ dependencies = [
     { name = "numpy" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c4/41/b04ab1c76b68625098be469a20bfcea54d257419da82b8208122302d967b/factoid-0.1.30.tar.gz", hash = "sha256:5fb0cee4b04fe56107c35f46ecd96b9e609f688341d8533d679dc459bb0dae29", size = 222551, upload-time = "2026-11-27T09:20:56.741Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/66/d2/f65a2764de0a927f5f20df5be4f52ad364a5b5906123491b7f039b9e2b29/factoid-0.1.34.tar.gz", hash = "sha256:57dbfa6e42cc7d4773f16fb50aa3ae8edb8d96a691275040e299643ae38223f4", size = 238974, upload-time = "2026-11-30T21:49:19.01Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/fc/1f/d6a895d28c0b6082e9c90c93143fd8bff1d3ae5d9432553631bf84c6a12d/factoid-0.1.30-py3-none-any.whl", hash = "sha256:859754ddd8f592f25ad1acc5840177d6bae97532d03b01783784479e0c497f9d", size = 171777, upload-time = "2026-11-27T09:20:55.539Z" },
+    { url = "https://files.pythonhosted.org/packages/b8/95/a573a7201e3fd1d1a07050dd9486e8fc1e6fd2b6d8b30bb99e12377ad27e/factoid-0.1.34-py3-none-any.whl", hash = "sha256:9e05c798cc1f94ed09eb152808cc591fa00d9c912947d27a7b2b70f8dd4aef3f", size = 178188, upload-time = "2026-11-30T21:49:17.588Z" },
 ]
 
 [[package]]

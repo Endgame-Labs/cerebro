@@ -122,13 +122,15 @@ class NewFile:
 
 # -- init -----------------------------------------------------------------------------------------------------------
 
-DAILY_USD = 50  # the daily cap init writes when no answer gives one
+DAILY_USD = 25  # each job's daily cap init writes when no answer gives one
+CAPPED = (("extraction", "fact extraction"), ("compilation", "article compilation"))  # the caps init asks for
 
 
-def settings_text(daily_usd: float | None = DAILY_USD, timezone: str | None = None, workspace_id: str | None = None) -> str:
-    """The `settings.yaml` init writes: the workspace's id if given, the default models by job, the daily budget, and
-    the time zone if given."""
-    lines = ["# The models by job, the daily budget, and the time zone. AGENTS.md says what the rest of the folder is."]
+def settings_text(extraction_usd: float | None = DAILY_USD, compilation_usd: float | None = DAILY_USD,
+                  timezone: str | None = None, workspace_id: str | None = None) -> str:
+    """The `settings.yaml` init writes: the workspace's id if given, the default models by job, each job's daily
+    budget given, and the time zone if given."""
+    lines = ["# The models by job, the daily budgets, and the time zone. AGENTS.md says what the rest of the folder is."]
     if workspace_id:
         lines.append(f"id: {workspace_id}   # opens this workspace's secrets store, as cerebro secrets set uses it; one id, one "
                      "folder")
@@ -136,9 +138,12 @@ def settings_text(daily_usd: float | None = DAILY_USD, timezone: str | None = No
     for job, spec in DEFAULTS.items():
         effort = f", effort: {spec.effort}" if spec.effort else ""
         lines.append(f"  {job}: {{ provider: {spec.provider}, model: {spec.model}{effort} }}")
-    if daily_usd is not None:
-        amount = int(daily_usd) if float(daily_usd).is_integer() else daily_usd
-        lines += ["budget:", f"  daily_usd: {amount}   # model calls stop for the day past this"]
+    given = [(layer, job, usd) for (layer, job), usd in zip(CAPPED, (extraction_usd, compilation_usd), strict=True)
+             if usd is not None]
+    lines += ["budget:"] if given else []
+    for layer, job, usd in given:
+        lines.append(f"  {layer}_daily_usd: {int(usd) if float(usd).is_integer() else usd}   # {job} stops for the day "
+                     "past this")
     if timezone:
         lines.append(f"timezone: {timezone}")
     return "\n".join(lines) + "\n"
@@ -180,6 +185,19 @@ def check_email(email: str) -> str:
 
 _NAMED = {"\n": "a newline", "\r": "a carriage return", "\t": "a tab", "\u2028": "a line separator (U+2028)",
           "\u2029": "a paragraph separator (U+2029)"}
+
+
+MOST_DAYS = 36500  # a hundred years: a date that far back is one every clock can hold
+
+
+def check_days(text: str) -> int:
+    """The days a first run previews, as init takes them from its question or `--preview-days`: a whole number from 1
+    to `MOST_DAYS`. Raises ScaffoldError with what to write."""
+    text = str(text).strip()
+    if not re.fullmatch(r"[0-9]+", text) or not 1 <= int(text) <= MOST_DAYS:
+        raise ScaffoldError(f"{text!r} is no count of days for the first run's preview: write a whole number from 1 "
+                            f"to {MOST_DAYS}, such as 14")
+    return int(text)
 
 
 def check_text(what: str, text: str) -> str:
@@ -290,6 +308,11 @@ def _bundled_files(template: str | None) -> dict[str, Traversable]:
     return out
 
 
+def has_curator(template: str | None) -> bool:
+    """Whether the workspace init makes with `template` has a curator, which a first run needs."""
+    return any(re.fullmatch(r"agents/[^/]+/curator\.md", path) for path in _bundled_files(template))
+
+
 def workspace_id(root: Path) -> str:
     """A new id for the workspace in `root`: its folder's name as letters, digits and dashes, then six random hex
     digits, so two workspaces whose folders share a name never share an id."""
@@ -313,21 +336,25 @@ def new_id(root: Path) -> tuple[str, str]:
     return old, fresh
 
 
-def check_answers(daily_usd: float | None, timezone: str | None) -> None:
-    """The budget and the zone checked by the rule the workspace loads them by, before any question,
+def check_answers(extraction_usd: float | None, compilation_usd: float | None, timezone: str | None) -> None:
+    """The budgets and the zone checked by the rule the workspace loads them by, before any question,
     so a flag's bad answer is refused before anything is asked. Raises ScaffoldError naming the flag."""
-    _settings(daily_usd, timezone)
+    _settings(extraction_usd, compilation_usd, timezone)
 
 
-def _settings(daily_usd: float | None, timezone: str | None, workspace_id: str | None = None) -> str:
+def _settings(extraction_usd: float | None, compilation_usd: float | None, timezone: str | None,
+              workspace_id: str | None = None) -> str:
     """The settings text, each answer checked by the rule Cerebro loads it by, so a refusal names its flag."""
-    for flag, check in (("--daily-usd", lambda: read_caps({"budget": {"daily_usd": daily_usd}})),
+    for flag, check in (("--extraction-daily-usd",
+                         lambda: read_caps({"budget": {"extraction_daily_usd": extraction_usd}})),
+                        ("--compilation-daily-usd",
+                         lambda: read_caps({"budget": {"compilation_daily_usd": compilation_usd}})),
                         ("--timezone", lambda: zone_of({"timezone": timezone}))):
         try:
             check()
         except CerebroError as error:
             raise ScaffoldError(f"{flag}: {error}") from None
-    text = settings_text(daily_usd, timezone, workspace_id)
+    text = settings_text(extraction_usd, compilation_usd, timezone, workspace_id)
     check_settings(read_yaml(text)[0])
     return text
 
@@ -502,7 +529,8 @@ def _gitignore(path: Path) -> list[str]:
     return added
 
 
-def init(root: Path, *, template: str | None = None, daily_usd: float | None = DAILY_USD, timezone: str | None = None,
+def init(root: Path, *, template: str | None = None, extraction_usd: float | None = DAILY_USD,
+         compilation_usd: float | None = DAILY_USD, timezone: str | None = None,
          domains: Iterable[str] = (), environ: Mapping[str, str] | None = None,
          command: str = "cerebro", name: str = "", email: str = "", org: str = "") -> Initialized:
     """Create a workspace in `root`, creating the folder if needed. On a failure part way, what it wrote is removed.
@@ -516,7 +544,7 @@ def init(root: Path, *, template: str | None = None, daily_usd: float | None = D
     if (name or email) and os.path.lexists(root / "profile.md"):
         raise ScaffoldError(f"profile.md is already in {root}, and init never overwrites a file: move it aside, or init "
                             "another folder")
-    settings = _settings(daily_usd, timezone, workspace_id(root))
+    settings = _settings(extraction_usd, compilation_usd, timezone, workspace_id(root))
     guessed, guess_domain = org_guess(email)
     own = own_domains(domains) or ([guess_domain] if guess_domain else [])
     named = _scalar(org) if org else _scalar(guessed) + PLACEHOLDER if guessed else ""
@@ -586,15 +614,15 @@ fact. If facts disagree, say so and cite both. Leave out anything you cannot
 cite.
 """
 OUTPUT = "\n# Output\n\n## Summary\n"
-FACTS = "evidence:\n  - facts: { window: last_90_days }   # the article's facts from the last 90 days\n"
+FACTS = ("evidence:\n  - facts: { about: this, window: last_90_days }   # the facts that carry the article's keys, "
+         "from the last 90 days\n")
 MANUAL = "heartbeat: [manual]   # try it with agents run, then set [change] once it reads well\n"
 SUBAGENTS_HINT = ("# subagents: [overview]   # files under subagents/ beside this one, each returns one part; "
                   "leave it out to write the whole article\n")
 CURATOR = """---
 authority: {{ admit: false, archive: false, merge: false, split: false }}   # what this curator does on its own; a kind set false, or left out, waits for you in cerebro review
 evidence:
-  - query: {{ from: facts, window: last_90_days }}   # what the sources say, to admit from
-  - held: {{}}   # the records your sources hold for {collection}, newest first
+  - query: {{ from: facts, source: [local], window: last_30_days }}   # what your notes said lately, to admit from: name each source it should read
 heartbeat: [manual]   # try it with agents run, then set [change, daily] once it reads well
 ---
 

@@ -64,12 +64,11 @@ class Workspace:
         monkeypatch.setattr(cli, "_asking", lambda: True)
         monkeypatch.setattr(Cerebro, "weighs_nothing", lambda self, agent: False)  # its scripted calls stand in
 
-    def write(self, collection: str, line: str, held: bool = False) -> None:
-        """The curator file of `collection`, with `held` its held line, where another curator's proposal reaches it."""
+    def write(self, collection: str, line: str) -> None:
+        """The curator file of `collection`."""
         (self.root / "agents" / collection).mkdir(parents=True, exist_ok=True)
-        text = CURATOR.format(line=f"{line}\n" if line else "", collection=collection)
         (self.root / "agents" / collection / "curator.md").write_text(
-            text.replace("heartbeat:", "  - held: {}\nheartbeat:") if held else text)
+            CURATOR.format(line=f"{line}\n" if line else "", collection=collection))
 
     def clock(self) -> datetime:
         return datetime.now(UTC) + self.ahead
@@ -126,9 +125,10 @@ def test_with_no_line_an_admit_an_archive_and_a_merge_each_wait_for_a_person(tmp
                                                                              monkeypatch: pytest.MonkeyPatch) -> None:
     space = Workspace(tmp_path, monkeypatch)
     space.admitted("Alder", "Alder Works", "Birch")
-    space.curate(("admit", {"name": "Cedar", "reason": "Cedar came up in two notes"}),
-                 ("archive", {"article": "Birch", "reason": "no activity since spring"}),
-                 ("merge", {"article": "Alder", "other": "Alder Works", "reason": "one thing"}))
+    space.curate(("admit", {"article": "things/cedar", "frontmatter": {"title": "Cedar"},
+                            "reason": "Cedar came up in two notes"}),
+                 ("archive", {"article": "things/birch", "reason": "no activity since spring"}),
+                 ("merge", {"article": "things/alder", "other": "things/alder-works", "reason": "one thing"}))
     for tool in ("admit", "archive", "merge"):
         (reply,) = space.replies(tool)
         assert "'note': 'waits for a caller, in p_" in reply
@@ -142,11 +142,12 @@ def test_with_no_line_a_split_waits_for_a_person(tmp_path: Path, monkeypatch: py
     space = Workspace(tmp_path, monkeypatch)
     space.admitted("Alder", "Alder Works")
     space.write("things", "authority: { merge: true }")  # its own merge lands, so no caller's decision guards it
-    space.curate(("merge", {"article": "Alder", "other": "Alder Works", "reason": "one thing"}))
+    space.curate(("merge", {"article": "things/alder", "other": "things/alder-works", "reason": "one thing"}))
     assert "merged" in space.replies("merge")[0]
     space.write("things", "")
     space.later()
-    space.curate(("split", {"article": "Alder Works", "reason": "two things after all"}))
+    space.curate(("split", {"article": "things/alder", "into": [{"article": "things/alder-works"}],
+                            "reason": "two things after all"}))
     (reply,) = space.replies("split")
     assert "'note': 'waits for a caller, in p_" in reply
     assert [row["kind"] for row in space.waiting()] == ["article.split"]
@@ -156,12 +157,14 @@ def test_after_its_first_run_a_curator_is_shown_what_waits_and_an_admit_of_it_is
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     space = Workspace(tmp_path, monkeypatch)
     space.admitted("Alder", "Birch")
-    space.curate(("admit", {"name": "Cedar Works", "reason": "Cedar came up in two notes", "domain": ["cedar.example"]}),
-                 ("archive", {"article": "Birch", "reason": "no activity since spring"}))
+    space.curate(("admit", {"article": "things/cedar-works", "frontmatter": {"title": "Cedar Works", "identity": {"domain": ["cedar.example"]}},
+                            "reason": "Cedar came up in two notes"}),
+                 ("archive", {"article": "things/birch", "reason": "no activity since spring"}))
     filed = len(space.rows())
     space.later()
     # another name, the same domain: the one that waits, matched by its domain
-    space.curate(("admit", {"name": "Cedar Co", "reason": "named again", "domain": ["cedar.example"]}))
+    space.curate(("admit", {"article": "things/cedar-co", "frontmatter": {"title": "Cedar Co", "identity": {"domain": ["cedar.example"]}},
+                            "reason": "named again"}))
     opening = space.model.prompts[-1]
     assert "Waiting for a caller" in opening and "- Cedar Works, domain cedar.example, filed " in opening
     assert "Also waiting for a caller" in opening and "archive things/birch, by things/curator" in opening
@@ -171,7 +174,8 @@ def test_after_its_first_run_a_curator_is_shown_what_waits_and_an_admit_of_it_is
 
 def test_a_curator_in_its_first_run_is_shown_nothing_waiting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     space = Workspace(tmp_path, monkeypatch)
-    space.curate(("admit", {"name": "Alder", "reason": "Alder came up in two notes"}))  # filed in proposal mode
+    space.curate(("admit", {"article": "things/alder", "frontmatter": {"title": "Alder"},
+                            "reason": "Alder came up in two notes"}))  # filed in proposal mode
     assert [row["target"] for row in space.waiting()] == ["things/alder"]
     space.later()
     space.curate()

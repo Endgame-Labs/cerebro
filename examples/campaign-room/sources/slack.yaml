@@ -1,0 +1,11 @@
+# The #marketing Slack channel, exported one message a line. A message carries no campaign or competitor key, so the
+# reports read it by source, by time or by what it discusses.
+kind: files
+ingest: last_30_days
+default_window: last_30_days
+select:
+  - glob: "slack/marketing.jsonl"
+    rows: jsonl
+    id: "{row.id}"
+    at: "{row.posted}"
+    extract: facts

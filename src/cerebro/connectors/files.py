@@ -5,8 +5,8 @@ its id and url are its path, relative to the workspace's folder or `~/` under th
 to one machine lands in a fact. Its revision is a hash of its bytes, so it changes when the content does and not
 when a sync client touches the file. Its time is its `Date:` line, or the entry's `at:`, never the file's
 modification time. Its keys are its header lines, such as `Topic: Apollo` near the top, each under its own word,
-lower case, as written: they are what can bind it to an article. Its body is the file's text without those header
-lines, since they give its time and keys and say nothing of their own: a fact is never made of them. A record moves
+lower case, as written, its entry's `identity:` keys, and its `{path}` under `file`, a row's its file's: an article
+with one of them reads its facts. Its body is the file's text without those header lines, since they give its time and keys and say nothing of their own: a fact is never made of them. A record moves
 when its file moves.
 
 An entry with `rows: csv`, `jsonl` or `json` makes one record of each row of each file it matches:
@@ -50,7 +50,7 @@ import os
 import re
 import stat
 import zlib
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -58,13 +58,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, quote_plus
 
-from ..clock import pinned, system_clock
+from ..clock import system_clock
 from ..connector import (
     Connector,
     CursorError,
     Listing,
     Ours,
-    QuestionError,
     Record,
     RecordNotFound,
     address_keys,
@@ -78,10 +77,9 @@ from .questions import Text, asked
 
 __all__ = ["CursorError", "FilesConnector", "content", "header_lines"]
 
-SOURCE_KEYS = ("extract", "window", "select", "notes", "freshness")
-REFUSED_KEYS = {"into": "a files record lands by its select entry's into, never by a top-level one: "
-                        "move it onto each entry, as select: [{ glob: \"notes/*.md\", into: things }]"}
-SELECT_KEYS = ("glob", "extract", "rows", "id", "url", "into", "identity", "fields", "at")
+SOURCE_KEYS = ("extract", "ingest", "default_window", "select", "notes", "refresh")
+INGEST = DEFAULT_WINDOW = ("all",)  # what you drop into a folder you mean to read
+SELECT_KEYS = ("glob", "extract", "rows", "id", "url", "identity", "fields", "at")
 TEXT_TYPES = (".md", ".markdown", ".txt")
 QUOTE_IN_VALUE = 'a quote in a value that is not quoted (quote the value and double the quote: "a ""b"" c")'
 AFTER_QUOTE = "text after a value's closing quote (put a comma after the quote, or double a quote inside the value)"
@@ -97,13 +95,15 @@ _TEMPLATE = re.compile(r"\{([^{}]*)\}")
 _PATH_SAFE = "$&+:=@"  # what a path segment of a url keeps unescaped, past letters, digits and -._~
 # The question a curator may ask the source with `ask`, with the params it takes.
 QUESTIONS = {
-    "header_values": "one row for each value of the header line `word`, such as topic, in the files the source "
-                     "reads, the same in any case, with how many files carry it and their first and last date, the "
-                     "most files first; params: word (required)",
-    "notes": "one row for each value of the header line `each` in the files the source reads, the same in any case, "
-             "with the values of the header line `with` in the files that carry it, the line as written when it "
-             "gives an address beside a name, how many files carry it and their first and last date, the most files "
-             "first; params: each and with, the source file's notes: words when left out",
+    "header_values": "one row for each value of the header line `word`, such as topic, in every file the source "
+                     "selects, whatever its date, the same in any case, with how many files carry it and their first "
+                     "and last date, the value of the newest file first; params: word (required)",
+    "notes": "one row for each value of the header line `each` in every file the source selects, whatever its date, "
+             "the same in any case, with the values of the header line `with` in the files that carry it, the line "
+             "as written when it gives an address beside a name, how many files carry it and their first and last "
+             "date, the most files first; with no `each`, one row for each file, or each that carries `with`, the "
+             "newest first, its id the path its file key holds, with that line's values and the file's date; params: "
+             "each and with, the source file's notes: words when left out",
 }
 TAKES = {"header_values": {"word": Text("topic", required=True, what="the header line to read")},
          "notes": {"each": Text("topic", what="the header line each row is a value of"),
@@ -748,10 +748,9 @@ class FilesConnector(Connector):
         self.page_size = max(1, page_size)
         self.max_bytes = max_bytes
         self.now = now or system_clock
-        self.behind = source.behind()
+        self.depth = source.depth()
         self.notes = _notes(source)
-        config = json.dumps([asdict(source.window), source.extract, [asdict(e) for e in source.select]],
-                            sort_keys=True)
+        config = json.dumps([source.extract, [asdict(e) for e in source.select]], sort_keys=True)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
         self.settle: timedelta | None = None  # under serve: a file is read once left alone this long
         self.unsettled_until: datetime | None = None  # after a listing: when the first file it left will have settled
@@ -912,12 +911,11 @@ class FilesConnector(Connector):
             self._ours = read_ours(self.root)
         return self._ours
 
-    def _parties(self, keys: dict[str, list[str]], fields: dict[str, Any], identity: Collection[str] = ()) -> list[str]:
+    def _parties(self, keys: dict[str, list[str]], fields: dict[str, Any]) -> None:
         """Read the parties each header line names by address: the line keeps their names, each address outside
         your side adds its `email` and `domain` keys, and the names of your own people go to the `ours` field, so
         the record can say who on it is yours. A line of names alone stays as written: nothing is guessed from a
-        name. Gives the keys the parties added that the record only carries, those the entry's `identity` does not
-        name: they point at the parties, and never name the record."""
+        name."""
         outside: list[str] = []
         mine: list[str] = []
         for word, values in keys.items():
@@ -940,7 +938,6 @@ class FilesConnector(Connector):
             keys[key] = list(dict.fromkeys([*keys.get(key, []), *values]))
         if mine:
             fields["ours"] = list(dict.fromkeys(mine))
-        return [key for key in added if key not in identity]
 
     def _record(self, file: _File, text: str, revision: str, said: _Said,
                 mask: Callable[[str], str]) -> Record | None:
@@ -961,14 +958,12 @@ class FilesConnector(Connector):
         self._written[file.id] = {word: {read[0]: " ".join(value.split()) for value in values
                                          if (read := parties(value, self.ours)) is not None and read[0]}
                                   for word, values in keys.items()}
-        carried = self._parties(keys, fields, file.entry.identity)
-        if file.entry.into:  # a file that lands in a collection: its header lines name what it hangs off, not it
-            carried = [key for key in keys if key not in file.entry.identity]
+        self._parties(keys, fields)
+        keys["file"] = [file.path]  # after the parties are read from the header lines: a path is no address
         _, at = self._time(written, file.path, None, said, mask, midnight=False)
         return Record(id=file.id, source=self.name, revision=revision, at=at, url=mask(url),
                       keys={k: [mask(v) for v in vs] for k, vs in keys.items()}, fields=_masked_fields(fields, mask),
-                      body=content(text, masked=True), extract=file.entry.extract or self.source.extract or "facts",
-                      into=file.entry.into, carried=carried)
+                      body=content(text, masked=True), extract=file.entry.extract or self.source.extract or "facts")
 
     @staticmethod
     def _time(written: str, path: str, line: int | None, said: _Said, mask: Callable[[str], str], *,
@@ -1003,7 +998,7 @@ class FilesConnector(Connector):
             if mask(id) != id:
                 said.bad(file.path, row.line, "its id holds a value the secrets store keeps, and the id is never shown")
                 return None
-            keys: dict[str, list[str]] = {}
+            keys: dict[str, list[str]] = {"file": [file.path]}
             fields: dict[str, Any] = {}
             for part, templates in (("identity", entry.identity), ("fields", entry.fields)) if full or fill else ():
                 for key, template in templates.items():
@@ -1019,12 +1014,11 @@ class FilesConnector(Connector):
             _, at = self._time(written, file.path, row.line, said, mask, midnight=True)
             url = self._fill_row(entry.url, file, row, url=True, mask=mask) if entry.url else \
                 f"{file.escaped}#L{row.line}"  # filled even for the index, so a row that indexes also lists
-            into = mask(self._fill_row(entry.into, file, row)) if entry.into else ""
             if not full:
                 return Record(id=id, source=self.name, revision=_row_revision(row), at=at)
             return Record(id=id, source=self.name, revision=_row_revision(row), at=at, url=mask(url), keys=keys,
                           fields=fields, body=mask(_row_text(row)) if body else None,
-                          extract=entry.extract or self.source.extract or "records", into=into)
+                          extract=entry.extract or self.source.extract or "records")
         except _NoColumn as error:
             raise SourceError(f"sources/{self.name}.yaml select[{file.index}]: {error}: name a column it has, or "
                               f"fix the file") from None
@@ -1106,7 +1100,7 @@ class FilesConnector(Connector):
         """Read every file once into an index, the window read by the clock and, with `now`, the settle time."""
         said, mask = _Said(), self._mask()
         clock = self.now()
-        floor = pinned(clock) - self.behind if self.behind is not None else None
+        floor = self.depth.reach(clock)[0]
         if now is not None:
             self.unsettled_until = None
         entries: dict[str, tuple[str, bool, _Spot]] = {}
@@ -1225,18 +1219,17 @@ class FilesConnector(Connector):
     questions = QUESTIONS
 
     def _current(self) -> list[Record]:
-        """Every record inside the window, without its body, a later record of an id winning."""
-        floor = pinned(self.now()) - self.behind if self.behind is not None else None
+        """Every record the source selects, whatever its date, without its body, a later record of an id winning."""
         records: dict[str, Record] = {}
         for record, _ in self._each(_Said(), self._mask(), full=True):
             records.pop(record.id, None)
             records[record.id] = record
-        return [record for record in records.values() if self._inside(record, floor)]
+        return list(records.values())
 
     def ask(self, question: str, params: Mapping[str, Any] | None = None, *, limit: int = 25) -> Listing:
-        """A curator's question, as `QUESTIONS` lists it: one row for each value of a header line in the files the
-        source reads within its window, its key that header word, so an admit with it binds every file that
-        carries the line. It reads the files as `list` does, and keeps nothing."""
+        """A curator's question, as `QUESTIONS` lists it: one row for each value of a header line in every file the
+        source selects, whatever its date, its key that header word, so an article admitted with it reads every file
+        that carries the line. It reads the files as `list` does, and keeps nothing."""
         read = asked(f"files source {self.name}", QUESTIONS, TAKES, question, params, limit)
         if question == "notes":
             return self._notes_of(read, limit)
@@ -1244,49 +1237,59 @@ class FilesConnector(Connector):
         found: dict[str, dict[str, Any]] = {}
         for record in self._current():
             for value in dict.fromkeys(record.keys.get(word, [])):
-                row = found.setdefault(" ".join(value.split()).lower(), {"name": value, "files": set(), "dates": [],
-                                                                         "into": {}})
-                row["files"].add(record.id)
+                row = found.setdefault(" ".join(value.split()).lower(), {"name": value, "files": {}, "dates": []})
+                row["files"][record.id] = record.at or ""
                 row["dates"] += [record.at[:10]] if record.at else []
-                row["into"][record.into] = row["into"].get(record.into, 0) + 1
-        rows = sorted(found.values(), key=lambda r: (-len(r["files"]), r["name"].lower()))
+        rows = sorted(sorted(found.values(), key=lambda r: r["name"].lower()),  # the newest first, so a one-off is reached
+                      key=lambda r: max(r["files"].values()), reverse=True)
         answer = [Record(id=row["name"], source=self.name, revision="", keys={word: [row["name"]]},
                          fields={"name": row["name"], "files": len(row["files"]),
-                                 "first": min(row["dates"], default=""), "last": max(row["dates"], default="")},
-                         into=max(row["into"], key=lambda into: (row["into"][into], into)))
+                                 "first": min(row["dates"], default=""), "last": max(row["dates"], default="")})
                   for row in rows[:limit]]
         return Listing(answer, None, [], len(rows) > limit, [])
 
     def _notes_of(self, read: dict[str, Any], limit: int) -> Listing:
         """The `notes` question: one row for each value of the header line `each`, with the values of `with` in the
-        files that carry it, its key that header word, so an admit with it binds every file that carries the line. A
-        person the line names keeps the address written beside the name: a line that gives one is under `written` as
-        the file writes it, since the line as its key keeps it holds names alone."""
+        files that carry it, its key that header word, so an article admitted with it reads every file that carries
+        the line. A person the line names keeps the address written beside the name: a line that gives one is under
+        `written` as the file writes it, since the line as its key keeps it holds names alone."""
         each, with_ = (_word(read[key]) or self.notes.get(key, "") for key in NOTES)
-        if not each or not with_:
-            raise QuestionError(f"files source {self.name}: notes needs each and with, two header words: give them, "
-                                f"or name them in sources/{self.name}.yaml as notes: {{each: <word>, with: <word>}}")
+        if not each:
+            return self._notes_with(with_, limit)
         found: dict[str, dict[str, Any]] = {}
         for record in self._current():
-            beside = list(dict.fromkeys(record.keys.get(with_, [])))
+            beside = list(dict.fromkeys(record.keys.get(with_, []))) if with_ else []
             for value in dict.fromkeys(record.keys.get(each, [])):
                 row = found.setdefault(" ".join(value.split()).lower(), {"name": value, "files": set(), "dates": [],
-                                                                         "with": [], "into": {}, "written": []})
+                                                                         "with": [], "written": []})
                 row["files"].add(record.id)
                 written = self._written.get(record.id, {}).get(each, {}).get(value)
                 row["written"] += [written] if written and written not in row["written"] else []
                 row["dates"] += [record.at[:10]] if record.at else []
                 row["with"] += [v for v in beside if v not in row["with"]]
-                row["into"][record.into] = row["into"].get(record.into, 0) + 1
         rows = sorted(found.values(), key=lambda r: (-len(r["files"]), r["name"].lower()))
         answer = [Record(id=row["name"], source=self.name, revision="", keys={each: [row["name"]]},
-                         fields={"name": row["name"], with_: row["with"],
+                         fields={"name": row["name"], **({with_: row["with"]} if with_ else {}),
                                  **({"written": row["written"]} if row["written"] else {}),
                                  "files": len(row["files"]),
-                                 "first": min(row["dates"], default=""), "last": max(row["dates"], default="")},
-                         into=max(row["into"], key=lambda into: (row["into"][into], into)))
+                                 "first": min(row["dates"], default=""), "last": max(row["dates"], default="")})
                   for row in rows[:limit]]
         return Listing(answer, None, [], len(rows) > limit, [])
+
+    def _notes_with(self, with_: str, limit: int) -> Listing:
+        """The `notes` question with no `each`: one row for each file, or each that carries the header line `with`,
+        the newest first, its id the record's own, with that line's values, as written when one gives an address,
+        and its date."""
+        found = sorted((r for r in self._current() if not with_ or r.keys.get(with_)), key=lambda r: (r.at or "", r.id),
+                       reverse=True)
+        answer = []
+        for record in found[:limit]:
+            values = list(dict.fromkeys(record.keys.get(with_, []))) if with_ else []
+            written = [w for v in values if (w := self._written.get(record.id, {}).get(with_, {}).get(v))]
+            answer.append(Record(id=record.id, source=self.name, revision="", fields={
+                **({with_: values} if with_ else {}), **({"written": written} if written else {}),
+                "date": (record.at or "")[:10]}))
+        return Listing(answer, None, [], len(found) > limit, [])
 
     def get(self, id: str) -> Record:
         """One record whole, read again from where the last read found it, or from a new read of every file when

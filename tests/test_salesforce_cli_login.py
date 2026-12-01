@@ -17,7 +17,7 @@ from test_connector_salesforce import FakeOrg, seed
 from cerebro.connectors import salesforce
 from cerebro.connectors.connecting import KeyRefused, KeyUnproven
 from cerebro.connectors.salesforce import CliTrouble, NotLoggedIn, SalesforceConnector, run_sf, sf_login
-from cerebro.source import SourceFile, Window
+from cerebro.source import SourceFile
 
 
 class Org(FakeOrg):
@@ -41,7 +41,7 @@ def login(org: str = "work") -> tuple[salesforce.SfLogin, list[str]]:
 
 
 def source(org: str = "work") -> SourceFile:
-    return SourceFile(name="salesforce", kind="salesforce", window=Window(), settings={"org": org} if org else {})
+    return SourceFile(name="salesforce", kind="salesforce", settings={"org": org} if org else {})
 
 
 class CheckedWorkspace:
@@ -178,7 +178,7 @@ def test_plain_connect_salesforce_checks_the_login_and_adds_the_file_with_no_vie
     client = httpx.Client(transport=httpx.MockTransport(Org()))
     monkeypatch.setattr(cli, "open_workspace", lambda root: Cerebro(root, http=client))
     root = tmp_path / "team"
-    assert CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1"]).exit_code == 0
+    assert CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1"]).exit_code == 0
     monkeypatch.setenv("NO_COLOR", "1")
     done = CliRunner().invoke(cli.main, ["connect", "salesforce", "--workspace", str(root)])
     assert done.exit_code == 0, done.output

@@ -1,0 +1,12 @@
+# The meetings with customers on the team's calendar, exported to a CSV: one record per meeting, dated by its start.
+# It stands in for the calendar source, and reads, as it does, the last 90 days and the next 14.
+kind: files
+ingest: [last_90_days, next_14_days]
+default_window: [last_90_days, next_14_days]
+select:
+  - glob: "calendar/meetings.csv"
+    rows: csv
+    id: "{row.EventId}"
+    at: "{row.Start}"
+    identity: { calendar_event_id: "{row.EventId}", account: "{row.Account}" }
+    fields: { title: "{row.Title}", start: "{row.Start}", attendees: "{row.Attendees}", agenda: "{row.Agenda}" }

@@ -23,7 +23,7 @@ def test_the_fake_run_counts_whom_discovery_proposed_and_why_each_other_was_left
     out = capsys.readouterr().out
     assert "placed by address proposed          4 of 4" in out
     assert "bare names proposed                 0 of 2" in out and "own side proposed                   0 of 3" in out
-    assert "  left out Lina Brooks: " in out and out.rstrip().endswith("PASS")
+    assert out.rstrip().endswith("PASS")
 
 
 def test_the_floor_passes_a_third_of_the_placed_attendees_and_any_one_wrong_person_proposed_fails(
@@ -32,7 +32,7 @@ def test_the_floor_passes_a_third_of_the_placed_attendees_and_any_one_wrong_pers
     import live_people
 
     def trial(*names: str) -> dict[str, object]:
-        return {"proposed": set(names), "left": {}, "spent": 0.0, "keys": {}}
+        return {"proposed": set(names), "said": "", "spent": 0.0, "keys": {}}
 
     placed = list(live_people.PLACED)
     assert live_people.verdict([trial(*placed[:3]), trial()]) == []  # 3 of 8 placed: over the floor

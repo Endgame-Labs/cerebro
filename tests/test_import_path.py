@@ -24,7 +24,7 @@ def _planted(root: Path) -> Path:
     marks = root.parent / "marks"
     marks.mkdir()
     (root / "agents").mkdir(parents=True)
-    (root / "settings.yaml").write_text("budget:\n  daily_usd: 1\n")
+    (root / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 1\n  compilation_daily_usd: 1\n")
     for rel in PLANTED:
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)

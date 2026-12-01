@@ -10,12 +10,12 @@ hand before the second pass, so the save's change is past any cooldown. It print
 the knowledge article, and what the workspace spent, then PASS, or FAIL with every reason. It never prints a key. It
 passes only when:
 - after the first pass a knowledge article states the 10% limit, citing a fact of the policy;
-- after the edit, a facts query with `latest: false` gives the first save's facts marked superseded with their
-  revision, and one without it gives the new save's alone;
+- after the edit, a facts query with `latest: false` gives the first save's facts marked replaced with their
+  save, and one without it gives the new save's alone;
 - the fact of the sentence the edit left alone, that discounts are for annual plans only, is still current by its id;
 - the text under the rewritten article's Current heading states 15%, and grounding marked each sentence of it that
   cites no current fact, or gives 10% without citing the first save beside the new one;
-- somewhere in the article the old 10% limit is given citing a superseded fact of the first save beside a fact of the
+- somewhere in the article the old 10% limit is given citing a replaced fact of the first save beside a fact of the
   new one;
 - every citation in the article names a fact the workspace holds.
 
@@ -46,7 +46,6 @@ from cerebro.runner import PassResult
 DOC = "local/knowledge/discount-policy.md"
 TOPIC = "knowledge/discount-policy"
 SOURCE = """kind: files
-window: { behind: all }
 select:
   - glob: "local/knowledge/**/*.md"
     extract: facts
@@ -73,7 +72,7 @@ OLD, NEW = re.compile(r"\b10\s?%|\b10 percent"), re.compile(r"\b15\s?%|\b15 perc
 
 
 def show(n: int, result: PassResult) -> None:
-    print(f"pass {n}: {result.read} records read, {result.extracted} facts extracted, {result.linked} linked, "
+    print(f"pass {n}: {result.read} records read, {result.extracted} facts extracted, "
           f"compiled {result.compiled}")
     for run in result.runs:
         print(f"  run {run.agent}: {run.status}{': ' + run.note if run.note else ''}, {spent_line(run)}")
@@ -119,7 +118,7 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(folder) / "workspace"
-        scaffold.init(root, template="gtm", daily_usd=2, domains=["ourco.example"], environ=os.environ)
+        scaffold.init(root, template="gtm", extraction_usd=2, compilation_usd=2, domains=["ourco.example"], environ=os.environ)
         (root / "sources" / "local.yaml").write_text(SOURCE, encoding="utf-8")
         (root / DOC).parent.mkdir(parents=True)
         (root / DOC).write_text(FIRST, encoding="utf-8")
@@ -146,14 +145,14 @@ def main() -> int:
             every = workspace.lookup.query(agent, "facts", {"record": DOC, "latest": False}).items
             latest = workspace.lookup.query(agent, "facts", {"record": DOC}).items
             for fact in every:
-                print(f"- {fact.id} [{fact.status}{', revision ' + fact.revision if fact.revision else ''}"
-                      f"{', superseded ' + fact.superseded_at if fact.superseded_at else ''}] {fact.text}")
-            old = {f.id: f for f in every if f.status == "superseded"}
-            if not old or not all(f.revision.startswith("sha256:") and f.superseded_at for f in old.values()):
-                reasons.append(f"latest: false gave no superseded fact of the first save marked with its revision: "
-                               f"{[(f.id, f.status, f.revision) for f in every]}")
+                print(f"- {fact.id} [{fact.status}{', replaced ' + fact.replaced_at if fact.replaced_at else ''}] "
+                      f"{fact.text}")
+            old = {f.id: f for f in every if f.status == "replaced"}
+            if not old or not all(f.replaced_at for f in old.values()):
+                reasons.append(f"latest: false gave no replaced fact of the first save marked with when it was "
+                               f"replaced: {[(f.id, f.status, f.replaced_at) for f in every]}")
             if not any(OLD.search(f.text) for f in old.values()):
-                reasons.append("no superseded fact holds the old 10% limit")
+                reasons.append("no replaced fact holds the old 10% limit")
             if {f.id for f in latest} & set(old) or not any(NEW.search(f.text) for f in latest):
                 reasons.append("a query without latest: false did not give the new save's facts alone")
             if not {f.id for f in first if "monthly" in f.text} & {f.id for f in latest}:
@@ -186,9 +185,6 @@ def main() -> int:
             for id in CITE.findall(unmarked("\n".join(parts.values()))):  # a mark is grounding's, and cites nothing
                 if id not in held:
                     reasons.append(f"[^{id}] is no fact the wiki holds")
-            kept = workspace.store.superseded(record=DOC)
-            size = sum(len(str(row["fact"])) for row in kept)
-            print(f"store: {len(kept)} superseded facts of the policy, about {size // max(len(kept), 1)} bytes each")
             now = workspace.clock()
             print(f"spent: ${workspace.ledger.spent(now):.4f} (extraction ${workspace.ledger.spent(now, 'extraction'):.4f}, "
                   f"compilation ${workspace.ledger.spent(now, 'compilation'):.4f})")

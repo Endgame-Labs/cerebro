@@ -14,7 +14,7 @@ uv tool install .
 
 ```text
 $ cerebro version
-cerebro 0.1.4
+cerebro 0.1.5
 ```
 
 ## 2. Make a workspace
@@ -24,10 +24,10 @@ A workspace is a folder of plain files that holds everything about one wiki. Kee
 ```sh
 mkdir -p ~/wikis && cd ~/wikis
 cerebro init team-wiki --name "Ada Park" --email ada@example.com --org "Example Co" \
-  --domain example.com --daily-usd 20 --timezone UTC
+  --domain example.com --timezone UTC
 ```
 
-Use your own name, email, team, email domain, daily budget in dollars and time zone. `init` writes the workspace and says what's missing. The `mcp` line carries the full path to your own `cerebro`, shown here as `...`:
+Use your own name, email, team, email domain and time zone. `init` caps fact extraction and article compilation at $25 a day each. Add `--extraction-daily-usd` or `--compilation-daily-usd` to set another amount. `init` writes the workspace and says what's missing. The `mcp` line carries the full path to your own `cerebro`, shown here as `...`:
 
 ```text
 workspace ~/wikis/team-wiki
@@ -41,7 +41,9 @@ mcp       add the workspace to an MCP client. For Claude Code:
 ...
 ```
 
-Prefer to be asked? Run `cerebro init team-wiki` with no options at a terminal. It walks you through the same answers, then a template, the models and their keys, sources to connect, and the MCP clients to add, and you can skip any step. If you set your keys there, skip step 3. [Workspace](workspace.md) explains each file `init` writes.
+Prefer to be asked? Run `cerebro init team-wiki` with no options at a terminal. It walks you through the same answers, in this order: a template, who you are, a daily budget for fact extraction and one for article compilation, your time zone, the models and their keys, sources to connect, the MCP clients to add, and, when the first run can start, how many days it previews.
+
+You can skip any step after the template. If you set your keys there, skip step 3. [Workspace](workspace.md) explains each file `init` writes.
 
 Then move into the workspace with `cd team-wiki`. Every command after this runs there.
 
@@ -87,7 +89,7 @@ This writes `agents/projects/atlas.md`. The folder, `projects`, is the collectio
 ```markdown
 ---
 evidence:
-  - facts: { window: last_90_days }
+  - facts: { about: this, window: last_90_days }
 heartbeat: [change]
 ---
 
@@ -106,11 +108,20 @@ you cannot cite.
 
 ## 6. Run it
 
+Give Atlas its key first, so it reads the facts of every note that says `Project: Atlas`:
+
+```text
+$ cerebro admit projects/atlas --title Atlas --identity project=Atlas
+projects/atlas is a new article in the working set.
+```
+
+Then run one pass:
+
 ```sh
 cerebro serve --once
 ```
 
-Cerebro reads the note, turns it into facts, links them to Atlas, and runs the agent. The model decides how many facts it finds and how it words them, so your counts and lines will differ a little from run to run:
+Cerebro reads the note, turns it into facts, and runs the agent. The model decides how many facts it finds and how it words them, so your counts and lines will differ a little from run to run:
 
 ```text
 ...
@@ -131,14 +142,20 @@ A copy lands in `articles/projects/atlas.md`. Every sentence cites a fact, and e
 ---
 id: projects/atlas
 title: Atlas
+identity:
+  project:
+    - Atlas
 compiled_at: '2026-11-20T06:38:14Z'
 ---
+
+<!-- A read-only copy, rewritten after each run. To change it, tell Cerebro what to change: see docs/tell.md in the Cerebro repository. -->
 
 ## Where it stands
 
 Lena Ortiz said the Atlas launch moves from 2 December to 9 December, because the security review is not finished. [^fact_bhaqr9g8x4fwzw0qb6] Sam Reyes owns the Atlas security review and expects to finish it by 4 December. [^fact_173qeej9188evygsx0]
 
 [^fact_bhaqr9g8x4fwzw0qb6]: local/2026-11-16-atlas-sync.md "Lena Ortiz said the Atlas launch moves from 2 December to 9 December, because the security review is not finished."
+
 [^fact_173qeej9188evygsx0]: local/2026-11-16-atlas-sync.md "Sam Reyes owns the Atlas security review and expects to finish it by 4 December."
 ```
 
@@ -152,7 +169,7 @@ facts     2 current, from 1 record: 2 from local
 articles  projects: 1
 working   1 article in the working set
 ran       projects/atlas: done at 2026-11-20T06:38:14Z on glm-5p3
-spent     today $0.005 of $20.00: extraction $0.003, compilation $0.002
+spent     today $0.005: extraction $0.003 of $25.00, compilation $0.002 of $25.00
 ...
 ```
 

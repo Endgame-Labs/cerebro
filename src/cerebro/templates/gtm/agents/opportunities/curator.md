@@ -1,12 +1,11 @@
 ---
 authority: { admit: false, archive: false, merge: false, split: false }   # what this curator does on its own; a kind set false, or left out, waits for you in cerebro review
-evidence:
+evidence:   # what this curator sifts to find the articles to admit; a change here wakes this curator, not a writer
   - query: { from: accounts }   # the accounts kept, so a deal is linked to its account
   - query: { from: opportunities }   # the deals kept, each with the account it links to
-  - held: {}               # the records your sources hold for this collection, newest first
 heartbeat: [change, daily]
-budget:                    # sized for the longest held list a run is shown, 500 records, and the mandate's fetches
-  tokens_per_run: 100000   # 30000 for the opening, the held list at about 50 tokens a record; 30000 for the mandate's fetches; the rest for the replies
+budget:                    # sized for the mandate's fetches
+  tokens_per_run: 100000   # 30000 for the opening; 30000 for the mandate's fetches; the rest for the replies
   tool_calls: 150          # about 15 for the mandate's own fetches and 3 for each account of the working set, about 30 accounts; about 40 for the admits, proposals and archives, and 5 kept for deciding
 ---
 
@@ -16,9 +15,8 @@ Keep every deal you own or work, and every deal of an account the wiki
 holds or ought to. Your mandate is the list below. Each line names the
 shapes it asks, and each row it lists is a deal. For each line, admit its
 deals into this collection: an admit for each deal the line lists, by its
-name with the keys its row gives, under the line's name, as written before
-its colon, as its group, with the line's reason, and link the deal to its
-account. Never give admit a key that is not a row's. Admit a deal two lines
+name with the keys its row gives, with the line's reason and the line's name, as written before its colon, in
+parentheses after it, and with linked set to its account's path. Never give admit a key that is not a row's. Admit a deal two lines
 find once, under the first.
 
 The questions fetch answers of deals: opportunities_i_own,
@@ -28,16 +26,18 @@ opportunities_of_account, its open deals, opportunities_past_due, its open
 deals past their close date, and opportunities_closed, its deals closed in
 the last days, all in Salesforce. Each gives one row for each deal, with
 its stage, amount, close date, owner, and its account's id, name and domain.
-A row with articles under bound is on
-those articles already. When that deal links to another account than the one
-whose salesforce_id is the row's account id, the deal has moved: link it to
-that account, and take the old one off with unlinked. Admit any other row by
-its keys as given, with fields: its stage, amount, close_date, owner and
-is_closed as the row gives them, and linked set to a list of its account's
-path. When its account has no article and nobody has proposed one,
-propose the account beside the deal: admit with collection set to accounts,
-by the account's record when a fetch returned it, else by its name and domain
-as the row gives them, under the deal's group.
+A row whose deal has an article already, as
+find tells you by its salesforce_id, is on that article. When that deal links
+to another account than the one whose salesforce_id is the row's account id,
+the deal has moved: edit it, with linked set to a list of that account's path
+alone. Admit any other row by its keys as given, with linked set to a list of
+its account's path: its writer gives it its stage, amount, close date and
+owner. When its account has no article and nobody has proposed one, propose
+the account beside the deal, with the deal's line in its reason. Admit it at a
+path in accounts with the CRM row's name as title and its keys as identity,
+its own id and its domain among them, whenever a fetch row gives that id. With no
+CRM id, admit it by the company's name with the keys its row gives and its
+domain as domain.
 
 What clearly matters first: a deal that closes soon, and a deal you or your
 reports own.

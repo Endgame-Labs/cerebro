@@ -61,38 +61,44 @@ def _day(at: str) -> str:
 
 
 class _Current:
-    """The ids of each record's current facts, read once a call."""
+    """The ids of each record's current facts, read once a call, by its source and id when the caller knows the
+    source, as from a fact of the record. An expire names its record by id alone, so without a fact at hand its
+    record's facts are read by id alone."""
 
     def __init__(self, extraction: Extraction | None):
         self.extraction, self.seen = extraction, {}
 
-    def __call__(self, record: str) -> set[str]:
-        return {f.id for f in self.facts(record)}
+    def __call__(self, record: str, source: str | None = None) -> set[str]:
+        return {f.id for f in self.facts(record, source)}
 
-    def facts(self, record: str) -> list[Fact]:
-        if record not in self.seen:
-            self.seen[record] = self.extraction.facts(record=record) if self.extraction is not None else []
-        return self.seen[record]
+    def facts(self, record: str, source: str | None = None) -> list[Fact]:
+        if (source, record) not in self.seen:
+            self.seen[source, record] = self.extraction.facts(source=source, record=record) \
+                if self.extraction is not None else []
+        return self.seen[source, record]
 
     def source(self, record: str) -> str:
-        """The source a record's facts came from, its earlier saves' too, or "" when none."""
+        """The source a record's facts came from, its earlier saves' too, or "" when none: read by the record's id
+        alone."""
         facts = self.facts(record) or (self.extraction.facts(record=record, latest=False)
                                        if self.extraction is not None else [])
         return facts[0].source if facts else ""
 
 
-def revision(store: Store, extraction: Extraction | None, record: str, current: _Current | None = None) -> str:
+def revision(store: Store, extraction: Extraction | None, record: str, current: _Current | None = None,
+             source: str | None = None) -> str:
     """The revision of a record as an expire binds to it: the one the store keeps, as for a told record, or else the
-    one its source gave when the facts layer last took it in, as `facts.Revisions` keeps it, a hash of its body when
-    the source gives none. So a source that lists the same revision again leaves the expire where it was. A facts
-    layer that keeps no saves leaves only a hash of the ids of the facts it gives now."""
+    one its source gave when a pass last took it in, as `facts.saved_revision` reads it, a hash of its body when
+    the source gives none. So a source that lists the same revision again leaves the expire where it was. A record
+    no pass took in leaves only a hash of the ids of the facts it gives now. `source` is the record's, when a fact of
+    it is at hand: without it, it is read from the record's facts."""
     kept = store.record(record)
     if kept is not None:
         return kept.revision
     current = current or _Current(extraction)
-    if saved := saved_revision(store, current.source(record), record):
+    if saved := saved_revision(store, source or current.source(record), record):
         return saved
-    ids = sorted(current(record))
+    ids = sorted(current(record, source))
     return "facts:" + hashlib.sha256("\n".join(ids).encode()).hexdigest()[:16]
 
 
@@ -115,13 +121,14 @@ def record_title(store: Store, record: str) -> str:
     return title(kept if kept is not None else Record(id=record, source="", revision=""))
 
 
-def follows(store: Store, extraction: Extraction | None, p: Proposal, current: _Current | None = None) -> bool:
+def follows(store: Store, extraction: Extraction | None, p: Proposal, current: _Current | None = None,
+            source: str | None = None) -> bool:
     """Whether a waiting expire still stands on its document: the record is at the revision it was filed on, or a
-    newer revision still gives one of the facts it cites."""
+    newer revision still gives one of the facts it cites. `source` is the record's, as `revision` takes it."""
     current = current or _Current(extraction)
-    if revision(store, extraction, p.target, current) == str(p.payload.get("revision", "")):
+    if revision(store, extraction, p.target, current, source) == str(p.payload.get("revision", "")):
         return True
-    return bool(set(p.cites) & current(p.target))
+    return bool(set(p.cites) & current(p.target, source))
 
 
 def stood_down(store: Store, extraction: Extraction | None, p: Proposal) -> bool:
@@ -145,16 +152,17 @@ def snapshot(store: Store, extraction: Extraction | None, p: Proposal) -> dict[s
 def _covers(store: Store, p: Proposal, fact: Fact, current: _Current, extraction: Extraction | None) -> bool:
     if fact.record != p.target:
         return False
+    source = fact.source  # the fact's own, so its record is read by its source and id
     if p.status == WAITING:
-        return fact.id in current(p.target) and follows(store, extraction, p, current)
+        return fact.id in current(p.target, source) and follows(store, extraction, p, current, source)
     if p.applied.get("stood_down"):
         return False
     ruled, given = str(p.applied.get("revision", "")), p.applied.get("facts")
-    changed = revision(store, extraction, p.target, current) != ruled
+    changed = revision(store, extraction, p.target, current, source) != ruled
     if not changed:  # the revision ruled on, whatever ids the facts layer gave it when it read it again
-        return fact.id in current(p.target) or isinstance(given, list) and fact.id in given
+        return fact.id in current(p.target, source) or isinstance(given, list) and fact.id in given
     # a fact a later revision gives again is the document as it is now
-    return isinstance(given, list) and fact.id in given and fact.id not in current(p.target)
+    return isinstance(given, list) and fact.id in given and fact.id not in current(p.target, source)
 
 
 def marks(store: Store, extraction: Extraction | None, facts: Iterable[Fact]) -> dict[str, Mark]:

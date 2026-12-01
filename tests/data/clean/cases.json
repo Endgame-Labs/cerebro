@@ -101,7 +101,7 @@
 "---\nevidence:\n  - query: { from: facts, window: last_90_days }\n---\n\nWrite what was said.\n\n# Output\n\n## Said\n",
 "---\nlevel: high\nowner: Nessa Torvik\n---\nAcme renewed [^fact_1].",
 "---\nsubagents: [risks, people]\nevidence:\n  - own: {}\n---\n\nA brief on one thing, for whoever keeps it.\n\n# Composing\n\nWrite a verdict.\n",
-"---\ntools: [admit]\nevidence:\n  - held: {}\nheartbeat: [daily]\n---\n\nKeep the things.\n",
+"---\ntools: [admit]\nevidence:\n  - query: { from: facts }\nheartbeat: [daily]\n---\n\nKeep the things.\n",
 "--- a/x.py\n+++ b/x.py\n@@ -1,2 +1,2 @@\n-old <b>\n+new <i>",
 "--> arrow\n",
 "/users/&lt;id&gt;",

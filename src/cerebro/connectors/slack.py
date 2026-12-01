@@ -2,13 +2,14 @@
 
 A message of a channel in scope is one record, and never an article: it lands nowhere and distills into facts. A
 channel is in scope when the source file's `channels:` list names it, by its name, with or without `#`, its id, or a
-pattern of names such as `cust-*`, when the token's user belongs to it, and, when the caller hands in what articles
-bind, when an article binds it. Nothing of any other channel is asked for, no direct message is ever listed, and only
+pattern of names such as `cust-*`, when the token's user belongs to it, and, when the source is read narrow, when
+the working set's keys or an agent's line name it. Nothing of any other channel is asked for, no direct message is ever listed, and only
 methods that read are sent: `READS` names them all, and any other is refused before it leaves.
 
 A record's id is `<channel>:<ts>`, its revision a hash of the text as Slack holds it and the stamp of its last
 edit, its time the message's own, and its url the message's address in Slack. Its keys are the channel, by id and
-name, under `slack_channels`, and the sender's email under `email`, which is how a user resolves to a person. A
+name, under `slack_channel`, its thread under `slack_thread`, as `<channel>:<thread ts>`, its own id when it starts a
+thread or stands alone, and the sender's email under `email`, which is how a user resolves to a person. A
 reply links to its thread's first message. Its text, given by `get` alone, starts with the channel, the sender and
 the date, then the message as a reader sees it, with mentions by name.
 
@@ -21,9 +22,9 @@ channel. A rate limit waits as long as Slack's
 listed, and the next listing goes on from there.
 
 A curator may ask `channels` and `channels_named`: the listed
-channels the token's user belongs to, each with its id and name as the keys an article binds them by, its topic and
+channels the token's user belongs to, each with its id and name as the keys an article reads them by, its topic and
 purpose from the channel list, each one line, whether it is shared with another company and the outside domains of its
-members when it is, the ones an article binds first. They read the channel list and the members of a shared channel,
+members when it is, by name. They read the channel list and the members of a shared channel,
 never a message, and nothing of a channel the file does not list. Only your own source answers them: one whose `owner:`
 names a colleague gives no rows, with a line that says so.
 
@@ -47,7 +48,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -85,8 +86,8 @@ READS = ("auth.test", "users.list", "users.info", "conversations.list", "convers
          "conversations.replies", "conversations.members")
 # The questions a curator may ask the source with `ask`, each with the params it takes. Neither reads a message.
 QUESTIONS = {
-    "channels": "the channels the source file lists that you belong to, the ones an article binds first, then by name, "
-                "each with its id and name as the slack_channels keys, its topic and purpose, whether it is shared "
+    "channels": "the channels the source file lists that you belong to, by name, "
+                "each with its id and name as the slack_channel keys, its topic and purpose, whether it is shared "
                 "with another company, "
                 "the outside domains of its members when it is; params: none",
     "channels_named": "the listed channels you belong to whose name holds `name`, such as an account's name, with "
@@ -104,10 +105,10 @@ REACH = timedelta(days=7)
 # The kinds of message that hold words someone wrote. Joins, leaves and the like hold none.
 KEPT = ("", "bot_message", "thread_broadcast", "file_share", "me_message")
 DEAD_TOKEN = ("invalid_auth", "token_revoked", "token_expired", "account_inactive", "not_authed")
-SOURCE_KEYS = ("auth", "extract", "window", "channels", "bots", "owner", "freshness")
+SOURCE_KEYS = ("auth", "extract", "ingest", "default_window", "channels", "bots", "owner", "refresh")
+KEY = "slack_channel"  # a message's channel, by id and name
 _ELSEWHERE = "a slack source reads Slack's Web API and takes no url or command, so the token is not sent anywhere else"
-REFUSED_KEYS = {"url": f"{_ELSEWHERE}: delete url", "command": f"{_ELSEWHERE}: delete command",
-                "into": "a slack message is a record and never an article: delete into"}
+REFUSED_KEYS = {"url": f"{_ELSEWHERE}: delete url", "command": f"{_ELSEWHERE}: delete command"}
 _CURSOR = "slack1."
 _WORD = re.compile(r"^[a-z][a-z0-9_.:,]{0,80}$")
 _ID = re.compile(r"^([A-Z0-9]{2,32}):([0-9]{1,12}\.[0-9]{6})$")
@@ -553,12 +554,11 @@ CONNECTING = Connecting(
 
 class SlackConnector(Connector):
     """A `kind: slack` source. `client` sends every request and `token` gives the user token each time one is sent.
-    `sleep` waits out a rate limit and `now` is the clock. `bound`, when given, gives the channels articles bind by
-    `slack_channels`, by name or id, and a listed channel no article binds is not read; without it every listed
-    channel is."""
+    `sleep` waits out a rate limit and `now` is the clock. `bound`, when given, gives the channels a source read narrow
+    lists, by name or id under `slack_channel`, and a listed channel it does not give is not read; with none, or when
+    it gives None, as for a source read wide, every listed channel is."""
 
     connecting = CONNECTING
-    IDENTITY_KEYS: ClassVar[Mapping[str, int]] = {"slack_channels": 0}
 
     @classmethod
     def login_name(cls, source: SourceFile) -> str | None:
@@ -571,12 +571,14 @@ class SlackConnector(Connector):
 
     @classmethod
     def build(cls, source: SourceFile, root: Path, app: Any) -> SlackConnector:
-        return cls(source, app.http, app.login(source), now=app.clock, bound=lambda: app.admitted("slack_channels"),
-                   ours=app.ours)
+        from ..reach import keyed, wide
+
+        return cls(source, app.http, app.login(source), now=app.clock, ours=app.ours,
+                   bound=lambda: None if wide(app, source.name) else keyed(app, source.name, KEY))
 
     def __init__(self, source: SourceFile, client: httpx.Client, token: Callable[[], str], *,
                  sleep: Callable[[float], None] = time.sleep, now: Callable[[], datetime] | None = None,
-                 bound: Callable[[], Iterable[str]] | None = None, ours: Ours = NOBODY, base_url: str = API,
+                 bound: Callable[[], Iterable[str] | None] | None = None, ours: Ours = NOBODY, base_url: str = API,
                  page_size: int = PAGE,
                  history_limit: int = PAGE, wait_budget: float = WAIT_BUDGET):
         self.channels, self.drop_bots = _check(source)
@@ -592,12 +594,12 @@ class SlackConnector(Connector):
         self.page_size = max(1, page_size)
         self.history_limit = max(1, history_limit)
         self.wait_budget = wait_budget
-        self.behind = source.behind()
+        self.depth = source.depth()
         self.notices: list[str] = []
         self._waited = 0.0
         self._directory: _Directory | None = None
         self.scopes: list[str] | None = None  # the token's scopes, as the last answer's X-OAuth-Scopes lists them
-        config = json.dumps([self.channels, self.drop_bots, source.window.behind, source.extract], sort_keys=True)
+        config = json.dumps([self.channels, self.drop_bots, source.extract], sort_keys=True)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
 
     @staticmethod
@@ -875,8 +877,9 @@ class SlackConnector(Connector):
         return d.users[id]
 
     def _scope(self, d: _Directory) -> list[_Channel]:
-        """The channels a pass reads, the most active first: listed, yours, and bound when binding is known."""
-        bound = None if self.bound is None else {_entry(v).casefold() for v in self.bound()}
+        """The channels a pass reads, the most active first: listed, yours, and those `bound` gives, when it does."""
+        given = None if self.bound is None else self.bound()
+        bound = None if given is None else {_entry(v).casefold() for v in given}
         found = [c for c in d.channels.values()
                  if bound is None or c.id.casefold() in bound or c.name.casefold() in bound]
         return sorted(found, key=lambda c: (-c.updated, c.name, c.id))
@@ -895,7 +898,7 @@ class SlackConnector(Connector):
         channel = d.channels[m.channel]
         user = self._user(d, m.user)
         bot = self._bot(d, m)
-        keys = {"slack_channels": [channel.id, channel.name]}
+        keys = {KEY: [channel.id, channel.name], "slack_thread": [f"{m.channel}:{m.thread or m.ts}"]}
         if user is not None and user.email and not bot:
             keys |= address_keys([user.email], self.ours)
         fields: dict[str, Any] = {"channel": m.channel}
@@ -906,8 +909,7 @@ class SlackConnector(Connector):
         record = Record(id=m.id, source=self.name, revision=m.revision, at=_stamp(m.ts),
                         url=_permalink(d.team_url, m), keys=keys,
                         links=[f"{m.channel}:{m.thread}"] if m.reply else [], fields=fields,
-                        extract=self.source.extract or "facts",
-                        carried=[k for k in ("email", "domain") if k in keys])  # its author's keys point at them
+                        extract=self.source.extract or "facts")
         if body:
             record.body = self._text(d, m, channel, user, bot)
         return record
@@ -951,7 +953,8 @@ class SlackConnector(Connector):
                 return found
 
     def _floor(self, at: str) -> str:
-        return "" if self.behind is None else _ts(_time(at) - self.behind)
+        floor = self.depth.reach(_time(at))[0]
+        return "" if floor is None else _ts(floor)
 
     def _begin(self, state: dict[str, Any] | None) -> tuple[dict[str, Any], list[str]]:
         """A new pass: the directory read afresh and the channels in scope queued. A message whose channel left the
@@ -1140,7 +1143,7 @@ class SlackConnector(Connector):
 
     def ask(self, question: str, params: Mapping[str, Any] | None = None, *, limit: int = 25) -> Listing:
         """A curator's question, as `QUESTIONS` lists them: one row for each listed channel you belong to, its keys
-        the channel's id and name under `slack_channels`, the keys its messages carry, so an admit with them binds
+        the channel's id and name under `slack_channel`, the keys its messages carry, so an article with them reads
         the channel. It reads the channel list and a shared channel's members through the methods `list` sends,
         and never a message."""
         word = self._asked(question, params, limit)
@@ -1149,13 +1152,7 @@ class SlackConnector(Connector):
                                                            "feeds admission: ask the slack source whose owner is me")])
         self._waited, self.notices = 0.0, []
         d = self._read_directory()
-        bound = None if self.bound is None else {_entry(v).casefold() for v in self.bound()}
-
-        def binds(c: _Channel) -> bool:
-            return bound is not None and (c.id.casefold() in bound or c.name.casefold() in bound)
-
-        found = sorted((c for c in d.channels.values() if word in c.name.casefold()),
-                       key=lambda c: (not binds(c), c.name, c.id))
+        found = sorted((c for c in d.channels.values() if word in c.name.casefold()), key=lambda c: (c.name, c.id))
         answer = []
         for channel in found[:limit]:
             fields: dict[str, Any] = {"name": channel.name, "topic": channel.topic, "purpose": channel.purpose,
@@ -1163,7 +1160,7 @@ class SlackConnector(Connector):
             if channel.shared:
                 fields["outside_domains"] = self._outside(d, channel)
             answer.append(Record(id=channel.id, source=self.name, revision="",
-                                 keys={"slack_channels": [channel.id, channel.name]}, fields=fields))
+                                 keys={KEY: [channel.id, channel.name]}, fields=fields))
         return Listing(answer, None, [], len(found) > limit, list(self.notices))
 
     def get(self, id: str) -> Record:

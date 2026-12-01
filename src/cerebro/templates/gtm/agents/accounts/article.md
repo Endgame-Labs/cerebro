@@ -1,5 +1,5 @@
 ---
-subagents:                       # files under subagents/ beside this one, in article order
+subagents:                       # files under subagents/ beside this one, in article order; each part reads the evidence its own file lists
   - overview
   - opportunities
   - stakeholders
@@ -15,7 +15,7 @@ table lists the deals. The stakeholders part says who the account's decisions
 turn on. The work streams say what is moving. Do not restate what another
 part carries.
 
-Every clause earns its place by adding a judgment the front matter and the
+Every clause earns its place by adding a judgment the frontmatter and the
 other parts do not carry. When the evidence is thin, write a short, honest
 part and do not pad it.
 

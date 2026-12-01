@@ -11,12 +11,13 @@ import socket
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
+from cerebro.fakes import FakeConnector
 from cerebro.models import PROVIDERS
 from cerebro.run import block_model_requests
 
@@ -126,6 +127,46 @@ GTM = Path(__file__).resolve().parents[1] / "src" / "cerebro" / "templates" / "g
 # The authority a test of something else runs the gtm template's curators under: admits and splits on their own,
 # archives and merges for a person. The template's own lines are a template test's (test_starter_authority).
 ADMITS_ALONE = "authority: { admit: true, archive: false, merge: false, split: true }"
+
+
+DESK = {"desk": ["all"]}  # a key a test's records carry, so a pass reads them: a model reads what an article has a key of
+
+
+def desk(store: Any = None) -> Any:
+    """`store`, or a new one in memory, holding an article in the working set that has `DESK`, so a line about it
+    reaches each record that carries it."""
+    from cerebro.article import Identity
+    from cerebro.fakes import MemoryStore
+
+    store = MemoryStore() if store is None else store
+    store.create(Identity("desks/all", "desks", "All", keys=DESK))
+    return store
+
+
+def reached(store: Any, record: Any) -> bool:
+    """Whether an article of the working set has one of a record's keys, so a line about that article reaches it."""
+    from cerebro.identity import in_working_set
+
+    held = {(key, str(value).casefold()) for collection in store.collections() for article in store.query(collection)
+            if in_working_set(article.identity) for key, values in article.identity.keys.items() for value in values}
+    return any((key, str(value).casefold()) in held for key, values in record.keys.items() for value in values)
+
+
+class Mute(FakeConnector):
+    """A source that answers no questions, so a curator learns of its records only from its evidence."""
+
+    questions: ClassVar[Mapping[str, str]] = {}
+
+
+def keyed(root: Path, id: str, keys: dict[str, list[str]]) -> None:
+    """Give the workspace at `root` the article `id` with these keys, as an admit would, so a pass reads the records
+    that carry one of them."""
+    from cerebro.app import Cerebro
+    from cerebro.article import Identity
+
+    with Cerebro(root, trusted=True) as workspace:
+        collection, _, slug = id.partition("/")
+        workspace.store.create(Identity(id, collection, slug.replace("-", " ").title(), keys=keys))
 
 
 def refusal(why: str) -> str:

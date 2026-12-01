@@ -51,7 +51,7 @@ class Proofs:
 
 def made(tmp_path: Path) -> Path:
     root = (tmp_path / "wiki").resolve()
-    got = CliRunner().invoke(cli.main, ["init", str(root), "--timezone", "UTC", "--daily-usd", "5"])
+    got = CliRunner().invoke(cli.main, ["init", str(root), "--timezone", "UTC", "--extraction-daily-usd", "5"])
     assert got.exit_code == 0, got.output
     return root
 

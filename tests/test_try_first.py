@@ -7,6 +7,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -86,7 +87,7 @@ class Workspace:
             for record in notes:
                 self.extraction.extract(record)
             for name in ("alpha", "beta"):
-                workspace.store.create(Identity(f"things/{name}", "things", name.title()))
+                workspace.store.create(Identity(f"things/{name}", "things", name.title(), keys={"thing": [name]}))
 
     def open(self) -> Cerebro:
         return Cerebro(self.root, extraction=self.extraction, connectors=[self.notes], clock=self.hands,
@@ -172,7 +173,7 @@ def test_show_prompt_on_a_curator_shows_its_tools_and_what_woke_it(tmp_path: Pat
     curator = w.run("agents", "run", "things/curator", "--show-prompt")
     assert curator.exit_code == 0, curator.output
     lines = curator.output.splitlines()
-    assert lines[lines.index("=== tools") + 2].startswith("query, read, admit, link, instruct, archive, merge, split")
+    assert lines[lines.index("=== tools") + 2].startswith("query, read, admit, edit, archive, merge, split")
     assert "Keep the things." in curator.output and "What woke this run: the first run." in curator.output
     assert w.snapshot() == before
 
@@ -431,9 +432,9 @@ def test_every_error_either_command_prints_is_masked_and_clean(tmp_path: Path,
 def test_a_run_by_hand_links_the_facts_first_and_both_commands_do_the_same(tmp_path: Path,
                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
     told = Record(id="n1", source="notes", revision="1", at="2026-11-16T08:00:00Z",
-                  body="Alpha shipped its first part.", fields={"subject": "Alpha"})
+                  body="Alpha shipped its first part.", fields={"subject": "Alpha"}, keys={"thing": ["alpha"]})
     w = Workspace(tmp_path, monkeypatch, told)
-    agent_file(tmp_path, "things/article", "  - facts: {}\n", "Sum up each thing.")
+    agent_file(tmp_path, "things/article", "  - facts: { about: this }\n", "Sum up each thing.")
     before = w.snapshot()
     shown_ = w.run("agents", "run", "things/article", "alpha", "--show-prompt")
     dry = w.run("compile", "--dry-run", "--article", "things/alpha")
@@ -554,10 +555,10 @@ def test_every_curator_is_given_one_set_of_tools_and_preview_shows_it_and_a_tool
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."))
     (tmp_path / "extensions.py").write_text(TOOLS)
-    file = "---\nevidence:\n  - query: { from: facts }\n  - held: {}\nheartbeat: [manual]\n---\n\nKeep the things.\n"
+    file = "---\nevidence:\n  - query: { from: facts }\nheartbeat: [manual]\n---\n\nKeep the things.\n"
     (tmp_path / "agents" / "things" / "curator.md").write_text(file)
     shown_ = curator_matches(w, tmp_path, "things/curator")
-    assert blocks(shown_)["=== tools"] == ("query, read, admit, link, instruct, archive, merge, split, leave_out, reject, "
+    assert blocks(shown_)["=== tools"] == ("query, read, admit, edit, archive, merge, split, reject, fetch, "
                                            "lookup_thing")
     (tmp_path / "agents" / "things" / "curator.md").write_text(file.replace("---\n", "---\ntools: [admit]\n", 1))
     refused = w.run("agents", "run", "things/curator", "--show-prompt")
@@ -571,25 +572,13 @@ def test_a_curator_in_the_first_run_is_shown_as_its_run_by_hand_sends_it(tmp_pat
     (tmp_path / "agents" / "things" / "curator.md").unlink()
     (tmp_path / "agents" / "projects").mkdir()
     (tmp_path / "agents" / "projects" / "curator.md").write_text(
-        "---\nevidence:\n  - held: {}\nheartbeat: [manual]\n---\n\nKeep the projects.\n")
+        "---\nevidence:\n  - query: { from: facts }\nheartbeat: [manual]\n---\n\nKeep the projects.\n")
     before = w.snapshot()
     shown_ = w.run("agents", "run", "projects/curator", "--show-prompt")
     assert w.snapshot() == before  # the first run did not begin
     assert "note     the workspace's first run has not read its sources yet, and a run by hand reads them first" \
         in shown_.output
     curator_matches(w, tmp_path, "projects/curator")
-
-
-def test_a_curator_still_proposing_after_its_first_run_is_offered_leave_out(tmp_path: Path,
-                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
-    from cerebro.held import FIRST_RUN_KEY
-
-    w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."))
-    with w.open() as workspace:
-        workspace.store.set_state(FIRST_RUN_KEY, {"status": "done"})
-        workspace.store.append("agent-runs", {"run": "run_0", "agent": "things/curator", "status": "done"})
-    output = curator_matches(w, tmp_path, "things/curator")
-    assert "leave_out" in blocks(output)["=== tools"]
 
 
 def test_the_workspaces_cooldown_holds_no_dry_run_and_a_failed_run_waits(tmp_path: Path,
@@ -601,7 +590,7 @@ def test_the_workspaces_cooldown_holds_no_dry_run_and_a_failed_run_waits(tmp_pat
     w.hands.at += timedelta(hours=1)
     w.model = Refuses()
     lines = [" ".join(line.split()) for line in w.run("compile", "--dry-run").output.splitlines()]
-    assert ("reports/weekly stale reports/weekly its evidence moved; a running cerebro serve holds it: new evidence "
+    assert ("reports/weekly stale reports/weekly its evidence moved; a running cerebro serve would hold it: new evidence "
             "waits until 2026-11-17 13:00, cooldown 4h") in lines, lines
 
     class Fails(AgentRun):
@@ -1194,7 +1183,7 @@ def test_a_whole_dry_run_says_what_serve_once_does_where_a_running_serve_holds_i
     w.hands.at += timedelta(hours=1)
     out, asked = pass_agrees(w, tmp_path)
     assert ("reports/weekly", "reports/weekly") in asked
-    assert ("reports/weekly stale reports/weekly its evidence moved; a running cerebro serve holds it: new evidence "
+    assert ("reports/weekly stale reports/weekly its evidence moved; a running cerebro serve would hold it: new evidence "
             "waits until 2026-11-17 13:00, cooldown 4h") in [" ".join(line.split()) for line in out.splitlines()], out
 
 
@@ -1253,7 +1242,7 @@ def test_a_first_run_whose_curators_propose_nothing_builds_no_run_the_dry_run_di
     w.model = Refuses()
 
 
-def test_records_held_for_the_first_run_make_its_builds_writers_not_known(tmp_path: Path,
+def test_records_left_unread_for_the_first_run_make_its_builds_writers_not_known(tmp_path: Path,
                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
     from cerebro.held import FIRST_RUN_KEY
 
@@ -1262,13 +1251,12 @@ def test_records_held_for_the_first_run_make_its_builds_writers_not_known(tmp_pa
     assert w.run("agents", "run", "reports/weekly").exit_code == 0  # it ran: nothing it reads moved since
     with w.open() as workspace:
         workspace.store.set_state(FIRST_RUN_KEY, SESSION)  # discovered, and nothing of its list waits
-        workspace.store.set_state("held:notes", [{"id": f"n{n}", "source": "notes", "revision": "1", "body": "A thing.",
-                                              "at": "2026-11-16T08:00:00Z"} for n in (1, 2)])
+        workspace.store.keep_unread("notes", [replace(note(f"n{n}", "A thing."), body=None) for n in (1, 2)])
     rows = dry_rows(w.run("compile", "--dry-run").output)
     assert rows[("reports/weekly", "reports/weekly")] == "not known", rows
     assert set(rows.values()) == {"not known", "stale"}, rows  # one never written runs whatever the build reads
     out = w.run("compile", "--dry-run").output
-    assert "the first run's build reads the 2 records held for it into facts before this runs" in out, out
+    assert "the first run's build reads what the sources listed into facts before this runs" in out, out
 
 
 EXTENSIONS_PICKY = '''from cerebro import Workspace, Caller, evidence
@@ -1404,7 +1392,7 @@ def test_an_article_that_is_not_there_is_refused(tmp_path: Path, monkeypatch: py
     assert "agent run failed" not in dry.output
 
 
-SESSION = {"status": "waiting", "at": "2026-11-17T08:00:00+00:00", "read": True, "rounds": 1, "todo": [], "runs": [],
+SESSION = {"status": "waiting", "at": "2026-11-17T08:00:00+00:00", "days": 14, "read": True, "rounds": 1, "todo": [], "runs": [],
            "lists": {}, "unfinished": [], "raised": 0.0, "stopped": "", "cut": []}
 
 
@@ -1433,16 +1421,16 @@ def spent(w: Workspace) -> None:
 def test_a_run_the_spending_cap_stops_waits_in_both_dry_runs_and_compile(tmp_path: Path,
                                                                          monkeypatch: pytest.MonkeyPatch) -> None:
     w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."),
-                  settings="budget:\n  daily_usd: 0.01\n")
+                  settings="budget:\n  compilation_daily_usd: 0.01\n")
     spent(w)
     out, asked = pass_agrees(w, tmp_path)
     assert not asked and dry_rows(out)[("things/alpha", "things/article")] == "waiting", out
-    assert "spent $5.00 of the $0.01 daily cap" in out and out.count("spent $5.00") == 1, out  # said once
+    assert "compilation spent $5.00 of its $0.01 cap" in out and out.count("spent $5.00") == 1, out  # said once
     dry, real = w.run("compile", "--dry-run", "--article", "things"), w.run("compile", "--article", "things")
     assert dry.exit_code == 0 and real.exit_code == 1, (dry.output, real.output)  # nothing paid for: exit 1
     lines = real.output.splitlines()
-    assert lines[:2] == ["waiting  things/alpha  things/article: the daily budget is spent",
-                         "waiting  things/beta  things/article: the daily budget is spent"], lines
+    assert lines[:2] == ["waiting  things/alpha  things/article: the daily compilation budget is spent",
+                         "waiting  things/beta  things/article: the daily compilation budget is spent"], lines
     assert lines[2] == "0 written, 0 fresh, 0 failed, 2 waiting." and "spent $5.00" in lines[3], lines
     assert dry_rows(dry.output)[("things/alpha", "things/article")] == "waiting"
 
@@ -1454,7 +1442,7 @@ def test_a_composer_whose_own_run_the_cap_refuses_waits_in_both(tmp_path: Path,
     own = ("---\nsubagents: [risks]\nevidence:\n  - query: { from: facts, source: extra }\n---\n\nA brief on each "
            "thing.\n\n# Composing\n\nWrite a verdict.\n")
     w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."),
-                  settings="budget:\n  daily_usd: 0.5\n")
+                  settings="budget:\n  compilation_daily_usd: 0.5\n")
     (tmp_path / "agents" / "things" / "article.md").write_text(own)
     (tmp_path / "agents" / "things" / "subagents").mkdir()
     (tmp_path / "agents" / "things" / "subagents" / "risks.md").write_text(RISKS)
@@ -1466,7 +1454,7 @@ def test_a_composer_whose_own_run_the_cap_refuses_waits_in_both(tmp_path: Path,
     dry = w.run("compile", "--dry-run", "--article", "things/alpha")
     real = w.run("compile", "--article", "things/alpha")
     assert set(dry_rows(dry.output).values()) == {"waiting"}, dry.output
-    assert real.output.splitlines()[0] == "waiting  things/alpha  things/article: the daily budget is spent", \
+    assert real.output.splitlines()[0] == "waiting  things/alpha  things/article: the daily compilation budget is spent", \
         real.output
     assert "failed" not in real.output and real.exit_code == 1, real.output
 
@@ -1485,37 +1473,20 @@ def test_a_lease_another_process_holds_fails_the_named_dry_run_as_it_fails_compi
     assert "things/article is running in another process" in dry.output, dry.output
 
 
-class Slow(Counts):
-    """Counts, and takes a moment, so runs side by side overlap as real ones do."""
-
-    def run(self, agent: Agent, evidence: list[Evidence], tools: list[Callable[..., Any]], budget: Budget) -> Run:
-        import time
-
-        time.sleep(0.3)
-        return super().run(agent, evidence, tools, budget)
-
-
-def test_a_run_the_runs_before_it_may_leave_no_room_for_under_the_cap_is_not_known(
+def test_a_writer_on_a_model_with_no_price_under_a_cap_fails_in_both_the_dry_run_and_compile(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Six articles side by side under a daily cap one run's reservation fills: the pass holds all but one for room.
-    The dry run lists stale only a run nothing can come before, and each other run as not known, never stale."""
-    names = ["gamma", "delta", "epsilon", "zeta"]
-    w = Workspace(tmp_path, monkeypatch, *[note(f"n-{n}", f"{n.title()} moved its launch to March 3.")
-                                           for n in ["alpha", "beta", *names]], settings="budget:\n  daily_usd: 0.0001\n")
-    with w.open() as workspace:
-        for n in names:
-            workspace.store.create(Identity(f"things/{n}", "things", n.title()))
-    dry = w.run("compile", "--dry-run")
-    w.model = Slow(w.hands, tmp_path)
-    passed = w.run("serve", "--once")
-    asked, rows = set(w.model.asked), dry_rows(dry.output)
-    stale = {key for key, status in rows.items() if status == "stale"}
-    maybe = {key for key, status in rows.items() if status == "not known"}
-    assert stale == {("reports/weekly", "reports/weekly")} and len(maybe) == 6, dry.output
-    assert stale <= asked <= stale | maybe and "held for room" in passed.output, (dry.output, asked)
-    named = w.run("compile", "--dry-run", "--article", "things")
-    assert "whether it runs or waits for room is not known" in named.output, named.output
-    w.model = Refuses()
+    """A model with no price is no cap reached: under a compilation cap, the dry run and compile --article each say
+    the run fails with the ledger's reason, as a pass's run does, and neither says the budget is spent."""
+    w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."),
+                  settings="budget:\n  compilation_daily_usd: 5\nmodels:\n"
+                           "  extraction: { provider: fireworks, model: glm-5p3-flash }\n"
+                           "  decision: { provider: typesafe, model: jev-1.13.0 }\n"
+                           "  compilation: { provider: fireworks, model: made-up-7 }\n")
+    dry, real = w.run("compile", "--dry-run", "--article", "things"), w.run("compile", "--article", "things")
+    assert set(dry_rows(dry.output).values()) == {"failed"}, dry.output
+    assert real.output.splitlines()[0].startswith("failed   things/alpha  things/article: "), real.output
+    assert "made-up-7 has no known price" in real.output and real.exit_code == 1, real.output
+    assert "budget is spent" not in dry.output + real.output, (dry.output, real.output)
 
 
 def test_a_keep_line_whose_scores_are_kept_is_judged_as_the_pass_judges_it_with_no_key(

@@ -19,6 +19,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
+from conftest import reached
 from suites.connector import *
 from suites.connector import every_page
 from test_fetch import Asking, curate
@@ -35,11 +36,9 @@ from cerebro.connectors.granola import (
     WriteRefused,
 )
 from cerebro.connectors.granola_parse import ReplyError, parse_meetings, parse_people, parse_time, parse_transcript
-from cerebro.curate import in_scope
 from cerebro.fakes import MemoryStore
 from cerebro.fetch import fetch_tool
-from cerebro.identity import bound_to, reached
-from cerebro.source import Select, SourceError, SourceFile, Window
+from cerebro.source import Select, SourceError, SourceFile
 
 DATA = Path(__file__).parent / "data" / "granola"
 WORLD = json.loads((DATA / "meetings.json").read_text())
@@ -164,9 +163,9 @@ class StandIn:
         return Reply("\n".join(lines))
 
 
-def granola_source(*folders: str, behind: str = "", extract: str = "") -> SourceFile:
+def granola_source(*folders: str, depth: str = "", extract: str = "") -> SourceFile:
     return SourceFile(name="granola", kind="granola", auth="keychain: granola", extract=extract,
-                      window=Window(behind=behind), select=[Select(folders=list(folders))] if folders else [])
+                      ingest=(depth,) if depth else (), default_window=(depth,) if depth else (), select=[Select(folders=list(folders))] if folders else [])
 
 
 def expected_records() -> list[Record]:
@@ -223,9 +222,7 @@ def test_a_record_carries_what_a_later_merge_with_another_sources_call_needs(con
     assert notes.fields["calendar_event_id"] == "cal-acme-1" and notes.keys["calendar_event_id"] == ["cal-acme-1#20261112"]
     assert notes.fields["outside"] == ["jane.doe@acme.example"]
     assert notes.keys["email"] == ["jane.doe@acme.example"] and notes.keys["domain"] == ["acme.example"]
-    assert notes.carried == ["email", "domain"]  # its parties' keys point at them: they never name the meeting
-    assert (notes.into, notes.extract, notes.url) == ("calls", "facts",
-                                                      "https://notes.granola.ai/d/11111111-1111-4111-8111-111111111111")
+    assert (notes.extract, notes.url) == ("facts", "https://notes.granola.ai/d/11111111-1111-4111-8111-111111111111")
 
 
 def test_the_connector_sends_no_call_that_writes(server: StandIn) -> None:
@@ -281,7 +278,7 @@ def test_a_check_reads_only_what_changed_and_a_transcript_that_arrives_later_is_
 
 def test_the_window_lists_by_start_and_a_meeting_that_ages_out_is_dropped_not_removed(server: StandIn) -> None:
     clock = [NOW]
-    connector = GranolaConnector(granola_source(behind="7d"), server, now=lambda: clock[0])
+    connector = GranolaConnector(granola_source(depth="last_7_days"), server, now=lambda: clock[0])
     first = every_page(connector)
     assert server.calls[0] == ("list_meetings", {"time_range": "custom", "custom_start": "2026-11-10T12:00:00Z",
                                                   "custom_end": "2026-11-17T12:00:00Z"})
@@ -291,7 +288,7 @@ def test_the_window_lists_by_start_and_a_meeting_that_ages_out_is_dropped_not_re
     clock[0] = datetime(2026, 11, 20, 12, tzinfo=UTC)
     later = every_page(connector, first.cursor)
     assert later.removed == [] and later.records == []  # granola still holds it: it only left the window
-    whole = every_page(GranolaConnector(granola_source(behind="all"), server, now=lambda: NOW))
+    whole = every_page(GranolaConnector(granola_source(depth="all"), server, now=lambda: NOW))
     assert "notes:55555555-5555-4555-8555-555555555555" in [r.id for r in whole.records]
 
 
@@ -464,30 +461,27 @@ def test_a_curator_asks_for_meetings_admits_a_domain_and_that_domains_notes_and_
         server: StandIn, tmp_path: Path) -> None:
     connector, store = asking(server), MemoryStore()
     notes, transcript = connector.get(f"notes:{ACME_RENEWAL}"), connector.get(f"transcript:{ACME_RENEWAL}")
-    assert bound_to(store, notes) == [] and not in_scope(store, notes, curated={"calls"})
+    assert not reached(store, notes)
     server.calls.clear()
     asked: list[dict[str, Any]] = []
 
     def script(tools: dict[str, Callable[..., Any]]) -> None:
         asked.append(tools["fetch"](source="granola", question="meetings"))
         row = next(r for r in asked[0]["rows"] if r["id"] == "acme.example")
-        tools["admit"](name="Acme", keys=row["keys"], reason="a meeting you sat in")
+        tools["admit"](article="accounts/acme", frontmatter={"title": "Acme", "identity": row["keys"]}, reason="a meeting you sat in")
 
     done = curate(store, Asking(script), {"granola": connector}, tmp_path)
     assert asked[0]["rows"] == [
-        {"id": "globex.example", "keys": {"domain": ["globex.example"]}, "into": "",
+        {"id": "globex.example", "keys": {"domain": ["globex.example"]},
          "fields": {"records": 1, "noun": "meetings", "took_part": 1, "how": ["attended"], "first": "2026-11-15",
                     "last": "2026-11-15"}},
-        {"id": "acme.example", "keys": {"domain": ["acme.example"]}, "into": "",
+        {"id": "acme.example", "keys": {"domain": ["acme.example"]},
          "fields": {"records": 1, "noun": "meetings", "took_part": 1, "how": ["attended"], "first": "2026-11-12",
                     "last": "2026-11-12"}}]
     assert done.admitted == ["accounts/acme"]
-    # the domain of its parties puts the meeting in scope with the account, and binds it to nothing
-    assert reached(store, notes) == reached(store, transcript) == ["accounts/acme"]
-    assert bound_to(store, notes) == bound_to(store, transcript) == []
-    assert in_scope(store, notes, curated={"calls"}) and in_scope(store, transcript, curated={"calls"})
-    globex = connector.get(f"notes:{GLOBEX_REVIEW}")
-    assert reached(store, globex) == [] and not in_scope(store, globex, curated={"calls"})
+    # the domain of its parties, a key it only carries, puts the meeting in scope with the account
+    assert reached(store, notes) and reached(store, transcript)
+    assert not reached(store, connector.get(f"notes:{GLOBEX_REVIEW}"))
     assert [tool for tool, _ in server.calls[:1]] == ["list_meetings"]  # the question itself read no note
 
 
@@ -506,7 +500,7 @@ def test_a_question_lists_your_meetings_over_its_days_and_never_reads_a_note_or_
 
 def test_a_row_carries_no_title_note_transcript_or_address(server: StandIn) -> None:
     answer = asking(server).ask("meetings_by_domain")
-    text = json.dumps([[r.id, r.keys, r.fields, r.url, r.links, r.into, r.body] for r in answer.records])
+    text = json.dumps([[r.id, r.keys, r.fields, r.url, r.links, r.body] for r in answer.records])
     assert answer.records and all(r.body is None and r.source == "granola" for r in answer.records)
     for meeting in server.meetings.values():
         for said in [meeting.title, meeting.summary, meeting.notes, *(t[2] for t in meeting.transcript),

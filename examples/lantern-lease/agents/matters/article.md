@@ -15,7 +15,6 @@ Keep the introduction to one sentence, and omit facts already explained in the l
 they change the handoff. Write three short paragraphs without headings.
 The evidence packet supplies the facts. Distinguish document terms from counsel's positions and client decisions.
 Preserve the client's authority limits, proof delivery date, and the corrected register entry.
-Set linked with override to the agreement and issue ids provided in evidence.
 Set notice_due to the signed notice deadline as YYYY-MM-DD.
 Every sentence cites a fact. Attribute disputed assertions to their speaker.
 Read all document states together: a later date alone does not make an unsigned proposal govern.

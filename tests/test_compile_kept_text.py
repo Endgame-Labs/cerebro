@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from conftest import DESK, desk
 from test_compile import AGENT, BRIEF, JOINED, ByAgent, briefs, setup
 
 from cerebro import Cerebro
@@ -21,7 +22,7 @@ from cerebro.caller import Caller
 from cerebro.compile import KEPT, _Grounding, compile_article
 from cerebro.connector import Record
 from cerebro.facts import Fact
-from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore, ScriptedRun
+from cerebro.fakes import FakeConnector, FakeExtraction, ScriptedRun
 from cerebro.run import AgentRun, Run
 from cerebro.runner import _compiled_line
 
@@ -66,7 +67,7 @@ def test_a_take_back_counts_when_a_caller_made_it_and_not_when_an_agent_did(tmp_
     from cerebro.lookup import StoreLookup
     from cerebro.records import ACCEPTED, Proposal, propose
 
-    store, extraction = MemoryStore(), FakeExtraction()
+    store, extraction = desk(), FakeExtraction()
     extraction.by_record["n0"] = [Fact(id=f"f_{n}", text="x", subject="the pump", kind="event", at="2026-11-10",
                                        source="notes", record="n0") for n in range(facts)]
     extraction.retract("f_0")  # the caller's leaves its record a fact, the agent's none, as a source's removal does
@@ -80,7 +81,7 @@ def test_a_kept_body_drops_a_line_citing_only_a_record_taken_back(tmp_path: Path
     from cerebro.lookup import StoreLookup
     from cerebro.records import retract, tell
 
-    store, extraction, you = MemoryStore(), FakeExtraction(), Caller("you", "person")
+    store, extraction, you = desk(), FakeExtraction(), Caller("you", "person")
     told = tell(store, extraction, you, "The pump in hall two failed on Monday.", as_="fact").record
     kept_record = tell(store, extraction, you, "The valve in hall one was mended.", as_="fact").record
     retract(store, extraction, you, told, "the wrong pump")
@@ -190,9 +191,9 @@ class Facts:
             (root / "agents" / rel).parent.mkdir(parents=True, exist_ok=True)
             (root / "agents" / rel).write_text(text)
         (root / "settings.yaml").write_text("schedule: { articles: 0 }\n")
-        self.page, self.store, self.extraction = article, MemoryStore(), FakeExtraction()
+        self.page, self.store, self.extraction = article, desk(), FakeExtraction()
         self.notes = FakeConnector("notes", [Record(id="n0", source="notes", revision="1",
-                                                    at="2026-11-10T09:00:00Z", body=PUMP)])
+                                                    at="2026-11-10T09:00:00Z", body=PUMP, keys=DESK)])
         self.run = run(self.extraction)
         self.workspace = Cerebro(root, store=self.store, extraction=self.extraction, connectors=[self.notes],
                              clock=lambda: datetime(2026, 11, 16, 9, tzinfo=UTC), agent_run=self.run, trusted=True)
@@ -227,15 +228,15 @@ def test_a_writers_only_cited_fact_taken_back_leaves_the_article(tmp_path: Path,
     space = Facts(tmp_path, files, article)
     space.take_back(how)
     result = space.workspace.run_once()
-    assert PUMP[:-1] not in space.text(), result.warnings
+    # a fact its source removed is replaced, not taken back, so its line stays until a writer rewrites it
+    assert (PUMP[:-1] in space.text()) == (how == "removed"), result.warnings
 
 
-@pytest.mark.parametrize("how", ["retracted", "removed"])
-def test_a_composers_verdict_that_cites_a_fact_taken_back_goes(tmp_path: Path, how: str) -> None:
+def test_a_composers_verdict_that_cites_a_fact_taken_back_goes(tmp_path: Path) -> None:
     files = {"briefs/article.md": BRIEF.replace("[risks, people]", "[risks]"), "briefs/subagents/risks.md": RISKS}
     space = Facts(tmp_path, files, "briefs/alder")
     assert "Verdict:" in space.text()
-    space.take_back(how)
+    space.take_back("retracted")
     result = space.workspace.run_once()
     assert PUMP[:-1] not in space.text(), result.warnings
 
@@ -266,7 +267,7 @@ def test_a_composer_that_adds_nothing_lands_its_subagents_new_draft_in_place_of_
     space = Facts(tmp_path, files, "briefs/alder", run=Drafts)
     assert "Verdict:" in space.text()
     space.run.quiet = True
-    space.notes.add(Record(id="n1", source="notes", revision="1", at="2026-11-15T09:00:00Z", body=VALVE))
+    space.notes.add(Record(id="n1", source="notes", revision="1", at="2026-11-15T09:00:00Z", body=VALVE, keys=DESK))
     result = space.workspace.run_once()
     assert VALVE[:-1] in space.text() and PUMP[:-1] in space.text(), result.warnings
     assert "Verdict:" not in space.text()  # its last whole body gives way to the drafts
@@ -279,20 +280,20 @@ def test_a_writers_text_is_never_cut_as_it_lands_even_a_line_that_cites_a_fact_t
     pump = next(f.id for fs in space.extraction.by_record.values() for f in fs if f.text == PUMP)
     space.run.again = f"\n{PUMP[:-1]} [^{pump}]."
     space.notes.remove("n0")
-    space.notes.add(Record(id="n1", source="notes", revision="1", at="2026-11-15T09:00:00Z", body=VALVE))
+    space.notes.add(Record(id="n1", source="notes", revision="1", at="2026-11-15T09:00:00Z", body=VALVE, keys=DESK))
     result = space.workspace.run_once()
     assert VALVE[:-1] in space.text() and PUMP[:-1] in space.text(), result.warnings  # its editor scores it
 
 
-def test_a_draft_that_stood_while_another_lands_loses_a_line_whose_fact_its_source_took_back(tmp_path: Path) -> None:
+def test_a_draft_that_stood_while_another_lands_loses_a_line_whose_fact_a_person_took_back(tmp_path: Path) -> None:
     pump_only = EVIDENCE.replace("window: last_365_days", "record: n0")  # it has nothing new to say once n0 goes
     files = {"briefs/article.md": BRIEF, "briefs/subagents/risks.md": pump_only + "# Instructions\n\nDraft it.\n\n"
              "# Output\n\n## Risks\n", "briefs/subagents/people.md": RISKS.replace("## Risks", "## People")}
     space = Facts(tmp_path, files, "briefs/alder", run=Drafts)
     pump = next(f.id for fs in space.extraction.by_record.values() for f in fs if f.text == PUMP)
     space.run.quiet, space.run.again = True, f"\n{PUMP[:-1]} [^{pump}]."  # the composer hands in nothing
-    space.notes.remove("n0")
-    space.notes.add(Record(id="n1", source="notes", revision="1", at="2026-11-15T09:00:00Z", body=VALVE))
+    space.workspace.retract(Caller("you", "person"), pump, "the wrong pump")
+    space.notes.add(Record(id="n1", source="notes", revision="1", at="2026-11-15T09:00:00Z", body=VALVE, keys=DESK))
     result = space.workspace.run_once()
     parts = dict(_texts(space.store, "briefs/alder"))
     assert "Risks" not in parts and VALVE[:-1] in parts["People"], result.warnings
@@ -304,7 +305,7 @@ def test_a_line_citing_a_live_fact_beside_what_a_caller_took_back_stays_whole_an
         tmp_path: Path, what: str) -> None:
     space = Facts(tmp_path, {"reports/weekly.md": WRITER.replace("[change]", "[weekly]")}, "reports/weekly", run=Drafts)
     taken = next(f.id for fs in space.extraction.by_record.values() for f in fs if f.text == PUMP)
-    space.notes.add(Record(id="n1", source="notes", revision="1", at="2026-11-15T09:00:00Z", body=VALVE))
+    space.notes.add(Record(id="n1", source="notes", revision="1", at="2026-11-15T09:00:00Z", body=VALVE, keys=DESK))
     space.workspace.run_once()
     if what == "record":  # an instruction the line cites beside the facts
         taken = space.workspace.tell(Caller("you", "person"), "Lead with the risk.", "reports/weekly", "proposal").record
@@ -330,9 +331,9 @@ def test_an_article_citing_a_record_a_caller_took_back_runs_inside_its_cooldown(
         asked = re.search(r"\[\^(\S+?)\] instruction from you", prompt)
         return f"Lead with the risk [^{asked.group(1)}]." if asked else ""
 
-    workspace = Cerebro(tmp_path, store=(store := MemoryStore()), extraction=FakeExtraction(), clock=lambda: now[0],
+    workspace = Cerebro(tmp_path, store=(store := desk()), extraction=FakeExtraction(), clock=lambda: now[0],
                         connectors=[FakeConnector("notes", [Record(id="n0", source="notes", revision="1",
-                                                                   at="2026-11-10T09:00:00Z", body=PUMP)])],
+                                                                   at="2026-11-10T09:00:00Z", body=PUMP, keys=DESK)])],
                         agent_run=ScriptedRun(write), trusted=True)
     workspace.run_once()
     told = workspace.tell(you, "Lead with the risk.", "reports/weekly", "proposal")
@@ -366,7 +367,7 @@ def test_a_weekly_writer_runs_on_the_next_pass_once_a_caller_takes_back_a_fact_i
     pump = next(f.id for fs in space.extraction.by_record.values() for f in fs if f.text == PUMP)
     space.run.quiet = True
     if how.startswith("out of"):  # a newer note pushes the fact out of what it reads, and a run by hand keeps the text
-        space.notes.add(Record(id="n1", source="notes", revision="1", at="2026-11-15T09:00:00Z", body=VALVE))
+        space.notes.add(Record(id="n1", source="notes", revision="1", at="2026-11-15T09:00:00Z", body=VALVE, keys=DESK))
         space.workspace.run_once()
         space.workspace.compile(space.workspace.agent(agent), article, scheduled=True)
         assert PUMP[:-1] in space.text()

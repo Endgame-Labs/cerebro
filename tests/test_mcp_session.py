@@ -32,7 +32,8 @@ TOUR = ("find resolves a name, alias, email, domain, article id or path to an ar
         "be a window such as last_30_days, next_quarter, last_quarter, this_fiscal_year or before_last_365_days. "
         "read returns articles with their text, properties and facts, and the facts of one record. tell takes what "
         "you say in your own words: what is so goes on the record, and what you ask for files a proposal. decide "
-        "accepts or rejects proposals by id, and retract takes back a fact or a record by id. Cite the fact ids an "
+        "accepts or rejects proposals by id, and retract takes back a fact or a record by id. admit, edit, archive, "
+        "merge and split change an article as you state it, at once. Cite the fact ids an "
         "answer rests on.")
 
 

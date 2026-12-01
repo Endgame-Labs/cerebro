@@ -32,15 +32,15 @@ def _refused(tmp_path: Path, text: str) -> str:
 
 @pytest.mark.parametrize(("text", "says"), [
     ("timzone: UTC\n", 'settings.yaml: line 1: unknown key "timzone": delete it, or fix its spelling'),
-    ("id: w-1\nbudgte:\n  daily_usd: 5\n", 'settings.yaml: line 2: unknown key "budgte": delete it, or fix its spelling'),
-    (MODELS + "budget:\n  dialy_usd: 5\n", 'settings.yaml: line 6: unknown key "dialy_usd": delete it, or fix its spelling'),
+    ("id: w-1\nbudgte:\n  extraction_daily_usd: 5\n", 'settings.yaml: line 2: unknown key "budgte": delete it, or fix its spelling'),
+    (MODELS + "budget:\n  daily_usd: 5\n", 'settings.yaml: line 6: unknown key "daily_usd": delete it, or fix its spelling'),
     ("budget: {dialy_usd: 5}\n", 'settings.yaml: line 1: unknown key "dialy_usd": delete it, or fix its spelling'),
     (MODELS.replace("effort: low", "efort: low"), 'settings.yaml: line 2: unknown key "efort": delete it, or fix its spelling'),
     ("serve:\n  host: 127.0.0.1\n  intreval: 60\n", 'settings.yaml: line 3: unknown key "intreval": delete it, or fix its spelling'),
     ("collections:\n  things:\n    descripton: x\n", 'settings.yaml: line 3: unknown key "descripton": delete it, or fix its spelling'),
     ("store:\n  paht: x.db\n", 'settings.yaml: line 2: unknown key "paht": delete it, or fix its spelling'),
     ("store:\n  class: sqlite\n  path: x.db\n  shards: 2\n", 'settings.yaml: line 4: unknown key "shards": delete it, or fix its spelling'),
-    ("facts: { revisions: 3 }\n", 'settings.yaml: line 1: unknown key "revisions": delete it, or fix its spelling'),
+    ("id: w-1\nfacts:\n  revisions_kept: 3\n", 'settings.yaml: line 2: unknown key "facts": delete it, or fix its spelling'),
     ("compile:\n  concurency: 4\n", 'settings.yaml: line 2: unknown key "concurency": delete it, or fix its spelling'),
     ("search:\n  rerank: true\n  rerank_tpo: 5\n", 'settings.yaml: line 3: unknown key "rerank_tpo": delete it, or fix its spelling'),
     ("schedule:\n  sources: 15m\n  setle: 1m\n", 'settings.yaml: line 3: unknown key "setle": delete it, or fix its spelling'),
@@ -66,7 +66,7 @@ def test_a_store_of_another_class_takes_the_keys_its_class_takes(tmp_path: Path)
                                                 "names: write it as allowed_hosts: [wiki.example]")),
     ("schedule:\n  articles: 30s\n", ("settings.yaml: line 2: schedule.articles: '30s' is under a minute: write a "
                                      "minute or more, as 4h, or 0 to rewrite a changed article on every pass")),
-    ("budget:\n  daily_usd: 0\n", ("settings.yaml: line 2: budget.daily_usd is 0, which would stop every model call: "
+    ("budget:\n  extraction_daily_usd: 0\n", ("settings.yaml: line 2: budget.extraction_daily_usd is 0, which would stop every model call: "
                                   "write an amount above zero, or leave the key out for no cap")),
     ("compile:\n  concurrency: lots\n", ("settings.yaml: line 2: compile.concurrency is 'lots': write a whole number "
                                         "from 1 to 64")),
@@ -96,9 +96,9 @@ def test_every_read_command_stops_at_an_unknown_key_with_exit_1(tmp_path: Path) 
 @pytest.mark.parametrize("template", [None, *scaffold.templates()])
 def test_the_settings_init_writes_for_every_template_load(tmp_path: Path, template: str | None) -> None:
     root = tmp_path / "w"
-    scaffold.init(root, template=template, daily_usd=12.5, timezone="America/Chicago", environ={})
-    assert load(root).settings["budget"] == {"daily_usd": 12.5}
-    scaffold.init(tmp_path / "bare", template=template, daily_usd=None, environ={})
+    scaffold.init(root, template=template, extraction_usd=12.5, compilation_usd=7, timezone="America/Chicago", environ={})
+    assert load(root).settings["budget"] == {"extraction_daily_usd": 12.5, "compilation_daily_usd": 7}
+    scaffold.init(tmp_path / "bare", template=template, extraction_usd=None, compilation_usd=None, environ={})
     load(tmp_path / "bare")
 
 
@@ -149,7 +149,7 @@ def _unseen() -> set[tuple[str, ...]]:
 
 class _Reads(ast.NodeVisitor):
     """Every settings key read by a string in one file: `settings.get("k")`, `x.settings["k"]`, and the same on a
-    name bound to a block read that way, as `block = settings.get("budget")`, then `block.get("daily_usd")`."""
+    name bound to a block read that way, as `block = settings.get("budget")`, then `block.get("extraction_daily_usd")`."""
 
     def __init__(self, file: str) -> None:
         self.file, self.found = file, set()
@@ -260,7 +260,7 @@ def test_every_known_key_is_read_by_some_code() -> None:
 @pytest.mark.parametrize(("value", "shown"), [("abc", "'abc'"), ("0", "0"), ("-5", "-5"), (".nan", "nan"),
                                               ("1.0e+10", "10000000000.0"), ("[10]", "[10]")])
 def test_a_wrong_first_run_cap_is_refused_at_load_with_its_line(tmp_path: Path, value: str, shown: str) -> None:
-    assert _refused(tmp_path, f"budget:\n  daily_usd: 20\n  first_run_usd: {value}\n") == (
+    assert _refused(tmp_path, f"budget:\n  extraction_daily_usd: 20\n  first_run_usd: {value}\n") == (
         f"settings.yaml: line 3: budget.first_run_usd is {shown}: write a number of dollars from 0.000000001 to "
         "1000000000, or leave the key out for $10")
 
@@ -282,12 +282,12 @@ def test_a_number_that_is_not_finite_is_refused(tmp_path: Path, key: str, span: 
 
 @pytest.mark.parametrize(("text", "says"), [
     ("budget: {dialy_usd: 5}\nbogus: 1\n", 'settings.yaml: line 2: unknown key "bogus": delete it, or fix its spelling'),
-    ("budget: {daily_usd: 0}\ncompile: {concurency: 2}\n",
-     ("settings.yaml: line 1: budget.daily_usd is 0, which would stop every model call: write an amount above zero, "
+    ("budget: {extraction_daily_usd: 0}\ncompile: {concurency: 2}\n",
+     ("settings.yaml: line 1: budget.extraction_daily_usd is 0, which would stop every model call: write an amount above zero, "
       "or leave the key out for no cap")),
-    ("budget: {daily_usd: 0}\nschedule: {setle: 1m}\n", 'settings.yaml: line 2: unknown key "setle": delete it, or fix its spelling'),
-    ("models:\n  extraction: { provider: fireworks, model: glm-5p3-flash }\nbudget: {daily_usd: 0}\n",
-     ("settings.yaml: line 3: budget.daily_usd is 0, which would stop every model call: write an amount above zero, "
+    ("budget: {extraction_daily_usd: 0}\nschedule: {setle: 1m}\n", 'settings.yaml: line 2: unknown key "setle": delete it, or fix its spelling'),
+    ("models:\n  extraction: { provider: fireworks, model: glm-5p3-flash }\nbudget: {extraction_daily_usd: 0}\n",
+     ("settings.yaml: line 3: budget.extraction_daily_usd is 0, which would stop every model call: write an amount above zero, "
       "or leave the key out for no cap")),
     ("models:\n  extraction: { provider: fireworks, model: glm-5p3-flash }\nid: [a]\n",
      "settings.yaml: line 3: id is ['a']: write the id cerebro init wrote, a word such as notes-wiki-36fe74"),
@@ -422,25 +422,25 @@ ID = "id: ws_0123456789abcdef\n"
 @pytest.mark.parametrize(("text", "line", "says"), [
     (_order(ID + "port: 4747\nMODELS\nbudget:\n  dialy_usd: 5\ncompile: { concurrency: 0 }\nbogus: 1\n"), 10,
      'unknown key "bogus": delete it, or fix its spelling'),
-    (_order(ID + "port: 4747\nMODELS\nbudget: { daily_usd: 0 }\nschedule:\n  setle: 2m\n"), 9, 'unknown key "setle": delete it, or fix its spelling'),
-    (_order(ID + "port: 4747\nMODELS\ntimezone: Nowhere/Zz\nbudget: { daily_usd: -1 }\ncompile: { concurency: 2 }\n"),
+    (_order(ID + "port: 4747\nMODELS\nbudget: { extraction_daily_usd: 0 }\nschedule:\n  setle: 2m\n"), 9, 'unknown key "setle": delete it, or fix its spelling'),
+    (_order(ID + "port: 4747\nMODELS\ntimezone: Nowhere/Zz\nbudget: { extraction_daily_usd: -1 }\ncompile: { concurency: 2 }\n"),
      7, "timezone is"),
-    (_order(ID + "port: 4747\nMODELS\nbudget: { daily_usd: 0 }\ncompile: { concurrency: 0 }\n", extraction="5"), 7,
-     "budget.daily_usd is 0"),
-    (_order(ID + "port: 4747\nMODELS\nbudget: { daily_usd: 0 }\n",
+    (_order(ID + "port: 4747\nMODELS\nbudget: { extraction_daily_usd: 0 }\ncompile: { concurrency: 0 }\n", extraction="5"), 7,
+     "budget.extraction_daily_usd is 0"),
+    (_order(ID + "port: 4747\nMODELS\nbudget: { extraction_daily_usd: 0 }\n",
             extraction="{ provider: fireworks, model: glm-5p3-flash, efort: low }"), 4, 'unknown key "efort": delete it, or fix its spelling'),
     (_order("id: [1, 2]\nMODELS\ntimezone: UTC\ncompile: { concurency: 2 }\nport: abc\n"), 7,
      'unknown key "concurency": delete it, or fix its spelling'),
-    (_order("port: 70000\n" + ID + "MODELS\nbudget: { daily_usd: 0 }\nschedule:\n  settle: soon\n"), 7,
-     "budget.daily_usd is 0"),
+    (_order("port: 70000\n" + ID + "MODELS\nbudget: { extraction_daily_usd: 0 }\nschedule:\n  settle: soon\n"), 7,
+     "budget.extraction_daily_usd is 0"),
     (_order(ID + "MODELS\nschedule:\n  sources: abc\nbudget:\n  first_run_usd: abc\n",
             decision="{ provider: nosuch, model: rune }"), 7, "schedule.sources:"),
     (_order(ID + "port: 4747\nMODELS\ncompile: { concurrency: 0 }\nbudget: { bogus: 1 }\n"), 7,
      "compile.concurrency is 0"),
     (_order(ID + "port: 4747\nMODELS\ntimezone: UTC\nbogus: 1\n", extraction="[a]"), 8, 'unknown key "bogus": delete it, or fix its spelling'),
-    (_order(ID + "port: 4747\nMODELS\nbudget: { daily_usd: 0 }\nserve: { port: 4748 }\n"), 7,
-     "budget.daily_usd is 0"),
-    (_order(ID + "port: 4747\nMODELS\nbudget: { daily_usd: 0 }\ntimezone: [UTC]\nschedule:\n  bogus: 1\n"), 10,
+    (_order(ID + "port: 4747\nMODELS\nbudget: { extraction_daily_usd: 0 }\nserve: { port: 4748 }\n"), 7,
+     "budget.extraction_daily_usd is 0"),
+    (_order(ID + "port: 4747\nMODELS\nbudget: { extraction_daily_usd: 0 }\ntimezone: [UTC]\nschedule:\n  bogus: 1\n"), 10,
      'unknown key "bogus": delete it, or fix its spelling'),
     (_order(ID + "MODELS\nport: abc\n", extraction="5"), 3, "models.extraction is not a map"),
     (_order("port: abc\nid: [1, 2]\nMODELS\n"), 1, "port is 'abc'"),
@@ -448,7 +448,7 @@ ID = "id: ws_0123456789abcdef\n"
     (_order("port: abc\n" + ID + "MODELS\ntimezone: [UTC]\n"), 7, "timezone is"),
     (_order(ID + "MODELS\nport: 99999999999999999999\n", extraction="{ provider: [x], model: glm-5p3-flash }"), 3,
      "models.extraction needs a provider and a model"),
-    (_order(ID + "port: 4747\nMODELS\nbudget:\n  daily_usd: 0\n  bogus: 1\n"), 9, 'unknown key "bogus": delete it, or fix its spelling'),
+    (_order(ID + "port: 4747\nMODELS\nbudget:\n  extraction_daily_usd: 0\n  bogus: 1\n"), 9, 'unknown key "bogus": delete it, or fix its spelling'),
     (_order(ID + "port: 4747\nMODELS\nschedule:\n  settle: soon\n  bogus: 1\nzzz: 1\n"), 9, 'unknown key "bogus": delete it, or fix its spelling'),
     (_order("id: true\nport: abc\nMODELS\n"), 2, "port is 'abc'"),
     (_order("port: true\nid: [1]\nMODELS\n"), 1, "port is True"),
@@ -472,7 +472,7 @@ def test_the_first_refusal_is_the_first_fault_the_checks_reach(tmp_path: Path, t
     (_order(ID + "port: abc\nMODELS\nschedule: abc\n"), 2, "port is 'abc'"),
     (_order(ID + "schedule: 5\nport: abc\nMODELS\n"), 2, "schedule takes"),
     (_order(ID + "MODELS\nschedule:\n  sources: [a]\nport: abc\n"), 7, "schedule.sources:"),
-    (_order(ID + "MODELS\nschedule: [a]\nbudget: { daily_usd: 0 }\n"), 7, "budget.daily_usd is 0"),
+    (_order(ID + "MODELS\nschedule: [a]\nbudget: { extraction_daily_usd: 0 }\n"), 7, "budget.extraction_daily_usd is 0"),
     (_order(ID + "MODELS\nschedule: abc\ntimezone: Nowhere/Zz\n"), 7, "timezone is"),
     (_order(ID + "MODELS\nschedule:\n  sources: [a]\n  settle: xyz\n"), 8, "schedule.settle:"),
     (_order(ID + "port: abc\nMODELS\nschedule:\n  sources: xyz\n"), 8, "schedule.sources:"),
@@ -490,12 +490,12 @@ def test_a_store_of_the_wrong_kind_names_its_line(tmp_path: Path, value: str) ->
 
 
 def test_a_store_of_the_wrong_kind_is_named_in_the_files_order(tmp_path: Path) -> None:
-    said = _refused(tmp_path, _order("store: 5\n" + ID + "MODELS\nbudget: { daily_usd: abc }\n"))
+    said = _refused(tmp_path, _order("store: 5\n" + ID + "MODELS\nbudget: { extraction_daily_usd: abc }\n"))
     assert said.startswith("settings.yaml: line 1: store is not a map")
 
 
 @pytest.mark.parametrize(("text", "line"), [
-    (_order('id: "bad id!"\nMODELS\nbudget: { daily_usd: 5 }\nport: 70000\n'), 1),
+    (_order('id: "bad id!"\nMODELS\nbudget: { extraction_daily_usd: 5 }\nport: 70000\n'), 1),
     (_order('port: 70000\nid: "bad id!"\nMODELS\n', extraction="{ provider: nosuch, model: m }"), 2),
     (_order('MODELS\nid: "bad id!"\n'), 5),
 ])
@@ -512,7 +512,7 @@ def test_an_id_the_secrets_store_takes_loads(tmp_path: Path, id: str) -> None:
 
 
 @pytest.mark.parametrize("text", ["compile: { concurrency: NUM }\n", "serve: { head_timeout: NUM }\n",
-                                  "budget: { first_run_usd: NUM }\n", "budget: { daily_usd: NUM }\n",
+                                  "budget: { first_run_usd: NUM }\n", "budget: { extraction_daily_usd: NUM }\n",
                                   "budget: { rerank_daily_usd: -NUM }\n"])
 @pytest.mark.parametrize("number", ["9" * 400, "1" + "0" * 399, "9" * 309])
 def test_a_whole_number_too_large_for_a_float_is_refused_with_its_line(tmp_path: Path, text: str, number: str) -> None:

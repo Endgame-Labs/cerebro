@@ -10,7 +10,7 @@ import pytest
 from cerebro.article import Citation, Compilation, Identity, Property
 from cerebro.caller import Caller
 from cerebro.connector import Record
-from cerebro.store import MENTIONS, RECORD, SUBJECT, PropertyError, Store, StoreError, Where
+from cerebro.store import PropertyError, Store, StoreError, Where
 
 YOU = Caller("you", "person")
 SYNC = Caller("crm", "source")
@@ -148,12 +148,12 @@ def test_a_property_that_is_not_json_data_or_is_named_id_is_refused(store: Store
     assert set(store.article("projects/a").properties) == {"team"}
 
 
-def test_keys_and_titles_find_their_articles(store: Store) -> None:
+def test_keys_titles_and_aliases_find_their_articles_whatever_the_case_in_any_script(store: Store) -> None:
     store.create(Identity("projects/apollo", "projects", "Apollo", {"email": ["Team@Apollo.example"]}))
     store.create(Identity("teams/apollo", "teams", "Apollo"))
-    assert store.bound("email", "team@apollo.example") == ["projects/apollo"]
-    assert store.bound("domain", "apollo.example") == []
+    store.create(Identity("teams/emile", "teams", "Émile Works", aliases=["Émile"]))
     assert store.named("apollo") == ["projects/apollo", "teams/apollo"]
+    assert store.named("émile works") == store.named("ÉMILE") == ["teams/emile"]
 
 
 def test_the_articles_whose_field_holds_an_id_are_found_by_it_in_any_case(store: Store) -> None:
@@ -219,21 +219,14 @@ def test_a_log_row_is_written_through_the_stores_scrub(store: Store) -> None:
                                                               "n": 1}
 
 
-def test_state_keeps_a_value_by_key(store: Store) -> None:
+def test_state_keeps_a_value_by_key_and_gives_the_keys_that_end_alike(store: Store) -> None:
     assert store.state("cursor:notes") is None
     store.set_state("cursor:notes", "7")
     store.set_state("cursor:notes", {"page": 2})
     assert store.state("cursor:notes") == {"page": 2}
-
-
-def test_a_fact_links_to_many_articles_once_each(store: Store) -> None:
-    make(store, "projects/apollo")
-    make(store, "teams/apollo")
-    store.link("f_1", ["projects/apollo", "teams/apollo"])
-    store.link("f_1", ["projects/apollo"])
-    store.link("f_2", ["projects/apollo"])
-    assert store.facts_of("projects/apollo") == ["f_1", "f_2"]
-    assert store.facts_of("teams/apollo") == ["f_1"]
+    for key in ("saved:notes/a/r 1", "saved:mail/r 1", "saved:notes/r 10"):
+        store.set_state(key, {})
+    assert sorted(store.states_ending("/r 1")) == ["saved:mail/r 1", "saved:notes/a/r 1"]
 
 
 def test_what_changed_after_a_cursor_names_each_kind_and_id_once(store: Store) -> None:
@@ -251,8 +244,6 @@ def test_what_changed_after_a_cursor_names_each_kind_and_id_once(store: Store) -
                        ("state", "cursor:notes")]
     assert later == store.cursor() > mark
     assert store.changed_since(later) == ([], later)
-    store.link("f_1", ["projects/old"])
-    assert store.changed_since(later)[0] == [("article", "projects/old")]
 
 
 def test_a_fields_time_is_kept_in_utc_and_a_time_with_no_offset_is_refused(store: Store) -> None:
@@ -264,18 +255,15 @@ def test_a_fields_time_is_kept_in_utc_and_a_time_with_no_offset_is_refused(store
             store.set_field("projects/apollo", "stage", Property("x", YOU, bad))
 
 
-def test_an_identity_can_change_after_birth_and_a_link_can_be_taken_back(store: Store) -> None:
+def test_an_identity_can_change_after_birth(store: Store) -> None:
     store.create(Identity("projects/apollo", "projects", "Apollo", {"email": ["old@apollo.example"]}))
     store.set_identity(Identity("projects/apollo", "projects", "Apollo Launch", {"domain": ["apollo.example"]},
                                 "archived", YOU, T2))
     assert store.article("projects/apollo").identity.status == "archived"
-    assert store.bound("email", "old@apollo.example") == [] and store.named("apollo") == []
-    assert store.bound("domain", "apollo.example") == store.named("apollo launch") == ["projects/apollo"]
+    assert store.article("projects/apollo").identity.keys == {"domain": ["apollo.example"]}
+    assert store.named("apollo") == [] and store.named("apollo launch") == ["projects/apollo"]
     with pytest.raises(StoreError):
         store.set_identity(Identity("projects/apollo", "teams"))
-    store.link("f_1", ["projects/apollo"])
-    store.unlink("f_1", ["projects/apollo", "projects/none"])
-    assert store.facts_of("projects/apollo") == []
 
 
 def test_one_property_name_holds_a_date_in_one_collection_and_text_or_a_number_in_another(store: Store) -> None:
@@ -340,26 +328,12 @@ def test_state_keeps_any_json_value_and_refuses_one_that_is_not(store: Store) ->
     assert store.state("k") == {"page": [1]}
 
 
-def test_a_link_taken_back_and_made_again_goes_last_and_only_a_real_change_is_recorded(store: Store) -> None:
-    make(store, "projects/apollo")
-    store.link("f_1", ["projects/apollo"])
-    store.link("f_2", ["projects/apollo"])
-    mark = store.cursor()
-    store.unlink("f_9", ["projects/apollo"])
-    store.link("f_2", ["projects/apollo"])
-    assert store.changed_since(mark) == ([], mark)
-    store.unlink("f_1", ["projects/apollo"])
-    store.link("f_1", ["projects/apollo"])
-    assert store.facts_of("projects/apollo") == ["f_2", "f_1"] and store.facts_of("projects/none") == []
-    assert store.changed_since(mark)[0] == [("article", "projects/apollo")]
-
-
 def test_an_identity_change_is_a_change_and_one_to_an_article_that_is_not_there_is_refused(store: Store) -> None:
     make(store, "projects/apollo")
     mark = store.cursor()
     store.set_identity(Identity("projects/apollo", "projects", "Apollo", {"email": ["A@x.example"]}))
     assert store.changed_since(mark)[0] == [("article", "projects/apollo")]
-    assert store.bound("email", "a@X.example") == ["projects/apollo"]
+    assert store.article("projects/apollo").identity.keys == {"email": ["A@x.example"]}
     with pytest.raises(StoreError):
         store.set_identity(Identity("projects/none", "projects"))
     assert store.article("projects/none") is None
@@ -383,40 +357,15 @@ def test_changes_page_by_cursor_each_page_holding_only_what_came_after_the_last(
     assert store.changed_since(later) == ([], later)
 
 
-def test_links_keep_when_a_fact_was_learned_and_keys_and_collections_read_across(store: Store) -> None:
+def test_keys_and_collections_read_across_and_a_compilation_keeps_when_it_started(store: Store) -> None:
     store.create(Identity("projects/apollo", "projects", "Apollo", {"email": ["team@apollo.example"],
                                                                      "domain": ["apollo.example"]}))
     store.create(Identity("teams/apollo", "teams", "Apollo", {"slack": ["APOLLO.example"]}))
     store.create(Identity("notes/deep/one", "notes/deep", "One"))
     assert store.keyed("apollo.example") == ["projects/apollo", "teams/apollo"]
     assert store.collections() == ["notes/deep", "projects", "teams"]
-    store.link("f_1", ["projects/apollo", "teams/apollo"], at="2026-11-01T10:00:00+01:00")
-    store.link("f_2", ["projects/apollo"], at="2026-11-01T09:30:00Z")
-    store.link("f_3", ["projects/apollo"])
-    assert store.articles_of("f_1") == ["projects/apollo", "teams/apollo"] and store.articles_of("f_9") == []
-    assert store.facts_of("projects/apollo") == ["f_1", "f_2", "f_3"]
-    assert store.facts_of("projects/apollo", since="2026-11-01T09:00:00Z") == ["f_1", "f_2"]
-    assert store.facts_of("projects/apollo", since="2026-11-01T09:15:00Z") == ["f_2"]
     store.write_compilation(Compilation("notes/deep/one", "Body", "x", by="a", at=T2, started=T1))
     assert store.article("notes/deep/one").compilations[0].started == T1
-
-
-def test_a_link_says_how_its_fact_is_tied_and_reads_each_fact_and_article_once(store: Store) -> None:
-    store.link("f_1", ["people/ada", "projects/apollo"], at="2026-11-01T09:00:00Z", how=MENTIONS)
-    store.link("f_1", ["projects/apollo"], at="2026-11-05T09:00:00Z", how=RECORD)
-    store.link("f_1", ["projects/apollo"], how=SUBJECT)
-    store.link("f_2", ["projects/apollo"], at="2026-11-03T09:00:00Z")
-    assert store.ties_of("f_1") == {"people/ada": [MENTIONS], "projects/apollo": [SUBJECT, MENTIONS, RECORD]}
-    assert store.ties_of("f_2") == {"projects/apollo": [SUBJECT]} and store.ties_of("f_9") == {}
-    assert store.articles_of("f_1") == ["people/ada", "projects/apollo"]
-    assert store.facts_of("projects/apollo") == ["f_1", "f_2"]
-    assert store.facts_of("projects/apollo", since="2026-11-02T00:00:00Z") == ["f_2"]  # f_1 keeps its first time
-    store.unlink("f_1", ["projects/apollo"], MENTIONS)
-    assert store.ties_of("f_1")["projects/apollo"] == [SUBJECT, RECORD]
-    store.unlink("f_1", ["projects/apollo"])
-    assert store.ties_of("f_1") == {"people/ada": [MENTIONS]} and store.facts_of("projects/apollo") == ["f_2"]
-    with pytest.raises(StoreError, match="one of subject, mentions, record, and got 'filed'"):
-        store.link("f_1", ["projects/apollo"], how="filed")
 
 
 def test_the_latest_row_per_id_reads_a_log_of_states(store: Store) -> None:
@@ -537,49 +486,15 @@ def test_rows_and_fields_written_from_threads_side_by_side_each_land(store: Stor
         assert sorted(r.seq for r in store.rows("spend", since=seq)) == seqs[n + 1:]
 
 
-def fact(id: str, text: str) -> dict[str, object]:
-    return {"id": id, "text": text, "record": "local/discounts.md"}
-
-
-def test_the_facts_of_an_earlier_save_are_kept_as_superseded_the_latest_save_first(store: Store) -> None:
-    assert store.supersede("local", "local/discounts.md", "r1", T1, [fact("f_1", "The limit is 10%.")], 10) == 0
-    store.supersede("local", "local/discounts.md", "r2", T2, [fact("f_2", "The limit is 15%.")], 10)
-    store.supersede("local", "local/other.md", "r1", T2, [fact("f_9", "Another.")], 10)
-    rows = store.superseded(source="local", record="local/discounts.md")
-    assert [(r["fact"]["id"], r["revision"], r["at"], r["status"]) for r in rows] == [
-        ("f_2", "r2", T2, "superseded"), ("f_1", "r1", T1, "superseded")]
-    assert rows[1]["fact"] == fact("f_1", "The limit is 10%.") and rows[1]["source"] == "local"
-    assert [r["fact"]["id"] for r in store.superseded(ids=["f_9", "f_x"])] == ["f_9"]
-    assert len(store.superseded()) == 3 and store.superseded(ids=[]) == []
-
-
-def test_a_fact_kept_already_keeps_its_first_row(store: Store) -> None:
-    store.supersede("local", "a.md", "r1", T1, [fact("f_1", "First.")], 10)
-    store.supersede("local", "a.md", "r2", T2, [fact("f_1", "Again.")], 10)
-    assert [(r["revision"], r["fact"]["text"]) for r in store.superseded()] == [("r1", "First.")]
-
-
-def test_past_the_bound_the_oldest_saves_of_a_record_are_dropped_and_no_other_records(store: Store) -> None:
-    store.supersede("local", "b.md", "r1", T1, [fact("f_b", "Other record.")], 1)
-    for n in range(1, 6):
-        dropped = store.supersede("local", "a.md", f"r{n}", T2, [fact(f"f_{n}a", "x"), fact(f"f_{n}b", "y")], 2)
-        assert dropped == (2 if n > 2 else 0)
-    assert [r["revision"] for r in store.superseded(record="a.md")] == ["r5", "r5", "r4", "r4"]
-    assert [r["fact"]["id"] for r in store.superseded(record="b.md")] == ["f_b"]
-    assert store.supersede("local", "c.md", "r1", T1, [fact("f_c", "None kept.")], 0) == 1
-    assert store.superseded(record="c.md") == []
-
-
-def test_a_superseded_fact_retracted_stays_readable_marked_retracted(store: Store) -> None:
-    store.supersede("local", "a.md", "r1", T1, [fact("f_1", "One."), fact("f_2", "Two.")], 10)
-    assert store.retract_superseded(["f_1", "f_none"]) == 1 and store.retract_superseded(["f_1"]) == 0
-    assert {r["fact"]["id"]: r["status"] for r in store.superseded()} == {"f_1": "retracted", "f_2": "superseded"}
-
-
-def test_a_superseded_fact_is_written_through_the_stores_scrub(store: Store) -> None:
-    store.scrub = lambda text: text.replace("sk-123456", "[secret]")
-    store.supersede("local", "a.md", "r1", T1, [fact("f_1", "The key is sk-123456.")], 10)
-    assert store.superseded()[0]["fact"]["text"] == "The key is [secret]."
+def test_what_the_facts_layer_dropped_is_one_row_a_document_and_none_removes_it(store: Store) -> None:
+    one, two = {"record": "local/a.md", "candidates": 2, "why": {"grounded": 2}}, {"record": "local/b.md", "candidates": 1}
+    store.keep_drops("doc_a", {"record": "local/a.md", "candidates": 1})
+    store.keep_drops("doc_a", one)
+    store.keep_drops("doc_b", two)
+    assert store.drops() == {"doc_a": one, "doc_b": two}
+    store.keep_drops("doc_b", None)
+    store.keep_drops("doc_c", None)
+    assert store.drops() == {"doc_a": one}
 
 
 def test_a_dropped_field_leaves_the_article_and_its_index_and_dropping_one_not_held_changes_nothing(
@@ -593,3 +508,20 @@ def test_a_dropped_field_leaves_the_article_and_its_index_and_dropping_one_not_h
     mark = store.cursor()
     store.drop_field("projects/apollo", "stage")
     assert store.changed_since(mark)[0] == []
+
+
+def test_an_unread_row_keeps_a_records_fields_masked(store: Store) -> None:
+    store.scrub = lambda text: text.replace("tok_qzvxmplrw", "[secret]")
+    store.keep_unread("notes", [Record(id="n1", source="notes", revision="1", at="2026-11-02",
+                                       fields={"note": "the key is tok_qzvxmplrw"})])
+    assert [record.fields for record in store.unread("notes")] == [{"note": "the key is [secret]"}]
+
+
+def test_unread_rows_come_back_once_each_newest_first_and_undated_last_across_pages(store: Store) -> None:
+    tied = [Record(id=f"t{n:03d}", source="notes", revision="1", at="2026-11-20T09:00:00Z") for n in range(700)]
+    store.keep_unread("notes", [Record(id="u1", source="notes", revision="1"), *tied,  # more than a page share a time
+                                Record(id="new", source="notes", revision="1", at="2026-11-21"),
+                                Record(id="u2", source="notes", revision="1")])
+    got = [record.id for record in store.unread("notes")]
+    assert len(got) == 703 and set(got) == {"new", "u1", "u2", *(r.id for r in tied)}
+    assert got[0] == "new" and set(got[-2:]) == {"u1", "u2"}
