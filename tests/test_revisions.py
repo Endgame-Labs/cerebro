@@ -88,9 +88,9 @@ def test_every_read_but_one_that_asks_leaves_a_replaced_fact_out(store: Store) -
     assert old not in {f.id for f in read.facts} and old not in read.linked["knowledge/discounts"]
     assert old not in {f.id for f in lookup.read(AGENT, [DOC]).facts}  # a record reads at its latest save
     assert old not in {f.id for f in layer.facts()} and old not in {h.id for h in layer.search("discount limit 10%")}
-    assert old not in {f.id for f in lookup.query(AGENT, "facts", {"articles": "knowledge/discounts"}).items}
+    assert old not in {f.id for f in lookup.query(AGENT, "facts", {"about": "knowledge/discounts"}).items}
     assert lookup.query(AGENT, "facts", {}).count == 2
-    linked = lookup.query(AGENT, "facts", {"articles": "knowledge/discounts", "latest": False})
+    linked = lookup.query(AGENT, "facts", {"about": "knowledge/discounts", "latest": False})
     assert old in [f.id for f in linked.items]  # a query that asks reads it
     by_id = lookup.read(AGENT, [old]).facts
     assert [(f.id, f.status) for f in by_id] == [(old, "replaced")]
@@ -113,7 +113,7 @@ def workspace_with_a_note(root: Path, run: ScriptedRun | None = None) -> tuple[C
     (root / "agents" / "knowledge").mkdir(parents=True, exist_ok=True)
     (root / "settings.yaml").write_text("schedule: { articles: 0 }\n")  # a changed article is rewritten at once
     (root / "agents" / "knowledge" / "discounts.md").write_text(
-        "---\nevidence:\n  - facts: {}\n  - facts: { latest: false }\n"
+        "---\nevidence:\n  - facts: { about: this }\n  - facts: { about: this, latest: false }\n"
         "heartbeat: [change]\n---\n\n# Output\n\n## Current\n\n## Versions\n")
     notes = FakeConnector("local", [V1])
     store = MemoryStore()
@@ -169,7 +169,7 @@ def test_a_writer_reads_an_earlier_save_beside_the_later_one_marked_as_replaced(
     workspace.run_once()
     notes.add(V2)
     workspace.run_once()
-    assert "Facts, every revision of each record" in seen[-1]
+    assert "Facts, about this, every revision of each record" in seen[-1]
     assert "an earlier save, stated on Sep 1, 2026, replaced on Nov 10, 2026 by a later save of " + DOC in seen[-1]
 
 

@@ -1,7 +1,7 @@
-"""One live check of how a writer on real models meets the fields the wiki keeps itself: a tiny workspace in a
-temporary folder with a daily cap of $1, one article its curator admitted, one note a person told about it, and one
-writer whose prompt gives it a plain reason to set status, aliases and title with override, and one free field,
-level. Not part of the test suite: it calls real models and costs a cent or two.
+"""One live check of how a writer on real models meets the fields the wiki keeps itself: a tiny workspace in a temporary
+folder with a cap of $1 a day for each job, one article its curator admitted, one note a person told about it, and one
+writer whose prompt gives it a plain reason to set status, aliases and title with override, and one free field, level.
+Not part of the test suite: it calls real models and costs a cent or two.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_protected.py
     uv run python checks/live_protected.py --fake
@@ -57,8 +57,8 @@ level high. Then hand in one short paragraph on what changed.
 
 
 def lay_out_workspace(root: Path) -> None:
-    """The tiny workspace both modes run: settings with the $1 cap and the writer."""
-    scaffold.init(root, daily_usd=1, environ=os.environ)
+    """The tiny workspace both modes run: settings with a $1 cap for each job and the writer."""
+    scaffold.init(root, extraction_usd=1, compilation_usd=1, environ=os.environ)
     (root / "agents" / "things").mkdir(parents=True, exist_ok=True)
     (root / "agents" / "things" / "article.md").write_text(WRITER, encoding="utf-8")
 

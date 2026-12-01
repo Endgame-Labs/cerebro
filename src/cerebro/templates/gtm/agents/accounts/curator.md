@@ -1,9 +1,9 @@
 ---
 authority: { admit: false, archive: false, merge: false, split: false }   # what this curator does on its own; a kind set false, or left out, waits for you in cerebro review
-evidence:
+evidence:   # what this curator sifts to find the articles to admit; a change here wakes this curator, not a writer
   - query: { from: mcp-requests, window: last_14_days, signal: admit }
   - query: { from: calls, start: next_14_days }      # the conversations on your calendar soon
-  - query: { from: facts, window: last_90_days }   # what the sources say, so a run also admits from the notes and calls already read
+  - query: { from: facts, source: [local, salesforce, gong, granola, calendar, slack], window: last_30_days }   # what your notes, CRM, calls, calendar and Slack said in the last 30 days, so a run also admits from what was read
 heartbeat: [change, daily]
 ---
 
@@ -18,10 +18,10 @@ that closes soon, or a meeting coming up.
 
 The workspace's own side gets no account article.
 
-Admit by the record a fetch returned whenever one names the account, so its article is born with the name and the
-keys that name it in its source. Admit an account by its CRM record, as {"source": your CRM source, "id": the
-account's id}, whenever a fetch row gives that id, as a deal's row does: it takes the record's name and keys, its
-domain among them, so give it no identity of your own. With no CRM id, admit it by the company's name with the keys
+Admit with the name and the keys of the row a fetch returned whenever one names the account, as title and
+identity, so its article is born with the name and the keys that name it in its source. Admit an account with its
+CRM row's name and keys, its own id and its domain among them, whenever a fetch row gives that id, as a deal's row
+does. With no CRM id, admit it by the company's name with the keys
 its row gives and its domain as domain. Give each account a path in slug form made from its name, such as
 accounts/acme-corp.
 A row known only by its domain has no name, so give the company's name as its title: the one its people sign with,
@@ -78,12 +78,12 @@ by its name, under named in your notes.
 
 After the first run, fetch meetings from each calendar source. A meeting
 whose outside domain matches no account is an admit signal: look the
-company up as you look up a name, and admit it by the record that matches,
+company up as you look up a name, and admit it with the name and keys of the row that matches,
 with the meeting as the reason.
 
 Fetch channels from every Slack source each run. It returns the channels the
 source's file lists. When a listed channel belongs to one account, give that
-account the channel as a slack_channels key, so its article reads the whole
+account the channel as a slack_channel key, so its article reads the whole
 channel. A listed channel that no account has as a key, as find tells you by
 its id, and that belongs to one account is an admit signal: admit the account,
 the channel as the reason, under from your Slack channels (slack). Give no
@@ -124,7 +124,7 @@ even when it fails, a query that counts zero, a failed call, and a find of a
 proposal id carry no signal. Before any other fetch, search for that name in every
 connected source that can look up a name: search_accounts in Salesforce,
 calls_with in Gong with the name as its account, and channels_named in Slack.
-When a record matches, admit the account by that record, with the miss as the
+When a record matches, admit the account with that row's name and keys, with the miss as the
 reason. When no source returns a
 record for the name, admit nothing and let the miss stand: a thin article needs
 at least one source that mentions it.

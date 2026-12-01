@@ -14,15 +14,16 @@ seam, and `StoreLookup` answers it over a store, the facts layer, and the kinds 
   the facts of every document, as `Documents` tells one, whatever their date.
 - `read` gives up to 20 articles whole, or facts by id or by record. An outside caller and an agent get an article's
   text and the facts last said since it was written, never all of its facts: `query` with `from: facts` and
-  `articles: <id>` gives those, as `reads` reads them. `about` gives the article's facts that hold one of its words.
+  `about: <id>` gives those, as `reads` reads them. `matching` ranks the facts it gives by what they discuss.
 
 A fact whose subject its record marks as the workspace's own side, under `ours:<source>`, is labelled so in every
 reply, as `own_side` gives it.
 
-`query` with `matching` searches: on a collection it ranks the articles whose text holds its words, best first,
-among those the other filters keep, through the search index, which it first brings up to the store. On `facts` it
-hands the words to the facts layer's own search. With no source, it searches everything: every collection's articles
-and the facts, merged by rank into one list of `Found` items, as `search.fuse` states (see `_everything`).
+`query` with `matching` searches: on a collection it ranks the articles the other filters keep by its words, best
+first, through the search index, which it first brings up to the store, and those it does not find come after. On
+`facts` it hands the words to the facts layer's own search, and drops no fact either. With no source, it searches
+everything: every collection's articles and the facts, merged by rank into one list of `Found` items, as
+`search.fuse` states (see `_everything`).
 
 `tell`, `decide`, and `retract` hand off to `records`: a tell becomes a first-party record and its proposals, a
 decision accepts or rejects what waits, and a retract takes back a record or a fact, each as the caller may. What a
@@ -34,9 +35,10 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, tzinfo
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
@@ -48,7 +50,7 @@ from .connector import Record
 from .errors import ArgumentsRefused
 from .expiry import marks
 from .facts import LIVE, Extraction, Fact, Quote, said_last
-from .identity import ADMITTED_FROM, follow, in_working_set, redirects
+from .identity import follow, in_working_set, redirects
 from .models import Decider, ModelSpec
 from .records import (
     TOLD,
@@ -80,12 +82,12 @@ from .store import (
     scrubbed,
 )
 from .tokens import HIDDEN, hide_tokens
-from .window import Span, WindowError, holds, read_time, shaped, span
+from .window import Span, WindowError, holds, inside, is_window, ranges, read_time, shaped, span
 
 __all__ = [
     "ACTS", "CALLER_KINDS", "LOGS", "MAX_READ", "OPERATIONS", "ORDER_FIELDS", "REQUESTS", "Caller", "CallerError",
-    "DecideResult", "Decision", "FindResult", "Lookup", "OperationError", "QueryResult", "ReadResult", "RetractResult",
-    "StoreLookup", "TellResult", "about_terms", "narrow", "own_label", "reads",
+    "DecideResult", "Decision", "FindResult", "Lookup", "Named", "OperationError", "QueryResult", "ReadResult",
+    "RetractResult", "StoreLookup", "TellResult", "links", "named", "own_label", "reads",
 ]
 
 ACTS = ("admit", "edit", "archive", "merge", "split")  # what a caller changes articles with, as a curator does
@@ -101,7 +103,7 @@ MAX_LISTED = 1000  # values one filter's list may hold
 LINK = re.compile(r"[a-z0-9][a-z0-9_-]*/[^/\s]+")
 OWN = ("id", "status", "compiled_at")  # what a collection's filter reads from an article itself, not a property
 LINKED = "linked"  # the field that links an article to others: a list of their ids
-FACT_FIELDS = ("id", "text", "subject", "kind", "at", "source", "record", "status", "replaced_at")
+FACT_FIELDS = ("id", "text", "subject", "at", "source", "record", "status", "replaced_at")  # a fact's class is `classes`
 
 MASKED = ("a value the workspace's secrets store holds was masked in what you sent, before anything was kept or a "
           "model read it")
@@ -184,21 +186,24 @@ class Lookup:
 
     def query(self, caller: Caller, source: str, filters: dict[str, Any] | None = None, *,
               where: list[Where] | None = None, matching: str | None = None, order_by: str | None = None,
-              descending: bool = False, limit: int | None = None, offset: int = 0) -> QueryResult:
+              descending: bool = False, limit: int | None = None, offset: int = 0, this: str | None = None,
+              default_window: Mapping[str, Sequence[str]] | None = None) -> QueryResult:
         """What one source holds that meets every filter, with how many match in all, newest first unless ordered.
 
         `source` is a collection, `facts`, a log, or an app's kind. `filters` are fields and values that must be
         equal, or a window a date must fall in. `where` adds typed predicates. `matching` ranks by what the items
-        discuss.
+        discuss. For an agent file's line on facts, `this` is the article its run writes, which an `about:` of `this`
+        names, and `default_window` the ranges each source's facts fall in when the line names no `window`, by
+        source. A source it does not name, as of tells, has none, and with no `default_window` a query reads all time.
         """
         raise NotImplementedError
 
-    def read(self, caller: Caller, ids: list[str] | str, about: str | None = None,
+    def read(self, caller: Caller, ids: list[str] | str, matching: str | None = None,
              linked: bool = True) -> ReadResult:
-        """Articles whole, and facts by id, for up to 20 ids. `about` keeps the facts that hold its words. With
-        `linked` off and no `about`, as a caller outside the workspace reads, an article comes with the facts learned
-        since it was last written, in `since_written`, and not with its linked facts: a fact or record asked for by
-        id still gives its facts."""
+        """Articles whole, and facts by id, for up to 20 ids. `matching` gives an article's facts, those the search
+        finds for its words first, best first, and drops none. With `linked` off and no `matching`, as a caller
+        outside the workspace reads, an article comes with the facts learned since it was last written, in
+        `since_written`, and not with its linked facts: a fact or record asked for by id still gives its facts."""
         raise NotImplementedError
 
     def tell(self, caller: Caller, text: str, target: str | None = None, as_: str | None = None,
@@ -216,96 +221,6 @@ class Lookup:
     def retract(self, caller: Caller, id: str, reason: str = "") -> RetractResult:
         """Take back a fact or a first-party record by its id."""
         raise NotImplementedError
-
-
-# -- about: which facts hold a word --------------------------------------------------------------------------------
-
-STOP_WORDS = frozenset(("the", "and", "for", "with", "that", "this", "from", "what", "who", "how", "are", "was", "were",
-                        "has", "have", "about", "into", "its", "their", "they", "our"))
-ABOUT_RULE = "about matches a word of three letters whole, and a longer word by its start"
-
-
-def _words(text: str) -> list[str]:
-    return [w for w in re.split(r"[^\w]+|_", text.lower()) if w]
-
-
-def about_terms(about: str | None) -> list[str] | None:
-    """The words `about` searches by: those of three letters or more that are not common words, each once. None
-    when there is no `about`, and an empty list when it holds no word to search by."""
-    if about is None or not about.strip():
-        return None
-    return list(dict.fromkeys(w for w in _words(about) if len(w) >= 3 and w not in STOP_WORDS))
-
-
-def _stem(term: str) -> str:
-    """A word of five letters or more without one ending of ing, es, ed or s, when four letters or more are left."""
-    if len(term) < 5:
-        return term
-    for end in ("ing", "es", "ed", "s"):
-        if term.endswith(end) and len(term) - len(end) >= 4:
-            return term[:-len(end)]
-    return term
-
-
-def _matches(term: str, word: str) -> bool:
-    """A word of three letters matches a whole word, and a longer one the words its stem starts."""
-    return term == word if len(term) <= 3 else word.startswith(_stem(term))
-
-
-def _fact_words(fact: Fact) -> tuple[list[str], list[str]]:
-    """The words of a fact's text, subject, and quotes, and the words of its quotes' speakers."""
-    said = _words(" ".join([fact.text, fact.subject] + [q.text for q in fact.quotes]))
-    return said, _words(" ".join(q.speaker for q in fact.quotes))
-
-
-def _score(fact: Fact, terms: list[str]) -> int:
-    said, spoken = _fact_words(fact)
-    whole, speakers, score = set(said), set(spoken), 0
-    for term in terms:
-        if term in whole or _stem(term) in whole:
-            score += 3
-        elif any(_matches(term, word) for word in said):
-            score += 2
-        elif term in speakers:
-            score += 1
-    return score
-
-
-def narrow(facts: list[Fact], terms: list[str] | None, ranked: bool = True) -> list[Fact]:
-    """The facts that hold one of the terms. A fact that says a term whole comes first, then one that says a word it
-    starts, then one whose speaker's name holds it, unless `ranked` is false. None keeps every fact."""
-    if terms is None:
-        return facts
-    scored = [(score, fact) for fact in facts if (score := _score(fact, terms))]
-    if ranked:
-        scored.sort(key=lambda pair: -pair[0])
-    return [fact for _, fact in scored]
-
-
-def _none_matched(about: str, what: str, facts: list[Fact], terms: list[str], one_fact: bool = False) -> str:
-    """Why `about` kept none of the facts of `what`, naming a longer word one of its three-letter words starts."""
-    if one_fact:
-        line = f"about {about!r} did not match fact {what}"
-    elif len(facts) == 1:
-        line = f"about {about!r} did not match the one fact of {what}"
-    else:
-        line = f"about {about!r} matched none of the {len(facts)} facts of {what}"
-    for term in (t for t in terms if len(t) <= 3):
-        longer = [next((w for words in _fact_words(f) for w in words if len(w) > len(term) and w.startswith(term)),
-                       "") for f in facts]
-        hits = [w for w in longer if w]
-        if len(hits) == 1 and len(facts) == 1:
-            return f"{line}, which holds {hits[0]!r}: {ABOUT_RULE}"
-        if len(hits) == 1:
-            return f"{line}, but one holds {hits[0]!r}, which starts with {term!r}: {ABOUT_RULE}"
-        if hits:
-            return f"{line}, but {len(hits)} hold a word that starts with {term!r}, such as {hits[0]!r}: {ABOUT_RULE}"
-    return line
-
-
-def _no_terms(about: str) -> str:
-    return (f"about {about!r} holds no word to search by, so it kept no facts: about leaves out words shorter than "
-            "three letters and common words such as \"the\"")
 
 
 # -- reading arguments: ids, the words of a search, paths, lists, and false ---------------------------------------
@@ -331,21 +246,20 @@ def _ids(ids: list[str] | str | None) -> list[str]:
     for id in ids:
         if found := MARKUP.search(id):
             raise OperationError(f"read: the id {id[:80]!r} holds the tool call markup {found[0]}: pass each id, "
-                                 "and about, as arguments of their own")
+                                 "and matching, as arguments of their own")
     return [id for id in ids if id.strip()]
 
 
 MATCHING_WORDS, MATCHING_CHARS = 32, 400  # a search is a few words: past these, a query holds the store too long
 
 
-def _search_words(matching: str) -> str:
+def _search_words(matching: str, op: str = "query") -> str:
     """The words of a search, refused when empty or past the few words any `matching` takes."""
     words = matching.strip()
     if not words:
-        raise OperationError("query: matching is empty: pass the words to search by, or leave matching out to "
-                             "filter by fields alone")
+        raise OperationError(f"{op}: matching is empty: pass the words to search by, or leave matching out")
     if len(words) > MATCHING_CHARS or len(words.split()) > MATCHING_WORDS:
-        raise OperationError(f"query: matching takes at most {MATCHING_WORDS} words and {MATCHING_CHARS} "
+        raise OperationError(f"{op}: matching takes at most {MATCHING_WORDS} words and {MATCHING_CHARS} "
                              f"characters, and this one has {len(words.split())} and {len(words)}: pass the few "
                              "words that say what you look for")
     return words
@@ -402,15 +316,17 @@ def _no_order(what: str, order_by: str, held: list[str]) -> str:
             + (f", or order by one they hold, such as {', '.join(held[:5])}" if held else ""))
 
 
+def _spelled(value: Any) -> str:
+    """A filter's value as a line spells it: a list as its items, and a boolean or an empty value as JSON writes it."""
+    if isinstance(value, list) and value:
+        return ", ".join(_spelled(v) for v in value)
+    return json.dumps(value) if isinstance(value, bool) or value in ("", [], None) else str(value)
+
+
 def _filters_left_none(what: str, filters: dict[str, Any]) -> str:
     """Why a query matched nothing when no check of one filter says: every filter given, so the line stays the same
-    while the data moves, a list as its items and a boolean or an empty value as JSON writes it."""
-    def spelled(value: Any) -> str:
-        if isinstance(value, list) and value:
-            return ", ".join(spelled(v) for v in value)
-        return json.dumps(value) if isinstance(value, bool) or value in ("", [], None) else str(value)
-
-    return f"no {what} matches {', '.join(f'{k}: {spelled(v)}' for k, v in filters.items())}"
+    while the data moves."""
+    return f"no {what} matches {', '.join(f'{k}: {_spelled(v)}' for k, v in filters.items())}"
 
 
 def _fact_fields(fact: Fact) -> dict[str, Any]:
@@ -426,21 +342,66 @@ def _side(quote: Quote) -> str:
     return side if side in SIDES else "unknown"
 
 
+@dataclass
+class Named:
+    """What an `about:` value names: the articles of the working set, by id, and the keys it reaches, those articles'
+    and any it gives as keys."""
+
+    articles: list[str] = field(default_factory=list)
+    keys: dict[str, list[str]] = field(default_factory=dict)
+
+
+GLOB = re.compile(r"[*?\[]")
+
+
+def links(article: Article, name: str) -> list[str]:
+    """The ids an article's field `name` links to, such as `linked`: each of its values that is text, as a path."""
+    return [_path(v) for v in _held(article, name) if isinstance(v, str) and v.strip()]
+
+
+def named(store: Store, about: Any, own: Sequence[Article] = ()) -> Named:
+    """What an `about:` value names, the one reading of it: keys, a map such as `{ project: Atlas }`, or one or a list
+    of `this`, a field of it such as `this.linked`, an article's path, or a glob of paths such as `things/*`. `this`
+    names `own`, the articles an agent writes, and `this.<field>` the articles their field links to. Each path is
+    followed through merges. A path written out names its article, archived too, and a glob or a field names the
+    articles of the working set it reaches."""
+    if isinstance(about, dict):
+        return Named([], {str(key): [str(v) for v in _listed(values) or []] for key, values in about.items()})
+    moved, written, reached = redirects(store), [], []
+    for one in _listed(about) or []:
+        head, dot, name = one.strip().partition(".")
+        if head == "this":
+            written += [] if dot else [a.identity.id for a in own]
+            reached += [id for a in own for id in links(a, name)] if dot else []
+        elif wild := GLOB.search(pattern := _path(one)):
+            start = pattern[:wild.start()]  # only the collections this reaches can hold a match
+            reached += [a.identity.id for c in store.collections() if f"{c}/".startswith(start) or
+                        start.startswith(f"{c}/") for a in store.query(c) if fnmatchcase(a.identity.id, pattern)]
+        else:
+            written.append(_path(one))
+    wrote = {follow(id, moved): True for id in written}
+    for id in reached:
+        wrote.setdefault(follow(id, moved), False)
+    found = [a for id, out in wrote.items()
+             if (a := store.article(id)) is not None and (out or in_working_set(a.identity))]
+    keys: dict[str, list[str]] = {}
+    for article in found:
+        for key, values in article.identity.keys.items():
+            keys[key] = list(dict.fromkeys([*keys.get(key, []), *values]))
+    return Named([a.identity.id for a in found], keys)
+
+
 def reads(store: Store, extraction: Extraction, ids: str | list[str], **filters: Any) -> list[Fact]:
     """The facts the articles `ids` read, each the one an id names or a merge led it to, that meet `filters` as
     `Extraction.facts` takes them, each once, newest first by when it was last said: those that carry one of an
-    article's keys, those of each record an admit made it of, and those of each tell to it, its target the caller's
-    own word. Nothing reaches an article by its name."""
+    article's keys, and those of each tell to it, its target the caller's own word. Nothing reaches an article by its
+    name."""
     moved = redirects(store)
     articles = [found for id in sorted({follow(id, moved) for id in ([ids] if isinstance(ids, str) else ids)})
                 if (found := store.article(id)) is not None]
     wanted = {a.identity.id for a in articles}
     source, record, limit = filters.pop("source", None), filters.pop("record", None), filters.pop("limit", None)
     found = [f for a in articles if a.identity.keys for f in extraction.facts(keys=a.identity.keys, **filters)]
-    for made, into in (store.state(ADMITTED_FROM) or {}).items():
-        if any(follow(str(one), moved) in wanted for one in into):
-            src, _, rec = made.partition(":")
-            found += extraction.facts(source=src, record=rec, **filters)
     for told in store.records(TOLD):
         if follow(str(told.fields.get("target") or ""), moved) in wanted:
             found += extraction.facts(source=TOLD, record=told.id, **filters)
@@ -497,6 +458,12 @@ def _show_once(result: ReadResult, facts: list[Fact], shown: set[str]) -> list[F
             shown.add(fact.id)
             result.facts.append(fact)
     return facts
+
+
+def _found_first(items: list[Any], place: dict[str, int], key: Callable[[Any], str], ranked: bool = True) -> list[Any]:
+    """Every item, those a search found first, best first when `ranked`, and the rest after in their own order: a
+    search ranks and drops nothing."""
+    return sorted(items, key=lambda item: (key(item) not in place, place.get(key(item), 0) if ranked else 0))
 
 
 def _facts_in(item: Any) -> list[Fact]:
@@ -664,12 +631,14 @@ class StoreLookup(Lookup):
             try:
                 found[key] = span(str(value), now, self.zone, *fiscal)
             except WindowError as error:
-                raise OperationError(f"query: filter {key}: {error}") from None
+                also = ", or all" if key == "window" and not is_window(value) else ""  # all is a window there alone
+                raise OperationError(f"query: filter {key}: {error}{also}") from None
         return found
 
     def query(self, caller: Caller, source: str, filters: dict[str, Any] | None = None, *,
               where: list[Where] | None = None, matching: str | None = None, order_by: str | None = None,
-              descending: bool = False, limit: int | None = None, offset: int = 0) -> QueryResult:
+              descending: bool = False, limit: int | None = None, offset: int = 0, this: str | None = None,
+              default_window: Mapping[str, Sequence[str]] | None = None) -> QueryResult:
         check_caller(caller)
         if not source and matching is None:
             raise OperationError("query needs from or matching: name in from a collection, facts, a log such as "
@@ -683,17 +652,23 @@ class StoreLookup(Lookup):
             raise OperationError(f"query: filter {long} lists {len(filters[long])} values, and a filter takes at most "
                                  f"{MAX_LISTED}: narrow the list, or query it in parts")
         windows = {} if not source else self._windows(filters)
+        own = [a] if this is not None and (a := self.store.article(this)) is not None else []
+        try:  # each source's own ranges, read now, for a line that names no window: none for a source not named
+            spans = {name: ranges(names, self.clock(), self.zone, self.fiscal_start)
+                     for name, names in (default_window or {}).items()} if "window" not in filters else {}
+        except WindowError as error:
+            raise OperationError(f"query: a source's default_window: {error}") from None
         app_kind = source in self.kinds and source not in LOGS
         if LINKED in filters and (source == "facts" or source in LOGS or app_kind):
             raise OperationError(f"query: linked keeps the articles of a collection that point at an article, and "
-                                 f"{source} is no collection: query from a collection, or from facts with articles: "
+                                 f"{source} is no collection: query from a collection, or from facts with about: "
                                  "<id> for the facts an article reads")
         if not source and matching is not None:
             result = self._everything(matching, filters, where, order_by)
         elif matching is not None:
-            result = self._matching(source, matching, filters, windows, where, order_by, descending)
+            result = self._matching(source, matching, filters, windows, where, order_by, descending, own, spans)
         elif source == "facts":
-            items, warnings = self._facts(filters, windows)
+            items, warnings = self._facts(filters, windows, own, spans)
             items = _shape(items, where, order_by, descending, _fact_fields)
             result = QueryResult(source, items, len(items), warnings)
         elif source in LOGS or app_kind:
@@ -744,45 +719,48 @@ class StoreLookup(Lookup):
         return []
 
     def _matching(self, source: str, matching: str, filters: dict[str, Any], windows: dict[str, Span],
-                  where: list[Where] | None, order_by: str | None, descending: bool) -> QueryResult:
-        """What the filters keep that holds the words of `matching`, best match first unless `order_by` orders it."""
+                  where: list[Where] | None, order_by: str | None, descending: bool, own: list[Article],
+                  spans: dict[str, tuple[Span, ...] | None]) -> QueryResult:
+        """Everything the filters keep, those the search finds for the words of `matching` first, best match first
+        unless `order_by` orders them, and the rest after in their own order. On a collection, a line says how many
+        articles the search found when it found fewer: a facts layer's search, as Factoid's, ranks every fact."""
         words, said = self._searched(_search_words(matching))
         if source in LOGS or source in self.kinds:
             raise OperationError(f"query: matching searches a collection's articles or facts, and {source} is a "
                                  f"{'log' if source in LOGS else 'kind of record'}: filter it by its fields instead")
-        place: dict[str, int] = {}
         notes: list[str] = []
-        rerank = self._reranking(notes)
         if source == "facts":
-            facts, warnings = self._facts(filters, windows)  # refuses a workspace with no facts layer
-            for hit in reorder(words, self.extraction.search(words, TOP), rerank):  # type: ignore[union-attr]
-                place.setdefault(hit.id, len(place))
+            facts, warnings = self._facts(filters, windows, own, spans)  # refuses a workspace with no facts layer
+            place = self._places(words, notes)
             found = QueryResult(source, _shape(facts, where, order_by, descending, _fact_fields), 0, warnings)
         else:
-            index = self._search_index()
+            index, place = self._search_index(), {}
             notes += self._synced(index)
-            for hit in ranked(index, ARTICLES, words, TOP, {"collection": source}, rerank):
+            for hit in ranked(index, ARTICLES, words, TOP, {"collection": source}, self._reranking(notes)):
                 place.setdefault(str(hit.attributes.get("article", hit.id)), len(place))
             found = self._collection(source, filters, windows, where, order_by, descending, narrowed=True)
 
         def key(item: Any) -> str:
             return item.id if isinstance(item, Fact) else item.identity.id
 
-        kept = [item for item in found.items if key(item) in place]
-        if order_by is None:
-            kept.sort(key=lambda item: place[key(item)])
-        result = QueryResult(source, kept, len(kept), said + found.warnings + notes, best_first=order_by is None)
-        if found.items and not kept:
-            what = "facts" if source == "facts" else f"articles of {source}"
-            narrowed = " that the other filters keep" if filters or where else ""
-            result.warnings.append(f"matching {words!r} matched none of the {len(found.items)} {what}{narrowed}: try "
-                                   "other words, or fewer filters")
+        kept = _found_first(found.items, place, key, ranked=order_by is None)
+        hits = sum(1 for item in kept if key(item) in place)
+        result = QueryResult(source, kept, len(kept), said + found.warnings + notes,
+                             best_first=order_by is None and hits > 0)
+        if source != "facts" and hits < len(kept):
+            what = f"{len(kept)} articles of {source}" + (" that the other filters keep" if filters or where else "")
+            first = "best match first" if order_by is None else f"by {order_by}"
+            rest = f"by {order_by}" if order_by else f"newest first by {found.ordered_by}" if found.ordered_by \
+                else "by id"
+            result.warnings.append(f"matching {words!r} found none of the {what}, so they come {rest}: try other words"
+                                   if not hits else f"matching {words!r} found {hits} of the {what}: they come first, "
+                                   f"{first}, and the rest follow {rest}")
         return result
 
     def _everything(self, matching: str, filters: dict[str, Any], where: list[Where] | None,
                     order_by: str | None) -> QueryResult:
-        """A search across everything: the articles of every collection and the facts that hold the words of
-        `matching`, as one list, best first.
+        """A search across everything: the articles of every collection and the facts the searches find for the
+        words of `matching`, every hit as it ranks, as one list, best first.
 
         The two rankings come from different engines, the search index and the facts layer's own search, so they are
         merged by rank and never by score, through reciprocal rank fusion, and a fact linked to an article in the list
@@ -860,14 +838,19 @@ class StoreLookup(Lookup):
 
         return rerank
 
+    def _places(self, words: str, notes: list[str]) -> dict[str, int]:
+        """The place of each fact the facts layer's search finds for `words`, by id, best first, as the re-rank
+        reorders them when settings turn it on. The search is held to the extraction cap."""
+        place: dict[str, int] = {}
+        hits = self.extraction.search(words, TOP)  # type: ignore[union-attr]
+        for hit in reorder(words, hits, self._reranking(notes)):
+            place.setdefault(hit.id, len(place))
+        return place
+
     def _fact_hits(self, words: str) -> tuple[dict[str, Fact], list[Hit], list[str]]:
         """The current facts the facts layer's search finds for `words`, by id, its hits best first, each with the
-        fact's source, record and text, and a warning when the facts could not be searched.
-
-        A hit is kept only when its fact's own text or subject holds a word of the search, matched as `about` matches
-        a word. A facts layer may also rank by meaning, and Factoid's nearest facts come back however far they are, so
-        a search for what the wiki does not hold would give every fact it holds. Quotes are not read for it: a quote
-        is often the whole paragraph, which would keep every fact of it."""
+        fact's source, record and text, and a warning when the facts could not be searched. Every hit is kept as it
+        ranks, however far it is."""
         if self.extraction is None:
             return {}, [], ["this workspace has no facts layer, so matching searched its articles alone"]
         try:
@@ -875,9 +858,6 @@ class StoreLookup(Lookup):
         except BudgetSpent as error:
             return {}, [], [f"the facts were not searched, so these are articles alone: {error}"]
         current = {f.id: f for f in self.extraction.facts(ids=[hit.id for hit in hits]) if f.status in LIVE}
-        if terms := about_terms(words):
-            current = {id: f for id, f in current.items()
-                       if any(_matches(term, word) for term in terms for word in _words(f"{f.text} {f.subject}"))}
         kept = [Hit(hit.id, hit.score, hit.attributes | {"source": current[hit.id].source,
                                                         "record": current[hit.id].record,
                                                         "text": current[hit.id].text})
@@ -887,15 +867,14 @@ class StoreLookup(Lookup):
     def _standing(self, source: str, filters: dict[str, Any], where: list[Where] | None) -> list[dict[str, Any]]:
         """On a workspace's first run, the pending admits of the collection `source` that stand in for the articles
         they would make, for a query that lists the collection with no filter and no matching: each marked `proposed`, with the
-        proposal that would make it, who proposed it, and the keys and record it gives. None once the first run is
+        proposal that would make it, who proposed it, and the keys it gives. None once the first run is
         decided, and none an article of the working set already is."""
         from .held import stand_ins  # imported here: held reaches this module through evidence
 
         if filters or where:
             return []
         return [{"id": s.article, "title": s.name, "proposed": True, "proposal": s.id,
-                 "proposed_by": f"agents/{s.by}.md", "keys": s.keys,
-                 "record": {"source": s.record[0], "id": s.record[1]} if s.record else None}
+                 "proposed_by": f"agents/{s.by}.md", "keys": s.keys}
                 for s in stand_ins(self.store) if s.collection == source and self.store.article(s.article) is None]
 
     def _collection(self, source: str, filters: dict[str, Any], windows: dict[str, Span], where: list[Where] | None,
@@ -1086,43 +1065,46 @@ class StoreLookup(Lookup):
                 [] if where else [_filters_left_none(f"line of {source}", filters)])
         return result
 
-    def _facts(self, filters: dict[str, Any], windows: dict[str, Span]) -> tuple[list[Fact], list[str]]:
-        """The facts the filters keep, and the warnings. With `articles`, those the articles it names read, as
-        `reads` reads them."""
+    def _facts(self, filters: dict[str, Any], windows: dict[str, Span], own: list[Article],
+               spans: dict[str, tuple[Span, ...] | None]) -> tuple[list[Fact], list[str]]:
+        """The facts the filters keep, and the warnings. With `about`, those of what it names, as `named` reads it
+        with `own` as `this`: the facts the articles it names read, as `reads` reads them, or those that carry one of
+        the keys it gives. A fact of a source `spans` names falls in its ranges. A fact with no time of its own falls
+        in every range, as an undated record does."""
         if self.extraction is None:
             raise OperationError("query: from facts needs a facts layer, and this workspace has none: query a collection")
         rest = dict(filters)
         about, speaker, side = rest.pop("about", None), rest.pop("speaker", None), rest.pop("speaker_side", None)
-        latest, linked_to = rest.pop("latest", True), rest.pop("articles", None)
-        kind, classes = rest.pop("kind", None), rest.pop("classes", None)
-        kinds = _listed(kind) if classes is None else _listed(classes)
-        if kind is not None and classes is not None:  # both apply
-            kinds = [k for k in _listed(kind) or [] if k in (_listed(classes) or [])]
-            if not kinds:
-                raise OperationError(f"query: kind {kind!r} and classes {classes!r} share no kind, so no fact could "
-                                     "match both: pass one of them")
+        latest, sources, classes = rest.pop("latest", True), _listed(rest.pop("source", None)), rest.pop("classes", None)
         warnings: list[str] = []
-        terms = about_terms(str(about)) if about is not None else None
-        if terms == []:
-            raise OperationError(f"query: {_no_terms(str(about))}: pass a word of three letters or more")
         if isinstance(side, list) or (side is not None and str(side).lower() not in SIDES):
             raise OperationError(f"query: speaker_side takes one of {', '.join(SIDES)}, and got {side!r}: pass one")
-        passed = ("source", "record", "since")  # handed to the facts layer
+        passed = ("record", "since")  # handed to the facts layer
         given = {k: rest.pop(k) for k in passed if k in rest and k not in windows}
         documents = str(given.get("record", "")).strip().lower() == DOCUMENT
-        read = {"source": given.get("source"), "record": None if documents else given.get("record"),
-                "since": given.get("since"), "kinds": kinds, "latest": not _false(latest)}
-        if linked_to is not None:
-            paths = linked_to if isinstance(linked_to, list) else [linked_to]
-            found = reads(self.store, self.extraction, [_path(str(path)) for path in paths], **read)
-        else:
+        read = {"source": sources[0] if sources and len(sources) == 1 else None,
+                "record": None if documents else given.get("record"), "since": given.get("since"),
+                "kinds": _listed(classes), "latest": not _false(latest)}
+        if about is None:
             found = self.extraction.facts(**read)
+        elif (what := named(self.store, about, own)).articles:
+            found = reads(self.store, self.extraction, what.articles, **read)
+        elif isinstance(about, dict):
+            found = self.extraction.facts(keys=what.keys, **read)
+        else:
+            found = []
+            warnings.append(f"about {_spelled(about)} names no article, so no fact matched: pass an "
+                            "article's path, a glob of paths or keys, and search by words with matching")
+        if sources:
+            found = [f for f in found if f.source in sources]
         if documents:
             told = Documents(self.root)
             found = [f for f in found if told.holds(f.source, f.record)]
         found = [f for f in found
-                 if all(holds(w, said_last(f) if k == "window" else _fact_fields(f).get(k), self.zone)
-                        for k, w in windows.items())
+                 if all(inside((w,), said_last(f), self.zone) if k == "window" else holds(w, _fact_fields(f).get(k),
+                                                                                           self.zone)
+                        for k, w in windows.items()) and (f.source not in spans or inside(spans[f.source], said_last(f),
+                                                                                           self.zone))
                  and all(compares(_fact_fields(f).get(k), "=", v) for k, v in rest.items() if k not in windows)]
         if speaker is not None:
             want = str(speaker).strip().lower()
@@ -1132,11 +1114,6 @@ class StoreLookup(Lookup):
             found = [f for f in found if any(_side(q) == str(side).lower() for q in f.quotes)]
             if not found:
                 warnings += self._side_warning(str(side).lower())
-        if terms is not None:
-            kept = narrow(found, terms, ranked=False)
-            if found and not kept:
-                warnings.append(_none_matched(str(about), "the query", found, terms))
-            found = kept
         if not found:
             warnings += [f"no fact has a field {k}: check its name" for k in rest
                          if k != "window" and k not in FACT_FIELDS and k not in passed]
@@ -1157,7 +1134,7 @@ class StoreLookup(Lookup):
 
     # -- read -----------------------------------------------------------------------------------------------------
 
-    def read(self, caller: Caller, ids: list[str] | str, about: str | None = None,
+    def read(self, caller: Caller, ids: list[str] | str, matching: str | None = None,
              linked: bool = True) -> ReadResult:
         check_caller(caller)
         ids = _ids(ids)
@@ -1166,10 +1143,15 @@ class StoreLookup(Lookup):
         if len(ids) > MAX_READ:
             raise OperationError(f"read takes at most {MAX_READ} ids, and this one has {len(ids)}: "
                                  "read them in more than one call")
-        terms = about_terms(about)
         result = ReadResult(articles=[])
-        if terms == []:
-            result.warnings.append(_no_terms(str(about)))
+        place: dict[str, int] | None = None
+        if matching is not None and self.extraction is not None:
+            words, result.warnings = self._searched(_search_words(matching, "read"))
+            place = self._places(words, result.warnings)
+
+        def ranked(facts: list[Fact]) -> list[Fact]:
+            return facts if place is None else _found_first(facts, place, lambda f: f.id)
+
         shown: set[str] = set()  # the ids of the facts the reply holds
         moved, taken = redirects(self.store), retracted_records(self.store)
         for id in ids:
@@ -1185,11 +1167,8 @@ class StoreLookup(Lookup):
             if article is not None:
                 result.articles.append(article)
                 mine = reads(self.store, self.extraction, article.identity.id) if self.extraction else []
-                kept = narrow(mine, terms)
-                if terms and mine and not kept:
-                    result.warnings.append(_none_matched(str(about), article.identity.id, mine, terms))
-                if linked or terms:
-                    result.linked[article.identity.id] = [f.id for f in _show_once(result, kept, shown)]
+                if linked or place is not None:
+                    result.linked[article.identity.id] = [f.id for f in _show_once(result, ranked(mine), shown)]
                 if compiled := compiled_at(article):
                     result.compiled_at[article.identity.id] = self._in_zone(compiled)
                     since = reads(self.store, self.extraction, article.identity.id,  # type: ignore[arg-type]
@@ -1205,11 +1184,7 @@ class StoreLookup(Lookup):
             if retracted := record is not None and was_retracted(record, taken):
                 result.warnings.append(f"record {record.id} was retracted")
             if facts:
-                kept = narrow(facts, terms)
-                if terms and not kept:
-                    result.warnings.append(_none_matched(str(about), id.strip(), facts, terms,
-                                                         len(facts) == 1 and facts[0].id == id.strip()))
-                _show_once(result, kept, shown)
+                _show_once(result, ranked(facts), shown)
             elif not retracted:
                 result.missing.append(id)
         every = result.facts + [f for fs in result.since_written.values() for f in fs]

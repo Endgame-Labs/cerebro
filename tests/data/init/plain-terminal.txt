@@ -4,7 +4,8 @@ Your work email [Enter to skip]: rowan@quillmoor
 Your work email [Enter to skip]: rowan@quillmoor.example
 Team or organization name [Quillmoor, from your email's domain]: 
 Team or organization web domain [quillmoor.example, from your email's domain]: 
-Daily budget in dollars [50.0]: 7
+Daily budget in dollars for fact extraction [25.0]: 7
+Daily budget in dollars for article compilation [25.0]: 8
 Time zone [Europe/Berlin]: UTC
 workspace <root>
 wrote     settings.yaml, workspace.md, profile.md, AGENTS.md, 1 file under sources/

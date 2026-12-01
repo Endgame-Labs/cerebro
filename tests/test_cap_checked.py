@@ -172,6 +172,43 @@ def test_a_metered_call_waiting_behind_one_under_way_is_checked_when_it_starts()
     assert handler.calls == 1, "a call checked before the one under way met the cap still started after it"
 
 
+def test_once_the_cap_is_met_an_agent_run_under_way_makes_no_further_model_call(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its first reply meets the cap before the run ends: its next call is refused, a call another process on the
+    workspace would start meanwhile is refused too, and the run ends as budget spent, its reply counted once."""
+    from pydantic_ai.messages import ModelResponse, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+    from suites.agent_run import AGENT, EVIDENCE
+
+    from cerebro.compile import run_agent
+    from cerebro.run import PydanticRun
+
+    calls: list[int] = []
+    store = SQLiteStore()
+    ledger, beside = Ledger(store, Caps(compilation=1.0)), Ledger(store, Caps(compilation=1.0))  # beside: another
+    refused: list[str] = []  # process's ledger, which sees only what the store holds
+
+    def reply(messages: object, info: object) -> ModelResponse:  # a run that would look things up all day
+        calls.append(1)
+        return ModelResponse(parts=[ToolCallPart("look", {})])
+
+    def look() -> str:
+        """Look one thing up."""
+        try:
+            beside.check("compilation", NOW, DEFAULTS["compilation"])
+        except BudgetSpent as error:
+            refused.append(str(error))
+        return "nothing more"
+
+    monkeypatch.setattr("cerebro.run.cost", lambda *args: 1.0)  # each reply costs the whole cap
+    run = run_agent(AGENT, EVIDENCE, [look], agent_run=PydanticRun(FunctionModel(reply)), store=store,
+                    ledger=ledger, model=DEFAULTS["compilation"], clock=lambda: NOW)
+    assert len(calls) == 1 and run.status == "budget spent", (len(calls), run.status, run.note)
+    assert "compilation spent $1.00 of its $1 cap" in run.note
+    assert refused, "another process started a call while the run under way had met the cap"
+    assert store.total(LOG, "usd", {"run": run.id}) == 1.0
+
+
 def test_a_try_that_failed_counts_whether_its_connection_dropped_or_the_server_erred() -> None:
     from test_models import Network
 
@@ -238,7 +275,7 @@ def _proof_road(tmp_path: Path, decider: Any, store: Any) -> None:
     from cerebro import scaffold
     from cerebro.app import Cerebro
 
-    root = scaffold.init(tmp_path / "wiki", daily_usd=None, timezone="UTC", environ={}).root
+    root = scaffold.init(tmp_path / "wiki", extraction_usd=None, compilation_usd=None, timezone="UTC", environ={}).root
     workspace = Cerebro(root, store=store, clock=lambda: NOW, trusted=True)  # left open: the test reads its store
     workspace.ledger = Ledger(store, CAPS)
     workspace.prove_key("decision", RUNE, "k-proof")
@@ -296,7 +333,7 @@ def test_each_try_of_a_writing_models_call_is_checked_against_the_cap_before_it_
     from cerebro.app import Cerebro
 
     store, sent = SQLiteStore(), []
-    root = scaffold.init(tmp_path / "wiki", daily_usd=None, timezone="UTC", environ={}).root
+    root = scaffold.init(tmp_path / "wiki", extraction_usd=None, compilation_usd=None, timezone="UTC", environ={}).root
     workspace = Cerebro(root, store=store, clock=lambda: NOW, trusted=True)  # left open: the test reads its store
     workspace.ledger = Ledger(store, CAPS)
 
@@ -317,3 +354,33 @@ def test_each_try_of_a_writing_models_call_is_checked_against_the_cap_before_it_
     assert len(sent) == 1, f"{len(sent)} tries started; the second after the cap was met"
     paid = [r for r in store.rows(LOG, {"layer": "extraction"}) if r.data["run"] != "side by side"]
     assert len(paid) == 1 and paid[0].data["usd"] > 0  # the try that failed counts, at what it sent
+
+
+@pytest.mark.parametrize(("name", "args"), [("query", {"source": "facts", "filters": {"matching": "budget"}}),
+                                            ("read", {"ids": ["memo"], "matching": "budget"})])
+def test_a_writers_own_search_at_the_extraction_cap_ends_its_run_as_budget_spent(name: str, args: dict[str, Any]) -> None:
+    from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+    from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+    from cerebro.agent import Agent, Budget
+    from cerebro.caller import Caller
+    from cerebro.compile import agent_surface
+    from cerebro.fakes import MemoryStore
+    from cerebro.lookup import StoreLookup
+    from cerebro.run import PydanticRun
+
+    store, extraction = MemoryStore(), FakeExtraction()
+    extraction.extract(Record(id="memo", source="notes", revision="1", at="2026-11-01T09:00:00Z", body="Budget is set."))
+    ledger = Ledger(store, Caps(extraction=0.01))
+    ledger.record("extraction", NOW, FLASH, Extracted([], input_tokens=10_000_000))
+    writer = Agent(id="reports/weekly", path=Path("agents/reports/weekly.md"), role="writer", target="reports/weekly",
+                   prompt="Write it.\n\n# Output\n\n## Summary", output=["Summary"])
+    tools = agent_surface(StoreLookup(store, Metered(extraction, ledger, FLASH, lambda: NOW)), Caller(writer.id, "agent"))
+
+    def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        asked = any(isinstance(m, ModelResponse) for m in messages)
+        return ModelResponse(parts=[ToolCallPart("nothing_to_write", {"reason": "none"}) if asked else
+                                    ToolCallPart(name, args)])
+
+    done = PydanticRun(FunctionModel(reply)).run(writer, [], list(tools), Budget())
+    assert done.status == "budget spent" and "extraction spent" in done.note  # it waits for the cap, as no failure

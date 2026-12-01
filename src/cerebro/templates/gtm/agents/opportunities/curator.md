@@ -1,6 +1,6 @@
 ---
 authority: { admit: false, archive: false, merge: false, split: false }   # what this curator does on its own; a kind set false, or left out, waits for you in cerebro review
-evidence:
+evidence:   # what this curator sifts to find the articles to admit; a change here wakes this curator, not a writer
   - query: { from: accounts }   # the accounts kept, so a deal is linked to its account
   - query: { from: opportunities }   # the deals kept, each with the account it links to
 heartbeat: [change, daily]
@@ -34,9 +34,8 @@ alone. Admit any other row by its keys as given, with linked set to a list of
 its account's path: its writer gives it its stage, amount, close date and
 owner. When its account has no article and nobody has proposed one, propose
 the account beside the deal, with the deal's line in its reason. Admit it at a
-path in accounts by its CRM record, as {"source": your CRM source, "id": the
-account's id}, whenever a fetch row gives that id: it takes the record's name
-and keys, its domain among them, so give it no identity of your own. With no
+path in accounts with the CRM row's name as title and its keys as identity,
+its own id and its domain among them, whenever a fetch row gives that id. With no
 CRM id, admit it by the company's name with the keys its row gives and its
 domain as domain.
 

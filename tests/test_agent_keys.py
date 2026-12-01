@@ -146,7 +146,7 @@ def test_a_refused_agent_leaves_no_notice_that_names_it(tmp_path: Path) -> None:
 
 REFUSED = [
     ("reports/a.md", "heartbeat: [change]\nrewrite: true\n",
-     "line 3: front matter key rewrite is not one an agent file takes"),
+     "line 3: frontmatter key rewrite is not one an agent file takes"),
     ("reports/a.md", "heartbeat: { on: [change], cooldwn: 3h }\n", "line 2: heartbeat: cooldwn: is no key of a heartbeat"),
     ("reports/a.md", "budget:\n  tool_calls: 4\n  tokens: 9\n",
      "line 4: budget: takes tokens_per_run and tool_calls, not tokens"),
@@ -156,26 +156,24 @@ REFUSED = [
      "line 4: authority: takes admit, archive, merge and split, not admitt"),
     ("reports/a.md", "rendered:\n  Contents: { kind: collections, stile: headings }\n",
      "line 3: rendered: Contents takes kind, style, show and place, not stile"),
-    ("reports/a.md", "evidence:\n  - facts:\n      window: last_90_days\n      clases: [plans]\n",
-     "line 5: evidence 1, facts takes classes, window, latest, not clases"),
+    ("reports/a.md", "evidence:\n  - facts:\n      window: last_90_days\n      articles: this\n",
+     "line 5: evidence 1, facts takes about, source, window, matching, classes, latest, not articles"),
     ("reports/a.md", "evidence:\n  - sql:\n      source: warehouse\n      query: select 1\n      host: db.example\n",
      "line 6: evidence 1, sql: it names host"),
     ("reports/a.md", "evidence:\n  - script:\n      run: scripts/a.sh\n      args: [1]\n",
      "line 5: evidence 1, script takes run alone, not args"),
     ("reports/a.md", "evidence:\n  - query: { from: things }\n    keeep: open ones\n",
      "line 3: evidence 1 names 2 kinds, query and keeep"),
-    ("reports/a.md", "evidence:\n  - query: { from: facts, mentions: true }\n",
-     "line 3: evidence 1, query from facts takes no mentions: a fact reaches an article by the keys it carries"),
     ("reports/a.md", "heartbeat:\n  on: [change]\n  off: [x]\n", "line 4: heartbeat: off: is no key of a heartbeat"),
     ("reports/a.md", "heartbeat: { yes: [change] }\n", "line 2: heartbeat: yes: is no key of a heartbeat"),
     ("reports/a.md", "heartbeat: { on: [change], 1: x }\n", "line 2: heartbeat: 1: is no key of a heartbeat"),
     ("reports/a.md", "budget:\n  on: 5\n", "line 3: budget: takes tokens_per_run and tool_calls, not on"),
-    ("reports/a.md", "heartbeat: [change]\nyes: 1\n", "line 3: front matter key yes is not one an agent file takes"),
+    ("reports/a.md", "heartbeat: [change]\nyes: 1\n", "line 3: frontmatter key yes is not one an agent file takes"),
     ("reports/a.md", "rendered:\n  0x10: { kind: collections, stile: x }\n",
      "line 3: rendered: 0x10 takes kind, style, show and place, not stile"),
     ("reports/a.md", "model: { provider: fireworks, model: x, 1: a, z: b }\n", "line 2: model: has '1', which is not a key"),
     ("reports/a.md", "evidence:\n  - script: [scripts/a.sh]\n", "line 3: evidence 1, script takes run, the script's path"),
-    ("reports/a.md", "evidence:\n  - facts: {}\n  - script:\n", "line 4: evidence 2, script takes run, the script's path"),
+    ("reports/a.md", "evidence:\n  - facts: { about: this }\n  - script:\n", "line 4: evidence 2, script takes run, the script's path"),
     ("reports/a.md", "min_grounding: high\n", "line 2: min_grounding is 'high': write a number from 0 to 1"),
 ]
 
@@ -194,7 +192,7 @@ def test_a_line_counts_from_the_top_of_the_file_after_a_byte_order_mark_and_with
     path = tmp_path / "reports" / "a.md"
     path.parent.mkdir()
     path.write_bytes("﻿---\r\nheartbeat: [change]\r\n\r\nrewrite: true\r\n---\r\nbody".encode())
-    with pytest.raises(AgentFileError, match=r"^agents/reports/a\.md: line 4: front matter key rewrite "):
+    with pytest.raises(AgentFileError, match=r"^agents/reports/a\.md: line 4: frontmatter key rewrite "):
         load_agent(path, tmp_path)
 
 
@@ -202,7 +200,7 @@ def test_a_front_matter_that_does_not_parse_names_the_line_of_the_file(tmp_path:
     path = tmp_path / "reports" / "a.md"
     path.parent.mkdir()
     path.write_text("---\nheartbeat: [change]\nevidence: [\n---\nbody", encoding="utf-8")
-    with pytest.raises(AgentFileError, match=r"^agents/reports/a\.md: front matter is not YAML at line 4: "):
+    with pytest.raises(AgentFileError, match=r"^agents/reports/a\.md: frontmatter is not YAML at line 4: "):
         load_agent(path, tmp_path)
 
 
@@ -280,7 +278,7 @@ def test_an_evidence_line_of_the_wrong_shape_is_refused_with_its_line(tmp_path: 
 def test_an_app_kind_takes_a_map_of_the_arguments_its_function_takes(tmp_path: Path) -> None:
     path = tmp_path / "reports" / "weekly.md"
     path.parent.mkdir()
-    path.write_text("---\nheartbeat: [change]\nevidence:\n  - facts: {}\n  - usage: projects\n---\nReport.\n",
+    path.write_text("---\nheartbeat: [change]\nevidence:\n  - facts: { about: this }\n  - usage: projects\n---\nReport.\n",
                     encoding="utf-8")
     assert refusal(path, tmp_path) == refusal(path, tmp_path, ["facts", "usage"]) == (
         "agents/reports/weekly.md: line 5: evidence 2, usage takes a map of the arguments its function takes, not "
@@ -402,7 +400,7 @@ def test_a_refused_article_whose_list_does_not_read_is_named_as_refused(tmp_path
 @pytest.mark.parametrize(("name", "front", "said"), [
     ("things/curator.md", "target: { from: things }\n", "line 2: a curator keeps the articles"),
     ("things/curator.md", "heartbeat: [daily]\nmin_grounding: 0.7\n", "line 3: a curator decides which articles exist"),
-    ("things/curator.md", "heartbeat: [daily]\nsweep: x\n", "line 3: front matter key sweep is not one"),
+    ("things/curator.md", "heartbeat: [daily]\nsweep: x\n", "line 3: frontmatter key sweep is not one"),
     ("reports/a.md", "evidence:\n  - query: { from: things }\n    top: 3\n", "line 4: evidence 1, query: top"),
     ("reports/a.md", "evidence:\n  - articles: [notes]\n    keep: x\n", "line 4: evidence 1, articles: keep"),
     ("things/article.md", "target: { from: things, order_by: due }\n", "line 2: target: order_by orders"),
@@ -465,22 +463,6 @@ def test_a_writers_refused_file_keeps_its_heartbeat_and_material_through_the_typ
     assert {key: store.state(key) for key in kept} == kept
     assert "reports/weekly" in run("query")  # mended, it runs on its evidence as any writer does: both stay kept
     assert all(store.state(key) is not None for key in kept)
-
-
-def test_a_curators_refused_file_keeps_what_is_held_for_it(tmp_path: Path) -> None:
-    from cerebro import Record
-    from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore
-
-    root = lay_out_workspace(tmp_path, {"things/curator.md": (
-        "---\nevidence:\n  - query: { from: facts }\n  - fcats: {}\nheartbeat: [change]\n---\nAdmit things.\n")})
-    record = Record(id="r1", source="crm", revision="1", at="2026-11-12T09:00:00Z", keys={"name": ["Alder"]},
-                    fields={})
-    store = MemoryStore()
-    with Cerebro(root, store=store, extraction=FakeExtraction(), connectors=[FakeConnector("crm", [record])],
-                 agent_run=ScriptedRun(lambda _: ""), trusted=True) as workspace:
-        assert workspace.agents == []
-        workspace.run_once()
-    assert [row["id"] for row in store.state("held:crm") or []] == ["r1"]
 
 
 USAGE = ("from cerebro import evidence\n\n\n@evidence(\"usage\")\ndef usage(collection: str, since: str = \"\") -> "

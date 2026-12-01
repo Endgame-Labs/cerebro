@@ -148,20 +148,6 @@ def test_the_daily_full_listing_comes_at_the_24_hour_boundary_and_not_before(tmp
     assert source.asked[-1] == "changes"
 
 
-def test_full_every_in_the_source_file_sets_how_often_it_is_listed_in_full(tmp_path: Path) -> None:
-    hands = Hands(datetime(2026, 11, 17, 9, tzinfo=UTC))
-    source = changes()
-    cerebro = workspace(tmp_path, source, hands)
-    (tmp_path / "sources").mkdir()
-    (tmp_path / "sources" / "notes.yaml").write_text("kind: github\nfull_every: 2h\n")  # read for its full_every
-    listed(cerebro)
-    hands.move(hours=1, minutes=59)
-    listed(cerebro)
-    hands.move(minutes=1)
-    listed(cerebro)
-    assert source.asked == ["full", "changes", "full"]
-
-
 def test_a_clock_that_ran_ahead_and_was_set_back_does_not_put_off_the_full_listing(tmp_path: Path) -> None:
     hands = Hands(datetime(2027, 11, 17, 9, tzinfo=UTC))  # a year ahead when the first listing in full is kept
     source = changes()
@@ -176,48 +162,14 @@ def test_a_clock_that_ran_ahead_and_was_set_back_does_not_put_off_the_full_listi
     assert source.asked[-1] == "changes"
 
 
-@pytest.mark.parametrize("every", ["999999999999d", "3000000d"])
-def test_a_full_every_past_the_calendar_neither_stops_a_pass_nor_lists_in_full_by_time(tmp_path: Path,
-                                                                                       every: str) -> None:
-    hands = Hands(datetime(2026, 11, 17, 9, tzinfo=UTC))
-    source = changes()
-    cerebro = workspace(tmp_path, source, hands)
-    (tmp_path / "sources").mkdir()
-    (tmp_path / "sources" / "notes.yaml").write_text(f"kind: github\nfull_every: {every}\n")  # edited after load
-    listed(cerebro)
-    hands.move(days=400)
-    listed(cerebro)
-    assert source.asked == ["full", "full" if every.startswith("9") else "changes"]  # one that does not read: 24h
-
-
 def test_a_source_file_with_a_duration_past_the_calendar_is_refused_in_one_line(tmp_path: Path) -> None:
     from cerebro.source import load_sources
 
     (tmp_path / "sources").mkdir()
-    (tmp_path / "sources" / "notes.yaml").write_text("kind: github\nfull_every: 999999999999d\n")
+    (tmp_path / "sources" / "notes.yaml").write_text("kind: github\nrefresh: 999999999999d\n")
     found = load_sources(tmp_path, {"files": lambda source, root: None})
-    assert len(found.refused) == 1 and "full_every: '999999999999d' is longer than a duration can be" in \
+    assert len(found.refused) == 1 and "refresh: '999999999999d' is longer than a duration can be" in \
         found.refused[0]
-
-
-def test_full_every_always_lists_the_source_in_full_at_every_check_and_status_says_it_is_by_choice(
-        tmp_path: Path) -> None:
-    from cerebro.cli import _cursor_line
-    from cerebro.source import read_source
-
-    hands = Hands(datetime(2026, 11, 17, 9, tzinfo=UTC))
-    source = changes()
-    (tmp_path / "sources").mkdir()
-    (tmp_path / "sources" / "notes.yaml").write_text("kind: github\nfull_every: always\n")
-    assert read_source(tmp_path / "sources" / "notes.yaml").full_every == "always"  # a file that loads
-    cerebro = workspace(tmp_path, source, hands)
-    for _ in range(3):
-        listed(cerebro)
-        hands.move(minutes=1)
-    assert source.asked == ["full", "full", "full"]
-    (state,) = cerebro.cursors().values()
-    assert state["always"] and _cursor_line(state) == ("held, and each check lists the source in full, by choice, as "
-                                                       "full_every: always asks")
 
 
 def test_a_full_listing_that_failed_is_not_kept_as_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -271,7 +223,7 @@ def test_a_source_that_does_not_list_changes_is_listed_as_before_and_never_in_fu
     assert listed(cerebro) == ["n0", "n1", "n2"]
     hands.move(hours=48)
     assert listed(cerebro) == [] and cerebro.store.state(FULL + "notes") is None
-    assert cerebro.cursors() == {"notes": {"cursor": True, "changes": False, "always": False, "full": ""}}
+    assert cerebro.cursors() == {"notes": {"cursor": True, "changes": False, "full": ""}}
 
 
 # -- status
@@ -312,6 +264,22 @@ def _cuts(org: object) -> set[str]:
     asked = [q for q in org.queries if ("AccountId IN" in q or "RelatedToId IN" in q)  # type: ignore[attr-defined]
              and "IsDeleted = true" not in q]  # what was deleted is asked since the stamp in every listing
     return {m for q in asked for m in re.findall(r"SystemModstamp >= (\S+)", q)}
+
+
+def test_salesforce_read_wide_lists_what_no_article_has_and_then_asks_only_for_what_the_org_stamped_since() -> None:
+    from suites.connector import every_page
+    from test_connector_salesforce import FakeOrg, make, seed, sf_id
+
+    org, keyed = FakeOrg(seed()), sf_id("001", 1)
+    narrow = every_page(make(org, admitted=[sf_id("001", 99)])).records  # no article has an id the org holds
+    connector = make(org, admitted=[keyed], wide=lambda: True)  # an article has this account's id
+    first = every_page(connector, connector.cursor_for(None, full=True))
+    assert {r.id[:3] for r in first.records} >= {"001", "00T"} and not {r.id[:3] for r in narrow} & {"001", "00T"}
+    org.queries.clear()
+    org.set(keyed, Industry="Freight")
+    again = every_page(connector, connector.cursor_for(first.cursor, full=False))
+    asked = [q for q in org.queries if "IsDeleted = true" not in q]  # what was deleted is asked by id
+    assert [r.id for r in again.records] == [keyed] and all("SystemModstamp >= " in q for q in asked), asked
 
 
 def test_salesforce_asks_for_what_the_org_stamped_since_its_own_latest_stamp_less_five_minutes() -> None:
@@ -589,4 +557,4 @@ def test_what_each_page_removes_is_retracted_when_a_listing_runs_over_several_pa
 
 def test_status_says_a_source_never_listed_holds_no_cursor_and_was_never_listed_in_full(tmp_path: Path) -> None:
     cerebro = workspace(tmp_path, changes())
-    assert cerebro.cursors() == {"notes": {"cursor": False, "changes": True, "always": False, "full": ""}}
+    assert cerebro.cursors() == {"notes": {"cursor": False, "changes": True, "full": ""}}

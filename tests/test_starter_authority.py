@@ -213,15 +213,6 @@ def test_a_rejected_archive_or_merge_is_in_its_curators_next_evidence(
     assert row["id"] not in space.model.prompts[-1]
 
 
-def test_a_decision_with_no_reason_is_not_told(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    space = held(tmp_path, monkeypatch)
-    row = rejected(space, ARCHIVE)
-    space.curate()
-    assert row["id"] not in space.model.prompts[-1]
-    assert "## Decisions on your proposals" not in space.model.prompts[-1]
-
-
 # -- one act on one article waits once, and a caller's decision of it holds for every proposer -----------------------
 
 ALDER_WITH_BIRCH = ("merge", {"article": "things/alder", "other": "things/birch", "reason": "one thing under two names"})

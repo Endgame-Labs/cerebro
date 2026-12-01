@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 import sys
 import tempfile
 from pathlib import Path
@@ -69,11 +68,8 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")  # the workspace's secrets folder, outside the workspace
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(folder) / "workspace"
-        scaffold.init(root, template="gtm", daily_usd=1, domains=["ourco.example"], environ=os.environ)
-        settings = root / "settings.yaml"
-        text = re.sub(r"budget:\n  daily_usd: .*\n", "", settings.read_text(encoding="utf-8"))
-        settings.write_text(text + "budget:\n  extraction_daily_usd: 0.1\n  compilation_daily_usd: 0.0001\n",
-                            encoding="utf-8")
+        scaffold.init(root, template="gtm", extraction_usd=0.1, compilation_usd=0.0001, domains=["ourco.example"],
+                      environ=os.environ)
         for rel, body in NOTES.items():
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             (root / rel).write_text(body, encoding="utf-8")

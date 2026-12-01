@@ -33,7 +33,7 @@ from .article import atx
 from .errors import CerebroError
 from .models import ENTRY_KEYS, ModelSettingsError, read_model
 from .store import LOGS
-from .window import is_window, shaped
+from .window import ALL, is_window, shaped
 
 __all__ = [
     "HEARTBEAT_WORDS", "Agent", "AgentFileError", "Authority", "Budget", "EvidenceLine", "Render",
@@ -50,7 +50,7 @@ SCHEDULES = {"hourly": "1h", "daily": "1d", "weekly": "7d"}
 READ_TOOLS = ("query", "read")
 CURATOR_TOOLS = ("admit", "edit", "archive", "merge", "split", "fetch", "reject")
 EVIDENCE_OPTIONS = ("keep", "top", "keep_bar", "summary", "text_only")
-FACTS_KEYS = ("classes", "window", "latest")
+FACTS_KEYS = ("about", "source", "window", "matching", "classes", "latest")
 FILES = ("facts", *LOGS)  # what a query reads as lines, not articles
 SITE = ("collections",)
 AUTHORITY_KEYS = ("admit", "archive", "merge", "split")
@@ -386,10 +386,40 @@ def _anchored(value: Any) -> bool:
     return isinstance(value, str) and (value == "this" or value.startswith("this."))
 
 
-def _kinds(file: _File, where: str, key: str, value: Any) -> None:
-    """The kinds a line on facts keeps, under `key`: one kind's name, or a list of them."""
-    if not isinstance(value, (str, list)) or (isinstance(value, list) and not all(isinstance(c, str) for c in value)):
-        raise file.fail(f"{where} {key} is not a class or a list of them: write {key}: [timeline]")
+def _window(value: Any) -> bool:
+    """What `window:` takes: a window, or `all`."""
+    return is_window(value) or (isinstance(value, str) and value.strip().lower() == ALL)
+
+
+def _matching(file: _File, where: str, value: Any) -> None:
+    """Refuse a line's `matching` that holds no words to search by."""
+    if not isinstance(value, str) or not value.strip():
+        raise file.fail(f"{where} matching is the words to search by, and it is empty: write matching: <words>")
+
+
+def _on_facts(file: _File, where: str, key: str, value: Any) -> bool:
+    """Check a key of a line on facts that takes a list or a map, and say whether `key` is one: `about`, a path or a
+    glob, `this` or a field of it, a list of them, or keys, each a value or a list of them; `source`, one source or a
+    list; `classes`, one class or a list."""
+    if key == "about":
+        values = [one for held in value.values() for one in (held or [None] if isinstance(held, list) else [held])] \
+            if isinstance(value, dict) else []  # each key's value, or each item of its list: none may be empty
+        keys = bool(values) and all((isinstance(v, str) and bool(v.strip())) or (isinstance(v, int) and not isinstance(
+            v, bool)) for v in values)
+        paths = isinstance(value, list) and bool(value) and all(isinstance(v, str) and v.strip() for v in value)
+        if not (keys or paths or (isinstance(value, str) and value.strip())):
+            raise file.fail(f"{where} about is not a path, a list of them or a map of keys: write about: this, "
+                            "about: [things/a, things/b] or about: { project: Atlas }")
+    elif key == "source":
+        if not (isinstance(value, str) and value.strip()) and not (
+                isinstance(value, list) and value and all(isinstance(v, str) and v.strip() for v in value)):
+            raise file.fail(f"{where} source is not a source or a list of them: write source: [notes, mail]")
+    elif key == "classes":
+        if not isinstance(value, (str, list)) or (isinstance(value, list) and not all(isinstance(c, str) for c in value)):
+            raise file.fail(f"{where} classes is not a class or a list of them: write classes: [timeline]")
+    else:
+        return False
+    return True
 
 
 def _query(file: _File, n: int, kind: str, value: Any, curates: bool) -> None:
@@ -401,9 +431,10 @@ def _query(file: _File, n: int, kind: str, value: Any, curates: bool) -> None:
         raise file.fail(f"{where} from collections takes no filter: it lists every collection the site shows")
     sided = False
     for key, filter_value in filters.items():
-        if source == "facts" and key in ("classes", "kind"):
-            _kinds(file, where, key, filter_value)
+        if source == "facts" and _on_facts(file, where, key, filter_value):
             continue
+        if key == "matching":
+            _matching(file, where, filter_value)
         if isinstance(filter_value, (dict, list)):
             raise file.fail(f"{where} filter {key} takes one value, not a list or a map: write {key}: <value>")
         if str(key).lower() == "limit":
@@ -412,12 +443,10 @@ def _query(file: _File, n: int, kind: str, value: Any, curates: bool) -> None:
                                 " what it left out: narrow the query with a filter or a window instead")
             if isinstance(filter_value, bool) or not isinstance(filter_value, int) or filter_value < 1:
                 raise file.fail(f"{where} limit {filter_value!r} is not a whole number of at least 1: write limit: 30")
-        if (key == "window" or shaped(filter_value)) and not is_window(filter_value):
+        if (key == "window" or shaped(filter_value)) and not (_window if key == "window" else is_window)(filter_value):
             raise file.fail(f"{where} {key} {filter_value!r} is no window: write one such as last_30_days, "
-                            "next_14_days, before_last_365_days, this_quarter or this_fiscal_year")
-        if source == "facts" and str(key).lower() in ("mentions", "relation"):
-            raise file.fail(f"{where} from facts takes no {key}: a fact reaches an article by the keys it carries, "
-                            f"so delete {key}")
+                            "next_14_days, before_last_365_days, this_quarter or this_fiscal_year"
+                            + (", or all" if key == "window" else ""))
         if source == "facts" and str(key).lower() == "speaker_side":
             if str(filter_value).lower() not in ("yours", "theirs", "unknown"):
                 raise file.fail(f"{where} speaker_side {filter_value!r} is not yours, theirs or unknown: use one")
@@ -497,14 +526,17 @@ def _evidence(file: _File, value: Any, curates: bool) -> list[EvidenceLine]:
             extra = sorted(set(args) - set(FACTS_KEYS), key=str) if isinstance(args, dict) else []
             if extra:
                 raise file.fail(f"evidence {n}, facts takes {', '.join(FACTS_KEYS)}, not {extra[0]}: write - facts: "
-                                "{ window: last_90_days }", "evidence", n - 1, kind, extra[0])
+                                "{ about: this, window: last_90_days }", "evidence", n - 1, kind, extra[0])
             if not isinstance(args, dict):
                 raise file.fail(f"evidence {n}, facts takes {', '.join(FACTS_KEYS)}: write - facts: "
-                                "{ window: last_90_days }")
-            if "window" in args and not is_window(args["window"]):
+                                "{ about: this, window: last_90_days }")
+            if "window" in args and not _window(args["window"]):
                 raise file.fail(f"evidence {n}, facts window {args['window']!r} is no window: write one such as "
-                                "last_30_days or this_quarter")
-            _kinds(file, f"evidence {n}, facts", "classes", args.get("classes", []))
+                                "last_30_days, this_quarter or all")
+            for key, held in args.items():
+                _on_facts(file, f"evidence {n}, facts", key, held)
+            if "matching" in args:
+                _matching(file, f"evidence {n}, facts", args["matching"])
             if "latest" in args and not isinstance(args["latest"], bool):
                 raise file.fail(f"evidence {n}, facts latest is {args['latest']!r}: write true or false")
         elif kind in ("articles", "files"):
@@ -763,21 +795,21 @@ def load_agent(path: Path, agents_dir: Path) -> Agent:
         raise file.fail(f"cannot be read as UTF-8 text ({type(error).__name__}): save it as UTF-8")
     match = FRONT.match(text)
     if match is None:
-        raise file.fail("has no front matter: start the file with --- then its settings, then ---")
+        raise file.fail("has no frontmatter: start the file with --- then its settings, then ---")
     if not match.group(1).strip():
-        raise file.fail("front matter is empty: write its settings between the --- lines, such as heartbeat: "
+        raise file.fail("frontmatter is empty: write its settings between the --- lines, such as heartbeat: "
                         "[change]")
     front, file.node, problem = _parse(match.group(1), first=2, written=True)
     if problem is not None:
         fix = "" if problem.endswith(": delete it") else ": fix that line or quote its value"
         at = re.match(r"line (\d+): ", problem)
-        raise AgentFileError(f"{file.name}: front matter is not YAML at {problem}{fix}", int(at[1]) if at else 0)
+        raise AgentFileError(f"{file.name}: frontmatter is not YAML at {problem}{fix}", int(at[1]) if at else 0)
     if not isinstance(front, dict):
-        raise file.fail("front matter is not a map of settings: write key: value lines")
+        raise file.fail("frontmatter is not a map of settings: write key: value lines")
     front = {_key(key): value for key, value in front.items()}
     for key in front:
         if key not in KEYS:
-            raise file.fail(f"front matter key {key} is not one an agent file takes: use one of {', '.join(KEYS)}", key)
+            raise file.fail(f"frontmatter key {key} is not one an agent file takes: use one of {', '.join(KEYS)}", key)
     body = match.group(2).strip()
     parts, collection, last = file.parts, file.parts[0], file.parts[-1]
     is_subagent = len(parts) == 3

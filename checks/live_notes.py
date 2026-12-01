@@ -104,7 +104,7 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(folder) / "workspace"
-        scaffold.init(root, daily_usd=1, environ=os.environ)
+        scaffold.init(root, extraction_usd=1, compilation_usd=1, environ=os.environ)
         (root / "extensions.py").write_text(f"from cerebro import load_app\n\nnotes = load_app({str(NOTES)!r})\n")
         shift = [timedelta()]
         with Cerebro(root, trusted=True, clock=lambda: datetime.now(UTC) + shift[0]) as workspace:

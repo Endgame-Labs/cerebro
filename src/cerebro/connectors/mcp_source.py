@@ -15,9 +15,9 @@ Its body is what `get.text` reads, or the reply's whole text when the binding na
 Its keys are its identity, its extract the file's, else `facts`. A reply in which the revision path matches nothing holds no record, as a
 query that found no row, and so does a reply the server marks as an error.
 
-`{since}` is when the last listing began. A first listing, and the first after the binding changes, send the start
-of the file's window, 90 days back by default or the epoch for `all`. A list whose args never name `{since}` reads
-the whole source each time, so a `window:` line is refused, and so is a written `capabilities` line that claims
+`{since}` is when the last listing began. A first listing, and the first after the binding changes, send as far back
+as the source's depth, 90 days by default or the epoch for `all`. A list whose args never name `{since}` reads the
+whole source each time, and a written `capabilities` line that claims
 what the binding cannot do: `fetch_by_id` and `enumerate_history` come with every binding, and `incremental_since`
 with a list that names `{since}`. A file that names `{since}` and leaves `incremental_since` out of its capabilities
 is read whole each time, from the window's start. Only a listing that reads the whole window can tell a record is
@@ -61,8 +61,8 @@ __all__ = ["CONTRACT_GET", "CONTRACT_LIST", "Binding", "CursorError", "JsonPath"
 CONTRACT_LIST = "cerebro.list"
 CONTRACT_GET = "cerebro.get"
 CAPABILITIES = ("enumerate_history", "fetch_by_id", "incremental_since", "bulk_export")
-SOURCE_KEYS = ("url", "command", "env", "auth", "extract", "window", "select", "binding", "read_only",
-               "capabilities", "freshness")
+SOURCE_KEYS = ("url", "command", "env", "auth", "extract", "ingest", "default_window", "select", "binding", "read_only",
+               "capabilities", "refresh")
 SELECT_KEYS = ("glob", "extract")
 PAGE_SIZE = 100
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -292,9 +292,6 @@ def _capabilities(source: SourceFile, binding: Binding) -> bool:
         if word == "incremental_since" and not binding.names_since():
             raise _Refuse("capabilities incremental_since: binding.list.args never name {since}: name it, such as "
                           "updated_at > '{since}', or delete incremental_since")
-    if source.window.behind and not binding.names_since():
-        raise _Refuse("window: binding.list.args never name {since}, so this source reads everything the server "
-                      "lists: delete window:, or name {since} in binding.list.args, such as updated_at > '{since}'")
     return binding.names_since() and (not source.capabilities or "incremental_since" in source.capabilities)
 
 
@@ -424,11 +421,11 @@ class McpSource(Connector):
         self.root = Path(root)
         self.page_size = max(1, page_size)
         self.now = now or system_clock
+        self.depth = source.depth()
         self.notices: list[str] = []
         self._open = client or (lambda: McpClient(reach(source, self.root, credentials=credentials, secret=secret)))
         self._client: McpClient | None = None
-        config = json.dumps([self.source.settings.get("binding"), self.source.extract,
-                             asdict(self.source.window), self.source.capabilities,
+        config = json.dumps([self.source.settings.get("binding"), self.source.extract, self.source.capabilities,
                              [asdict(entry) for entry in self.source.select]], sort_keys=True, default=str)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
 
@@ -468,8 +465,7 @@ class McpSource(Connector):
 
     # -- listing ids
     def _floor(self) -> str:
-        behind = self.source.behind()
-        return _stamp(EPOCH if behind is None else self.now() - behind)
+        return _stamp(self.depth.reach(self.now())[0] or EPOCH)
 
     def _ids(self, since: str) -> list[str]:
         if self.binding.contract:

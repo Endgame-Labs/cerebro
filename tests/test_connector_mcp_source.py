@@ -29,7 +29,7 @@ from suites.connector import every_page
 from cerebro.connector import Record, RecordNotFound
 from cerebro.connectors.mcp_source import CursorError, JsonPath, McpSource, ReplyError
 from cerebro.connectors.mcp_source_client import McpClient, McpError, Reach, ToolNotOffered, ToolRefused, reach
-from cerebro.source import Select, SourceError, SourceFile, Window, read_source
+from cerebro.source import Select, SourceError, SourceFile, read_source
 
 SOURCES = Path(__file__).parent / "data" / "mcp_source" / "sources"
 NOW = datetime(2026, 11, 17, 12, 0, tzinfo=UTC)
@@ -201,7 +201,7 @@ def test_an_incremental_listing_sends_when_the_last_one_began_and_lists_only_wha
     assert [(r.id, r.revision, r.at) for r in later.records] == [("acct-2", "r2", "")]
     assert later.removed == []  # only a listing that reads the whole window can tell a record is gone
     sent = [re.search("'(.*)'", q).group(1) for tool, args in warehouse.calls if "updated" in (q := args["query"])]
-    assert stamp(NOW - timedelta(days=30)) < sent[0] < stamp(NOW - timedelta(days=29))  # the window's start
+    assert stamp(NOW - timedelta(days=90)) < sent[0] < stamp(NOW - timedelta(days=89))  # its depth starts
     assert stamp(NOW) < sent[1] < warehouse.rows["acct-2"]["updated"]  # when the first listing began
     assert later.records[0].body is None and later.records[0].extract == "facts"
     assert connector.get("acct-2").body == as_text({"rows": [warehouse.rows["acct-2"]]})
@@ -252,8 +252,6 @@ def test_a_tool_the_server_does_not_mark_read_only_is_refused_unless_the_file_vo
 
 
 @pytest.mark.parametrize(("change", "line"), [
-    ({"window": Window(behind="30d")},
-     "window: binding.list.args never name {since}, so this source reads everything the server lists"),
     ({"capabilities": ["incremental_since"]}, "capabilities incremental_since: binding.list.args never name {since}"),
     ({"capabilities": ["bulk_export"]}, "capabilities bulk_export is not read by an mcp source: delete it"),
     ({"capabilities": ["fetch_everything"]}, "capabilities fetch_everything: write enumerate_history, fetch_by_id"),
@@ -489,7 +487,7 @@ def test_with_no_revision_path_a_record_goes_by_a_hash_of_its_reply_and_lands_as
         warehouse: Warehouse) -> None:
     binding = source_file("changes").settings["binding"]
     get = {k: v for k, v in binding["get"].items() if k != "revision"}
-    source = source_file("changes", extract="records", window=Window(behind="all"),
+    source = source_file("changes", extract="records", ingest=("all",), default_window=("all",),
                          settings={"read_only": ["execute_sql"], "binding": {**binding, "get": get}})
     record = make(warehouse, source).get("acct-1")
     text = as_text({"rows": [warehouse.rows["acct-1"]]})
@@ -525,7 +523,7 @@ def test_a_changed_binding_on_an_incremental_source_reads_its_whole_window_again
     again = every_page(make(warehouse, source_file("changes", extract="records")), cursor)
     assert sorted(r.id for r in again.records) == ["acct 3/x", "acct-1"] and again.removed == ["acct-2"]
     sent = [re.search("'(.*)'", q).group(1) for tool, args in warehouse.calls if "updated" in (q := args["query"])]
-    assert sent[-1] < stamp(NOW - timedelta(days=29))
+    assert sent[-1] < stamp(NOW - timedelta(days=89))
 
 
 def test_a_command_servers_error_output_never_reaches_the_terminal_and_its_last_line_says_why(

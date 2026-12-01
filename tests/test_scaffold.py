@@ -24,12 +24,12 @@ def _count(folder) -> int:
 
 
 def test_init_from_the_gtm_template_lays_down_a_workspace_whose_every_agent_and_source_loads(tmp_path: Path) -> None:
-    done = scaffold.init(tmp_path / "team" / "workspace", template="gtm", daily_usd=12.5, timezone="America/Chicago", domains=["@Example.com"],
+    done = scaffold.init(tmp_path / "team" / "workspace", template="gtm", extraction_usd=12.5, timezone="America/Chicago", domains=["@Example.com"],
                          environ={}, command="/bin/cerebro")
     root = done.root
     project = load(root)
     assert project.refused == [] and len(project.agents) == _count(GTM) > 20
-    assert project.settings["budget"] == {"daily_usd": 12.5} and project.settings["timezone"] == "America/Chicago"
+    assert project.settings["budget"] == {"extraction_daily_usd": 12.5, "compilation_daily_usd": 25} and project.settings["timezone"] == "America/Chicago"
     assert project.models == DEFAULTS
     assert read_source(root / "sources" / "local.yaml").kind == "files" and (root / "local").is_dir()
     assert "domains: [example.com]" in (root / "workspace.md").read_text()
@@ -49,7 +49,7 @@ def test_a_blank_workspace_holds_its_base_and_no_agent_and_names_no_key_the_envi
     done = scaffold.init(tmp_path, environ={"FIREWORKS_API_KEY": "fw-test", "TYPESAFE_API_KEY": "ts-test"})
     bare = scaffold.init(tmp_path / "bare").missing_keys
     assert done.missing_keys == [] and bare == ["FIREWORKS_API_KEY", "TYPESAFE_API_KEY"]
-    assert load(tmp_path).settings["budget"] == {"daily_usd": 50} and (tmp_path / "local").is_dir()
+    assert load(tmp_path).settings["budget"] == {"extraction_daily_usd": 25, "compilation_daily_usd": 25} and (tmp_path / "local").is_dir()
     assert not any(b"fw-test" in p.read_bytes() for p in tmp_path.rglob("*") if p.is_file())
     assert load(tmp_path).agents == [] and (tmp_path / "agents").is_dir()
     assert read_source(tmp_path / "sources" / "local.yaml").kind == "files"
@@ -102,7 +102,7 @@ def test_init_refuses_a_link_along_any_path_it_would_write_and_writes_nothing_th
 
 
 def test_init_refuses_a_bad_answer_naming_its_flag_before_writing(tmp_path: Path) -> None:
-    for kwargs, flag in [({"timezone": "Mars/Olympus"}, "--timezone"), ({"daily_usd": -1}, "--daily-usd"),
+    for kwargs, flag in [({"timezone": "Mars/Olympus"}, "--timezone"), ({"compilation_usd": -1}, "--compilation-daily-usd"),
                          ({"domains": ["not a domain"]}, "--domain")]:
         with pytest.raises(ScaffoldError, match=flag):
             scaffold.init(tmp_path / "workspace", environ={}, **kwargs)
@@ -178,13 +178,13 @@ def test_a_source_scaffold_reads_as_written_and_a_bad_one_leaves_no_file(tmp_pat
     made = scaffold.new_source(tmp_path, "meeting-notes")
     source = read_source(tmp_path / made.path)
     assert [s.glob for s in source.select] == ["meeting-notes/**/*.md"] and (tmp_path / "meeting-notes").is_dir()
-    two = scaffold.new_source(tmp_path, "exports", ["exports/*.md", "more/*.txt"], extract="documents")
+    two = scaffold.new_source(tmp_path, "exports", ["exports/*.md", "more/*.txt"], extract="records")
     assert two.next == "put files in the folders the globs name, then cerebro serve --once"
     assert not (tmp_path / "exports").exists()
     (tmp_path / "notes").mkdir()
     assert scaffold.new_source(tmp_path, "notes").next == "put files in notes, then cerebro serve --once"
     assert [(s.glob, s.extract) for s in read_source(tmp_path / two.path).select] == [
-        ("exports/*.md", "documents"), ("more/*.txt", "documents")]
+        ("exports/*.md", "records"), ("more/*.txt", "records")]
     for name, kwargs, said in [("Notes", {}, "lower case"), ("x", {"extract": "all"}, "--extract"),
                                ("meeting-notes", {}, "already exists")]:
         with pytest.raises(ScaffoldError, match=said):
@@ -238,6 +238,6 @@ def test_a_workspace_that_holds_the_how_to_skills_loads(
         (root / "skills" / name / "SKILL.md").write_text((DOCS / "skills" / name / "SKILL.md").read_text())
     (root / "agents" / "projects").mkdir(parents=True)
     (root / "agents" / "projects" / "harbor.md").write_text(
-        "---\nevidence:\n  - facts: { window: last_90_days }\n---\n\nWrite it.\n\n# Output\n\n## Now\n")
+        "---\nevidence:\n  - facts: { about: this, window: last_90_days }\n---\n\nWrite it.\n\n# Output\n\n## Now\n")
     project = load(root)
     assert project.refused == [] and [a.id for a in project.agents] == ["projects/harbor"]

@@ -47,7 +47,7 @@ def owner_only(top: Path) -> bool:
 
 
 def made(root: Path) -> Path:
-    assert CliRunner().invoke(main, ["init", str(root), "--daily-usd", "1", "--timezone", "UTC"]).exit_code == 0
+    assert CliRunner().invoke(main, ["init", str(root), "--extraction-daily-usd", "1", "--timezone", "UTC"]).exit_code == 0
     return root
 
 
@@ -149,7 +149,7 @@ def test_init_into_a_folder_open_to_others_says_how_to_close_it_and_changes_noth
     root = tmp_path / "shared desk"
     root.mkdir()
     os.chmod(root, 0o755)
-    result = CliRunner().invoke(main, ["init", str(root), "--daily-usd", "1", "--timezone", "UTC"])
+    result = CliRunner().invoke(main, ["init", str(root), "--extraction-daily-usd", "1", "--timezone", "UTC"])
     assert result.exit_code == 0
     said = [line for line in result.output.splitlines() if "other accounts" in line]
     assert said == [(f"notice    other accounts on this machine can read {shell_path(root)}, and so the articles under "
@@ -157,7 +157,7 @@ def test_init_into_a_folder_open_to_others_says_how_to_close_it_and_changes_noth
     assert stat.S_IMODE(os.stat(root).st_mode) == 0o755
     closed = tmp_path / "closed"
     closed.mkdir(mode=0o700)
-    quiet = CliRunner().invoke(main, ["init", str(closed), "--daily-usd", "1", "--timezone", "UTC"])
+    quiet = CliRunner().invoke(main, ["init", str(closed), "--extraction-daily-usd", "1", "--timezone", "UTC"])
     assert quiet.exit_code == 0 and "other accounts" not in quiet.output
 
 

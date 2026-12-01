@@ -66,7 +66,7 @@ def gong(root: Path) -> Any:
     """A Gong source over the ten calls, read through Gong's own reply shapes, its key a dummy."""
     from cerebro.connector import Ours
     from cerebro.connectors.gong import GongConnector, GongKey
-    from cerebro.source import SourceFile, Window
+    from cerebro.source import SourceFile
 
     held = calls()
 
@@ -81,7 +81,7 @@ def gong(root: Path) -> Any:
             return httpx.Response(404, json={"errors": ["No calls found corresponding to the provided filters"]})
         return httpx.Response(200, json={"records": {"totalRecords": len(found)}, "calls": found})
 
-    source = SourceFile(name="gong", kind="gong", auth="api_key", window=Window(behind="90d"))
+    source = SourceFile(name="gong", kind="gong", auth="api_key", ingest=("last_90_days",), default_window=("last_90_days",))
     return GongConnector(source, http=httpx.Client(transport=httpx.MockTransport(handle)),
                          credentials=lambda: GongKey("key", "secret"),
                          ours=Ours(addresses=(YOU,), domains=(OWN,)))
@@ -90,7 +90,7 @@ def gong(root: Path) -> Any:
 def made(root: Path, fake: bool) -> None:
     from cerebro import cli
 
-    args = ["init", str(root), "--email", YOU, "--name", NAME, "--daily-usd", "3", "--timezone", "UTC",
+    args = ["init", str(root), "--email", YOU, "--name", NAME, "--extraction-daily-usd", "3", "--compilation-daily-usd", "3", "--timezone", "UTC",
             *(() if fake else ("--template", "gtm"))]
     cli.main(args, standalone_mode=False)
     for curator in (root / "agents").glob("*/curator.md"):

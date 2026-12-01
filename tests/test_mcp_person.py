@@ -95,7 +95,7 @@ def test_a_profile_that_does_not_read_leaves_the_rest_and_warns_in_the_servers_l
     with desk(tmp_path / "yaml", None) as workspace:
         (workspace.root / "profile.md").write_text("---\nidentity: [\n---\nBrief me in bullets.\n")
         assert opening(told(workspace)[0]) == []
-    assert "instructions: profile.md: its front matter does not read" in caplog.text
+    assert "instructions: profile.md: its frontmatter does not read" in caplog.text
 
 
 def test_an_identity_key_is_put_on_one_line_with_its_tags_escaped_as_a_value_is(tmp_path: Path) -> None:

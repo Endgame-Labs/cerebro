@@ -91,8 +91,8 @@ NOTICE = re.compile(r"^notice    made inside the git repository at <repository>:
 
 
 @pytest.mark.parametrize(("name", "args"), [
-    ("budget-only", ["--daily-usd", "20"]), ("budget-only", ["--plain", "--daily-usd", "20"]),
-    ("flags", ["--template", "gtm", "--daily-usd", "5", "--timezone", "UTC", "--domain", "quillmoor.example"]),
+    ("budget-only", ["--extraction-daily-usd", "20"]), ("budget-only", ["--plain", "--extraction-daily-usd", "20"]),
+    ("flags", ["--template", "gtm", "--extraction-daily-usd", "5", "--timezone", "UTC", "--domain", "quillmoor.example"]),
     ("no-cap", ["--no-cap"])])
 def test_off_a_terminal_init_prints_exactly_what_its_recording_holds(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, args: list[str]) -> None:
@@ -108,7 +108,7 @@ def test_off_a_terminal_and_outside_any_repository_init_prints_the_same_with_no_
     monkeypatch.setattr("cerebro.clock.local_zone", lambda *a, **k: "Europe/Berlin")
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))  # the search for a repository stops at the temp folder
     root = (tmp_path / "wiki").resolve()
-    got = CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "20"])
+    got = CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "20"])
     recorded = recording("budget-only")
     assert NOTICE.search(recorded)
     assert f"exit {got.exit_code}\n" + said(got.output, root) == NOTICE.sub("", recorded)
@@ -126,7 +126,8 @@ def test_at_a_terminal_that_draws_nothing_init_asks_one_question_at_a_time_then_
     got = on_a_pty(code, env, seconds=30, keys=(
         (b"Your name", 1, b"Rowan Vale\r"), (b"Your work email", 1, b"rowan@quillmoor\r"),
         (b"Your work email", 2, b"rowan@quillmoor.example\r"), (b"Team or organization name", 1, b"\r"),
-        (b"Team or organization web domain", 1, b"\r"), (b"Daily budget", 1, b"7\r"), (b"Time zone", 1, b"UTC\r")),
+        (b"Team or organization web domain", 1, b"\r"), (b"for fact extraction", 1, b"7\r"),
+        (b"for article compilation", 1, b"8\r"), (b"Time zone", 1, b"UTC\r")),
         size=(24, 500))  # wide enough that no line wraps: the recording holds each line whole
     assert b"\x1b" not in got
     text = said(got.decode().replace("\r\n", "\n"), root)
@@ -135,7 +136,7 @@ def test_at_a_terminal_that_draws_nothing_init_asks_one_question_at_a_time_then_
     assert front(root / "workspace.md")["identity"]["name"] == "Quillmoor"
 
 
-@pytest.mark.parametrize("args", [["--plain"], ["--daily-usd", "7"]])
+@pytest.mark.parametrize("args", [["--plain"], ["--extraction-daily-usd", "7"]])
 def test_on_a_colour_terminal_an_option_or_plain_sends_no_byte_to_the_terminal_and_asks_on_plain_lines(
         tmp_path: Path, args: list[str]) -> None:
     """A terminal that takes colour, with no NO_COLOR: an option, --plain among them, means plain lines, so init
@@ -149,12 +150,13 @@ def test_on_a_colour_terminal_an_option_or_plain_sends_no_byte_to_the_terminal_a
     got = on_a_pty(code, env, seconds=30, keys=(
         (b"Your name", 1, b"Rowan Vale\r"), (b"Your work email", 1, b"rowan@quillmoor\r"),
         (b"Your work email", 2, b"rowan@quillmoor.example\r"), (b"Team or organization name", 1, b"\r"),
-        (b"Team or organization web domain", 1, b"\r"), *(() if "--daily-usd" in args else ((b"Daily budget", 1, b"7\r"),)),
-        (b"Time zone", 1, b"UTC\r")), size=(24, 500))  # wide enough that no line wraps
+        (b"Team or organization web domain", 1, b"\r"),
+        *(() if "--extraction-daily-usd" in args else ((b"for fact extraction", 1, b"7\r"),)),
+        (b"for article compilation", 1, b"8\r"), (b"Time zone", 1, b"UTC\r")), size=(24, 500))  # no line wraps
     assert b"\x1b" not in got  # no query, no style: not one escape byte
     want = recording("plain-terminal")
-    if "--daily-usd" in args:
-        want = want.replace("Daily budget in dollars [50.0]: 7\n", "")
+    if "--extraction-daily-usd" in args:
+        want = want.replace("Daily budget in dollars for fact extraction [25.0]: 7\n", "")
     assert said(got.decode().replace("\r\n", "\n"), root) == want
 
 
@@ -395,7 +397,7 @@ def front(path: Path) -> dict[str, Any]:
 
 
 def test_identity_is_set_with_every_other_line_kept_and_a_form_it_cannot_keep_refused(tmp_path: Path) -> None:
-    done = scaffold.init(tmp_path / "wiki", daily_usd=5, timezone="UTC")
+    done = scaffold.init(tmp_path / "wiki", timezone="UTC")
     path = done.root / "workspace.md"
     before = path.read_text()
     scaffold.set_identity(path, "domains", ["quillmoor.example"], "your own email domains")
@@ -419,7 +421,7 @@ def test_identity_is_set_with_every_other_line_kept_and_a_form_it_cannot_keep_re
 
 
 def test_a_jobs_model_is_set_on_its_own_line_and_a_form_init_does_not_edit_refused(tmp_path: Path) -> None:
-    done = scaffold.init(tmp_path / "wiki", daily_usd=5, timezone="UTC")
+    done = scaffold.init(tmp_path / "wiki", timezone="UTC")
     path = done.root / "settings.yaml"
     before = path.read_text()
     scaffold.set_model(done.root, "compilation", ModelSpec("anthropic", "claude-sonnet-5-5", "", "compilation"))
@@ -470,12 +472,13 @@ def walk(root: Path, home: Path, answers: list[Any], claude: Claude | None = Non
 
     screen, ran = Script(answers), []
     return guided.Walk(root, screen, Cerebro, lobby=lambda: ran.append("lobby"),
-                       first_run=lambda: ran.append("first run"), home=home, command="/opt/stand-in/bin/cerebro",
+                       first_run=lambda days: ran.append(f"first run of {days} days"), home=home,
+                       command="/opt/stand-in/bin/cerebro",
                        system="darwin", environ={}, run_tool=claude, prove=prove or Proofs()), screen, ran
 
 
 def new(tmp_path: Path) -> Path:
-    return scaffold.init(tmp_path / "wiki", daily_usd=5, timezone="UTC").root
+    return scaffold.init(tmp_path / "wiki", timezone="UTC").root
 
 
 def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the_first_run(tmp_path: Path) -> None:
@@ -488,12 +491,13 @@ def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the
         2, 0, 0, None,                                     # models: compilation, the first provider, its first model
         0, "stand-in-fireworks-key", 1, "stand-in-typesafe-key", None,  # keys: each proven, then kept; Done
         0, 0, 1, 1, None, None,                            # clients: Claude Desktop written; Claude Code shown
-    ]                                                      # the first run starts with no question
+        "7",                                               # the first run's preview days
+    ]
     proofs = Proofs()
     w, screen, ran = walk(root, home, answers, Claude(claude_file), proofs)
     checks, then = w.all()
     assert [prompt for prompt, _, _ in screen.asked] == ["Your work email [Enter to skip]", "Fireworks API key",
-                                                         "Typesafe API key"]
+                                                         "Typesafe API key", guided.PREVIEW]
     assert front(root / "profile.md")["identity"] == {"email": ["Rowan@quillmoor.example"]}
     assert "you       profile.md has no name: fill it in" in screen.said
     assert "domains   none in workspace.md: people at your own domains count as your side once its identity: " \
@@ -511,7 +515,7 @@ def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the
     assert mcp_clients.found(desktop(home), scaffold.mcp_entry(root, "x")["name"]) == {
         "command": "/opt/stand-in/bin/cerebro", "args": ["mcp", "--workspace", str(root)]}
     assert screen.read_lines and screen.read_lines[0][0] == "1. Run this command in a terminal"
-    assert ran == ["lobby", "first run"]
+    assert ran == ["lobby", "first run of 7 days"]
     # the stand-in first run writes nothing, as Done after discovery does, so serve --once comes back to it
     assert checks == ["profile.md has no name: fill it in"] and then == "cerebro serve --once"
 
@@ -640,14 +644,16 @@ def test_at_a_terminal_that_draws_init_starts_blank_or_from_a_template_and_escap
     assert drawing.menus[0][1][0] == ("blank", "no agent", "you write the first one")
     assert ("gtm", "template", "starts with the gtm template's agents") in drawing.menus[0][1]
     monkeypatch.setattr(cli, "_lobby", lambda *a, **k: None)
-    drawing.answers = [0, "Ann Lee", "ann@ourco.example", "", "", "5", "UTC", None, None, None]
+    drawing.answers = [0, "Ann Lee", "ann@ourco.example", "", "", "5", "5", "UTC", None, None, None]
     made = CliRunner().invoke(cli.main, ["init", str(root)])
     assert made.exit_code == 0, made.output
     assert made.output.splitlines()[0] == f"workspace {root.resolve()}"
     assert (root / "settings.yaml").is_file()
     assert drawing.asked[2:4] == [("Team or organization name", "Ourco", False), ("Team or organization web domain", "ourco.example", False)]
-    assert drawing.asked[4:] == [("Daily budget in dollars", "50.0", False), ("Time zone", "Europe/Berlin", False)]
-    assert len(drawing.asked) == 6  # nothing is asked twice: the walk after it asks no name, email or domain
+    assert drawing.asked[4:] == [("Daily budget in dollars for fact extraction", "25.0", False),
+                                 ("Daily budget in dollars for article compilation", "25.0", False),
+                                 ("Time zone", "Europe/Berlin", False)]
+    assert len(drawing.asked) == 7  # nothing is asked twice: the walk after it asks no name, email or domain
     assert read_ours(root.resolve()) == Ours(("ann@ourco.example",), ("ourco.example",))
     assert front(root / "profile.md")["identity"] == {"name": "Ann Lee", "email": ["ann@ourco.example"]}
     assert drawing.said[-1].startswith("next      the first run waits for the Fireworks key")
@@ -658,7 +664,7 @@ def test_at_a_terminal_that_draws_init_starts_blank_or_from_a_template_and_escap
 
 @pytest.mark.untrusted
 def test_the_walk_writes_nothing_into_a_workspace_its_owner_has_not_trusted(tmp_path: Path, drawing: Script) -> None:
-    root = scaffold.init(tmp_path / "wiki", daily_usd=5, timezone="UTC", environ={}).root
+    root = scaffold.init(tmp_path / "wiki", timezone="UTC", environ={}).root
     from cerebro import trust
 
     trust.untrust(str(root))
@@ -743,7 +749,7 @@ def test_an_org_given_is_written_as_given_and_a_domain_given_wins_over_the_email
     assert read_ours(root).domains == ("ourco.example",)
 
 
-@pytest.mark.parametrize("args", [["--daily-usd", "20"], ["--domain", "ourco.example"], ["--email", "ann@ourco.example"],
+@pytest.mark.parametrize("args", [["--extraction-daily-usd", "20"], ["--domain", "ourco.example"], ["--email", "ann@ourco.example"],
                                   ["--template", "gtm", "--email", "ann@ourco.example"]])
 def test_a_top_level_domains_key_is_never_written(tmp_path: Path, args: list[str]) -> None:
     root = made(tmp_path, *args)
@@ -769,17 +775,19 @@ def plain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answers: str, *args: 
     return CliRunner().invoke(cli.main, ["init", str(root), *args], input=answers), root
 
 
-PROMPTS = ("Your name", "Your work email", "Team or organization name", "Team or organization web domain", "Daily budget", "Time zone")
+PROMPTS = ("Your name", "Your work email", "Team or organization name", "Team or organization web domain",
+           "Daily budget in dollars for fact extraction", "Daily budget in dollars for article compilation", "Time zone")
 
 
 def test_an_empty_answer_to_each_question_takes_its_default_or_none(tmp_path: Path,
                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
-    got, root = plain(tmp_path, monkeypatch, "\n" * 6)
+    got, root = plain(tmp_path, monkeypatch, "\n" * 7)
     assert got.exit_code == 0, got.output
     asked = got.output.split("workspace ")[0]
     assert asked.startswith("Your name [Enter to skip]: \nYour work email [Enter to skip]: \n"
                             "Team or organization name [Enter to skip]: \nTeam or organization web domain [Enter to skip]: \n"
-                            "Daily budget in dollars [50.0]: \nTime zone [Europe/Berlin]: \n"), asked
+                            "Daily budget in dollars for fact extraction [25.0]: \n"
+                            "Daily budget in dollars for article compilation [25.0]: \nTime zone [Europe/Berlin]: \n"), asked
     assert not (root / "profile.md").exists() and read_ours(root) == Ours((), ())
     assert front(root / "workspace.md")["name"] == "wiki"
 
@@ -809,10 +817,10 @@ def test_a_wrong_email_is_told_why_and_asked_again(tmp_path: Path, monkeypatch: 
 @pytest.mark.parametrize(("flag", "value", "skipped"), [
     ("--name", "Ann Lee", "Your name"), ("--email", "ann@ourco.example", "Your work email"),
     ("--org", "Our Co", "Team or organization name"), ("--domain", "ourco.example", "Team or organization web domain"),
-    ("--daily-usd", "5", "Daily budget"), ("--timezone", "UTC", "Time zone")])
+    ("--extraction-daily-usd", "5", "Daily budget in dollars for fact extraction"), ("--timezone", "UTC", "Time zone")])
 def test_a_question_whose_flag_was_given_is_not_asked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str,
                                                       value: str, skipped: str) -> None:
-    got, _ = plain(tmp_path, monkeypatch, "\n" * 5, flag, value)
+    got, _ = plain(tmp_path, monkeypatch, "\n" * 6, flag, value)
     assert got.exit_code == 0, got.output
     assert skipped not in got.output.split("workspace ")[0]
     assert all(p in got.output for p in PROMPTS if p != skipped)
@@ -820,7 +828,8 @@ def test_a_question_whose_flag_was_given_is_not_asked(tmp_path: Path, monkeypatc
 
 def test_with_every_answer_given_as_a_flag_init_asks_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     got, root = plain(tmp_path, monkeypatch, "", "--name", "Ann Lee", "--email", "ann@ourco.example", "--org",
-                      "Our Co", "--domain", "ourco.example", "--daily-usd", "5", "--timezone", "UTC")
+                      "Our Co", "--domain", "ourco.example", "--extraction-daily-usd", "5", "--compilation-daily-usd", "5",
+                      "--timezone", "UTC")
     assert got.exit_code == 0, got.output
     assert got.output.startswith("workspace ") and not any(p in got.output for p in PROMPTS)
     assert front(root / "workspace.md")["identity"]["name"] == "Our Co"
@@ -879,10 +888,11 @@ def test_an_entrys_name_folds_every_run_of_hyphens(tmp_path: Path, folder: str, 
 
 def test_a_budget_that_does_not_do_is_asked_again_as_it_is_typed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli, "_asking", lambda: True)
-    got = CliRunner().invoke(cli.main, ["init", str(tmp_path / "w")], input="\n\n\n\n0\n7\nUTC\n")
+    got = CliRunner().invoke(cli.main, ["init", str(tmp_path / "w")], input="\n\n\n\n0\n7\n8\nUTC\n")
     assert got.exit_code == 0, got.output
-    assert got.output.count("Daily budget in dollars [50.0]: ") == 2 and "would stop every model call" in got.output
-    flagged = CliRunner().invoke(cli.main, ["init", str(tmp_path / "v"), "--daily-usd", "0"], input="\n" * 6)
+    assert got.output.count("Daily budget in dollars for fact extraction [25.0]: ") == 2
+    assert "would stop every model call" in got.output
+    flagged = CliRunner().invoke(cli.main, ["init", str(tmp_path / "v"), "--extraction-daily-usd", "0"], input="\n" * 7)
     assert flagged.exit_code == 1 and "Your name" not in flagged.output  # refused before any question
 
 
@@ -945,7 +955,7 @@ def offered(root: Path, home: Path) -> tuple[bool, list[str], list[str]]:
     w, screen, ran = walk(root, home, [None])
     w.environ = KEYS
     w.run()
-    return "first run" in ran, screen.said, w.checks
+    return any(line.startswith("first run") for line in ran), screen.said, w.checks
 
 
 NOTHING = ("the first run would read nothing yet: local/ holds no Markdown file and no other source is connected: "
@@ -955,7 +965,7 @@ NOTHING = ("the first run would read nothing yet: local/ holds no Markdown file 
 def test_a_source_never_connected_and_an_empty_local_folder_offer_no_first_run(tmp_path: Path) -> None:
     """A source counts when connect calls it connected, not when its file is there, as a
     source file written by hand is before anyone connects it; once its login is kept, it counts."""
-    root = scaffold.init(tmp_path / "wiki", template="gtm", daily_usd=5, timezone="UTC", environ={}).root
+    root = scaffold.init(tmp_path / "wiki", template="gtm", timezone="UTC", environ={}).root
     (root / "sources" / "code.yaml").write_text("kind: github\nrepos: [quillmoor/api]\n")
     shown, said, checks = offered(root, tmp_path / "home")
     assert not shown and checks == [NOTHING] and said[-1] == "next      " + NOTHING
@@ -1089,7 +1099,8 @@ def test_off_a_terminal_init_given_no_answer_is_refused_with_exit_2_and_writes_n
     assert got.exit_code == 2, got.output
     assert got.output.splitlines()[-1].startswith(
         "Error: init needs an answer for each question it would ask: run it in a terminal to be asked, or pass each "
-        "of --daily-usd <dollars> or --no-cap, and --timezone <zone>, as cerebro init ")
+        "of --extraction-daily-usd <dollars> and --compilation-daily-usd <dollars> or --no-cap, and --timezone <zone>, "
+        "as cerebro init ")
     assert got.output.rstrip().endswith("--timezone Europe/Berlin")
     assert not root.exists() and not (tmp_path / "config").exists()
 
@@ -1111,7 +1122,7 @@ def plain_lines(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.parametrize(("given", "name", "email"), [
     ("", "", ""), ("Ann Lee\n", "Ann Lee", ""), ("Ann Lee\nann@quillmoor.example\n", "Ann Lee", "ann@quillmoor.example"),
     ("Ann Lee\nann@quillmoor.example\nQuillmoor\n\n7\n", "Ann Lee", "ann@quillmoor.example")],
-    ids=["at the name", "at the email", "at the org", "at the zone"])
+    ids=["at the name", "at the email", "at the org", "at a budget"])
 def test_input_that_ends_at_inits_plain_lines_asks_nothing_more_and_lays_the_workspace_down_with_what_it_has(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, given: str, name: str, email: str) -> None:
     """Once the input ends, as with Ctrl-D, it asks nothing more, and init lays the
@@ -1123,7 +1134,7 @@ def test_input_that_ends_at_inits_plain_lines_asks_nothing_more_and_lays_the_wor
     assert "Aborted" not in got.output and (root / "settings.yaml").is_file()
     settings = (root / "settings.yaml").read_text()
     assert "timezone: Europe/Berlin" in settings
-    assert f"daily_usd: {'7' if '7' in given else '50'}" in settings
+    assert f"extraction_daily_usd: {'7' if '7' in given else '25'}" in settings and "compilation_daily_usd: 25" in settings
     identity = front(root / "profile.md")["identity"] if (root / "profile.md").exists() else {}
     assert (identity.get("name", ""), identity.get("email", [])) == (name, [email] if email else [])
 
@@ -1167,22 +1178,25 @@ def test_input_that_ends_in_the_walk_asks_no_line_after_it(monkeypatch: pytest.M
 
     monkeypatch.setattr(click.termui, "_readline_prompt", ended)
     assert guided.ask_you(screen, guided.You(name="Ann Lee")) == guided.You("Ann Lee", "", "", ())
-    assert screen.ended and cli._budget_and_zone(None, False, None, "Europe/Berlin", screen) == (50, "Europe/Berlin")
+    assert screen.ended and cli._budget_and_zone(None, None, False, None, "Europe/Berlin", screen) == (25, 25, "Europe/Berlin")
     assert asked == ["Your work email [Enter to skip]: "]
 
 
-def test_init_writes_a_daily_cap_of_50_dollars_unless_told_another(
+def test_init_writes_a_daily_cap_of_25_dollars_for_each_job_unless_told_another(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """$50 is the cap init writes, and the default the budget
+    """$25 is the cap init writes for fact extraction and for article compilation, and the default each budget
     question shows."""
     got = CliRunner().invoke(cli.main, ["init", str(tmp_path / "a"), "--timezone", "UTC"])
     assert got.exit_code == 0, got.output
-    assert "daily_usd: 50" in (tmp_path / "a" / "settings.yaml").read_text()
-    plain_lines(monkeypatch)
-    asked = CliRunner().invoke(cli.main, ["init", str(tmp_path / "b"), "--template", "gtm"], input="\n" * 6)
-    assert asked.exit_code == 0, asked.output
-    assert "Daily budget in dollars [50.0]: " in asked.output
-    assert "daily_usd: 50" in (tmp_path / "b" / "settings.yaml").read_text()
+    for folder in ("a", "b"):
+        if folder == "b":
+            plain_lines(monkeypatch)
+            asked = CliRunner().invoke(cli.main, ["init", str(tmp_path / "b"), "--template", "gtm"], input="\n" * 7)
+            assert asked.exit_code == 0, asked.output
+            assert ("Daily budget in dollars for fact extraction [25.0]: \nDaily budget in dollars for article "
+                    "compilation [25.0]: \n") in asked.output
+        settings = (tmp_path / folder / "settings.yaml").read_text()
+        assert "  extraction_daily_usd: 25 " in settings and "  compilation_daily_usd: 25 " in settings
 
 
 def test_the_walk_names_serve_once_while_the_first_run_waits_and_serve_once_an_article_is_written(
@@ -1191,11 +1205,11 @@ def test_the_walk_names_serve_once_while_the_first_run_waits_and_serve_once_an_a
     (root / "local").mkdir(exist_ok=True)
     (root / "local" / "notes.md").write_text("A note to read.\n")
 
-    def writes() -> None:
+    def writes(days: int) -> None:
         (root / "articles" / "notes").mkdir(parents=True, exist_ok=True)
         (root / "articles" / "notes" / "a.md").write_text("---\ntitle: A\n---\n\nText.\n")
 
-    for first_run, then in ((lambda: None, "cerebro serve --once"), (writes, "cerebro serve")):
+    for first_run, then in ((lambda days: None, "cerebro serve --once"), (writes, "")):  # the build's line says it
         w, _, _ = walk(root, tmp_path / "home", [])
         w.environ, w.first_run = KEYS, first_run
         w.run()

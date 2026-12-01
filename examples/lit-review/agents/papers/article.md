@@ -1,6 +1,6 @@
 ---
 evidence:
-  - facts: { window: last_365_days }                 # what the notes, the meetings and the list say of this paper
+  - facts: { about: this, window: last_365_days }                 # what the notes, the meetings and the list say of this paper
   - query: { from: concepts, linked: this }          # the ideas of the review whose articles link this paper
   - query: { from: open-questions, linked: this }    # the open questions that turn on it
 heartbeat: [change]

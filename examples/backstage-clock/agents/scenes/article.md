@@ -1,7 +1,7 @@
 ---
 model: { provider: fireworks, model: glm-5p3, effort: high }
 evidence:
-  - facts: {}
+  - facts: { about: this }
   - articles: [this.linked]
 heartbeat: [change]
 ---

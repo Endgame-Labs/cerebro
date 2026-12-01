@@ -1,7 +1,7 @@
 ---
 evidence:
   - query: { from: opportunities, linked: this.linked, is_closed: false, order_by: close_date }   # the account's open deals, with their close dates
-  - articles: [this.linked]       # the account this brief is about, with its front matter and facts
+  - articles: [this.linked]       # the account this brief is about, with its frontmatter and facts
 heartbeat: [change, manual]
 ---
 

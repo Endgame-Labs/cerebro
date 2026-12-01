@@ -79,6 +79,7 @@ from .models import PROVIDERS, Decider, HttpDecider, ModelSpec, Question, YesNo,
 from .models import Decision as Decided
 from .private import SIDE_FILES, tighten
 from .project import Project, WorkspaceError, agent_notices, fiscal_now, load, min_grounding, read_fiscal, read_ours
+from .reach import depth_of, reads_of
 from .records import SLUG_MOST, TOLD, Proposal, Review, proposals, review, told_waiting
 from .rendered import descriptions
 from .reply import outside
@@ -457,6 +458,13 @@ class Cerebro:
             self.index = SQLiteIndex(self.store if isinstance(self.store, SQLiteStore) else None)
         self.lookup = self._lookup(kinds)
         self.handle = Workspace(self.lookup, self.store, kinds, self.clock, mask=self.mask_every)
+        self._depths()
+
+    def _depths(self) -> None:
+        """Hand each connector how far back and ahead it lists, now that the agents are read, as `reach.depth_of`
+        says."""
+        for connector in self.connectors.values():
+            getattr(connector, "inner", connector).depth = depth_of(self, connector)
 
     def _masked_connectors(self, sources: Sources, handed: Iterable[Connector]) -> dict[str, Connector]:
         """Each connector built from `sources/` and each handed in, by name, in `Masked`. A name Cerebro keeps for
@@ -517,6 +525,7 @@ class Cerebro:
         self.refused = [line for line in self.refused if not line.startswith("agents/")] + refused + more
         self.notices = [line for line in self.notices if not line.startswith("agents/")] + notices
         self.agents = agents
+        self._depths()
 
     def _lookup(self, kinds: list[str]) -> StoreLookup:
         """What the six operations read and write through: the store and its index, the facts layer metered against
@@ -695,7 +704,7 @@ class Cerebro:
     def run_once(self, *, scheduled: bool = False, only: str | None = None, agents: bool = True,
                  say: Callable[[str], None] | None = None, on: Callable[[Progress], None] | None = None) -> PassResult:
         """One pass: list, extract, link, compile. See `runner`. Its lines and its runs' transcripts come masked.
-        `scheduled`, as `serve` runs it, checks each source only on its freshness window; otherwise every source is
+        `scheduled`, as `serve` runs it, checks each source only once its refresh: has passed; otherwise every source is
         checked now, or the one `only` names. With `agents` false, no agent runs. `say` is handed a masked line as
         each stage starts and as each agent's run ends, and `on` each event of the pass, its words masked too."""
         self.files_read()
@@ -1043,24 +1052,25 @@ class Cerebro:
             own.append(file if file.is_absolute() else self.root / file)
         return own
 
-    def admitted(self, key: str) -> list[str]:
-        """The values an identity key holds across the articles the store holds as admitted: every active article, in
-        any collection, read when a listing asks. The articles are `curate.working_set`, the set `curate.in_scope`
-        extracts by."""
-        return sorted({value for who in working_set(self.store) for value in who.keys.get(key, [])})
-
     # -- the operations and acts ---------------------------------------------------------------------------------------
     def find(self, caller: Caller, name: str) -> FindResult:
         return self.lookup.find(caller, name)
 
     def query(self, caller: Caller, source: str, filters: dict[str, Any] | None = None, **options: Any) -> QueryResult:
-        """See `Lookup.query` for `where`, `matching`, `order_by`, `descending`, `limit`, and `offset`."""
-        return self.lookup.query(caller, source, filters, **options)
+        """See `Lookup.query` for `where`, `matching`, `order_by`, `descending`, `limit`, and `offset`. A query of
+        facts that names a source the workspace lacks says so, and reads the rest."""
+        result = self.lookup.query(caller, source, filters, **options)
+        named = (filters or {}).get("source") if source == "facts" else None
+        known = sorted({*self.connectors, TOLD, *self.lookup.kinds})
+        result.warnings += [f"no source named {name}: name one of {', '.join(known)}"
+                            for name in ([named] if isinstance(named, str) else named or []) if name not in known]
+        return result
 
-    def read(self, caller: Caller, ids: list[str] | str, about: str | None = None) -> ReadResult:
-        """Articles whole, each with the facts learned since it was last written, and facts asked for by id. `about`
-        brings an article's linked facts that hold its words. An article's other facts are read by their ids."""
-        return self.lookup.read(caller, ids, about, linked=False)
+    def read(self, caller: Caller, ids: list[str] | str, matching: str | None = None) -> ReadResult:
+        """Articles whole, each with the facts learned since it was last written, and facts asked for by id.
+        `matching` brings an article's linked facts, those that discuss its words first. An article's other facts are
+        read by their ids."""
+        return self.lookup.read(caller, ids, matching, linked=False)
 
     def tell(self, caller: Caller, text: str, target: str | None = None, as_: str | None = None,
              kind: str | None = None) -> TellResult:
@@ -1078,7 +1088,6 @@ class Cerebro:
         """A caller's admit, edit, archive, merge or split, the act a curator makes with the same tool, landed at once:
         what it changed, or refused with its line."""
         acts = _Curation(None, self.store, self.clock, Curated(), self.extraction, caller=caller)
-        acts.sources = dict(self.connectors)
         reply = self.masked(acts.acts()[name](**args))
         if "refused" in reply:
             line = str(reply["refused"])
@@ -1128,8 +1137,8 @@ class Cerebro:
                 shaped = QueryArguments.model_validate(args).model_dump_one_level()
                 return self.query(caller, shaped["source"], shaped["filters"], **shaped["options"])
             if name == "read":
-                _takes(name, args, "ids", "about", need=("ids",))
-                return self.read(caller, args["ids"], args.get("about"))
+                _takes(name, args, "ids", "matching", need=("ids",))
+                return self.read(caller, args["ids"], args.get("matching"))
             if name == "tell":
                 told = TellArguments.model_validate(args).model_dump_one_level()
                 return self.tell(caller, told["text"], told["target"], told["lane"], told["kind"])
@@ -1222,7 +1231,7 @@ class Cerebro:
                             "evaluation": self.ledger.spent(now, "evaluation"),
                             "rerank": self.ledger.spent(now, "rerank"), "total": self.ledger.spent(now)},
             "caps": {"extraction": caps.extraction, "compilation": caps.compilation, "evaluation": caps.evaluation,
-                     "rerank": caps.rerank, "total": caps.total},
+                     "rerank": caps.rerank},
             "rerank": self._rerank_status(),
             "refused": list(self.refused),
             "compile_order": runner.collection_order(self.store, self.agents, self.store.collections()).line(),
@@ -1231,6 +1240,7 @@ class Cerebro:
             "missing_logins": self._missing_logins(),
             "kinds": self.class_notices(),
             "checks": self.checks(),
+            "reads": {name: reads_of(self, c) for name, c in sorted(self.connectors.items()) if not c.lists_nothing},
             "working_set": len(working),
             "leftover": [who.id for who in working if self.leftover(who) and who.id not in filed],
             "waiting": self.awaiting(),
@@ -1316,9 +1326,8 @@ class Cerebro:
             for line in agent.evidence:
                 args = line.args if isinstance(line.args, dict) else {}
                 if line.kind == "facts" or (line.kind == "query" and args.get("from") == "facts"):
-                    for key in ("classes", "kind"):
-                        value = args.get(key)
-                        kinds += [str(v) for v in (value if isinstance(value, list) else [value] if value else [])]
+                    value = args.get("classes")
+                    kinds += [str(v) for v in (value if isinstance(value, list) else [value] if value else [])]
             wanted[f"agents/{agent.id}.md"] = kinds
         return kind_notices(wanted, self.extraction.kinds(), held)
 

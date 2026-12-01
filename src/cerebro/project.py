@@ -155,7 +155,7 @@ def _split(data: bytes, name: str) -> tuple[bytes | None, bytes]:
         if line.rstrip(b"\r") == b"---":
             return rest[:at], rest[after:]
         at = after
-    raise WorkspaceError(f"{name}: front matter has no closing --- line: end it with a line that is --- alone")
+    raise WorkspaceError(f"{name}: frontmatter has no closing --- line: end it with a line that is --- alone")
 
 
 def _top(front: bytes, name: str) -> dict[str, yaml.Node]:
@@ -164,18 +164,18 @@ def _top(front: bytes, name: str) -> dict[str, yaml.Node]:
     try:
         text = front.decode("utf-8")
     except UnicodeDecodeError:
-        raise WorkspaceError(f"{name} front matter: it is not UTF-8 text: save the file as UTF-8") from None
+        raise WorkspaceError(f"{name} frontmatter: it is not UTF-8 text: save the file as UTF-8") from None
     loader = _Strict("\n" + text)  # the opening --- line, so a line is the file's own
     try:
         node = loader.get_node() if loader.check_node() else None
         while loader.check_token():  # what follows the first document is not read, but a token in it that does not
             loader.get_token()  # scan is a fault
     except RecursionError:
-        raise WorkspaceError(f"{name} front matter: it nests too deeply to read: write it flatter") from None
+        raise WorkspaceError(f"{name} frontmatter: it nests too deeply to read: write it flatter") from None
     except yaml.YAMLError as error:
         mark = getattr(error, "problem_mark", None)
         problem = getattr(error, "problem", None) or "it does not parse"
-        raise WorkspaceError(f"{name} front matter: " + (f"line {mark.line + 1}: {problem}" if mark else problem)) from None
+        raise WorkspaceError(f"{name} frontmatter: " + (f"line {mark.line + 1}: {problem}" if mark else problem)) from None
     finally:
         loader.dispose()
     return _keys(node, name)
@@ -357,7 +357,7 @@ def _number(settings: dict[str, Any], block_name: str, key: str, *, whole: bool,
 @dataclass(frozen=True)
 class Schedule:
     """The clocks of `serve`. `sources` is how often a source is checked, which its
-    file's `freshness:` overrides, and `settle` how long a file is left alone before the files source reads it.
+    file's `refresh:` overrides, and `settle` how long a file is left alone before the files source reads it.
     `articles` is the cooldown of every writer: after an agent's run, new evidence waits that long before it runs
     again, 0 for none, which an agent's own `heartbeat: { cooldown: }` overrides. It is
     counted from each agent's last run on each article."""
@@ -650,7 +650,7 @@ TEXT_KEYS = {("schedule", key) for key in ("sources", "settle", "articles")} | {
 NOT_EMPTY = {("timezone",)} | {("models", job, part) for job in JOBS
                                for part in ("provider", "model", "effort")}  # an empty string is unset
 FLAGS = {("search", "rerank")}
-NODES_KEPT = {("budget", "daily_usd"), ("budget", "first_run_usd"), ("compile", "concurrency")}  # read
+NODES_KEPT = {("budget", "first_run_usd"), ("compile", "concurrency")}  # read
 # from the node itself, so a value tagged !!null is unset whatever it says
 
 
@@ -818,8 +818,8 @@ def _check_keys(value: Any, tree: Any, lines: dict[tuple[Any, ...], int], at: tu
 
 
 def _placed(message: str, lines: dict[tuple[Any, ...], int]) -> str:
-    """A refusal that names a key, as `settings.yaml budget.daily_usd is 0` or `serve.allowed_hosts in settings.yaml
-    ...`, with the key's line, or the refusal as it was."""
+    """A refusal that names a key, as `settings.yaml budget.extraction_daily_usd is 0` or `serve.allowed_hosts in
+    settings.yaml ...`, with the key's line, or the refusal as it was."""
     rest = message.removeprefix("settings.yaml ")
     if rest == message and " in settings.yaml" not in message:
         return message

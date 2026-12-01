@@ -421,7 +421,7 @@ def test_a_body_over_the_cap_is_refused_by_its_length_before_any_of_it_is_read_a
                 head += got
         head = head.decode()
         whole = '{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "read", "arguments": ' \
-                '{"ids": ["projects/apollo"], "about": "' + "x" * BODY_CAP + '"}}}'
+                '{"ids": ["projects/apollo"], "matching": "' + "x" * BODY_CAP + '"}}}'
         chunked = client.post("/mcp", content=iter([whole[i:i + 65536].encode() for i in range(0, len(whole), 65536)]),
                               headers=HEADERS | {"Authorization": f"Bearer {agent.token}"})
     assert head.startswith("HTTP/1.1 413 ") and "larger than 1048576 bytes" in head

@@ -2,7 +2,7 @@
 hands in its text: that is the run's own business. The three hand-in names reach only the model, in the tool list it
 is given, and the one refusal of a file that lists one of them. The command line's help, the MCP surface, the
 bundled prompts as `cerebro prompts` shows them, the gtm template's agent files, a read, and every message the
-framework's code spells are held to it."""
+framework's code spells are held to it, and each writes frontmatter as one word."""
 
 from __future__ import annotations
 
@@ -23,10 +23,12 @@ from test_workspace_words import commands
 from cerebro import Caller, Cerebro, prompts
 from cerebro.article import Compilation, Identity
 from cerebro.cli import main
-from cerebro.fakes import MemoryStore
+from cerebro.fakes import FakeExtraction, MemoryStore
 from cerebro.reply import outside
 
-WORDS = re.compile(r"\bsections?\b|write_section|write_article|return_content|nothing_to_write", re.IGNORECASE)
+WORDS = re.compile(r"\bsections?\b|\bfront[\s-]+matter\b|write_section|write_article|return_content|nothing_to_write",
+                   re.IGNORECASE)
+ASK = re.compile(r"\b(?:an|the|our|their|your) asks?\b", re.IGNORECASE)  # ask is a verb: what is asked is a request
 SRC = Path(__file__).resolve().parents[1] / "src" / "cerebro"
 # What code spells that no person or outside agent sees, or that must name what it names, by file.
 SPELLED_ALONE = {
@@ -43,13 +45,15 @@ def test_no_command_help_names_a_section_or_a_hand_in() -> None:
         assert shown.exit_code == 0 and not WORDS.search(shown.output), (path, shown.output)
 
 
-def test_no_bundled_prompt_and_no_gtm_agent_file_names_a_section_or_a_hand_in() -> None:
-    for name in prompts.names():
-        assert not WORDS.search(prompts.load(name)), name
+def test_no_bundled_prompt_and_no_gtm_agent_file_names_a_section_or_a_hand_in_or_says_ask_as_a_noun() -> None:
+    from cerebro.ground import CONTRACT
+
+    texts = {name: prompts.load(name) for name in prompts.names()} | {"the judge's contract": CONTRACT}
+    texts |= {str(path): path.read_text(encoding="utf-8") for path in sorted(GTM.rglob("*.md"))}
+    for name, text in texts.items():
+        assert not WORDS.search(text) and not ASK.search(text), name
     shown = CliRunner().invoke(main, ["prompts", "list"])
     assert not WORDS.search(shown.output)
-    for path in sorted(GTM.rglob("*.md")):
-        assert not WORDS.search(path.read_text(encoding="utf-8")), path
 
 
 def test_no_mcp_tool_description_and_no_read_names_a_section_or_a_hand_in(tmp_path: Path) -> None:
@@ -312,9 +316,11 @@ def test_a_runs_own_lines_on_its_hand_in_and_its_room_say_no_section_brain_or_pa
     it writes, the note on a reply taken as text, on a run that handed in nothing at each ending, the step and the
     pass's line of a run that ran and wrote nothing, with its cost split into writing and checks, the line to decide
     now, the note before a curator's turn, and what a curator out of room or calls is told, which never asks it to
-    hand in text, since it hands in none."""
+    hand in text, since it hands in none, and the texts of its own query and read tools."""
     from types import SimpleNamespace
 
+    from cerebro.compile import agent_surface
+    from cerebro.lookup import StoreLookup
     from cerebro.run import (
         CUT_NOTHING,
         DECIDE_NOTE,
@@ -333,14 +339,15 @@ def test_a_runs_own_lines_on_its_hand_in_and_its_room_say_no_section_brain_or_pa
     from cerebro.runner import _compiled_line, _compiled_step
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
+    tools = [tool.__doc__ or "" for tool in agent_surface(StoreLookup(MemoryStore()), Caller("things/article", "agent"))]
     floor = _Room(100_000, "", 40, deciding=True, decisions=["admit", "reject"]).floor_line()
     ran = SimpleNamespace(skipped=False, article=None, runs=[], checks=0.01,
                           run=SimpleNamespace(status=WROTE_NOTHING, note=HANDED_NOTHING))
     step = _compiled_step(SimpleNamespace(id="things/article"), ran)["text"]
     told = _compiled_line(SimpleNamespace(), "things/article", ran)
     lines = [WRITES, TOOK_REPLY, HANDED_NOTHING, SPENT_NOTHING, CUT_NOTHING, STANDS, step, told, DECIDE_NOTE, floor,
-             NO_ROOM, NO_CALLS, NO_ROOM_DECIDING, NO_CALLS_DECIDING]
-    assert not [line for line in lines if words.search(line) or WORDS.search(line)]
+             NO_ROOM, NO_CALLS, NO_ROOM_DECIDING, NO_CALLS_DECIDING, *tools]
+    assert all(tools) and not [line for line in lines if words.search(line) or WORDS.search(line)]
     assert "admit or reject" in floor and "(writing $" in told
     assert not [line for line in (DECIDE_NOTE, floor, NO_ROOM_DECIDING, NO_CALLS_DECIDING) if "hand in" in line.lower()]
 
@@ -425,7 +432,7 @@ def test_a_composed_articles_failed_and_dropped_lines_and_agents_runs_skipped_li
     curating.run.how["things/curator"] = "fail"
     lines += curating.cli("serve", "--once", "--plain").output.splitlines()
     assert any(line.startswith("failed    things/curator: ") for line in lines), lines
-    writer = ("---\nevidence:\n  - facts: { window: last_365_days }\n---\n\nWrite the thing.\n\n# Output\n\n## Summary\n")
+    writer = ("---\nevidence:\n  - facts: { about: this, window: last_365_days }\n---\n\nWrite the thing.\n\n# Output\n\n## Summary\n")
     many = Workspace(tmp_path / "c", monkeypatch, {"agents/things/article.md": writer, "agents/things/curator.md": CURATOR},
                      admitted=("things/alpha", "things/beta"), notes=())
     lines += many.cli("agents", "run", "things/article").output.splitlines()
@@ -484,9 +491,10 @@ def test_every_line_connects_lobby_its_lists_and_their_writes_spell_says_no_sect
                               "_budget_and_zone", "_init_summary", "_run_tool", "init", "_public_mail",
                               "_prove_on", "_own_command", "_client_environ", "secrets",
                               "_keys_alone", "_key_session"},
-             src / "scaffold.py": {"own_domains", "set_identity", "set_model", "check_email",
+             src / "scaffold.py": {"own_domains", "set_identity", "set_model", "check_email", "check_days",
                                    "check_text", "check_domain", "website_domain", "org_guess", "check_answers",
-                                   "_workspace_text", "_profile_text", "PLACEHOLDER", "PROFILE_BODY", "init"},
+                                   "_workspace_text", "_profile_text", "PLACEHOLDER", "PROFILE_BODY", "init", "CAPPED",
+                                   "settings_text"},
              src / "connect.py": {"picks", "answers", "logs_in", "places", "write_source", "new_source", "add_source",
                                   "_nothing", "_read", "connect", "_Check", "_take_back", "_set_profile",
                                   "_profile_list"},
@@ -544,9 +552,8 @@ def test_the_lines_show_prompt_and_a_dry_run_add_say_no_section_brain_or_page(tm
             w.run("compile", "--dry-run").output, w.run("compile", "--dry-run", "--article", "things/gamma").output]
     lines = [line for out in seen for line in own_lines(out)]
     lines += [line for line in tight if line.startswith("sent with tool_choice none")]
-    lines += [preview.HAND_IN_ONLY, preview.NEXT_PASS, preview.ROOM, preview.FIRST_RUN, preview.FIRST_WAITS,
-              preview.FIRST_BUILDS, preview.SERVE_HOLDS, preview.NOT_DUE, preview.cap_words("model calls spent"),
-              preview.cap_words("compilation spent")]
+    lines += [preview.HAND_IN_ONLY, preview.NEXT_PASS, preview.FIRST_RUN, preview.FIRST_WAITS,
+              preview.FIRST_BUILDS, preview.SERVE_HOLDS, preview.NOT_DUE]
     lines += [preview.SHOWN_END, preview.DRY_END, preview.UNSEARCHED, preview.UNJUDGED, preview.UNRANKED,
               preview.UNTOLD, preview.UNREAD, preview.DROPPED, *preview.NOT_KNOWN.values(),
               preview.UNRUN, preview.NOT_RUN, preview.UNREAD_SOURCES, preview.NO_TOOL, preview.THEN,
@@ -771,18 +778,16 @@ def test_the_lines_a_stop_of_serve_says_and_the_refusal_of_a_stopped_call_say_no
         assert not re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE), line
 
 
-def test_the_lines_said_of_work_a_daily_cap_or_a_hold_kept_from_starting_say_no_section_brain_or_page(
+def test_the_lines_said_of_work_a_daily_cap_kept_from_starting_say_no_section_brain_or_page(
         tmp_path: Path, monkeypatch: Any) -> None:
     """Each of these lines a person sees, as it prints: a part's note when it waits for the daily cap
-    or did not run for want of a price, a part held for room, the `waiting` line and stop line of `agents run`, and
+    or did not run for want of a price, the `waiting` line and stop line of `agents run`, and
     `serve`'s line when calls resume."""
     from datetime import timedelta
 
     from test_pass_at_cap import DAILY_PART, DAY, Logged, collection, composed, opener
 
-    import cerebro.compile as compile_module
     from cerebro import cli
-    from cerebro.budget import HeldForRoom
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
@@ -794,18 +799,6 @@ def test_the_lines_said_of_work_a_daily_cap_or_a_hold_kept_from_starting_say_no_
         "heartbeat: [daily]\n", "heartbeat: [daily]\nmodel: { provider: fireworks, model: made-up-7 }\n"))
     unpriced = opener(priced, Logged(priced))().run_once()
     seen += unpriced.warnings + [f"failed    {key}: {why}" for key, why in unpriced.failed.items()]
-    held = composed(tmp_path / "held")
-    real = compile_module.run_agent
-
-    def refusing(agent: Any, *args: Any, **kwargs: Any) -> Any:
-        if agent.id.endswith("risks") and agent.target == "things/a":
-            raise HeldForRoom("held for room under the cap, runs next pass: runs under way hold $1")
-        return real(agent, *args, **kwargs)
-
-    monkeypatch.setattr(compile_module, "run_agent", refusing)
-    monkeypatch.setattr(held, "open", opener(held, Logged(held)))
-    seen += held.cli(monkeypatch, "agents", "run", "things/article").output.splitlines()
-    monkeypatch.setattr(compile_module, "run_agent", real)
     waits = collection(tmp_path / "waits", ("a", "b"))
     monkeypatch.setattr(waits, "open", opener(waits, Logged(waits, cross_at=1)))
     seen += waits.cli(monkeypatch, "agents", "run", "things/article").output.splitlines()
@@ -817,8 +810,8 @@ def test_the_lines_said_of_work_a_daily_cap_or_a_hold_kept_from_starting_say_no_
     waits.clock.at = DAY + timedelta(days=1)
     printed(workspace.run_once(scheduled=True))
     seen += said
-    for wording in ("waits for the daily cap (", "did not run, since", "held     things/subagents/risks on things/a",
-                    "waiting  things/b: the daily budget is spent", "so model calls resume"):
+    for wording in ("waits for the daily cap (", "did not run, since",
+                    "waiting  things/b: the daily compilation budget is spent", "so model calls resume"):
         assert any(wording in line for line in seen), (wording, seen)
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 
@@ -826,15 +819,12 @@ def test_the_lines_said_of_work_a_daily_cap_or_a_hold_kept_from_starting_say_no_
 def test_the_lines_said_of_runs_that_did_not_finish_say_no_section_brain_or_page(
         tmp_path: Path, monkeypatch: Any) -> None:
     """Each line a person sees of a run that did not finish, as it prints: a pass's line for an article a part
-    failed, `agents run`'s line for a failed article and its count, a run that spent its own budget, when a held part
-    runs, and `serve`'s lines when a cap read again lifts or a settings file does not read."""
-    from datetime import timedelta
+    failed, `agents run`'s line for a failed article and its count, a run that spent its own budget, and `serve`'s
+    lines when a cap read again lifts or a settings file does not read."""
 
-    from test_pass_at_cap import DAY, Logged, collection, composed, opener
+    from test_pass_at_cap import collection, composed, opener
     from test_unfinished_runs import RISKS, Unfinished, passes
 
-    import cerebro.compile as compile_module
-    from cerebro.budget import HeldForRoom
     from cerebro.runner import _read_caps
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
@@ -843,38 +833,29 @@ def test_the_lines_said_of_runs_that_did_not_finish_say_no_section_brain_or_page
     failing = composed(tmp_path / "failing")
     seen += [f"{key}: {why}" for key, why in passes(failing, Unfinished(failing, RISKS, "things/b", times=99), 2)[1]
              .failed.items()]
+    cut = composed(tmp_path / "cut")  # a part that spent its own budget stops the article's run
+    seen += [f"{key}: {why}" for key, why in passes(cut, Unfinished(cut, RISKS, "things/b", how="own"), 1)[0]
+             .failed.items()]
     article = collection(tmp_path / "article", ("a", "b"))
     monkeypatch.setattr(article, "open", opener(article, Unfinished(article, "things/article", "things/a")))
     seen += article.cli(monkeypatch, "agents", "run", "things/article").output.splitlines()
     own = collection(tmp_path / "own", ("a", "b"))
     monkeypatch.setattr(own, "open", opener(own, Unfinished(own, "things/article", "things/b", how="own")))
     seen += own.cli(monkeypatch, "agents", "run", "things/article").output.splitlines()
-    held = composed(tmp_path / "held")
-    passes(held, Logged(held), 1)
-    held.clock.at = DAY + timedelta(hours=1)
-    real = compile_module.run_agent
-
-    def refusing(agent: Any, *args: Any, **kwargs: Any) -> Any:
-        if agent.id == RISKS and agent.target == "things/b":
-            raise HeldForRoom("held for room under the cap, runs next pass: runs under way hold $1")
-        return real(agent, *args, **kwargs)
-
-    monkeypatch.setattr(compile_module, "run_agent", refusing)
-    monkeypatch.setattr(held, "open", opener(held, Logged(held)))
-    seen += held.cli(monkeypatch, "agents", "run", "things/article").output.splitlines()
-    monkeypatch.setattr(compile_module, "run_agent", real)
     capped = collection(tmp_path / "capped", ("a",))
     capped.spent("2026-11-19T00:05:00Z", "compilation", 60.0)
     workspace, kept = capped.open(), {}
-    capped.settings("budget: { daily_usd: [\n")
-    _read_caps(workspace, kept, seen.append)
-    capped.settings("budget: { daily_usd: 500 }\n")
+    for spoiled in ("budget: { compilation_daily_usd: [\n", "\ufeff \n"):
+        capped.settings(spoiled)
+        _read_caps(workspace, kept, seen.append)
+    capped.settings("budget: { compilation_daily_usd: 500 }\n")
     _read_caps(workspace, kept, seen.append)
     for wording in ("a subagent's run failed, so nothing of the article's run lands",
+                    "a subagent's run stopped at its budget before it handed in text",
                     "failed   things/article on things/a: run", "Error: things/article: 1 of 2 runs failed",
-                    "spent its own budget, not a daily cap",
-                    "runs at its writer's next scheduled run, from", "so the daily budget keeps the caps serve read",
-                    "Daily budget: cap is now $500.00, so model calls resume"):
+                    "spent its own budget, not a daily cap", "so serve keeps the caps it read before",
+                    "settings.yaml is empty, as a save may leave it for a moment",
+                    "Daily compilation budget: cap is now $500.00, so compilation calls resume"):
         assert any(wording in line for line in seen), (wording, seen)
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 
@@ -905,6 +886,41 @@ def test_a_busy_stores_line_and_the_search_behind_note_say_no_section_brain_or_p
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     lines = [busy_line(Path(".cerebro/cerebro.sqlite")), busy_line(None), SEARCH_BEHIND]
     assert not [line for line in lines if words.search(line) or WORDS.search(line)], lines
+
+
+def test_a_cut_reply_and_a_search_its_limit_cut_say_no_section_brain_or_page(tmp_path: Path) -> None:
+    """The lines that say how to ask for the rest: a cut read, a read's facts since written past the most it gives, a
+    cut search across everything, and an evidence line whose limit kept the best of a search."""
+    from cerebro.agent import load_agent
+    from cerebro.article import Article
+    from cerebro.connector import Record
+    from cerebro.evidence import gather
+    from cerebro.facts import Fact
+    from cerebro.fakes import FakeExtraction
+    from cerebro.lookup import QueryResult, ReadResult, StoreLookup
+    from cerebro.mcp import render_query, render_read
+    from cerebro.search import EVERYTHING, FACT, Found
+
+    # a page here is a page of matches, as offset pages through them, and never an article
+    words = re.compile(r"\bsections?\b|\bbrains?\b|\bpin(s|ned)?\b|\bbind(s|ing)?\b", re.IGNORECASE)
+    facts = [Fact(f"f_{n}", f"Fact {n} says a good deal. " * 8, "", "fact", "2026-11-01T09:00:00Z", "notes", "r1")
+             for n in range(22)]
+    apollo = Article(Identity("projects/apollo", "projects", "Apollo"))
+    read = render_read(ReadResult([apollo], facts, linked={"projects/apollo": [f.id for f in facts]},
+                                  since_written={"projects/apollo": facts}), budget=400)
+    query = render_query(QueryResult(EVERYTHING, [Found(FACT, f.id, f.source, f.text, f) for f in facts], 22),
+                         budget=400)
+    extraction = FakeExtraction()
+    extraction.extract(Record(id="memo", source="notes", revision="1", body="The budget moved.\n\nThe launch moved."))
+    (tmp_path / "agents" / "reports").mkdir(parents=True)
+    (tmp_path / "agents" / "reports" / "weekly.md").write_text(
+        "---\nevidence:\n  - query: { from: facts, matching: budget, limit: 1 }\n---\n\nWrite it.\n")
+    [entry] = gather(load_agent(tmp_path / "agents" / "reports" / "weekly.md", tmp_path / "agents"),
+                     StoreLookup(MemoryStore(), extraction), {})
+    lines = [*read.splitlines(), *query.splitlines(), *entry.notes]
+    assert "query from: facts, about: projects/apollo" in read and "pass matching" in read
+    assert "from, to search one collection or the facts" in query and "the best 1 of the 2" in entry.notes[0]
+    assert not [line for line in lines if words.search(line) or WORDS.search(line)]
 
 
 def test_the_lines_a_failed_model_call_says_for_a_refused_key_and_any_other_status_say_no_section_brain_or_page(
@@ -964,7 +980,7 @@ def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_
     said = lookup.find(you, "Orion").warnings + lookup.query(you, "facts").warnings + lookup.query(you, "note").warnings
     store.create(Identity("things/a", "things", "A", status="archived"))
     store.append("proposals", {"id": "p_1", "kind": "admit"})
-    for source, filters in (("facts", {"kind": "decision"}), ("proposals", {"kind": "merge"}), ("merges", {}),
+    for source, filters in (("facts", {"kind": "decision"}), ("facts", {"about": "things/none"}), ("proposals", {"kind": "merge"}), ("merges", {}),
                             ("things", {}), ("things", {"status": "waiting"}), ("things", {"id": "things/a"})):
         said += lookup.query(you, source, filters).warnings
     for id in ("things/b", "things/c"):
@@ -995,13 +1011,15 @@ def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_
     cerebro = kept_notes(tmp_path, Racing())
     cerebro.handle.keep(you, "note", "The gate opens at six.", {"collection": "notes"})
     said += [line for line in cerebro.run_once().notices if "retracted" in line]
-    assert len(said) == 13 and not [line for line in said if words.search(line) or WORDS.search(line)], said
+    said += cerebro.query(you, "facts", {"source": ["note", "gong"]}).warnings  # a source the workspace lacks
+    said += lookup.query(you, "things", matching="pricing").warnings  # a search that found none of them
+    assert len(said) == 17 and not [line for line in said if words.search(line) or WORDS.search(line)], said
 
 
-def test_the_first_runs_nothing_to_propose_row_and_the_late_lists_line_say_no_section_brain_or_page() -> None:
+def test_the_first_runs_nothing_to_propose_row_and_its_build_line_say_no_section_brain_or_page() -> None:
     import io
 
-    from cerebro.first_run import late_line
+    from cerebro.first_run import built_line
     from cerebro.output import Printer, strip_escapes
     from cerebro.progress import FirstRunScreen
     from cerebro.runner import Progress
@@ -1015,12 +1033,11 @@ def test_the_first_runs_nothing_to_propose_row_and_the_late_lists_line_say_no_se
     screen = FirstRunScreen(p, ticking=False, height=lambda: 60)
     screen(Progress("discover", "start", "parts/curator", text="parts"))
     screen(Progress("discover", "end", "parts/curator", mark="nothing"))
-    screen(Progress("late", "open", total=2))
     drawn = strip_escapes(out.getvalue())
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
-    for line in ("Nothing new for parts collection", late_line(1), late_line(2)):
+    for line in ("Nothing new for parts collection", built_line(1), built_line(12)):
         assert not words.search(line) and not WORDS.search(line), line
-    assert "Nothing new for parts collection" in drawn and late_line(2) in drawn
+    assert "Nothing new for parts collection" in drawn
 
 
 def test_the_pending_mark_in_find_query_read_a_search_and_status_says_no_section_brain_or_page(tmp_path: Path) -> None:
@@ -1029,7 +1046,7 @@ def test_the_pending_mark_in_find_query_read_a_search_and_status_says_no_section
     from cerebro.store import SQLiteStore
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b|\bunwritten\b", re.IGNORECASE)
-    CliRunner().invoke(main, ["init", str(tmp_path), "--daily-usd", "20"])
+    CliRunner().invoke(main, ["init", str(tmp_path), "--extraction-daily-usd", "20"])
     with SQLiteStore.from_settings(tmp_path) as store:
         for n in range(7):
             store.create(Identity(f"calls/c{n}", "calls", f"Kickoff {n}"))
@@ -1116,11 +1133,34 @@ def test_the_lines_reading_by_key_brings_say_no_section_brain_page_pin_or_bind(t
     github.list(repos=["octo/elsewhere"])  # a value no repository of the file gives: it reads nothing
 
     (tmp_path / "reports").mkdir()
-    (tmp_path / "reports" / "a.md").write_text("---\nevidence:\n  - query: { from: facts, mentions: true }\n---\nWrite.\n")
-    with pytest.raises(AgentFileError) as refused:
-        load_agent(tmp_path / "reports" / "a.md", tmp_path)
-    lines = [READ_ONLY, *PROTECTED.values(), *GONE.values(), str(refused.value), own_label('"Kim Vale"'),
-             *github.notices]
+    refusals = []
+    for line in ("query: { from: facts, about: [] }", "facts: { source: [notes, 7] }", "facts: { matching: '' }",
+                 "query: { from: facts, window: always }"):
+        (tmp_path / "reports" / "a.md").write_text(f"---\nevidence:\n  - {line}\n---\nWrite.\n")
+        with pytest.raises(AgentFileError) as refused:
+            load_agent(tmp_path / "reports" / "a.md", tmp_path)
+        refusals.append(str(refused.value))
+    assert refusals[-1].endswith("this_quarter or this_fiscal_year, or all")
+    lines = [READ_ONLY, *PROTECTED.values(), *GONE.values(), *refusals, own_label('"Kim Vale"'), *github.notices]
     assert github.notices and "of this workspace's own side" in lines[-2]
+    barred = re.compile(r"\b(sections?|brains?|pages?|pin(s|ned)?|bind(s|ing)?|bound)\b", re.IGNORECASE)
+    assert not [line for line in lines if barred.search(line)]
+
+
+def test_what_each_source_reads_the_preview_and_the_checks_ranges_say_no_section_brain_page_pin_or_bind(
+        tmp_path: Path) -> None:
+    from cerebro import guided, sources_check
+    from cerebro.reach import reads_line
+
+    (tmp_path / "sources").mkdir()
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    (tmp_path / "sources" / "notes.yaml").write_text('kind: files\ningest: none\nselect:\n  - glob: "notes/*.md"\n')
+    with Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction()) as workspace:
+        listed = sources_check.check(workspace, "notes").lines()
+    assert listed[0].startswith("listed    notes: ")
+    lines = [guided.PREVIEW, guided.READY, sources_check.FACTS, sources_check.TRIED, sources_check.UNHELD, sources_check.REFUSED,
+             *(reads_line("notes", reads) for reads in ({"floor": "all", "evidence": "all"},
+                                                         {"evidence": "2026-09-01"},
+                                                         {"floor": "2026-09-01", "evidence": "2025-11-30"})), *listed]
     barred = re.compile(r"\b(sections?|brains?|pages?|pin(s|ned)?|bind(s|ing)?|bound)\b", re.IGNORECASE)
     assert not [line for line in lines if barred.search(line)]

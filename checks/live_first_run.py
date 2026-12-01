@@ -1,6 +1,6 @@
-"""One live check of a workspace's first run on real models: the gtm template in a temporary folder with a daily cap
-of $3 and a few made-up notes, run twice, once approving what the list ticks, as `--yes` does, and once with two of
-its top-level lines unticked. Not part of the test suite: it calls real models and costs some cents.
+"""One live check of a workspace's first run on real models: the gtm template in a temporary folder with a cap of $3 a
+day for each job and a few made-up notes, run twice, once approving what the list ticks, as `--yes` does, and once with
+two of its top-level lines unticked. Not part of the test suite: it calls real models and costs some cents.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_first_run.py
     uv run python checks/live_first_run.py --fake
@@ -9,10 +9,10 @@ its top-level lines unticked. Not part of the test suite: it calls real models a
 stand-ins, a small workspace with one scripted curator, one writer, a calls curator whose
 one call sits under an account, and one curator that proposes only once facts exist, as a smoke test of the check
 itself. It prints each run's discovery lines, the list as `--plain` shows it, how many people and calls sit under the
-right account, what was decided and written, then the late round's list, if one came, and what it spent, then PASS,
+right account, what was decided and written from the preview, and what it spent, then PASS,
 or FAIL with every reason. It never prints a key. It passes only when, on each run:
 - before the decision, no article exists, no writer ran, every admit the curators filed waits, and every dollar
-  spent was a curator's or the call that arranged the list;
+  spent was a curator's, the call that arranged the list, or the extraction of the records the preview reads;
 - the list ticks something: a list that ticks nothing fails in one line, which says where people and calls sit;
 - after the decision, each ticked row reads accepted, or withdrawn when its article was there already, its article
   exists, and at least one was written;
@@ -37,7 +37,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from _first_run import placed, whole
+from _first_run import placed
 from _no_sf import refuse_sf
 from _paths import Watching, paths, ran_lines
 
@@ -57,7 +57,7 @@ def gtm(root: Path) -> Cerebro:
     """A gtm workspace with live_gtm's notes source and notes, on real models."""
     from live_gtm import LOCAL, NOTES
 
-    scaffold.init(root, template="gtm", daily_usd=3, domains=["ourco.example"], environ=os.environ)
+    scaffold.init(root, template="gtm", extraction_usd=3, compilation_usd=3, domains=["ourco.example"], environ=os.environ)
     (root / "sources" / "local.yaml").write_text(LOCAL, encoding="utf-8")
     for rel, text in NOTES.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -70,7 +70,7 @@ def gtm(root: Path) -> Cerebro:
 def stand_in(root: Path) -> Cerebro:
     """A small workspace on the stand-ins: one curator that admits four made-up accounts, one
     writer that cites every fact it reads, and a topics curator that reads facts, so it has nothing to read at
-    discovery and proposes one topic in the late round."""
+    discovery."""
     import re
     from datetime import UTC, datetime, timedelta
 
@@ -81,16 +81,17 @@ def stand_in(root: Path) -> Cerebro:
 
     names = [("Brightwater Logistics", "brightwater.example"), ("Kestrel Foods", "kestrel.example"),
              ("Tidewater Freight", "tidewater.example"), ("Larkspur Media", "larkspur.example")]
-    now = datetime.now(UTC)  # the records of the last days, which a first run reads
-    records = [Record(id=f"r{n}", source="crm", revision="1", at=stamp(now - timedelta(days=7)),
+    now = datetime.now(UTC)  # records past the first run's preview, so no fact exists until the build
+    records = [Record(id=f"r{n}", source="crm", revision="1", at=stamp(now - timedelta(days=20)),
                       keys={"domain": [domain], "name": [name]}, fields={"name": name, "subject": name},
                       body=f"{name} asked for a pilot plan.") for n, (name, domain) in enumerate(names)]
-    calls = [("admit", {"article": f"accounts/{name.lower().replace(' ', '-')}", "record": {"source": "crm", "id": f"r{n}"},
-                        "reason": f"Two calls with {name}. (you own (crm))"}) for n, (name, _) in enumerate(names)]
-    records.append(Record(id="c1", source="crm", revision="1", at=stamp(now - timedelta(days=3)),
+    calls = [("admit", {"article": f"accounts/{name.lower().replace(' ', '-')}",
+                        "frontmatter": {"title": name, "identity": {"domain": [domain], "name": [name]}},
+                        "reason": f"Two calls with {name}. (you own (crm))"}) for name, domain in names]
+    records.append(Record(id="c1", source="crm", revision="1", at=stamp(now - timedelta(days=18)),
                           keys={"account": ["Brightwater Logistics"]}, fields={"subject": "Brightwater security call"},
                           body="Brightwater Logistics asked for SSO."))
-    call = [("admit", {"article": "calls/brightwater-security-call", "record": {"source": "crm", "id": "c1"},
+    call = [("admit", {"article": "calls/brightwater-security-call",
                        "frontmatter": {"title": "Brightwater security call",
                                        "linked": ["accounts/brightwater-logistics"]},
                        "reason": "a call in your notes (calls in your notes)"})]
@@ -196,17 +197,13 @@ def one(workspace: Cerebro, decline: int, reasons: list[str], label: str,
     seen: dict[str, Any] = {}
 
     def choose(pile: Any) -> Any:
-        if pile.late:  # shown as the first list is, and approved as --yes approves it
-            choices = whole(pile)
-            print(f"decided   {label}: late list: {len(choices.accept)} ticked, as --yes decides")
-            return choices
         print("\n".join(lines(pile)))
         seen["pile"] = pile
         seen["articles"], seen["writers"] = articles(workspace), writers(workspace)
         seen["waiting"] = [p.status for p in proposals(workspace.store) if p.kind == "article.admit"]
         curators = {row.data["run"] for row in workspace.store.rows("agent-runs")}
-        seen["spent"] = {row.data["run"] for row in workspace.store.rows("spend") if row.data.get("usd")} - curators \
-            - {PROMPT}  # the call that arranged the list
+        seen["spent"] = {row.data["run"] for row in workspace.store.rows("spend") if row.data.get("usd")
+                         and row.data.get("layer") != "extraction"} - curators - {PROMPT}  # the call that arranged the list
         where = placed(pile, notes, "ourco.example") if notes else ""
         if where:
             print(f"placed    {label}: {where}")

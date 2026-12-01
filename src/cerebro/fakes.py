@@ -12,9 +12,10 @@ import inspect
 import json
 import re
 import threading
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from copy import deepcopy
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
@@ -43,6 +44,7 @@ from .models import Answer, Choice, Decider, Decision, DecisionError, Question, 
 from .run import RUN_ID, AgentRun, Entry, Rewriter, Run, Usage
 from .search import Hit, Index
 from .secrets import Secrets, _check_value, _not_found, changed, check_name
+from .source import SourceFile
 from .store import (
     LogRow,
     Store,
@@ -57,6 +59,7 @@ from .store import (
     scrubbed,
     utc,
 )
+from .window import utc_text
 from .workspace import Workspace
 
 __all__ = ["FakeChanges", "FakeConnector", "FakeDecider", "FakeExtraction", "FakeRewriter", "FakeSecrets", "MemoryIndex", "MemoryStore", "ScriptedRun",
@@ -65,10 +68,11 @@ __all__ = ["FakeChanges", "FakeConnector", "FakeDecider", "FakeExtraction", "Fak
 
 class FakeConnector(Connector):
     """Stands in for `connector.Connector`, a source. It holds its records in memory. It logs each change, and its cursor is how far into that log a
-    listing read. A listing gives at most `page_size` records."""
+    listing read. A listing gives at most `page_size` records. `ingest` is what its source file would say it reads
+    unasked, the last 90 days when empty."""
 
-    def __init__(self, name: str, records: list[Record], page_size: int = 1000):
-        self.name = name
+    def __init__(self, name: str, records: list[Record], page_size: int = 1000, ingest: tuple[str, ...] = ()):
+        self.name, self.source = name, SourceFile(name, "", ingest=ingest)
         self.page_size = page_size
         self.log: list[tuple[str, str]] = []
         self.records: dict[str, Record] = {}
@@ -148,13 +152,14 @@ class FakeChanges(Connector):
     set for changes asks for what was stamped since the latest stamp the cursor saw, less `OVERLAP`, and names as
     removed only what the source says it deleted since; a listing in full reads every record in the window and asks
     after each one it no longer finds. `forget` makes the source refuse every cursor it gave, as an expired sync
-    token is. `asked` says how each listing read: "full" or "changes"."""
+    token is. `asked` says how each listing read: "full" or "changes". `ingest` is as `FakeConnector` takes it."""
 
     lists_changes = True
     OVERLAP = 300  # seconds a listing of changes reaches back before the latest stamp it saw
 
-    def __init__(self, name: str, records: list[Record], at: str = "2026-11-01T09:00:00+00:00"):
-        self.name, self.at = name, datetime.fromisoformat(at)
+    def __init__(self, name: str, records: list[Record], at: str = "2026-11-01T09:00:00+00:00",
+                 ingest: tuple[str, ...] = ()):
+        self.name, self.at, self.source = name, datetime.fromisoformat(at), SourceFile(name, "", ingest=ingest)
         self.records: dict[str, Record] = {}
         self.stamps: dict[str, datetime] = {}
         self.deleted: dict[str, datetime] = {}  # what the source says it deleted, and when
@@ -255,6 +260,7 @@ class MemoryStore(Store):
         self.values: dict[str, Any] = {}
         self.history: list[tuple[str, str]] = []
         self.kept_drops: dict[str, dict[str, Any]] = {}
+        self.unread_rows: dict[str, dict[str, Record]] = {}
         self._exclusive = threading.RLock()
 
     @contextmanager
@@ -343,10 +349,6 @@ class MemoryStore(Store):
             found = present + [a for a in found if key(a)[0] == 2]
         return found[offset:None if limit is None else offset + limit]
 
-    def bound(self, key: str, value: str) -> list[str]:
-        return sorted(id for id, who in self.identities.items()
-                      if str(value).lower() in [str(v).lower() for v in who.keys.get(key, [])])
-
     def keyed(self, value: str) -> list[str]:
         return sorted(id for id, who in self.identities.items()
                       if any(str(value).lower() in [str(v).lower() for v in vs] for vs in who.keys.values()))
@@ -379,6 +381,16 @@ class MemoryStore(Store):
 
     def records(self, source: str) -> list[Record]:
         return [deepcopy(r) for r in self.kept.values() if r.source == source]
+
+    def keep_unread(self, source: str, records: Sequence[Record], drop: Collection[str] = ()) -> None:
+        held = self.unread_rows.setdefault(source, {})
+        for id in drop:
+            held.pop(id, None)
+        held |= {record.id: self.masked(replace(deepcopy(record), body=None)) for record in records}
+
+    def unread(self, source: str) -> Iterator[Record]:
+        rows = sorted(self.unread_rows.get(source, {}).values(), key=lambda r: (utc_text(r.at), r.id), reverse=True)
+        return (deepcopy(r) for r in rows)
 
     def append(self, log: str, data: dict[str, Any]) -> LogRow:
         check_value(f"log {log}", "row", data)

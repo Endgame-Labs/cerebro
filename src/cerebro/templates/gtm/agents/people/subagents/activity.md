@@ -1,7 +1,7 @@
 ---
 heading: Recent activity         # its name says activity, and the article says this
 evidence:
-  - facts: { window: last_90_days }   # every class, since an ask is often classed as commercial terms or timeline
+  - facts: { about: this, window: last_90_days }   # every class, since a request is often classed as commercial terms or timeline
 heartbeat: [change, manual]
 ---
 
@@ -28,9 +28,9 @@ no later fact showing it done, or when a later fact chases it. Never call it
 overdue from silence alone, and never without a stated due date. Give the due
 date as the fact states it, and never work one out.
 
-An ask is something this person asked of us: a question, a document, an
+A request is something this person asked of us: a question, a document, an
 introduction, a decision. It stays open until a fact shows we answered it.
-What they asked of their own team is not an ask of us.
+What they asked of their own team is not a request of us.
 
 Write only what a cited fact states. No fact states that something is still
 open, that we still owe it, or how many days off a date is, so list the open
@@ -39,7 +39,7 @@ by whom, and the date the fact gives, as "On 14 November Tomas Weir asked for
 SSO and a data retention policy." Their place in this part says they are
 open.
 
-Say each item once: a promise is not also an ask. Leave out what is done,
+Say each item once: a promise is not also a request. Leave out what is done,
 unless it shapes the next conversation.
 
 Every sentence cites a fact. Leave out anything you cannot cite.

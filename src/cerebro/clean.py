@@ -528,13 +528,13 @@ class _Pass:
         if (found := _front_matter(lines)) is None:
             first = next((n for n, line in enumerate(lines) if line.strip()), None)
             if first is not None and lines[first].rstrip() == "+++":
-                self.remove('escaped "+++" on the first line: a site builder takes it for the start of front matter')
+                self.remove('escaped "+++" on the first line: a site builder takes it for the start of frontmatter')
                 lines[first] = "\\+++"
             return "\n".join(lines)
         first, close = found
         inner = [line for line in lines[first + 1:close] if line.strip()]
-        self.remove(f'removed a block of front matter at the top of the text, "{_quoted(" ".join(inner))}": the '
-                    "article's front matter is written apart, and a reader would take this for it")
+        self.remove(f'removed a block of frontmatter at the top of the text, "{_quoted(" ".join(inner))}": the '
+                    "article's frontmatter is written apart, and a reader would take this for it")
         return "\n".join(lines[:first] + lines[close + 1:])
 
     def footnotes(self, text: str) -> str:

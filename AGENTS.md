@@ -151,13 +151,13 @@ The docs under `docs/` say how to use Cerebro, not how it is built. They are wri
 - You are naming a thing after the sales template.
 - You are adding a flag, a mode or a registry to choose between two behaviours.
 - You are writing a parser or a schema for text a model wrote.
-- You are deciding in code something a curator or a writer could be asked.
+- You are deciding in code, or building a feature to make up for, what a curator or a writer could be asked.
 - You are protecting against a case you have not seen happen.
 - You are adding a branch, an option or a message that a person would not miss if it were gone.
-- You are writing code that decides which facts an article reads beyond its keys and its agent file.
+- You are writing code that decides what gets read, or what an article sees, beyond what a person declared in the source files, the agent files or the first run's preview.
 - You are sending an act someone stated in full through a model, or changing an article because a source event arrived.
 - You are keeping or acting on what a curator looked at or passed over.
-- You are renaming a construct the new shape does not need, rather than removing it.
+- You are keeping, converting or renaming something only because an older Cerebro had it.
 - You wrote "section".
 
 ## Keeping this file

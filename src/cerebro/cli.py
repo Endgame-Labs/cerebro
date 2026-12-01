@@ -40,22 +40,23 @@ from . import review as reviewing
 from . import trust as trusting
 from .agent import Agent, refusal_of, refused_ids
 from .app import Cerebro, PassResult
-from .budget import BudgetSpent, spend_digits
+from .budget import BudgetSpent, UnpricedModel, spend_digits, spent_words
 from .caller import KIND_WORDS, Caller
-from .compile import Compiled, keep_grounding, left_alone, made_safe, out_of_working_set, targets
+from .compile import REFUSED_PART, Compiled, keep_grounding, left_alone, made_safe, out_of_working_set, targets
 from .connector import one_line
 from .errors import CerebroError
 from .forget import Outside, claims_file, left_behind, of_workspace, remove, there
 from .models import PROVIDERS
+from .reach import reads_line
 from .run import WROTE_NOTHING
 from .runner import (
     _shown,
     failing,
     failure,
-    held_runs,
     left_by_hand,
     let_go,
     ran_by_hand,
+    refusal,
     run_forever,
     waiting_runs,
     waits_by_hand,
@@ -300,7 +301,7 @@ def _passes(workspace: Cerebro) -> Callable[[PassResult], None]:
     def printed(result: PassResult) -> None:
         if last and not result.stops and not workspace.ledger.reached(workspace.clock()):
             if last[2] == workspace.ledger.caps:  # the same caps, so a new UTC day lifted them: a raise says its own line
-                _echo("Daily budget: a new UTC day began, so model calls resume")
+                _echo("Daily budgets: a new UTC day began, so model calls resume")
             last.clear()
         now = [result.stops, sorted({str(c.get("at")) for c in result.crossed.values()}), workspace.ledger.caps]
         if result.stops and now == last:
@@ -322,7 +323,6 @@ def _print_compiled(agent: str, article_id: str, compiled: Compiled, alone: bool
     run. An article out of the working set is left alone and is no failure,
     and one a person took out while its run was under way says what of it landed: nothing, with what it cost when
     `workspace` is given."""
-    from .budget import spent_by_runs
     from .ground import counted
 
     key = agent if article_id == agent else f"{agent} on {article_id}"
@@ -331,7 +331,7 @@ def _print_compiled(agent: str, article_id: str, compiled: Compiled, alone: bool
         found = workspace.store.article(article_id) if workspace is not None else compiled.article
         why = (f"a person archived {article_id} while it ran" if found is not None and found.identity.status == "archived"
                else f"{article_id} left the working set while it ran")
-        cost = f", ${spent_by_runs(workspace.store, [r.id for r in runs]):.4f}" if workspace is not None else ""
+        cost = f", ${workspace.ledger.spent_by_runs([r.id for r in runs]):.4f}" if workspace is not None else ""
         _echo(f"ran      {article_id}: run {runs[-1].id}{cost}, and nothing of it landed: {why}, so it is left alone")
         return ""
     if compiled.left_alone:
@@ -592,33 +592,36 @@ def _not_a_zone(name: str) -> str:
             "Europe/Berlin or UTC")
 
 
-def _budget_and_zone(daily_usd: float | None, no_cap: bool, timezone: str | None,
-                     local: str | None, screen: Any) -> tuple[float | None, str | None]:
-    """The daily budget and the time zone, asked on `screen`'s lines at a terminal where no option gave them. Once the
-    input has ended, as with Ctrl-D, nothing more is asked and each takes its default;
+def _budget_and_zone(extraction_usd: float | None, compilation_usd: float | None, no_cap: bool, timezone: str | None,
+                     local: str | None, screen: Any) -> tuple[float | None, float | None, str | None]:
+    """Each job's daily budget and the time zone, asked on `screen`'s lines at a terminal where no option gave them.
+    Once the input has ended, as with Ctrl-D, nothing more is asked and each takes its default;
     Ctrl-C ends init with 130, as at every line of the walk."""
     from .budget import BudgetError, read_caps
 
-    while daily_usd is None and not no_cap:
-        said = None if getattr(screen, "ended", False) else screen.text("Daily budget in dollars", default=f"{float(DAILY_USD)}")
-        if said is None:
-            daily_usd = DAILY_USD
-            break
-        ended = getattr(screen, "ended", False)  # an answer typed as the input ended cannot be asked again
-        try:
-            asked = float(said)
-        except ValueError:
-            if ended:
-                raise CerebroError(f"{said!r} is not a valid float.") from None
-            _echo(f"Error: {said!r} is not a valid float.")  # as the prompt's own check said it
-            continue
-        try:
-            read_caps({"budget": {"daily_usd": asked}})  # checked as it is asked, so it is asked again
-            daily_usd = asked
-        except BudgetError as error:
-            if ended:
-                raise CerebroError(" ".join(str(error).split())) from None
-            _echo(f"          {' '.join(str(error).split())}")
+    caps = [extraction_usd, compilation_usd]
+    for n, (layer, job) in enumerate(scaffold.CAPPED):
+        while caps[n] is None and not no_cap:
+            said = None if getattr(screen, "ended", False) else screen.text(f"Daily budget in dollars for {job}",
+                                                                            default=f"{float(DAILY_USD)}")
+            if said is None:
+                caps[n] = DAILY_USD
+                break
+            ended = getattr(screen, "ended", False)  # an answer typed as the input ended cannot be asked again
+            try:
+                asked = float(said)
+            except ValueError:
+                if ended:
+                    raise CerebroError(f"{said!r} is not a valid float.") from None
+                _echo(f"Error: {said!r} is not a valid float.")  # as the prompt's own check said it
+                continue
+            try:
+                read_caps({"budget": {f"{layer}_daily_usd": asked}})  # checked as it is asked, so it is asked again
+                caps[n] = asked
+            except BudgetError as error:
+                if ended:
+                    raise CerebroError(" ".join(str(error).split())) from None
+                _echo(f"          {' '.join(str(error).split())}")
     while timezone is None:
         said = None if getattr(screen, "ended", False) else screen.text(_zone_prompt(local), default=local or "UTC")
         if said is None:
@@ -629,7 +632,7 @@ def _budget_and_zone(daily_usd: float | None, no_cap: bool, timezone: str | None
             raise CerebroError(_not_a_zone(said).removeprefix("Error: "))
         else:
             _echo(_not_a_zone(said))
-    return daily_usd, timezone
+    return caps[0], caps[1], timezone
 
 
 def _flagged(ctx: click.Context) -> bool:
@@ -651,7 +654,7 @@ def _answered(ctx: click.Context) -> bool:
                for p in ctx.command.params if p.name and p.name not in ("folder", "root", "plain"))
 
 
-DAILY_USD = scaffold.DAILY_USD  # the daily cap init writes when no answer gives one
+DAILY_USD = scaffold.DAILY_USD  # each job's daily cap init writes when no answer gives one
 
 
 def _run_tool(argv: Sequence[str]) -> tuple[int, str]:
@@ -686,8 +689,9 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
         target = scaffold.check_init(target, template=template)
         you = guided.ask_you(screen)
         local = clock.local_zone()
-        daily_usd, timezone = _budget_and_zone(None, False, None, local, screen)
-        done = scaffold.init(target, template=template, daily_usd=daily_usd, timezone=timezone or local,
+        extraction_usd, compilation_usd, timezone = _budget_and_zone(None, None, False, None, local, screen)
+        done = scaffold.init(target, template=template, extraction_usd=extraction_usd,
+                             compilation_usd=compilation_usd, timezone=timezone or local,
                              environ=os.environ, command=_own_command(), name=you.name,
                              email=you.email, org=you.org, domains=you.domains)
         if drawn and not done.held:  # the summary takes the questions' place, each gone once answered
@@ -711,9 +715,16 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
                          + printer.dim(" or ") + printer.link("profile.md", str(target / "profile.md"))
                          + printer.dim(" to set custom instructions."))
     ctx = click.get_current_context()
+
+    def first(days: int) -> None:  # the first run's session begins with the days init asked it to preview
+        from . import first_run
+
+        with open_workspace(target) as workspace:
+            first_run.begin(workspace, days)
+        ctx.invoke(serve, root=target, once=True, port=None, host=None, allowed=(), under_init=True)
+
     checks, then = guided.Walk(target, screen, open_workspace, lobby=lambda: _lobby(target, printer, end=False),
-                               first_run=lambda: ctx.invoke(serve, root=target, once=True, port=None, host=None,
-                                                            allowed=(), under_init=True),
+                               first_run=first,
                                home=_client_home(), command=_own_command(), environ=_client_environ(),
                                run_tool=_claude(), prove=_prove_on(target), mark=printer.mark, new=new).all()
     if new and (line := _public_mail(you.email, you.org, you.domains)):
@@ -864,7 +875,10 @@ def _init_summary(done: Any, timezone: str | None) -> None:
 @click.option("--template", default=None, metavar="NAME",
               help=f"Start from a bundled template's agents: {', '.join(scaffold.templates())}. The default is a blank "
                    "workspace, with no agent.")
-@click.option("--daily-usd", type=float, default=None, help="The daily budget in dollars. The default is 50.")
+@click.option("--extraction-daily-usd", "extraction_usd", type=float, default=None,
+              help=f"The daily budget in dollars for fact extraction. The default is {DAILY_USD}.")
+@click.option("--compilation-daily-usd", "compilation_usd", type=float, default=None,
+              help=f"The daily budget in dollars for article compilation. The default is {DAILY_USD}.")
 @click.option("--no-cap", is_flag=True, help="Write no daily budget.")
 @click.option("--timezone", default=None, help="An IANA time zone, such as America/Los_Angeles. The default is this "
               "machine's own, or UTC when it names none.")
@@ -874,10 +888,13 @@ def _init_summary(done: Any, timezone: str | None) -> None:
               "it is at a public mail service.")
 @click.option("--org", default="", help="Your team or organization's name, for workspace.md. The default is a "
               "placeholder from your email's domain.")
+@click.option("--preview-days", "preview_days", default=None, metavar="DAYS",
+              help="How many days the first run previews before you approve its list. The default is 14.")
 @click.option("--plain", is_flag=True, help="Ask on plain lines, one question at a time: no walk is drawn.")
 @_refusing
-def init(folder: Path | None, root: Path | None, template: str | None, daily_usd: float | None, no_cap: bool,
-         timezone: str | None, domains: tuple[str, ...], your_name: str = "", email: str = "", org: str = "",
+def init(folder: Path | None, root: Path | None, template: str | None, extraction_usd: float | None,
+         compilation_usd: float | None, no_cap: bool, timezone: str | None, domains: tuple[str, ...],
+         your_name: str = "", email: str = "", org: str = "", preview_days: str | None = None,
          plain: bool = False) -> None:
     """Create a workspace in FOLDER, or the current folder: settings, a local/ folder and the files source over it, an
     AGENTS.md for any agent working there, and a .gitignore. It is blank,
@@ -905,8 +922,9 @@ def init(folder: Path | None, root: Path | None, template: str | None, daily_usd
         # question, named in one line, exit 2, and nothing is written, not even the folder
         where = "" if folder is None and root is None else f" {shell_path(given)}"
         raise _Waits(f"init needs an answer for each question it would ask: run it in a terminal to be asked, or pass "
-                     f"each of --daily-usd <dollars> or --no-cap, and --timezone <zone>, as cerebro init{where} "
-                     f"--daily-usd {DAILY_USD:g} --timezone {clock.local_zone() or 'UTC'}")
+                     f"each of --extraction-daily-usd <dollars> and --compilation-daily-usd <dollars> or --no-cap, and "
+                     f"--timezone <zone>, as cerebro init{where} --extraction-daily-usd {DAILY_USD:g} "
+                     f"--compilation-daily-usd {DAILY_USD:g} --timezone {clock.local_zone() or 'UTC'}")
     target = scaffold.check_init(given, template=template)
     email = scaffold.check_email(email)  # every answer a flag gives is checked before any question
     your_name, org = scaffold.check_text("name", your_name), scaffold.check_text("team or organization", org)
@@ -914,8 +932,12 @@ def init(folder: Path | None, root: Path | None, template: str | None, daily_usd
     local = clock.local_zone()
     if timezone is not None and not clock.is_zone(timezone):
         raise click.ClickException(f"--timezone: {_not_a_zone(timezone)}")
-    if daily_usd is not None and not no_cap:
-        scaffold.check_answers(daily_usd, None)
+    if not no_cap:
+        scaffold.check_answers(extraction_usd, compilation_usd, None)
+    days = None if preview_days is None else scaffold.check_days(preview_days)
+    if days is not None and not scaffold.has_curator(template):
+        raise click.ClickException("--preview-days sets the days a first run previews, and only a workspace with a "
+                                   "curator has a first run: add --template gtm, or drop --preview-days")
     if _asking():
         from . import guided
 
@@ -923,12 +945,18 @@ def init(folder: Path | None, root: Path | None, template: str | None, daily_usd
         screen = guided.TerminalScreen(None, _echo)
         you = guided.ask_you(screen, guided.You(your_name, email, org, domains))
         your_name, email, org, domains = you.name, you.email, you.org, you.domains
-        daily_usd, timezone = _budget_and_zone(daily_usd, no_cap, timezone, local, screen)
+        extraction_usd, compilation_usd, timezone = _budget_and_zone(extraction_usd, compilation_usd, no_cap, timezone,
+                                                                     local, screen)
     timezone = timezone or local
-    budget = None if no_cap else (DAILY_USD if daily_usd is None else daily_usd)
-    done = scaffold.init(target, template=template, daily_usd=budget,
+    caps = [None if no_cap else DAILY_USD if usd is None else usd for usd in (extraction_usd, compilation_usd)]
+    done = scaffold.init(target, template=template, extraction_usd=caps[0], compilation_usd=caps[1],
                          timezone=timezone, domains=domains, environ=os.environ,
                          command=_own_command(), name=your_name, email=email, org=org)
+    if days is not None:  # its first run begins now, with the days it previews, and serve --once carries it on
+        from . import first_run
+
+        with open_workspace(done.root) as workspace:
+            first_run.begin(workspace, days)
     _init_summary(done, timezone)
     if line := _public_mail(email, org, domains):
         _labelled(f"check     {line}")
@@ -1001,8 +1029,6 @@ def _cursor_line(cursor: dict[str, Any]) -> str:
         return "none, so the next check lists the source in full"
     if not cursor["changes"]:
         return "held, and each check reads the source as its connector does"
-    if cursor.get("always"):
-        return "held, and each check lists the source in full, by choice, as full_every: always asks"
     full = f"last listed in full at {cursor['full']}" if cursor["full"] else "not listed in full yet"
     return f"held, so a check lists what changed since it; {full}"
 
@@ -1060,6 +1086,8 @@ def status(root: Path | None, as_json: bool) -> None:
         _echo(f"checked   {name}: last at {check['at']}{stopped}, next due at {check['next']} under serve")
     for name, cursor in data["cursors"].items():
         _echo(f"cursor    {name}: {_cursor_line(cursor)}")
+    for name, reads in data["reads"].items():
+        _echo(f"reads     {reads_line(name, reads)}")
     if not data["facts_layer"]:
         _echo("facts     no facts layer is plugged in, so no source's records are read yet")
     else:
@@ -1122,7 +1150,7 @@ def status(root: Path | None, as_json: bool) -> None:
     digits = spend_digits(spent["total"], [spent[layer] for layer in shown])
     layers = [f"{layer} {_money(spent[layer], digits)}" + (f" of {_money(caps[layer])}" if caps[layer] is not None
                                                             else "") for layer in shown]
-    _echo(f"spent     today {_money(spent['total'], digits)} of {_money(caps['total'])}: {', '.join(layers)}")
+    _echo(f"spent     today {_money(spent['total'], digits)}: {', '.join(layers)}")
     for name in data["missing_keys"]:
         _echo(_key_line(name))
     for own in data["agent_keys"]:
@@ -1233,7 +1261,7 @@ def agents_list(root: Path | None, as_json: bool) -> None:
 @_root_option
 @_refusing
 def agents_new(id: str, root: Path | None) -> None:
-    """Scaffold agents/ID.md: front matter and a prompt to fill in. The folder is the collection, and the name is
+    """Scaffold agents/ID.md: frontmatter and a prompt to fill in. The folder is the collection, and the name is
     the role: curator, article, subagents/<name>, or any other name for one article."""
     _checked_workspace(root)
     made = scaffold.new_agent(root or Path.cwd(), id)
@@ -1316,7 +1344,6 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
         with workspace.hold(lists):
             workspace.ready_by_hand(lists, articles)
             from .app import MissingModelKey
-            from .budget import BudgetSpent, HeldForRoom, UnpricedModel
 
             # Every article runs, past the cap the rest wait, and a run that left anything
             # unfinished is no period's run.
@@ -1330,9 +1357,6 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
                     continue
                 try:
                     compiled = workspace.compile(lists, this=article_id, scheduled=True, only=only)
-                except HeldForRoom:  # every part held: one line, with when it truly runs
-                    left.held[key] = f"held for room under the cap, {held_runs(workspace, lists, article_id)}"
-                    continue
                 except BudgetSpent as error:
                     if isinstance(error, UnpricedModel):
                         raise
@@ -1364,10 +1388,9 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
                         _echo(f"failed   {key}: {failed[article_id]}")
                 elif new:
                     failed[article_id] = next(iter(new.values()))  # a part failed and the article stands: its line says it
-            for kind, lines in (("held     ", left.held), ("failed   ", left.failed)):
-                for told, why in lines.items():
-                    _echo(f"{kind}{told}: {why}")
-            if stopped is None and not only and not failed and not skipped and not (left.held or left.waiting_runs):
+            for told, why in left.failed.items():
+                _echo(f"failed   {told}: {why}")
+            if stopped is None and not only and not failed and not skipped and not left.waiting_runs:
                 ran_by_hand(workspace, lists, began)  # its whole job done, so a run by hand counts as its period's run
             if stopped is not None or left.waiting_runs:
                 why, stops = waits_by_hand(workspace, stopped or BudgetSpent(left.stopped["compilation"]),
@@ -1758,6 +1781,9 @@ def compile(article: str | None, root: Path | None, dry_run: bool) -> None:
                 for article_id in articles:  # one article that fails or waits is its own line, and the others go on
                     try:
                         compiled = workspace.compile(agent, this=article_id, scheduled=True, by_hand=True)  # though fresh
+                    except UnpricedModel as error:  # no cap reached: it fails, as a pass's run does
+                        counts[_by_hand_failed(workspace, agent, article_id, error)] += 1
+                        continue
                     except BudgetSpent as error:  # the cap refused its model call: it waits
                         counts[_capped(workspace, agent, article_id, preview.said(workspace, error), capped)] += 1
                         continue
@@ -1814,7 +1840,7 @@ def _failed_runs(failed: int, refused: int) -> None:
 def _capped(workspace: Cerebro, agent: Agent, article: str, line: str, capped: list[str]) -> str:
     """Print that a daily cap stopped one run of `compile --article`, keep the cap's own
     `line` to say once after the runs, and count it waiting."""
-    _echo(f"waiting  {article}  {agent.id}: {preview.cap_words(line)}")
+    _echo(f"waiting  {article}  {agent.id}: {spent_words('compilation')}")
     if not capped:
         capped.append(line)
     return "waiting"
@@ -1838,8 +1864,12 @@ def _by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Compiled,
         return "fresh"
     if compiled.article is not None:
         _echo(f"wrote    {article}  articles/{article}.md")
+        refused = any(run.agent == agent.id and not run.id and run.status == "budget spent" for run in compiled.runs)
+        unpriced = refusal(workspace, agent.id) if refused else None  # the composer's own run did not start
+        unpriced = unpriced if isinstance(unpriced, UnpricedModel) else None
         for line in compiled.notes:  # its notes, as agents run says them
-            _echo(f"warning  {article}: {line}")
+            if unpriced is None or not line.startswith(REFUSED_PART.format(agent.id)):
+                _echo(f"warning  {article}: {line}")
         if did := counted(compiled.grounding):
             _echo(f"grounding {article}: {did}")
         if compiled.cleaned:  # each line of it kept on its run's line, as a pass keeps it
@@ -1847,9 +1877,13 @@ def _by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Compiled,
             _echo(f"cleaned  {article}: {made_safe(len(compiled.cleaned))}")
         if compiled.warning:
             _echo(f"warning  {compiled.warning}")
+        if unpriced is not None:  # no cap reached: it fails, as agents run and a pass say it
+            _echo(f"failed   {article}  {agent.id}: did not run, since {preview.said(workspace, unpriced)}")
+            return "failed"
         return "written"
     run = compiled.run
-    if run is not None and run.status == "budget spent" and not run.id:  # a daily cap refused it before it ran
+    if run is not None and run.status == "budget spent" and not run.id and not isinstance(
+            refusal(workspace, run.agent), UnpricedModel):  # a daily cap refused it before it ran
         return _capped(workspace, agent, article, workspace.mask_every()(" ".join(run.note.split())), capped)
     if run is not None and run.status == WROTE_NOTHING:
         key = agent.id if article == agent.id else f"{agent.id} on {article}"  # as agents run says it
@@ -2098,7 +2132,7 @@ def _key_session(root: Path, screen: Any, mark: Any = None) -> Any:
     models and the store, each key proven by `_prove_on(root)` and kept."""
     from . import guided
 
-    walk = guided.Walk(root, screen, open_workspace, lobby=lambda: None, first_run=lambda: None, home=Path(),
+    walk = guided.Walk(root, screen, open_workspace, lobby=lambda: None, first_run=lambda days: None, home=Path(),
                        command="cerebro", prove=_prove_on(root), mark=mark)
     return walk._key_session()
 
@@ -3560,8 +3594,8 @@ def _pass_fails(result: PassResult, agents: Any = (), admitted: int = 0) -> bool
 
 def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[str, str] | None = None,
                      screen: Any = None) -> None:
-    """What a first run did: each refusal of a decision, then the pass that built what was approved with the late
-    lists' lines among its warnings, or the line that says the list waits, which exits 2. `failures` are what failed
+    """What a first run did: each refusal of a decision, then the pass that built what was approved
+    and the line that says the next pass reads the rest, or the line that says the list waits, which exits 2. `failures` are what failed
     in it: one that still fails, as a curator whose last run failed or what the pass failed again, counts
     with the pass's own, and one that ran since without failing is a warning. It exits 1 as `_pass_fails` says, the
     articles its approval admitted counting as work that landed. On a terminal's `screen`, the run ends as
@@ -3620,10 +3654,11 @@ def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[
     agents = workspace.agents if workspace is not None else ()
     fails = _pass_fails(out.result, agents, admitted=sum(len(applied.accepted) for applied in out.applied))
     if screen is not None:  # what waits is said once: by the last line, or above a last line that says it failed
-        _print_end(screen, _masked(out.result, root), fails, said=screen.lines_said | set([] if fails else waiting))
+        _print_end(screen, _masked(out.result, root), fails, said=screen.lines_said | set([] if fails else waiting),
+                   ending=out.ending)
     else:
         _print(_masked(out.result, root))
-    for line in after:  # after the summary
+    for line in [*after, *(out.ending if screen is None else [])]:  # after the summary
         _echo(line)
     if fails:
         raise SystemExit(1)
@@ -3796,11 +3831,13 @@ def _stopped(screen: Any, workspace: Cerebro) -> None:
     raise click.exceptions.Exit(INTERRUPTED)
 
 
-def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = frozenset()) -> None:  # type: ignore[assignment]
+def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = frozenset(),  # type: ignore[assignment]
+               ending: list[str] | None = None) -> None:
     """How a pass ends on a terminal: its region drawn a last time with
     what the pass warned of each article threaded under its row, then a table of what it did, then each line the
     region did not show, each warning once on stderr, kept as what to check, and the last line, which names the
-    first of them. What the region showed is not said again; off a terminal `_print` says every line."""
+    first of them. A first run's build says `ending` above the last line, which then names nothing next. What the
+    region showed is not said again; off a terminal `_print` says every line."""
     from .output import _wrap
 
     if screen.broken:  # the live display stopped: the run ends as it does off a terminal
@@ -3838,7 +3875,10 @@ def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = fr
         if line not in threaded and key not in shown:
             p.err_line("cerebro: " + _wrap(line, 9, width))
         p.check(line)
-    if result.next:
+    if ending:
+        for line in ending:
+            p.line(_wrap(line, 0, width))
+    elif result.next:
         p.next(result.next)
     elif not fails:
         p.next("cerebro serve, to keep it current")
@@ -4255,7 +4295,7 @@ def tokens_revoke(name: str, root: Path | None) -> None:
 @_root_option
 @_refusing
 def distill(source: str | None, root: Path | None) -> None:
-    """Check the sources now, or the one --source names, whatever their freshness window, and extract facts from
+    """Check the sources now, or the one --source names, whatever their refresh:, and extract facts from
     what they list. No agent runs."""
     with open_workspace(root) as workspace:
         _echo(f"workspace {workspace.root}", cap=None)

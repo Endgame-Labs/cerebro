@@ -30,7 +30,7 @@ def workspace_at(root: Path) -> Cerebro:
     """A workspace with two projects, one with a compilation, and a record whose three paragraphs are facts of
     Apollo."""
     root.mkdir()
-    (root / "settings.yaml").write_text("budget:\n  daily_usd: 20\n")
+    (root / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\n")
     extraction = FakeExtraction()
     extraction.extract(Record(id="memo-1", source="notes", revision="1", at="2026-11-01T09:00:00Z",
                               body="The review moved.\n\nVega leads it.\n\nThe budget is set."))
@@ -65,7 +65,7 @@ def test_a_fact_an_article_reads_by_key_shows_its_source_record_time_status_and_
     workspace.run_once(agents=False)
 
     async def calls(client: Client) -> Any:
-        return await client.call_tool("query", {"from": "facts", "articles": "desks/all"})
+        return await client.call_tool("query", {"from": "facts", "about": "desks/all"})
 
     [item] = over_mcp(workspace, calls).structured_content["items"]
     assert item["of_this_workspaces_own_side"] == "Kim Vale"
@@ -79,10 +79,10 @@ def test_an_outside_agent_sees_each_tool_with_the_arguments_and_wording_the_docs
     assert tools["query"].description.startswith("Search or filter: which articles or lines, and how many?")
     assert tools["find"].description.startswith("Which article is this?")
     assert tools["read"].description.startswith("What's in these articles?")
-    assert {"from", "limit", "offset", "window"} <= set(tools["query"].input_schema["properties"])
+    assert {"from", "limit", "offset", "window", "about", "source"} <= set(tools["query"].input_schema["properties"])
     assert "required" not in tools["query"].input_schema  # from is optional: matching alone searches everything
     assert tools["query"].input_schema["additionalProperties"] is True
-    assert set(tools["read"].input_schema["properties"]) == {"ids", "about"}
+    assert set(tools["read"].input_schema["properties"]) == {"ids", "matching"}
     assert set(tools["find"].input_schema["properties"]) == {"name"}
 
 
@@ -144,22 +144,73 @@ def test_the_request_log_keeps_each_argument_sent_and_cuts_a_long_one_at_one_kib
     assert zero == {"from": "projects", "limit": 0}
 
 
+def test_read_with_matching_gives_an_articles_facts_the_search_found_first_over_mcp_and_the_json_api(
+        tmp_path: Path) -> None:
+    workspace = workspace_at(tmp_path / "workspace")
+    workspace.store.create(Identity("projects/orion", "projects", "Orion", {"project": ["orion"]}))
+    workspace.extraction.extract(Record(id="memo-2", source="notes", revision="1", at="2026-11-03T09:00:00Z",
+                                        body="Orion ships in May.\n\nThe Orion budget is set.\n\nOrion hires two.",
+                                        keys={"project": ["orion"]}))
+    args = {"ids": ["projects/orion"], "matching": "budget"}
+
+    async def calls(client: Client) -> Any:
+        return await client.call_tool("read", args)
+
+    for reply in (over_mcp(workspace, calls).structured_content, workspace.call(YOU, "read", args)):
+        texts = [f["text"] for f in reply["facts"]]
+        assert texts[0] == "The Orion budget is set." and len(texts) == 3, texts  # the rest after, none dropped
+
+
+def test_a_facts_query_takes_about_as_keys_and_source_as_a_list_and_reads_all_time_with_no_window(
+        tmp_path: Path) -> None:
+    workspace = workspace_at(tmp_path / "workspace")
+    for id, source, at, keys in (("call-1", "calls", "2026-11-10T09:00:00Z", {"project": ["Atlas"]}),
+                                 ("mail-1", "mail", "2026-04-01T09:00:00Z", {})):
+        workspace.extraction.extract(Record(id=id, source=source, revision="1", at=at, body=f"The {id} said so.",
+                                            keys=keys))
+
+    async def calls(client: Client) -> list[Any]:
+        return [await client.call_tool("query", {"from": "facts", **filters}) for filters in (
+            {"about": {"project": "Atlas"}}, {"source": ["calls", "mail"]}, {"source": "mail"})]
+
+    keyed, listed, old = (sorted(i["record"] for i in reply.structured_content["items"])
+                          for reply in over_mcp(workspace, calls))
+    assert keyed == ["call-1"] and listed == ["call-1", "mail-1"] and old == ["mail-1"]  # 230 days back
+
+
+def test_a_facts_query_naming_a_source_the_workspace_lacks_says_so_and_reads_the_rest(tmp_path: Path) -> None:
+    from cerebro.fakes import FakeConnector
+
+    (tmp_path / "w").mkdir()
+    (tmp_path / "w" / "settings.yaml").write_text("{}\n")
+    extraction = FakeExtraction()
+    extraction.extract(Record(id="memo-1", source="local", revision="1", at="2026-11-01T09:00:00Z", body="It moved."))
+    workspace = Cerebro(tmp_path / "w", store=MemoryStore(), extraction=extraction, connectors=[FakeConnector("local", [])])
+    args = {"from": "facts", "source": ["local", "gong"]}
+
+    async def calls(client: Client) -> Any:
+        return await client.call_tool("query", args)
+
+    for reply in (over_mcp(workspace, calls).structured_content, workspace.call(YOU, "query", args)):
+        assert [item["record"] for item in reply["items"]] == ["memo-1"]
+        assert reply["warnings"] == ["no source named gong: name one of local, tell"]
+
+
 def test_a_facts_query_that_matches_nothing_names_the_filters_that_left_none(tmp_path: Path) -> None:
     async def calls(client: Client) -> list[Any]:
         return [await client.call_tool("query", {"from": "facts", **filters}) for filters in (
-            {"kind": "decision"}, {"articles": "projects/vega"}, {"articles": "projects/apollo", "window": "next_7_days"},
+            {"classes": "decision"}, {"about": "projects/vega"}, {"about": "projects/apollo", "window": "next_7_days"},
             {"dew": "next_30_days"}, {"since": "last_7_days"},
-            {"latest": False, "articles": "projects/orion"})]
+            {"latest": False, "about": "projects/vega"})]
 
     workspace = workspace_at(tmp_path / "workspace")
     replies = over_mcp(workspace, calls)
     assert [reply.structured_content["warnings"] for reply in replies] == [
-        ["no fact matches kind: decision"], ["no fact matches articles: projects/vega"],
-        ["no fact matches articles: projects/apollo, window: next_7_days"], ["no fact has a field dew: check its name"],
-        ["no fact matches since: last_7_days"], ["no fact matches latest: false, articles: projects/orion"]]
-    assert workspace.query(YOU, "facts", {"articles": ["projects/vega", "projects/orion"]}).warnings == [
-        "no fact matches articles: projects/vega, projects/orion"]
-    assert workspace.query(YOU, "facts", {"articles": []}).warnings == ["no fact matches articles: []"]
+        ["no fact matches classes: decision"], ["no fact matches about: projects/vega"],
+        ["no fact matches about: projects/apollo, window: next_7_days"], ["no fact has a field dew: check its name"],
+        ["no fact matches since: last_7_days"], ["no fact matches latest: false, about: projects/vega"]]
+    assert workspace.query(YOU, "facts", {"about": ["projects/vega", "projects/orion"]}).warnings == [
+        "no fact matches about: projects/vega, projects/orion"]
     (tmp_path / "bare").mkdir()
     (tmp_path / "bare" / "settings.yaml").write_text("{}\n")
     with Cerebro(tmp_path / "bare", store=MemoryStore(), extraction=FakeExtraction()) as bare:
@@ -331,7 +382,7 @@ def test_no_reply_or_error_of_any_tool_echoes_a_token_a_client_sent(tmp_path: Pa
     asked = [("find", {"name": token}), ("read", {"ids": [token]}), ("query", {"from": token}),
              ("query", {"from": "projects", token: "open"}), ("decide", {"accept": [token]}),
              ("retract", {"id": token}), ("tell", {"text": "x", "as": token}),
-             ("query", {"from": "mcp-requests", "limit": token}), ("read", {"ids": [token], "about": {"a": token}}),
+             ("query", {"from": "mcp-requests", "limit": token}), ("read", {"ids": [token], "matching": {"a": token}}),
              ("nosuch", {"x": token})]
 
     async def calls(client: Client) -> list[Any]:

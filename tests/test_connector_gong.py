@@ -23,6 +23,7 @@ from typing import Any
 
 import httpx
 import pytest
+from conftest import reached
 from suites.connector import *
 from suites.connector import every_page
 from test_fetch import Asking, curate
@@ -41,10 +42,9 @@ from cerebro.connectors.gong import (
     is_read,
     render_call,
 )
-from cerebro.curate import in_scope
 from cerebro.fakes import MemoryStore
 from cerebro.fetch import fetch_tool
-from cerebro.source import SourceError, SourceFile, Window
+from cerebro.source import SourceError, SourceFile
 
 DATA = Path(__file__).parent / "data" / "gong"
 NOW = datetime(2026, 11, 17, 12, 0, tzinfo=UTC)
@@ -164,8 +164,8 @@ class StandIn:
         return [path for _, path, _ in self.requests]
 
 
-def gong_source(behind: str = "", **lines: Any) -> SourceFile:
-    return SourceFile(name="gong", kind="gong", auth="api_key", window=Window(behind=behind), **lines)
+def gong_source(depth: str = "", **lines: Any) -> SourceFile:
+    return SourceFile(name="gong", kind="gong", auth="api_key", ingest=(depth,) if depth else (), default_window=(depth,) if depth else (), **lines)
 
 
 @pytest.fixture
@@ -204,7 +204,7 @@ def held() -> list[Record]:
     calls = {c["metaData"]["id"]: c for c in load("calls.json")}
     return [Record(id=id, source="gong", revision=revision(calls[id]), at=want["at"], url=want["url"],
                    keys=want["keys"], links=want["links"], fields=want["fields"], body="\n".join(want["body"]),
-                   extract="facts", carried=want.get("carried", []))
+                   extract="facts")
             for id, want in load("expected.json").items()]
 
 
@@ -287,8 +287,8 @@ def test_the_connector_keeps_no_transcript_and_its_cursor_holds_none(connector: 
 
 def test_a_listing_asks_from_the_window_and_all_asks_from_no_time(server: StandIn, time_: Time) -> None:
     every_page(make(server, time_))
-    every_page(make(server, time_, gong_source(behind="30d")))
-    every_page(make(server, time_, gong_source(behind="all")))
+    every_page(make(server, time_, gong_source(depth="last_30_days")))
+    every_page(make(server, time_, gong_source(depth="all")))
     froms = [body["filter"].get("fromDateTime") for _, path, body in server.requests
              if "cursor" not in body and path == "/v2/calls/extensive"]
     assert [f and f[:16] for f in froms] == ["2026-08-19T12:00", "2026-10-18T12:00", None]  # throttle waits move secs
@@ -305,8 +305,8 @@ def test_a_call_that_ages_out_of_the_window_is_dropped_and_never_removed(server:
 
 def test_a_changed_source_file_lists_every_call_again(server: StandIn, time_: Time) -> None:
     cursor = every_page(make(server, time_)).cursor
-    again = every_page(make(server, time_, gong_source(extract="none")), cursor)
-    assert len(again.records) == 3 and {r.extract for r in again.records} == {"none"} and again.removed == []
+    again = every_page(make(server, time_, gong_source(extract="records")), cursor)
+    assert len(again.records) == 3 and {r.extract for r in again.records} == {"records"} and again.removed == []
 
 
 def test_gongs_404_for_no_calls_is_an_empty_listing(time_: Time) -> None:
@@ -531,6 +531,24 @@ def test_a_call_listed_before_its_transcript_is_listed_again_when_the_transcript
     assert [r.id for r in later.records] == [id] and "[0:" in connector.get(id).body
 
 
+def test_a_check_asks_for_the_calls_since_the_last_less_its_lookback_so_a_late_transcript_is_read_and_a_full_one_its_depth(
+        server: StandIn, time_: Time) -> None:
+    id = "1000000000000937912"  # the standup, yesterday, with no transcript yet
+    connector = make(server, time_)
+    first = every_page(connector)  # a first listing, in full
+    time_.advance(86400)  # two days after it started, its transcript comes
+    server.transcripts[id] = {"callId": id, "transcript": [{"speakerId": "s1", "sentences": [{"start": 4000,
+                                                                                               "text": "Ship it."}]}]}
+    server.requests.clear()
+    later = every_page(connector, connector.cursor_for(first.cursor, full=False))
+    froms = [body["filter"]["fromDateTime"] for _, path, body in server.requests if path == "/v2/calls/extensive"]
+    assert [r.id for r in later.records] == [id] and later.removed == [] and froms == ["2026-11-14T12:00:00Z"]
+    server.requests.clear()
+    every_page(connector, connector.cursor_for(later.cursor, full=True))
+    assert {body["filter"]["fromDateTime"][:10] for _, path, body in server.requests
+            if path == "/v2/calls/extensive"} == {"2026-08-20"}  # in full: as far back as its depth
+
+
 def test_an_older_call_unchanged_is_not_asked_about_again(server: StandIn, time_: Time) -> None:
     connector = make(server, time_)
     cursor = every_page(connector).cursor
@@ -579,7 +597,7 @@ def test_a_curator_asks_for_the_calls_with_a_domain_admits_it_and_that_domains_c
         connector: GongConnector, server: StandIn, tmp_path: Path) -> None:
     store = MemoryStore()
     acme, globex = connector.get(ACME_CALL), connector.get(GLOBEX_CALL)
-    assert not in_scope(store, acme)
+    assert not reached(store, acme)
     server.requests.clear()
     asked: list[dict[str, Any]] = []
 
@@ -595,7 +613,7 @@ def test_a_curator_asks_for_the_calls_with_a_domain_admits_it_and_that_domains_c
     assert [r["id"] for r in asked[0]["rows"]] == ["acme.example", "vandelay.example"]
     assert done.admitted == ["accounts/acme-corp"]
     # the call's parties' domain, a key it only carries, puts it in scope with the account
-    assert in_scope(store, acme) and not in_scope(store, globex)
+    assert reached(store, acme) and not reached(store, globex)
     assert {path for _, path, _ in server.requests} == {"/v2/calls/extensive"}  # no transcript was asked for
 
 

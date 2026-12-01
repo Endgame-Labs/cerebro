@@ -32,7 +32,8 @@ models:
   decision: { provider: fireworks, model: rune }
   compilation: { provider: fireworks, model: glm-5p3, effort: high }
 budget:
-  daily_usd: 20
+  extraction_daily_usd: 20
+  compilation_daily_usd: 20
 """
 
 # Modelled on the gtm template's agents/reports/pipeline.md: one fixed article, written on a schedule.
@@ -83,13 +84,13 @@ def make_workspace(root: Path) -> Path:
 
 LOCAL = """\
 kind: files
-window: { behind: all }
+default_window: all
 select:
   - glob: "local/**/*.md"
     extract: facts
 """
 MAIL_SOURCE = LOCAL.replace("local/**/*.md", "mail/*.md")
-REAL_SETTINGS = SETTINGS.replace("budget:\n  daily_usd: 20", "budget:\n  compilation_daily_usd: 20\nstore:\n  path: data/cerebro.sqlite"
+REAL_SETTINGS = SETTINGS.replace("budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20", "budget:\n  compilation_daily_usd: 20\nstore:\n  path: data/cerebro.sqlite"
                                  "\nschedule:\n  articles: 0   # a changed article is rewritten on the next pass")
 # Modelled on the gtm template's agents/accounts/subagents/overview.md: a query of facts by source in a window.
 REAL_WEEKLY = WEEKLY.replace("  - query: { from: facts, source: notes }   # the facts of every note",
@@ -125,7 +126,7 @@ async def over_mcp(workspace: Cerebro) -> list[Any]:
         return [names, await client.call_tool("find", {"name": "Weekly"}),
                 await client.call_tool("query", {"from": "facts", "window": "last_30_days"}),
                 await client.call_tool("read", {"ids": ["reports/weekly", "reports/none"]}),
-                await client.call_tool("read", {"ids": ["local/kickoff.md"], "about": "vega"}),
+                await client.call_tool("read", {"ids": ["local/kickoff.md"], "matching": "vega"}),
                 await client.call_tool("query", {"from": "reports"})]
 
 
@@ -176,7 +177,7 @@ def test_one_pass_on_the_real_pieces_compiles_an_article_an_outside_agent_reads_
         assert served["missing"] == ["reports/none"] and served["articles"][0]["id"] == "reports/weekly"
         assert all(f"[^{c.id}]" in served["articles"][0]["text"] for c in summary.citations)
         assert served["articles"][0]["compiled_at"] and "facts_since_written" not in served["articles"][0]
-        assert [f["text"] for f in about.structured_content["facts"]] == ["Vega leads the review."]
+        assert about.structured_content["facts"][0]["text"] == "Vega leads the review."
         assert [a["id"] for a in query.structured_content["items"]] == ["reports/weekly"]
         logged = [(row.data["tool"], row.data["result"], row.data["caller"]) for row in workspace.store.rows("mcp-requests")]
         assert logged == [("find", "hit", "mcp"), ("query", "hit", "mcp"), ("read", "hit", "mcp"),

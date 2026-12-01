@@ -11,7 +11,7 @@ from cerebro.connectors.files import QUOTE_IN_VALUE
 from cerebro.fakes import FakeExtraction, MemoryStore
 from cerebro.runner import PassResult, _extract_all, _list
 
-SOURCE = ('kind: files\nwindow: { behind: all }\nselect:\n  - glob: "exports/t.csv"\n    rows: csv\n'
+SOURCE = ('kind: files\ndefault_window: all\nselect:\n  - glob: "exports/t.csv"\n    rows: csv\n'
           '    id: "{row.thing}"\n    identity: { thing: "{row.thing}" }\n'
           '    fields: { seats: "{row.seats}" }\n')
 

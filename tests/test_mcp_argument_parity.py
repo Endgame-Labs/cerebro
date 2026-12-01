@@ -100,13 +100,15 @@ def test_a_query_filter_value_that_is_a_map_a_list_or_null_is_refused_by_name(
 
 def test_cerebro_tools_refuses_each_call_an_outside_agents_call_is_refused_with_the_same_line(
         tmp_path: Path, stand_ins: None) -> None:  # noqa: F811
-    run("init", str(tmp_path), "--daily-usd", "20")
+    run("init", str(tmp_path), "--extraction-daily-usd", "20")
     workspace = ["--workspace", str(tmp_path)]
     cases = {
         "tell": [({"text": "Apollo moved.", "section": "Overview"}, 'tell: unknown field "section"')],
         "decide": [({"accept": [{"id": "p_nosuch", "when": "now"}]}, 'decide: unknown field "when"'),
                    ({"accept": [{"id": "p_nosuch", "meta": {"a": 1}}]}, 'decide: unknown field "meta"')],
         "find": [({"name": "Apollo", "bogus": 1}, 'find: unknown field "bogus"')],
+        "admit": [({"article": "projects/vega", "reason": "a call", "record": {"source": "local", "id": "n1"}},
+                   'admit: unknown field "record"')],
         "query": [({"from": "projects", "stage": {"$ne": "x"}}, f'query: filter "stage": {ONE_VALUE}')],
     }
     for tool, calls in cases.items():
@@ -142,7 +144,8 @@ ARGUMENT_CASES = [("query", {"from": "projects", "limit": "5"}, False), ("query"
          ("decide", {"accept": [{"id": "p_nosuch", "reason": None}]}, False), ("decide", {"accept": None}, False),
          ("decide", {"accept": [None, "p_nosuch"]}, False), ("tell", {"text": "   ", "target": None}, False),
          ("read", {"ids": "projects/apollo"}, False), ("read", {"ids": '["projects/apollo"]'}, False),
-         ("decide", {"accept": '["p_nosuch"]'}, False), ("read", {"ids": ["projects/apollo"], "about": None}, False),
+         ("decide", {"accept": '["p_nosuch"]'}, False), ("read", {"ids": ["projects/apollo"], "matching": None}, False),
+         ("read", {"ids": ["projects/apollo"], "about": "review"}, True),
          ("find", {"name": None}, False), ("retract", {"id": None}, False), ("tell", {"text": None}, False),
          ("read", {"ids": None}, False)]
 

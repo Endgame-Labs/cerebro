@@ -13,7 +13,7 @@ uv tool install .
 **2. Make the workspace,** or copy yours across and trust it once:
 
 ```sh
-cerebro init ~/wiki --daily-usd 20 --timezone UTC
+cerebro init ~/wiki --timezone UTC
 cerebro trust ~/wiki     # only for a workspace you copied or cloned
 ```
 
@@ -101,7 +101,7 @@ Error: serve --host 0.0.0.0 is not loopback, and this workspace has no token: ma
 ```sh
 cp cerebro.env.example cerebro.env       # then fill in the keys
 docker compose build
-docker compose run --rm -T workspace init /workspace --daily-usd 20 --timezone UTC
+docker compose run --rm -T workspace init /workspace --timezone UTC
 docker compose run --rm -T --entrypoint sh workspace -c 'printf "serve:\n  allowed_hosts: [wiki.example.com, 127.0.0.1]\n" >> /workspace/settings.yaml'
 docker compose run --rm -T workspace tokens new desk-agent
 docker compose up -d

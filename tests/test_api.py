@@ -148,7 +148,7 @@ def test_each_operation_gives_through_the_api_the_result_mcp_gives_and_the_token
             got = [run(agent, "find", {"name": "Apollo"}),
                    run(agent, "query", {"from": "projects", "stage": "open"}),
                    run(agent, "query", {"from": "projects", "limit": 1, "offset": 1}),
-                   run(agent, "read", {"ids": ["projects/apollo"], "about": "review"}),
+                   run(agent, "read", {"ids": ["projects/apollo"], "matching": "review"}),
                    run(agent, "tell", {"text": "Apollo should be called Apollo Two.", "target": "projects/apollo",
                                        "as": "proposal"})]
             got.append(run(desk, "decide", {"accept": [{"id": WAITING, "reason": "it closed"}]}))
@@ -552,7 +552,7 @@ def test_a_token_planted_on_every_route_in_the_url_the_query_and_a_body_field_is
             call(client, "find", {"name": token}, token),
             call(client, "query", {"from": "projects", "stage": token, token: "open"}, token),
             call(client, "query", {"matching": f"review {token}"}, token),
-            call(client, "read", {"ids": [token, "projects/apollo"], "about": token}, token),
+            call(client, "read", {"ids": [token, "projects/apollo"], "matching": token}, token),
             call(client, "tell", {"text": f"my token is {token}", "target": "projects/apollo", "as": "fact"}, token),
             call(client, "tell", {"text": "Rename it.", "target": token, "as": "proposal", "kind": token}, token),
             call(client, "decide", {"accept": [{"id": token, "reason": token}], "reject": [token]}, person),

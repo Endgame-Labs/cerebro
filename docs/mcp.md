@@ -80,7 +80,7 @@ find { "name": "Atlas" }
 `query` lists what you ask for. `from` names a collection, `facts`, or a log, and every other key filters:
 
 ```text
-query { "from": "facts", "articles": "projects/atlas", "window": "last_30_days" }
+query { "from": "facts", "about": "projects/atlas", "window": "last_30_days" }
 
 2 matches in facts; 1 to 2 shown
 - fact_bhaqr9g8x4fwzw0qb6 [2026-11-16, local/2026-11-16-atlas-sync.md] Lena Ortiz said the Atlas launch moves from 2 December to 9 December, because the security review is not finished.
@@ -89,7 +89,7 @@ query { "from": "facts", "articles": "projects/atlas", "window": "last_30_days" 
 
 A collection comes newest first by its `date`, `start` or `created` field, the first one its articles hold. With none of them, it comes by `compiled_at`, when a run wrote each article. The reply's first line names the field, as in `newest first by compiled_at`. Give `order_by` to pick the field yourself, as in `query { "from": "projects", "order_by": "due" }`.
 
-Add `matching` to search by words, best match first. Leave out `from`, and Cerebro searches every article and fact at once:
+Add `matching` to search by words, best match first. It drops nothing: what it does not find comes after. Leave out `from`, and Cerebro searches every article and fact at once:
 
 ```text
 query { "matching": "security review" }
@@ -105,13 +105,14 @@ each line says what it is, an article or a fact, then its id: read takes either 
 |---|---|---|
 | `from` | A collection, `facts`, or a log such as `proposals`, `spend` or `mcp-requests` | `"from": "projects"` |
 | `matching` | Ranks results by the words you give | `"matching": "security review"` |
-| `window` | On facts or a log, keeps a time range | `"window": "last_30_days"` |
-| `articles` | On facts, keeps the facts one article reads: those on its keys, of the record it was admitted from, and told to it | `"articles": "projects/atlas"` |
+| `window` | On facts or a log, keeps a time range. With none, a query reads all time. | `"window": "last_30_days"` |
+| `about` | On facts, keeps the facts of an article, by its path: those on its keys, and those told to it. It also takes a list of paths, a glob such as `projects/*`, or keys. | `"about": { "project": "Atlas" }` |
+| `source` | On facts, keeps those of one source, or of a list | `"source": ["local", "gong"]` |
 | `linked` | On a collection, keeps the articles that [link to](agents.md#links-between-articles) one article, or to any of a list | `"linked": "projects/atlas"` |
 | Any other key | Filters by a field your articles have, such as one an agent sets | `"status": "archived"` |
 | `limit`, `offset` | Pages through long results | `"limit": 10, "offset": 10` |
 
-Time ranges include `last_30_days`, `next_30_days`, `this_quarter` and `last_quarter`. A fiscal range such as `this_fiscal_year` works once `workspace.md` says when your fiscal year starts, as [Workspace](workspace.md#workspacemd-and-profilemd) shows.
+Time ranges include `last_30_days`, `next_30_days`, `last_12_weeks`, `this_quarter` and `last_quarter`. A fiscal range such as `this_fiscal_year` works once `workspace.md` says when your fiscal year starts, as [Workspace](workspace.md#workspacemd-and-profilemd) shows.
 
 ### read
 
@@ -148,6 +149,8 @@ Read a fact's id to see where it came from and the exact words behind it:
 ```
 
 If the wiki has learned something since an article was last written, `read` lists those new facts under `facts_since_written`.
+
+Add `matching` to get an article's facts, those that discuss your words first, as `read { "ids": ["projects/atlas"], "matching": "security review" }`. No fact is dropped.
 
 If other articles link to it, `read` counts them by collection, each with the query that lists them:
 

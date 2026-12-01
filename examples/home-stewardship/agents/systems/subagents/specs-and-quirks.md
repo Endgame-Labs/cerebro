@@ -1,7 +1,7 @@
 ---
 evidence:
-  - facts: { classes: [specification, quirk, warranty, field_value], window: last_365_days }
-  - facts: { window: last_365_days }
+  - facts: { about: this, classes: [specification, quirk, warranty, field_value], window: last_365_days }
+  - facts: { about: this, window: last_365_days }
 heartbeat: [change, manual]
 ---
 
@@ -22,7 +22,7 @@ assumption (such as active knob-and-tube wiring found after an inspection said
 none remained, or a revised pressure setting), state what holds today first and
 note what the earlier record got wrong, citing both.
 
-Keep the system's front matter current from its facts using `override`: set
+Keep the system's frontmatter current from its facts using `override`: set
 `model`, `installed_on` (YYYY-MM-DD), and `warranty_until` (YYYY-MM-DD) when the
 facts state them. Leave out any field no fact gives.
 

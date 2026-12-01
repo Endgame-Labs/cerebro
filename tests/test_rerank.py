@@ -17,7 +17,7 @@ from test_tokens import no_network  # noqa: F401  autouse: sockets reach 127.0.0
 
 from cerebro import Caller, Cerebro, Record
 from cerebro.article import Compilation, Identity
-from cerebro.budget import RERANK_DAILY_USD, BudgetError, Caps, Ledger, read_caps
+from cerebro.budget import RERANK_DAILY_USD, BudgetError, BudgetSpent, Caps, Ledger, read_caps
 from cerebro.fakes import FakeDecider, FakeExtraction, MemoryStore
 from cerebro.lookup import StoreLookup
 from cerebro.mcp import server
@@ -119,11 +119,12 @@ def workspace(tmp_path: Path, settings: str, decider: Any) -> tuple[Cerebro, dic
 
 def test_with_no_search_setting_a_search_makes_no_decider_call_and_keeps_its_search_order(tmp_path: Path) -> None:
     decider = ByWord(BACKWARDS)
-    made, word = workspace(tmp_path, "budget:\n  daily_usd: 20\n", decider)
+    made, word = workspace(tmp_path, "budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\n", decider)
     result = made.lookup.query(YOU, "", matching="budget")
     assert made.lookup.rerank is None and decider.asked == []
     assert ids(result, word) == FUSED and result.warnings == []
-    assert ids(made.lookup.query(YOU, "projects", matching="budget"), word) == ["projects/cedar", "projects/alder"]
+    assert ids(made.lookup.query(YOU, "projects", matching="budget"), word) == ["projects/cedar", "projects/alder",
+                                                                                "projects/birch"]
     assert decider.asked == []
 
 
@@ -180,8 +181,11 @@ def test_a_tie_keeps_the_search_order_and_a_collection_and_the_facts_are_reranke
     assert ids(lookup.query(YOU, "", matching="budget"), word) == FUSED  # every score ties
     store = fill(desk())
     lookup, word, _ = reranked(store, ByWord({"March": 0.9, "closed": 0.1, "third": 0.9}))
-    assert ids(lookup.query(YOU, "projects", matching="budget"), word) == ["projects/alder", "projects/cedar"]
-    assert ids(lookup.query(YOU, "facts", matching="budget"), word) == ["Alder", "Birch"]  # Birch is first unranked
+    assert ids(lookup.query(YOU, "projects", matching="budget"), word) == ["projects/alder", "projects/cedar",
+                                                                                "projects/birch"]
+    assert ids(lookup.query(YOU, "facts", matching="budget"), word) == ["Alder", "Birch", "lunch"]  # Birch is first unranked
+    lookup, word, _ = reranked(fill(desk()), ByWord({"finance": 0.9}))
+    assert ids(lookup.query(YOU, "facts", matching="budget"), word)[:2] == ["Birch", "Alder"]  # the re-rank's order
 
 
 # -- the cap and the ledger ------------------------------------------------------------------------------------------
@@ -211,7 +215,9 @@ def test_the_rerank_layer_has_its_own_cap_in_settings_and_stops_alone() -> None:
         read_caps({"budget": {"rerank_daily_usd": 0}})
     ledger = Ledger(desk(), Caps())
     ledger.record("rerank", NOW, JEV, TokenCount(input_tokens=20_000_000))
-    assert not ledger.may_spend("rerank", NOW, JEV) and ledger.may_spend("compilation", NOW, JEV)
+    with pytest.raises(BudgetSpent):
+        ledger.check("rerank", NOW, JEV)
+    ledger.check("compilation", NOW, JEV)
 
 
 # -- never slower than its bound, never a failure --------------------------------------------------------------------
@@ -269,7 +275,8 @@ def test_a_failing_decision_and_a_broken_one_each_give_the_search_order_with_a_n
         assert ids(result, word) == FUSED and len(decider.asked) == 1
         assert result.warnings[0].startswith("the best matches are in search order, not re-ranked: the decision "
                                              "model failed: ") and said in result.warnings[0]
-        assert ids(lookup.query(YOU, "projects", matching="budget"), word) == ["projects/cedar", "projects/alder"]
+        assert ids(lookup.query(YOU, "projects", matching="budget"), word) == [
+            "projects/cedar", "projects/alder", "projects/birch"]
 
 
 def test_a_passage_left_unscored_leaves_the_search_order_with_a_note() -> None:
@@ -371,7 +378,7 @@ def keys(value: Any) -> set[str]:
 
 def test_no_score_reaches_a_caller_of_a_reranked_search(tmp_path: Path) -> None:
     decider = ByWord(BACKWARDS)
-    made, _word = workspace(tmp_path, "budget:\n  daily_usd: 20\nsearch:\n  rerank: true\n", decider)
+    made, _word = workspace(tmp_path, "budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\nsearch:\n  rerank: true\n", decider)
     for source in ("", "projects", "facts"):
         result = made.lookup.query(YOU, source, matching="budget")
         assert result.items and not any("score" in key for key in keys(result.items))
@@ -599,4 +606,4 @@ def test_the_json_api_and_mcp_give_one_re_ranked_order_for_one_search(tmp_path: 
         over_api = client.post("/api/v1/query", json=args, headers={"Authorization": f"Bearer {token}"}).json()
         over_mcp = Session(client, token).call("query", args)["structuredContent"]
     order = [item["id"] for item in over_api["items"]]
-    assert over_api == over_mcp and order == ["projects/cedar", "projects/alder"]  # the model's order, not the search's
+    assert over_api == over_mcp and order[:2] == ["projects/cedar", "projects/alder"]  # the model's order, not the search's

@@ -1,7 +1,7 @@
 ---
 authority: { admit: true, archive: false, merge: false, split: false }
 evidence:
-  - query: { from: facts }
+  - query: { from: facts, source: [local, register] }
 heartbeat: [change]
 ---
 

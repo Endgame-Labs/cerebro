@@ -266,7 +266,7 @@ def test_a_curator_decides_no_expire_and_review_lists_it_for_a_caller_with_its_t
 
 def workspace_on_disk(root: Path) -> Cerebro:
     root.mkdir()
-    (root / "settings.yaml").write_text("budget:\n  daily_usd: 20\n")
+    (root / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\n")
     extraction = FakeExtraction()
     workspace = Cerebro(root, extraction=extraction, trusted=True, clock=lambda: NOW)
     record = Record(id=OLD, source="local", revision="r1", at="2026-10-01T09:00:00Z", body=OLD_BODY,

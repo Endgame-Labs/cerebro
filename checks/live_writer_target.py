@@ -1,5 +1,5 @@
-"""Whether a writer whose evidence is a wide facts query writes about its own article, on real models. Not part of
-the test suite: it calls real models and costs some cents, under a daily cap of $1 a trial.
+"""Whether a writer whose evidence is a wide facts query writes about its own article, on real models. Not part of the
+test suite: it calls real models and costs some cents, under a cap of $1 a day for each job in each trial.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_writer_target.py [--trials 2]
 
@@ -58,7 +58,7 @@ def path(record: str) -> str:
 
 def trial(folder: Path) -> tuple[int, int, float]:
     root = folder / "workspace"
-    scaffold.init(root, daily_usd=1, timezone="UTC", environ=os.environ)
+    scaffold.init(root, extraction_usd=1, compilation_usd=1, timezone="UTC", environ=os.environ)
     (root / "agents" / "things").mkdir(parents=True)
     (root / "agents" / "things" / "article.md").write_text(WRITER)
     records = [Record(id=id, source="notes", revision="1", at=f"2026-11-{10 + n}T09:00:00Z", body="\n\n".join(said))

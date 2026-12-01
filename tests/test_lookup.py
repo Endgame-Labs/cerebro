@@ -42,12 +42,11 @@ def _spoken() -> tuple[StoreLookup, FakeExtraction]:
     return StoreLookup(MemoryStore(), extraction, clock=lambda: NOW), extraction
 
 
-def test_read_ranks_a_word_said_whole_before_one_it_starts_before_a_speakers_name() -> None:
+def test_read_with_matching_gives_an_articles_facts_best_first_and_drops_none() -> None:
     lookup, _ = _spoken()
     lookup.store.create(Identity("deals/renewal", "deals", "Renewal", DESK))
-    read = lookup.read(YOU, "deals/renewal", about="case")
-    assert [f.record for f in read.facts] == ["call-2", "call-1", "call-3"]  # whole, then casework, then by name
-    assert [f.record for f in lookup.read(YOU, "deals/renewal", about="prices").facts] == ["call-1"]  # pric-
+    read = lookup.read(YOU, "deals/renewal", matching="casework")
+    assert [f.record for f in read.facts] == ["call-1", "call-3", "call-2"]  # what it found, then the rest, newest first
 
 
 def test_a_query_of_facts_keeps_a_speaker_by_the_whole_name_and_says_why_a_side_matched_nothing() -> None:
@@ -59,13 +58,11 @@ def test_a_query_of_facts_keeps_a_speaker_by_the_whole_name_and_says_why_a_side_
     assert lookup.query(YOU, "facts", {"speaker_side": "unknown"}).count == 3  # a quote with no side is unknown
     with pytest.raises(OperationError, match="speaker_side takes one of yours, theirs, unknown"):
         lookup.query(YOU, "facts", {"speaker_side": ["yours", "theirs"]})
-    assert [f.record for f in lookup.query(YOU, "facts", {"record": "call-2", "kind": "note"}).items] == ["call-2"]
-    assert lookup.query(YOU, "facts", {"kind": "risk"}).count == 0
+    kind = lookup.query(YOU, "facts", {"record": "call-2", "kind": "note"})  # classes is how a fact's class is kept
+    assert kind.items == [] and kind.warnings == ["no fact has a field kind: check its name"]
     assert [f.record for f in lookup.query(YOU, "facts", {"text": "he asked for a demo."}).items] == ["call-3"]
-    none = lookup.query(YOU, "facts", {"about": "pri"})
-    assert none.count == 0 and "but one holds 'pricing', which starts with 'pri'" in none.warnings[0]
-    by_about = lookup.query(YOU, "facts", {"about": "case"})  # newest first, not best match first
-    assert [f.record for f in by_about.items] == ["call-3", "call-2", "call-1"]
+    words = lookup.query(YOU, "facts", {"about": "case"})  # words are a path that names no article
+    assert words.count == 0 and words.warnings[0].startswith("about case names no article")
 
 
 def test_read_takes_ids_as_json_text_and_refuses_one_with_tool_call_markup() -> None:
@@ -212,22 +209,6 @@ def test_matching_ranks_only_the_collection_it_names() -> None:
     assert [a.identity.id for a in found.items] == ["things/alder"] and found.best_first
 
 
-def test_a_facts_filter_that_gives_kind_and_classes_applies_both_or_refuses_in_one_line() -> None:
-    import pytest
-
-    from cerebro.lookup import OperationError
-
-    extraction = FakeExtraction(kinds=["risk_objection", "next_step"])
-    extraction.extract(Record(id="memo", source="notes", revision="1", at="2026-11-01T09:00:00Z",
-                              body="Vega worries the budget is a risk.\n\nThe next step is a demo on 3 March."))
-    lookup = StoreLookup(MemoryStore(), extraction, clock=lambda: NOW)
-    you = Caller("you", "person")
-    both = lookup.query(you, "facts", {"kind": ["risk_objection", "next_step"], "classes": ["next_step"]})
-    assert [item["kind"] if isinstance(item, dict) else item.kind for item in both.items] == ["next_step"]
-    with pytest.raises(OperationError, match="share no kind, so no fact could match both"):
-        lookup.query(you, "facts", {"kind": "risk_objection", "classes": "next_step"})
-
-
 def test_a_query_of_a_collection_no_agent_keeps_says_there_is_none_and_names_those_there_are() -> None:
     from cerebro.caller import Caller
 
@@ -256,7 +237,7 @@ def test_a_contradicted_fact_stands_in_a_search_a_read_and_an_articles_count() -
     assert "1 fact from notes" in markdown(lookup.store.article("things/alder"), extraction.facts(ids=[fact.id]))
 
 
-# -- what an article reads: its keys, the record it was admitted from, and the tells to it
+# -- what an article reads: its keys, and the tells to it
 
 def test_a_read_with_a_limit_of_one_gives_the_fact_said_last() -> None:
     from cerebro.lookup import reads
@@ -267,11 +248,6 @@ def test_a_read_with_a_limit_of_one_gives_the_fact_said_last() -> None:
                          ("n2", "2026-11-09T09:00:00Z", "The review is in April.")):
         extraction.extract(Record(id=id, source="notes", revision="1", at=at, body=body, keys=DESK))
     assert [f.text for f in reads(store, extraction, "projects/atlas", limit=1)] == ["The review is in April."]
-    from cerebro.identity import ADMITTED_FROM
-
-    extraction.extract(Record(id="n3", source="notes", revision="1", at="2026-11-12T09:00:00Z", body="It shipped."))
-    store.set_state(ADMITTED_FROM, {"notes:n3": ["projects/atlas"]})  # a fact it reads apart from its keys, said last
-    assert [f.text for f in reads(store, extraction, "projects/atlas", limit=1)] == ["It shipped."]
     from cerebro.facts import Quote
 
     [march] = [f for f in extraction.by_record["n1"] if f.text == "The review is in March."]

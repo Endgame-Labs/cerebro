@@ -133,14 +133,23 @@ DESK = {"desk": ["all"]}  # a key a test's records carry, so a pass reads them: 
 
 
 def desk(store: Any = None) -> Any:
-    """`store`, or a new one in memory, holding an article in the working set that has `DESK`, so a pass reads each
-    record that carries it."""
+    """`store`, or a new one in memory, holding an article in the working set that has `DESK`, so a line about it
+    reaches each record that carries it."""
     from cerebro.article import Identity
     from cerebro.fakes import MemoryStore
 
     store = MemoryStore() if store is None else store
     store.create(Identity("desks/all", "desks", "All", keys=DESK))
     return store
+
+
+def reached(store: Any, record: Any) -> bool:
+    """Whether an article of the working set has one of a record's keys, so a line about that article reaches it."""
+    from cerebro.identity import in_working_set
+
+    held = {(key, str(value).casefold()) for collection in store.collections() for article in store.query(collection)
+            if in_working_set(article.identity) for key, values in article.identity.keys.items() for value in values}
+    return any((key, str(value).casefold()) in held for key, values in record.keys.items() for value in values)
 
 
 class Mute(FakeConnector):

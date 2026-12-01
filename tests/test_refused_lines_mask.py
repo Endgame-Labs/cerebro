@@ -33,7 +33,7 @@ def workspace(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A workspace whose every agent and source file is refused, each quoting one stored value."""
     monkeypatch.setenv("CEREBRO_SECRETS_STORE", "file")
     runner = CliRunner()
-    assert runner.invoke(main, ["init", str(root), "--daily-usd", "1"]).exit_code == 0
+    assert runner.invoke(main, ["init", str(root), "--extraction-daily-usd", "1"]).exit_code == 0
     assert runner.invoke(main, ["trust", str(root)]).exit_code == 0
     store = Cerebro(root, trusted=True).secrets
     assert store is not None

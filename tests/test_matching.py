@@ -54,28 +54,32 @@ def ids(result: Any) -> list[str]:
 
 def test_matching_ranks_a_collections_articles_best_first_with_the_same_filters_as_any_query(store: Store) -> None:
     lookup = StoreLookup(store, clock=lambda: NOW)
-    assert ids(lookup.query(YOU, "projects", matching="budget")) == ["projects/orion", "projects/apollo"]
+    assert ids(lookup.query(YOU, "projects", matching="budget")) == ["projects/orion", "projects/apollo",
+                                                                     "projects/vega"]  # what it did not find, after
     assert ids(lookup.query(YOU, "projects", matching="launch budget"))[0] == "projects/apollo"  # holds both
-    assert ids(lookup.query(YOU, "projects", {"stage": "open"}, matching="budget")) == ["projects/apollo"]
-    assert ids(lookup.query(YOU, "projects", where=[Where("size", ">", 4)], matching="launch")) == ["projects/vega"]
-    assert ids(lookup.query(YOU, "projects", matching="budget", order_by="size")) == ["projects/apollo",
-                                                                                     "projects/orion"]
+    assert ids(lookup.query(YOU, "projects", {"stage": "open"}, matching="budget")) == ["projects/apollo",
+                                                                                       "projects/vega"]
+    assert ids(lookup.query(YOU, "projects", where=[Where("size", ">", 4)], matching="launch")) == [
+        "projects/vega", "projects/orion"]
+    assert ids(lookup.query(YOU, "projects", matching="budget", order_by="size")) == [
+        "projects/apollo", "projects/orion", "projects/vega"]
     paged = lookup.query(YOU, "projects", matching="the", limit=1, offset=1)
     assert paged.count == 3 and len(paged.items) == 1
-    assert ids(lookup.query(YOU, "projects", matching="orion")) == ["projects/orion"]  # by its title
+    assert ids(lookup.query(YOU, "projects", matching="orion"))[0] == "projects/orion"  # by its title
     assert ids(lookup.query(YOU, "teams", matching="budget")) == ["teams/west"]  # one collection at a time
 
 
 def test_matching_says_why_it_matched_nothing_and_leaves_out_an_archived_article(store: Store) -> None:
     lookup = StoreLookup(store, clock=lambda: NOW)
     none = lookup.query(YOU, "projects", matching="pricing")
-    assert none.count == 0 and none.warnings == [
-        "matching 'pricing' matched none of the 3 articles of projects: try other words, or fewer filters"]
+    assert none.count == 3 and not none.best_first and none.warnings == [
+        ("matching 'pricing' found none of the 3 articles of projects, so they come newest first by compiled_at: try "
+        "other words")]
     narrowed = lookup.query(YOU, "projects", {"stage": "closed"}, matching="launch")
-    assert narrowed.warnings == [("matching 'launch' matched none of the 1 articles of projects that the other "
-                                 "filters keep: try other words, or fewer filters")]
+    assert narrowed.warnings == [("matching 'launch' found none of the 1 articles of projects that the other filters "
+                                 "keep, so they come newest first by compiled_at: try other words")]
     store.set_identity(Identity("projects/orion", "projects", "Orion", status="archived"))
-    assert ids(lookup.query(YOU, "projects", matching="budget")) == ["projects/apollo"]
+    assert ids(lookup.query(YOU, "projects", matching="budget")) == ["projects/apollo", "projects/vega"]
     assert ids(lookup.query(YOU, "projects", {"status": "archived"}, matching="budget")) == ["projects/orion"]
 
 
@@ -86,22 +90,24 @@ def test_matching_on_a_first_run_leaves_out_a_proposed_stand_in_instead_of_faili
     lookup = StoreLookup(store, clock=lambda: NOW)
     assert any(isinstance(item, dict) for item in lookup.query(YOU, "projects").items)  # the listing gives it
     found = lookup.query(YOU, "projects", matching="budget")  # it has no text, so it matches no words
-    assert ids(found) == ["projects/orion", "projects/apollo"] and found.warnings == []
+    assert ids(found) == ["projects/orion", "projects/apollo", "projects/vega"]
+    assert found.warnings == [("matching 'budget' found 2 of the 3 articles of projects: they come first, best match "
+                              "first, and the rest follow newest first by compiled_at")]
 
 
 def test_the_index_follows_the_store_with_no_other_call(store: Store) -> None:
     lookup = StoreLookup(store, clock=lambda: NOW)
-    assert ids(lookup.query(YOU, "projects", matching="pricing")) == []
+    assert ids(lookup.query(YOU, "projects", matching="pricing"))[0] == "projects/apollo"  # none found: by id
     store.write_compilation(Compilation("projects/vega", "Risks", "Pricing is the blocker.", by="projects/article"))
-    assert ids(lookup.query(YOU, "projects", matching="pricing")) == ["projects/vega"]
+    assert ids(lookup.query(YOU, "projects", matching="pricing"))[0] == "projects/vega"
     store.delete_compilation("projects/vega", "Risks")
-    assert ids(lookup.query(YOU, "projects", matching="pricing")) == []
+    assert ids(lookup.query(YOU, "projects", matching="pricing"))[0] == "projects/apollo"
 
 
 def test_a_given_index_is_used_and_the_sqlite_store_keeps_its_own_in_its_file(tmp_path: Path) -> None:
     given = MemoryIndex()
-    assert ids(StoreLookup(fill(MemoryStore()), index=given).query(YOU, "projects", matching="vega")) == [
-        "projects/vega"]
+    assert ids(StoreLookup(fill(MemoryStore()), index=given).query(YOU, "projects", matching="vega"))[0] == \
+        "projects/vega"
     assert given.rows["articles"]
     with SQLiteStore(tmp_path / "cerebro.sqlite") as store:
         lookup = StoreLookup(fill(store))
@@ -121,11 +127,9 @@ def test_matching_on_facts_hands_off_to_the_facts_layers_search_and_keeps_its_fi
     lookup = StoreLookup(MemoryStore(), extraction, clock=lambda: NOW)
     texts = [f.text for f in lookup.query(YOU, "facts", matching="launch budget").items]
     assert texts[0] == "The launch budget is set." and len(texts) == 4
-    kept = lookup.query(YOU, "facts", {"source": "notes"}, matching="budget")
-    assert [f.record for f in kept.items] == ["memo-1", "memo-1"]
-    none = lookup.query(YOU, "facts", {"source": "calls"}, matching="launch")
-    assert none.count == 0 and none.warnings == [("matching 'launch' matched none of the 1 facts that the other "
-                                                 "filters keep: try other words, or fewer filters")]
+    kept = lookup.query(YOU, "facts", {"source": "notes"}, matching="budget")  # the search finds 2 of its 3
+    assert [f.text for f in kept.items][2] == "The launch moved." and kept.count == 3  # the one it did not, after
+    assert lookup.query(YOU, "facts", {"source": "calls"}, matching="launch").count == 1
     with pytest.raises(OperationError, match="needs a facts layer"):
         StoreLookup(MemoryStore()).query(YOU, "facts", matching="budget")
 
@@ -141,16 +145,35 @@ def test_matching_refuses_no_words_and_a_log(store: Store) -> None:
 def test_a_rerank_function_handed_in_reorders_the_best_matches(store: Store) -> None:
     lookup = StoreLookup(store, clock=lambda: NOW)
     lookup.rerank = lambda text, hits: hits[::-1]
-    assert ids(lookup.query(YOU, "projects", matching="budget")) == ["projects/apollo", "projects/orion"]
+    assert ids(lookup.query(YOU, "projects", matching="budget")) == ["projects/apollo", "projects/orion",
+                                                                     "projects/vega"]
     lookup.rerank = lambda text, hits: hits[:1]
     with pytest.raises(RerankError):
         lookup.query(YOU, "projects", matching="budget")
 
 
+def test_matching_ranks_an_evidence_line_and_a_writers_own_query_tool_as_it_ranks_a_query(
+        store: Store, tmp_path: Path) -> None:
+    from cerebro.agent import load_agent
+    from cerebro.compile import agent_surface
+    from cerebro.evidence import gather
+
+    lookup = StoreLookup(store, clock=lambda: NOW)
+    ranked = ids(lookup.query(YOU, "projects", matching="launch"))
+    query, _ = agent_surface(lookup, Caller("projects/article", "agent"))
+    assert [item["id"] for item in query("projects", {"matching": "launch"})["items"]] == ranked
+    (tmp_path / "agents" / "projects").mkdir(parents=True)
+    (tmp_path / "agents" / "projects" / "article.md").write_text(
+        "---\nevidence:\n  - query: { from: projects, matching: launch }\n---\n\nWrite it.\n")
+    [entry] = gather(load_agent(tmp_path / "agents" / "projects" / "article.md", tmp_path / "agents"), lookup, {},
+                     this="projects/apollo")
+    assert [item.key.partition(":")[2] for item in entry.items] == ranked
+
+
 def test_query_with_matching_passes_through_mcp_and_renders(tmp_path: Path) -> None:
     root = tmp_path / "workspace"
     root.mkdir()
-    (root / "settings.yaml").write_text("budget:\n  daily_usd: 20\n")
+    (root / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\n")
     workspace = Cerebro(root, store=fill(MemoryStore()), clock=lambda: NOW)
 
     async def calls() -> Any:
@@ -158,9 +181,13 @@ def test_query_with_matching_passes_through_mcp_and_renders(tmp_path: Path) -> N
             return await client.call_tool("query", {"from": "projects", "matching": "budget", "stage": "open"})
 
     reply = anyio.run(calls)
-    assert reply.structured_content["count"] == 1
-    assert reply.content[0].text.splitlines() == ["1 match in projects, best match first; 1 to 1 shown",
-                                                  "- projects/apollo: Apollo (size: 3; stage: open)"]
+    assert reply.structured_content["count"] == 2
+    assert reply.content[0].text.splitlines() == ["2 matches in projects, best match first; 1 to 2 shown",
+                                                  ("warning: matching 'budget' found 1 of the 2 articles of projects "
+                                                  "that the other filters keep: they come first, best match first, "
+                                                  "and the rest follow newest first by compiled_at"),
+                                                  "- projects/apollo: Apollo (size: 3; stage: open)",
+                                                  "- projects/vega: Vega (size: 8; stage: open)"]
 
 
 # -- a search across everything: no from ----------------------------------------------------------------------------
@@ -209,7 +236,8 @@ def test_matching_with_no_from_searches_every_collection_and_the_facts_as_one_li
     assert [f.id for f in read.facts] == [fact["Apollo"], fact["Vega"]] and read.missing == []
 
 
-def test_a_search_across_everything_merges_by_rank_however_the_two_engines_score(store: Store) -> None:
+def test_a_search_across_everything_merges_by_rank_however_the_two_engines_score_and_keeps_every_hit(
+        store: Store) -> None:
     class Written(FakeExtraction):
         """A facts layer whose search gives hits written here, with scores far from the index's, and, first, a fact
         near by meaning that holds none of the words, as Factoid's nearest facts come back however far they are."""
@@ -225,14 +253,12 @@ def test_a_search_across_everything_merges_by_rank_however_the_two_engines_score
         extraction = Written()
         extraction.scores = scores
         lookup, fact = everything(store, extraction)
-        lunch = next(f for f in extraction.by_record["memo-9"] if f.id == fact["lunch"])
-        lunch.quotes = [Quote("The lunch moved to noon, and the budget with it.")]  # a quote's words do not count
         result = lookup.query(YOU, "", matching="budget")
         assert shown(result) == [("article", "projects/apollo", [fact["Apollo"]]), ("article", "projects/orion", []),
-                                 ("fact", fact["Vega"], []), ("article", "teams/west", [])]  # no lunch: no budget
+                                 ("fact", fact["lunch"], []), ("article", "teams/west", []),
+                                 ("fact", fact["Vega"], [])]  # the lunch fact holds no word of it, and keeps its rank
         none = lookup.query(YOU, "", matching="pricing")
-        assert none.items == [] and none.warnings == [("matching 'pricing' matched no article and no fact: try "
-                                                       "other words, or fewer of them")]
+        assert [item.id for item in none.items] == [fact["lunch"], fact["Vega"], fact["Apollo"]]
 
 
 def test_a_rerank_function_reorders_the_merged_list_once_and_sees_articles_and_facts(store: Store) -> None:
@@ -315,7 +341,7 @@ def test_a_search_across_everything_refuses_a_filter_an_order_and_no_words(store
 def test_query_with_matching_and_no_from_passes_through_mcp_and_reads_well(tmp_path: Path) -> None:
     root = tmp_path / "workspace"
     root.mkdir()
-    (root / "settings.yaml").write_text("budget:\n  daily_usd: 20\n")
+    (root / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\n")
     store = fill(MemoryStore())
     extraction = FakeExtraction()
     workspace = Cerebro(root, store=store, extraction=extraction, clock=lambda: NOW)
@@ -366,14 +392,14 @@ def test_a_search_reply_shows_the_best_three_facts_under_an_article_says_how_man
                      "  - fact fact_0 [2026-11-03T09:00:00Z, local/memo-0.md] The budget is 0.",
                      "  - fact fact_1 [2026-11-03T09:00:00Z, local/memo-1.md] The budget is 1.",
                      "  - fact fact_2 [2026-11-03T09:00:00Z, local/memo-2.md] The budget is 2.",
-                     "  - 2 more of its facts match: read projects/orion with about set to the same words",
+                     "  - 2 more of its facts match: read projects/orion with matching set to the same words",
                      "- fact fact_9 [2026-11-03T09:00:00Z, slack: C42/1700000000.1] The budget is 9."]
 
 
 def test_a_query_over_mcp_with_neither_from_nor_matching_is_refused_in_cerebros_own_words(tmp_path: Path) -> None:
     root = tmp_path / "workspace"
     root.mkdir()
-    (root / "settings.yaml").write_text("budget:\n  daily_usd: 20\n")
+    (root / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\n")
     workspace = Cerebro(root, store=fill(MemoryStore()), clock=lambda: NOW)
 
     async def calls() -> Any:

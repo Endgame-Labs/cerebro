@@ -1,6 +1,6 @@
 ---
 evidence:
-  - facts: { classes: [threshold, mitigation, action_item, root_cause], window: last_365_days }
+  - facts: { about: this, classes: [threshold, mitigation, action_item, root_cause], window: last_365_days }
   - query: { from: incidents, linked: this }
 heartbeat: [change, manual]
 ---

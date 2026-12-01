@@ -6,7 +6,7 @@ A workspace is one folder of plain files. You edit the files to change what Cere
 
 ```text
 team-wiki/
-├── settings.yaml        # models, daily budget, time zone
+├── settings.yaml        # models, daily budgets, time zone
 ├── workspace.md         # who the wiki is for, which every run reads
 ├── profile.md           # who you are, when you gave init your name or email
 ├── AGENTS.md            # how a coding agent should work in this folder
@@ -33,14 +33,15 @@ team-wiki/
 `init` writes this `settings.yaml`:
 
 ```yaml
-# The models by job, the daily budget, and the time zone. AGENTS.md says what the rest of the folder is.
+# The models by job, the daily budgets, and the time zone. AGENTS.md says what the rest of the folder is.
 id: team-wiki-6f455a   # opens this workspace's secrets store, as cerebro secrets set uses it; one id, one folder
 models:
   extraction: { provider: fireworks, model: glm-5p3-flash, effort: low }
   decision: { provider: typesafe, model: jev-1.13.0 }
   compilation: { provider: fireworks, model: glm-5p3, effort: high }
 budget:
-  daily_usd: 20   # model calls stop for the day past this
+  extraction_daily_usd: 25   # fact extraction stops for the day past this
+  compilation_daily_usd: 25   # article compilation stops for the day past this
 timezone: UTC
 ```
 
@@ -52,7 +53,7 @@ Each model has one job:
 | `compilation` | Writes articles |
 | `decision` | Scores each sentence against its facts, and answers small yes or no questions |
 
-Extraction and compilation can also run on OpenAI or Anthropic. Change that job's `provider` and `model`, then keep the key with `cerebro secrets set openai` or `cerebro secrets set anthropic`. The decision job runs on Typesafe or Fireworks.
+Extraction can also run on OpenAI, and compilation on OpenAI or Anthropic. Change that job's `provider` and `model`, then keep the key with `cerebro secrets set openai` or `cerebro secrets set anthropic`. The decision job runs on Typesafe or Fireworks. Extraction needs a Typesafe key whatever you set, since it decides on the facts it finds with Typesafe's `jev-1.13.0`.
 
 A model call that times out, hits a rate limit or meets a server error is tried again, 3 times by default. A refused key is never tried again. Extraction also does not try again a call the provider answers with HTTP 408. To change how many times a job's calls are tried again, add `retries` to its model in `settings.yaml`:
 
@@ -128,7 +129,7 @@ Other keys you may want, each with its own guide:
 A misspelt key stops every command with one line that names it, so a typo never goes unnoticed:
 
 ```text
-Error: settings.yaml: line 8: unknown key "dialy_usd": delete it, or fix its spelling
+Error: settings.yaml: line 8: unknown key "extration_daily_usd": delete it, or fix its spelling
 ```
 
 ## workspace.md and profile.md

@@ -39,7 +39,7 @@ def folder_option(command: click.Command) -> click.Option | None:
 
 def made(tmp_path: Path) -> Path:
     root = tmp_path / "notes-wiki"
-    assert run("init", str(root), "--daily-usd", "1", "--timezone", "UTC").exit_code == 0
+    assert run("init", str(root), "--extraction-daily-usd", "1", "--timezone", "UTC").exit_code == 0
     return root
 
 
@@ -76,7 +76,7 @@ def test_workspace_names_the_folder_and_a_bad_one_is_refused_by_its_name(tmp_pat
 def test_init_status_trust_and_forget_on_a_small_workspace_never_say_brain(tmp_path: Path,
                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "notes-wiki"
-    said = [run("init", str(root), "--daily-usd", "1", "--timezone", "UTC")]
+    said = [run("init", str(root), "--extraction-daily-usd", "1", "--timezone", "UTC")]
     said += [run("status", "--workspace", str(root)), run("trust", str(root)), run("serve", "--once", "--workspace",
                                                                                      str(root))]
     said += [run("init", str(root)), run("trust", str(tmp_path)), run("secrets", "list", "--workspace", str(root))]
@@ -318,7 +318,7 @@ def test_every_line_the_first_run_and_its_meter_spell_and_a_declined_runs_lines_
 
     words = re.compile(r"\b(brain|pages?|sections?)\b", re.IGNORECASE)
     src = Path(__file__).resolve().parents[1] / "src" / "cerebro"
-    for name in ("first_run.py", "first_run_list.py", "tree.py", "budget.py"):
+    for name in ("first_run.py", "first_run_list.py", "tree.py", "budget.py", "standing.py"):
         tree = ast.parse((src / name).read_text(encoding="utf-8"))
         docs = {id(node.body[0].value) for node in ast.walk(tree)
                 if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))

@@ -1,9 +1,9 @@
 ---
 evidence:
   - query: { from: opportunities, id: this.linked }   # the deal this brief is about, for its row
-  - query: { from: facts, articles: this.linked }   # the facts of the deal and its account
+  - query: { from: facts, about: this.linked }   # the facts of the deal and its account
   - articles: [this.linked]       # the deal and its account, as the brief links them
-    text_only: true              # their front matter and text, since the line above loads their facts
+    text_only: true              # their frontmatter and text, since the line above loads their facts
 heartbeat: [change, manual]
 ---
 
@@ -13,9 +13,9 @@ Say where the deal this brief is about stands now.
 
 Start with the deal's row: a table under the columns Deal, Stage, Amount,
 Close date and Owner, with the deal linked to its article, such as
-[Halcyon Platform Expansion](../opportunities/halcyon-mills-platform-expansion.md).
-Copy each value as the deal's front matter holds it. The owner is You when the
-front matter says me. The row rests on the front matter, so it carries no
+[Brindlewick Platform Expansion](../opportunities/brindlewick-mills-platform-expansion.md).
+Copy each value as the deal's frontmatter holds it. The owner is You when the
+frontmatter says me. The row rests on the frontmatter, so it carries no
 footnotes.
 
 Then, in two or three sentences, the deal's state: what happened on it last,

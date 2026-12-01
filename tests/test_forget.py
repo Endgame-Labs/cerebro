@@ -64,7 +64,7 @@ def run(*args: str, input: str | None = None) -> Result:
 
 def make(folder: Path, *names: str) -> str:
     """A workspace made with init, with each named secret kept, and its id."""
-    assert run("init", str(folder), "--daily-usd", "1").exit_code == 0
+    assert run("init", str(folder), "--extraction-daily-usd", "1").exit_code == 0
     for name in names:
         kept = run("secrets", "set", name, "--workspace", str(folder), input=VALUES[name] + "\n")
         assert kept.exit_code == 0, kept.output

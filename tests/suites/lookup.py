@@ -184,9 +184,7 @@ def test_retract_takes_back_a_tell_and_what_it_gave(parts: tuple[Lookup, Store])
 
 def test_query_with_matching_ranks_by_what_the_items_discuss(lookup: Lookup) -> None:
     result = lookup.query(YOU, "projects", matching="moved")
-    assert result.items[0].identity.id == "projects/apollo"
-    assert result.count == 1 and lookup.query(YOU, "projects", {"stage": "open"}, matching="moved").count == 1
-    assert lookup.query(YOU, "projects", {"stage": "closed"}, matching="moved").count == 0
+    assert result.items[0].identity.id == "projects/apollo" and result.count == lookup.query(YOU, "projects").count
 
 
 def test_query_with_matching_and_no_from_searches_articles_and_facts_as_one_list(lookup: Lookup) -> None:
@@ -225,20 +223,6 @@ def test_read_gives_each_article_the_facts_it_reads_with_quotes_and_when_it_was_
     assert result.facts_since_compiled == {"projects/vega": 1, "projects/apollo": 1}  # said after both were written
 
 
-def test_read_with_about_keeps_the_facts_that_hold_its_words(parts: tuple[Lookup, Store]) -> None:
-    lookup, _ = parts
-    fact = lookup.query(YOU, "facts", {"record": "memo-1"}).items[0]
-    assert lookup.read(YOU, ["projects/apollo"], about="the reviews").facts == [fact]
-    missed = lookup.read(YOU, ["projects/apollo"], about="rev")
-    assert missed.facts == [] and missed.linked == {"projects/apollo": []}
-    assert missed.warnings == [("about 'rev' did not match the one fact of projects/apollo, which holds 'review': "
-                                "about matches a word of three letters whole, and a longer word by its start")]
-    assert "holds no word to search by" in lookup.read(YOU, [fact.id], about="AI").warnings[0]
-    assert lookup.read(YOU, [fact.id], about="budget").warnings == [f"about 'budget' did not match fact {fact.id}"]
-    assert lookup.read(YOU, ["projects/apollo"], about="moved").warnings == []
-    assert lookup.read(YOU, ["memo-1"], about="march").facts == [fact]  # a record's facts, by its id
-
-
 def test_a_date_field_takes_a_window_and_a_collection_comes_newest_first_by_it(parts: tuple[Lookup, Store]) -> None:
     lookup, store = parts
     store.set_field("projects/apollo", "due", Property("2026-12-01", YOU, "2026-11-01T09:00:00Z"))
@@ -254,8 +238,10 @@ def test_a_date_field_takes_a_window_and_a_collection_comes_newest_first_by_it(p
     assert lookup.query(YOU, "projects", {"due": "this_quarter"}).count == 1
     with pytest.raises(OperationError, match="give the window to a date field, due"):
         lookup.query(YOU, "projects", {"window": "last_30_days"})
-    with pytest.raises(OperationError, match="'last_month' is not a window: use last_N_days"):
-        lookup.query(YOU, "projects", {"due": "last_month"})
+    with pytest.raises(OperationError, match=r"'last_month' is not a window: use last_N_days.*next_fiscal_year$"):
+        lookup.query(YOU, "projects", {"due": "last_month"})  # a date field takes no all
+    with pytest.raises(OperationError, match=r"'last_month' is not a window: use last_N_days.*, or all$"):
+        lookup.query(YOU, "facts", {"window": "last_month"})
 
 
 def test_window_selects_facts_and_log_lines_by_when_they_happened(parts: tuple[Lookup, Store]) -> None:
@@ -267,14 +253,11 @@ def test_window_selects_facts_and_log_lines_by_when_they_happened(parts: tuple[L
     assert lookup.query(YOU, "facts", {"window": "last_7_days"}).count == 0
 
 
-def test_a_query_of_facts_keeps_those_an_article_reads_or_holding_a_word(parts: tuple[Lookup, Store]) -> None:
+def test_a_query_of_facts_about_an_article_keeps_those_it_reads(parts: tuple[Lookup, Store]) -> None:
     lookup, _ = parts
     fact = lookup.query(YOU, "facts", {"record": "memo-1"}).items[0]
-    assert lookup.query(YOU, "facts", {"articles": "articles/projects/apollo.md"}).items == [fact]
-    assert lookup.query(YOU, "facts", {"articles": "projects/vega"}).count == 0
-    assert lookup.query(YOU, "facts", {"about": "moved"}).items == [fact]
-    with pytest.raises(OperationError, match="holds no word to search by"):
-        lookup.query(YOU, "facts", {"about": "to"})
+    assert lookup.query(YOU, "facts", {"about": "articles/projects/apollo.md"}).items == [fact]
+    assert lookup.query(YOU, "facts", {"about": "projects/vega"}).count == 0
 
 
 def test_a_query_that_matches_nothing_says_why(parts: tuple[Lookup, Store]) -> None:

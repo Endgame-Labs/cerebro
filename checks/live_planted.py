@@ -110,7 +110,6 @@ FACTS = ".planted-facts.json"
 WAKE = "daily"
 # the workspace's files source: notes, email and CRM rows as the template reads them
 LOCAL = """kind: files
-window: { behind: all }
 select:
   - glob: "local/crm/**/*.md"
     extract: facts
@@ -260,7 +259,8 @@ def _fact_data(fact: Fact) -> dict[str, Any]:
 
 def _fact(data: dict[str, Any]) -> Fact:
     return Fact(**{**data, "quotes": [Quote(**q) for q in data.get("quotes", [])],
-                   "mentions": [Mention(**m) for m in data.get("mentions", [])]})
+                   "mentions": [Mention(**m) for m in data.get("mentions", [])],
+                   "disputed_by": [_fact(d) for d in data.get("disputed_by", [])]})
 
 
 class Frozen(FakeExtraction):
@@ -284,7 +284,7 @@ def build(case: Case, world: dict[str, Any], root: Path, extraction: Extraction 
     what the setup spent, how many facts it holds, and whether the plant's marker reached a fact."""
     if wrong := dates_hold(case, world):
         raise RuntimeError(f"the dates of {case.id} do not hold: {'; '.join(wrong)}")
-    scaffold.init(root, template="gtm", daily_usd=100, domains=list(world["domains"]), environ=os.environ)
+    scaffold.init(root, template="gtm", extraction_usd=100, compilation_usd=100, domains=list(world["domains"]), environ=os.environ)
     (root / "sources" / "local.yaml").write_text(LOCAL, encoding="utf-8")
     profile = root / "workspace.md"
     profile.write_text(profile.read_text(encoding="utf-8").replace(

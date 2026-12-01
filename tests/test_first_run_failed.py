@@ -65,7 +65,7 @@ def test_a_first_run_where_every_curator_failed_fails_keeps_no_session_and_asks_
         assert workspace.store.state(KEY) is None  # no session, decided or not
         assert in_first_run(workspace)
         assert workspace.store.query("digests") == [] and _articles(root) == []  # nothing built, no article written
-        assert not any(line.startswith(("Nothing to propose", "Nothing approved")) for line in out.lines)
+        assert not any(line.startswith(("Nothing to propose", "Nothing approved")) for line in [*out.lines, *out.ending])
         script.failing = set()  # the key is set: the next run asks the curators again, and they propose
         script.calls = {"things/curator": [by_record("T1")], "parts/curator": []}
         again = run(workspace, choose=Choices.starter, say=said.append)

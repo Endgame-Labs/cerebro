@@ -103,7 +103,7 @@ show at work gets one article here, keyed by their own address as email. Nobody 
 """
 TEAM_ARTICLE = """---
 evidence:
-  - facts: { window: last_90_days }
+  - facts: { about: this, window: last_90_days }
 ---
 
 Write what this colleague did lately and what they owe, from their facts.
@@ -119,7 +119,7 @@ def made(root: Path, fake: bool, teammates: bool) -> None:
     side, then the notes under local/, and with `teammates` the team collection's files."""
     from cerebro import cli
 
-    args = ["init", str(root), "--email", YOU, "--name", NAME, "--daily-usd", "3", "--timezone", "UTC",
+    args = ["init", str(root), "--email", YOU, "--name", NAME, "--extraction-daily-usd", "3", "--compilation-daily-usd", "3", "--timezone", "UTC",
             *(() if fake else ("--template", "gtm"))]
     cli.main(args, standalone_mode=False)
     if not fake:

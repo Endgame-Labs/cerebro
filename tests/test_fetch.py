@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
-from conftest import GTM, Mute
+from conftest import GTM, Mute, reached
 from test_connector_salesforce import ACME, INITECH, ME, FakeOrg, make, seed, sf_id
 
 from cerebro.agent import Agent, Authority, Budget, load_agent
@@ -19,7 +19,7 @@ from cerebro.app import Cerebro, Masked
 from cerebro.connector import Connector, Listing, QuestionError, Record, one_line
 from cerebro.connectors.files import FilesConnector
 from cerebro.connectors.salesforce import QUESTIONS
-from cerebro.curate import Curated, in_scope, run_curator, working_set
+from cerebro.curate import Curated, run_curator, working_set
 from cerebro.evidence import Evidence
 from cerebro.fakes import FakeExtraction, MemoryStore
 from cerebro.fetch import MAX_BYTES, MAX_KEY, MAX_ROWS, MAX_TEXT, NOTE, fetch_tool
@@ -89,7 +89,7 @@ def test_a_curator_asks_the_salesforce_stand_in_admits_two_accounts_and_their_re
     crm = make(org)
     crm.admitted = lambda: [v for who in working_set(store) for v in who.keys.get("salesforce_id", [])]
     acme, globex, task = crm.get(ACME), crm.get(GLOBEX), crm.get(sf_id("00T", 1))
-    assert not in_scope(store, acme) and not in_scope(store, task)
+    assert not reached(store, acme) and not reached(store, task)
     asked: list[dict[str, Any]] = []
 
     def script(tools: dict[str, Callable[..., Any]]) -> None:
@@ -109,27 +109,11 @@ def test_a_curator_asks_the_salesforce_stand_in_admits_two_accounts_and_their_re
     assert asked[0]["note"] == NOTE and asked[0]["count"] == 2
     assert done.admitted == ["accounts/acme-corp", "accounts/northwind-traders"]
 
-    assert in_scope(store, acme) and in_scope(store, task) and not in_scope(store, globex)
+    assert reached(store, acme) and reached(store, task) and not reached(store, globex)
     listed = {r.id for r in crm.list().records}  # the next pass reads what the admits' keys reach, and nothing else
     assert {ACME, NORTHWIND, task.id} <= listed and GLOBEX not in listed and INITECH not in listed
     assert not any("fetch" in note for note in done.notes)
 
-
-
-def test_a_curator_finds_one_note_with_fetch_and_its_admit_by_that_record_reads_that_note_alone(tmp_path: Path) -> None:
-    from cerebro.identity import admitted_from
-
-    files, store = notes(tmp_path, NOTES), MemoryStore()
-    answer = fetch_tool({"notes": files})(source="notes", question="notes", params={"with": "topic"})
-    assert [(r["id"], r["fields"]) for r in answer["rows"]] == [  # the notes themselves, the newest first
-        ("notes/review.md", {"topic": ["apollo", "Borealis"], "date": "2026-11-09"}),
-        ("notes/kickoff.md", {"topic": ["Apollo"], "date": "2026-11-01"})]
-    run = Asking(lambda tools: tools["admit"](
-        article="accounts/apollo-kickoff", frontmatter={"title": "Apollo kickoff"},
-        record={"source": "notes", "id": answer["rows"][1]["id"]}, reason="the kickoff call"))
-    assert curate(store, run, {"notes": files}, tmp_path).admitted == ["accounts/apollo-kickoff"]
-    assert admitted_from(store, files.get("notes/kickoff.md")) == ["accounts/apollo-kickoff"]
-    assert in_scope(store, files.get("notes/kickoff.md")) and not in_scope(store, files.get("notes/review.md"))
 
 
 def test_header_values_gives_the_value_of_the_newest_file_first_whatever_how_many_files_carry_another(
@@ -151,7 +135,7 @@ def test_a_notes_id_goes_whole_however_long_since_an_admit_takes_it(tmp_path: Pa
 def test_a_curator_finds_notes_no_article_reads_with_fetch_and_an_admit_by_a_header_line_reads_every_note_with_it(
         tmp_path: Path) -> None:
     files, store = notes(tmp_path, NOTES), MemoryStore()
-    assert not any(in_scope(store, files.get(id)) for id in NOTES)
+    assert not any(reached(store, files.get(id)) for id in NOTES)
     answer = fetch_tool({"notes": files})(source="notes", question="header_values", params={"word": "Topic"})
     assert [(r["name"], r["keys"], r["fields"]["files"]) for r in answer["rows"]] == [
         ("Apollo", {"topic": ["Apollo"]}, 2), ("Borealis", {"topic": ["Borealis"]}, 1)]
@@ -159,8 +143,8 @@ def test_a_curator_finds_notes_no_article_reads_with_fetch_and_an_admit_by_a_hea
     run = Asking(lambda tools: tools["admit"](article="accounts/apollo", frontmatter={
         "title": "Apollo", "identity": answer["rows"][0]["keys"]}, reason="two notes"))
     assert curate(store, run, {"notes": files}, tmp_path).admitted == ["accounts/apollo"]
-    assert all(in_scope(store, files.get(id)) for id in ("notes/kickoff.md", "notes/review.md"))
-    assert not in_scope(store, files.get("notes/plain.md"))
+    assert all(reached(store, files.get(id)) for id in ("notes/kickoff.md", "notes/review.md"))
+    assert not reached(store, files.get("notes/plain.md"))
 
 
 def test_search_accounts_finds_an_account_by_name_whoever_owns_it() -> None:

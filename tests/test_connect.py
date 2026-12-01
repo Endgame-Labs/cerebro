@@ -286,7 +286,7 @@ def test_linear_signs_in_through_the_browser_and_lists_through_the_mcp_client_af
     monkeypatch.setattr(LinearConnector, "mcp_server", standin.server)
     clock, browser, said = Clock(), Browser(), []
     http = httpx.Client(timeout=5.0)
-    text = "kind: linear\nauth: oauth\nteams: [ENG]\nwindow: { behind: all }\n"
+    text = "kind: linear\nauth: oauth\nteams: [ENG]\ndefault_window: all\n"
     with open_workspace(tmp_path, store, {"work": text}, http=http, clock=clock) as workspace:
         workspace.mcp_open = lambda where: McpClient(replace(where, transport=guarded))
         done = connect(workspace, "work", ask=never, open_browser=browser, say=said.append)

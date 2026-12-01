@@ -1,13 +1,13 @@
 [project]
 name = "cerebro"
-version = "0.1.4"
+version = "0.1.5"
 description = "Builds a wiki from your sources and keeps it current."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.13"
 dependencies = [
     "click==8.5.1",
-    "factoid @ git+https://github.com/Endgame-Labs/factoid@11f649d166cf0a9ab2a3f31a3a1c5655a27fe4c2",  # an integration commit, pinned exactly, until its release
+    "factoid==0.1.34",  # from PyPI, pinned exactly: a release, never the repository's main
     "httpx>=0.28.1",
     "keyring>=25.7.0",
     "markdown-it-py==4.3.0",
@@ -29,9 +29,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/cerebro"]
-
-[tool.hatch.metadata]
-allow-direct-references = true  # the factoid pin names a commit until its release
 
 [dependency-groups]
 dev = [

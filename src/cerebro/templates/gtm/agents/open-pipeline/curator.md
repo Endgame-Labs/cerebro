@@ -1,7 +1,7 @@
 ---
 authority: { admit: false, archive: false, merge: false, split: false }   # what this curator does on its own; a kind set false, or left out, waits for you in cerebro review
-evidence:
-  - query: { from: opportunities, is_closed: false, order_by: close_date }   # the open deals, each with its front matter
+evidence:   # what this curator sifts to find the articles to admit; a change here wakes this curator, not a writer
+  - query: { from: opportunities, is_closed: false, order_by: close_date }   # the open deals, each with its frontmatter
   - query: { from: open-pipeline }                     # the briefs you keep, each with the deal it is about
   - query: { from: open-pipeline, status: archived }   # the briefs archived, each with the deal it is about
 heartbeat: [change, daily]
@@ -16,12 +16,12 @@ person who owns the deal and has a few minutes before working it: where it
 stands, what moves it toward a close, and what stands in its way. Its
 writers draft it from the deal's facts. You only decide which briefs exist.
 
-Your evidence holds every open deal with its front matter, the briefs you
+Your evidence holds every open deal with its frontmatter, the briefs you
 keep and the briefs archived, each brief with the deal it is about.
 
 Admit a brief about each open deal that has none: admit with frontmatter linked
 set to the deal's path and its account's, the deal's name followed by brief as
-the brief's name, such as "Halcyon renewal brief", the reason "an open deal"
+the brief's name, such as "Brindlewick renewal brief", the reason "an open deal"
 with its close date, such as
 "an open deal closing Nov 20 (open deals)". Admit the deals
 that close soonest first, so a run that stops early leaves the later ones

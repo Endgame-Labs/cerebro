@@ -27,7 +27,7 @@ from test_output import DATA, on_a_pty
 
 from cerebro import cli
 from cerebro.app import Cerebro
-from cerebro.budget import BudgetSpent, spent_by_runs
+from cerebro.budget import BudgetSpent
 from cerebro.connect import ConnectError, add_source, answers, need, places, write_source
 from cerebro.connect_screen import (
     ATTENTION,
@@ -49,7 +49,7 @@ from cerebro.errors import CerebroError
 from cerebro.fakes import FakeRewriter
 from cerebro.models import TokenCount
 from cerebro.output import Printer, strip_escapes
-from cerebro.source import SourceFile, Window, read_source
+from cerebro.source import SourceFile, read_source
 
 CHECKS = Path(__file__).resolve().parents[1] / "checks"
 sys.path.insert(0, str(CHECKS))
@@ -99,7 +99,7 @@ class RecordedGithub:
 
 
 def github(repos: list[str] | None = None, server: RecordedGithub | None = None) -> GithubConnector:
-    source = SourceFile(name="code", kind="github", window=Window(), extract="facts",
+    source = SourceFile(name="code", kind="github", extract="facts",
                         settings={"repos": repos or []})
     client = httpx.Client(transport=httpx.MockTransport((server or RecordedGithub()).handle))
     return GithubConnector(source, client=client, token=lambda: "stand-in", base="https://github.test",
@@ -423,7 +423,7 @@ def lay_out_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, server: R
 
     monkeypatch.setattr(cli, "open_workspace", open_workspace)
     root = tmp_path / "team"
-    assert CliRunner().invoke(cli.main, ["init", str(root), "--daily-usd", "1"]).exit_code == 0
+    assert CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1"]).exit_code == 0
     (root / "sources" / "code.yaml").write_text("kind: github\n# what it reads\nrepos:\n  - quillmoor/api\n")
     (root / "sources" / "chat.yaml").write_text("kind: slack\n")
     (root / "sources" / "broken.yaml").write_text("kind: github\nrepos: nope\n")
@@ -791,7 +791,7 @@ def test_a_connectors_question_to_the_model_is_held_to_the_cap_and_its_spend_rec
         workspace.asker = model
         assert workspace.ask_model("slack-channel-grouping", json.dumps({"channels": []})) == "{}"
         assert workspace.ledger.spent(NOW, "extraction") > 0
-        assert spent_by_runs(workspace.store, ["slack-channel-grouping"]) > 0  # recorded under the prompt
+        assert workspace.ledger.spent_by_runs(["slack-channel-grouping"]) > 0  # recorded under the prompt
         workspace.ledger.record("extraction", NOW, workspace.models["extraction"], TokenCount(50_000_000, 0), "spent")
         with pytest.raises(BudgetSpent):
             workspace.ask_model("slack-channel-grouping", json.dumps({"channels": []}))

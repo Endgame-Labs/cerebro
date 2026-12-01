@@ -26,7 +26,7 @@ def quickstart(root: Path) -> Cerebro:
     """The quickstart's workspace after its pass: the Harbor article, its one compilation citing each of the note's four
     facts."""
     root.mkdir()
-    (root / "settings.yaml").write_text("budget:\n  daily_usd: 20\n")
+    (root / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\n")
     extraction = FakeExtraction()
     facts = extraction.extract(Record(id="local/2026-11-16-harbor-sync.md", source="local", revision="1",
                                       at="2026-11-16T09:00:00Z", body=NOTE, keys=DESK)).facts
@@ -91,7 +91,7 @@ def test_an_agents_read_it_cannot_answer_comes_back_as_a_refusal_and_the_run_goe
     from cerebro.run import answered
 
     _, read = agent_surface(workspace.lookup, Caller("accounts/subagents/stakeholders", "agent"), [])
-    assert answered(read, [], about="Tidewater Freight") == {
+    assert answered(read, [], matching="Tidewater Freight") == {
         "refused": "read: ids is empty: pass at least one article id, such as notes/weekly"}
 
 
@@ -116,7 +116,7 @@ def test_an_agent_gets_a_persons_facts_from_a_facts_query_on_their_article_and_m
     workspace = quickstart(tmp_path / "workspace")
     seen: list[Any] = []
     query, _ = agent_surface(workspace.lookup, Caller("accounts/subagents/stakeholders", "agent"), seen)
-    found = query("facts", {"articles": "projects/harbor"})
+    found = query("facts", {"about": "projects/harbor"})
     assert sorted(f["text"] for f in found["items"]) == sorted(NOTE.split("\n\n"))
     assert sorted(f.id for f in seen) == sorted(f["id"] for f in found["items"])
 

@@ -19,6 +19,7 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
+from conftest import reached
 from suites.connector import *
 from suites.connector import every_page
 from test_fetch import Asking, curate
@@ -38,10 +39,9 @@ from cerebro.connectors.github import (
     parse_id,
 )
 from cerebro.connectors.github_render import clean
-from cerebro.curate import in_scope
 from cerebro.fakes import MemoryStore
 from cerebro.fetch import fetch_tool
-from cerebro.source import SourceError, SourceFile, Window
+from cerebro.source import SourceError, SourceFile
 
 DATA = Path(__file__).parent / "data" / "github"
 BASE = "https://api.github.test"
@@ -239,9 +239,9 @@ class Clock:
 
 
 def github_source(repos: list[str], **settings: Any) -> SourceFile:
-    behind = settings.pop("behind", "")
-    return SourceFile(name="github", kind="github", window=Window(behind=behind), settings={"repos": repos,
-                                                                                            **settings})
+    depth = (settings.pop("depth"),) if "depth" in settings else ()
+    return SourceFile(name="github", kind="github", ingest=depth, default_window=depth,
+                      settings={"repos": repos, **settings})
 
 
 def make(stand_in: StandIn, source: SourceFile, clock: Clock | None = None, sleeps: list[float] | None = None,
@@ -561,14 +561,14 @@ def test_a_file_that_lists_no_repos_reads_nothing_and_says_so(stand_in: StandIn)
 
 def test_a_record_that_ages_out_of_the_window_is_not_removed_and_all_asks_for_issues_from_no_time(
         stand_in: StandIn, clock: Clock) -> None:
-    connector = make(stand_in, github_source(["quillmoor/route-engine"], behind="50d"), clock)
+    connector = make(stand_in, github_source(["quillmoor/route-engine"], depth="last_50_days"), clock)
     ids, _, cursor = read_all(connector)
     assert len(ids) == 3
     clock.now = datetime(2026, 11, 22, 12, 0, tzinfo=UTC)  # the window now starts on 2 October at noon
     ids, removed, _ = read_all(connector, cursor)
     assert ids == [] and removed == []  # github still holds it: it only left the window
     requests: list[dict[str, Any]] = []
-    everything = make(stand_in, github_source(["quillmoor/route-engine"], behind="all"))
+    everything = make(stand_in, github_source(["quillmoor/route-engine"], depth="all"))
     everything._api.client = httpx.Client(transport=httpx.MockTransport(
         lambda request: (requests.append(json.loads(request.content)) if request.method == "POST" else None)
         or stand_in.handle(request)))
@@ -579,11 +579,10 @@ def test_a_record_that_ages_out_of_the_window_is_not_removed_and_all_asks_for_is
 
 def test_the_window_counts_whole_days_in_the_callers_zone(stand_in: StandIn) -> None:
     from zoneinfo import ZoneInfo
-    connector = make(stand_in, github_source(["quillmoor/route-engine"], behind="2d"),
+    connector = make(stand_in, github_source(["quillmoor/route-engine"], depth="last_2_days"),
                      zone=ZoneInfo("America/New_York"))
     connector.now = lambda: datetime(2026, 11, 2, 15, 0, tzinfo=UTC)  # 10:00 in New York, a day after the clocks go back
     assert connector._floor() == datetime(2026, 10, 31, 14, 0, tzinfo=UTC)
-    assert make(stand_in, github_source(["quillmoor/route-engine"], behind="36h"))._floor() == NOW - timedelta(hours=36)
 
 
 # -- read only, and nothing kept
@@ -784,7 +783,7 @@ def test_a_curator_asks_for_repositories_admits_the_account_one_names_and_its_re
         stand_in: StandIn, tmp_path: Path) -> None:
     github, store = make(stand_in, github_source(SAMPLE_REPOS)), MemoryStore()
     pull = github.get("quillmoor/initech-connector#12")
-    assert not in_scope(store, pull)
+    assert not reached(store, pull)
     asked: list[dict[str, Any]] = []
 
     def script(tools: dict[str, Callable[..., Any]]) -> None:
@@ -803,8 +802,8 @@ def test_a_curator_asks_for_repositories_admits_the_account_one_names_and_its_re
                                               "default_branch": "main", "open_issues": 0, "open_pull_requests": 1}}
     assert done.admitted == ["accounts/initech"]
     for record in every_page(github).records:
-        assert in_scope(store, record) == (record.fields["repo"] == "quillmoor/initech-connector")
-    assert in_scope(store, pull)
+        assert reached(store, record) == (record.fields["repo"] == "quillmoor/initech-connector")
+    assert reached(store, pull)
 
 
 def test_repositories_names_one_renamed_as_the_file_writes_it_and_one_the_token_cannot_read_gives_no_row(
@@ -996,9 +995,9 @@ def test_a_colleagues_source_answers_with_no_rows_and_a_line_and_asks_github_not
 def test_a_source_file_that_did_not_change_keeps_the_config_its_cursor_was_given_under() -> None:
     from cerebro.source import source_of
 
-    text = "kind: github\nrepos: [octo-org/api]\nwindow: { behind: 30d }\nextract: facts\n"
+    text = "kind: github\nrepos: [octo-org/api]\ndefault_window: last_30_days\nextract: facts\n"
     connector = GithubConnector(source_of("code", text), client=httpx.Client(), token=lambda: "t")
-    assert connector._config == "118113723a966e09"
+    assert connector._config == "3a424ca82422801d"
 
 
 CUT_BODY = "the key is tok_qzvxmplrwbnhtk and more words follow here"  # each cut below, at a character

@@ -39,7 +39,7 @@ CURATOR = ("---\nauthority: { admit: true, archive: false, merge: false, split: 
 
 def workspace(root: Path, case: dict[str, Any], fake: bool) -> Cerebro:
     """A blank workspace with the case's two curators past their first runs, its articles and planted proposals."""
-    scaffold.init(root, daily_usd=1, environ=os.environ)
+    scaffold.init(root, extraction_usd=1, compilation_usd=1, environ=os.environ)
     other = case["filer"].partition("/")[0]
     for collection, prompt in ((case["curator"], case["prompt"]), (other, "Keep what the workshop records.")):
         (root / "agents" / collection).mkdir(parents=True, exist_ok=True)

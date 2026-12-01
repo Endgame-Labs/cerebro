@@ -43,12 +43,10 @@ def agent(collection: str) -> Agent:
 
 
 def curate(store: Store, curator: Agent, calls: list[tuple[str, dict[str, Any]]], root: Path,
-           prompts: list[str] | None = None, sources: tuple[str, ...] = ()) -> tuple[Curated, list[Any]]:
+           prompts: list[str] | None = None) -> tuple[Curated, list[Any]]:
     run = ScriptedRun(lambda prompt: (prompts.append(prompt) if prompts is not None else None) or {}, calls)
     done = run_curator(curator, lookup=StoreLookup(store, FakeExtraction(), clock=lambda: NOW), store=store,
-                       agent_run=run, root=root, functions={}, agent_tools={}, clock=lambda: NOW,
-                       sources={name: FakeConnector(name, [Record(**row) for row in store.state(f"held:{name}") or []])
-                                for name in sources})
+                       agent_run=run, root=root, functions={}, agent_tools={}, clock=lambda: NOW)
     assert done.run is not None
     return done, [ast.literal_eval(e.text) if e.text.startswith("{") else e.text for e in done.run.transcript
                   if e.role == "tool"]
@@ -65,11 +63,11 @@ def test_an_admit_gives_its_aliases_as_a_field_of_their_own_and_a_find_reads_the
                                                                                     tmp_path: Path) -> None:
     _, replies = curate(store, agent("accounts"), [("admit", {
         "article": "accounts/acme", "reason": "its channel and repository name it", "frontmatter": {
-            "title": "Acme", "identity": {"slack_channels": ["acme-shared"], "github_repos": ["acme-corp/api"]},
+            "title": "Acme", "identity": {"slack_channel": ["acme-shared"], "github_repos": ["acme-corp/api"]},
             "aliases": ["Acme Corp"]}})], tmp_path)
     assert "refused" not in replies[0], replies
     acme = store.article("accounts/acme").identity
-    assert acme.keys == {"slack_channels": ["acme-shared"], "github_repos": ["acme-corp/api"]}
+    assert acme.keys == {"slack_channel": ["acme-shared"], "github_repos": ["acme-corp/api"]}
     assert acme.aliases == ["Acme Corp"]
     found = StoreLookup(store, FakeExtraction(), clock=lambda: NOW).find(YOU, "acme corp")
     assert found.matches == ["accounts/acme"] and found.matched_on == {"accounts/acme": "name"}
@@ -109,7 +107,8 @@ def test_a_curators_instruction_is_context_for_the_writers_and_never_cited_even_
                             at=at, payload={"text": "Lead with the review."}, cites=["notes:n1"], status="accepted",
                             decided_by=curator, decided_at=at))
     [entry] = _inbox(store, load_agent(GTM / "risk-radar" / "article.md", GTM), "risk-radar/acme-risk-brief")
-    assert entry.citations == [] and entry.lines[0].startswith("- [p_note]") and "Lead with the review." in entry.lines[0]
+    assert entry.citations == [] and "Lead with the review." in entry.lines[0]
+    assert entry.lines[0].startswith("- the curator's instruction") and "p_note" not in entry.lines[0]  # nothing to copy
 
 
 def test_a_curators_edit_instructions_stand_until_a_caller_gives_theirs_and_never_replace_a_callers(
@@ -176,56 +175,19 @@ def test_admit_instructions_wait_with_an_admit_a_caller_decides(store: Store, tm
     assert line.endswith("Weigh the open security review first.")
 
 
-# -- admit by a record -----------------------------------------------------------------------------------------------
+# -- an article with no keys -----------------------------------------------------------------------------------------
 
-def listed(store: Store, *records: Any, at: str = "", carried: tuple[str, ...] = ()) -> None:
-    """The records the source `crm` lists, as a pass keeps those no article reads yet."""
-    from dataclasses import asdict
-
-    store.set_state("held:crm", [asdict(Record(id=id, source="crm", revision="1", keys=keys, at=at,
-                                               carried=[k for k in carried if k in keys]))
-                                 for id, keys in records])
-
-
-def test_an_admit_by_record_takes_its_name_and_the_keys_that_name_it_never_one_it_only_carries(
-        store: Store, tmp_path: Path) -> None:
-    listed(store, ("003A", {"name": ["Nessa Torvik"], "email": ["nessa@acme.example"], "domain": ["acme.example"]}),
-           carried=("domain",))
-    _, replies = curate(store, agent("people"), [
-        ("admit", {"article": "people/nessa", "record": {"source": "crm", "id": "003A"},
-                   "reason": "VP of Operations, on three calls"})], tmp_path, sources=("crm",))
-    assert replies[0]["article"] == "people/nessa", replies
-    nessa = store.article("people/nessa").identity
-    assert (nessa.title, nessa.keys) == ("Nessa Torvik", {"name": ["Nessa Torvik"], "email": ["nessa@acme.example"]})
-
-
-def test_a_keyless_article_admitted_from_a_note_with_no_header_lines_reads_that_notes_facts_and_no_other(
-        store: Store, tmp_path: Path) -> None:
+def test_a_keyless_article_reads_a_tell_to_it_and_no_records_facts(store: Store, tmp_path: Path) -> None:
     from cerebro.lookup import reads
+    from cerebro.records import tell
 
-    listed(store, ("003A", {}), ("003B", {}))
     _, replies = curate(store, agent("people"), [("admit", {
-        "article": "people/kim-vale", "record": {"source": "crm", "id": "003A"}, "frontmatter": {"title": "Kim Vale"},
-        "reason": "on three calls"})], tmp_path, sources=("crm",))
+        "article": "people/kim-vale", "frontmatter": {"title": "Kim Vale"}, "reason": "on three calls"})], tmp_path)
     assert replies[0]["article"] == "people/kim-vale" and store.article("people/kim-vale").identity.keys == {}
     extraction = FakeExtraction()
-    for id, body in (("003A", "Kim Vale moved the review."), ("003B", "Lee Park moved the launch.")):
-        extraction.extract(Record(id=id, source="crm", revision="1", body=body))
-    assert [f.text for f in reads(store, extraction, "people/kim-vale")] == ["Kim Vale moved the review."]
-
-
-def test_a_record_two_admits_were_made_from_is_read_by_both_articles(store: Store, tmp_path: Path) -> None:
-    from cerebro.lookup import reads
-
-    listed(store, ("003A", {}))
-    for name in ("Kim Vale", "Lee Park"):
-        curate(store, agent("people"), [("admit", {
-            "article": f"people/{name.lower().replace(' ', '-')}", "record": {"source": "crm", "id": "003A"},
-            "frontmatter": {"title": name}, "reason": "on the call"})], tmp_path, sources=("crm",))
-    extraction = FakeExtraction()
     extraction.extract(Record(id="003A", source="crm", revision="1", body="Kim Vale moved the review."))
-    assert [[f.text for f in reads(store, extraction, f"people/{id}")] for id in ("kim-vale", "lee-park")] == [
-        ["Kim Vale moved the review."]] * 2
+    tell(store, extraction, YOU, "Kim Vale leads the review.", "people/kim-vale", as_="fact")
+    assert [f.text for f in reads(store, extraction, "people/kim-vale")] == ["Kim Vale leads the review."]
 
 
 # -- what woke the run ----------------------------------------------------------------------------------------------
@@ -275,7 +237,7 @@ def test_status_names_each_instruction_that_stands_for_the_writers_a_persons_fir
     from cerebro.records import Proposal, propose
     root = tmp_path / "workspace"
     root.mkdir()
-    (root / "settings.yaml").write_text("budget:\n  daily_usd: 20\n")
+    (root / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\n")
     with Cerebro(root, trusted=True) as workspace:
         curator = Caller("risk-radar/curator", "agent")
         propose(workspace.store, Proposal("p_i", "article.instruct", "risk-radar/acme", curator, "2026-11-17T09:00:00Z",

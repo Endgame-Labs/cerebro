@@ -40,7 +40,8 @@ models:
   decision: { provider: fireworks, model: rune }
   compilation: { provider: fireworks, model: glm-5p3, effort: high }
 budget:
-  daily_usd: 20
+  extraction_daily_usd: 20
+  compilation_daily_usd: 20
 """
 
 
@@ -366,8 +367,8 @@ def test_a_context_agents_tools_give_a_notes_facts_and_never_its_text_and_the_ar
 
         query, read = agent_surface(workspace.lookup, Caller("projects/standing", "agent"))
         said = [query("note"), query("note", {"collection": "notes/projects/ship"}), query("note", {"text": text}),
-                query("note", {"matching": "zebra"}), read([record]), read([name]), read([record], about="zebra"),
-                query("facts", {"record": record}), query("facts", {"about": "zebra"})]
+                query("facts", {"matching": "zebra"}), read([record]), read([name]), read([record], matching="zebra"),
+                query("facts", {"record": record}), query("facts", {"about": "projects/standing"})]
         listed = said[0]
         assert listed["count"] == 1 and listed["items"][0]["fields"] == {
             "name": name, "title": "Ship day", "collection": "notes/projects/ship"}

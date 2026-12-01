@@ -7,24 +7,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_held import ALL, CURATOR, PerAgent, hold
+from test_held import ALL, CURATOR, PerAgent
 from test_own_keys import NOW
 
-from cerebro import Cerebro, Record
+from cerebro import Cerebro
 from cerebro.fakes import FakeExtraction, MemoryStore
 from cerebro.held import own_names, same_name
 from cerebro.project import WorkspaceError
 from cerebro.scaffold import set_identity
-
-AT = "2026-11-16T09:00:00Z"
-
-
-def marked(store: MemoryStore, *names: str, more: tuple[Record, ...] = ()) -> None:
-    """A note held as a files source holds it: who on it is the workspace's own, under `ours`."""
-    hold(store, Record(id="notes/kickoff.md", source="notes", revision="1", at=AT,
-                       keys={"attendees": [", ".join(["Ann Ross", *names])]}, fields={"ours": list(names)}),
-         *more, source="notes")
-
 
 # -- names in any script, as file names keep them
 

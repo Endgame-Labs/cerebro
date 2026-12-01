@@ -67,7 +67,7 @@ SAID = (
     "The top request was CSV export.", "CSV export is planned for January.",
     "The go or no-go call stays on 4 December.", "Priya Raman will chair it.",
     "Everyone should bring a one-line status.", "The next review is on 1 December.",
-    "Please lead the article with the go or no-go call.", "The launch channel is #halcyon-launch.",
+    "Please lead the article with the go or no-go call.", "The launch channel is #brindlewick-launch.",
     "Lena Park will post the daily summary there.",
 )
 LONG = " ".join(SAID)
@@ -169,7 +169,7 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")  # the workspace's secrets folder, outside the workspace
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(folder) / "workspace"
-        scaffold.init(root, daily_usd=1, environ=os.environ)
+        scaffold.init(root, extraction_usd=1, compilation_usd=1, environ=os.environ)
         for rel, text in NOTES.items():
             (root / rel).write_text(text, encoding="utf-8")
         (root / "agents" / "projects").mkdir(parents=True)

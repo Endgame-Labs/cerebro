@@ -1,9 +1,8 @@
-"""One live run of the gtm template on real models: `cerebro init --template gtm` in a temporary folder with a daily
-cap of $3, seven short synthetic notes about three invented companies and their people under `local/`, then a first
-run whose lists it approves, then passes until one runs nothing. On a list it plays a person who takes each line the
-model ticked whole, with everything under it, since the questions ask about everything the workspace knows of those
-accounts. Not part of the test suite: it
-calls real models and costs some cents.
+"""One live run of the gtm template on real models: `cerebro init --template gtm` in a temporary folder with a cap of $3
+a day for each job, seven short synthetic notes about three invented companies and their people under `local/`, then a
+first run whose lists it approves, then passes until one runs nothing. On a list it plays a person who takes each line
+the model ticked whole, with everything under it, since the questions ask about everything the workspace knows of those
+accounts. Not part of the test suite: it calls real models and costs some cents.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_gtm.py
 
@@ -78,7 +77,6 @@ def moved(text: str) -> str:
 
 
 LOCAL = """kind: files
-window: { behind: all }
 select:
   - glob: "local/calls/**/*.md"
     extract: facts
@@ -179,7 +177,7 @@ def show(n: int | str, result: PassResult, seconds: float, reasons: list[str]) -
     for key, why in result.failed.items():
         print(f"  failed  {key}: {why}")
         reasons.append(f"pass {n}: {key} failed: {why}")
-    for key, why in result.held.items():  # held for room under the cap: it runs on the next pass
+    for key, why in result.held.items():  # a curator a daily cap kept from starting: it runs on the next pass
         print(f"  held    {key}: {why}")
     for line in result.notices:
         if "with no model" in line:
@@ -419,7 +417,7 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")  # its own, never the person's config folder
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(keep) if keep else Path(folder) / "workspace"
-        scaffold.init(root, template="gtm", daily_usd=3, domains=["ourco.example"], environ=os.environ)
+        scaffold.init(root, template="gtm", extraction_usd=3, compilation_usd=3, domains=["ourco.example"], environ=os.environ)
         if "--decision" in sys.argv:  # another decision model, as provider:model, such as typesafe:jev-1.13.0
             provider, _, model = sys.argv[sys.argv.index("--decision") + 1].partition(":")
             settings = root / "settings.yaml"

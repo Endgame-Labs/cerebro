@@ -39,7 +39,7 @@ def files(root: Path) -> None:
         "---\nsubagents: [risks]\n---\n\nA brief on one account.\n\n# Composing\n\n"
         f"Write the brief from what they returned. Never print {KEY}.\n")
     (root / "agents" / "briefs" / "subagents" / "risks.md").write_text(
-        "---\nevidence:\n  - facts: {}\ntools: [lookup_key]\n---\n\n# Instructions\n\n"
+        "---\nevidence:\n  - facts: { about: this }\ntools: [lookup_key]\n---\n\n# Instructions\n\n"
         f"Draft the risks. The vault entry is {KEY}.\n")
 
 
@@ -180,7 +180,7 @@ def test_a_text_file_or_a_map_key_a_tool_returns_reaches_the_model_masked_and_an
     (root / "agents" / "briefs").mkdir(parents=True)
     (root / "settings.yaml").write_text("timezone: UTC\n")
     (root / "agents" / "briefs" / "article.md").write_text(
-        "---\nevidence:\n  - facts: {}\ntools: [runbook, chart, tokens]\n---\n\n# Instructions\n\nWrite it.\n")
+        "---\nevidence:\n  - facts: { about: this }\ntools: [runbook, chart, tokens]\n---\n\n# Instructions\n\nWrite it.\n")
     with Cerebro(root, trusted=True, extraction=FakeExtraction(), secrets=FakeSecrets({"deploy": KEY}),
                  agent_run=PydanticRun(FunctionModel(reply)), decider=FakeDecider(),
                  apps=[App(name="ops", functions=[runbook, chart, tokens])]) as workspace:

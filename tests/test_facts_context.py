@@ -169,7 +169,7 @@ def test_each_fact_carries_every_key_its_record_holds_and_its_own_id_is_an_entit
 
     record = Record(id="acme-1", source="crm", revision="1", body="Vega signs the plan.\n\nOrion leads the review.",
                     keys={"crm_id": ["acme-1"], "domain": ["acme.example"], "email": ["ada@acme.example"],
-                          "name": ["Acme"]}, links=["opp-7"], carried=["email"], fields={"stage": "open"})
+                          "name": ["Acme"]}, links=["opp-7"], fields={"stage": "open"})
     layer = handler(tmp_path, ScriptedModels())
     with layer.app.active():
         namesake = Entity.create("Acme")  # another thing of that name, with no key
@@ -186,6 +186,16 @@ def test_each_fact_carries_every_key_its_record_holds_and_its_own_id_is_an_entit
                          keys={"domain": ["acme.example"]}, links=["opp-8"]))
     with layer.app.active() as app:
         assert not app.store.query("select 1 from entity_keys where value = ?", ("opp-8",))  # no own id, no link
+    layer.close()
+
+
+def test_the_facts_of_a_record_with_no_name_of_its_own_are_found_by_its_own_key(tmp_path: Path) -> None:
+    layer = handler(tmp_path, ScriptedModels())
+    facts = {f.id for f in layer.extract(Record(id="c1:1700", source="chat", revision="1", body="Vega ships the parts.",
+                                                keys={"thread": ["c1:1700"], "room": ["c1"]})).facts}
+    with layer.app.active() as app:
+        found = app.store.entity_by_key("thread", "c1:1700")
+        assert facts and found is not None and {f.id for f in app.entity_facts(app.load_entity(found))} == facts
     layer.close()
 
 

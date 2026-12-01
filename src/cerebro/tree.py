@@ -47,7 +47,6 @@ class Row:
     name: str
     reason: str = ""
     keys: dict[str, list[str]] = field(default_factory=dict)
-    record: dict[str, str] | None = None
     path: str = ""
     linked: list[str] = field(default_factory=list)
     offered: bool = False  # left unticked on an earlier list, so it starts unticked

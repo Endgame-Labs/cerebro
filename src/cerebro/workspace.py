@@ -51,8 +51,8 @@ class Workspace:
     def query(self, caller: Caller, source: str, filters: dict[str, Any] | None = None, **options: Any) -> QueryResult:
         return self._lookup.query(caller, source, filters, **options)
 
-    def read(self, caller: Caller, ids: list[str] | str, about: str | None = None) -> ReadResult:
-        return self._lookup.read(caller, ids, about)
+    def read(self, caller: Caller, ids: list[str] | str, matching: str | None = None) -> ReadResult:
+        return self._lookup.read(caller, ids, matching)
 
     def tell(self, caller: Caller, text: str, target: str | None = None, as_: str | None = None,
              kind: str | None = None) -> TellResult:

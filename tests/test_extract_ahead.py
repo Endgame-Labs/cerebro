@@ -127,14 +127,15 @@ def test_many_records_at_a_width_lose_no_fact_and_keep_none_twice(tmp_path: Path
 
 def test_what_calls_ahead_bill_is_in_the_ledger_the_moment_each_ends_whether_or_not_its_record_lands(
         tmp_path: Path) -> None:
-    from cerebro.runner import _Early, ahead_of
+    from cerebro.reach import reach_of
+    from cerebro.runner import _Early, _Listed
 
     workspace, connector = _workspace(tmp_path / "ws", 4, 4)
     with workspace:
         slow_models.install(workspace, 0.01)
-        early = _Early(workspace, connector)
-        early.ahead(_records(4), 0, ahead_of(workspace))
-        asked = sorted(early.started)
+        early = _Early(workspace)
+        early.ahead([(record, _Listed(connector)) for record in _records(4)], reach_of(workspace))
+        asked = sorted(id for _, id in early.started)
         for _, calls in early.started.values():
             calls.exception()
         seen = sorted({r.data["run"] for r in workspace.store.rows("spend")})  # before any record's turn
@@ -144,19 +145,42 @@ def test_what_calls_ahead_bill_is_in_the_ledger_the_moment_each_ends_whether_or_
 
 def test_no_call_is_asked_ahead_once_the_cap_is_met(tmp_path: Path) -> None:
     from cerebro.models import TokenCount
-    from cerebro.runner import _Early, ahead_of
+    from cerebro.reach import reach_of
+    from cerebro.runner import _Early, _Listed
 
     workspace, connector = _workspace(tmp_path / "ws", 4, 4, "budget: { extraction_daily_usd: 0.01 }\n")
     with workspace:
         calls = slow_models.install(workspace, 0.01)
         workspace.ledger.record("extraction", workspace.clock(), workspace.models["extraction"],
                                 TokenCount(1_000_000, 0), "before")
-        early = _Early(workspace, connector)
-        early.ahead(_records(4), 0, ahead_of(workspace))
+        early = _Early(workspace)
+        early.ahead([(record, _Listed(connector)) for record in _records(4)], reach_of(workspace))
         for _, asked in early.started.values():
             asked.exception()
         early.close()
     assert calls["n"] == 0
+
+
+@pytest.mark.parametrize("read", ["text", "fields", "tell"])
+def test_once_the_cap_is_met_mid_record_no_further_call_of_its_extraction_starts(tmp_path: Path, read: str) -> None:
+    """Each call of a record's extraction is checked before it starts, as calls asked ahead are: its text's and its
+    fields' at a pass's turn, where the record then waits, and a tell's, which the cap then refuses."""
+    from cerebro.budget import BudgetSpent, Metered
+
+    workspace, connector = _workspace(tmp_path / "ws", 1, 1, "budget: { extraction_daily_usd: 0.000000001 }\n")
+    record = _records(1)[0]
+    if read == "fields":  # its source extracts it into records, so its fields alone are read
+        connector.add(replace(record, revision="2", extract="records", fields={"stage": "open", "size": "large"}))
+    with workspace:
+        calls = slow_models.install(workspace, 0)
+        if read == "tell":
+            metered = Metered(workspace.extraction, workspace.ledger, workspace.models["extraction"], workspace.clock)
+            with pytest.raises(BudgetSpent):
+                metered.extract(record)
+        else:
+            result = run_pass(workspace, agents=False)
+            assert (result.unread, result.failed, result.extracted) == ({"notes": 1}, {}, 0), result.failed
+    assert calls["n"] == 1, calls  # the first call met the cap, and Factoid asks it alone
 
 
 def _sized(n: int, lines: int, at: str) -> Record:
@@ -187,9 +211,10 @@ def test_records_asked_ahead_never_run_further_ahead_than_the_width(tmp_path: Pa
     most = [0]
     real = _Early.ahead
 
-    def ahead(self: Any, going: list[Record], at: int, context: Any) -> None:
-        real(self, going, at, context)
-        most[0] = max([most[0], *(self.order[id] - at for id in self.started)])
+    def ahead(self: Any, upcoming: list[Any], context: Any) -> None:
+        real(self, upcoming, context)
+        order = {(listed.connector.name, record.id): n + 1 for n, (record, listed) in enumerate(upcoming)}
+        most[0] = max([most[0], *(order.get(key, 0) for key in self.started)])  # the one at its turn: 0
 
     monkeypatch.setattr(_Early, "ahead", ahead)
     workspace, _ = _workspace(tmp_path / "ws", 20, 3)
@@ -301,7 +326,7 @@ def test_the_daily_cap_is_met_at_what_the_models_really_cost(tmp_path: Path) -> 
     read, priced, _, _ = run("free")
     real = sum(priced.values())
     cap = round(real * 1.1, 6)
-    capped, _, kept, rows = run("capped", f"budget: {{ daily_usd: {cap} }}\n")
+    capped, _, kept, rows = run("capped", f"budget: {{ extraction_daily_usd: {cap} }}\n")
     assert read == capped == 12  # every record is extracted under a cap just over what the calls cost
     assert round(sum(kept.values()), 9) == round(real, 9)
     assert not [row for row in rows if row.get("unpriced")]  # nothing Factoid spent counts $0 under the cap

@@ -1,8 +1,8 @@
-"""One live run of the gtm accounts curator on real models, to see that it gives accounts the keys its sources issue: a gtm
-workspace in a temporary folder with a daily cap of $1, three accounts already in the working set, one of them with a
-wrong channel, the curator's admits landing on its own, and stand-in
-Slack, GitHub and Linear sources that answer fetch from made-up rows. Nothing outside this machine is contacted but the
-models. Not part of the test suite: it calls real models and costs some cents.
+"""One live run of the gtm accounts curator on real models, to see that it gives accounts the keys its sources issue: a
+gtm workspace in a temporary folder with a cap of $1 a day for each job, three accounts already in the working set, one
+of them with a wrong channel, the curator's admits landing on its own, and stand-in Slack, GitHub and Linear sources
+that answer fetch from made-up rows. Nothing outside this machine is contacted but the models. Not part of the test
+suite: it calls real models and costs some cents.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_keys.py
 
@@ -56,8 +56,8 @@ PROJECTS = [  # name, description, the account it belongs to or ""
     ("Pellucid onboarding", "Getting the Pellucid Bio lab live on the platform", "accounts/pellucid-bio"),
     ("Q3 infra", "Database upgrades and the new build cache", ""),
 ]
-KEYS = ("slack_channels", "github_repos", "linear_projects", "linear_issues")
-WRONG = ("accounts/halvorsen-marine", "slack_channels", "C03RAND")  # the random channel, on an account from the start
+KEYS = ("slack_channel", "github_repos", "linear_projects", "linear_issues")
+WRONG = ("accounts/halvorsen-marine", "slack_channel", "C03RAND")  # the random channel, on an account from the start
 
 
 def standin(name: str, kind: Any, rows: dict[str, list[Record]]) -> FakeConnector:
@@ -80,7 +80,7 @@ def sources() -> list[FakeConnector]:
 
     return [
         standin("slack", slack, {"channels": [
-            row(id, "slack_channels", [id, name], name=name, topic=topic, purpose=purpose, shared=False)
+            row(id, "slack_channel", [id, name], name=name, topic=topic, purpose=purpose, shared=False)
             for id, name, topic, purpose, _ in CHANNELS]}),
         standin("github", github, {"repositories": [
             row(repo, "github_repos", [repo], name=repo, description=text, archived=False)
@@ -96,7 +96,7 @@ def expected() -> dict[tuple[str, str], set[str]]:
     want: dict[tuple[str, str], set[str]] = {}
     for id, name, _, _, account in CHANNELS:
         if account:
-            want[(account, "slack_channels:" + id)] = {id.casefold(), name.casefold()}
+            want[(account, "slack_channel:" + id)] = {id.casefold(), name.casefold()}
     for repo, _, accounts in REPOS:
         for account in accounts:
             want[(account, "github_repos:" + repo)] = {repo.casefold()}
@@ -126,7 +126,7 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")  # its own, never the person's config folder
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(folder) / "workspace"
-        scaffold.init(root, template="gtm", daily_usd=1, domains=["ourco.example"], environ=os.environ)
+        scaffold.init(root, template="gtm", extraction_usd=1, compilation_usd=1, domains=["ourco.example"], environ=os.environ)
         for collection in (root / "agents").iterdir():
             if collection.name != "accounts":
                 shutil.rmtree(collection)

@@ -16,10 +16,8 @@ from conftest import keyed
 
 import cerebro.app
 from cerebro import Cerebro, cli
-from cerebro.article import Identity
 from cerebro.cli import main
 from cerebro.connector import Record
-from cerebro.curate import FIRST_RUN_KEY
 from cerebro.fakes import FakeChanges, FakeConnector, FakeExtraction, FakeSecrets, ScriptedRun
 from cerebro.runner import CHECKED, FULL
 
@@ -84,7 +82,8 @@ def _check(root: Path, *args: str) -> Result:
 def _kept(root: Path, name: str) -> dict[str, Any]:
     with Cerebro(root) as workspace:
         return {key: workspace.store.state(key) for key in
-                (f"cursor:{name}", CHECKED + name, FULL + name, f"held:{name}", f"failed:{name}")}
+                (f"cursor:{name}", CHECKED + name, FULL + name, f"failed:{name}")} | {
+                    "unread": list(workspace.store.unread(name))}
 
 
 def test_check_lists_and_gets_a_files_source_with_no_model_and_keeps_nothing(tmp_path: Path) -> None:
@@ -92,13 +91,13 @@ def test_check_lists_and_gets_a_files_source_with_no_model_and_keeps_nothing(tmp
     before = _kept(root, "notes")
     done = _check(root, "notes")
     assert done.exit_code == 0, done.output
-    assert done.output.splitlines()[1:] == [
-        "listed    notes: 2 records from all of its history",
+    assert done.output.splitlines()[1].startswith("listed    notes: 2 records from ")
+    assert done.output.splitlines()[2:] == [
         "record    notes/kickoff.md  facts  for the next pass",
         "record    notes/sub/old.md  facts  for the next pass",
         ("waiting   2 records wait for the next pass: cerebro serve --once or cerebro distill --source notes takes "
          "them in")]
-    assert _kept(root, "notes") == before == dict.fromkeys(before)
+    assert _kept(root, "notes") == before == dict.fromkeys(before) | {"unread": []}
     assert not (root / "articles").exists()
     with Cerebro(root, extraction=FakeExtraction()) as workspace:  # the next pass still takes in both
         assert workspace.run_once(agents=False).read == 2
@@ -118,7 +117,7 @@ def test_check_lists_from_the_cursor_the_last_pass_kept_so_it_shows_what_waits(t
          "it in")]
     whole = _check(root, "notes", "--all")
     assert whole.exit_code == 0, whole.output
-    assert whole.output.splitlines()[1] == "listed    notes: 3 records from all of its history"
+    assert whole.output.splitlines()[1].startswith("listed    notes: 3 records from ")  # not from the cursor
     assert whole.output.splitlines()[-1] == ("found     3 records in the whole window, of which the next pass takes "
                                              "in only what changed since the cursor it kept: check without --all "
                                              "to see those")
@@ -373,7 +372,7 @@ def _never_got(name: str, extract: str) -> Counting:
     return Refusing(name, [Record(id="r0", source=name, revision="1", keys=ATLAS, extract=extract)])
 
 
-@pytest.mark.parametrize("extract", ["none", "records"])
+@pytest.mark.parametrize("extract", ["records"])
 def test_a_record_the_pass_reads_nothing_of_is_not_got_and_is_said_to_be_unread(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extract: str) -> None:
     root = _workspace(tmp_path / "w")
@@ -387,18 +386,9 @@ def test_a_record_the_pass_reads_nothing_of_is_not_got_and_is_said_to_be_unread(
         (f"record    r0  {extract}  for the next pass, which reads its fields alone, none of its text: its source "
          f"extracts it into {extract}"),
         ("unread    1 record: the next pass reads none of its text, only its fields, as its source extracts into "
-         "records or none")]
+         "records")]
     with Cerebro(root, connectors=[source], extraction=FakeExtraction()) as workspace:
         assert workspace.run_once(agents=False).read == 0 and source.got == []
-
-
-def test_an_extract_none_files_source_is_not_said_to_be_taken_in(tmp_path: Path) -> None:
-    root = _workspace(tmp_path / "w", {"logs": 'kind: files\nselect:\n  - glob: "logs/**/*.md"\n    extract: none\n'},
-                      {"logs/a.md": "Date: 2026-11-02\nProject: Atlas\n\nA line.\n"})
-    done = _check(root, "logs")
-    assert done.exit_code == 0, done.output
-    assert "takes it in" not in done.output and "record    logs/a.md  none  for the next pass, which reads its " \
-        "fields alone, none of its text: its source extracts it into none" in done.output.splitlines()
 
 
 def test_a_retried_record_the_source_says_is_gone_is_dropped_as_the_pass_drops_it(tmp_path: Path) -> None:
@@ -428,48 +418,28 @@ def test_a_retried_record_the_source_says_is_gone_is_dropped_as_the_pass_drops_i
 CURATOR = {"agents/things/curator.md": "---\nauthority: { admit: true, archive: true, merge: true, split: true }\n---\nKeep things.\n"}
 
 
-def test_a_record_no_article_reads_is_not_named_and_once_an_article_has_its_key_it_is_taken_in(
-        tmp_path: Path) -> None:
-
-    root = _workspace(tmp_path / "w", NOTES, {"notes/beta.md": "Date: 2026-11-02\nTopic: beta\n\nBeta shipped.\n"})
+def test_a_record_nothing_reaches_is_not_named_and_once_a_line_reaches_it_it_is_taken_in(tmp_path: Path) -> None:
+    root = _workspace(tmp_path / "w", {"notes": NOTES["notes"] + "ingest: none\n"},
+                      {"notes/beta.md": "Date: 2026-11-02\nTopic: beta\n\nBeta shipped.\n"})
     before = _check(root, "notes")
     assert before.exit_code == 0, before.output
-    assert before.output.splitlines()[1:] == [
-        "listed    notes: 1 record from all of its history",
-        "waiting   none: the next pass has nothing of notes to take in"]
+    assert before.output.splitlines()[1].startswith("listed    notes: 1 record from ")
+    assert before.output.splitlines()[2:] == ["waiting   none: the next pass has nothing of notes to take in"]
     with Cerebro(root, extraction=FakeExtraction()) as workspace:
         first = workspace.run_once(agents=False)
-        assert first.read == 0 and [r["id"] for r in workspace.store.state("held:notes")] == ["notes/beta.md"]
-        workspace.store.create(Identity("things/beta", "things", "Beta", {"topic": ["beta"]}))
-    held = _kept(root, "notes")["held:notes"]
+        assert first.read == 0 and [r.id for r in workspace.store.unread("notes")] == ["notes/beta.md"]
+    (root / "agents" / "things").mkdir(parents=True)
+    (root / "agents" / "things" / "beta.md").write_text(
+        "---\nevidence:\n  - facts: { about: { topic: beta } }\n---\n\n# Output\n\n## Summary\n")
     after = _check(root, "notes")
     assert after.exit_code == 0, after.output
     assert after.output.splitlines()[1:] == [
         "listed    notes: 0 records new or changed since the cursor the last pass kept",
-        "record    notes/beta.md  facts  for the next pass, which held it until now",
+        "record    notes/beta.md  facts  for the next pass, which left it unread until now",
         ("waiting   1 record waits for the next pass: cerebro serve --once or cerebro distill --source notes takes "
          "it in")]
-    assert _kept(root, "notes")["held:notes"] == held
     with Cerebro(root, extraction=FakeExtraction()) as workspace:
         assert workspace.run_once(agents=False).read == 1
-
-
-def test_a_record_the_first_run_holds_is_said_to_wait_for_its_list(tmp_path: Path) -> None:
-
-    root = _workspace(tmp_path / "w", NOTES, FILES)
-    with Cerebro(root) as workspace:
-        workspace.store.set_state(FIRST_RUN_KEY, {"status": "proposing"})
-        workspace.store.set_state("held:notes", [{"id": "notes/kickoff.md", "source": "notes", "revision": "1",
-                                                  "extract": "facts", "listed_at": "2026-11-01T00:00:00+00:00"}])
-    done = _check(root, "notes")
-    assert done.exit_code == 0, done.output
-    lines = done.output.splitlines()
-    assert ("record    notes/kickoff.md  facts  held: the first run holds it until its list is decided"
-            in lines), done.output
-    assert lines[-2:] == [
-        "waiting   1 record waits for the next pass: cerebro distill --source notes takes it in",
-        ("first run cerebro serve --once runs the workspace's first run instead, so each record is held: it is "
-         "taken in only once the first run's list is decided")]
 
 
 def test_every_line_is_masked_the_workspace_line_and_a_refusal_included(tmp_path: Path,
@@ -486,20 +456,19 @@ def test_every_line_is_masked_the_workspace_line_and_a_refusal_included(tmp_path
         assert done.output.splitlines()[-1].startswith(f"Error: sources/{name}.yaml ") and "[secret]" in done.output
 
 
-# Each span in words: "all" as all of its history, a span in days by its count of days, and any other span as written.
-WINDOW_WORDS = [("all", "all of its history"), ("1d", "the last day"), ("30d", "the last 30 days"),
-              ("90d", "the last 90 days"), ("36h", "the last 36h"), ("24h", "the last 24h"), ("48h", "the last 48h"),
-              ("720h", "the last 720h"), ("90m", "the last 90m"), ("1m", "the last 1m"), ("45s", "the last 45s"),
-              ("", "all of its history")]
-
-
-@pytest.mark.parametrize(("behind", "words"), WINDOW_WORDS)
-def test_a_check_says_the_window_it_listed_in_days_or_as_written(tmp_path: Path, behind: str, words: str) -> None:
-    window = f"window: {{ behind: {behind} }}\n" if behind else ""
-    root = _workspace(tmp_path / "w", {"notes": f"kind: files\n{window}select:\n  - glob: \"notes/*.md\"\n"})
+@pytest.mark.parametrize(("lines", "said"), [
+    ("", "all of its history (ingest: all, default_window: all)"),
+    ("ingest: none\ndefault_window: last_30_days\n",
+     "last_365_days (ingest: none, default_window: last_30_days)"),  # a range inside another sets nothing
+    ("ingest: [last_7_days, next_7_days]\ndefault_window: last_30_days\n",
+     "next_7_days and last_365_days (ingest: [last_7_days, next_7_days], default_window: last_30_days)")])
+def test_a_check_says_how_far_it_listed_what_its_source_reads_unasked_and_how_far_a_line_with_no_window_reaches(
+        tmp_path: Path, lines: str, said: str) -> None:
+    year = {"agents/things/year.md": "---\nevidence:\n  - facts: { window: last_365_days }\n---\n\n# Output\n\n## Summary\n"}
+    root = _workspace(tmp_path / "w", {"notes": f"kind: files\n{lines}select:\n  - glob: \"notes/*.md\"\n"}, year)
     done = _check(root, "notes")
     assert done.exit_code == 0, done.output
-    assert done.output.splitlines()[1] == f"listed    notes: 0 records from {words}"
+    assert done.output.splitlines()[1] == f"listed    notes: 0 records from {said}"
 
 
 @pytest.mark.parametrize("proposes", [True, False])
@@ -511,7 +480,6 @@ def test_in_a_first_run_not_begun_the_check_says_serve_once_takes_records_in_onl
                                                            "things/alder.md": "Date: 2026-11-02\nProject: Atlas\n\nAlder.\n"},
                       atlas=False)
     admit = [("admit", {"article": "things/alder", "frontmatter": {"title": "Alder"},
-                        "record": {"source": "things", "id": "things/alder.md"},
                         "reason": "It names a launch. (notes)"})]
     extraction = FakeExtraction()
     monkeypatch.setattr(cli, "open_workspace", lambda folder: Cerebro(
@@ -519,80 +487,15 @@ def test_in_a_first_run_not_begun_the_check_says_serve_once_takes_records_in_onl
     done = _check(root, "notes")
     assert done.exit_code == 0, done.output
     assert done.output.splitlines()[-2:] == [
-        "waiting   none: the next pass has nothing of notes to take in",
-        ("first run cerebro serve --once runs the workspace's first run instead, so each record is held: it is "
-         "taken in only once the first run's list is decided")]
+        "waiting   none: the next pass has nothing of notes to take in",  # both are older than the preview
+        ("first run cerebro serve --once runs the workspace's first run instead, which reads only its preview days "
+         "until its list is decided")]
     once = CliRunner().invoke(main, ["serve", "--once", "--workspace", str(root)])
     read = {fact.record for fact in extraction.facts()} & {"notes/kickoff.md", "notes/sub/old.md"}
-    if proposes:  # the list waits for a person, and serve --once took in neither
-        assert once.exit_code == 2 and not read, once.output
-    else:  # a list with nothing to decide is decided at once, and no article has their key, so no pass reads them
-        again = CliRunner().invoke(main, ["serve", "--once", "--workspace", str(root)])
-        read = {fact.record for fact in extraction.facts()} & {"notes/kickoff.md", "notes/sub/old.md"}
-        assert once.exit_code == again.exit_code == 0 and not read, once.output + again.output
-
-
-def test_the_window_of_a_source_whose_file_names_none_is_the_one_the_source_says_it_reads(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from cerebro.source import SourceFile
-
-    root = _workspace(tmp_path / "w")
-    (root / "sources" / "things.yaml").write_text("kind: database\n")
-    source = FakeConnector("things", [Record(id="r0", source="things", revision="1", keys=ATLAS, body="text")])
-    monkeypatch.setattr(cli, "open_workspace", lambda folder: Cerebro(root, connectors=[source]))
-    assert _check(root, "things").output.splitlines()[1] == "listed    things: 1 record from the last 90 days"
-    monkeypatch.setattr(SourceFile, "behind_default", lambda self: "all")  # a source that reads all of its history
-    assert _check(root, "things").output.splitlines()[1] == "listed    things: 1 record from all of its history"
-
-
-MCP_LIST = ('kind: mcp\ncommand: rows-server\nbinding:\n  list:\n    tool: execute_sql\n    args: {{ query: "{query}" }}\n'
-            '    id: "$.rows[*].id"\n  get:\n    tool: execute_sql\n    args: {{ query: "select * from rows where id = '
-            "'{{id}}'\" }}\n")
-
-
-@pytest.mark.parametrize(("kind", "settings", "words"), [
-    ("files", {}, "all"),
-    ("mcp", {"binding": {"list": {"tool": "t", "args": {"query": "select id from rows"}}}}, "all"),
-    ("mcp", {"binding": {"list": {"tool": "t", "args": {"query": "updated_at > '{since}'"}}}}, "90d"),
-    ("mcp", {"binding": "contract"}, "90d"),
-    *[(kind, {}, "90d") for kind in ("calendar", "database", "github", "gmail", "gong", "granola", "linear",
-                                     "salesforce", "slack")],
-])
-def test_the_window_a_source_reads_when_its_file_names_none_is_its_kinds_default(
-        kind: str, settings: dict[str, Any], words: str) -> None:
-    from cerebro.connectors import KINDS
-    from cerebro.source import SourceFile
-
-    assert kind in KINDS
-    assert SourceFile("things", kind, settings=settings).behind_default() == words
-
-
-@pytest.mark.parametrize(("query", "words"), [("select id from rows", "all of its history"),
-                                              ("select id from rows where updated_at > '{since}'", "the last 90 days")])
-def test_an_mcp_source_whose_listing_never_names_since_is_said_to_read_all_of_its_history(
-        query: str, words: str, tmp_path: Path) -> None:
-    from types import SimpleNamespace
-
-    from cerebro.sources_check import _since
-
-    root = _workspace(tmp_path / "w", {"rows": MCP_LIST.format(query=query)})
-    assert _since(SimpleNamespace(root=root), "rows", None) == f"from {words}"  # type: ignore[arg-type]
-
-
-@pytest.mark.parametrize(("window", "cursor", "words"), [
-    ("", None, "from the next 14 days and the last 90 days"),
-    ("window: { behind: all, ahead: 30d }\n", None, "from the next 30 days and all the past"),
-    ("window: { behind: 30d, ahead: 1d }\n", None, "from the next day and the last 30 days"),
-    ("", "a-cursor", "new or changed since the cursor the last pass kept, from the next 14 days and the last 90 days"),
-])
-def test_a_calendars_window_is_said_forward_and_back(
-        window: str, cursor: str | None, words: str, tmp_path: Path) -> None:
-    from types import SimpleNamespace
-
-    from cerebro.sources_check import _since
-
-    root = _workspace(tmp_path / "w", {"team": "kind: calendar\n" + window})
-    assert _since(SimpleNamespace(root=root), "team", cursor) == words  # type: ignore[arg-type]
+    assert once.exit_code == (2 if proposes else 0) and not read, once.output  # both past the preview
+    if not proposes:  # a list with nothing to decide is built at once, and the next pass reads what the source declares
+        assert CliRunner().invoke(main, ["serve", "--once", "--workspace", str(root)]).exit_code == 0
+        assert {fact.record for fact in extraction.facts()} >= {"notes/kickoff.md", "notes/sub/old.md"}
 
 
 def test_the_check_lists_a_calendars_meeting_ahead_of_now_as_its_window_line_says(
@@ -614,5 +517,5 @@ def test_the_check_lists_a_calendars_meeting_ahead_of_now_as_its_window_line_say
                                ours=Ours((me,), ("vandelay.example",)))
     monkeypatch.setattr(cli, "open_workspace", lambda folder: Cerebro(root, connectors=[source], clock=lambda: now))
     lines = _check(root, "team").output.splitlines()
-    assert lines[1] == "listed    team: 2 records from the next 14 days and the last 90 days", lines
+    assert lines[1].startswith("listed    team: 2 records from ") and "next_14_days" in lines[1], lines
     assert [line.split()[1] for line in lines if line.startswith("record    ")] == ["ahead", "behind"], lines

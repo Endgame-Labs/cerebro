@@ -182,12 +182,8 @@ def test_the_evaluation_layer_stops_at_its_cap_and_the_rest_of_the_run_says_why(
     assert other_day.calls == 4 and other_day.stopped == ""
 
 
-def test_the_workspaces_cap_on_all_spend_and_an_unpriced_model_stop_the_judge_too() -> None:
+def test_an_unpriced_model_stops_the_judge_under_a_cap_and_runs_with_none() -> None:
     suite = load(DATA / "questions.yaml")
-    full = ledger(Caps(total=1.0))
-    full.store.append(LOG, {"day": "2026-11-17", "layer": "compilation", "usd": 1.0})
-    report = run(stand_in(), suite, decider=Priced(), model=RUNE, ledger=full, cap_usd=None, clock=lambda: NOW)
-    assert report.stopped.startswith("model calls spent $1.00 of the $1 daily cap on 2026-11-17") and report.calls == 0
     odd = ModelSpec("fireworks", "no-such-model", job="decision")
     unpriced = run(stand_in(), suite, decider=Priced(), model=odd, ledger=ledger(), clock=lambda: NOW)
     assert unpriced.stopped.startswith("fireworks model no-such-model has no known price") and unpriced.calls == 0
@@ -450,10 +446,9 @@ def test_a_query_takes_its_filters_and_reads_its_top_articles_and_says_when_it_r
     assert report.scored[0].read == ["projects/brightpine"] and report.score == 1.0
     both = run(stand_in(), replace(suite, probes=[replace(open_only, filters={}, top=2)]), clock=lambda: NOW)
     assert len(both.scored[0].read) == 2
-    none = run(stand_in(), replace(suite, probes=[replace(open_only, matching="pricing", filters={})]),
-               clock=lambda: NOW)
-    assert none.scored[0].misses[0].why == ("query of projects read no article: matching 'pricing' matched none of "
-                                            "the 3 articles of projects: try other words, or fewer filters")
+    none = run(stand_in(), replace(suite, probes=[replace(open_only, filters={"stage": "won"})]), clock=lambda: NOW)
+    assert none.scored[0].misses[0].why.startswith("query of projects read no article: no article of projects holds "
+                                                   "stage: won")
     missing = run(stand_in(), replace(suite, probes=[replace(suite.probes[4], target=["projects/nope"])]),
                   clock=lambda: NOW)
     assert missing.scored[0].misses[0].why == "read projects/nope gave no article: missing projects/nope"

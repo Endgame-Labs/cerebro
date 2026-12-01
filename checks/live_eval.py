@@ -25,7 +25,7 @@ SUITE = """\
 context: A launch the workspace's notes describe, for an eval of its article.
 questions:
   - id: launch-date
-    ask: When does the Halcyon launch happen now?
+    ask: When does the Brindlewick launch happen now?
     read: projects/launch
     expect:
       article: projects/launch
@@ -71,7 +71,7 @@ def main() -> int:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")
         os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
         root = Path(folder) / "workspace"
-        scaffold.init(root, daily_usd=1, environ=os.environ)
+        scaffold.init(root, extraction_usd=1, compilation_usd=1, environ=os.environ)
         for rel, text in NOTES.items():
             (root / rel).write_text(text, encoding="utf-8")
         (root / "agents" / "projects").mkdir(parents=True)

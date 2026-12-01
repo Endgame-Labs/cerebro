@@ -123,7 +123,7 @@ def test_a_told_merge_names_the_other_article_and_a_told_split_of_a_merged_path_
     assert (row.status, row.payload, row.applied) == ("accepted", {"with": "projects/vega"}, {})
     carry_out(store, tmp_path, "merge", article="projects/apollo", other="projects/vega", proposals=merged.proposals,
               frontmatter={"identity": {"code": ["apollo", "vega"]}})
-    assert store.bound("code", "vega") == ["projects/apollo"]
+    assert store.article("projects/apollo").identity.keys["code"] == ["apollo", "vega"]
     assert store.article("projects/vega").identity.status == "merged"
     split = tell(store, None, YOU, "Split it back out.", "projects/vega", kind="split", clock=clock)
     assert proposals(store)[-1].payload == {"text": "Split it back out."}
@@ -131,7 +131,7 @@ def test_a_told_merge_names_the_other_article_and_a_told_split_of_a_merged_path_
               frontmatter={"identity": {"code": ["apollo"]}},
               into=[{"article": "projects/vega", "frontmatter": {"identity": {"code": ["vega"]}}}])
     assert store.article("projects/vega").identity.status == "active"
-    assert store.bound("code", "vega") == ["projects/vega"]
+    assert store.article("projects/vega").identity.keys["code"] == ["vega"]
 
 
 def test_who_is_asking_decides_what_they_may_do_and_a_refused_tell_leaves_nothing(store: Store) -> None:
@@ -256,12 +256,12 @@ def test_a_caller_takes_back_a_fact_whatever_its_status_but_retracted(store: Sto
     assert facts.facts(ids=told.facts)[0].status == "retracted"
 
 
-def test_a_tell_carries_its_targets_keys_as_keys_it_only_carries(store: Store) -> None:
+def test_a_tell_carries_its_targets_keys(store: Store) -> None:
     told = tell(store, FakeExtraction(), YOU, "The review moved.", "projects/apollo", as_="fact")
     kept = store.record(told.record)
-    assert kept is not None and (kept.keys, kept.carried) == ({"code": ["apollo"]}, ["code"])
+    assert kept is not None and kept.keys == {"code": ["apollo"]}
     alone = store.record(tell(store, FakeExtraction(), YOU, "Orion signed the plan.", as_="fact").record)
-    assert alone is not None and (alone.keys, alone.carried) == ({}, [])
+    assert alone is not None and alone.keys == {}
 
 
 def test_each_kind_of_caller_reads_whole_in_a_line() -> None:

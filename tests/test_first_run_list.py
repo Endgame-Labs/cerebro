@@ -77,32 +77,41 @@ def _four(root: Path, settings: str) -> Path:
 
 @pytest.mark.usefixtures("every_curator_weighs")  # no source holds a record
 def test_an_interrupt_adds_every_asked_curators_spend_to_the_first_runs_cap(tmp_path: Path) -> None:
-    import time
+    import threading
 
     import pytest
     from test_first_run_rules import Turns
 
     from cerebro import Cerebro
-    from cerebro.budget import spent_by_runs
     from cerebro.fakes import FakeConnector, FakeExtraction
     from cerebro.first_run import KEY, _spent, discover
 
+    class Ending(Turns):
+        def __init__(self) -> None:
+            super().__init__(10, 100_000, 0.01)
+            self.one = threading.Event()  # a curator's run made its turns and ended, so its spend is kept
+
+        def run(self, *args):  # type: ignore[no-untyped-def]
+            made = super().run(*args)
+            self.one.set()
+            return made
+
     root = _four(tmp_path, "budget:\n  first_run_usd: 100\ncompile:\n  concurrency: 4\n")
     started: list[str] = []
+    turns = Ending()
 
     def say(line: str) -> None:
         if line.startswith("stage     discover: reviewing sources for "):
             started.append(line)
-            if len(started) == 4:  # a person's Ctrl-C while the four run side by side, a few turns in
-                time.sleep(0.03)
+            if len(started) == 4:  # a person's Ctrl-C once the four run side by side and one has ended
+                assert turns.one.wait(10)
                 raise KeyboardInterrupt
 
-    with Cerebro(root, agent_run=Turns(10, 100_000, 0.01), extraction=FakeExtraction(),
-                 connectors=[FakeConnector("src", [])]) as workspace:
+    with Cerebro(root, agent_run=turns, extraction=FakeExtraction(), connectors=[FakeConnector("src", [])]) as workspace:
         with pytest.raises(KeyboardInterrupt):
             discover(workspace, say=say)
         session = workspace.store.state(KEY)
-        in_ledger = spent_by_runs(workspace.store, [row.data["run"] for row in workspace.store.rows("agent-runs")])
+        in_ledger = workspace.ledger.spent_by_runs([row.data["run"] for row in workspace.store.rows("agent-runs")])
         assert in_ledger > 0 and _spent(workspace, session) == pytest.approx(in_ledger)
 
 
@@ -112,7 +121,7 @@ def test_the_cap_in_a_later_round_names_the_cut_curators_and_keeps_them_to_ask(t
 
     from cerebro import Cerebro
     from cerebro.fakes import FakeConnector, FakeExtraction
-    from cerebro.first_run import KEY, _begin, _save, discover
+    from cerebro.first_run import KEY, _save, begin, discover
     from cerebro.models import TokenCount, cost
 
     root = _four(tmp_path, "{}\n")
@@ -123,7 +132,7 @@ def test_the_cap_in_a_later_round_names_the_cut_curators_and_keeps_them_to_ask(t
     said: list[str] = []
     with Cerebro(root, agent_run=Turns(10, 100_000, usd), extraction=FakeExtraction(),
                  connectors=[FakeConnector("src", [])]) as workspace:
-        session = _begin(workspace)
+        session = begin(workspace)
         session.update(read=True, rounds=1)  # round 1 is behind it: a later round, as after a proposal woke them
         _save(workspace, session)
         pile = discover(workspace, say=said.append, ask_more=lambda spent, more: False)
@@ -133,27 +142,6 @@ def test_the_cap_in_a_later_round_names_the_cut_curators_and_keeps_them_to_ask(t
         assert sorted(session.get("unfinished") or []) == cut  # cut at the cap: asked again first
         assert all(((session.get("lists") or {}).get(id) or {}).get("state") == "budget" for id in cut)
         assert pile is not None and pile.stopped and all(f"stopped   {id}:" in "\n".join(said) for id in cut)
-
-
-@pytest.mark.usefixtures("every_curator_weighs")  # no source holds a record
-def test_room_other_curators_hold_under_the_days_cap_does_not_stop_the_round(tmp_path: Path) -> None:
-    from datetime import UTC, datetime
-
-    from test_first_run_rules import Turns
-
-    from cerebro import Cerebro
-    from cerebro.budget import LOG
-    from cerebro.fakes import FakeConnector, FakeExtraction
-    from cerebro.first_run import discover
-
-    now = datetime(2026, 11, 19, 12, tzinfo=UTC)
-    root = _four(tmp_path, "budget:\n  compilation_daily_usd: 1\n  first_run_usd: 10\ncompile:\n  concurrency: 4\n")
-    with Cerebro(root, agent_run=Turns(3, 0, 0.0), extraction=FakeExtraction(), clock=lambda: now,
-                 connectors=[FakeConnector("src", [])]) as workspace:
-        workspace.store.append(LOG, {"at": "2026-11-19T08:00:00Z", "day": "2026-11-19", "layer": "compilation",
-                                 "usd": 0.999, "provider": "x", "model": "y", "run": ""})  # earlier today's work
-        discover(workspace, say=lambda line: None)  # a signal, a refusal or a paused meter stops the round, no more
-        assert workspace.ledger.spent(now, "compilation") < 1
 
 
 # -- an address goes from a bracket, and the curator's other words in it stay
@@ -219,6 +207,6 @@ def test_a_declined_list_then_nothing_to_propose_leaves_each_curator_proposing(t
         assert workspace.store.state(KEY)["status"] == "declined"
         script.calls = {"things/curator": [], "parts/curator": []}
         out = run(workspace, choose=Choices.starter, say=lambda line: None)  # afresh: nothing
-        assert out is not None and any(line.startswith("Nothing to propose") for line in out.lines)
+        assert out is not None and any(line.startswith("Nothing to propose") for line in out.ending)
         assert workspace.store.state(KEY)["status"] == "done"
         assert proposing(workspace.store, "things/curator") and proposing(workspace.store, "parts/curator")

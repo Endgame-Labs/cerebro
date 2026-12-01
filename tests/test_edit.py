@@ -74,10 +74,6 @@ def on(ws: Cerebro, article: str) -> set[str]:
     return {f.record for f in reads(ws.store, ws.extraction, article)}
 
 
-def held(ws: Cerebro) -> list[str]:
-    return [row["id"] for row in ws.store.state("held:src") or []]
-
-
 # -- what a pass does with the records and facts a changed key binds -------------------------------------------------
 
 def test_facts_kept_before_an_article_gained_a_key_tie_to_it_on_the_next_pass(tmp_path: Path) -> None:
@@ -85,8 +81,7 @@ def test_facts_kept_before_an_article_gained_a_key_tie_to_it_on_the_next_pass(tm
                    keys={"email": ["ops@alder.example"]}, body="Ops at Alder asked for a quote.")
     ws, run = workspace(tmp_path, thing("T1", "Alder Works", code=["t-alder"]), loose)
     ws.run_once(agents=False)
-    run.calls["things/curator"] = [("admit", {"article": ALDER, "record": {"source": "src", "id": "T1"},
-                                              "reason": "a maker"})]
+    run.calls["things/curator"] = [("admit", {"article": ALDER, "frontmatter": {"title": "Alder Works", "identity": {"code": ["t-alder"]}}, "reason": "a maker"})]
     ws.run_once()
     act(ws, run, ("edit", {"article": ALDER, "frontmatter": {"identity": {"email": ["ops@alder.example"]}},
                            "reason": "its ops address"}))
@@ -101,8 +96,7 @@ def test_a_told_fact_stays_on_its_article_when_the_articles_keys_change(tmp_path
         [] if record.source == "tell" else mentions(self, record, paragraph)))
     ws, run = workspace(tmp_path, thing("T1", "Alder Works", code=["t-alder"]))
     ws.run_once(agents=False)
-    act(ws, run, ("admit", {"article": ALDER, "record": {"source": "src", "id": "T1"},
-                            "reason": "a maker"}))
+    act(ws, run, ("admit", {"article": ALDER, "frontmatter": {"title": "Alder Works", "identity": {"code": ["t-alder"]}}, "reason": "a maker"}))
     ws.run_once(agents=False)
     ws.tell(Caller("you", "person"), "The plant moved to Leeds in October.", ALDER, "fact")
     act(ws, run, ("edit", {"article": ALDER, "frontmatter": {"identity": {"domain": ["alder.example"]}},
@@ -115,8 +109,7 @@ def test_a_key_change_brings_nothing_new_that_lifts_a_rejected_archive(tmp_path:
     clock = [NOW]
     ws, run = workspace(tmp_path, thing("T1", "Alder Works", code=["t-alder"]), clock=clock, archive=False)
     ws.run_once(agents=False)
-    act(ws, run, ("admit", {"article": ALDER, "record": {"source": "src", "id": "T1"},
-                            "reason": "a maker"}))
+    act(ws, run, ("admit", {"article": ALDER, "frontmatter": {"title": "Alder Works", "identity": {"code": ["t-alder"]}}, "reason": "a maker"}))
     ws.run_once(agents=False)
     act(ws, run, ("archive", {"article": ALDER, "reason": "quiet for a year"}))
     clock[0] = NOW + timedelta(hours=1)
@@ -132,19 +125,20 @@ def test_a_key_change_brings_nothing_new_that_lifts_a_rejected_archive(tmp_path:
 def test_a_recording_joins_its_meetings_article_by_a_link_of_its_own_id(tmp_path: Path) -> None:
     meeting = thing("E1", "Weekly sync", calendar_event_id=["evt-1#20261120"])
     recording = Record(id="G1", source="src", revision="1", at="2026-11-20T09:02:00Z",
-                       keys={"gong_call_id": ["g-1"], "email": ["dana@alder.example"]}, carried=["email"],
+                       keys={"gong_call_id": ["g-1"], "email": ["dana@alder.example"]},
                        fields={"name": "Weekly sync"}, body="Dana asked for the price list.")
     ws, run = workspace(tmp_path, meeting, recording)
     ws.run_once(agents=False)
-    run.calls["things/curator"] = [("admit", {"article": "things/weekly-sync", "record": {"source": "src", "id": "E1"},
-                                              "reason": "a weekly meeting"})]
+    run.calls["things/curator"] = [("admit", {"article": "things/weekly-sync", "reason": "a weekly meeting",
+                                              "frontmatter": {"title": "Weekly sync",
+                                                              "identity": {"calendar_event_id": ["evt-1#20261120"]}}})]
     ws.run_once()
-    assert "G1" in held(ws)
+    assert "G1" not in on(ws, "things/weekly-sync")
     [edited] = act(ws, run, ("edit", {"article": "things/weekly-sync", "reason": "the recording of this meeting",
                                      "frontmatter": {"identity": {"gong_call_id": ["g-1"]}}}))
     assert "key gong_call_id set" in edited, edited
     ws.run_once(agents=False)
-    assert "G1" not in held(ws) and "G1" in on(ws, "things/weekly-sync")
+    assert "G1" in on(ws, "things/weekly-sync")
 
 
 # -- what is shown ----------------------------------------------------------------------------------------------

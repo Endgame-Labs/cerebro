@@ -1,7 +1,7 @@
 ---
 authority: { admit: false, archive: false, merge: false, split: false }
 evidence:
-  - query: { from: facts, window: last_365_days }
+  - query: { from: facts, source: [local, registry], window: last_365_days }
   - sql: { source: expenses, query: "select contractor, count(*) as invoice_count, max(invoice_date) as last_invoice from invoices group by contractor order by last_invoice desc" }
 heartbeat: [change, weekly]
 ---

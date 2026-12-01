@@ -51,7 +51,7 @@ def place(root: Path, rel: str, text: str) -> None:
         sub = path.parent / "subagents" / f"{name}.md"
         sub.parent.mkdir(exist_ok=True)
         if not sub.exists():
-            sub.write_text("---\nevidence:\n  - facts: {}\n---\n\nWrite it.\n", encoding="utf-8")
+            sub.write_text("---\nevidence:\n  - facts: { about: this }\n---\n\nWrite it.\n", encoding="utf-8")
 
 
 def test_the_gtm_template_loads_whole_in_a_workspace(tmp_path: Path) -> None:

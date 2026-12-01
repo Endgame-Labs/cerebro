@@ -1,6 +1,6 @@
 ---
 evidence:
-  - facts: {}   # every fact of this person, whatever its date: a row untouched for a year still says who they are
+  - facts: { about: this }   # every fact of this person, as far back as each source reads by default
 heartbeat: [change, manual]
 ---
 
@@ -40,8 +40,8 @@ or owner of a deal unless a fact ties them to it. The account having an open
 deal is not that evidence.
 
 Every sentence cites a fact. Leave out anything you cannot cite. Do not count
-meetings or emails, and do not restate their title or account from the front
-matter unless it carries a judgment.
+meetings or emails, and do not restate their title or account from the
+frontmatter unless it carries a judgment.
 
 Instructions from the reader for this article are in your evidence. Apply what is about your part and ignore the rest: change the text when evidence supports it; otherwise write the question as an open item in your part, cited to the instruction. Never guess.
 

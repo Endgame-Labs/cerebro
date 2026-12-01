@@ -16,9 +16,11 @@ A tell works the same way. When you tell the wiki something, Cerebro keeps your 
 
 ## Curators decide which articles exist
 
-Each collection, such as `projects`, can have a curator: an agent that reads the facts and decides which articles belong. It admits an article, archives one, merges two, or splits one in two. It gives each article keys, such as a domain or a project's name, and an article reads the facts of every record that carries one of its keys.
+Each collection, such as `projects`, can have a curator: an agent that reads the facts and decides which articles belong. It admits an article, archives one, merges two, or splits one in two. It gives each article keys, such as a domain or a project's name, and a writer whose line says `about: this` reads the facts of every record that carries one of them.
 
-A curator does not need a step for each record. Once an article has the right keys, each new record that carries one reaches it on the next pass.
+Each source reads what you set: wide and recent, as every record of the last 90 days, or narrow and deep, as only what agents' lines reach, as far back as they ask. The lines of every agent file add to it, a curator's too, so a curator's lines say what it sifts.
+
+A curator does not need a step for each record. Once an article has the right keys, its writer's `about: this` reads each new record that carries one on the next pass.
 
 ## Writers write from evidence
 

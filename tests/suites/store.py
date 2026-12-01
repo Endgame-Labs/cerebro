@@ -152,8 +152,6 @@ def test_keys_titles_and_aliases_find_their_articles_whatever_the_case_in_any_sc
     store.create(Identity("projects/apollo", "projects", "Apollo", {"email": ["Team@Apollo.example"]}))
     store.create(Identity("teams/apollo", "teams", "Apollo"))
     store.create(Identity("teams/emile", "teams", "Émile Works", aliases=["Émile"]))
-    assert store.bound("email", "team@apollo.example") == ["projects/apollo"]
-    assert store.bound("domain", "apollo.example") == []
     assert store.named("apollo") == ["projects/apollo", "teams/apollo"]
     assert store.named("émile works") == store.named("ÉMILE") == ["teams/emile"]
 
@@ -262,8 +260,8 @@ def test_an_identity_can_change_after_birth(store: Store) -> None:
     store.set_identity(Identity("projects/apollo", "projects", "Apollo Launch", {"domain": ["apollo.example"]},
                                 "archived", YOU, T2))
     assert store.article("projects/apollo").identity.status == "archived"
-    assert store.bound("email", "old@apollo.example") == [] and store.named("apollo") == []
-    assert store.bound("domain", "apollo.example") == store.named("apollo launch") == ["projects/apollo"]
+    assert store.article("projects/apollo").identity.keys == {"domain": ["apollo.example"]}
+    assert store.named("apollo") == [] and store.named("apollo launch") == ["projects/apollo"]
     with pytest.raises(StoreError):
         store.set_identity(Identity("projects/apollo", "teams"))
 
@@ -335,7 +333,7 @@ def test_an_identity_change_is_a_change_and_one_to_an_article_that_is_not_there_
     mark = store.cursor()
     store.set_identity(Identity("projects/apollo", "projects", "Apollo", {"email": ["A@x.example"]}))
     assert store.changed_since(mark)[0] == [("article", "projects/apollo")]
-    assert store.bound("email", "a@X.example") == ["projects/apollo"]
+    assert store.article("projects/apollo").identity.keys == {"email": ["A@x.example"]}
     with pytest.raises(StoreError):
         store.set_identity(Identity("projects/none", "projects"))
     assert store.article("projects/none") is None
@@ -510,3 +508,20 @@ def test_a_dropped_field_leaves_the_article_and_its_index_and_dropping_one_not_h
     mark = store.cursor()
     store.drop_field("projects/apollo", "stage")
     assert store.changed_since(mark)[0] == []
+
+
+def test_an_unread_row_keeps_a_records_fields_masked(store: Store) -> None:
+    store.scrub = lambda text: text.replace("tok_qzvxmplrw", "[secret]")
+    store.keep_unread("notes", [Record(id="n1", source="notes", revision="1", at="2026-11-02",
+                                       fields={"note": "the key is tok_qzvxmplrw"})])
+    assert [record.fields for record in store.unread("notes")] == [{"note": "the key is [secret]"}]
+
+
+def test_unread_rows_come_back_once_each_newest_first_and_undated_last_across_pages(store: Store) -> None:
+    tied = [Record(id=f"t{n:03d}", source="notes", revision="1", at="2026-11-20T09:00:00Z") for n in range(700)]
+    store.keep_unread("notes", [Record(id="u1", source="notes", revision="1"), *tied,  # more than a page share a time
+                                Record(id="new", source="notes", revision="1", at="2026-11-21"),
+                                Record(id="u2", source="notes", revision="1")])
+    got = [record.id for record in store.unread("notes")]
+    assert len(got) == 703 and set(got) == {"new", "u1", "u2", *(r.id for r in tied)}
+    assert got[0] == "new" and set(got[-2:]) == {"u1", "u2"}

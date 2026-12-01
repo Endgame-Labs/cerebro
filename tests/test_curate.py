@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, replace
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import GTM, refusal
+from conftest import GTM, reached, refusal
 from test_held import PerAgent
 
 from cerebro import Cerebro
@@ -17,15 +17,14 @@ from cerebro.article import Compilation, Identity, Property
 from cerebro.caller import Caller
 from cerebro.clock import stamp
 from cerebro.connector import Record
-from cerebro.curate import Curated, in_scope, run_curator
+from cerebro.curate import Curated, run_curator
 from cerebro.evidence import gather, render
 from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore, ScriptedRun
-from cerebro.identity import ADMITTED_FROM, redirects
+from cerebro.identity import redirects
 from cerebro.lookup import StoreLookup
-from cerebro.records import Decision, Proposal, _slug, decide, proposals, propose, tell
+from cerebro.records import TOLD, Decision, Proposal, _slug, decide, proposals, propose, tell
 from cerebro.review import held_lines
 from cerebro.runner import collection_order
-from cerebro.store import update_state
 from cerebro.tree import Group, Row, tree
 
 NOW = datetime(2026, 11, 17, 9, tzinfo=UTC)
@@ -78,18 +77,17 @@ def told(store: MemoryStore, kind: str, target: str, text: str, at: datetime, by
 
 
 def dated(store: MemoryStore, layer: FakeExtraction, article: str, at: datetime) -> None:
-    """A record dated `at`, kept in the store as an app keeps one and taken in by the facts layer, that `article` was
-    admitted from, so it reads the record's facts."""
-    record = store.keep(Record(id=f"r-{article}-{stamp(at)}", source="src", revision="1", at=stamp(at),
-                               body=f"{article} news."))
+    """A tell to `article` dated `at`, kept in the store and taken in by the facts layer, so the article reads its
+    facts."""
+    record = store.keep(Record(id=f"r-{article}-{stamp(at)}", source=TOLD, revision="1", at=stamp(at),
+                               fields={"target": article}, body=f"{article} news."))
     layer.extract(record)
-    update_state(store, ADMITTED_FROM, lambda now: {**(now or {}), f"{record.source}:{record.id}": [article]})
 
 
 def held(store: MemoryStore, code: str, at: datetime) -> None:
-    """A record of `src`, dated `at`, held for things, that the key code `code` binds."""
-    store.set_state("held:src", [*(store.state("held:src") or []), asdict(Record(
-        id=f"h-{code}-{stamp(at)}", source="src", revision="1", at=stamp(at), keys={"code": [code]}))])
+    """A record of `src`, dated `at`, left unread, that carries the key code `code`."""
+    store.keep_unread("src", [Record(id=f"h-{code}-{stamp(at)}", source="src", revision="1", at=stamp(at),
+                                     keys={"code": [code]})])
 
 
 def record(id: str, **keys: list[str]) -> Record:
@@ -102,7 +100,7 @@ def test_a_curator_admits_an_article_and_a_record_with_its_key_is_in_scope(
     store.append("mcp-requests", {"at": "2026-11-16T10:00:00Z", "tool": "find", "args": {"name": "Acme Corp"},
                                   "caller": "outside", "result": "miss", "signal": "admit"})
     mail = record("mail:1", domain=["ACME.example"])
-    assert not in_scope(store, mail)
+    assert not reached(store, mail)
 
     done = curate(store, curator(), [("admit", {"article": "accounts/acme-corp",
                                                 "frontmatter": {"title": "Acme Corp", "identity": {"domain": ["acme.example"]}},
@@ -112,14 +110,14 @@ def test_a_curator_admits_an_article_and_a_record_with_its_key_is_in_scope(
     assert store.rows("agent-runs")[-1].data["agent"] == "accounts/curator"
     assert [r.data["status"] for r in store.latest("proposals")] == ["accepted"]
 
-    assert in_scope(store, mail)
-    assert not in_scope(store, record("mail:2", domain=["globex.example"]))
+    assert reached(store, mail)
+    assert not reached(store, record("mail:2", domain=["globex.example"]))
 
     archived = curate(store, curator(), [("archive", {"article": "accounts/acme-corp", "reason": "no activity in 90 days"})],
                       tmp_path)
     assert archived.archived == [] and len(archived.proposed) == 1  # the template's archive: false, so it waits
     decide(store, YOU, accept=archived.proposed, clock=lambda: NOW)
-    assert not in_scope(store, mail)  # the yes archives it, as its curator stated it
+    assert not reached(store, mail)  # the yes archives it, as its curator stated it
 
 
 def test_a_curator_that_archives_on_its_own_can_admit_what_it_archived_back(tmp_path: Path) -> None:
@@ -130,10 +128,10 @@ def test_a_curator_that_archives_on_its_own_can_admit_what_it_archived_back(tmp_
                                      "frontmatter": {"title": "Acme Corp", "identity": {"domain": ["acme.example"]}},
                                      "reason": "asked for 1 time this week"})], tmp_path)
     archived = curate(store, alone, [("archive", {"article": "accounts/acme-corp", "reason": "no activity in 90 days"})], tmp_path)
-    assert archived.archived == ["accounts/acme-corp"] and not in_scope(store, mail)
+    assert archived.archived == ["accounts/acme-corp"] and not reached(store, mail)
     back = curate(store, alone, [("admit", {"article": "accounts/acme-corp", "frontmatter": {"title": "acme corp"},
                                             "reason": "asked again"})], tmp_path)
-    assert back.admitted == ["accounts/acme-corp"] and in_scope(store, mail)
+    assert back.admitted == ["accounts/acme-corp"] and reached(store, mail)
 
 
 def test_a_curator_without_authority_files_proposals_and_changes_no_article(tmp_path: Path) -> None:
@@ -167,7 +165,7 @@ def test_a_merge_keeps_the_first_article_named_and_a_merge_after_a_callers_split
     assert done.merged == ["people/j-doe"]
     jane = store.article("people/jane-doe").identity
     assert (jane.keys, jane.aliases) == ({"email": ["jane@alder.example"], "phone": ["555"]}, ["J. Doe"])
-    assert in_scope(store, record("call:1", phone=["555"]))
+    assert reached(store, record("call:1", phone=["555"]))
 
     split = told(store, "article.split", "people/j-doe", "two people", hour(1))
     back = curate(store, people, [
@@ -181,6 +179,18 @@ def test_a_merge_keeps_the_first_article_named_and_a_merge_after_a_callers_split
     assert f"a caller split people/jane-doe in {split}" in said(back)[-1]
 
 
+def test_a_curator_whose_facts_line_is_about_another_collection_runs_after_that_collections_curator(
+        tmp_path: Path) -> None:
+    from cerebro.agent import load_agents
+    from cerebro.curate import curator_order
+
+    for collection, line in (("parts", "  - facts: { about: things/* }\n"), ("things", "  - facts: {}\n")):
+        (tmp_path / "agents" / collection).mkdir(parents=True)
+        (tmp_path / "agents" / collection / "curator.md").write_text(f"---\nevidence:\n{line}---\n\nKeep them.\n")
+    curators, _ = load_agents(tmp_path / "agents")
+    assert [a.id for a in curator_order(curators)] == ["things/curator", "parts/curator"]
+
+
 def test_the_working_set_a_connector_is_bounded_by_is_the_one_a_pass_extracts_by() -> None:
     from cerebro.curate import working_set
 
@@ -191,12 +201,11 @@ def test_the_working_set_a_connector_is_bounded_by_is_the_one_a_pass_extracts_by
     bounds = {value for who in working_set(store) for value in who.keys.get("domain", [])}
     assert bounds == {"alder.example"}
     for value in ("alder.example", "birch.example", "ann.example"):
-        assert in_scope(store, record("mail:1", domain=[value])) == (value in bounds)
+        assert reached(store, record("mail:1", domain=[value])) == (value in bounds)
 
 
-def test_a_key_lands_named_as_given_whatever_a_listing_spells(tmp_path: Path) -> None:
+def test_a_key_lands_named_as_given(tmp_path: Path) -> None:
     store, agent = MemoryStore(), things(tmp_path, admit=True)
-    store.set_state("held:src", [asdict(Record(id="h-1", source="src", revision="1", keys={"thing_code": ["T-1"]}))])
     curate(store, agent, [("admit", {"article": "things/alder",
                                      "frontmatter": {"title": "Alder", "identity": {"Thing Code ": ["T-1"]}},
                                      "reason": "a maker"})], tmp_path)
@@ -269,8 +278,8 @@ def test_carrying_out_a_persons_own_ask_ends_proposal_mode_for_neither_the_curat
 
 
 def test_the_engine_neither_refuses_nor_hides_the_workspaces_own_side(tmp_path: Path) -> None:
-    """A collection about the workspace's own members: a member admitted by name or by record lands with the own
-    address it is keyed by."""
+    """A collection about the workspace's own members: a member admitted by name or by a row's keys lands with the
+    own address it is keyed by."""
     from test_held import ALL, CURATOR
 
     (tmp_path / "agents" / "members").mkdir(parents=True)
@@ -288,7 +297,8 @@ def test_the_engine_neither_refuses_nor_hides_the_workspaces_own_side(tmp_path: 
         ("admit", {"article": "members/kim-vale",
                    "frontmatter": {"title": "Kim Vale", "identity": {"email": ["kim@ourco.example"]}},
                    "reason": "A member."}),
-        ("admit", {"article": "members/bo-lin", "record": {"source": "notes", "id": "u1"},
+        ("admit", {"article": "members/bo-lin",
+                   "frontmatter": {"title": "Bo Lin", "identity": {"email": ["bo@ourco.example"]}},
                    "reason": "A member, by their own record."})]
     with Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(names=["Kim Vale", "Ann Ross"]),
                  clock=lambda: NOW, connectors=[FakeConnector("notes", [user, note])], agent_run=run) as workspace:
@@ -710,7 +720,7 @@ def test_a_merged_path_is_followed_by_every_reader_and_a_proposer_is_shown_where
     shown = render(gather(load_agent(tmp_path / "agents" / "parts" / "article.md", tmp_path / "agents"), lookup, {},
                           this="parts/bolt", now=hour(2)))
     assert "articles/things/alder.md" in shown and "does not exist yet" not in shown
-    assert [f.text for f in lookup.query(writer, "facts", {"articles": "things/alder-works"}).items] == [
+    assert [f.text for f in lookup.query(writer, "facts", {"about": "things/alder-works"}).items] == [
         "things/alder news."]
     assert [a.identity.id for a in lookup.query(writer, "things", {"id": "things/alder-works"}).items] == [
         "things/alder"]

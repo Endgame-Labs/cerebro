@@ -30,7 +30,7 @@ from . import keys as key_lobby
 from . import mcp_clients, scaffold
 from .agent import FRONT, read_yaml
 from .errors import CerebroError
-from .evidence import RECENT_DAYS
+from .held import PREVIEW_DAYS
 from .models import JOBS, PRICES, PROVIDERS, ModelSettingsError, ModelSpec, _is_rune, read_model, read_models
 from .project import _identity_list
 from .shown import shown
@@ -523,10 +523,11 @@ def manual_lines(app: str, steps: Sequence[tuple[str, str]], printer: Printer | 
     return lines
 
 
-READY = (f"This step proposes the initial set of articles for you to approve, reads the last {RECENT_DAYS} days of "
-         "your sources for them, and asks once more about what those records name. Then it writes what you approve, "
-         "first from recent facts, then kept current: cerebro serve reads the older records on its next passes. What "
-         "you leave unticked waits for cerebro review.")
+READY = ("This step previews the days you choose of your sources, proposes the initial set of articles for you to "
+         "approve from them, and asks once more about what those records name. Then it reads everything your sources "
+         "declare and writes what you approve, kept current by cerebro serve. What you leave unticked waits for "
+         "cerebro review.")
+PREVIEW = "How many days should the first run preview before you approve its list?"
 
 
 # -- the walk
@@ -610,7 +611,8 @@ def _and(items: Sequence[str]) -> str:
 
 @dataclass
 class Walk:
-    """The steps on the workspace at `root`. `lobby` runs `connect`'s lobby there, `first_run` its first pass, and
+    """The steps on the workspace at `root`. `lobby` runs `connect`'s lobby there, `first_run` its first pass,
+    previewing the days it is handed, and
     `run_tool` a client's own command, or None where it cannot be run. `home` holds the clients' config files, and
     `environ` gives their own variables. `prove` makes a key's proof call, the app's own when None. `new` says the
     workspace was laid down this run, after its first questions were asked, so they are not asked again.
@@ -622,7 +624,7 @@ class Walk:
     screen: Screen
     open_workspace: Callable[[Path], Any]
     lobby: Callable[[], None]
-    first_run: Callable[[], None]
+    first_run: Callable[[int], None]
     home: Path
     command: str
     system: str = sys.platform
@@ -1000,12 +1002,14 @@ class Walk:
                 self.screen.say("next      " + line)
             self.checks.append(line)
             return
-        if self._asking():  # discovery starts with no question: the choice of what to build comes after it
+        if self._asking():  # the one question before discovery: the choice of what to build comes after it
             if drawn:
                 self._ready()
-            self.first_run()
-            # Done after discovery writes nothing: the first run waits, and serve --once comes back to it
-            self.next = "cerebro serve --once" if self._first_run_waits() else "cerebro serve"
+            said = ask(self.screen, PREVIEW, scaffold.check_days, str(PREVIEW_DAYS))
+            self.first_run(int(said) if said else PREVIEW_DAYS)
+            # Done after discovery writes nothing: the first run waits, and serve --once comes back to it; once it
+            # built, its own last line says what runs next
+            self.next = "cerebro serve --once" if self._first_run_waits() else ""
             return
         self.screen.say("next      cerebro serve --once runs the first pass")
         self.next = "cerebro serve --once"

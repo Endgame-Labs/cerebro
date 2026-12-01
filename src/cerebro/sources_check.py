@@ -16,19 +16,20 @@ record is shown by its id and what it extracts into, never its text.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
-from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from . import runner
 from .connector import Record
 from .errors import CerebroError
 from .first_run import in_first_run
-from .runner import DROP, FIRST_HOLD, HOLD, NOTHING, REFUSE, Decision, PassResult, _Listed
-from .source import ALL, SourceError, read_source, span
-from .store import LogRow, record_from
+from .reach import reach_of
+from .runner import HOLD, NOTHING, REFUSE, Decision, PassResult, _Listed
+from .source import SourceFile
+from .store import LogRow
+from .window import ALL
 
 if TYPE_CHECKING:
     from .agent import Agent
@@ -44,11 +45,10 @@ class CheckRefused(CerebroError):
 
 FACTS = "for the next pass"
 TRIED = "for the next pass, which tries it again"
-UNHELD = "for the next pass, which held it until now"
+UNHELD = "for the next pass, which left it unread until now"
 UNREAD = "for the next pass, which reads its fields alone, none of its text: "
 GOT_NOTHING = "for the next pass, which gets it and takes in its fields alone: "
-REFUSED = "for the next pass, which gets it and stops at the spending cap: it and every record after it wait unread"
-LET_GO = "let go: past the bound of unread records, it comes back when its source lists it again"
+REFUSED = "for the next pass, which stops at the spending cap before it gets it: it and every record after it wait unread"
 
 
 @dataclass
@@ -57,8 +57,8 @@ class Checked:
     the words a pass gives it; `failed` each get's, by the key a pass names it under. `rows` holds, by id, what the
     next pass does with each record the check names; `take` the ids it gets and reads into facts, `got` those of them
     the check got, `nothing` and `refused` those it gets and reads nothing of; `unread` the ids listed whose source
-    reads them for nothing; `held` the ids it holds, in the order it keeps them, each with its decision, and `let_go`
-    those past the bound. `first_run` says whether `serve --once` runs the workspace's first run instead of a pass. `opened` is the one line
+    reads them for nothing; `held` the ids it leaves unread, each with its decision. `first_run` says whether
+    `serve --once` runs the workspace's first run instead of a pass. `opened` is the one line
     a check of a source that lists nothing by design gives, once the check opened it."""
 
     name: str
@@ -74,7 +74,6 @@ class Checked:
     refused: dict[str, str] = field(default_factory=dict)
     unread: list[Any] = field(default_factory=list)
     held: dict[str, Decision] = field(default_factory=dict)
-    let_go: list[str] = field(default_factory=list)
     first_run: bool = False
     failed: dict[str, str] = field(default_factory=dict)
     left: int = 0
@@ -122,20 +121,12 @@ class Checked:
         if self.unread:
             out.append(f"unread    {_count(len(self.unread), 'record')}: the next pass reads none of "
                        f"{'its' if len(self.unread) == 1 else 'their'} text, only {'its' if len(self.unread) == 1 else 'their'} "
-                       "fields, as its source extracts into records or none")
+                       "fields, as its source extracts into records")
         if self.refused:
             one = len(self.refused) == 1
             out.append(f"stopped   at the spending cap: the next pass reads sources/{self.name} no further from the "
                        f"first record that needs the model, so {_count(len(self.refused), 'record')} "
                        f"{'waits' if one else 'wait'} unread: {next(iter(self.refused.values()))}")
-        kept = {id: decision for id, decision in self.held.items() if id not in self.let_go}
-        if first := sum(decision.why == FIRST_HOLD for decision in kept.values()):
-            out.append(f"held      {_count(first, 'record')} {'stays' if first == 1 else 'stay'} held until the first "
-                       "run's list is decided")
-        if self.let_go:
-            out.append(f"unread    {_count(len(self.let_go), 'unread record')} past the bound of {runner.HELD_MAX} "
-                       f"{'is' if len(self.let_go) == 1 else 'are'} let go, the oldest first: each comes back when its "
-                       "source lists it again")
         waiting = len(self._waiting())
         if self.whole and self.cursor:
             out.append(f"found     {_count(len(self.listed), 'record')} in the whole window, of which the next pass "
@@ -148,9 +139,9 @@ class Checked:
             out.append(f"waiting   {_count(waiting, 'record')} {'waits' if one else 'wait'} for the next pass: {names}")
         elif not self.failure and not self.unread:
             out.append(f"waiting   none: the next pass has nothing of {self.name} to take in")
-        if self.first_run and (waiting or self.unread or kept) and not (self.whole and self.cursor):
-            out.append("first run cerebro serve --once runs the workspace's first run instead, so each record is "
-                       "held: it is taken in only once the first run's list is decided")
+        if self.first_run and (waiting or self.unread or self.held) and not (self.whole and self.cursor):
+            out.append("first run cerebro serve --once runs the workspace's first run instead, which reads only its "
+                       "preview days until its list is decided")
         return out
 
 
@@ -158,47 +149,25 @@ def _count(n: int, noun: str) -> str:
     return f"{n} {noun}" + ("" if n == 1 else "s")
 
 
-def _history(behind: str) -> str:
-    """How far back a listing from no cursor reaches: the span as written."""
-    if behind == ALL:
-        return "all of its history"
-    if behind.endswith("d"):
-        return "the last day" if behind == "1d" else f"the last {behind[:-1]} days"
-    return f"the last {behind}"
-
-
-def _days(span: timedelta) -> str:
-    """A span in whole days."""
-    days = int(span.total_seconds() // 86400)
-    return "day" if days == 1 else f"{days} days"
-
-
-def _calendar(behind: timedelta | None, ahead: str) -> str:
-    """How far a calendar's listing reaches, forward and back."""
-    from .connectors.calendar import DEFAULT_AHEAD
-
-    back = "all the past" if behind is None else f"the last {_days(behind)}"
-    return f"the next {_days(span(ahead or DEFAULT_AHEAD))} and {back}"
-
-
 def _since(workspace: Cerebro, name: str, cursor: str | None) -> str:
-    """How far the listing reached: from the cursor, or, from none, the window the source file says it reads, its
-    span as written, else what the source itself says it reads when the file says nothing. A calendar reads its
-    whole window, ahead and back, at every listing, so its line names that window from a cursor too."""
-    path = workspace.root / "sources" / f"{name}.yaml"
-    try:
-        source = read_source(path) if path.is_file() else None
-        if source is not None and source.kind == "calendar":
-            window = _calendar(source.behind(), source.window.ahead)
-            return f"new or changed since the cursor the last pass kept, from {window}" if cursor is not None else \
-                f"from {window}"
-        if cursor is not None:
-            return "new or changed since the cursor the last pass kept"
-        if source is None:
-            return "from the start"
-        return f"from {_history(source.window.behind or source.behind_default())}"
-    except (SourceError, ValueError):
-        return "new or changed since the cursor the last pass kept" if cursor is not None else "from the start"
+    """How far the listing reached: from the cursor, or, from none, the ranges that set the source's depth, with its
+    floor and its default window as its file's keys give them, or from the start for a source handed in with no file."""
+    inner = getattr(workspace.connectors[name], "inner", workspace.connectors[name])
+    if cursor is not None:
+        return "new or changed since the cursor the last pass kept"
+    if not isinstance(getattr(inner, "source", None), SourceFile) or not inner.source.kind:
+        return "from the start"
+
+    def value(names: tuple[str, ...]) -> str:
+        return names[0] if len(names) == 1 else f"[{', '.join(names)}]" if names else "none"
+
+    depth, now = inner.depth, workspace.clock()
+    start, end = depth.reach(now)  # named by the ranges that set how far back or ahead it lists, not those inside
+    *rest, last = [name for name in depth.names
+                   if (own := replace(depth, names=(name,)).reach(now))[0] == start or own[1] == end > now]
+    reach = "all of its history" if ALL in depth.names else f"{', '.join(rest)} and {last}" if rest else last
+    return (f"from {reach} (ingest: {value(inner.source.floor())}, default_window: "
+            f"{value(inner.source.default())})")
 
 
 def refusal(workspace: Cerebro, name: str) -> str:
@@ -232,7 +201,7 @@ def check(workspace: Cerebro, name: str, *, whole: bool = False, limit: int = 0)
     listed, kept = _list(workspace, name, whole, result)
     result.listed, result.removed = listed.records, listed.removed
     result.since = _since(workspace, name, kept)
-    _plan(workspace, name, result, list(store.state(f"failed:{name}") or []))
+    _plan(workspace, listed, result, set(store.state(f"failed:{name}") or []))
     todo = list(dict.fromkeys(result.take))
     if limit > 0 and len(todo) > limit:
         result.left, todo = len(todo) - limit, todo[:limit]
@@ -266,6 +235,9 @@ class _Unkept:
 
     def exclusive(self) -> AbstractContextManager[None]:
         return nullcontext()
+
+    def unread(self, source: str) -> Iterator[Record]:
+        return self._store.unread(source)
 
     def article(self, id: str) -> Any:
         return self._store.article(id)
@@ -342,39 +314,23 @@ def _list(workspace: Cerebro, name: str, whole: bool, result: Checked) -> tuple[
     return listed, kept
 
 
-def _plan(workspace: Cerebro, name: str, result: Checked, tried: list[str]) -> None:
-    """Put each id the last pass left to try again, then each record held before and each listed, to `decide`, in the
-    order `runner._extract_all` puts them, and keep what it decides. A record the pass gets and reads is said so even
-    when the pass then holds it again, since reading it spends model money."""
-    store = workspace.store
-    ahead = replace(runner.ahead_of(workspace), gone=set(result.removed))
-    for id in tried:
-        if runner.decide(workspace, id, ahead).act != DROP:
-            result.rows.setdefault(id, ("", TRIED))
-            result.take.append(id)
-    was_held = store.state(f"held:{name}") or []
-    ahead = replace(ahead, first={row["id"] for row in was_held})
-    fresh = {record.id for record in result.listed}
-    before = [record_from(row) for row in was_held if row["id"] not in ahead.gone and row["id"] not in fresh]
-    for record in [*before, *result.listed]:
-        listed = record.id in fresh
-        decision = runner.decide(workspace, record, ahead)
+def _plan(workspace: Cerebro, listed: _Listed, result: Checked, tried: set[str]) -> None:
+    """Put each record left unread before and each listed to `decide`, in the queue a pass reads, and keep what it
+    decides. A record the pass gets and reads is said so, since reading it spends model money; one whose read failed
+    before is said to be tried again."""
+    reach, fresh = reach_of(workspace), {record.id for record in listed.records}
+    for record, _ in runner.queue_of(workspace, [listed])[0]:
+        decision = runner.decide(workspace, record, reach)
         if decision.act == HOLD:
             result.held[record.id] = decision
-            if listed and record.id not in result.take and decision.why:
-                result.rows[record.id] = (record.extract, f"held: {decision.why}")
             continue
-        result.held.pop(record.id, None)
         if decision.act == NOTHING:
             result.unread.append(record.id)
             result.rows.setdefault(record.id, (record.extract, UNREAD + decision.why))
             continue
         result.take.append(record.id)
-        result.rows.setdefault(record.id, (record.extract, FACTS if listed else UNHELD))
-    result.let_go = runner.past_bound(list(result.held))
-    for id in result.let_go:
-        if id in result.rows and id not in result.take:
-            result.rows[id] = (result.rows[id][0], LET_GO)
+        result.rows.setdefault(record.id, (record.extract, TRIED if record.id in tried else FACTS
+                                           if record.id in fresh else UNHELD))
 
 
 def _got(result: Checked, id: Any, got: Record, decision: Decision) -> None:

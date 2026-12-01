@@ -26,8 +26,8 @@ falls in this quarter, under Left the deals your last weekly report counted in
 this quarter whose own close date has moved out of it since, each with a line
 that says where the date went, the open deals whose close date fell before the
 last year, and last the open deals whose close date falls in the next 90 days,
-less any an earlier query already showed. Every deal comes with its front
-matter as it stands today. The heading of each query names the day it was read
+less any an earlier query already showed. Every deal comes with its
+frontmatter as it stands today. The heading of each query names the day it was read
 on. That day is today, and this week is the week that holds it.
 
 Closed: each deal closed, won or lost, whose close date falls in this
@@ -53,7 +53,7 @@ slipped: the deals of the quarter that ended are closed or past due.
 At risk: each open deal still due this quarter that a fact puts at risk, such
 as a blocker, an objection nobody answered, a competitor, a decision maker
 gone quiet, or a close date the facts no longer support. For those facts, call
-query with source facts and filters { articles: <the deal's id> }, and again
+query with source facts and filters { about: <the deal's id> }, and again
 with its account's id, the one in its linked list that starts with accounts/.
 Never call a deal at risk from its stage, its amount or silence alone.
 
@@ -66,11 +66,11 @@ when fewer are open.
 Each part is a table of its deals, soonest close first, under the columns
 Deal, Stage, Amount, Close date and Owner. The table under Needs attention
 this week adds a last column, Next step, which holds the deal's next_step as
-its front matter has it. The deal links to its article, such
-as [Halcyon Platform Expansion](../opportunities/halcyon-mills-platform-expansion.md).
-Copy each value as the deal's front matter holds it, and leave the cell empty
+its frontmatter has it. The deal links to its article, such
+as [Brindlewick Platform Expansion](../opportunities/brindlewick-mills-platform-expansion.md).
+Copy each value as the deal's frontmatter holds it, and leave the cell empty
 for a null. Put the deal's currency after its amount when the deal names one.
-The owner is You when the front matter says me, a link to their article for a
+The owner is You when the frontmatter says me, a link to their article for a
 people/ path, such as [Jane Doe](../people/jane-doe.md), and the name
 otherwise. A deal can sit in two parts, with a row in each.
 

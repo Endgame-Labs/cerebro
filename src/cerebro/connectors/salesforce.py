@@ -1,8 +1,9 @@
 """Salesforce as a source, read only: SOQL queries over one org's REST API, and nothing else.
 
-A `kind: salesforce` source reads the records whose ids it is handed, each by its own id, whatever collection holds
-it: an account, a contact, a user or an opportunity, whole on every listing. It reads what is logged on each over the
-source file's window, 90 days when it says none: the tasks and events by their account, whom they name or what they
+A `kind: salesforce` source read wide reads every record of its own objects and what is logged, by `SystemModstamp`.
+Read narrow, it reads the records whose ids it is handed, each by its own id, whatever collection holds it: an
+account, a contact, a user or an opportunity, whole on every listing. It reads what is logged on each over the
+source's depth: the tasks and events by their account, whom they name or what they
 are about, and the emails related to it. What is logged on an id read for the first time is read over the whole
 window, and from then on by `SystemModstamp` since the last pass, less a half hour of lookback for a clock that runs
 ahead of the org's. No record is read because another one is handed in.
@@ -14,14 +15,15 @@ fields are the deal's properties, a date as YYYY-MM-DD, an amount and a probabil
 and won as booleans, its owner as an account's is, and its account by the account's id. Its account is no key of
 it, and its facts reach its account through its links, which name its id. Its owner is a field of the deal, never a link: a fact of the deal is not about its owner. Opportunities, tasks, events and emails are read for
 extraction: their body is their text as header lines and then their long text, an email's reduced to what its
-sender newly wrote, as `gmail_text.reduce` says. A closed deal not changed inside the window lands and is not
-extracted. A task is a logged activity and its
+sender newly wrote, as `gmail_text.reduce` says. A task is a logged activity and its
 text opens `Logged activity: <subject>`. One logged from an email has its description reduced to what its sender
 newly wrote.
 
 Every request is a GET, and every query a SELECT. A refusal for the org's request limit stops the pass, with no
 retry, and every request after it is refused without asking until a pause has passed on the clock handed in. The
-connector keeps no copy of a record: the cursor carries ids, short hashes of revisions and times, nothing else.
+connector keeps no copy of a record: the cursor carries ids, short hashes of revisions and times, nothing else. A get
+reads the next records its pass listed with it, a chunk of each object at most, which wait in memory for their own
+get until the next listing. A record an earlier pass left waiting is read the same way.
 """
 
 from __future__ import annotations
@@ -35,11 +37,12 @@ import json
 import re
 import zlib
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from decimal import Decimal
 from email.charset import QP, Charset
 from email.header import Header
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -94,7 +97,8 @@ _ASKS = ("", "changes", "full")
 # How long the org's request limit holds every request back once it refused one.
 LIMIT_PAUSE = timedelta(minutes=15)
 MAX_BODY = 64 << 20
-SOURCE_KEYS = ("org", "objects", "opportunities", "extract", "window", "freshness", "full_every")
+SOURCE_KEYS = ("org", "objects", "opportunities", "extract", "ingest", "default_window", "refresh")
+DEFAULT_WINDOW = ("last_90_days", "next_14_days")  # a task or an event may be set for the days ahead
 _CURSOR = "sf1."
 CURRENCY = "CurrencyIsoCode"  # an org with one currency has no such field, and names that currency nowhere
 DEAL_SETTINGS = ("default_currency",)
@@ -823,6 +827,10 @@ class _Found:
     stamp: str
     whole: bool = False
 
+    @cached_property
+    def short(self) -> str:
+        return _short(self.record.revision)
+
 
 @dataclass
 class _Session:
@@ -830,6 +838,7 @@ class _Session:
     token: str
     version: str
     me: str
+    kept: bool = False  # its login was kept from an earlier use, not read from the CLI just now
 
 
 def _short(revision: str) -> str:
@@ -838,7 +847,9 @@ def _short(revision: str) -> str:
 
 class SalesforceConnector(Connector):
     """A `kind: salesforce` source. `http` is the client every request goes through, and `login` gives the current
-    access token and instance URL. `admitted` gives the ids to read, and none are read without it.
+    access token and instance URL. `wide`, when it says so, has a pass read every record of its own objects and what
+    is logged that the org stamped since the last pass, or inside the source's depth on a listing in full; else
+    `admitted` gives the ids its keys name, read whole each pass with what is logged on them.
     `now` is the clock the window and the request limit's pause are read by, and `ours` says who is on our side."""
 
     title = "Salesforce"  # its name in connect's lobby
@@ -922,13 +933,20 @@ class SalesforceConnector(Connector):
 
     @classmethod
     def build(cls, source: SourceFile, root: Path, app: Any) -> SalesforceConnector:
-        """The ids it reads are the `salesforce_id`s of the working set, in every collection."""
+        """The ids it reads are the `salesforce_id`s of the working set and of its lines, as `reach.keyed` gives them.
+        The records waiting are those the store keeps unread for it, newest first, as a pass gets them."""
+        from ..reach import keyed, wide
+
         org = str(source.settings.get("org") or "")
         return cls(source, http=app.http, login=lambda: sf_login(app.sf_run or run_sf, org, app.mask.add, source.name),
-                   admitted=lambda: app.admitted("salesforce_id"), now=app.clock, ours=app.ours, zone=app.zone)
+                   admitted=lambda: keyed(app, source.name, "salesforce_id"), wide=lambda: wide(app, source.name),
+                   waiting=lambda: ((record.at, record.id) for record in app.store.unread(source.name)),
+                   now=app.clock, ours=app.ours, zone=app.zone)
 
     def __init__(self, source: SourceFile, *, http: httpx.Client, login: Callable[[], tuple[str, str]],
-                 admitted: Callable[[], Iterable[str]] | None = None, now: Callable[[], datetime] | None = None,
+                 admitted: Callable[[], Iterable[str]] | None = None, wide: Callable[[], bool] | None = None,
+                 waiting: Callable[[], Iterable[tuple[str, str]]] | None = None,
+                 now: Callable[[], datetime] | None = None,
                  page_size: int = PAGE_SIZE, ours: Ours = NOBODY, zone: tzinfo = UTC):
         label = f"sources/{source.name}.yaml"
         if source.kind != "salesforce":
@@ -939,6 +957,8 @@ class SalesforceConnector(Connector):
         self.http = http
         self.login = login
         self.admitted = admitted or (list)
+        self.wide = wide or (lambda: False)
+        self.waiting = waiting or (list)  # the time and id of each record an earlier pass left unread
         self.ours = ours  # your addresses and your company's domains, which an email's keys never hold
         self.now = now or system_clock
         self.zone = zone  # the workspace's zone, in which a question's days are counted
@@ -946,7 +966,7 @@ class SalesforceConnector(Connector):
         self.notices: list[str] = []
         self.objects = _mapping(source)
         self.currency = _deal_settings(source)
-        self.behind = source.behind()
+        self.depth = replace(source.depth(), zone=zone)
         self.no_email = False
         self.one_currency = False  # the org refused CurrencyIsoCode once, so it has one currency
         self._limited: tuple[datetime, str] | None = None
@@ -954,7 +974,12 @@ class SalesforceConnector(Connector):
         self._versions: dict[str, str] = {}
         self._me: dict[str, str] = {}
         self._held: tuple[tuple[str, tuple[str, ...]], list[_Found]] | None = None  # this pass's read of the org
-        config = json.dumps([source.settings, asdict(source.window)], sort_keys=True, default=str)
+        self._listed: list[tuple[str, str]] = []  # the time and id of each record the listing under way gave
+        self._queue: dict[str, list[str]] = {}  # by object, the ids listed or waiting, as a pass gets them
+        self._place: dict[str, int] = {}  # each of those no get has read yet, by its place in its object's queue
+        self._read: dict[str, dict[str, Any]] = {}  # rows read ahead of their get, one chunk of each object at most
+        self._kept: Any = None  # this pass's login, asked of the CLI again only once the org refuses it
+        config = json.dumps([source.settings], sort_keys=True, default=str)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
 
     # -- reaching the org
@@ -962,8 +987,9 @@ class SalesforceConnector(Connector):
         return f"salesforce source {self.name}: {text}"
 
     def _session(self) -> _Session:
+        kept = self._kept is not None
         try:
-            got = self.login()
+            got = self._kept if kept else self.login()
             token, instance = (got.token, got.instance) if isinstance(got, SfLogin) else got
             parts = urlsplit(instance or "")
         except CliTrouble as trouble:  # a pass names it as the login it could not read
@@ -979,7 +1005,9 @@ class SalesforceConnector(Connector):
                 parts.scheme == "https" or (parts.scheme == "http" and local)):
             raise NotLoggedIn(self._say("the login handed over an instance url that is not https: log in again, "
                                         "then list again"))
-        session = _Session(instance.rstrip("/"), token, self._versions.get(instance, ""), self._me.get(instance, ""))
+        self._kept = got
+        session = _Session(instance.rstrip("/"), token, self._versions.get(instance, ""), self._me.get(instance, ""),
+                           kept)
         if not session.version:
             versions = self._get(session, "/services/data/")
             numbers = [v.get("version", "") for v in versions if isinstance(v, dict)] if isinstance(versions, list) \
@@ -1046,6 +1074,11 @@ class SalesforceConnector(Connector):
             self._limited = (self.now() + LIMIT_PAUSE, why)
             raise RequestLimit(self._say(f"the org's api request limit is reached ({why}): this pass stops, and the "
                                          f"next waits its turn"))
+        if session.kept and (reply.status_code == 401 or code == "INVALID_SESSION_ID"):  # the kept login lapsed
+            self._kept = None
+            fresh = self._session()
+            session.instance, session.token, session.kept = fresh.instance, fresh.token, False
+            return self._get(session, path)
         if reply.status_code in (401, 403) or code == "INVALID_SESSION_ID":
             raise self._refused_login(reply.status_code, code, message)
         raise Refused(self._say(f"the org refused a request with status {reply.status_code}"
@@ -1072,8 +1105,11 @@ class SalesforceConnector(Connector):
             path = following
 
     def _chunked(self, session: _Session, object: str, key: str | tuple[str, ...], fields: Iterable[str],
-                 ids: list[str], where: str = "", *, deleted: bool = False) -> list[dict[str, Any]]:
-        """The rows whose `key`, or any of several, is one of `ids`."""
+                 ids: list[str] | None, where: str = "", *, deleted: bool = False) -> list[dict[str, Any]]:
+        """The rows whose `key`, or any of several, is one of `ids`, or every row that meets `where` with no `ids`."""
+        if ids is None:
+            soql = f"SELECT {', '.join(fields)} FROM {object}" + (f" WHERE {where}" if where else "")
+            return self._query(session, soql + " ORDER BY Id", deleted=deleted)
         keys = (key,) if isinstance(key, str) else key
         size = CHUNK // len(keys)  # each id is named under every key
         rows = []
@@ -1093,7 +1129,8 @@ class SalesforceConnector(Connector):
             try:
                 if key:
                     return self._chunked(session, OPPORTUNITY, key, fields, ids or [], where)
-                return self._query(session, f"SELECT {', '.join(fields)} FROM {OPPORTUNITY} WHERE {where} ORDER BY Id")
+                return self._query(session, f"SELECT {', '.join(fields)} FROM {OPPORTUNITY}"
+                                            + (f" WHERE {where}" if where else "") + " ORDER BY Id")
             except Refused as refused:
                 if self.one_currency or refused.code != "INVALID_FIELD" or CURRENCY not in str(refused):
                     raise
@@ -1157,14 +1194,15 @@ class SalesforceConnector(Connector):
         return _Found(record, stamp)
 
     def _distilled(self, session: _Session, object: str, row: dict[str, Any]) -> _Found | None:
-        """A record read for extraction: its text, its time, the ids that bind it, and its parties' addresses, which
-        it only carries, as a message does: they point at the people, so its facts reach them, and bind it to none."""
+        """A record read for extraction: its text, its time, its own id and the ids it is logged on as keys, and its
+        parties' addresses, as a message carries them. Its owner is no key and no link of it: a fact of an activity
+        is not about who owns it."""
         id = id18(_text(row, "Id"))
         if not id:
             return None
-        refs = [id18(_text(row, path)) for path in (*LOGGED, "RelatedToId", "OwnerId")]
+        refs = [id18(_text(row, path)) for path in (*LOGGED, "RelatedToId")]
         keys: dict[str, list[str]] = {}
-        bound = _unique([id if object == OPPORTUNITY else "", *refs[:-1]])
+        bound = _unique([id, *refs])
         if bound:
             keys["salesforce_id"] = bound
         keys |= address_keys((a for path in ("FromAddress", "ToAddress", "CcAddress")
@@ -1175,15 +1213,13 @@ class SalesforceConnector(Connector):
         stamp = _text(row, "SystemModstamp")
         record = Record(id=id, source=self.name, revision=stamp, at=_record_at(object, row),
                         url=self._url(session, object, id), keys=keys, links=_unique(refs), fields=fields,
-                        body=record_text(object, row), extract=self.source.extract or "facts",
-                        carried=[k for k in ("email", "domain") if k in keys])
+                        body=record_text(object, row), extract=self.source.extract or "facts")
         return _Found(record, stamp)
 
-    def _deal(self, session: _Session, row: dict[str, Any], floor: datetime | None = None) -> _Found | None:
-        """A deal: a record that lands in the opportunities collection, bound by its own id, with its properties
-        typed, and its text for extraction when it is open or changed since `floor`, the window's start, or always
-        with none, so `get` and `list` give one record alike. Its
-        revision is its stamp and a hash of what it lands, so a changed stage or close date is a new revision."""
+    def _deal(self, session: _Session, row: dict[str, Any]) -> _Found | None:
+        """A deal: a record that lands in the opportunities collection, keyed by its own id, with its properties
+        typed, so `get` and `list` give one record alike. Its revision is its stamp and a hash of what it lands, so a
+        changed stage or close date is a new revision."""
         found = self._distilled(session, OPPORTUNITY, row)
         if found is None:
             return None
@@ -1191,38 +1227,30 @@ class SalesforceConnector(Connector):
         fields = {key: self._field(session, path, row) for key, path in DEAL.items()}
         fields["currency"] = _text(row, CURRENCY) or self.currency
         fields["close_date"] = _date(_text(row, "CloseDate"))
-        changed = _time(_text(row, "LastModifiedDate"))
-        if floor is not None and fields["is_closed"] is True and (changed is None or changed < floor):
-            record.extract = "records"  # closed, and not changed inside the window
         record.keys, record.fields = {"salesforce_id": [record.id]}, fields
-        owner = id18(_text(row, "OwnerId"))  # a pointer on the deal, never what its facts are about
-        record.links = [link for link in record.links if link != owner]
         landing = json.dumps({"keys": record.keys, "fields": fields}, sort_keys=True, separators=(",", ":"))
         record.revision = found.stamp + "+" + hashlib.sha256(landing.encode()).hexdigest()[:12]
         return found
 
-    def _records(self, session: _Session, object: str, rows: list[dict[str, Any]],
-                 floor: datetime | None = None) -> list[_Found]:
+    def _records(self, session: _Session, object: str, rows: list[dict[str, Any]]) -> list[_Found]:
         """Rows as records."""
         if object in MAPPED:
             return [f for f in (self._landed(session, object, r) for r in rows) if f is not None]
         if object == OPPORTUNITY:
-            return [f for f in (self._deal(session, r, floor) for r in rows) if f is not None]
+            return [f for f in (self._deal(session, r) for r in rows) if f is not None]
         return [f for f in (self._distilled(session, object, r) for r in rows) if f is not None]
 
     # -- what a listing reads
-    def _own(self, session: _Session, object: str, ids: list[str], floor: datetime | None) -> list[_Found]:
-        """The records of one object read by their own ids."""
+    def _own(self, session: _Session, object: str, ids: list[str] | None, stamp: str = "") -> list[dict[str, Any]]:
+        """The rows of one object read by their own ids, or with none every one that meets `stamp`."""
         if object == OPPORTUNITY:
-            rows = self._deal_rows(session, "", "Id", ids)
-        else:
-            fields = self.objects[object].select(object) if object in MAPPED else list(DISTILL[object])
-            rows = self._chunked(session, object, "Id", fields, ids)
-        return self._records(session, object, rows, floor)
+            return self._deal_rows(session, stamp, "Id", ids) if ids is not None else self._deal_rows(session, stamp)
+        fields = self.objects[object].select(object) if object in MAPPED else list(DISTILL[object])
+        return self._chunked(session, object, "Id", fields, ids, stamp)
 
-    def _logged(self, session: _Session, ids: list[str], floor: datetime | None, stamp: str) -> list[_Found]:
-        """The tasks and events logged on `ids` and the emails related to them, since the window's floor, each also
-        meeting `stamp`."""
+    def _logged(self, session: _Session, ids: list[str] | None, floor: datetime | None, stamp: str) -> list[_Found]:
+        """The tasks and events logged on `ids` and the emails related to them, or with no ids every one, since the
+        window's floor, each also meeting `stamp`."""
         def day(name: str) -> str:
             return f"{name} >= {floor.date().isoformat()}" if floor else ""
 
@@ -1243,12 +1271,13 @@ class SalesforceConnector(Connector):
                 self.no_email = True
                 self.notices.append(self._say("this org has no EmailMessage object, so emails are not read"))
                 continue
-            found += self._records(session, object, rows, floor)
+            found += self._records(session, object, rows)
         return found
 
-    def _deleted(self, session: _Session, ids: list[str], since: str) -> list[tuple[str, str]]:
-        """The ids, with their stamps, of the records of `ids`, and of what is logged on them, deleted since a time.
-        A User is never deleted, only made inactive, and has no IsDeleted to ask."""
+    def _deleted(self, session: _Session, ids: list[str] | None, since: str) -> list[tuple[str, str]]:
+        """The ids, with their stamps, of the records of `ids`, and of what is logged on them, or with no ids of every
+        record of its objects, deleted since a time. A User is never deleted, only made inactive, and has no IsDeleted
+        to ask."""
         where = f"IsDeleted = true AND SystemModstamp >= {since}"
         asks = [*((object, "Id") for object in OWN_ID if object != USER), (TASK, LOGGED), (EVENT, LOGGED),
                 (EMAIL, "RelatedToId")]
@@ -1256,20 +1285,29 @@ class SalesforceConnector(Connector):
         for object, key in asks:
             if (object in MAPPED and object not in self.objects) or (object == EMAIL and self.no_email):
                 continue
-            among = [i for i in ids if PREFIXES.get(i[:3]) == object] if key == "Id" else ids
+            among = [i for i in ids if PREFIXES.get(i[:3]) == object] if key == "Id" and ids is not None else ids
             for row in self._chunked(session, object, key, ("Id", "SystemModstamp"), among, where, deleted=True):
                 gone.append((id18(_text(row, "Id")), _text(row, "SystemModstamp")))
         return [(id, stamp) for id, stamp in gone if id]
 
     def _scan(self, session: _Session, state: _State, scope: list[str]) -> list[_Found]:
-        """Every record a pass from the state reads, in the order they land: the records of the ids handed in, users,
-        accounts, contacts then opportunities, and then the tasks, events and emails logged on any of them."""
-        floor = self.now() - self.behind if self.behind is not None else None
+        """Every record a pass from the state reads, in the order they land: read wide, every record of its own
+        objects and what is logged that the org stamped since the last pass, or inside the depth on a listing in
+        full; read narrow, the records of the ids handed in, users, accounts, contacts
+        then opportunities, and then the tasks, events and emails logged on any of them."""
+        floor = self.depth.reach(self.now())[0]
         found: list[_Found] = []
+        if self.wide():
+            since = _since(state) if state.mark is not None else None
+            stamp = f"SystemModstamp >= {since or _stamp(floor)}" if since or floor else ""
+            for object in OWN_ID:
+                if object not in MAPPED or object in self.objects:
+                    found += self._records(session, object, self._own(session, object, None, stamp))
+            return found + self._logged(session, None, floor, f"SystemModstamp >= {since}" if since else "")
         for object in OWN_ID:  # each read whole every pass, so it is remembered whatever its stamp
             if object not in MAPPED or object in self.objects:
-                ids = [i for i in scope if PREFIXES.get(i[:3]) == object]
-                found += [replace(f, whole=True) for f in self._own(session, object, ids, floor)]
+                rows = self._own(session, object, [i for i in scope if PREFIXES.get(i[:3]) == object])
+                found += [replace(f, whole=True) for f in self._records(session, object, rows)]
         since = _since(state)
         known = [a for a in scope if state.mark is not None and a in state.read and since is not None]
         fresh = [a for a in scope if a not in known]
@@ -1281,7 +1319,7 @@ class SalesforceConnector(Connector):
 
     # -- the cursor
     def _cursor(self, state: _State) -> str:
-        text = json.dumps(asdict(state), sort_keys=True, separators=(",", ":"))
+        text = json.dumps(vars(state), sort_keys=True, separators=(",", ":"))
         return _CURSOR + base64.urlsafe_b64encode(zlib.compress(text.encode())).decode()
 
     def _state(self, cursor: str | None) -> _State:
@@ -1315,38 +1353,48 @@ class SalesforceConnector(Connector):
 
     # -- the contract
     def list(self, since: str | None = None) -> Listing:
+        self._read = {}  # a row read ahead serves the pass that read it alone
         state = self._state(since)
+        if state.began is None:  # a pass begins: it reads the login the CLI holds now
+            self._kept = None
         session = self._session()
         scope = sorted(_unique(id18(a) for a in self.admitted()))
         state.began = state.began or _stamp(self.now())
         held = self._held is not None and self._held[0] == (state.began, tuple(scope))
         if not held:  # a pass reads the org once, and its later pages list from what it read
             self._held = ((state.began, tuple(scope)), self._scan(session, state, scope))
+            self._listed, self._queue, self._place = [], {}, {}
         found = self._held[1]
-        removed = []
+        removed, wide = [], self.wide()
         deleted = _deleted_since(state)
-        asked = scope if state.mark is not None and not held and deleted else []  # admitted since the last pass too
-        if asked:
-            for id, stamp in self._deleted(session, asked, deleted):
+        if state.mark is not None and not held and deleted and (wide or scope):  # read wide, what no article keys too
+            for id, stamp in self._deleted(session, None if wide else scope, deleted):
                 if state.seen.get(id, [""])[0] != _GONE:
                     removed.append(id)
                 state.seen[id] = [_GONE, stamp]
                 state.stamp = _later(state.stamp, stamp)
         changed, given = [], set()
         for f in found:
-            if f.record.id not in given and state.seen.get(f.record.id, [""])[0] != _short(f.record.revision):
+            if f.record.id not in given and state.seen.get(f.record.id, [""])[0] != f.short:
                 given.add(f.record.id)
                 changed.append(f)
         page = changed[:self.page_size]
         for f in page:
-            state.seen[f.record.id] = [_short(f.record.revision), "" if f.whole else f.stamp]
+            state.seen[f.record.id] = [f.short, "" if f.whole else f.stamp]
+            self._listed.append((f.record.at, f.record.id))
         more = len(changed) > len(page)
         if not more:
             for f in found:
                 state.stamp = _later(state.stamp, f.stamp)
             state.seen = _kept(state, {f.record.id for f in found})
             state.mark, state.began, state.read, state.ask = state.began, None, scope, ""
-            self._held = None
+            self._held, self._queue, self._place = None, {}, {}
+            listed = {id for _, id in self._listed}
+            given = [*(pair for pair in self.waiting() if pair[1] not in listed), *self._listed]
+            for _, id in sorted(given, key=lambda pair: pair[0], reverse=True):  # newest first: a pass's order
+                self._place[id] = len(queue := self._queue.setdefault(id[:3], []))
+                queue.append(id)
+            self._listed = []
         records = []
         for f in page:
             record = copy.deepcopy(f.record)  # the pass keeps its read, so a caller's change never reaches it
@@ -1553,12 +1601,35 @@ class SalesforceConnector(Connector):
         return _unique(ids)
 
     def get(self, id: str) -> Record:
+        """One record whole. One the last listing gave, or left waiting from an earlier pass, is read in one query with
+        the next ids of its object among those that no get has read yet, up to a chunk, in the order a pass gets them,
+        and each of their rows waits for its own get; any other is read alone. A chunk the org refuses, or does not
+        answer, is read again for this id alone."""
         full = id18(id)
         object = PREFIXES.get(full[:3], "")
         if not object or (object in MAPPED and object not in self.objects):
             raise RecordNotFound(self._say(f"{id!r} is not the id of a record this source reads: list the source "
                                            f"for the ids it holds"))
-        found = self._own(self._session(), object, [full], self.now() - self.behind if self.behind is not None else None)
+        session = self._session()
+        row = self._read.pop(full, None)
+        if row is None:
+            group, at = [full], self._place.pop(full, None)
+            for other in self._queue[full[:3]][at + 1:] if at is not None else []:
+                if len(group) == CHUNK:
+                    break
+                if self._place.pop(other, None) is not None:
+                    group.append(other)
+            try:
+                rows = self._own(session, object, group)
+            except (Refused, Unreachable):  # a record it will not give, or a chunk too big: each is read alone
+                if len(group) == 1:
+                    raise
+                group, rows = [full], self._own(session, object, [full])
+            read = {id18(_text(r, "Id")): r for r in rows}
+            row = read.pop(full, None)
+            if len(group) > 1:
+                self._read = {i: r for i, r in self._read.items() if i[:3] != full[:3]} | read
+        found = self._records(session, object, [row]) if row is not None else []
         if not found:
             raise RecordNotFound(self._say(f"the login reads no {object} {full}: it was deleted, or the login "
                                            f"cannot see it"))

@@ -1,7 +1,7 @@
 """Source files: `sources/<name>.yaml`, one per source, read into a typed record.
 
-A source file names its kind, where it points, its window, what its records extract into, and the lines each kind
-reads. The file's name without `.yaml` is the source's name. A file that does not read is refused alone, with one
+A source file names its kind, where it points, what it reads unasked (`ingest:`), how far back a line of an agent
+file with no window reaches on it (`default_window:`), what its records extract into, and the lines each kind reads. The file's name without `.yaml` is the source's name. A file that does not read is refused alone, with one
 line that names the file, the key and what to do, and the other files still load. A known kind the caller gives
 no connector for loads and lists nothing, with a notice, so a workspace that names one still runs.
 
@@ -15,7 +15,7 @@ import json
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +24,7 @@ import yaml
 from .agent import read_yaml
 from .connector import Connector
 from .errors import CerebroError
+from .window import ALL, Depth, WindowError, is_window, ranges
 
 __all__ = [
     "Build",
@@ -31,31 +32,30 @@ __all__ = [
     "SourceError",
     "SourceFile",
     "Sources",
-    "Window",
     "load_sources",
     "read_source",
     "source_of",
     "span",
 ]
 
-EXTRACTS = ("facts", "directives", "documents", "records", "none")
-ALL = "all"
-DEFAULT_BEHIND = "90d"
+EXTRACTS = ("facts", "records")
+NONE = "none"  # ingest: none reads only what the lines of agent files reach
+LAST_90_DAYS = ("last_90_days",)  # what a source reads unasked, and how far back a windowless line reaches, by default
 # The keys the engine reads for a source of every kind. Each kind's own keys, and its reason for refusing a key where
 # it gives one, are declared beside the code that reads them, in its connector's module.
 ENGINE_KEYS = ("kind",)
 # The keys no source of any kind reads, each with why, wherever in the file it is set.
 GONE = {"into": "a record lands in no collection, and an article reads the records that carry its keys: delete into"}
 # The keys read into a field of their own: every other key a kind reads stays in `settings`, as written.
-TYPED = ("kind", "url", "command", "env", "auth", "extract", "freshness", "capabilities", "select", "owner", "window",
-         "full_every")
+TYPED = ("kind", "url", "command", "env", "auth", "extract", "refresh", "capabilities", "select", "owner", "ingest",
+         "default_window")
 TEMPLATED = ("id", "url", "at")
 
 _DURATION = re.compile(r"^([0-9]+)([smhd])$")
 _UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _OWNER = re.compile(r"^(people/[a-z0-9][a-z0-9-]*|[^@\s/]+@[^@\s/]+\.[^@\s/]+)$")
-_EXTRACT_CHOICES = ", ".join(EXTRACTS[:-1]) + " or " + EXTRACTS[-1]
+_EXTRACT_CHOICES = " or ".join(EXTRACTS)
 _PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 _WORD = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,23}$")  # a key a line names; any other is not printed, as it may be a secret
 NOT_A_WORD = "a key that is not a word"
@@ -75,15 +75,6 @@ def span(text: str) -> timedelta:
         return timedelta(seconds=int(match.group(1)) * _UNITS[match.group(2)])
     except OverflowError:
         raise ValueError(f"{text!r} is longer than a duration can be: write a shorter one, as 90d") from None
-
-
-@dataclass
-class Window:
-    """How far a source reads on either side of now. `behind` is a duration or `all`, and empty means the kind's
-    default. `ahead` is read by the calendar alone."""
-
-    behind: str = ""
-    ahead: str = ""
 
 
 @dataclass
@@ -113,33 +104,39 @@ class SourceFile:
     kind: str
     path: Path | None = None
     extract: str = ""
-    window: Window = field(default_factory=Window)
+    ingest: tuple[str, ...] = ()  # as the file writes it, empty when it says nothing
+    default_window: tuple[str, ...] = ()
     select: list[Select] = field(default_factory=list)
     auth: str = ""
     url: str = ""
     command: str = ""
     env: list[str] = field(default_factory=list)
-    freshness: str = ""
-    full_every: str = ""  # how often a source whose cursor lists only what changed is listed in full: 24h when empty,
-    # and at every check when always
+    refresh: str = ""
     capabilities: list[str] = field(default_factory=list)
     owner: str = ""
     settings: dict[str, Any] = field(default_factory=dict)
 
-    def behind_default(self) -> str:
-        """How far back the window reaches when the file says nothing: all of it
-        for a files source, since what you drop into a folder you mean to read, and for an mcp source whose
-        binding.list args never name {since}, which cannot ask for less; 90 days for every other source."""
+    def floor(self) -> tuple[str, ...]:
+        """The ranges of time whose records the source reads unasked: its `ingest:`, else its kind's `INGEST`, else
+        the last 90 days, and none for `ingest: none`."""
+        ingest = self.ingest or getattr(_kinds().get(self.kind), "INGEST", LAST_90_DAYS)
+        return () if ingest == (NONE,) else tuple(ingest)
+
+    def default(self) -> tuple[str, ...]:
+        """How far a line of an agent file that names no window reaches on this source: its `default_window:`, else
+        its kind's `DEFAULT_WINDOW`, else the last 90 days. An mcp source whose binding.list args never name {since}
+        cannot ask for less than all of it."""
         binding = self.settings.get("binding") if self.kind == "mcp" else None
         listing = binding.get("list") if isinstance(binding, dict) else None
-        whole = isinstance(listing, dict) and "{since}" not in json.dumps(listing.get("args"), default=str)
-        return ALL if self.kind == "files" or whole else DEFAULT_BEHIND
+        if not self.default_window and isinstance(listing, dict) and "{since}" not in json.dumps(
+                listing.get("args"), default=str):
+            return (ALL,)
+        return self.default_window or tuple(getattr(_kinds().get(self.kind), "DEFAULT_WINDOW", LAST_90_DAYS))
 
-    def behind(self) -> timedelta | None:
-        """How far back the window reaches, or None for all of it. A files source reads all of it by default,
-        since what you drop into a folder you mean to read, and every other kind reads 90 days."""
-        behind = self.window.behind or (ALL if self.kind == "files" else DEFAULT_BEHIND)
-        return None if behind == ALL else span(behind)
+    def depth(self) -> Depth:
+        """The ranges the source lists before any line of an agent file reaches it: its floor and its default
+        window."""
+        return Depth(tuple(dict.fromkeys((*self.floor(), *self.default()))))
 
 
 Build = Callable[[SourceFile, Path], Connector]
@@ -197,13 +194,6 @@ def _mapping(value: Any, key: str, example: str) -> dict[str, Any]:
     return {str(k): v for k, v in value.items()}
 
 
-def _unknown(block: dict[str, Any], known: tuple[str, ...], where: str, at: tuple[str | int, ...] = ()) -> None:
-    for key in block:
-        if key not in known:
-            raise _Refuse(f"{where}{shown_key(key)} is not a key a source file reads: delete it, or fix its spelling "
-                          f"({', '.join(known)})", (*at, key))
-
-
 def _kinds() -> dict[str, Any]:
     from .connectors import KINDS  # the connectors import this module
 
@@ -232,9 +222,6 @@ def _faults(data: dict[str, Any], kind: str) -> list[_Refuse]:
     own = _kinds()[kind]
     known = ENGINE_KEYS + own.SOURCE_KEYS
     found = [_Refuse(_top(key, kind, known), (key,)) for key in data if key not in known]
-    if "window" in known and isinstance(data.get("window"), dict):
-        found += [_Refuse(f"window.{shown_key(key)} is not a key a source file reads: delete it, or fix its spelling "
-                          f"(behind, ahead)", ("window", key)) for key in data["window"] if key not in ("behind", "ahead")]
     reads = getattr(own, "SELECT_KEYS", ())
     if "select" in known and "glob" in reads and isinstance(data.get("select"), list):
         for i, raw in enumerate(data["select"]):
@@ -266,13 +253,11 @@ def _either(words: list[str]) -> str:
     return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " or " + words[-1]
 
 
-def _duration(value: str, key: str, *, all_too: bool = False) -> None:
-    if all_too and value == ALL:
-        return
+def _duration(value: str, key: str) -> None:
     try:
         span(value)
     except ValueError as error:
-        raise _Refuse(f"{key}: {error}{', or all' if all_too else ''}") from None
+        raise _Refuse(f"{key}: {error}") from None
 
 
 def _templates(entry: Select, where: str) -> None:
@@ -326,18 +311,20 @@ def _select(value: Any, kind: str) -> list[Select]:
     return entries
 
 
-def _window(value: Any, kind: str) -> Window:
-    block = _mapping(value, "window", "{ behind: 90d }")
-    _unknown(block, ("behind", "ahead"), "window.", ("window",))
-    window = Window(_text(block.get("behind"), "window.behind"), _text(block.get("ahead"), "window.ahead"))
-    if window.behind:
-        _duration(window.behind, "window.behind", all_too=True)
-    if window.ahead and kind != "calendar":
-        raise _Refuse(f"window.ahead: {kind} reads nothing ahead of now: delete ahead: and keep behind: alone, as "
-                      f"window: {{ behind: 90d }}")
-    if window.ahead:
-        _duration(window.ahead, "window.ahead")
-    return window
+def _ranges(value: Any, key: str) -> tuple[str, ...]:
+    """The ranges of time `ingest:` or `default_window:` names: `all`, one range such as `last_90_days`, or a list
+    of ranges, and for `ingest:` alone, `none`."""
+    if value is None:
+        return ()
+    names = _texts(value, key) if isinstance(value, list) else [_text(value, key)]
+    takes = [ALL, NONE] if key == "ingest" else [ALL]
+    for name in names or [""]:
+        if name == NONE and len(names) > 1:
+            raise _Refuse(f"{key}: none is never in a list: write {key}: none alone, or a list of ranges", (key,))
+        if name not in takes and not is_window(name):
+            raise _Refuse(f"{key}: {name or '[]'} is no range: write {' or '.join(takes)}, a range such as "
+                          f"last_90_days or this_quarter, or a list of ranges, as [last_90_days, next_14_days]", (key,))
+    return tuple(names)
 
 
 def _auth(value: Any) -> str:
@@ -361,12 +348,13 @@ def _parse(name: str, data: Any) -> SourceFile:
     if faults := _faults(data, kind):
         raise _Refuse(str(faults[0]), faults[0].at, faults[1:])
     source = SourceFile(name=name, kind=kind)
-    for key in ("url", "command", "freshness", "full_every", "owner", "extract"):
+    for key in ("url", "command", "refresh", "owner", "extract"):
         setattr(source, key, _text(data.get(key), key))
     source.auth = _auth(data.get("auth"))
     source.env = _texts(data.get("env"), "env")
     source.capabilities = _texts(data.get("capabilities"), "capabilities")
-    source.window = _window(data.get("window"), kind)
+    source.ingest, source.default_window = _ranges(data.get("ingest"), "ingest"), _ranges(
+        data.get("default_window"), "default_window")
     source.select = _select(data.get("select"), kind)
     source.settings = {key: value for key, value in data.items() if key not in TYPED}
     if source.extract and source.extract not in EXTRACTS:
@@ -379,13 +367,8 @@ def _parse(name: str, data: Any) -> SourceFile:
         if not _NAME.match(variable):
             raise _Refuse(f"env[{i}]: write a variable's name alone, such as NOTES_TOKEN, with its value kept "
                           f"elsewhere")
-    if source.freshness:
-        _duration(source.freshness, "freshness")
-    if source.full_every and source.full_every != "always":  # always: a listing in full at every check
-        try:
-            span(source.full_every)
-        except ValueError as error:
-            raise _Refuse(f"full_every: {error}, or always to list in full at every check") from None
+    if source.refresh:
+        _duration(source.refresh, "refresh")
     if source.owner and source.owner != "me" and not _OWNER.match(source.owner):
         raise _Refuse(f"owner {source.owner}: write me, or a colleague's email address")
     return source
@@ -457,10 +440,13 @@ def _line(text: str, at: tuple[str | int, ...]) -> int | None:
 def load_sources(root: Path, kinds: Mapping[str, Build]) -> Sources:
     """Turn the `sources/` folder of the workspace at `root` into connectors, one for each source of a kind in `kinds`.
 
-    A file that does not read, or whose builder refuses it, is refused alone. A source of a documented kind not in
-    `kinds` loads as known and gets no connector, with a notice. A folder with no `sources/` has no sources.
+    A file that does not read, or whose builder refuses it, is refused alone, and so is one that names a fiscal
+    range while `workspace.md` states no fiscal year. A source of a documented kind not in `kinds` loads as known and
+    gets no connector, with a notice. A folder with no `sources/` has no sources.
     """
-    found = Sources()
+    from .project import fiscal_now  # the project module reads source files
+
+    found, fiscal = Sources(), fiscal_now(root)[0]
     folder = root / "sources"
     paths = sorted(folder.glob("*.yaml")) if folder.is_dir() else []
     for path in paths:
@@ -468,6 +454,12 @@ def load_sources(root: Path, kinds: Mapping[str, Build]) -> Sources:
             continue
         try:
             source = read_source(path)
+            for key, names in (("ingest", source.floor()), ("default_window", source.default())):
+                try:
+                    ranges(names, datetime.now(UTC), UTC, fiscal)
+                except WindowError as error:
+                    raise SourceError(f"sources/{path.name} line {_line(path.read_text(encoding='utf-8'), (key,))}: "
+                                      f"{key}: {error}, or write another range") from None
             found.files.append(source)
             build = kinds.get(source.kind)
             if build is None:

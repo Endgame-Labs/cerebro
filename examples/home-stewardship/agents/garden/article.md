@@ -1,6 +1,6 @@
 ---
 evidence:
-  - facts: { window: last_365_days }
+  - facts: { about: this, window: last_365_days }
   - due_tasks: { days: 90, system: this }
 heartbeat: [change, manual]
 ---

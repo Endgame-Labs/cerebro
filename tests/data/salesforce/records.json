@@ -233,7 +233,7 @@
    "account": "001000000000001AAA"
   },
   "body": "Opportunity: Acme Corp pilot\nAccount: Acme Corp\nStage: Closed Won\nAmount: 10000\nClose date: 2026-06-13\nProbability: 100\nOwner: Jane Doe\nLast changed: 2026-06-13T12:00:00Z\n",
-  "extract": "records"
+  "extract": "facts"
  },
  {
   "id": "006000000000004AAA",
@@ -277,14 +277,14 @@
   "url": "<instance>/lightning/r/Task/00T000000000001EAA/view",
   "keys": {
    "salesforce_id": [
+    "00T000000000001EAA",
     "001000000000001AAA",
     "003000000000001AAA"
    ]
   },
   "links": [
    "001000000000001AAA",
-   "003000000000001AAA",
-   "005000000000001AAA"
+   "003000000000001AAA"
   ],
   "fields": {
    "kind": "logged_activity",
@@ -301,14 +301,14 @@
   "url": "<instance>/lightning/r/Event/00U000000000001EAA/view",
   "keys": {
    "salesforce_id": [
+    "00U000000000001EAA",
     "001000000000001AAA",
     "003000000000001AAA"
    ]
   },
   "links": [
    "001000000000001AAA",
-   "003000000000001AAA",
-   "005000000000001AAA"
+   "003000000000001AAA"
   ],
   "fields": {
    "kind": "meeting"
@@ -324,6 +324,7 @@
   "url": "<instance>/lightning/r/EmailMessage/02s000000000001AAA/view",
   "keys": {
    "salesforce_id": [
+    "02s000000000001AAA",
     "001000000000001AAA"
    ],
    "email": [
@@ -342,10 +343,6 @@
    "kind": "email"
   },
   "body": "From: \"Wile Coyote\" <wile@acme.example>\nTo: jane.doe@vandelay.example\nDate: 2026-10-08T12:00:00Z\nSubject: Re: renewal quote\n\nThree years works if the price holds.\n",
-  "extract": "facts",
-  "carried": [
-   "email",
-   "domain"
-  ]
+  "extract": "facts"
  }
 ]

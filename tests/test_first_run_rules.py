@@ -12,7 +12,7 @@ from test_first_run_structure import by_record, lay_out_workspace, loose_and_its
 
 from cerebro.first_run import KEY, Choices, run
 
-MEMBERS = "---\nevidence:\n  - query: { from: facts }\nheartbeat: [daily]\n---\n\nKeep the members.\n"
+MEMBERS = "---\nevidence:\n  - facts: { about: members/* }\nheartbeat: [daily]\n---\n\nKeep the members.\n"
 
 
 # -- a curator with nothing to weigh, and no source that answers questions, is left out with no model call
@@ -24,7 +24,7 @@ def test_a_curator_that_fetches_nothing_and_has_nothing_to_weigh_is_not_asked_an
 
     root = lay_out_workspace(tmp_path)
     (root / "agents" / "members").mkdir()
-    (root / "agents" / "members" / "curator.md").write_text(MEMBERS)  # no record goes into members
+    (root / "agents" / "members" / "curator.md").write_text(MEMBERS)  # no fact is about a member
     said: list[str] = []
     script = Script({"things/curator": [], "parts/curator": []})
     with open_it(root, script, source=Mute) as workspace:
@@ -32,7 +32,7 @@ def test_a_curator_that_fetches_nothing_and_has_nothing_to_weigh_is_not_asked_an
         assert workspace.store.state(KEY)["lists"]["members/curator"]["state"] == "empty"
         shown = lines(LocalApproval(workspace).pile())
         run(workspace, choose=Choices.starter, say=said.append)
-    assert script.ran == []  # neither at discovery nor after the build
+    assert "members/curator" not in script.ran  # neither at discovery nor after the build
     assert not any("members" in line for line in [*said, *shown])  # never shown as reviewing, nor on the list
 
 
@@ -101,20 +101,33 @@ def test_a_list_declined_whole_builds_nothing_and_the_next_run_asks_the_curators
         assert not in_first_run(workspace)
 
 
-def test_a_first_run_that_proposes_nothing_says_so_names_the_hand_admit_and_no_older_records(tmp_path: Path) -> None:
+def test_a_first_run_that_proposes_nothing_says_what_comes_next_unlabelled_and_each_curators_line_once(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     from dataclasses import replace
 
     from test_first_run_structure import RECORDS, thing
 
+    from cerebro import cli
+    from cerebro.run import Entry
+
+    class Says(Script):  # each curator's run ends with its own line
+        def run(self, agent, evidence, tools, budget):  # type: ignore[no-untyped-def]
+            done = super().run(agent, evidence, tools, budget)
+            return replace(done, transcript=[*done.transcript, Entry("model", f"Left out 1: {agent.target} named once.")])
+
     root = lay_out_workspace(tmp_path)
-    script = Script({"things/curator": [], "parts/curator": []})
+    script = Says({"things/curator": [], "parts/curator": []})
     older = replace(thing("N1", "Old Note", "t-old"), at="2026-10-01T09:00:00Z")  # bound to no collection
+    said: list[str] = []
     with open_it(root, script, [*RECORDS, older]) as workspace:
-        out = run(workspace, choose=Choices.starter, say=lambda line: None)
-    assert out is not None
-    assert 'Nothing to propose: the wiki starts empty; add with cerebro admit parts/<slug> --title "<name>".' in out.lines
-    assert not any(line.startswith("Nothing approved") for line in out.lines)
-    assert not any("older record" in line for line in out.result.notices)  # no article to rewrite
+        out = run(workspace, choose=Choices.starter, say=said.append)
+        cli._print_first_run(out, workspace)
+    printed = [*said, *capsys.readouterr().out.splitlines()]  # as --plain says it
+    assert ("Nothing to propose from the last 14 days. The next pass reads everything else, and your curators propose "
+            "from it: run cerebro serve, then cerebro review.") in printed  # no warning: it says what comes next
+    assert [sum(f"Left out 1: {of} named once." in line for line in printed) for of in ("things", "parts")] == [1, 1]
+    assert not any(line.startswith(("Built", "Nothing approved")) for line in printed)  # nothing was built
+    assert out is not None and not any("older record" in line for line in out.result.notices)  # no article to rewrite
 
 
 # -- the curators of a round are asked side by side
@@ -282,7 +295,8 @@ def _session(workspace):  # type: ignore[no-untyped-def]
     return workspace.store.state(KEY) or {}
 
 
-def test_a_list_declined_with_decide_between_runs_starts_afresh_and_builds_nothing(tmp_path: Path) -> None:
+def test_a_list_declined_with_decide_between_runs_starts_afresh_builds_nothing_and_a_pass_runs_meanwhile(
+        tmp_path: Path) -> None:
     from cerebro.caller import Caller
     from cerebro.records import proposals
 
@@ -295,6 +309,7 @@ def test_a_list_declined_with_decide_between_runs_starts_afresh_and_builds_nothi
         assert out is not None and out.result is None and workspace.store.article("things/alder-works") is None
         assert 'Nothing approved: the wiki starts empty; add with cerebro admit things/<slug> --title "<name>".' in out.lines
         assert _session(workspace).get("status") == "declined"
+        workspace.run_once(agents=False)  # cerebro distill, before the next run begins a new list
         asked = script.ran.count("things/curator")
         run(workspace, choose=None, say=lambda line: None)
         assert script.ran.count("things/curator") > asked  # the next run asks the curators again
@@ -440,7 +455,7 @@ class Turns:
             time.sleep(0.005)
             made += 1
             if turn is not None:
-                turn.add(self.usd)
+                turn.add(self.usd, Usage("glm-5p3", 1, self.tokens))
         return Run(id=f"run_{uuid.uuid4().hex[:8]}", agent=agent.id, target=agent.target, status=status, note=note,
                    usage=Usage("glm-5p3", made, made * self.tokens, 0, 0, 0, 0))
 
@@ -459,7 +474,6 @@ def _eight(root: Path, cap: float) -> Path:
 @pytest.mark.usefixtures("every_curator_weighs")
 def test_eight_curators_at_once_are_held_to_the_cap_within_one_reply_each(tmp_path: Path) -> None:
     from cerebro import Cerebro
-    from cerebro.budget import spent_by_runs
     from cerebro.fakes import FakeConnector, FakeExtraction
     from cerebro.first_run import discover
     from cerebro.models import TokenCount, cost
@@ -477,7 +491,7 @@ def test_eight_curators_at_once_are_held_to_the_cap_within_one_reply_each(tmp_pa
                  connectors=[FakeConnector("src", [])]) as workspace:
         pile = discover(workspace, say=said.append)
         session = workspace.store.state(KEY)
-        spent = spent_by_runs(workspace.store, [row.data["run"] for row in workspace.store.rows("agent-runs")])
+        spent = workspace.ledger.spent_by_runs([row.data["run"] for row in workspace.store.rows("agent-runs")])
         assert spent >= cap and spent <= cap + 8 * usd + 1e-9, (spent / usd)  # cut the moment it is reached
         assert pile is not None and pile.stopped.startswith("Discovery stopped at its budget")
         assert session["status"] == "stopped" and session["unfinished"]  # the cut ones are asked again first
@@ -597,7 +611,7 @@ def test_a_list_that_would_make_an_article_while_its_collection_compiles_decides
 
     root = lay_out_workspace(tmp_path)
     (root / "agents" / "things" / "article.md").write_text(
-        "---\nevidence:\n  - facts: { window: last_90_days }\n---\n\n# Instructions\n\nWrite it.\n")
+        "---\nevidence:\n  - facts: { about: this, window: last_90_days }\n---\n\n# Instructions\n\nWrite it.\n")
     script = Script({"things/curator": [by_record("T1"), by_record("T2")], "parts/curator": []})
     with open_it(root, script) as workspace:
         run(workspace, choose=None, say=lambda line: None)
