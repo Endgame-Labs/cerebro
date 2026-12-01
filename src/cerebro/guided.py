@@ -793,6 +793,9 @@ class Walk:
         import click
 
         session = self._key_session()
+        if not session.read():  # a plan's program signs in on its own: there is no key to keep
+            self.screen.say("keys      none needed: the models run on your plan, through its program")
+            return
         stopped = False
         if self._asking():
             try:
