@@ -22,4 +22,6 @@ Cerebro builds a wiki from your sources and keeps it current. Agents you write i
 
 ## For a coding agent
 
+[Agent setup](agent-setup.md) for Claude Code, Codex or Cursor to install Cerebro and build a first wiki with you. Paste the line in the [README](../README.md#installation) into your coding agent.
+
 [Skills](skills/README.md) for Claude Code, Codex and other coding agents that work on a workspace. Copy one into your coding agent's skills folder.

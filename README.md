@@ -39,7 +39,7 @@ Cerebro is open source software that you customize and deploy yourself, on your 
 **You need**
 
 - Python 3.13 and [uv](https://docs.astral.sh/uv/)
-- A Fireworks key and a Typesafe key
+- A [Fireworks key](https://app.fireworks.ai/settings/users/api-keys) and a [Typesafe key](https://console.typesafe.ai/keys)
 
 **Install and set up**
 
@@ -49,7 +49,17 @@ uv tool install .
 cerebro init ~/wikis/team-wiki
 ```
 
-Install from this repository. Cerebro is not on PyPI or any other package index at this time.
+Install from this repository. Cerebro is not on PyPI or any other package index at this time. Before 1.0, a newer version may refuse a workspace an older one made, so read the Upgrading notes in the [changelog](CHANGELOG.md) before you update.
+
+**Or let your coding agent set it up**
+
+Paste this line into Claude Code, Codex or Cursor:
+
+```text
+Run `curl -fsSL https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/agent-setup.md`, read all of it, and set up Cerebro for me.
+```
+
+It asks you a few questions, installs Cerebro, and builds a first wiki from your notes. If you pick the sales template, it installs Cerebro and hands you the guided setup. You type your model keys and logins into your own terminal, never into the chat. It asks before anything that costs money, and it accepts no article you have not approved.
 
 **What `init` does**
 

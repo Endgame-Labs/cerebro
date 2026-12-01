@@ -1,0 +1,182 @@
+# Set up Cerebro for the person you work with
+
+You are a coding agent with a shell, and the person is in this chat. Cerebro builds a wiki from the person's sources and serves it to agents over MCP. Follow these steps in order, and run each check before you go on.
+
+**Check you have all of it.** This file has ten numbered steps, and its last line is `End of setup file.` If you see fewer steps or no such line, you were given a summary or a cut copy. Do not start. Get the exact text with `curl -fsSL https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/agent-setup.md` and read all of it.
+
+Words in angle brackets are yours to fill in. `<folder>` is the workspace folder as a full path, and `<zone>` is the person's time zone. The examples use a project called Atlas. Use the person's own subject in its place.
+
+**Rules for you**
+
+- Never ask for a key, token or password in the chat, and never write one to a file or an environment variable. The person types each one into their own terminal. Cerebro's own messages mention `export FIREWORKS_API_KEY=...` and piping a value in. Those are for the person, not for you.
+- Ask the person before anything that spends money, accepts an article, or changes a file outside the workspace, such as their shell profile or an agent's settings.
+- Never pass `--yes` to `cerebro serve`, and never use `cerebro review --accept-from`. Both accept articles the person has not seen.
+- Add `--workspace <folder>` to every `cerebro` command after step 3. Do not rely on `cd`, because your shell may not keep it between commands.
+- When you hand the person a command for their own terminal, write it out in full: the full path to `cerebro` if step 2 needed one, and `--workspace <folder>` with their real folder.
+- On an error, stop that step. Show the person the exact output and the doc it points to. Do not work around it.
+- A step that waits on the person is not an error. Do the later steps that do not need it, and list what is waiting in your report.
+
+## 1. Ask the person, all at once
+
+Ask these four things together. Some question boxes hold only four.
+
+1. Where should the workspace go? Suggest `~/wikis/team-wiki`. The folder must be new or empty.
+2. A blank workspace, where you write the first agent together, or the `gtm` template, a ready-made set of agents for a sales team?
+3. What should Cerebro read? Notes as Markdown files need no login. These need a login the person enters: `calendar`, `github`, `gmail`, `gong`, `granola`, `linear`, `slack`, `salesforce`. A database or an MCP server needs a source file written first, which [Sources](https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/sources.md) covers.
+4. Their time zone and two daily spending caps. Offer the machine's own zone, as an IANA name such as `Europe/Berlin`, and the default caps of 25 dollars each. One cap is for turning records into facts, and one is for writing articles.
+
+In step 8 you connect the agent you are. Ask which agent to connect only if the person wants a different one.
+
+## 2. Install
+
+First run `cerebro version`. If it prints a version, Cerebro is already installed. Tell the person which version it is and ask whether to keep it. If they keep it, skip the rest of this step.
+
+You need `uv`. Check with `uv --version`. If it is missing, ask the person before you install it, and use the install steps in [uv's docs](https://docs.astral.sh/uv/). `uv` fetches Python 3.13 by itself if the machine has none.
+
+```sh
+git clone https://github.com/Endgame-Labs/cerebro ~/src/cerebro
+cd ~/src/cerebro && uv tool install .
+```
+
+If `~/src/cerebro` already exists, ask the person before you touch it.
+
+**Check:** `cerebro version` prints `cerebro` and a version number, such as `cerebro 0.1.5`.
+
+If the command is not found, `uv` printed a warning that names the folder it installed into, such as `~/.local/bin`. Use the full path, such as `~/.local/bin/cerebro`, in every command from here on, and show the person the warning. `uv tool update-shell` fixes it for good, but it edits their shell profile, so run it only with their yes.
+
+## 3. Make the workspace
+
+**If they chose `gtm`,** hand them this for their own terminal, and wait until they are done:
+
+```sh
+cerebro init <folder>
+```
+
+With no options at a terminal, `init` walks them through it: the template, where they pick `gtm`, their name, email, team and web domain, the two caps and the time zone, the models and keys, the sources, their agent, how many days of data to preview, and the first list of articles to approve. The template needs those answers and logins, so it goes best in their hands. When they are done, go to step 9.
+
+**For a blank workspace,** fill in their answers:
+
+```sh
+cerebro init <folder> --timezone <zone> --extraction-daily-usd 25 --compilation-daily-usd 25 </dev/null
+```
+
+With these options, and `</dev/null` so it reads no terminal, `init` asks nothing. Save its output now. The `claude mcp add` line and the JSON block under it are what step 8 needs, and Cerebro does not print them again. `init` refuses a folder that is already a workspace, but not a folder that holds other files, so check first that `<folder>` is new or empty.
+
+**Check:** `cerebro status --workspace <folder>` prints `workspace`, `agents` and `sources   local` lines. Until step 4 it also prints two `key ... is not set` lines, may print `notice` lines, and ends `[!] Done with warnings`. That is expected. `init` trusts the folder it makes, so `cerebro trust` is not needed.
+
+## 4. The person adds the model keys
+
+Cerebro's default models need a Fireworks key and a Typesafe key. The Typesafe key is always needed. [Workspace](https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/workspace.md) says which other providers can stand in for Fireworks.
+
+Hand the person these for their own terminal. Each one asks for the key and hides what they type:
+
+```sh
+cerebro secrets set fireworks --workspace <folder>
+cerebro secrets set typesafe --workspace <folder>
+```
+
+**Check:** `cerebro secrets list --workspace <folder>` prints `secret   fireworks` and `secret   typesafe`, and `cerebro status --workspace <folder>` has no `key` lines.
+
+If the person cannot add keys now, do steps 5, 6 and 8, skip step 7, and say in your report that these two commands and step 7 are still to do.
+
+## 5. Add something to read
+
+**Notes.** Cerebro reads every `.md` file under `<folder>/local/`, whatever its name. Ask the person which notes to copy there. Lines at the top say what a note is about:
+
+```text
+Project: Atlas
+Date: 2026-11-16
+
+Lena Ortiz said the Atlas launch moves from 2 December to 9 December.
+```
+
+**Check:** `cerebro sources check local --workspace <folder>` calls no model. It prints a `listed    local: 1 record ...` line, a `record` line for each note, and `waiting   1 record waits for the next pass ...`.
+
+**A source with a login.** Hand the person `cerebro connect <name> --workspace <folder>` for their own terminal, such as `cerebro connect github --workspace <folder>`. It asks for the login and checks it. For `github`, `linear` and `slack` it also lets them tick what to read. `salesforce` needs the Salesforce command line tool signed in first. Off a terminal `connect` refuses, so you cannot run it for them.
+
+A connected source is read as far back as its window, 90 days for most kinds, and that reading costs money on the next pass. Tell the person before step 7.
+
+**Check:** `cerebro sources check <name> --workspace <folder>` lists the records it would read.
+
+## 6. Write the first agent
+
+Agree with the person what the first article is about and what to call it. An article's address is a collection and a name, such as `projects/atlas`. Then:
+
+```sh
+cerebro agents new projects/atlas --workspace <folder>
+```
+
+This writes `<folder>/agents/projects/atlas.md` with `heartbeat: [manual]`. Replace its contents with the agent from step 5 of the [quickstart](https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/quickstart.md), worded for their subject, and with `heartbeat: [change]` so a pass runs it.
+
+Then give the article its key. The key matches a line at the top of the notes, so `Project: Atlas` in a note goes with `project=Atlas` here:
+
+```sh
+cerebro admit projects/atlas --title Atlas --identity project=Atlas --workspace <folder>
+```
+
+**Check:** `cerebro agents list --workspace <folder>` prints `projects/atlas  writer of projects/atlas  heartbeat change`, and `cerebro compile --dry-run --workspace <folder>` prints `projects/atlas  stale  projects/atlas  its first build`.
+
+## 7. Run it once
+
+This is the first step that calls a model and costs money. It needs the keys from step 4. Without them it fails with `MissingModelKey`, so do not run it. Tell the person first:
+
+- Every model call is checked against its daily cap before it starts. A day can end a few cents over.
+- What a run costs depends on how much it reads, so no one can say ahead of time. The two caps are the limit.
+
+Wait for their yes, then run:
+
+```sh
+cerebro serve --once --workspace <folder>
+```
+
+It ends with `wrote     projects/atlas  articles/projects/atlas.md` and `Done: 1 written.`
+
+**Check:** `cerebro status --workspace <folder>` shows `articles` with a count and a `spent     today $...` line. Each article is a Markdown file under `<folder>/articles/`.
+
+## 8. Connect the person's agent
+
+Connect the agent you are, or the one the person named. Each of these changes a settings file in the person's home folder, so get their yes first. Use the lines `init` printed in step 3. They hold the full path to `cerebro`.
+
+- **Claude Code:** run the `claude mcp add` line as printed. Its shape is `claude mcp add --scope user cerebro-<folder name> -- <full path to cerebro> mcp --workspace <folder>`. Check with `claude mcp get cerebro-<folder name>`.
+- **Cursor:** add the printed `mcpServers` entry to `~/.cursor/mcp.json`, keeping every other entry.
+- **Codex:** add this table to `~/.codex/config.toml`, with the same command and folder:
+
+```toml
+[mcp_servers.cerebro-<folder name>]
+command = "<full path to cerebro>"
+args = ["mcp", "--workspace", "<folder>"]
+```
+
+**Check:** `cerebro tools find --json '{"name": "Atlas"}' --workspace <folder>` prints the article id under `matches`. That is what their agent gets. A `pending` entry means the article is not written yet. Once step 7 has run, they restart the client and ask it about their subject, such as "Where does the Atlas launch stand?"
+
+## 9. Keep it current
+
+`cerebro serve` keeps the wiki current, and it keeps spending: each day it can use up to both caps. Tell the person that. If they want it, hand them this to leave running in their own terminal:
+
+```sh
+cerebro serve --workspace <folder>
+```
+
+It prints `serving   MCP on localhost, a pass every 30 seconds. Ctrl-C stops.` It checks each source every 15 minutes. A changed file is read once it has sat still for 2 minutes, and an article that is already written waits 4 hours before new evidence rewrites it.
+
+**Check:** once they have started it, `curl -s http://127.0.0.1:4747/healthz` prints `ok`. If they have not, say so in your report.
+
+## 10. Report back
+
+Tell the person, in a few lines:
+
+- Where you stopped, if you did not finish, and the exact commands they still have to run.
+- What is set up: the workspace folder, blank or `gtm`, each source, and which agent is connected.
+- What the run cost: the `spent` line from `cerebro status --workspace <folder>`.
+- What needs them: each `key`, `login`, `price`, `failing`, `held`, `failed`, `notice`, `pending`, `review`, `expire`, `waiting` or `refused` line from that same output, and what its last line names after `Check:`.
+- What Cerebro proposes: `cerebro review --json --workspace <folder>` lists it. Show them each proposal's `id`, `change`, `target` and `reason`. Accept only the ones they approve, with `cerebro review --accept <id>,<id> --workspace <folder>`, and use `--reject` for any they turn down.
+- What to try first: ask their agent about an article, add a note, and read one article under `<folder>/articles/`.
+- Before they update Cerebro: a newer version can refuse a workspace an older one made, so they should read the [changelog](https://github.com/Endgame-Labs/cerebro/blob/main/CHANGELOG.md) first.
+
+When something fails, these docs say what to do:
+
+- [Runs](https://github.com/Endgame-Labs/cerebro/blob/main/docs/runs.md#when-a-run-fails) for a run that fails.
+- [Workspace](https://github.com/Endgame-Labs/cerebro/blob/main/docs/workspace.md#keys-and-logins) for keys and trust.
+- [MCP](https://github.com/Endgame-Labs/cerebro/blob/main/docs/mcp.md) for connecting an agent.
+
+End of setup file.
