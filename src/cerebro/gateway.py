@@ -100,14 +100,13 @@ class Route:
         """Whether a refusal with HTTP `status` stops its host for the pass, and stop it if so: a status in `STOP`, or
         with `spent` a credit or spend limit the provider says is spent, from a gateway's host or, given `own`, the
         provider's URL, from its own."""
-        at = self.base_url or own
-        if not at or not (spent or status in STOP):
+        host = urlsplit(self.base_url or own).netloc
+        if not host or not (spent or status in STOP):
             return False
         a = "an" if self.provider[0] in "aeiou" else "a"
-        self.stop(self.provider, httpx.URL(at).host,
-                  f"{self.base_url or httpx.URL(own).host} refused {a} {self.provider} {shown_call(call)} call with "
-                  f"HTTP {status}",
-                  advice_for(status, None if self.base_url else f"the {self.provider} key") if status in STOP else SPENT)
+        advice = advice_for(status, None if self.base_url else f"the {self.provider} key") if status in STOP else SPENT
+        self.stop(self.provider, host, f"{host} refused {a} {self.provider} {shown_call(call)} call with HTTP {status}",
+                  advice)
         return True
 
 
@@ -126,12 +125,12 @@ class Gateway:
 
     def __init__(self, routes: Mapping[str, Route], clock: Callable[[], datetime], zone: tzinfo,
                  secret: Callable[[str], str] = _no_secret):
-        self.stopped: dict[str, CallRefused] = {}  # each host that refused a call this pass, and its refusal
+        self.stopped: dict[str, CallRefused] = {}  # each host and port that refused a call this pass, and its refusal
         self.clock, self.zone = clock, zone
         self.routes = {name: Route(name, route.base_url, route.headers, secret, self._refuse)
                        for name, route in routes.items()}
-        # the host each provider's calls go to: its route's, else its own, known once that host refused one
-        self.hosts = {name: httpx.URL(route.base_url).host for name, route in self.routes.items() if route.base_url}
+        # the host and port each provider's calls go to: its route's, else its own, known once that host refused one
+        self.hosts = {name: urlsplit(route.base_url).netloc for name, route in self.routes.items() if route.base_url}
 
     def route(self, provider: str) -> Route:
         return self.routes.get(provider) or Route(provider, stop=self._refuse)
@@ -151,14 +150,15 @@ class Gateway:
 
         route = next((r for r in self.routes.values() if r.base_url and origin(r.base_url) == origin(url)), None)
         if status in STOP and route is not None:
-            self._refuse(route.provider, httpx.URL(url).host, f"{route.base_url} refused a {call} call with HTTP "
-                         f"{status}", advice_for(status, None))
+            host = urlsplit(route.base_url).netloc
+            self._refuse(route.provider, host, f"{host} refused a {call} call with HTTP {status}",
+                         advice_for(status, None))
 
     def check(self, provider: str = "", url: str = "") -> None:
         """Refuse a call before it starts when the host it is bound for, `url`'s, else `provider`'s, refused one this
         pass."""
-        if (refused := self.stopped.get(httpx.URL(url).host if url else self.hosts.get(provider, ""))) is not None:
-            raise refused.with_traceback(None)
+        if (refused := self.stopped.get(urlsplit(url).netloc if url else self.hosts.get(provider, ""))) is not None:
+            raise CallRefused(str(refused), refused.said)
 
 
 def shown_call(call: str) -> str:

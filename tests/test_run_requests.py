@@ -287,13 +287,14 @@ def test_an_article_a_refused_host_left_waiting_says_the_host_refused_and_no_bud
     finally:
         server.shutdown()
         server.server_close()
+    host = f"{LOOPBACK}:{server.server_port}"
     assert [line for line in done.output.splitlines() if line.startswith("waiting")] == [
-        f"waiting  reports/weekly  reports/weekly: {LOOPBACK} refused an anthropic agent run call with HTTP 401"]
+        f"waiting  reports/weekly  reports/weekly: {host} refused an anthropic agent run call with HTTP 401"]
 
 
 @pytest.mark.parametrize(("step", "asked", "stop"), [
-    (401, 1, "HTTP 401 at 09:00 UTC. Nothing more goes to 127.0.0.1 this pass: check the anthropic key"),
-    ("spend", 1, "HTTP 429 at 09:00 UTC. Nothing more goes to 127.0.0.1 this pass: add credit or raise your spend limit"),
+    (401, 1, "HTTP 401 at 09:00 UTC. Nothing more goes to {host} this pass: check the anthropic key"),
+    ("spend", 1, "HTTP 429 at 09:00 UTC. Nothing more goes to {host} this pass: add credit or raise your spend limit"),
     (429, 2, None),
 ])
 def test_a_refusal_on_the_providers_own_host_stops_the_pass_before_the_next_article_and_a_rate_limit_does_not(
@@ -309,7 +310,7 @@ def test_a_refusal_on_the_providers_own_host_stops_the_pass_before_the_next_arti
     finally:
         server.shutdown()
         server.server_close()
-    said = result.stops[0] if result.stops else None
+    said, host = result.stops[0] if result.stops else None, f"{LOOPBACK}:{server.server_port}"
     assert server.asked == len(result.failed) == asked and (said is None) == (stop is None)
-    assert stop is None or said.startswith(f"Model calls stopped: {LOOPBACK} refused an anthropic agent run ") \
-        and stop in said
+    assert stop is None or said.startswith(f"Model calls stopped: {host} refused an anthropic agent run ") \
+        and stop.format(host=host) in said
