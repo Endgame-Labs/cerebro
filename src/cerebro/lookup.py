@@ -333,9 +333,8 @@ def _fact_fields(fact: Fact) -> dict[str, Any]:
 
 
 SIDES = ("yours", "theirs", "unknown")
-NO_KEYS = ("this article has no keys, so about: this reads no fact: give it a key its records carry with cerebro admit "
-           "{path} --identity name=value before its first run, or cerebro tools edit after it, or drop about: to read "
-           "every fact of its sources")
+NO_KEYS = ("this article has no keys, so about: this reads no fact: give it a key its records carry with {how}, or drop "
+           "about: to read every fact of its sources")
 
 
 def _side(quote: Quote) -> str:
@@ -617,8 +616,12 @@ class StoreLookup(Lookup):
             items, warnings = self._facts(filters, windows, own, spans)
             if not items and own and filters.get("about") == "this" and "classes" not in filters and \
                     not any(a.identity.keys for a in own):  # a line on an article with no keys
-                warnings = [NO_KEYS.format(path=own[0].identity.id),
-                            *(w for w in warnings if w != _filters_left_none("fact", filters))]
+                who = own[0].identity  # one its own agent birthed and never ran is not stored yet, so admit takes it
+                unborn = who.admitted_by is not None and who.admitted_by.name == who.id and \
+                    not self.store.rows("agent-runs", {"target": who.id}, limit=1)
+                how = (f"cerebro admit {who.id} --identity name=value before its first run, or cerebro tools edit after "
+                       "it") if unborn else "cerebro tools edit"
+                warnings = [NO_KEYS.format(how=how), *(w for w in warnings if w != _filters_left_none("fact", filters))]
             items = _shape(items, where, order_by, descending, _fact_fields)
             result = QueryResult(source, items, len(items), warnings)
         elif source in LOGS or app_kind:
