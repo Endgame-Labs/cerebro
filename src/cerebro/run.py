@@ -434,7 +434,7 @@ SPENT_NOTHING = "its room or tool calls were spent, and it handed in nothing, no
 CUT_NOTHING = ("its reply reached the model's output limit and was cut, so none of it lands: ask for less in its "
                "agent file, or set a lower effort, so less of that limit goes to thinking")
 DECIDED_SPENT = "its room or tool calls were spent, so the run ended with what it had decided by then"
-CUT_LATER = "a later reply reached the model's output limit and was cut, so none of it lands"
+CUT_LATER = "a later reply reached the model's output limit and was cut, so none of that reply lands"
 DECIDED_CUT = ("its reply reached the model's output limit and was cut, so the run ended with what it had decided by "
                "then")
 DECIDED_EMPTY = "it ended with an empty reply"  # a curator's, which hands in nothing: what it decided has landed
