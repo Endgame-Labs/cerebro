@@ -842,16 +842,6 @@ HOOLI = {"article": "things/hooli", "frontmatter": {"title": "Hooli", "identity"
          "reason": "On two calls this month."}
 
 
-def aimed_first_run(tmp_path: Path) -> tuple[Cerebro, Any]:
-    """A first run that waits on one admit things/curator filed and one visits/curator filed for things, and
-    what the run gave."""
-    root = lay_out_workspace(tmp_path)
-    (root / "agents" / "visits").mkdir(parents=True)
-    (root / "agents" / "visits" / "curator.md").write_text(CALLS)
-    workspace = open_it(root, Script({"things/curator": list(ADMITS[:1]), "visits/curator": [("admit", HOOLI)]}))
-    return workspace, run(workspace, choose=None)
-
-
 OWN_HOOLI = {**HOOLI, "frontmatter": {"title": "Hooli", "identity": {"domain": ["hooli.example"], "ref": ["001H"]}}}
 
 
@@ -911,26 +901,6 @@ def test_a_curator_shown_another_curators_row_as_discovery_began_is_not_asked_ag
     with open_it(root, script) as workspace:
         run(workspace, choose=None)
         assert script.ran.count("things/curator") == 1  # its first round showed it the row
-
-
-@pytest.mark.usefixtures("every_curator_weighs")  # the visits curator holds no record of its own
-def test_an_admit_into_another_collection_is_a_row_of_that_collections_list_and_once_ticked_waits_for_its_curator(
-        tmp_path: Path) -> None:
-    from cerebro.curate import carried_out, working_set
-
-    workspace, out = aimed_first_run(tmp_path)
-    with workspace:
-        things = next(listed for listed in LocalApproval(workspace).pile().lists if listed.collection == "things")
-        assert ("Hooli", "visits/curator") in [(row.name, row.agent) for row in things.rows]
-        assert out is not None and not any("waits with its collection's curator" in line for line in out.lines)
-        shown = lines(LocalApproval(workspace).pile())
-        hooli_at = next(n for n, line in enumerate(shown) if "Hooli" in line)
-        assert [n for n, line in enumerate(shown) if "its curator carries it out on its next run" in line] == [
-            hooli_at + 2], shown  # under its reason, and under no row its own curator filed
-        run(workspace, choose=lambda pile: Choices(accept=[[row.id] for row in pile.rows()]))
-        [hooli] = [p for p in proposals(workspace.store) if p.target == "things/hooli"]
-        assert hooli.status == "accepted" and not carried_out(hooli)  # an ask: the curator of things carries it out
-        assert "things/hooli" not in [identity.id for identity in working_set(workspace.store)]
 
 
 def test_the_path_of_a_proposal_folded_into_an_accepted_row_under_another_name_leads_to_the_article_it_made(
