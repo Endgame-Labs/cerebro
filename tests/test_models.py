@@ -10,10 +10,10 @@ import pytest
 from cerebro.fakes import FakeDecider
 from cerebro.models import (
     DEFAULTS,
+    JUDGE_QUESTIONS,
     Choice,
     DecisionError,
     DecisionTooLarge,
-    JUDGE_QUESTIONS,
     HttpDecider,
     JudgeDecider,
     ModelSettingsError,
