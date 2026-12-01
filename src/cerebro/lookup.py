@@ -333,6 +333,8 @@ def _fact_fields(fact: Fact) -> dict[str, Any]:
 
 
 SIDES = ("yours", "theirs", "unknown")
+NO_KEYS = ("this article has no keys, so about: this reads no fact: give it a key its records carry with cerebro tools "
+           "edit, or drop about: to read every fact of its sources")
 
 
 def _side(quote: Quote) -> str:
@@ -612,6 +614,9 @@ class StoreLookup(Lookup):
             result = self._matching(source, matching, filters, windows, where, order_by, descending, own, spans)
         elif source == "facts":
             items, warnings = self._facts(filters, windows, own, spans)
+            if not items and own and filters.get("about") == "this" and "classes" not in filters and \
+                    not any(a.identity.keys for a in own):  # a line on an article with no keys
+                warnings = [NO_KEYS, *(w for w in warnings if w != _filters_left_none("fact", filters))]
             items = _shape(items, where, order_by, descending, _fact_fields)
             result = QueryResult(source, items, len(items), warnings)
         elif source in LOGS or app_kind:
@@ -1031,11 +1036,6 @@ class StoreLookup(Lookup):
             found = self.extraction.facts(**read)
         elif (what := named(self.store, about, own)).articles:
             found = reads(self.store, self.extraction, what.articles, **read)
-            if not found and not what.keys and own:  # an agent file's line on articles that have no keys
-                warnings.append(f"about {_spelled(about)} names {', '.join(what.articles)}, with no keys, so no fact "
-                                f"reaches it: give it keys with cerebro admit {what.articles[0]} --title \"Its name\" "
-                                "--identity name=value, or with edit once it is written, or read with a query: line "
-                                "that names no about:, as - query: { from: facts, source: [local] }")
         elif isinstance(about, dict):
             found = self.extraction.facts(keys=what.keys, **read)
         else:

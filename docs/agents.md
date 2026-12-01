@@ -37,6 +37,12 @@ Give Atlas its key first, or `about: this` reads no facts:
 cerebro admit projects/atlas --title Atlas --identity project=Atlas
 ```
 
+An article already in the working set takes a key with the `edit` tool:
+
+```sh
+cerebro tools edit --json '{"article": "projects/atlas", "reason": "its code name", "frontmatter": {"identity": {"project": ["Atlas"]}}}'
+```
+
 Try it before you schedule it. `--show-prompt` prints the instructions and evidence a run would start from, and calls no model:
 
 ```sh
