@@ -785,7 +785,8 @@ def test_the_lines_a_stop_of_serve_says_and_the_refusal_of_a_stopped_call_say_no
 def test_the_lines_said_of_work_a_daily_cap_kept_from_starting_say_no_section_brain_or_page(
         tmp_path: Path, monkeypatch: Any) -> None:
     """Each of these lines a person sees, as it prints: an article's line when a part did not run for want of a
-    price, the `waiting` line and stop line of `agents run`, and `serve`'s line when calls resume."""
+    price, the `waiting` line and stop line of `agents run`, `status`'s line of what the day spent, and `serve`'s line
+    when calls resume."""
     from datetime import timedelta
 
     from test_pass_at_cap import DAY, PART, Logged, collection, composed, opener
@@ -805,6 +806,7 @@ def test_the_lines_said_of_work_a_daily_cap_kept_from_starting_say_no_section_br
     waits = collection(tmp_path / "waits", ("a", "b"))
     monkeypatch.setattr(waits, "open", opener(waits, Logged(waits, cross_at=1)))
     seen += waits.cli(monkeypatch, "agents", "run", "things/article").output.splitlines()
+    seen += waits.cli(monkeypatch, "status").output.splitlines()
     said: list[str] = []
     monkeypatch.setattr(cli, "_echo", lambda message="", **kw: said.append(str(message)))
     workspace = waits.open()
@@ -814,7 +816,8 @@ def test_the_lines_said_of_work_a_daily_cap_kept_from_starting_say_no_section_br
     printed(workspace.run_once(scheduled=True))
     seen += said
     for wording in ("UnpricedModel: fireworks model made-up-7 has no known price",
-                    "waiting  things/b: the daily compilation budget is spent", "so model calls resume"):
+                    "waiting  things/b: the daily compilation budget is spent", "Daily budgets reset at",
+                    "so model calls resume"):
         assert any(wording in line for line in seen), (wording, seen)
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 

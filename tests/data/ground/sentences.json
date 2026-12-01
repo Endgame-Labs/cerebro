@@ -98,11 +98,11 @@
    ]
   },
   {
-   "name": "p.m. before a capital",
-   "text": "3 p.m. Meeting ended.",
+   "name": "a.m. before a capital",
+   "text": "The sync starts at 7:00 a.m. Central on Mondays, after the standup. It takes an hour.",
    "want": [
-    "3 p.m.",
-    "Meeting ended."
+    "The sync starts at 7:00 a.m. Central on Mondays, after the standup.",
+    "It takes an hour."
    ]
   },
   {

@@ -526,7 +526,7 @@ def test_at_the_cap_a_tell_is_read_first_then_the_newest_record_whichever_source
     extraction = FakeExtraction()
     cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=extraction, clock=hands, connectors=[alpha, zulu])
     cerebro.store.create(Identity("reports/alder", "reports", "Alder"))
-    cerebro.store.append("spend", {"at": "2026-11-17T08:00:00Z", "day": "2026-11-17", "layer": "extraction", "usd": 1.0})
+    cerebro.store.append("spend", {"at": "2026-11-17T08:00:00Z", "layer": "extraction", "usd": 1.0})
     told = cerebro.tell(Caller("you", "person"), "The renewal moved to March.", "reports/alder", as_="fact")
     for _ in range(2):  # a new day each, under the cap
         hands.move(days=1)
@@ -545,8 +545,7 @@ def test_a_workspace_past_its_compilation_cap_calls_no_model(tmp_path: Path) -> 
     capped = Cerebro(tmp_path, store=cerebro.store, extraction=FakeExtraction(), clock=lambda: at,
                      connectors=[FakeConnector("notes", NOTES)],
                      agent_run=ScriptedRun(lambda prompt: called.append(prompt) or cited(prompt)))
-    capped.store.append("spend", {"at": "2026-11-17T11:00:00Z", "day": "2026-11-17", "layer": "compilation",
-                                  "usd": 1.0})
+    capped.store.append("spend", {"at": "2026-11-17T11:00:00Z", "layer": "compilation", "usd": 1.0})
     result = capped.run_once()
     assert result.compiled == [] and called == [] and result.failed == {} and result.waiting_runs == ["reports/weekly"]
 
@@ -1362,8 +1361,8 @@ def test_status_gives_todays_spend_alone_and_counts_what_waits(tmp_path: Path) -
 
     hands = Hands(datetime(2026, 11, 18, 9, tzinfo=UTC))
     cerebro = workspace(tmp_path, "[manual]", FakeExtraction(), clock=hands)
-    cerebro.store.append(LOG, {"day": "2026-11-17", "layer": "compilation", "usd": 5.0})
-    cerebro.store.append(LOG, {"day": "2026-11-18", "layer": "compilation", "usd": 0.25})
+    cerebro.store.append(LOG, {"at": "2026-11-17T09:00:00Z", "layer": "compilation", "usd": 5.0})
+    cerebro.store.append(LOG, {"at": "2026-11-18T08:00:00Z", "layer": "compilation", "usd": 0.25})
     curator = Caller("projects/curator", "agent")
     propose(cerebro.store, Proposal("p_1", "article.admit", "projects/lumen", curator, "2026-11-18T08:00:00Z"))
     status = cerebro.status()

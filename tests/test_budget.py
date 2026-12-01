@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -58,19 +59,59 @@ def test_past_its_cap_a_layer_stops_and_the_other_carries_on(store: Store) -> No
     with pytest.raises(BudgetSpent):
         exactly.check("compilation", NOON)
     row = store.rows(LOG)[0].data
-    assert row == {"at": "2026-11-17T12:00:00Z", "day": "2026-11-17", "layer": "compilation",
+    assert row == {"at": "2026-11-17T12:00:00Z", "layer": "compilation",
                    "usd": pytest.approx(1, abs=1e-5), "provider": "fireworks", "model": "glm-5p3", "run": "run_1"}
 
 
-def test_the_next_utc_day_starts_over_whatever_zone_the_time_is_in(store: Store) -> None:
-    ledger = Ledger(store, Caps(compilation=1))
-    ledger.record("compilation", NOON, GLM, DOLLAR_ON_GLM)
-    ledger.record("compilation", NOON, GLM, DOLLAR_ON_GLM)
-    pacific = timezone(timedelta(hours=-8))
-    late_evening = datetime(2026, 11, 17, 15, 59, tzinfo=pacific)  # 23:59 UTC, the same day
-    with pytest.raises(BudgetSpent):
-        ledger.check("compilation", late_evening)
-    ledger.check("compilation", late_evening + timedelta(minutes=1))  # 00:00 UTC, the next day
+def test_a_day_ends_at_midnight_in_the_workspaces_zone(tmp_path: Path) -> None:
+    """Spend a minute before midnight in Los Angeles counts toward that day, whose cap holds until midnight there, and
+    spend at midnight toward the next, though both fall on one UTC day."""
+    from cerebro import Cerebro
+
+    (tmp_path / "settings.yaml").write_text("timezone: America/Los_Angeles\nbudget: { compilation_daily_usd: 1 }\n")
+    before = datetime(2026, 11, 18, 7, 59, tzinfo=UTC)  # 23:59 PST on the 17th
+    midnight = before + timedelta(minutes=1)
+    with Cerebro(tmp_path, store=MemoryStore(), trusted=True) as workspace:
+        ledger = workspace.ledger
+        ledger.record("compilation", before, GLM, DOLLAR_ON_GLM)
+        with pytest.raises(BudgetSpent, match="on 2026-11-17 .*wait for 00:00 PST"):
+            ledger.check("compilation", before + timedelta(seconds=59))
+        ledger.check("compilation", midnight)
+        ledger.record("compilation", midnight, GLM, DOLLAR_ON_GLM)
+        assert ledger.spent(before) == pytest.approx(1, abs=1e-5)
+        assert ledger.spent(midnight + timedelta(hours=23)) == pytest.approx(1, abs=1e-5)
+
+
+@pytest.mark.parametrize("reads", ["serve's wake", "an mcp call"])
+def test_a_serve_or_mcp_whose_timezone_is_edited_counts_spend_on_the_new_zones_day(tmp_path: Path, reads: str) -> None:
+    """Spend at 16:00 UTC counts on the 1st while serve or `cerebro mcp` runs in UTC, and on the 2nd once an edit it
+    reads at a wake or a tool call sets Tokyo, where it was 01:00 on the 2nd."""
+    from cerebro import Caller, Cerebro
+    from cerebro.mcp import _Surface
+    from cerebro.runner import _read_caps
+
+    (tmp_path / "settings.yaml").write_text("budget: { compilation_daily_usd: 1 }\n")
+    spent = datetime(2026, 12, 1, 16, tzinfo=UTC)
+    with Cerebro(tmp_path, store=MemoryStore(), trusted=True) as workspace:
+        workspace.ledger.record("compilation", spent, GLM, DOLLAR_ON_GLM)
+        with pytest.raises(BudgetSpent, match=r"on 2026-12-01 \(UTC\)"):
+            workspace.ledger.check("compilation", spent)
+        (tmp_path / "settings.yaml").write_text("timezone: Asia/Tokyo\nbudget: { compilation_daily_usd: 1 }\n")
+        if reads == "serve's wake":
+            _read_caps(workspace, {}, None)
+        else:
+            _Surface(workspace, 1000, False, workspace.clock).answer("find", Caller("you", "person"), {}, dict)
+        with pytest.raises(BudgetSpent, match=r"on 2026-12-02 \(Asia/Tokyo\)"):
+            workspace.ledger.check("compilation", spent + timedelta(hours=1))
+
+
+def test_where_a_clock_change_skips_midnight_calls_resume_at_the_time_the_clocks_show() -> None:
+    """Santiago's clocks go from 23:59 on September 5 to 01:00 on the 6th, so that day ends at 01:00."""
+    ledger = Ledger(MemoryStore(), Caps(compilation=1), zone=ZoneInfo("America/Santiago"))
+    noon = datetime(2026, 9, 5, 16, tzinfo=UTC)
+    ledger.keep("compilation", noon, GLM, 1.0)
+    with pytest.raises(BudgetSpent, match="wait for 01:00 -03,"):
+        ledger.check("compilation", noon)
 
 
 def test_an_unpriced_model_is_refused_under_a_cap_and_kept_at_zero_without_one(store: Store) -> None:
@@ -148,19 +189,6 @@ def test_a_time_with_no_zone_or_an_unknown_layer_is_refused(store: Store) -> Non
         ledger.check("extraction", datetime(2026, 11, 17, 12))
     with pytest.raises(BudgetError, match="'decision' is not a layer that spends"):
         ledger.record("decision", NOON, GLM, DOLLAR_ON_GLM)
-
-
-def test_a_cost_is_kept_on_the_utc_day_it_was_spent() -> None:
-    from datetime import datetime, timedelta, timezone
-
-    from cerebro.budget import Caps, Ledger
-    from cerebro.fakes import MemoryStore
-    from cerebro.models import ModelSpec
-    from cerebro.run import Usage
-
-    evening = datetime(2026, 11, 17, 20, 0, tzinfo=timezone(timedelta(hours=-8)))
-    row = Ledger(MemoryStore(), Caps()).record("compilation", evening, ModelSpec("fireworks", "glm-5p3"), Usage())
-    assert row["day"] == "2026-11-18" and row["at"] == "2026-11-18T04:00:00Z"
 
 
 def test_an_extraction_that_fails_after_its_model_calls_still_books_what_they_cost() -> None:

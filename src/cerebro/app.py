@@ -451,7 +451,7 @@ class Cerebro:
                                                           gateway=self.gateway, mask=self.mask_quoted,
                                                           speakers=lambda source: getattr(
                                                               self.connectors.get(source), "speaker_pattern", ""))
-        self.ledger = Ledger(self.store, project.caps, self.gateway.check)
+        self.ledger = Ledger(self.store, project.caps, self.gateway.check, project.zone)
         self.asker: Rewriter | None = None  # what `ask_model` asks, the extraction model when None
         kinds = [kind for app in self.apps for kind in app.kinds]
         if self.index is None:  # the search index in the store's own file, its tables made here and not in a read

@@ -268,7 +268,7 @@ def test_serve_takes_a_cap_out_only_once_two_wakes_read_it_gone_and_keeps_its_ca
         tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     from cerebro.runner import _read_caps
 
-    space = Workspace(tmp_path, "budget: { compilation_daily_usd: 50 }\n")
+    space = Workspace(tmp_path, "timezone: Asia/Tokyo\nbudget: { compilation_daily_usd: 50 }\n")
     workspace, kept, said = space.open(), {}, []
     for spoiled in ("budget: { compilation_daily_usd: [\n", "", "budget: { daily_usd: 5 }\n"):
         space.settings(spoiled)
@@ -279,6 +279,11 @@ def test_serve_takes_a_cap_out_only_once_two_wakes_read_it_gone_and_keeps_its_ca
         "settings: settings.yaml is empty, as a save may leave it for a moment, so serve keeps the caps it read before")
     assert said[2] == ('settings: settings.yaml: line 1: unknown key "daily_usd": delete it, or fix its spelling, so '
                        "serve keeps the caps it read before")
+    space.settings("budget: { compilation_daily_usd: 50 }\n")  # the timezone line taken out waits for a second read
+    _read_caps(workspace, kept, said.append)
+    assert str(workspace.ledger.zone) == "Asia/Tokyo"
+    _read_caps(workspace, kept, said.append)
+    assert str(workspace.ledger.zone) == "UTC"
     space.settings("{}\n")
     _read_caps(workspace, kept, said.append)
     assert workspace.ledger.caps.compilation == 50

@@ -7,6 +7,11 @@
 
 # Cerebro
 
+[![Website](https://img.shields.io/badge/website-open.endgame.io%2Fcerebro-2563eb.svg)](https://open.endgame.io/cerebro)
+[![test](https://img.shields.io/github/actions/workflow/status/Endgame-Labs/cerebro/python.yml?branch=main&label=test&logo=github)](https://github.com/Endgame-Labs/cerebro/actions/workflows/python.yml)
+[![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-blue.svg)](https://www.python.org)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
 Cerebro is a knowledge system for agents that you run yourself. It builds a wiki from your sources, stays up to date, and improves itself over time, so your agents get better answers faster and with less token spend.
 
 Every claim cites the source record that it's based on, and the wiki stays fresh as new data arrives. Agents read the same articles, so they get the same well-cited answers. When an article isn't available to answer a question, agents query the facts directly rather than burning tokens parsing and joining raw data.

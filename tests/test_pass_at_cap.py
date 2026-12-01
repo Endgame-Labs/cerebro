@@ -87,7 +87,7 @@ class Workspace:
         self.called.clear()
 
     def spent(self, at: str, layer: str, usd: float) -> None:
-        self.store.append("spend", {"at": at, "day": at[:10], "layer": layer, "usd": usd, "provider": "fireworks",
+        self.store.append("spend", {"at": at, "layer": layer, "usd": usd, "provider": "fireworks",
                                     "model": "glm-5p3", "run": ""})
 
     def cli(self, monkeypatch: pytest.MonkeyPatch, *args: str) -> Any:
@@ -121,7 +121,7 @@ def test_a_pass_at_the_cap_fails_nothing_says_what_waits_and_exits_1_with_nothin
     assert data["failed_records"] == []
 
 
-@pytest.mark.parametrize("lift", ["raise the cap", "the next UTC day"])
+@pytest.mark.parametrize("lift", ["raise the cap", "the next day"])
 def test_what_waited_at_the_cap_runs_on_the_next_pass_once_it_lifts(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lift: str) -> None:
     space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50, compilation_daily_usd: 50 }\n")
@@ -556,7 +556,20 @@ def test_serve_says_a_stop_once_and_says_when_calls_resume(tmp_path: Path, capsy
     out = capsys.readouterr().out.splitlines()
     assert [line for line in out if line.startswith("Daily")] == [
         "Daily extraction budget: $60.00 of $50.00 spent at 00:05 UTC. 2 records wait.",
-        "Daily budgets: a new UTC day began, so model calls resume"]
+        "Daily budgets: a new day began, so model calls resume"]
+
+
+def test_a_stop_line_reads_in_the_zone_serve_read_at_its_last_wake(tmp_path: Path) -> None:
+    from cerebro.runner import _read_caps
+
+    space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50 }\n")
+    space.primed()
+    space.spent("2026-11-19T09:05:00Z", "extraction", 60.0)
+    workspace = space.open()
+    space.settings("timezone: Asia/Tokyo\nbudget: { extraction_daily_usd: 50 }\n")
+    _read_caps(workspace, {}, None)
+    assert workspace.run_once(scheduled=True).stops == [
+        "Daily extraction budget: $60.00 of $50.00 spent at 18:05 JST. 2 records wait."]
 
 
 def test_serve_says_a_stop_once_beside_an_article_grounding_changed(
@@ -682,7 +695,7 @@ def test_an_article_that_waited_for_the_cap_runs_in_its_week_after_a_failure_spe
         if n == 2:
             space.settings("budget: { compilation_daily_usd: 5000 }\ncompile: { concurrency: 1 }\n")
         opened().run_once()
-    space.clock.at = DAY + timedelta(days=1)  # the spend is past the raised cap until the next UTC day
+    space.clock.at = DAY + timedelta(days=1)  # the spend is past the raised cap until the next day
     opened().run_once()
     assert sum(n for (_, _, target), n in run.by.items() if target == "things/d") == 1
 

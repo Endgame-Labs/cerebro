@@ -1452,7 +1452,7 @@ def test_a_first_run_whose_list_is_decided_lists_the_writers_its_build_runs(tmp_
 
 def spent(w: Workspace) -> None:
     with w.open() as workspace:
-        workspace.store.append("spend", {"at": "2026-11-17T08:00:00Z", "day": "2026-11-17", "layer": "compilation",
+        workspace.store.append("spend", {"at": "2026-11-17T08:00:00Z", "layer": "compilation",
                                      "usd": 5.0, "provider": "fireworks", "model": "glm-5p3", "run": ""})
 
 

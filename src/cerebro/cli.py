@@ -300,8 +300,8 @@ def _passes(workspace: Cerebro) -> Callable[[PassResult], None]:
 
     def printed(result: PassResult) -> None:
         if last and not result.stops and not workspace.ledger.reached(workspace.clock()):
-            if last[2] == workspace.ledger.caps:  # the same caps, so a new UTC day lifted them: a raise says its own line
-                _echo("Daily budgets: a new UTC day began, so model calls resume")
+            if last[2] == workspace.ledger.caps:  # the same caps, so a new day lifted them: a raise says its own line
+                _echo("Daily budgets: a new day began, so model calls resume")
             last.clear()
         now = [result.stops, sorted({str(c.get("at")) for c in result.crossed.values()}), workspace.ledger.caps]
         if result.stops and now == last:
@@ -1064,6 +1064,7 @@ def status(root: Path | None, as_json: bool) -> None:
         data |= {"calls_go_to": hosts} if (hosts := calls_go_to(workspace.settings)) else {}
         data = workspace.masked(data)
         zone, held_to, routes = zone_of(workspace.settings), workspace.ledger.caps, route_lines(workspace.settings)
+        resets = workspace.ledger.day_ends(workspace.clock())
     data["refused"] = list(map(_masking(data["refused"], root), data["refused"]))
     if as_json:
         _print_json(data)
@@ -1150,7 +1151,8 @@ def status(root: Path | None, as_json: bool) -> None:
     digits = spend_digits(spent["total"], [spent[layer] for layer in shown])
     layers = [f"{layer} {_money(spent[layer], digits)}" + (f" of {_money(caps[layer])}" if caps[layer] is not None
                                                             else "") for layer in shown]
-    _echo(f"spent     today {_money(spent['total'], digits)}: {', '.join(layers)}")
+    _echo(f"spent     today {_money(spent['total'], digits)}: {', '.join(layers)}. Daily budgets reset at "
+          f"{resets:%H:%M %Z}.")
     for name in data["missing_keys"]:
         _echo(_key_line(name))
     for own in data["agent_keys"]:
