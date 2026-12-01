@@ -620,7 +620,7 @@ def test_a_curator_asks_for_the_calls_with_a_domain_admits_it_and_that_domains_c
 def test_a_call_with_one_outside_domain_names_its_crm_account_on_the_row_and_one_with_two_does_not(
         connector: GongConnector, server: StandIn) -> None:
     server.calls[INITECH_CALL["metaData"]["id"]] = INITECH_CALL
-    rows = {r.id: r for r in connector.ask("calls").records}
+    rows = {r.id: r for r in connector.ask("calls_by_domain").records}
     assert rows["initech.example"].keys == {"domain": ["initech.example"], "salesforce_id": ["001SAMPLE000IN1"]}
     assert rows["initech.example"].fields == {"name": "Initech", "records": 1, "noun": "calls", "took_part": 0,
                                               "directions": "both", "first": "2026-11-10", "last": "2026-11-10"}
@@ -631,7 +631,7 @@ def test_a_call_with_one_outside_domain_names_its_crm_account_on_the_row_and_one
     unnamed = copy.deepcopy(INITECH_CALL)
     unnamed["context"][1]["objects"][1]["fields"] = []
     server.calls[INITECH_CALL["metaData"]["id"]] = unnamed
-    row = next(r for r in connector.ask("calls").records if r.id == "initech.example")
+    row = next(r for r in connector.ask("calls_by_domain").records if r.id == "initech.example")
     assert row.keys["salesforce_id"] == ["001SAMPLE000IN1"] and "name" not in row.fields
 
 
@@ -653,7 +653,7 @@ def test_a_side_spoke_when_gong_gives_one_of_its_parties_a_speaker_and_a_call_wi
         server.calls[id] = {"metaData": {"id": id, "started": "2026-11-12T10:00:00Z"}, "parties": parties}
     server.calls["1000000000000938099"] = {"metaData": {"id": "1000000000000938099", "started": "2026-11-01T10:00:00Z"},
                                            "parties": [party("ana@oneway.example")]}  # listed last, held first
-    rows = {r.id: r.fields for r in connector.ask("calls").records}
+    rows = {r.id: r.fields for r in connector.ask("calls_by_domain").records}
     assert "directions" not in rows["quiet.example"]
     assert [rows[f"{name}.example"]["directions"] for name in ("oneway", "ourside", "byuser", "byaffiliation")] == [
         "one", "one", "both", "both"]
@@ -661,22 +661,31 @@ def test_a_side_spoke_when_gong_gives_one_of_its_parties_a_speaker_and_a_call_wi
         2, "2026-11-01", "2026-11-12")
     server.calls["1000000000000938098"] = {"metaData": {"id": "1000000000000938098"},
                                            "parties": [party("ana@undated.example")]}  # gong gave it no start
-    undated = next(r for r in connector.ask("calls").records if r.id == "undated.example")
+    undated = next(r for r in connector.ask("calls_by_domain").records if r.id == "undated.example")
     assert undated.fields == {"records": 1, "noun": "calls", "took_part": 0}
     assert rows["partner.example"]["directions"] == "both"  # gong says kim is internal; the address still names one
 
 
-def test_calls_puts_the_latest_first_calls_by_domain_the_most_you_took_part_in_and_took_part_me_keeps_yours(
+def test_calls_gives_a_row_a_call_by_its_records_id_the_latest_first_and_calls_by_domain_the_most_you_took_part_in(
         connector: GongConnector, server: StandIn) -> None:
     server.calls = {INITECH_CALL["metaData"]["id"]: INITECH_CALL, **server.calls}  # one not yours, listed first
-    assert ids(connector, "calls") == ["initech.example", "globex.co.example", "acme.example", "vandelay.example"]
+    standup, initech = "1000000000000937912", INITECH_CALL["metaData"]["id"]
+    rows = connector.ask("calls").records
+    assert [r.id for r in rows] == [standup, initech, GLOBEX_CALL, ACME_CALL]
+    listed = {r.id: r.keys["gong_call_id"] for r in every_page(connector).records}
+    assert {r.id: r.keys for r in rows} == {id: {"gong_call_id": key} for id, key in listed.items()}
+    assert rows[1].fields == {"name": "Initech pricing", "started": "2026-11-10T16:00:00Z",
+                              "domains": ["initech.example"], "took_part": False}
+    assert rows[3].fields == {"name": "Acme QBR", "started": "2026-10-08T10:00:00-07:00",
+                              "domains": ["acme.example", "vandelay.example"], "took_part": True,
+                              "how": ["attended", "spoke"]}
     assert ids(connector, "calls_by_domain") == ["globex.co.example", "acme.example", "vandelay.example",
                                                  "initech.example"]
-    assert ids(connector, "calls", {"took_part": "me"}) == ["globex.co.example", "acme.example", "vandelay.example"]
-    assert ids(connector, "calls", {"days": 30}) == ["initech.example", "globex.co.example"]
+    assert ids(connector, "calls", {"took_part": "me"}) == [standup, GLOBEX_CALL, ACME_CALL]
+    assert ids(connector, "calls", {"days": 30}) == [standup, initech, GLOBEX_CALL]
     assert ids(connector, "calls", {"days": 1}) == []  # gong answers 404 when no call started in the days
     one = connector.ask("calls", limit=1)
-    assert [r.id for r in one.records] == ["initech.example"] and one.more and one.cursor is None
+    assert [r.id for r in one.records] == [standup] and one.more and one.cursor is None
 
 
 @pytest.mark.parametrize(("params", "want"), [
@@ -695,14 +704,15 @@ def test_calls_with_settles_one_account_by_its_domain_or_its_crm_account(
     assert ids(connector, "calls_with", params) == want
 
 
-def test_a_question_reads_only_the_calls_listing_and_a_row_carries_no_title_transcript_or_address(
+def test_a_question_reads_only_the_calls_listing_and_a_row_carries_no_transcript_or_address_and_a_title_only_on_calls(
         connector: GongConnector, server: StandIn) -> None:
     server.calls[INITECH_CALL["metaData"]["id"]] = INITECH_CALL
     for question in connector.questions:
         answer = connector.ask(question, {"domain": "acme.example"} if question == "calls_with" else None)
         text = json.dumps([[r.id, r.keys, r.fields, r.url, r.links, r.body] for r in answer.records])
         assert answer.records and all(r.body is None and r.source == "gong" for r in answer.records)
-        for said in ("Acme QBR", "Initech pricing", "routing pilot", "Jane Doe", "Ana Lima", "@", "gong.io"):
+        titles = () if question == "calls" else ("Acme QBR", "Initech pricing")
+        for said in (*titles, "routing pilot", "Jane Doe", "Ana Lima", "@", "gong.io"):
             assert said not in text
     assert server.requests[0][2]["filter"] == {"fromDateTime": "2026-08-19T12:00:00Z"}  # 90 days, to the second
     assert all((method, path) == ("POST", "/v2/calls/extensive") and list(body["filter"]) == ["fromDateTime"]

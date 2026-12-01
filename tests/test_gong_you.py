@@ -17,7 +17,7 @@ def _call(server: StandIn, *parties: dict[str, str]) -> None:
 
 
 def _row(connector, domain: str = "byme.example") -> dict:  # type: ignore[no-untyped-def]
-    return next(r.fields for r in connector.ask("calls").records if r.id == domain)
+    return next(r.fields for r in connector.ask("calls_by_domain").records if r.id == domain)
 
 
 @pytest.fixture
