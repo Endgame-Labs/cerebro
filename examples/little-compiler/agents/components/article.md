@@ -1,5 +1,6 @@
 ---
 subagents: [behavior, design-reasons, known-failures]
+heartbeat: [change]
 ---
 
 Brief a developer about one Acorn compiler component. Keep each part short,

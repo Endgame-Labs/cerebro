@@ -140,7 +140,7 @@ def test_each_agent_scaffold_loads_in_the_role_its_path_gives(tmp_path: Path) ->
                      ("projects/subagents/next-steps", "subagent"), ("reports/weekly", "writer")]:
         made = scaffold.new_agent(tmp_path, id)
         agent = load_agent(tmp_path / made.path, agents)
-        assert (agent.role, agent.heartbeat) == (role, ["manual"]), id
+        assert (agent.role, agent.heartbeat) == (role, [] if role == "subagent" else ["manual"]), id
         runs = "projects/article, which runs it" if role == "subagent" else id  # a subagent runs in its composer
         assert made.next == f"fill in agents/{id}.md, then cerebro agents run {runs}"
     curator = load_agent(agents / "projects" / "curator.md", agents)

@@ -15,5 +15,5 @@ description: Find out why an article in this Cerebro workspace was not rewritten
    - `failed ...` names the reason. Do what the line says.
    - `skipped sources/<name> ... no facts layer` means no records are extracted yet.
 3. Run `cerebro status` for what today cost: a model call stops for the day past the budget in `settings.yaml`.
-4. Rebuild it now with `cerebro agents run <agent> <id>`, which runs whether or not anything moved.
-   `cerebro compile --article <id>` runs it only when what it reads moved.
+4. Rebuild it now with `cerebro agents run <agent> <id>` or `cerebro compile --article <id>`. Each runs whether or
+   not anything moved, every part of an article built from parts.

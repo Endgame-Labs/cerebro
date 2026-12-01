@@ -3,6 +3,7 @@ subagents:                       # files under subagents/ beside this one, in ar
   - where-it-stands
   - what-moves-it
   - what-stands-in-the-way
+heartbeat: [change, manual]
 ---
 
 A brief on one open deal, for the person who owns it and has a few minutes

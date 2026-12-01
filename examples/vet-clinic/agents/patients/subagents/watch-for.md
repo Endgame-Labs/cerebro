@@ -2,7 +2,6 @@
 evidence:
   - facts: { about: this, classes: [allergy, owner_concern, plan] }
   - facts: { about: this, classes: [finding, medication] }
-heartbeat: [change, manual]
 ---
 
 # Instructions

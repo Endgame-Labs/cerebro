@@ -27,7 +27,7 @@ It runs a pass every 30 seconds and checks each source every 15 minutes. A chang
 | Read one source now | `cerebro distill --source meetings` |
 | Run one agent now, changed or not | `cerebro agents run projects/article` |
 | Run it on one article | `cerebro agents run projects/article projects/atlas` |
-| Rebuild one article if anything it reads changed | `cerebro compile --article projects/atlas` |
+| Rebuild one article now, changed or not | `cerebro compile --article projects/atlas` |
 | See what the next pass would run, and run nothing | `cerebro compile --dry-run` |
 
 `serve --once` reads every source now and skips the 4-hour wait, so a note you just saved reaches its article in that pass.
@@ -172,14 +172,14 @@ budget:
   first_run_usd: 10          # what a first run may spend proposing articles
 ```
 
-Every model call is checked against its job's cap before it starts, each turn of an agent's run included. Past a cap, that job stops until midnight UTC and the others go on. A day can end past a cap by the model calls already under way when it is reached.
+Every model call is checked against its job's cap before it starts, each turn of an agent's run included. Past a cap, that job stops until midnight and the others go on. Each cap resets at midnight in the workspace's time zone, the `timezone` in `settings.yaml`, or UTC when it names none. A day can end past a cap by the model calls already under way when it is reached.
 
-`find`, `read` and `query` keep working past every cap, except a search of the facts. That search costs a few tokens, counted as extraction. Past the extraction cap, `query` with `matching` and no `from` searches articles alone. A `query` with `from: facts` and `matching`, or a `read` with `matching`, is refused until midnight UTC.
+`find`, `read` and `query` keep working past every cap, except a search of the facts. That search costs a few tokens, counted as extraction. Past the extraction cap, `query` with `matching` and no `from` searches articles alone. A `query` with `from: facts` and `matching`, or a `read` with `matching`, is refused until midnight.
 
 `cerebro status` shows the day so far:
 
 ```text
-spent     today $0.007: extraction $0.003 of $25.00, compilation $0.004 of $25.00
+spent     today $0.007: extraction $0.003 of $25.00, compilation $0.004 of $25.00. Daily budgets reset at 00:00 UTC.
 ```
 
 As each run in a pass ends, the pass prints a `ran` line that says what the run cost. Once the [checks](agents.md#how-cerebro-checks-what-an-agent-writes) of its sentences cost anything, that line splits the cost into writing and checks:

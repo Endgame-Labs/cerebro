@@ -1,7 +1,6 @@
 ---
 evidence:
   - articles: [this.linked]       # the deal and its account, as the brief links them, each whole with its facts
-heartbeat: [change, manual]
 ---
 
 # Instructions

@@ -25,7 +25,7 @@ from cerebro.run import AgentRun, Run, Usage
 SUBAGENT_FAILED = "a subagent's run failed, so nothing of the article's run lands"
 COMPOSER = ("---\nsubagents: [{subs}]\n---\n\nA brief on one thing.\n\n# Composing\n\n"
             "Write a verdict from what the subagents returned, or hand in nothing new when it says it all.\n")
-SUB = ("---\nevidence:\n  - query: {{ from: facts, source: notes }}\nheartbeat: [change]\n---\n\n# Instructions\n\n"
+SUB = ("---\nevidence:\n  - query: {{ from: facts, source: notes }}\n---\n\n# Instructions\n\n"
        "Draft it.\n\n# Output\n\n## {heading}\n")
 WRITER = ("---\nevidence:\n  - query: { from: facts, source: notes }\nheartbeat: [change]\n---\n\n"
           "# Output\n\n## Summary\n")
@@ -364,6 +364,21 @@ def test_a_composer_whose_own_run_fails_lands_nothing_is_counted_failed_and_wait
     assert lines[-1] == "Done: 1 failed.", lines
     assert again.exit_code == 1, again.output
     assert w.article("things/alpha") == before and w.stored("things/alpha") == parts
+
+
+def test_agents_run_runs_every_part_of_an_article_built_from_parts_again_whatever_its_heartbeat(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    own = OWN.replace("---\n\nA brief", "heartbeat: [change, weekly]\n---\n\nA brief")
+    w = Workspace(tmp_path / "w", monkeypatch, {
+        "agents/things/article.md": own, "agents/things/curator.md": CURATOR,
+        "agents/things/subagents/overview.md": SUB.format(heading="Overview")}, admitted=("things/alpha",))
+    w.take_in()
+    w.run.how["things/subagents/overview"] = cited
+    w.run.how["things/article"] = lambda prompt: f"## Verdict\n\n{cited(prompt)}"
+    assert w.cli("agents", "run", "things/article").exit_code == 0
+    w.run.ran.clear()
+    assert w.cli("agents", "run", "things/article").exit_code == 0  # nothing moved since
+    assert w.run.ran == ["things/subagents/overview@things/alpha", "things/article@things/alpha"]
 
 
 def test_a_composer_whose_own_run_failed_on_what_it_wrote_from_before_is_not_said_to_write_on_the_next_pass(

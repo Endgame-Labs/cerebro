@@ -451,7 +451,7 @@ class Cerebro:
                                                           gateway=self.gateway, mask=self.mask_quoted,
                                                           speakers=lambda source: getattr(
                                                               self.connectors.get(source), "speaker_pattern", ""))
-        self.ledger = Ledger(self.store, project.caps, self.gateway.check)
+        self.ledger = Ledger(self.store, project.caps, self.gateway.check, project.zone)
         self.asker: Rewriter | None = None  # what `ask_model` asks, the extraction model when None
         kinds = [kind for app in self.apps for kind in app.kinds]
         if self.index is None:  # the search index in the store's own file, its tables made here and not in a read
@@ -736,15 +736,15 @@ class Cerebro:
         runner.ready_by_hand(self, agent, articles)
 
     def compile(self, agent: Agent, this: str | None = None, scheduled: bool = False, only: str = "",
-                hold: Callable[[list[str]], str] | None = None, by_hand: bool = False,
-                taken_back: bool = False) -> Compiled:
+                hold: Callable[[], str] | None = None, by_hand: bool = False,
+                taken_back: bool = False, since: str = "") -> Compiled:
         """Run one agent on `this`, the article it writes, if anything it reads has moved or the run is scheduled.
         `by_hand` is a person's ask, as `compile --article`: it runs what moved, a failed run's wait or not.
         `compile.targets` lists the articles an agent writes. Its runs' transcripts and its lines come masked. With
-        no key for its model, it is refused in one line before anything runs. `hold` is the cooldown, and `taken_back`
-        says the article cites what a caller took back, as `compile_article` takes them. A run that lands, or that ran
-        and wrote nothing, moves the article's clock, by hand or in a pass; one that fails does not. What grounding did
-        on it is counted in its `grounding`."""
+        no key for its model, it is refused in one line before anything runs. `hold` is the cooldown, `taken_back` says
+        the article cites what a caller took back, and `since` is when a scheduled run's period began, as
+        `compile_article` takes them. A run that lands, or that ran and wrote nothing, moves the article's clock, by
+        hand or in a pass; one that fails does not. What grounding did on it is counted in its `grounding`."""
         self.files_read()
         self.need_key(agent)
         self.refresh_mask()
@@ -761,7 +761,7 @@ class Cerebro:
                                            zone=self.zone, starter=self.start_script, sources=self.connectors,
                                            descriptions=descriptions(self.settings), only=only, hold=hold,
                                            by_hand=by_hand, min_grounding=min_grounding(self.settings),
-                                           taken_back=taken_back)
+                                           taken_back=taken_back, since=since)
         finally:
             TALLY.reset(counting)
         compiled.grounding = dict(tally)

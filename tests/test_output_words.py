@@ -127,12 +127,17 @@ def test_what_a_person_reads_of_a_joined_article_a_wait_and_the_new_refusals_say
     seen.append(_backs_off(store, agents["briefs/subagents/risks"], "briefs/acme", "sha256:x", now))
     (folder / "subagents" / "people.md").write_text(part.replace("---\nevidence", "---\nheading: Risks\nevidence"))
     seen += load_agents(tmp_path / "agents")[1]
-    (folder / "article.md").write_text("---\nsubagents: [risks]\ntarget: { from: notes }\n---\n\nA brief.\n")
-    try:
-        load_agent(folder / "article.md", tmp_path / "agents")
-    except AgentFileError as error:
-        seen.append(str(error))
-    assert len(seen) == 5 and all(seen) and seen[0] == "joined" and "with no model call and no cost" in seen[1]
+    for rel, front in (("article.md", "subagents: [risks]\ntarget: { from: notes }"),
+                       ("article.md", "subagents: [risks]\nmodel: { provider: fireworks, model: glm-5p3 }"),
+                       ("article.md", "subagents: [risks]\nrendered: { Contents: collections }"),
+                       ("subagents/risks.md", "heartbeat: [daily]"), ("curator.md", "heartbeat: { cooldown: 3h }"),
+                       ("curator.md", "heartbeat: { }")):
+        (folder / rel).write_text(f"---\n{front}\n---\n\nA brief.\n")
+        try:
+            load_agent(folder / rel, tmp_path / "agents")
+        except AgentFileError as error:
+            seen.append(str(error))
+    assert len(seen) == 10 and all(seen) and seen[0] == "joined" and "with no model call and no cost" in seen[1]
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 
 
@@ -333,7 +338,6 @@ def test_a_runs_own_lines_on_its_hand_in_and_its_room_say_no_section_brain_or_pa
         NO_ROOM,
         NO_ROOM_DECIDING,
         SPENT_NOTHING,
-        STANDS,
         TOOK_REPLY,
         WRITES,
         WROTE_NOTHING,
@@ -348,7 +352,7 @@ def test_a_runs_own_lines_on_its_hand_in_and_its_room_say_no_section_brain_or_pa
                           run=SimpleNamespace(status=WROTE_NOTHING, note=HANDED_NOTHING))
     step = _compiled_step(SimpleNamespace(id="things/article"), ran)["text"]
     told = _compiled_line(SimpleNamespace(), "things/article", ran)
-    lines = [WRITES, TOOK_REPLY, HANDED_NOTHING, SPENT_NOTHING, CUT_NOTHING, STANDS, step, told, DECIDE_NOTE, floor,
+    lines = [WRITES, TOOK_REPLY, HANDED_NOTHING, SPENT_NOTHING, CUT_NOTHING, step, told, DECIDE_NOTE, floor,
              NO_ROOM, NO_CALLS, NO_ROOM_DECIDING, NO_CALLS_DECIDING, *tools]
     assert all(tools) and not [line for line in lines if words.search(line) or WORDS.search(line)]
     assert "admit or reject" in floor and "(writing $" in told
@@ -783,12 +787,12 @@ def test_the_lines_a_stop_of_serve_says_and_the_refusal_of_a_stopped_call_say_no
 
 def test_the_lines_said_of_work_a_daily_cap_kept_from_starting_say_no_section_brain_or_page(
         tmp_path: Path, monkeypatch: Any) -> None:
-    """Each of these lines a person sees, as it prints: a part's note when it waits for the daily cap
-    or did not run for want of a price, the `waiting` line and stop line of `agents run`, and
-    `serve`'s line when calls resume."""
+    """Each of these lines a person sees, as it prints: an article's line when a part did not run for want of a
+    price, the `waiting` line and stop line of `agents run`, `status`'s line of what the day spent, and `serve`'s line
+    when calls resume."""
     from datetime import timedelta
 
-    from test_pass_at_cap import DAILY_PART, DAY, Logged, collection, composed, opener
+    from test_pass_at_cap import DAY, PART, Logged, collection, composed, opener
 
     from cerebro import cli
 
@@ -798,13 +802,14 @@ def test_the_lines_said_of_work_a_daily_cap_kept_from_starting_say_no_section_br
     capped = composed(tmp_path / "capped")
     seen += opener(capped, Logged(capped, cross_at=1))().run_once().warnings
     priced = composed(tmp_path / "priced")
-    (priced.root / "agents" / "things" / "subagents" / "risks.md").write_text(DAILY_PART.format(h="Risks").replace(
-        "heartbeat: [daily]\n", "heartbeat: [daily]\nmodel: { provider: fireworks, model: made-up-7 }\n"))
+    (priced.root / "agents" / "things" / "subagents" / "risks.md").write_text(PART.format(h="Risks").replace(
+        "\n---\n\n#", "\nmodel: { provider: fireworks, model: made-up-7 }\n---\n\n#"))
     unpriced = opener(priced, Logged(priced))().run_once()
     seen += unpriced.warnings + [f"failed    {key}: {why}" for key, why in unpriced.failed.items()]
     waits = collection(tmp_path / "waits", ("a", "b"))
     monkeypatch.setattr(waits, "open", opener(waits, Logged(waits, cross_at=1)))
     seen += waits.cli(monkeypatch, "agents", "run", "things/article").output.splitlines()
+    seen += waits.cli(monkeypatch, "status").output.splitlines()
     said: list[str] = []
     monkeypatch.setattr(cli, "_echo", lambda message="", **kw: said.append(str(message)))
     workspace = waits.open()
@@ -813,8 +818,9 @@ def test_the_lines_said_of_work_a_daily_cap_kept_from_starting_say_no_section_br
     waits.clock.at = DAY + timedelta(days=1)
     printed(workspace.run_once(scheduled=True))
     seen += said
-    for wording in ("waits for the daily cap (", "did not run, since",
-                    "waiting  things/b: the daily compilation budget is spent", "so model calls resume"):
+    for wording in ("UnpricedModel: fireworks model made-up-7 has no known price",
+                    "waiting  things/b: the daily compilation budget is spent", "Daily budgets reset at",
+                    "so model calls resume"):
         assert any(wording in line for line in seen), (wording, seen)
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 

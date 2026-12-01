@@ -3,6 +3,7 @@ subagents:
   - specs-and-quirks
   - service-history
   - upcoming-work
+heartbeat: [change, manual]
 ---
 
 A system article is a lifetime owner's manual entry for 418 Cedar Hill Road,

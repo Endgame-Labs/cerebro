@@ -19,6 +19,7 @@ from cerebro.caller import Caller
 from cerebro.cli import main
 from cerebro.fakes import FakeConnector, FakeExtraction, FakeSecrets, MemoryStore
 from cerebro.records import RETRY, Proposal, propose
+from cerebro.runner import STOPPED
 from cerebro.store import Store
 
 NOW = datetime(2026, 11, 19, 10, 0, tzinfo=UTC)
@@ -35,10 +36,10 @@ def lay_out_workspace(tmp_path: Path, settings: str = "budget: { extraction_dail
     return root
 
 
-def status(monkeypatch: pytest.MonkeyPatch, root: Path, store: Store, *args: str) -> Any:
+def status(monkeypatch: pytest.MonkeyPatch, root: Path, store: Store, *args: str, now: datetime = NOW) -> Any:
     def opened(folder: Path | None) -> Cerebro:
         return Cerebro(root, store=store, extraction=FakeExtraction(), connectors=[FakeConnector("local", [])],
-                       clock=lambda: NOW, secrets=FakeSecrets(KEYS))
+                       clock=lambda: now, secrets=FakeSecrets(KEYS))
 
     monkeypatch.setattr(cli, "open_workspace", opened)
     result = CliRunner().invoke(main, ["status", *args, "--workspace", str(root)])
@@ -53,7 +54,7 @@ def failed_run(store: Store, agent: str, at: str, note: str = "") -> None:
 
 
 def spend(store: Store, at: str, layer: str, usd: float) -> None:
-    store.append("spend", {"at": at, "day": at[:10], "layer": layer, "usd": usd, "provider": "fireworks",
+    store.append("spend", {"at": at, "layer": layer, "usd": usd, "provider": "fireworks",
                            "model": "glm-5p3", "run": ""})
 
 
@@ -157,12 +158,22 @@ def test_a_spent_cap_leads_status_with_when_it_was_reached_and_when_calls_resume
          "at": "2026-11-19T00:03:00Z", "resumes": "2026-11-20T00:00:00Z"}]
 
 
-def test_the_cap_line_reads_in_the_workspaces_zone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_cap_line_reads_in_the_workspaces_zone_and_day(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A cap reached at 16:05 in Los Angeles, past 00:00 UTC, holds until midnight there, and what a pass left waiting
+    for it at 15:30, under a lower cap, still waits on that day."""
     root = lay_out_workspace(tmp_path, "timezone: America/Los_Angeles\nbudget: { compilation_daily_usd: 50 }\n")
     store = MemoryStore()
-    spend(store, "2026-11-19T00:05:00Z", "compilation", 52.4)
-    assert status(monkeypatch, root, store).output.splitlines()[0] == (
-        "Daily compilation budget: $52.40 of $50.00 spent at 16:05 PST. Compilation calls resume at 16:00 PST.")
+    spend(store, "2026-11-18T23:30:00Z", "compilation", 30.0)
+    spend(store, "2026-11-19T00:05:00Z", "compilation", 22.4)
+    evening = datetime(2026, 11, 19, 2, tzinfo=UTC)  # 18:00 PST on the 18th
+    lines = status(monkeypatch, root, store, now=evening).output.splitlines()
+    assert lines[0] == (
+        "Daily compilation budget: $52.40 of $50.00 spent at 16:05 PST. Compilation calls resume at 00:00 PST.")
+    assert next(line for line in lines if line.startswith("spent     ")).endswith(" Daily budgets reset at 00:00 PST.")
+    store.set_state(STOPPED, {"stops": [{"cap": "compilation_daily_usd", "at": "2026-11-18T23:30:00Z",
+                                         "agent_runs": 1}]})
+    assert status(monkeypatch, root, store, now=evening).output.splitlines()[0] == (
+        "Daily compilation budget: $52.40 of $50.00 spent at 16:05 PST. 1 agent run waits.")
 
 
 MODELS = ("models:\n  extraction: { provider: fireworks, model: glm-5p3-flash }\n  decision: { provider: typesafe, "

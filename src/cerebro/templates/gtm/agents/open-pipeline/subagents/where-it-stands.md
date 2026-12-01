@@ -4,7 +4,6 @@ evidence:
   - query: { from: facts, about: this.linked }   # the facts of the deal and its account
   - articles: [this.linked]       # the deal and its account, as the brief links them
     text_only: true              # their frontmatter and text, since the line above loads their facts
-heartbeat: [change, manual]
 ---
 
 # Instructions

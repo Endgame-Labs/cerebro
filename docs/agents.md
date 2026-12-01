@@ -217,22 +217,33 @@ projects/atlas is a new article in the working set.
 
 ## Build an article from parts
 
-An `article.md` can hand each part of the article to a subagent of its own. Each subagent gathers its own evidence and writes one part, and only a part whose evidence changed runs again:
+An `article.md` can hand each part of the article to a subagent of its own. Each subagent drafts its part from its own evidence:
 
 ```markdown
 ---
-subagents:          # files under subagents/ beside this one, in article order
-  - overview
-  - risks
+subagents: [overview, risks]   # files under subagents/ beside this one, in article order
+evidence:
+  - query: { from: projects, linked: this }   # the projects this team works on
+heartbeat: [change, weekly]
 ---
 
-A team article is a briefing for someone about to work with the team. Lead
-with what changed.
+A team article is a briefing for someone about to work with the team.
+
+# Instructions
+
+Write the briefing from the drafts, the most serious risk first. Say each thing once.
 ```
 
-Each part lands under its subagent's name as a heading, so `risks.md` writes "Risks". The text above is what every subagent is told. With nothing more, Cerebro joins the parts in order with no extra model call.
+The text before the first level-one heading is what every subagent is told. The `article.md` is a writer like any other: it takes a writer's keys but `rendered` and `target`, and its subagents' drafts are part of its evidence. When it has nothing to write, its last text stands, or the drafts land in order if it has none.
 
-To have a model write the article from the parts, add a heading and a prompt after that text, such as `# Composing` followed by what to write. The agent then runs after its subagents, with their parts as its material.
+The article runs as one writer, on the heartbeat in its `article.md`. A subagent's file takes no `heartbeat:`.
+
+- **On its schedule, after you edit any of its agent files, or when you run it by hand,** every part runs, then the article agent.
+- **On `change`, and when it tries again after a failure,** each part whose evidence changed runs, then the article agent when a draft or its own evidence changed.
+
+The article lands only as a whole. Each part's draft is kept with what it read, and a part runs again only when its evidence moved since then.
+
+With no instructions of its own, no model runs. The drafts land in order, each under its subagent's name, so `risks.md` writes "Risks", and a key only a model reads, such as `evidence` or `model`, is an error.
 
 ## Article fields
 

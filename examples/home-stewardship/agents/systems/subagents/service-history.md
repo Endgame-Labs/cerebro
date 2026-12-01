@@ -2,7 +2,6 @@
 evidence:
   - facts: { about: this, window: last_365_days }
   - sql: { source: expenses, query: "select invoice_number, invoice_date, system, contractor, amount_usd, warranty_until, summary from invoices order by invoice_date desc" }
-heartbeat: [change, manual]
 ---
 
 # Instructions

@@ -1,7 +1,6 @@
 ---
 evidence:
   - facts: { about: this, window: last_365_days }   # this account's own records of the last year, further back than the 90 days its sources read for everyone
-heartbeat: [change, manual]
 ---
 
 # Instructions

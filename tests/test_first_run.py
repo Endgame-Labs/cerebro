@@ -719,6 +719,8 @@ def test_a_composed_article_at_the_first_build_runs_the_parts_with_something_to_
         assert out is not None and out.result is not None
         assert out.result.skipped == {"things/nowhere": "compiles once its sources are distilled"}
         assert script.ran == ["things/curator", "things/subagents/crm-part"]
+        workspace.run_once()  # what waited keeps no draft, so the next pass runs it
+        assert script.ran.count("things/subagents/wiki-part") == 2
 
 
 def test_a_first_run_whose_composer_file_is_refused_builds_what_loaded(tmp_path: Path) -> None:

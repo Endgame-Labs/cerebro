@@ -462,7 +462,7 @@ class Store:
 
     def total(self, log: str, field: str, where: dict[str, Any] | None = None) -> float:
         """The sum of one numeric field over the rows of a log whose fields equal every value in `where`, as the
-        spend ledger reads a day's spend. A row whose field is no number counts nothing."""
+        spend ledger reads a run's spend. A row whose field is no number counts nothing."""
         raise NotImplementedError
 
     def state(self, key: str) -> Any:

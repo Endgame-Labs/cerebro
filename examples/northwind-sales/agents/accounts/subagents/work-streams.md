@@ -1,7 +1,6 @@
 ---
 evidence:
   - facts: { about: this, classes: [goal, use_case, next_step, action_item, timeline] }
-heartbeat: [change, manual]
 ---
 
 # Instructions

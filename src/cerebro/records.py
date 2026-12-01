@@ -662,8 +662,6 @@ ASKS = {  # the changes a sorted sentence may ask for, each with what it means; 
 FACT_QUESTION = "Sentence {}: does it describe the world, something that happened or is so?"
 ASK_QUESTION = "Sentence {}: what change to the wiki does it ask for, if any?"
 SENTENCE_END = re.compile(r"\n|[.!?][\"')\]]*(?=\s|$)")
-ABBREVIATIONS = ("inc", "corp", "co", "ltd", "llc", "mr", "ms", "mrs", "dr", "jr", "sr", "st", "vs", "etc", "e.g",
-                 "i.e", "approx", "dept")
 
 
 @dataclass
@@ -687,10 +685,11 @@ def sentences(text: str) -> list[tuple[int, int]]:
     """Cut text into sentences, each `text[start:end]` with no white space at either end. One ends at a line break,
     or at a period, an exclamation or a question mark before white space or the end, with any closing quote or
     bracket after it. A period after an abbreviation or an initial ends nothing."""
+    from .ground import abbreviated  # grounding imports this module through evidence: its rule loads here
     out: list[tuple[int, int]] = []
     start = 0
     for match in SENTENCE_END.finditer(text):
-        if match[0].startswith(".") and _abbreviated(text[start:match.start()]):
+        if match[0].startswith(".") and abbreviated(text[start:match.start()]):
             continue
         _trimmed(out, text, start, match.start() if match[0] == "\n" else match.end())
         start = match.end()
@@ -702,15 +701,6 @@ def _trimmed(out: list[tuple[int, int]], text: str, start: int, end: int) -> Non
     piece = text[start:end]
     if piece.strip():
         out.append((start + len(piece) - len(piece.lstrip()), start + len(piece.rstrip())))
-
-
-def _abbreviated(before: str) -> bool:
-    """Whether the words before a period end in an abbreviation, as `Inc`, or an initial, as the `J` of `J. Doe`."""
-    words = before.split()
-    if not words:
-        return False
-    last = words[-1].lower().lstrip("\"'([")
-    return len(last) == 1 and last.isalpha() and last not in "ia" or last in ABBREVIATIONS
 
 
 def _material(contract: str, article: Article | None, collection: str, said: dict[str, str]) -> dict[str, Any]:
