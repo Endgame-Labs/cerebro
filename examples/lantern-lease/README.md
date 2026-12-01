@@ -28,19 +28,14 @@ cerebro trust --new-id examples/lantern-lease
 cd examples/lantern-lease
 cerebro secrets set fireworks
 cerebro secrets set typesafe
+export CEREBRO_TODAY=2026-11-20
 cerebro serve --once --yes
-```
-
-If the first run leaves proposals waiting, accept each collection. Then run two more passes, so each article reads the whole packet and links what it should:
-
-```sh
-cerebro review --accept-from agents/matters/curator.md
-cerebro review --accept-from agents/agreements/curator.md
-cerebro review --accept-from agents/issues/curator.md
 cerebro serve --once
 cerebro serve --once
 cerebro eval evals/handoff.yaml
 ```
+
+The packet ends on 20 November 2026, so `CEREBRO_TODAY` makes that day today, and the first run's 14 days hold its newest documents. `--yes` takes what the first run's list ticks. Decide anything it leaves with `cerebro review`. The two passes after it read the whole packet, so each article links what it should.
 
 ## What you can try
 
