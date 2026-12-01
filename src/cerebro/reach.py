@@ -9,7 +9,8 @@ for itself, and an article's keys reach a record only through a line that names 
 own is inside every range. While the workspace's first run is undecided, a pass reads nothing until its build, so
 its curators propose from what they look up. Its build reads only what the working set's articles reach through the
 lines of their own writers: what a line reaches through those of its keys an article holds, inside the preview's days,
-and whatever its date, each record whose own id, the key value equal to its id, is a key a line on its source holds.
+and whatever its date, each record whose own id, the key value equal to its id, is a key of an article whose own
+writers read its source.
 """
 
 from __future__ import annotations
@@ -103,13 +104,14 @@ def own_articles(workspace: Cerebro, agent: Agent) -> list[Article]:
 class Reach:
     """What one pass reads, as `reads` tests a record: by source, its floor as spans, and each line that reaches it,
     with the keys it names, None for every record, and its window's spans; and while a first run is undecided, its
-    preview as spans, and once its build began, the working set's keys."""
+    preview as spans, and once its build began, by source, the keys of the working set's articles whose own writers
+    read it."""
 
     floors: dict[str, tuple[Span, ...] | None] = field(default_factory=dict)
     lines: dict[str, list[tuple[set[tuple[str, str]] | None, tuple[Span, ...] | None]]] = field(default_factory=dict)
     zone: tzinfo | None = None
     preview: tuple[Span, ...] | None = None
-    working: set[tuple[str, str]] = field(default_factory=set)
+    owned: dict[str, set[tuple[str, str]]] = field(default_factory=dict)
 
     def reads(self, record: Record) -> bool:
         """Whether a pass reads a record: its time falls in its source's floor, or a line reaches it. While there is
@@ -128,11 +130,10 @@ class Reach:
 
     def owns(self, record: Record) -> bool:
         """Whether a first run's build reads a record by its own id: the value of one of its keys equal to its id is
-        that key of an article of the working set, and a line on the record's source reaches that key."""
+        that key of an article of the working set whose own writers read the record's source."""
         own = str(record.id).strip().casefold()
-        held = {(key, own) for key, values in record.keys.items()
-                if own in {str(value).strip().casefold() for value in values}} & self.working
-        return any(keys and keys & held for keys, _ in self.lines.get(record.source, []))
+        return any((key, own) in self.owned.get(record.source, ()) for key, values in record.keys.items()
+                   if own in {str(value).strip().casefold() for value in values})
 
 
 def reach_of(workspace: Cerebro) -> Reach:
@@ -151,11 +152,17 @@ def reach_of(workspace: Cerebro) -> Reach:
             working = {(key, value.strip().casefold()) for who in working_set(workspace.store)
                        for key, values in who.keys.items() for value in values}
     reach = Reach({} if preview else {name: ranges(s.floor(), now, zone, fiscal) for name, s in sources.items()}, {},
-                  zone, preview, working)
+                  zone, preview)
     for line in _readable(workspace, fiscal):
-        own = [] if line.about is None else own_articles(workspace, line.agent)
-        if preview and not own:  # a first run reads only what the keys of an article's own writer reach
-            continue
+        own = own_articles(workspace, line.agent) if preview or line.about is not None else []
+        if preview:  # a first run reads only through the lines of an article's own writers
+            mine = {(key, value.strip().casefold()) for article in own for key, values in article.identity.keys.items()
+                    for value in values} & working
+            for name in sources:
+                if mine and line.reaches(name):
+                    reach.owned.setdefault(name, set()).update(mine)
+            if line.about is None or not own:
+                continue
         keys = None if line.about is None else {
             (key, value.strip().casefold()) for key, values in named(workspace.store, line.about, own).keys.items()
             for value in values if not preview or (key, value.strip().casefold()) in working}

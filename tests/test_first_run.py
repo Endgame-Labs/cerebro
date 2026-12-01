@@ -522,7 +522,7 @@ def test_the_first_run_builds_from_its_articles_own_records_and_what_their_keys_
         assert {f.record for f in workspace.extraction.facts()} == {"001A", "001O", "001K", "002T"}
 
 
-def test_an_articles_own_record_past_its_sources_depth_or_never_listed_is_read_at_the_build_where_a_line_reaches(
+def test_an_articles_own_record_past_its_sources_depth_or_never_listed_is_read_at_the_build_from_its_writers_source(
         tmp_path: Path) -> None:
     aged = replace(account("001K", "Alder Works", "alder.example", at="2025-10-14T09:00:00Z"), keys={"ref": ["001K"]})
     unlisted = replace(aged, id="001Q", keys={"ref": ["001Q"]})  # as a source that lists only its depth leaves it out
@@ -560,18 +560,38 @@ def test_a_build_reads_through_the_lines_of_an_approved_articles_own_writers_alo
     root = lay_out_workspace(tmp_path, knowledge=True)
     (root / "agents" / "things" / "curator.md").write_text(CURATOR.replace(
         "  - query: { from: facts }\n", "  - query: { from: facts }\n  - facts: { about: things/*, source: chat }\n"))
-    (root / "agents" / "topics" / "article.md").write_text(ARTICLE.replace("source: crm", "source: wiki"))
-    own = replace(account("001K", "Kestrel", "kestrel.example", at="2025-10-14T09:00:00Z"), keys={"ref": ["001K"]})
-    chat = replace(account("C1", "Alder Works", "alder.example"), source="chat")  # only a curator's line names it
-    script = Script({"things/curator": ADMITS[:1]})
+    for collection, reads in (("topics", "source: wiki, about: [this, things/*]"), ("places", "source: crm, about: this.linked"),
+                              ("kinds", "source: crm, about: topics/*")):
+        (root / "agents" / collection).mkdir(exist_ok=True)  # kinds holds no article: its writer reads nothing
+        (root / "agents" / collection / "article.md").write_text(ARTICLE.replace("source: crm, about: this", reads))
+    old = "2025-10-14T09:00:00Z"  # past every window: what reads it reads it as an article's own record alone
+    records = {"crm": [RECORDS[0], *(replace(account(id, "Old", "old.example", at=old), keys={"ref": [id]})
+                                     for id in ("001K", "001P")),
+                       replace(account("T1", "Pricing call", "kestrel.example"), keys={"ref": ["001K"]})],
+               "wiki": [replace(account("W9", "Alder page", "alder.example", at=old), source="wiki", keys={"ref": ["W9"]})],
+               "chat": [replace(account("C1", "Alder Works", "alder.example"), source="chat")]}  # a curator's line names it
+
+    class Asked(FakeConnector):
+        def get(self, id: str) -> Record:
+            asked.append(f"{self.name}:{id}")
+            return super().get(id)
+
+    asked: list[str] = []
+    connectors = [Asked(name, rows, ingest=() if name == "crm" else ("none",)) for name, rows in records.items()]
+    connectors[0].records["001Q"] = replace(records["crm"][1], id="001Q", keys={"ref": ["001Q"]})  # never listed
+    connectors[1].records["W8"] = replace(records["wiki"][0], id="W8", keys={"ref": ["W8"]})
+    alder = {**ADMITS[0][1], "frontmatter": {"title": "Alder Works", "identity": {"domain": ["alder.example"],
+                                                                                  "ref": ["W9", "W8"]}}}
+    script = Script({"things/curator": [("admit", alder)]})
     with Cerebro(root, agent_run=script, extraction=FakeExtraction(), clock=lambda: NOW,
-                 connectors=[FakeConnector("crm", [RECORDS[0], own]), FakeConnector("chat", [chat], ingest=("none",)),
-                             FakeConnector("wiki", [], ingest=("none",))]) as workspace:
+                 connectors=connectors) as workspace:
         script.store = workspace.store
-        workspace.call(YOU, "admit", {"article": "topics/pricing", "frontmatter": {
-            "title": "Pricing", "identity": {"ref": ["001K"]}}, "reason": "mine"})  # its own writer reads wiki alone
+        for path, keys, linked in (("topics/pricing", ["001K", "001Q"], []), ("places/hq", ["001P"], ["things/alder-works"])):
+            workspace.call(YOU, "admit", {"article": path, "frontmatter": {"title": path, "identity": {"ref": keys},
+                                                                           "linked": linked}, "reason": "mine"})
         run(workspace, choose=lambda pile: settled(pile, {row.id for row in pile.rows()}))
-        assert {f.record for f in workspace.extraction.facts()} == {"001A"}
+        assert {f.record for f in workspace.extraction.facts()} == {"001A", "001P"}
+        assert not {"crm:001Q", "wiki:W8"} & set(asked)  # their articles' own writers read neither source
 
 
 def test_a_line_that_asks_for_fewer_days_than_the_preview_keeps_its_own_at_the_build(tmp_path: Path) -> None:
@@ -590,7 +610,8 @@ def test_a_list_approved_in_part_off_a_terminal_builds_what_was_approved_and_the
         assert run(workspace, choose=None).waits
         alder = next(p for p in proposals(workspace.store, "waiting") if p.target == "things/alder-works")
         workspace.decide(YOU, accept=[alder.id])  # as cerebro review does
-        assert stale(workspace).first == FIRST_BUILDS  # as a dry run says
+        assert stale(workspace).first == FIRST_BUILDS  # as a dry run says, and distill
+        assert distill_line(workspace) == "the first run's build runs at the next cerebro serve --once"
         out = run(workspace, choose=None)
         assert out is not None and out.result is not None and out.result.compiled == ["things/alder-works"]
         assert [p.target for p in proposals(workspace.store, "waiting")] == ["things/birch-yard"]
@@ -629,8 +650,7 @@ def test_a_build_whose_reads_the_extraction_cap_held_back_reads_them_on_the_next
         LocalApproval(workspace).apply(Choices([[row.id] for row in run(workspace, choose=None).pile.rows()]))
         run(workspace, choose=None)
         assert workspace.extraction.facts() == []  # its own record waits for the cap
-        assert distill_line(workspace) == ("the first run's build stopped before it ended, and goes on at the next "
-                                           "cerebro serve --once")
+        assert distill_line(workspace) == "the first run's build runs at the next cerebro serve --once"
         clock[0] = NOW + timedelta(days=1)
         run(workspace, choose=None)
         workspace.run_once()

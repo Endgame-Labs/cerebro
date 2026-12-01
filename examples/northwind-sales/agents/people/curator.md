@@ -20,8 +20,8 @@ row for each Attendees: line, as written with each address beside each name, and
 that carry it.
 
 On the first run, as what woke this run says, when your evidence holds no facts from your local files, list them by
-asking each files source for `files`, and read the ones that matter with `file`, its path set to a row's id, which is
-the file's path.
+asking each files source for `files`, and read the ones that matter with `file`, its path set to a row's id: a
+note's path on local, and a row's own id on crm, slack and calendar.
 
 Admit each person with their full name as its title, such as Wren Adair, keyed by their own address as email, never
 by their company's domain, so their article reads their CRM row and every note that gives their address. Admit each

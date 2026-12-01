@@ -1500,14 +1500,14 @@ def queue_of(workspace: Cerebro, sources: list[_Listed], reach: Reach) -> tuple[
 
 def _unlisted_own(workspace: Cerebro, sources: list[_Listed], reach: Reach, result: PassResult) -> None:
     """Add to each source's listing, in a first run's build, the record an article of the working set names by its
-    own id that the source holds but did not list, as one past its depth: got by that id from each source a line
-    reaches with that key, whose records carry their own id under it. A source that holds no record of that id is
+    own id that the source holds but did not list, as one past its depth: got by that id from each source the article's
+    own writers read, whose records carry their own id under that key. A source that holds no record of that id is
     passed over."""
     wanted = sorted({(key, value) for who in working_set(workspace.store) for key, values in who.keys.items()
                      for value in values})
     for listed in sources:
         name, held, keyed = listed.connector.name, set(), set()
-        reached = {pair for keys, _ in reach.lines.get(name, []) for pair in keys or ()}
+        reached = reach.owned.get(name, set())
         if not reached:
             continue
         for record in chain(listed.records, workspace.store.unread(name)):
@@ -1543,7 +1543,7 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult)
     says, and keep each source's cursor and what is left unread: a record nothing the pass reads reaches, one that
     waits for the extraction cap, and one whose read failed, which goes on `failed:<source>` too."""
     reach, landed = reach_of(workspace), []
-    if reach.working:
+    if reach.owned:
         _unlisted_own(workspace, sources, reach, result)
     result.step("distill", "open", total=len(sources))
     for listed in sources:
