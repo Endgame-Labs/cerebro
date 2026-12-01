@@ -5,7 +5,6 @@ evidence:
   - query: { from: facts, about: this, classes: risk_objection, limit: 30 }
   - facts: { about: this }
   - query: { from: opportunities, linked: this, is_closed: false, order_by: close_date }   # the open deals, the one that closes next among them
-heartbeat: [change, manual]
 ---
 
 # Instructions

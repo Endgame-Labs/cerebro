@@ -301,6 +301,12 @@ def test_each_command_runs_on_a_new_workspace(tmp_path: Path, stand_ins: None) -
     assert status["missing_keys"] == ["FIREWORKS_API_KEY", "TYPESAFE_API_KEY"]  # the default decision model is Jev
     shown = run("status", "--workspace", workspace).output
     assert "articles  reports: 1" in shown and "FIREWORKS_API_KEY is not set" in shown
+    parts = tmp_path / "agents" / "projects" / "subagents"
+    parts.mkdir(parents=True)
+    (parts.parent / "article.md").write_text("---\nsubagents: [risks]\nheartbeat: [manual]\n---\nS.\n")
+    (parts / "risks.md").write_text("---\n---\nR.\n")
+    said = run("agents", "list", "--workspace", workspace).output.splitlines()
+    assert "projects/subagents/risks  subagent of projects  heartbeat its article's" in said  # it has none of its own
 
 
 def test_tell_decide_and_retract_run_through_tools(tmp_path: Path, stand_ins: None) -> None:

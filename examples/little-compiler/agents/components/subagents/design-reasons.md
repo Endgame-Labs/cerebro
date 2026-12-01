@@ -3,7 +3,6 @@ evidence:
   - files: [local/2026-09-03-numeric-contract.md, local/2026-09-09-folding-contract.md, local/2026-09-18-print-contract.md]
   - facts: { about: this, window: last_365_days }
   - query: { from: facts, window: last_365_days, limit: 150 }
-heartbeat: [change]
 ---
 
 # Instructions

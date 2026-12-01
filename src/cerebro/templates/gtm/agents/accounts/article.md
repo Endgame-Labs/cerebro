@@ -4,6 +4,7 @@ subagents:                       # files under subagents/ beside this one, in ar
   - opportunities
   - stakeholders
   - work-streams
+heartbeat: [change, manual]
 ---
 
 An account article is a briefing on one account for someone about to work with

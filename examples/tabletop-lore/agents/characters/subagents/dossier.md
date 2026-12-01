@@ -2,7 +2,6 @@
 evidence:
   - facts: { about: this, window: last_365_days }
   - articles: [this.linked]
-heartbeat: [change]
 ---
 
 # Instructions

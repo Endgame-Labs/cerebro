@@ -21,9 +21,12 @@ by call, each try of a call checked against the cap before it starts.
 
 What a file writes follows its role. A writer writes its one article. An article agent (`article.md`) and a
 query target write each article `targets` lists, one compile each, named by `this`. An agent that lists `subagents:`
-is one run of a whole article, orchestrated here (`_Composing`) and never by a model: each subagent whose evidence
-moved returns its content, kept as material. With instructions of its own, the agent then runs on every subagent's
-content. With nothing new, or no instructions of its own, the content stands, joined in the order `subagents:` lists.
+is one run of a whole article, a writer's run, orchestrated here (`_Composing`) and never by a model: each subagent
+whose evidence moved since its kept draft returns its content, kept as material with what it read whether or not the
+article lands, and every one does when the run is scheduled or one of the files changed, but for a draft kept since
+the article last landed whose evidence has not moved. With instructions of its own, the agent is a writer whose
+evidence holds every subagent's content, and when it writes nothing its last text stands. With none of its own, or none
+written yet, the content stands, joined in the order `subagents:` lists. The article lands whole or not at all.
 
 A curator is run by `curate`, and a subagent only inside its composer's run: compile refuses both, as it refuses a
 tool it does not build, with one line that names the file.
@@ -88,7 +91,6 @@ from .run import (
     FAILED_AFTER,
     REVIEW,
     RUN_ID,
-    STANDS,
     STOPPED,
     WROTE_NOTHING,
     AgentRun,
@@ -750,8 +752,8 @@ def compile_article(agent: Agent, *, lookup: Lookup, store: Store, agent_run: Ag
                     decision: ModelSpec | None = None, zone: tzinfo = UTC,
                     starter: Starter | None = None, sources: Mapping[str, Connector] | None = None,
                     descriptions: Mapping[str, str] | None = None, only: str = "",
-                    hold: Callable[[list[str]], str] | None = None, by_hand: bool = False,
-                    min_grounding: float = FLOOR, taken_back: bool = False) -> Compiled:
+                    hold: Callable[[], str] | None = None, by_hand: bool = False,
+                    min_grounding: float = FLOOR, taken_back: bool = False, since: str = "") -> Compiled:
     """Run `agent` on the article it writes, if anything it reads has moved, score what it hands in, and land it.
 
     `this` names the article, for an agent that writes many. `subagents` are the loaded agents a composer's names are
@@ -759,10 +761,10 @@ def compile_article(agent: Agent, *, lookup: Lookup, store: Store, agent_run: Ag
     unless the agent's file names its own. A `scheduled` compile runs even when nothing it reads has moved; one
     `by_hand`, a person's ask, runs only what moved, but at once after a failure. `only`, a subagent's id, runs that
     subagent of a composed article as `scheduled` would, and the agent that lists it after it. `hold`, serve's
-    cooldown, is asked only when what moved is the evidence of the agents it is handed: a line that says why that
-    rebuild waits, or empty to run it. `taken_back` says the article cites what a caller took back since its agent
-    last ran there: it runs as for a change though nothing it reads moved, every subagent of a composed one with it,
-    so the cut takes the line out.
+    cooldown, is asked only when what moved is evidence: a line that says why that rebuild waits, or empty to run
+    it. `taken_back` says the article cites what a caller took back since its agent last ran there: it runs as for
+    a change though nothing it reads moved, a composed one's own agent too, so the cut takes the line out. `since`
+    is when the period a scheduled compile runs for began: a draft a subagent kept since then is not run again.
 
     With a `decider`, grounding and the keep judge of an `articles` line ask the decision model, priced on
     `decision` and held to the compilation cap. `min_grounding` is the workspace's floor, which an agent file's own
@@ -781,7 +783,7 @@ def compile_article(agent: Agent, *, lookup: Lookup, store: Store, agent_run: Ag
     c = _Compile(lookup=lookup, store=store, agent_run=agent_run, root=root, functions=functions,
                  agent_tools=agent_tools, workspace=workspace, ledger=ledger, model=model, clock=clock, grounding=grounding,
                  scheduled=scheduled, hold=hold, by_hand=by_hand, starter=starter, zone=zone, sources=sources,
-                 judge=keep_judge(decider, store, clock, ledger, decision, root), taken_back=taken_back)
+                 judge=keep_judge(decider, store, clock, ledger, decision, root), taken_back=taken_back, since=since)
     if agent.role == "composer":
         compiled = _Composing(c, agent, article, _subagents(agent, subagents), subagents, only).compose()
     else:
@@ -816,13 +818,14 @@ class _Compile:
     clock: Clock
     grounding: _Grounding
     scheduled: bool
-    hold: Callable[[list[str]], str] | None
+    hold: Callable[[], str] | None
     by_hand: bool
     starter: Starter | None  # what runs a `script` line
     zone: tzinfo
     sources: Mapping[str, Connector] | None  # the connectors a `sql` line reads
     judge: DecisionKeepJudge | None  # what cuts an `articles` line with `keep`
     taken_back: bool  # the article cites what a caller took back since its agent last ran there
+    since: str  # when the period a scheduled compile runs for began
 
     def gather(self, agent: Agent, article: str, writers: list[str], now: datetime) -> list[Evidence]:
         """What a run reads: the agent's evidence on `article`, then what people left for it, which counts in its digest
@@ -960,7 +963,7 @@ def unmoved(store: Store, agent: Agent, article: str, stamp_: str) -> bool:
 
 def due(agent: Agent, article: str, store: Store, stamp_: str, now: datetime, *, fresh: bool,
         scheduled: bool = False, by_hand: bool = False,
-        hold: Callable[[list[str]], str] | None = None) -> tuple[str, str]:
+        hold: Callable[[], str] | None = None) -> tuple[str, str]:
     """What compile does now with one agent's run on `article`, on evidence of digest `stamp_`: ("", "") runs
     it, else the status it stands at and why, "fresh", "cooling down" or "waiting". `fresh` says nothing it reads
     moved since its last run. A `scheduled` run runs though it is fresh. A run `by_hand`, a person's ask, runs though
@@ -968,7 +971,7 @@ def due(agent: Agent, article: str, store: Store, stamp_: str, now: datetime, *,
     too, so what it says is what compile does."""
     if fresh and not scheduled:
         return "fresh", ""
-    if not scheduled and hold is not None and (why := hold([agent.id])):
+    if not scheduled and hold is not None and (why := hold()):
         return "cooling down", why
     if not scheduled and not by_hand and (why := _backs_off(store, agent, article, stamp_, now)):
         return "waiting", why
@@ -1130,7 +1133,6 @@ SUB_FAILED = "a subagent's run failed, so nothing of the article's run lands"
 SUB_CUT = "a subagent's run stopped at its budget before it handed in text, so nothing of the article's run lands"
 # What a composed article holds when none of its subagents' content stood, nor anything its agent handed in.
 NONE_STAND = "nothing of its subagents' content stood, so the article holds none of their text now"
-REFUSED_PART = "{}: did not start under the cap ("  # how a note opens for a run refused before it started
 
 
 def _no_model_row(store: Store, agent: Agent, article: str, status: str, at: str, note: str) -> None:
@@ -1253,15 +1255,21 @@ def _stamp_of(*digests: str) -> str:
     return "sha256:" + hashlib.sha256("\0".join(digests).encode()).hexdigest()[:16]
 
 
+def _files(composer: Agent, subs: list[Agent]) -> str:
+    """One digest of an article's agent files, in each part's digest and the agent's: an edit to any runs them all."""
+    return _stamp_of(*(digest(one, []) for one in [composer, *subs]))
+
+
 class _Composing:
     """One run of an agent with subagents on one article, a step a method: `due` gathers what each reads and says
     whether anything moved, `draft` runs each stale subagent side by side and keeps what it returned as material,
     `run_own` runs the agent itself on every subagent's content, `plan_own`, `join` and `settle` decide which parts
     land, and `land` writes them, or keeps the article as it was.
 
-    A subagent's run that fails fails the article's whole run, and so does the agent's own: nothing lands, and what
-    the subagents returned is kept, not landed. While a subagent waits after its failure, the article's run waits
-    with it.
+    The article lands whole or not at all. A subagent's run that fails, or the agent's own, fails the run, and a stop
+    of serve or a refusal at the cap is raised: nothing of the article lands, and what each subagent that finished
+    returned is kept as material with what it read, so the next run runs only what did not finish or moved since. A
+    failed run waits as a writer's does, on one count kept for the agent.
 
     Every piece of state is declared in `__init__`, under the step that fills it; a step reads only what the steps
     before it filled. Lists by subagent follow `subagents:` order, and dicts by subagent are keyed by that index."""
@@ -1276,10 +1284,14 @@ class _Composing:
         self.lead: list[Evidence] = []  # what the agent itself reads, with instructions of its own
         self.parts: list[list[Evidence]] = []  # what each subagent reads, and later what its run read by its tools
         self.before: list[list[Evidence]] = []  # what each subagent's last run read by its tools
+        self.files = ""  # the digest of the agent's file and each subagent's: an edit to any moves every part
         self.stamps: list[str] = []  # the digest of what each subagent reads
         self.held: list[dict[str, Any]] = []  # what each subagent last returned, with when and on what digest
         self.current: Article | None = None  # the article as the compile found it
         self.own_read = ""  # the digest of what the agent itself reads
+        self.every = False  # every part runs, then the agent, on its schedule or by hand, but a draft kept unlanded
+        self.cut: set[str] = set()  # on a caller's take-back, the agents whose text stands on the article, as a writer
+        # runs: every part of a join, or the agent of an article it wrote whole
         self.stale: list[int] = []  # the subagents that run
         self.orphans: list[str] = []  # subagents no agent lists any more, whose parts and material go
         # draft
@@ -1288,7 +1300,6 @@ class _Composing:
         self.sub_writes: dict[int, _Writes] = {}  # the fields each subagent's run sets
         self.editors: dict[int, Editor] = {}  # what scores each subagent's run
         self.sub_seen: dict[int, list[Fact | Article]] = {}  # what each subagent's run read by its tools
-        self.holds: dict[int, BudgetSpent] = {}  # the subagents refused under the cap before they ran
         self.rows: dict[str, Compilation] = {}  # each subagent's part on the article, by its id
         self.ran: dict[int, Run] = {}  # each subagent's run
         self.failed: list[int] = []  # the subagents whose run failed
@@ -1306,19 +1317,18 @@ class _Composing:
             *_articles_read([a for seen in self.sub_seen.values() for a in seen])])
         # plan_own, join and settle
         self.plan: list[_Part] = []  # the parts that land
-        self.drafts: set[int] = set()  # drafts returned since the agent last composed, never landed
         self.stood: set[str] = set()  # the agents whose text stands as grounded on this pass
-        # `new`: some text lands, this run's or what a subagent returned and never landed; `composed`: what the agent
-        # composed last stands, less what was withdrawn; `leave`: the agent's text stands as it is; `redrafted`: a
-        # draft returned since the agent last composed lands
-        self.leave = self.unstood = self.new = self.composed = self.drafted = self.redrafted = False
+        # `new`: some text of this run lands; `composed`: what the agent composed last stands, less what was withdrawn;
+        # `leave`: the agent's text stands as it is
+        self.leave = self.unstood = self.new = self.composed = False
 
     def compose(self) -> Compiled:
         if (skipped := self.due()) is not None:
             return skipped
-        if (failed := self.draft()) is not None:
-            return failed
-        if (ended := self.run_own()) is not None:
+        ended = self.draft() or self.run_own()
+        _tried(self.c.store, self.composer, self.article, self.whole(), self.c.clock(),
+               any(run.status not in ("done", WROTE_NOTHING, "budget spent") for run in self.compiled.runs))
+        if ended is not None:
             return ended
         self.plan_own()
         if not self.plan and not self.leave and not self.composed:
@@ -1337,43 +1347,46 @@ class _Composing:
         except _GatherWaits as why:
             return Compiled(None, store.article(article), skipped=True, waiting=str(why))
         self.before = [_read_before(c.lookup, store, sub, article) for sub in subs]
-        self.stamps = [_stamp_of(digest(sub, read + by), composer.context)
-                       for sub, read, by in zip(subs, self.parts, self.before)]
+        self.files = _files(composer, subs)
+        self.stamps = [_stamp_of(digest(sub, read + by), self.files) for sub, read, by in zip(subs, self.parts, self.before)]
         kept = store.state(material_key(article)) or {}
         self.held = [dict(kept.get(sub.id) or {}) for sub in subs]
         self.current = store.article(article)
         if self.current is None and not fixed(composer):
             raise CompileError(f"{_name(composer)} composes articles/{article}.md, which does not exist: its collection's "
                                "curator admits it, so compile one of the articles targets lists")
-        self.own_read = digest(composer, self.lead + _read_before(c.lookup, store, composer, article))
+        self.own_read = _stamp_of(digest(composer, self.lead + _read_before(c.lookup, store, composer, article)),
+                                  self.files)
         own_stamp = _stamp_of(self.own_read, *_returned(subs, self.held))
-        stale = [n for n, sub in enumerate(subs) if (sub.id == self.only if self.only else c.scheduled or c.taken_back or
-                                                     self.held[n].get("digest") != self.stamps[n])]
-        due = self.instructed and (c.scheduled and not self.only or store.state(_read(composer, article)) != own_stamp)
-        waits = not c.scheduled and not c.by_hand
-        backing = {n: why for n in stale
-                   if waits and (why := _backs_off(store, subs[n], article, self.stamps[n], self.now))}
-        self.stale = [n for n in stale if n not in backing]
-        if backing:  # a subagent's run failed on this evidence, and the article's run waits with it as a whole
-            return Compiled(None, self.current, skipped=True, waiting=next(iter(backing.values())))
-        if waits and not self.stale and due and (why := _backs_off(store, composer, article, own_stamp, self.now)):
-            return Compiled(None, self.current, skipped=True, waiting=why)  # its own run failed on this: it waits
+        moved = [n for n in range(len(subs)) if self.held[n].get("digest") != self.stamps[n]]
+        own_moved = self.instructed and store.state(_read(composer, article)) != own_stamp
+        self.every = not self.only and c.scheduled
+        self.cut = {s.by for s in self.current.compilations} if c.taken_back and self.current is not None else set()
+        unlanded = [n for n in range(len(subs)) if self.held[n].get("landed") is False]  # kept since it last landed
+        reused = [n for n in unlanded if c.since and self.held[n].get("began", "") >= c.since]  # kept in this period
+        self.stale = [n for n, sub in enumerate(subs) if (sub.id == self.only if self.only else n in moved or (
+            self.every and n not in reused) or sub.id in self.cut)]
+        due = self.instructed and (self.every or own_moved or composer.id in self.cut)
         order = [s.by for s in (self.current.compilations if self.current is not None else []) if s.by in self.writers]
         joined = [sub.id for sub in subs if sub.id in order]
         self.orphans = _orphans(composer, article, store, self.others)
-        unlanded = any(h.get("landed") is False for h in self.held)  # returned on a pass that failed before it landed
         if not self.stale and not due and (self.instructed or order == joined) and not self.orphans and not unlanded:
             return Compiled(None, self.current, skipped=True)
-        moved = [subs[n].id for n in self.stale] + ([composer.id] if due else [])
-        if not c.scheduled and c.hold is not None and moved and not self.orphans and not unlanded and (
-                self.instructed or order == joined) and (why := c.hold(moved)):
+        if not c.scheduled and c.hold is not None and not self.orphans and not unlanded and (
+                self.instructed or order == joined) and (why := c.hold()):
+            return Compiled(None, self.current, skipped=True, waiting=why)
+        if not c.scheduled and not c.by_hand and (why := _backs_off(store, composer, article, self.whole(), self.now)):
             return Compiled(None, self.current, skipped=True, waiting=why)
         return None
 
+    def whole(self) -> str:
+        """The digest of all the article's run reads, on which a failed run's wait is kept, as a writer's is."""
+        return _stamp_of(*self.stamps, self.own_read)
+
     def draft(self) -> Compiled | None:
-        """Run each stale subagent side by side, and keep what each returned as material, not landed yet: the
-        article's run failed when one of them failed. A stop of serve is raised once what the others returned is
-        kept."""
+        """Run each stale subagent side by side, and keep what each that finished returned as material, with what it
+        read, not landed yet: the article's run failed when one of them failed. A stop of serve, or a part the cap
+        refused before it started, is raised once that is kept, so a finished draft is not paid for twice."""
         c, store, article, subs = self.c, self.c.store, self.article, self.subs
         seen = self.sub_seen = {n: [] for n in self.stale}
         tools = {n: _tools(subs[n], c.lookup, c.agent_tools, c.workspace, seen[n]) for n in self.stale}  # refused first
@@ -1381,16 +1394,16 @@ class _Composing:
         self.sub_writes = {n: _Writes(article, store, subs[n].id) for n in self.stale}
         self.editors = editors = {n: c.grounding.editor(subs[n], partial(self.read_by, n, seen[n]))
                                   for n in self.stale}
-        stops: list[Stopped] = []
+        if self.stale and c.ledger is not None:  # a model with no price, or a cap met, before any part is paid for
+            for who in [*(subs[n] for n in self.stale), *([self.composer] if self.instructed else [])]:
+                c.ledger.check("compilation", c.clock(), _model(who, c.model))
+        stops: list[BudgetSpent | Stopped] = []
 
         def one(n: int) -> Run:
             try:
                 return c.run(_part_of(subs[n], self.composer, article, c.root), self.parts[n],
                              tools[n] + self.sub_writes[n].tools(), editors[n])
-            except BudgetSpent as error:  # refused before it ran: it stands aside, and the others land
-                self.holds[n] = error
-                return _not_run(subs[n], article, error, c.clock)
-            except Stopped as error:  # the others' content is kept below, so a stop pays for no finished draft twice
+            except (BudgetSpent, Stopped) as error:  # raised once the others end
                 stops.append(error)
                 return _not_run(subs[n], article, error, c.clock)
 
@@ -1398,28 +1411,22 @@ class _Composing:
         with ThreadPoolExecutor(max_workers=max(1, len(self.stale))) as pool:
             futures = {n: pool.submit(contextvars.copy_context().run, one, n) for n in self.stale}
         self.ran = {n: future.result() for n, future in futures.items()}
-        if self.holds and len(self.holds) == len(self.ran) and not self.orphans:
-            raise next(iter(self.holds.values()))  # nothing ran, so nothing was paid for: the pass holds it as a whole
-        self.compiled = Compiled(None, None, runs=[run for n, run in self.ran.items() if n not in self.holds])
+        self.compiled = Compiled(None, None, runs=list(self.ran.values()))
         self.failed = [n for n, run in self.ran.items() if run.status not in ("done", WROTE_NOTHING)
                        and not (run.status == "budget spent" and run.result)]
         self.compiled.notes += [line if line.startswith(SUMMARY_NOTE) else f"{subs[n].id}: {line}"
                                 for n, run in self.ran.items() if n not in self.failed
                                 for line in run.note.split("; ") if line.startswith((SUMMARY_NOTE, FAILED_AFTER))]
-        for n in self.failed:
-            if n in self.holds:
-                self.compiled.notes.append(REFUSED_PART.format(subs[n].id) + f"{self.ran[n].note}), so what it "
-                                           "returned before stands")
         for n, run in self.ran.items():
-            if n not in self.holds:
+            if run.id:  # one refused or stopped before it started read nothing
                 self.returned(n, run, seen[n], editors[n])
-        if broke := [n for n in self.failed if n not in self.holds]:
-            return _sub_failed(store, self.composer, article, [(subs[n], self.ran[n]) for n in broke], self.compiled,
-                               c.clock)
-        if any(n not in self.failed for n in self.ran):  # kept, not landed: a pass that fails from here lands it
-            _keep_material(store, article, subs, self.held, landed=False)  # unpaid next time
+        if any(n not in self.failed for n in self.ran):
+            _keep_material(store, article, subs, self.held, landed=False)
         if stops:
-            raise stops[0]
+            raise next((stop for stop in stops if isinstance(stop, Stopped)), stops[0])
+        if self.failed:
+            return _sub_failed(store, self.composer, article, [(subs[n], self.ran[n]) for n in self.failed],
+                               self.compiled, c.clock)
         return None
 
     def read_by(self, n: int, seen: list[Fact | Article]) -> list[Evidence]:
@@ -1431,11 +1438,10 @@ class _Composing:
         its run's row. One that returned nothing keeps what it wrote last."""
         c, store, article, sub, held = self.c, self.c.store, self.article, self.subs[n], self.held
         self.parts[n] = self.parts[n] + _by_tool(seen)
-        self.stamps[n] = _stamp_of(digest(sub, self.parts[n]), self.composer.context)
+        self.stamps[n] = _stamp_of(digest(sub, self.parts[n]), self.files)
         store.set_state(_tool_reads(sub, article), sorted({f.id for f in seen if isinstance(f, Fact)}))
-        failed = n in self.failed
-        _tried(store, sub, article, self.stamps[n], c.clock(), failed and run.status not in ("budget spent", STOPPED))
-        if failed:
+        _tried(store, sub, article, self.stamps[n], c.clock(), False)  # it gathered: a count of failed gathers ends
+        if n in self.failed:
             return
         text = editor.marked(run.result.text).strip() if run.result else "" if run.status == WROTE_NOTHING else \
             held[n].get("text", "")
@@ -1451,47 +1457,45 @@ class _Composing:
             self.kept_parts[n] = text
         written = (held[n].get("started", ""), held[n].get("at", "")) if n in self.kept_parts else (run.started_at,
                                                                                                    run.ended_at)
+        articles = sorted({a.identity.id for a in seen if isinstance(a, Article)})  # read again when it is reused
         held[n] = {"text": text, "digest": self.stamps[n] if run.status != "budget spent" else "", "run": run.id,
-                   "started": written[0], "at": written[1], "landed": False,
-                   **({"kept": True} if n in self.kept_parts else {"scores": editor.kept(text)} if text else {})}
+                   "started": written[0], "at": written[1], "began": run.started_at, "landed": False,
+                   **({"kept": True} if n in self.kept_parts else {"scores": editor.kept(text)} if text else {}),
+                   **({"articles": articles} if articles else {}),
+                   **({"sets": [list(one) for one in self.sub_writes[n].sets]} if self.sub_writes[n].sets else {})}
 
     def run_own(self) -> Compiled | None:
         """Run the agent itself on what its subagents returned, when it has instructions of its own and what it reads
-        moved: the article's run, ended, when that run waits or fails."""
+        moved: the article's run, ended, when that run fails or its budget stopped it with nothing handed in. A refusal
+        at the cap or a stop of serve is raised."""
         c, store, article, subs, composer = self.c, self.c.store, self.article, self.subs, self.composer
         compiled = self.compiled
-        self.citable = [_citable(part, by, _articles_read(self.sub_seen.get(n, [])))
-                        for n, (part, by) in enumerate(zip(self.parts, self.before))]
-        self.reads = [part if n in self.ran and n not in self.holds else part + by
+        seen = [self.sub_seen[n] if n in self.ran else [a for id in held.get("articles", []) if (a := store.article(id))]
+                for n, held in enumerate(self.held)]  # a draft not run here may cite what its run read
+        self.citable = [_citable(part, by, _articles_read(seen[n])) for n, (part, by) in enumerate(zip(self.parts,
+                                                                                                    self.before))]
+        self.reads = [part if n in self.ran else part + by
                       for n, (part, by) in enumerate(zip(self.parts, self.before))]
-        subs_read = _articles_read([a for seen in self.sub_seen.values() for a in seen])
+        subs_read = _articles_read([a for one in seen for a in one])
         self.everything = _citable(self.lead, *self.reads, subs_read)  # one that did not run read by its tools before
         own_now = _stamp_of(self.own_read, *_returned(subs, self.held))
-        own_due = self.instructed and (c.scheduled or store.state(_read(composer, article)) != own_now)
-        own_wait = ""
-        if own_due and not c.scheduled and not c.by_hand:
-            own_wait = _backs_off(store, composer, article, own_now, self.now)
-        if own_wait:  # its own run failed on what the subagents returned again: the article's run waits as a whole
-            return Compiled(None, self.current, skipped=True, waiting=own_wait, runs=compiled.runs)
+        own_due = self.instructed and (self.every or composer.id in self.cut
+                                       or store.state(_read(composer, article)) != own_now)
         for sub, held in zip(subs, self.held):  # a part handed in as a subagent returned it keeps its scores
             self.editor.seed(held.get("text", ""), held.get("scores") or [], sub.output[0])
         if own_due:
-            try:
-                own = c.run(replace(composer, target=article, prompt=prompts.fill("composer", c.root, drafts=DRAFTS)
-                                    + "\n\n" + composer.prompt),
-                            [_drafts(subs, self.held), *self.lead], self.own_tools + self.writes.tools(), self.editor)
-            except BudgetSpent as error:  # what the subagents returned was paid for: it stands
-                own = _not_run(composer, article, error, c.clock)
+            own = c.run(replace(composer, target=article, prompt=prompts.fill("composer", c.root, drafts=DRAFTS)
+                                + "\n\n" + composer.prompt),
+                        [_drafts(subs, self.held), *self.lead], self.own_tools + self.writes.tools(), self.editor)
             self.own = own
             compiled.runs.append(own)
             self.lead = self.lead + _by_tool(self.own_seen)
+            self.own_read = _stamp_of(digest(composer, self.lead), self.files)
             self.everything = _citable(self.lead, *self.reads, subs_read, _articles_read(self.own_seen))
             store.set_state(_tool_reads(composer, article), sorted({f.id for f in self.own_seen
                                                                   if isinstance(f, Fact)}))
-            _tried(store, composer, article, _stamp_of(digest(composer, self.lead), *_returned(subs, self.held)),
-                   c.clock(), own.status not in ("done", WROTE_NOTHING, "budget spent"))
-            if own.status == "failed":  # nothing of the article's run lands, as for a subagent's failure: what the
-                compiled.run = own  # subagents returned is kept, not landed, for the run that runs again
+            if own.status == "failed" or own.status == "budget spent" and not own.result:  # nothing of it lands, as
+                compiled.run = own  # nothing of a writer's run that handed in nothing does
                 return compiled
         compiled.run = self.own or next(iter(compiled.runs), None)
         return None
@@ -1514,18 +1518,8 @@ class _Composing:
                 if own.status == "done":  # it handed in only what the wiki writes itself: it wrote nothing
                     _wrote_nothing(self.c.store, own, dropped)
                 self.composed, self.unstood = whole is not None, whole is None
-        elif own is not None and own.status == WROTE_NOTHING and whole is not None:
-            # what it composed last gives way to a draft returned since that never landed
-            self.drafts = {n for n in range(len(self.subs)) if self.held[n].get("landed") is False
-                           and self.held[n].get("text") and n not in self.failed and n not in self.kept_parts
-                           and not self.held[n].get("kept")}
-            self.drafted, self.composed = bool(self.drafts), not self.drafts
-        elif own is not None and own.status not in ("done", WROTE_NOTHING):
-            self.compiled.notes.append(REFUSED_PART.format(composer.id) + f"{own.note}), so what it wrote before "
-                                       "stands" if not own.id and own.status == "budget spent" else
-                                       f"{composer.id} did not run to its end, since its run {own.status}"
-                                       + (f" ({own.note})" if own.note else ""))
-            self.leave = any(s.by == composer.id for s in (current.compilations if current is not None else []))
+        elif own is not None and own.status == WROTE_NOTHING and whole is not None:  # as any writer: its text stands
+            self.composed = True
         elif self.instructed and own is None:  # nothing it reads moved: its article stands
             self.leave = any(s.by == composer.id for s in (current.compilations if current is not None else []))
 
@@ -1556,13 +1550,11 @@ class _Composing:
                 continue
             plan.append(_Part(heading, sub.id, text, self.citable[n], held[n].get("started", ""),
                               held[n].get("at", ""), digest=held[n].get("digest", "")))
-            self.new, self.redrafted = True, self.redrafted or self.drafted and n in self.drafts
+            self.new = True
             self.stood.add(sub.id)
 
     def settle(self) -> None:
         """What the plan says of what the agent wrote, once the parts are planned."""
-        if self.drafted and not self.redrafted:  # no draft returned since lands: what it composed stands
-            self.plan, self.composed, self.new = [], True, False
         if self.composed or self.leave or any(p.whole for p in self.plan):  # a kept part not on the article: the
             for n, at in self.kept_from.items():  # composer's text stands
                 if self.kept_parts[n] and not any(p.by == self.subs[n].id for p in self.plan):
@@ -1582,17 +1574,21 @@ class _Composing:
     def land_sets(self) -> None:
         """Land the fields each run set that lands as `_lands` says."""
         own = self.own
+        for n, sub in enumerate(self.subs):  # a kept draft's earlier run set its fields first: what ran now sets over it
+            if n not in self.ran and self.held[n].get("landed") is False and self.held[n].get("sets"):
+                kept = _Writes(self.article, self.c.store, sub.id)
+                kept.sets = [(name, value, cites) for name, value, cites in self.held[n]["sets"]]
+                kept.land(self.held[n].get("at", ""))
         for n, run in self.ran.items():
             if _lands(run, self.subs[n].id in self.stood):
                 self.sub_writes[n].land(run.ended_at)
         if own is not None and _lands(own, self.composer.id in self.stood):
             self.writes.land(own.ended_at)
-            self.own_read = digest(self.composer, self.lead)
 
     def unlanded(self) -> Compiled:
         """Nothing of the run lands: the article stays as it was, less the lines whose facts were withdrawn, and
         what each run that ran to its end set lands, whatever its text."""
-        c, store, article, compiled, own = self.c, self.c.store, self.article, self.compiled, self.own
+        c, store, article, compiled = self.c, self.c.store, self.article, self.compiled
         self.land_sets()
         self.read()
         _keep_material(store, article, self.subs, self.held, landed=True)
@@ -1605,9 +1601,6 @@ class _Composing:
             compiled.notes.append(f"nothing {self.composer.id} handed in stood, and {NONE_STAND}")
         elif self.composed:
             compiled.notes.append(NONE_LEFT)
-        elif own is not None and own.status == WROTE_NOTHING and own.note.startswith(STANDS) and not self.composed:
-            own.note = f"it added nothing, and {NONE_STAND}{own.note[len(STANDS):]}"
-            _wrote_nothing(store, own, [])
         else:
             compiled.notes.append(NONE_STAND)
         if gone or self.writes.sets or any(w.sets for w in self.sub_writes.values()) or c.taken_back:
@@ -1623,8 +1616,7 @@ class _Composing:
         mine = [s for s in (current.compilations if current is not None else []) if s.by in (*self.writers, *self.orphans)]
         if not plan and not mine or self.leave:
             self.land_sets()
-            if not self.leave or own is None:
-                _keep_material(store, article, self.subs, self.held, landed=True)
+            _keep_material(store, article, self.subs, self.held, landed=True)
             self.read()
             if self.leave and not compiled.runs:  # no run, and nothing it reads moved: the article stands, unwritten
                 return Compiled(None, current, skipped=True)

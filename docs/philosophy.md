@@ -55,7 +55,7 @@ When an agent makes a poor call, change what it is shown or told in its file, th
 
 An article is whatever its agents wrote, with any headings they like. You read it as one piece of text. Cerebro imposes no outline on it.
 
-An article can be built by several agents, each writing a part. Only the part whose evidence changed runs again. You still read the result as one article.
+An article can be built by several agents, each writing a part. When new evidence comes in, only the parts whose evidence changed run again. You still read the result as one article.
 
 ## You decide, and curators carry it out
 

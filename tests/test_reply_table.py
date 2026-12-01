@@ -1,5 +1,5 @@
 """Which reply a run takes, as a table: for each sequence of replies from a scripted model, what `PydanticRun` lands
-and how the run ends, for a writer of two headings, a whole-body agent, a subagent, a composer and a curator. Each
+and how the run ends, for a writer of two headings, a whole-body agent, a subagent and a curator. Each
 row is one break the run's endings could make: a reply taken that should not be, or one lost that should land.
 
 Forms: `H` text under the listed headings, cited; `U` text under no heading; `X` under a heading the file does not
@@ -35,12 +35,10 @@ from cerebro.run import REVIEW, WROTE_NOTHING, PydanticRun, hand_in, instruction
 
 SUB = replace(AGENT, id="things/subagents/risks", path=Path("agents/things/subagents/risks.md"), role="subagent",
               target="things", prompt="Name the risks.", output=["Risks"])
-COMPOSER = replace(AGENT, id="things/article", path=Path("agents/things/article.md"), role="composer",
-                   target="things", subagents=["risks"], output=[])
 CURATOR = replace(AGENT, id="things/curator", path=Path("agents/things/curator.md"), role="curator", target="",
                   output=[], prompt="Keep the things worth an article.")
 WHOLE = replace(AGENT, output=[], prompt="Write the weekly report in your own words.")
-AGENTS = {"writer": AGENT, "subagent": SUB, "composer": COMPOSER, "curator": CURATOR, "whole": WHOLE}
+AGENTS = {"writer": AGENT, "subagent": SUB, "curator": CURATOR, "whole": WHOLE}
 
 ART = "## Summary\n\nThe review moved to March [^f_1].\n\n## Next\n\nWatch March [^f_1]."
 RISKS = "## Risks\n\nThe review moved to March [^f_1]."
@@ -187,13 +185,6 @@ ROWS = [
     Row("subagent", "S,H", "none", "done", _sub(RISKS)),
     Row("subagent", "T,U", "calls", "done", U),
     Row("subagent", "HI", "none", "done", U),
-    # a composer, its subagents' content in its evidence
-    Row("composer", "H", "none", WROTE_NOTHING, None),
-    Row("composer", "U", "none", WROTE_NOTHING, None),
-    Row("composer", "E", "none", WROTE_NOTHING, None),
-    Row("composer", "HI", "none", "done", "## Summary\n\n" + U),
-    Row("composer", "HG", "none", "done", HG),
-    Row("composer", "RT", "none", "failed", None),
     # a curator
     Row("curator", "S", "none", "done", None),
     Row("curator", "E", "none", WROTE_NOTHING, None),

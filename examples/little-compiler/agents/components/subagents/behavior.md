@@ -3,7 +3,6 @@ evidence:
   - facts: { about: this, window: last_365_days }
   - query: { from: facts, window: last_365_days, limit: 150 }
   - script: { run: scripts/reproduce.py }
-heartbeat: [change]
 ---
 
 # Instructions
