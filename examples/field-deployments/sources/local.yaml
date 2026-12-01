@@ -1,0 +1,7 @@
+# Call and standup notes, one record per file. The Customer:, Integration: and Issue: lines at the top of a note are
+# the keys it carries, and its Date: line dates it.
+kind: files
+ingest: all
+default_window: all
+select:
+  - glob: "local/*.md"

@@ -1,0 +1,12 @@
+# Each customer's Slack Connect channel, exported as one JSON line a message. Every message carries its channel as
+# its slack_channel key, so a rollout's article follows its own channel.
+kind: files
+ingest: last_90_days          # what this source reads with no agent asking: every channel's last 90 days
+default_window: last_90_days  # how far back an agent's line reaches here when it names no window
+select:
+  - glob: "slack/*.jsonl"
+    rows: jsonl
+    extract: facts            # read what each message says, not only its fields
+    id: "{row.channel}/{row.ts}"
+    at: "{row.ts}"
+    identity: { slack_channel: "{row.channel}" }

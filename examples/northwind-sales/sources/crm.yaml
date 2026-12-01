@@ -1,0 +1,36 @@
+# The CRM export, read as files so no login is needed: one record per row, dated by the row's last change. It stands
+# in for the salesforce source, with the fields the gtm template maps. Each row carries its account's name under
+# account, a contact its address under email and a deal its name under opportunity: an article with one of those
+# keys reads the row.
+kind: files
+ingest: last_90_days           # every row changed in the last 90 days is read, whether an agent asks or not
+default_window: last_90_days   # how far back an agent's line reaches here when it names no window
+select:
+  - glob: "crm/accounts.csv"
+    rows: csv
+    id: "{row.Id}"
+    at: "{row.LastModifiedDate}"
+    identity: { account: "{row.Name}", domain: "{row.Domain}" }
+    fields: { name: "{row.Name}", owner: "{row.Owner}", industry: "{row.Industry}", website: "{row.Website}" }
+  - glob: "crm/contacts.csv"
+    rows: csv
+    id: "{row.Id}"
+    at: "{row.LastModifiedDate}"
+    identity: { email: "{row.Email}", account: "{row.Account}" }
+    fields: { name: "{row.Name}", email: "{row.Email}", account: "{row.Account}", title: "{row.Title}" }
+  - glob: "crm/opportunities.csv"
+    rows: csv
+    id: "{row.Id}"
+    at: "{row.LastModifiedDate}"
+    identity: { opportunity: "{row.Name}", account: "{row.Account}" }
+    fields:
+      name: "{row.Name}"
+      account: "{row.Account}"
+      stage: "{row.StageName}"
+      amount: "{row.Amount}"
+      currency: "{row.Currency}"
+      close_date: "{row.CloseDate}"
+      owner: "{row.Owner}"
+      next_step: "{row.NextStep}"
+      is_closed: "{row.IsClosed}"
+      is_won: "{row.IsWon}"

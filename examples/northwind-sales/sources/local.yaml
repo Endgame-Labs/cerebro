@@ -1,0 +1,9 @@
+# Jonah's call notes, one file per call. The Account: line names the account, and the Attendees: line who was on
+# the call, each with an address: an address outside Northwind keys the note to that person and their company's
+# domain too.
+kind: files
+ingest: last_90_days           # every note of the last 90 days is read, whether an agent asks or not
+default_window: last_90_days   # how far back an agent's line reaches here when it names no window
+select:
+  - glob: "local/calls/*.md"
+    extract: facts

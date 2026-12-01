@@ -1,0 +1,66 @@
+# Questions the product team would ask the wiki before a roadmap review. Run after the second pass:
+#   cerebro eval evals/roadmap.yaml --no-model   # scored by holds and lacks alone
+#   cerebro eval evals/roadmap.yaml              # the decision model judges each answer too
+context: A product team's feedback wiki for Kettlebird, an inspection app, built from customer call snippets, a support ticket export, a Slack feedback channel, and PRDs, launch notes and decision notes, read before a roadmap review.
+questions:
+  - id: offline-first-request
+    group: features
+    ask: Which customer first asked for offline mode, and when?
+    find: Offline mode
+    expect:
+      article: features/offline-mode
+      holds: [Osprey Ridge]
+      judge: The answer says Osprey Ridge Schools asked first, on a call on 9 June 2026, because their custodians lose inspections in basements with no signal.
+  - id: offline-decision-replaced
+    group: decisions
+    ask: Does DEC-03 still hold?
+    find: DEC-03
+    expect:
+      article: decisions/dec-03
+      holds: [DEC-06]
+      judge: The answer says DEC-03, no offline mode in 2026, no longer holds, because DEC-06 of 19 November 2026 replaced it with offline drafts in 5.0.
+  - id: offline-drafts-scope
+    group: features
+    ask: What will offline drafts in 5.0 do, and what do they leave out?
+    find: Offline mode
+    expect:
+      judge: The answer says an inspector can fill in a form with photos with no signal and the app sends it once back online, targeted for 5.0 on 10 February 2027, and that viewing or editing past reports offline is left out.
+  - id: sign-off-both-sides
+    group: themes
+    ask: What do customers want from report sign-off?
+    find: Who approves reports
+    expect:
+      article: themes/who-approves-reports
+      holds: [Brindlewick, Tamarack]
+      judge: The answer gives both sides without picking one, that Brindlewick Property Group wants its inspectors to publish without a manager's sign-off because it holds move-out reports up, and Tamarack Health wants a second sign-off by a different person on every equipment report.
+  - id: no-signal-customers
+    group: themes
+    ask: Which customers lose work when they have no signal, and where?
+    find: Work without signal
+    expect:
+      article: themes/work-without-signal
+      holds: [Juniper, Brightwater]
+      judge: The answer names Juniper Freight, whose drivers lose inspections in depots with no signal, and Brightwater Utilities, whose crew at the Kestrel Road pump station cannot submit.
+  - id: sign-off-decision
+    group: decisions
+    ask: Can an account turn report sign-off off?
+    find: DEC-07
+    expect:
+      article: decisions/dec-07
+      judge: The answer says no, DEC-07 keeps one sign-off on every report and adds a setting in 5.0 to require a second sign-off by a different person.
+  - id: export-after-launch
+    group: launches
+    ask: What did customers report about bulk export after 4.9 shipped?
+    find: Kettlebird 4.9
+    expect:
+      article: launches/kettlebird-4-9
+      holds: ["5,000"]
+      judge: The answer says Brightwater Utilities reported that exports of about 5,000 reports or more time out, while a month at a time works.
+  - id: markup-freehand
+    group: features
+    ask: What does photo markup do, and what do customers still ask of it?
+    find: Photo markup
+    expect:
+      article: features/photo-markup
+      holds: [freehand]
+      judge: The answer says photo markup shipped in 4.8 with arrows, circles and text, that Brindlewick Property Group still asks for freehand drawing, and may add that Copperline Facilities finds arrows hard to place on a phone.

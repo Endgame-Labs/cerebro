@@ -1,0 +1,66 @@
+# Questions an engineer, or their agent, asks the wiki before a customer sync. Run after the next pass:
+#   cerebro eval evals/sync-prep.yaml --no-model   # scored by holds and article alone, free
+#   cerebro eval evals/sync-prep.yaml              # the decision model judges each answer too
+context: The wiki of a field engineering team rolling out a data platform at three customers, built from each customer's Slack Connect channel export, an issue tracker export, call and standup notes, and the team's runbooks, read by the engineers and their agents.
+questions:
+  - id: harrowgate-success
+    group: deployments
+    ask: What did Harrowgate Freight agree at kickoff that its go-live is judged against?
+    find: Harrowgate Freight
+    expect:
+      article: deployments/harrowgate-freight
+      holds: [planners]
+      judge: The answer says success means Harrowgate's dispatch planners see the previous day's shipments by 7:00 a.m. Central every day, and that Hollis Grant signs off on go-live against it.
+  - id: harrowgate-go-live
+    group: deployments
+    ask: When does Harrowgate Freight go live, and what does that date depend on?
+    find: Harrowgate Freight
+    expect:
+      article: deployments/harrowgate-freight
+      holds: [backfill]
+      judge: The answer gives 8 December as the go-live date and says it depends on the backfill finishing by 4 December.
+  - id: sso-blocker-ended
+    group: blockers
+    ask: Does the Harrowgate SSO redirect loop still block anyone?
+    find: FD-219
+    expect:
+      holds: ["2.14"]
+      judge: The answer says FD-219 has ended, fixed on 20 November in connector 2.14, which trusts the old and the new certificate during a rotation, so it no longer blocks logins.
+  - id: bramblecroft-blocker
+    group: deployments
+    ask: What blocks Bramblecroft Health's go-live, and who owns it?
+    find: Bramblecroft Health
+    expect:
+      article: deployments/bramblecroft-health
+      holds: [Jun Okada]
+      judge: The answer says patient names in free-text visit notes are not masked yet, compliance will not sign off until they are, and Jun Okada owns the work.
+  - id: larkmoor-duplicates
+    group: blockers
+    ask: Why do Larkmoor's claims show up twice, and what is the fix?
+    find: FD-233
+    expect:
+      holds: [policy number]
+      judge: The answer says a reopened claim gets a new claim id in Claimsbook, and the fix is to key claims on policy number plus loss date, which Larkmoor confirmed stays the same.
+  - id: lochgate-customers
+    group: integrations
+    ask: Which customers sign in through Lochgate SSO?
+    find: Lochgate SSO
+    expect:
+      holds: [Harrowgate, Larkmoor]
+      judge: The answer names Harrowgate Freight and Larkmoor Mutual.
+  - id: tms-backfill-runbook
+    group: runbooks
+    ask: How do we backfill a Dockside TMS export whose files are too large?
+    query: runbooks
+    matching: backfill a large Dockside TMS export
+    expect:
+      holds: ["1 GB"]
+      judge: The answer says to split the export by week so no file is over 1 GB, load the weeks oldest first, check each week's row count against the TMS daily totals, and resume from the last week that matched when a load fails.
+  - id: open-blockers
+    group: blockers
+    ask: Which blockers are open right now, and who owns each?
+    query: blockers
+    top: 6
+    expect:
+      holds: [Callum Voss, Jun Okada, Ruth Adeyemi]
+      judge: The answer names FD-204 owned by Callum Voss, FD-226 owned by Jun Okada and FD-233 owned by Ruth Adeyemi as open, and does not call FD-219 open.
