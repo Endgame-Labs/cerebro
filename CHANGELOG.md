@@ -29,6 +29,7 @@ What changed in each release, newest first.
 - **Emails logged in Salesforce reach facts as raw HTML.** An email's body that Salesforce holds as HTML now reads as text before it is kept, the way Gmail's does, with its line breaks and a dash for each list item. Facts quote that text, so their quotes no longer carry tags. An email read before keeps its facts until it changes in Salesforce.
 - **A Salesforce email sent to a list keeps its signature and footer.** A task logged from a list email now reads as one logged from an email does, so only what its sender newly wrote reaches facts.
 - **An article keyed by a Salesforce id in its 15-character form reads nothing, and does not say why.** Records carry the 18-character form of their ids, since the short form tells two ids apart by letter case alone and keys match in any case. A pass now names each such article and the 18-character form to write in its place. A Gong call's Salesforce ids now carry the 18-character form too, so a call reaches an article keyed by its account.
+- **A Gmail source sends its login to any server that answers for Gmail.** Cerebro now checks Gmail's certificate and host name before it sends your address and app password, with the same authorities as every other source, from certifi or `SSL_CERT_FILE`. When it does not check out, `connect` and each pass send no login and say so, and on a network that inspects TLS, such as a company proxy, you set `SSL_CERT_FILE` to its certificate authority.
 
 ### Upgrading
 

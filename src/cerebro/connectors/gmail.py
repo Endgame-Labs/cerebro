@@ -34,6 +34,7 @@ import binascii
 import hashlib
 import imaplib
 import json
+import ssl
 import zlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
@@ -142,6 +143,10 @@ CONNECTING = Connecting(
     reads_kept=False)  # asked for each time
 
 
+UNCHECKED = ("gmail's certificate did not check out, so no login was sent: on a network that inspects TLS, set "
+             "SSL_CERT_FILE to its certificate authority")
+
+
 def _imap_open(host: str) -> imaplib.IMAP4_SSL:
     # imaplib checks no certificate and no host name unless it is handed a context that does
     return imaplib.IMAP4_SSL(host, ssl_context=tls(), timeout=IMAP_TIMEOUT)
@@ -181,6 +186,8 @@ class GmailConnector(Connector):
             if "refused the login" in str(error):
                 raise KeyRefused(str(error), "the login was refused") from None
             raise KeyUnproven(str(error)) from None
+        except ssl.SSLCertVerificationError:
+            raise KeyUnproven(UNCHECKED) from None
         except OSError as error:
             raise KeyUnproven(type(error).__name__) from None
         except imaplib.IMAP4.error:  # a greeting that is not IMAP, or a connection dropped before the login
@@ -204,6 +211,8 @@ class GmailConnector(Connector):
             app.mask.add(password)
             try:
                 return gmail_login(address.lower(), password, connect=app.imap_connect or _imap_open)()
+            except ssl.SSLCertVerificationError:
+                raise GmailError(UNCHECKED) from None
             except OSError as error:
                 raise GmailError(f"gmail did not answer ({type(error).__name__}): check the network, then check "
                                  f"again") from None

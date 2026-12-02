@@ -40,6 +40,7 @@ from test_mcp_oauth import (
 from cerebro import Cerebro
 from cerebro.connect import ConnectError, LoginRefused, NotATerminal, connect, need
 from cerebro.connector import tls
+from cerebro.connectors.gmail import UNCHECKED
 from cerebro.connectors.granola import GranolaConnector
 from cerebro.connectors.linear import READ_TOOLS as LINEAR_TOOLS
 from cerebro.connectors.linear import LinearConnector
@@ -304,10 +305,11 @@ def test_a_gmail_connection_to_a_server_whose_certificate_does_not_hold_for_gmai
     monkeypatch.setattr(socket, "create_connection", to_forged)
     login = "ada@quillmoor.example:abcd efgh ijkl mnop"
     with open_workspace(tmp_path, store, {"mail": "kind: gmail\n"}) as workspace:
-        with pytest.raises(ConnectError, match="SSLCertVerificationError"):
+        with pytest.raises(ConnectError) as refused:
             connect(workspace, "mail", given=login)
+        assert UNCHECKED in str(refused.value)
         store.set("mail", login)
-        assert "SSLCertVerificationError" in workspace.run_once().failed["sources/mail"]
+        assert UNCHECKED in workspace.run_once().failed["sources/mail"]
     assert forged.received == []
 
 
