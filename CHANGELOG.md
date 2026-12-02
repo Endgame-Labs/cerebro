@@ -5,6 +5,7 @@ What changed in each release, newest first.
 ## 0.1.7 (unreleased)
 
 - **Articles wait for a big read to end before they refresh.** A pass now reads its sources for at most `schedule.sources`, 15 minutes by default, then writes what it read, and the next pass reads on from where it stopped, even when its source is not due to be checked. On a CRM with tens of thousands of records, your articles refresh within the first 15 minutes, not a day later. A first run's build still reads all it needs before it writes.
+- **The records your articles ask for wait behind every newer record.** A pass now reads first what your articles' lines reach through their keys, then the rest, the newest first in each. Every record it read before is still read, in a new order.
 - **Once the day's compilation budget is spent, an article you ask for waits until midnight.** `cerebro agents run` and `cerebro compile --article` now take `--approve-overage`, which approves one named article's run past the day's budget, and each agent in it still stops at its own budget. Its spend counts as usual, and `status` shows the day's spend past the cap. Without the flag, a run the budget holds ends with the command that approves it, so you can finish a run the budget cut short, which no pass does for a `manual` agent.
 
 ## 0.1.6

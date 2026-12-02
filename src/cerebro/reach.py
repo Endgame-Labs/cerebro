@@ -122,10 +122,17 @@ class Reach:
                 return True
             if not inside(self.preview, record.at, self.zone):
                 return False
-        carried = {(key, str(value).strip().casefold()) for key, values in record.keys.items() for value in values}
         if (spans := self.floors.get(record.source, ())) != () and inside(spans, record.at, self.zone):
             return True
+        carried = _carried(record)
         return any((keys is None or keys & carried) and inside(spans, record.at, self.zone)
+                   for keys, spans in self.lines.get(record.source, []))
+
+    def keyed(self, record: Record) -> bool:
+        """Whether a line that names keys reaches a record inside its window: what articles' own evidence asks for,
+        which a pass reads before the rest. It orders the read alone: `reads` says what is read."""
+        carried = _carried(record)
+        return any(keys and keys & carried and inside(spans, record.at, self.zone)
                    for keys, spans in self.lines.get(record.source, []))
 
     def owns(self, record: Record) -> bool:
@@ -134,6 +141,11 @@ class Reach:
         own = str(record.id).strip().casefold()
         return any((key, own) in self.owned.get(record.source, ()) for key, values in record.keys.items()
                    if own in {str(value).strip().casefold() for value in values})
+
+
+def _carried(record: Record) -> set[tuple[str, str]]:
+    """The keys a record carries, each value folded as a line's keys are."""
+    return {(key, str(value).strip().casefold()) for key, values in record.keys.items() for value in values}
 
 
 def reach_of(workspace: Cerebro) -> Reach:

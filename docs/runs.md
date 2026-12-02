@@ -38,7 +38,7 @@ On a terminal, `serve --once` shows each article as it is written, with its time
 
 1. **Read.** Each source lists what changed since last time.
 2. **Curate.** Each curator decides which articles its collection holds.
-3. **Extract.** The records each source reads become facts: those its `ingest:` holds, and those a line of an agent file reaches, as [Sources](sources.md#common-settings) says. The newest go first. A record nothing reaches waits unread until a line reaches it.
+3. **Extract.** The records each source reads become facts: those its `ingest:` holds, and those a line of an agent file reaches, as [Sources](sources.md#common-settings) says. What your articles' lines reach through their keys goes first, then the rest, the newest first in each. A record nothing reaches waits unread until a line reaches it.
 4. **Write.** Each agent whose evidence changed writes its articles. Cerebro checks each sentence against its facts before it lands.
 
 The pass prints a line for each thing it did:
