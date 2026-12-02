@@ -3727,10 +3727,10 @@ def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[
 @main.command()
 @_root_option
 @click.option("--once", is_flag=True, help="Run one pass, then exit.")
-@click.option("--yes", is_flag=True, help="On a first run, approve what its list ticks, and ask "
+@click.option("--yes", is_flag=True, help="With --once, on a first run, approve what its list ticks, and ask "
               "nothing: the rest wait for cerebro review.")
-@click.option("--plain", is_flag=True, help="Print plain lines with no redraw: a pass's progress as a line per step, "
-              "and a first run's list as plain lines that ask to accept or quit.")
+@click.option("--plain", is_flag=True, help="With --once, print plain lines with no redraw: a pass's progress as a "
+              "line per step, and a first run's list as plain lines that ask to accept or quit.")
 @click.option("--port", type=int, default=None, help="The MCP port. The default is settings.yaml's port, or 4747.")
 @click.option("--host", default=None,
               help="The address to serve on. The default is settings.yaml's serve: host:, else both loopbacks, "
@@ -3760,6 +3760,10 @@ def serve(root: Path | None, once: bool, port: int | None, host: str | None, all
                 _echo(f"workspace {workspace.root}", cap=None)
             _serve_once(workspace, yes, plain, under_init)
         return
+    if yes:
+        raise click.ClickException("--yes acts on the first run's list only with --once: run cerebro serve --once --yes")
+    if plain:
+        raise click.ClickException("--plain prints plain lines only with --once: run cerebro serve --once --plain")
     early = _settings_first(root)
     taken = [_port_first(early, host, port, allowed, origins)] if early is not None else []
     try:

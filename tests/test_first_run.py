@@ -213,7 +213,8 @@ def test_a_first_run_lists_the_sources_and_proposes_and_reads_writes_and_compile
             "things/alder-works", "things/birch-yard"}  # the curator's authority admits, and still they wait
         assert out.lines == [("the first run's list: 2 admit proposals awaiting review, and nothing is written or "
                              "compiled until they are decided: decide with cerebro review --accept-from "
-                             "agents/things/curator.md, or run cerebro serve --once at a terminal, or with --yes")]
+                             "agents/things/curator.md, or run cerebro serve --once at a terminal, or run cerebro "
+                             "serve --once --yes")]
         again = run(workspace, choose=None)  # the pile comes back with no model call
         assert again is not None and again.waits and script.ran == ["things/curator"]
 

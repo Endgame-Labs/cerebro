@@ -108,7 +108,7 @@ A curator that proposed nothing proposes again when its [heartbeat](agents.md#wh
 
 Tick a line, and everything under it is ticked too. Untick it, and everything under it goes. A line you tick again on its own lands on its own, even when what it sits under stays unticked.
 
-Change what is ticked, then approve, or quit to keep nothing. What you leave unticked waits for you. `--yes` takes what the tree ticks.
+Change what is ticked, then approve, or quit to keep nothing. What you leave unticked waits for you. `cerebro serve --once --yes` takes what the tree ticks.
 
 Cerebro then reads two things for each article you approved, or admitted yourself, and nothing else:
 

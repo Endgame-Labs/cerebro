@@ -182,6 +182,13 @@ def run(*args: str) -> Result:
     return CliRunner().invoke(main, list(args))
 
 
+def test_serve_refuses_yes_and_plain_without_once_and_names_the_command_that_takes_them(tmp_path: Path) -> None:
+    for flag, said in (("--yes", "--yes acts on the first run's list only with --once: run cerebro serve --once --yes"),
+                       ("--plain", "--plain prints plain lines only with --once: run cerebro serve --once --plain")):
+        refused = run("serve", flag, "--workspace", str(tmp_path))
+        assert refused.exit_code == 1 and said in refused.output, refused.output
+
+
 def test_serve_once_with_every_agent_file_refused_says_the_refusals_and_not_to_write_one(tmp_path: Path,
                                                                                          stand_ins: None) -> None:
     workspace = tmp_path / "workspace"

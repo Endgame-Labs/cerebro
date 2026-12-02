@@ -274,7 +274,8 @@ def test_the_first_runs_lines_list_and_waiting_line_never_say_brain_or_page(tmp_
     said = [run("serve", "--once", "--workspace", str(root)), run("review", "--json", "--workspace", str(root))]
     said.append(CliRunner().invoke(main, ["serve", "--once", "--plain", "--workspace", str(root)], input="q\n"))
     said.append(run("serve", "--once", "--yes", "--workspace", str(root)))
-    assert [result.exit_code for result in said] == [2, 0, 0, 0], [result.output for result in said]
+    said += [run("serve", flag, "--workspace", str(root)) for flag in ("--yes", "--plain")]  # refused without --once
+    assert [result.exit_code for result in said] == [2, 0, 0, 0, 1, 1], [result.output for result in said]
     assert "Working set proposal" in said[2].output and "wrote     things/alder-works" in said[3].output
     for result in said:
         assert not words.search(result.output), result.output

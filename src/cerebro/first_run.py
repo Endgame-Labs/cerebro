@@ -1232,7 +1232,7 @@ def waiting_line(pile: Pile, chosen: bool = False) -> str:
     flags = " ".join(f"--accept-from agents/{agent}.md" for agent in agents)
     return (f"the first run's list: {_n(pile.waiting(), 'admit proposal')} awaiting review, and nothing is written or "
             f"compiled until they are decided: decide with cerebro review {flags}"
-            + ("" if chosen else ", or run cerebro serve --once at a terminal, or with --yes"))
+            + ("" if chosen else ", or run cerebro serve --once at a terminal, or run cerebro serve --once --yes"))
 
 
 def rest_lines(workspace: Cerebro, rest: list[str], more: bool = True) -> list[str]:
