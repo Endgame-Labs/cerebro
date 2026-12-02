@@ -13,10 +13,12 @@ from typing import Any
 import pytest
 
 from cerebro.agent import Agent, Budget, EvidenceLine, load_agents
-from cerebro.article import Citation, Identity, body
+from cerebro.article import UNSCORED, Article, Citation, Identity
+from cerebro.article import body as with_marks
 from cerebro.caller import Caller
 from cerebro.compile import DRAFTS, CompileError, CompileRefused, compile_article, targets
 from cerebro.fakes import FakeExtraction, MemoryStore, ScriptedRun
+from cerebro.ground import unmarked
 from cerebro.lookup import StoreLookup
 from cerebro.records import Proposal, propose
 from cerebro.run import AgentRun, Run
@@ -25,6 +27,15 @@ from cerebro.workspace import Workspace
 AGENT = Agent(id="reports/weekly", path=Path("agents/reports/weekly.md"), role="writer", target="reports/weekly",
               prompt="Write it.\n\n# Output\n\n## Summary\n\n## Next", output=["Summary", "Next"],
               evidence=[EvidenceLine("items", {})])
+
+
+def body(article: Article) -> str:
+    """The article's text without the marks of a sentence left unscored, which a test that judges nothing reads
+    past."""
+    text = with_marks(article)
+    for mark in UNSCORED:
+        text = re.sub(rf"\n*{re.escape(mark)}: .*", "", text).replace(mark, "")
+    return text
 
 
 def setup(tmp_path: Path) -> tuple[MemoryStore, list[str], list[str], dict]:
@@ -49,7 +60,7 @@ def test_a_run_lands_its_text_whole_and_is_not_due_again_on_the_same_evidence(tm
     assert compile_article(AGENT, agent_run=only, **common).run is not None
     assert compile_article(AGENT, agent_run=only, **common).skipped and len(prompts) == 2
     [part] = store.article("reports/weekly").compilations
-    assert part.whole and part.heading == part.by == "reports/weekly" and part.text == "No heading at all."
+    assert part.whole and part.heading == part.by == "reports/weekly" and unmarked(part.text) == "No heading at all."
 
 
 def test_parts_stored_one_heading_at_a_time_read_as_they_were_until_the_agents_next_run_replaces_them(
@@ -145,13 +156,16 @@ def test_a_compile_says_of_each_run_that_its_first_hand_in_landed_after_it_faile
 
 
 def test_a_passage_over_what_the_judge_reads_in_one_request_lands_unscored_and_the_run_is_done(tmp_path: Path) -> None:
+    from cerebro.article import markdown
     from cerebro.models import DEFAULTS, HttpDecider
 
     store, items, _, common = setup(tmp_path)
     items[0] = "word " * 6000  # with its fact, the one sentence is over the bound of a decision request
     decider = HttpDecider(DEFAULTS["decision"], key=lambda: "unused", send=lambda *_: pytest.fail("it was sent"))
     compiled = compile_article(AGENT, agent_run=ScriptedRun(lambda p: "One shipped [^r0]."), decider=decider, **common)
-    assert compiled.run.status == "done" and body(compiled.article) == "One shipped [^r0]."
+    assert compiled.run.status == "done" and with_marks(compiled.article).startswith(
+        "One shipped [^r0].[^unscored-too-long]\n\n[^unscored-too-long]: Not checked against its facts")
+    assert markdown(compiled.article).count("[^unscored-too-long]:") == 1  # defined once, and never as not found
     notes = [r.data for r in store.rows("agent-runs") if r.data.get("run") == compiled.run.id][-1]["notes"]
     assert any("unscored" in line and "more than the judge reads" in line for line in notes), notes
 
@@ -165,7 +179,7 @@ def test_a_sentence_scored_under_min_grounding_lands_whole_with_its_mark_and_the
     decider = FakeDecider({"s2": 2})  # the second sentence a reframe its facts do not carry, the rest backed
     text = "One shipped [^r0]. Two moved because one shipped [^r0].\n\n## Next\n\nThree waits [^r0]. Four [^r0]."
     compiled = compile_article(AGENT, agent_run=ScriptedRun(lambda p: text), decider=decider, **common)
-    assert body(compiled.article) == (f"One shipped [^r0]. Two moved because one shipped [^r0].[^unsupported]\n\n"
+    assert with_marks(compiled.article) == (f"One shipped [^r0]. Two moved because one shipped [^r0].[^unsupported]\n\n"
                                       f"## Next\n\nThree waits [^r0]. Four [^r0].[^unsupported]\n\n{UNSUPPORTED}")
     assert markdown(compiled.article).count("[^unsupported]:") == 1 and compiled.dropped == []
     assert len(decider.asked) == 2  # one request a passage
@@ -248,7 +262,7 @@ def test_a_part_a_composer_hands_in_as_its_subagent_returned_it_keeps_its_scores
     asked = [[s["sentence"] for s in state["passage"]] for state, _ in decider.asked]
     assert sorted(asked) == [["Alder holds."], ["People one."], ["Risks one."]]  # Risks
     # once, as returned
-    assert body(compiled.article) == ("## Risks\n\nRisks one [^r0].[^unsupported]\n\n## Verdict\n\nAlder holds [^r0]."
+    assert with_marks(compiled.article) == ("## Risks\n\nRisks one [^r0].[^unsupported]\n\n## Verdict\n\nAlder holds [^r0]."
                                       "[^unsupported]\n\n[^unsupported]: Not fully backed by the facts it cites.")
 
 
@@ -738,7 +752,7 @@ def test_an_agent_files_min_grounding_takes_the_place_of_the_workspaces_and_the_
         with Cerebro(tmp_path, store=MemoryStore(), decider=FakeDecider({"s1": 3}), trusted=True,
                      agent_run=ScriptedRun(lambda p: text)) as workspace:  # a fair reading: 0.8
             compiled = workspace.compile(workspace.agent("reports/weekly"))
-        assert ("[^unsupported]" in body(compiled.article)) == marked, (floor, own)
+        assert ("[^unsupported]" in with_marks(compiled.article)) == marked, (floor, own)
 
 
 def test_grounding_reads_more_than_twenty_cited_facts_in_more_than_one_call(tmp_path: Path) -> None:
@@ -791,7 +805,7 @@ def test_grounding_records_each_judge_call_as_it_returns_so_a_later_call_that_fa
         tmp_path: Path) -> None:
     grounding, ledger = _held_grounding(tmp_path, _CostlyThenFails(), cap=100.0)
     editor = grounding.editor(AGENT, list)
-    assert editor.marked(TWO_PASSAGES) == TWO_PASSAGES
+    assert editor.marked(TWO_PASSAGES) == TWO_PASSAGES + "[^unscored-failed]"
     assert ledger.spent(datetime(2026, 11, 17, tzinfo=UTC), "compilation") == pytest.approx(0.042)
     assert "unscored" in editor.scores[-1] and "the model went away" in editor.scores[-1]
 

@@ -24,6 +24,7 @@ from mcp.types import Implementation
 from cerebro import Caller, Cerebro, Record
 from cerebro.article import passages
 from cerebro.fakes import FakeConnector, FakeExtraction
+from cerebro.ground import unmarked
 from cerebro.run import PydanticRun
 
 SETTINGS = """\
@@ -153,7 +154,7 @@ def test_one_pass_on_the_real_pieces_compiles_an_article_an_outside_agent_reads_
         assert stored.compilations[0].whole and stored.compilations[0].heading == "reports/weekly"
         assert set(cited) == PARAGRAPHS - {"Vega leads the review."} and {c.kind for c in summary.citations} == {"fact"}
         assert {c.source for c in summary.citations} == {"local/kickoff.md", "local/budget.md"}
-        assert summary.text == " ".join(f"{c.quote} [^{c.id}]" for c in summary.citations)
+        assert unmarked(summary.text) == " ".join(f"{c.quote} [^{c.id}]" for c in summary.citations)
         copy = (root / "articles" / "reports" / "weekly.md").read_text()
         assert copy.startswith("---\nid: reports/weekly\n") and "## Summary" in copy
         for citation in summary.citations:
@@ -176,6 +177,7 @@ def test_one_pass_on_the_real_pieces_compiles_an_article_an_outside_agent_reads_
         served = read.structured_content
         assert served["missing"] == ["reports/none"] and served["articles"][0]["id"] == "reports/weekly"
         assert all(f"[^{c.id}]" in served["articles"][0]["text"] for c in summary.citations)
+        assert "[^unscored-no-model]: Not checked against its facts" in served["articles"][0]["text"]  # no judge
         assert served["articles"][0]["compiled_at"] and "facts_since_written" not in served["articles"][0]
         assert about.structured_content["facts"][0]["text"] == "Vega leads the review."
         assert [a["id"] for a in query.structured_content["items"]] == ["reports/weekly"]

@@ -15,6 +15,7 @@ from cerebro.compile import compile_article, targets
 from cerebro.connector import Record
 from cerebro.evidence import gather
 from cerebro.fakes import FakeExtraction, MemoryStore, ScriptedRun
+from cerebro.ground import unmarked
 from cerebro.lookup import StoreLookup
 
 ARTICLE = "calls/acme-qbr"
@@ -56,12 +57,12 @@ def test_a_call_holds_the_prep_until_the_calendar_says_it_happened_then_only_the
     event("upcoming", "2026-12-01T09:00:00Z")
     run()
     assert "upcoming" in seen[0].partition("<evidence>")[2]  # its calendar's facts, dated by its start ahead
-    assert body(store.article(ARTICLE)) == "PREP."
+    assert unmarked(body(store.article(ARTICLE))).strip() == "PREP."
     ahead["now"] = False
     event("past", "2026-11-19T09:00:00Z")  # the meeting ended: its status fact moves, and wakes the writer
     run()
     assert len(seen) == 2 and "past" in seen[-1].partition("<evidence>")[2]
-    assert body(store.article(ARTICLE)) == "WRITE-UP."  # the prep went with it
+    assert unmarked(body(store.article(ARTICLE))).strip() == "WRITE-UP."  # the prep went with it
 
 
 def test_the_calls_curator_sees_each_recent_call_with_its_start_and_attendees(tmp_path: Path) -> None:

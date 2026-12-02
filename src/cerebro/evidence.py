@@ -1322,9 +1322,12 @@ class _Gatherer:
 
     def article_item(self, key: str, label: str, article: Article, parts: list[Any]) -> Item:
         """An article under `label` with `parts` of its text, and what the digest counts of it: neither a field a
-        writer of this run set last nor a part rendered in a writer's name."""
+        writer of this run set last, a part rendered in a writer's name, nor a mark grounding wrote."""
+        from .ground import unmarked  # grounding imports this module: its helper loads here
+
         text = _article_text(label, _front(article), parts)
-        counts = _article_text(label, self.others_front(article), [s for s in parts if s.by not in self.marks()])
+        counts = unmarked(_article_text(label, self.others_front(article), [s for s in parts
+                                                                            if s.by not in self.marks()]))
         return Item(key, text, _cited(article, parts), left=f"articles/{article.identity.id}.md",
                     counts=None if counts == text else counts)
 

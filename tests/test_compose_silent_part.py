@@ -7,11 +7,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from test_compile import JOINED, ByAgent, Fails, briefs, part, setup, workspace
+from test_compile import JOINED, ByAgent, Fails, body, briefs, part, setup, workspace
 
-from cerebro.article import Identity, body
+from cerebro.article import Identity
 from cerebro.compile import compile_article
 from cerebro.fakes import ScriptedRun
+from cerebro.ground import unmarked
 
 ARTICLE = "briefs/alder"
 
@@ -111,7 +112,7 @@ def test_a_kept_part_lands_with_the_time_its_text_was_written(tmp_path: Path) ->
     again(tmp_path, "risks", "people")
     compile_article(composer, agent_run=timed(risks={"Risks": "Risks two [^r0]."}, people=""), this=ARTICLE, **common)
     people = next(s for s in store.article(ARTICLE).compilations if s.heading == "People")
-    assert people.text == "People one [^r0]." and people.started.startswith("2026-11-01T09")
+    assert unmarked(people.text) == "People one [^r0]." and people.started.startswith("2026-11-01T09")
 
 
 def test_a_kept_part_whose_id_the_store_wrote_as_a_label_keeps_its_citation_by_that_id(tmp_path: Path) -> None:
@@ -132,5 +133,5 @@ def test_a_kept_part_whose_id_the_store_wrote_as_a_label_keeps_its_citation_by_t
     second = compile_article(composer, agent_run=runs(risks={"Risks": f"Risks two [^{id}]."}, people=""), this=ARTICLE,
                              **common)
     people = next(s for s in store.article(ARTICLE).compilations if s.heading == "People")
-    assert label(id) != id and people.text == f"People one [^{label(id)}]."
+    assert label(id) != id and unmarked(people.text) == f"People one [^{label(id)}]."
     assert [c.id for c in people.citations] == [id] and not second.dropped
