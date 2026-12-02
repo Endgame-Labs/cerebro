@@ -180,7 +180,7 @@ To write one article now once the compilation cap is spent, approve that run's o
 cerebro compile --article projects/atlas --approve-overage
 ```
 
-`cerebro agents run` takes the flag too. The run still stops at its agent's own `budget:`, and what it spends counts toward the day. A pass never takes it.
+`cerebro agents run <id> <article>` takes the flag too, one article at a time. The run still stops at its agent's own `budget:`, and what it spends counts toward the day. A pass never takes it.
 
 `find`, `read` and `query` keep working past every cap, except a search of the facts. That search costs a few tokens, counted as extraction. Past the extraction cap, `query` with `matching` and no `from` searches articles alone. A `query` with `from: facts` and `matching`, or a `read` with `matching`, is refused until midnight.
 

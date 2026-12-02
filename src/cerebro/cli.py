@@ -42,7 +42,7 @@ from .agent import Agent, refusal_of, refused_ids
 from .app import Cerebro, PassResult
 from .budget import BudgetSpent, UnpricedModel, overage, spend_digits, waits_for
 from .caller import KIND_WORDS, Caller
-from .compile import Compiled, keep_grounding, left_alone, made_safe, out_of_working_set, targets
+from .compile import Compiled, fixed, keep_grounding, left_alone, made_safe, out_of_working_set, targets
 from .connector import one_line
 from .errors import CerebroError
 from .forget import Outside, claims_file, left_behind, of_workspace, remove, there
@@ -1287,7 +1287,8 @@ def agents_new(id: str, root: Path | None) -> None:
 @click.option("--show-prompt", "show_prompt", is_flag=True,
               help="Print the prompt and evidence a run starts from, and call no model.")
 @click.option("--approve-overage", "approve_overage", is_flag=True,
-              help="Approve this writer's run past today's compilation budget. It still stops at its own budget.")
+              help="Approve the run on the one article it names past today's compilation budget. It still stops at "
+                   "its own budget.")
 @_refusing
 def agents_run(id: str, article: str | None, root: Path | None, show_prompt: bool, approve_overage: bool) -> None:
     """Run one agent now, as a pass's scheduled run does: a curator on its collection, a writer on each article it
@@ -1338,6 +1339,9 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
         lists = workspace.agent(agent.composers[0]) if agent.role == "subagent" and agent.composers else None
         only = agent.id if lists is not None else ""  # it runs alone, inside the run of the agent that lists it
         lists = lists or agent
+        if approve_overage and not article and not fixed(lists):
+            raise click.UsageError(f"--approve-overage approves one named article's run: give the article, as cerebro "
+                                   f"agents run {id} <article> --approve-overage")
         articles = sorted(targets(lists, workspace.lookup))
         if article:
             try:

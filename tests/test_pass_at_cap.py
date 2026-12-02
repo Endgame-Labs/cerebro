@@ -570,7 +570,7 @@ def test_an_approved_run_stops_at_its_agents_own_budget_and_status_shows_what_it
     space = collection(tmp_path, ("a",))
     space.spent("2026-11-19T00:05:00Z", "compilation", 60.0)
     monkeypatch.setattr(space, "open", opener(space, PydanticRun(FunctionModel(spend))))  # type: ignore[arg-type]
-    ran = space.cli(monkeypatch, "agents", "run", "things/article", "--approve-overage")
+    ran = space.cli(monkeypatch, "agents", "run", "things/article", "things/a", "--approve-overage")
     assert len(asked) == 1 and "spent its own budget, not a daily cap" in ran.output, ran.output
     spent = next(line for line in space.cli(monkeypatch, "status").output.splitlines() if line.startswith("spent"))
     assert float(re.search(r"compilation \$([\d.]+) of \$50\.00", spent).group(1)) > 60, spent  # type: ignore[union-attr]
@@ -883,8 +883,13 @@ def test_a_run_by_hand_the_cap_cut_short_lands_nothing_and_finishes_in_its_perio
     ran = space.cli(monkeypatch, "agents", "run", "things/article")
     assert ran.exit_code == 0 and f"waiting  things/a{NAMED}" in ran.output.splitlines()
     assert "next pass" not in ran.output, ran.output
-    if word == "manual":
-        assert space.cli(monkeypatch, "agents", "run", "things/article", "--approve-overage").exit_code == 0
+    if word == "manual":  # the flag approves one named article's run at a time
+        whole = space.cli(monkeypatch, "agents", "run", "things/article", "--approve-overage")
+        assert whole.exit_code == 2 and "--approve-overage approves one named article's run: give the article, as " \
+            "cerebro agents run things/article <article> --approve-overage" in whole.output, whole.output
+        for name in "ab":
+            assert space.cli(monkeypatch, "agents", "run", "things/article", f"things/{name}", "--approve-overage"
+                             ).exit_code == 0
     else:
         space.settings("budget: { compilation_daily_usd: 5000 }\ncompile: { concurrency: 1 }\n")
         space.clock.at = DAY + timedelta(hours=1, minutes=10)

@@ -35,7 +35,7 @@ cerebro status --workspace ~/wikis/team-wiki
 |---|---|
 | `cerebro agents new <collection>/<name>` | Writes a starting agent file |
 | `cerebro agents list` | Lists every agent and its job, and any file that doesn't load |
-| `cerebro agents run <id> [article]` | Runs one agent now. `--show-prompt` prints what it would see, and calls no model. `--approve-overage` runs a writer past a spent daily compilation budget. |
+| `cerebro agents run <id> [article]` | Runs one agent now. `--show-prompt` prints what it would see, and calls no model. `--approve-overage` runs it on the one article named past a spent daily compilation budget. |
 | `cerebro compile --article <id>` | Rebuilds one article now, every part of it, whether or not anything it reads changed. `--dry-run` shows what would run. `--approve-overage` runs it past a spent daily compilation budget. |
 | `cerebro prompts list` | Lists the built-in prompts Cerebro wraps around your agents |
 | `cerebro prompts eject <name>` | Copies a built-in prompt into `prompts/` so you can edit it |
