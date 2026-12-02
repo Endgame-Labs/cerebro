@@ -1086,12 +1086,10 @@ class FactoidExtraction(Extraction):
                 self._keep_dropped(document.id, record, ingested.rejected)
         return replace(spent, facts=facts)
 
-    @staticmethod
-    def _fields(record: Record) -> tuple[Any, list[dict[str, str]], str]:
-        """The Factoid document a record's fields become, at its turn and for the calls asked ahead of it alike, its
-        rows, and the time it is dated: its own, or now while that is ahead, so Factoid ranks its facts low until
-        their time comes."""
+    def extract_fields(self, record: Record) -> Extracted:
+
         rows, carried = field_rows(record), _carried(record)
+        # a row ahead, such as a meeting to come, is dated now: Factoid ranks a fact low until its time comes
         now = stamp(system_clock())
         metadata: dict[str, Any] = {"source_datetime": min(at, now)} if (at := _utc(record.at)) else {}
         if keys := sorted({(k, v) for m in carried for k, v in m.keys.items()}):
@@ -1099,10 +1097,6 @@ class FactoidExtraction(Extraction):
         document = _field_document().from_records(rows, metadata=metadata, uri=_uri(record.source, record.id) + FIELDS,
                                                   title=f"{record_name(record)}, its fields")
         document.carried = carried
-        return document, rows, metadata.get("source_datetime", now)
-
-    def extract_fields(self, record: Record) -> Extracted:
-        document, rows, dated = self._fields(record)
 
         def failed(error: Exception) -> str:
             why = "" if _factoids_own(error) else ": " + type(error).__name__
@@ -1110,13 +1104,13 @@ class FactoidExtraction(Extraction):
 
         with _active(self.app) as app:
             if not rows:  # every field gone from the record: none of its field facts holds now
-                self._retire_fields(app, document.id, set(), dated)
+                self._retire_fields(app, document.id, set(), metadata.get("source_datetime", now))
                 return Extracted([])
             _keep_own(app, record)
             ingested, spent = _spending(app, lambda: app.ingest(document), failed)
             # the same fields again are the document Factoid holds: it gives back what it holds, which is not new
             facts = [] if ingested.unchanged else self._load([fact.id for fact in ingested.facts])
-            self._retire_fields(app, document.id, {row["key"] for row in rows}, dated)
+            self._retire_fields(app, document.id, {row["key"] for row in rows}, metadata.get("source_datetime", now))
         return replace(spent, facts=facts)
 
     @staticmethod
@@ -1187,50 +1181,6 @@ class FactoidExtraction(Extraction):
                     kept.append(fact)
             if kept:  # as Factoid embeds the candidates that pass, before it checks them against stored facts
                 app.client.embed([fact.text for fact in kept])
-        except Exception:  # noqa: BLE001 - whatever stopped it is asked, and said, at the record's turn
-            return
-        finally:
-            _PREPARING.reset(preparing)
-            runtime._current.reset(held)
-
-    def prepare_fields(self, record: Record, hooks: _Hooks | None = None) -> None:
-        """Ask ahead of a record's turn, as `prepare` asks its text's, the model calls of the save of its fields: its
-        rows' embedding, and the judgment and the embedding of each value its current facts do not say yet. Nothing
-        is written, and its `extract_fields` at its turn replays them. A record dated ahead is dated now, which moves
-        before its turn, so its calls are asked there."""
-        from factoid import runtime
-        from factoid.document import Chunk, Passage
-        from factoid.steps import SKIPPED, run_step
-        from factoid.structured import _row_text
-
-        document, rows, dated = self._fields(record)
-        if not rows or _utc(record.at) > dated:
-            return
-        with _active(self.app) as app:
-            if not getattr(app.client, "replay", False) or not hasattr(app.client.meter, "own") or \
-                    app.store.has_document(document.id, document.content_hash, type(document).__qualname__,
-                                           document.metadata):
-                return
-            said = {(str(cell.get("key")), str(cell.get("column"))): fact.text
-                    for fact in app.list_facts(document_id=document.id)
-                    if fact.status == "current" and isinstance(cell := fact.scores.get("cell"), dict)}
-        held, preparing = runtime._current.set(app), _PREPARING.set(hooks or _Hooks())
-        try:
-            table = run_step(document, "read")
-            passages = [Passage(n=row.n, start=row.start, end=row.end, text=_row_text(row)) for row in table]
-            size = max(1, type(document).rows_per_chunk)
-            app.client.embed([Chunk(id=f"{document.id}:c{n // size + 1}", n=n // size + 1,
-                                    passages=passages[n:n + size]).text for n in range(0, len(passages), size)])
-            classes = list(getattr(document, "fact_classes", None) or app.fact_classes)
-            for row in table:
-                made = run_step(document, "row_facts", row)
-                for fact in [] if made is SKIPPED else made:
-                    fact = app._classify_fact(fact, classes)
-                    if fact is SKIPPED or run_step(fact, "validate"):
-                        continue
-                    if said.get((str(fact.scores["cell"]["key"]), str(fact.scores["cell"]["column"]))) != fact.text:
-                        run_step(fact, "assess")  # as Factoid judges a new value, then embeds it as it saves it
-                        app.client.embed([fact.text])
         except Exception:  # noqa: BLE001 - whatever stopped it is asked, and said, at the record's turn
             return
         finally:
