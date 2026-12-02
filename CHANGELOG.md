@@ -10,7 +10,7 @@ What changed in each release, newest first.
 ### Upgrading
 
 - 0.1.8 needs Factoid 0.1.35, which `uv tool install .` brings in.
-- The first time 0.1.8 opens a workspace an older Cerebro made, Factoid indexes the text of its facts again, once. It takes a moment: about 2 seconds at 150,000 facts.
+- The first time 0.1.8 opens a workspace an older Cerebro made, Factoid indexes the text of its facts again, once. It takes about a second at 100,000 facts.
 - If Cerebro can only read that index, it stops with `The search index <path> was written by an older Factoid, and its full text must be indexed again. Open it once where it can be written.` Run any command once where the workspace can be written, such as `cerebro status`.
 
 ## 0.1.7
