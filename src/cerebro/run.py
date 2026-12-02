@@ -1556,7 +1556,7 @@ class _Sent:
 
     def spent(self, usage: Any) -> None:
         self.tried.spent(TokenCount() if usage is None else usage if usage.input_tokens else
-                         TokenCount(input_tokens=self.tokens))
+                         replace(usage, input_tokens=self.tokens))
 
 
 class Rewriter:

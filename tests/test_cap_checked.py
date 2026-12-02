@@ -17,7 +17,7 @@ from cerebro.budget import LOG, BudgetSpent, Caps, Held, Ledger, Metered
 from cerebro.evidence import DecisionKeepJudge, Passage, estimate_tokens
 from cerebro.facts import Extracted
 from cerebro.fakes import FakeExtraction
-from cerebro.models import DEFAULTS, Answer, Decision, ModelSpec, TokenCount
+from cerebro.models import DEFAULTS, Answer, Decision, ModelSpec, TokenCount, cost
 from cerebro.rerank import DecisionReranker
 from cerebro.run import RewriteFailed
 from cerebro.search import FACT, Hit
@@ -323,7 +323,11 @@ def test_each_try_of_a_decision_call_is_checked_against_the_cap_before_it_starts
     assert len(paid) == 1, [r.data for r in store.rows(LOG)]  # the try that failed counts
 
 
-@pytest.mark.parametrize(("status", "raised"), [(503, BudgetSpent), (402, RewriteFailed)])
+CUT = (b'data: {"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m", "choices": [], '
+       b'"usage": {"prompt_tokens": 0, "completion_tokens": 1000000, "total_tokens": 1000000}}\n\n')
+
+
+@pytest.mark.parametrize(("status", "raised"), [(503, BudgetSpent), (402, RewriteFailed), (200, BudgetSpent)])
 def test_each_try_of_a_writing_models_call_is_checked_against_the_cap_before_it_starts_and_a_failed_try_counts(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int, raised: type[Exception]) -> None:
     import httpx
@@ -339,9 +343,11 @@ def test_each_try_of_a_writing_models_call_is_checked_against_the_cap_before_it_
     workspace = Cerebro(root, store=store, clock=lambda: NOW, trusted=True)  # left open: the test reads its store
     workspace.ledger = Ledger(store, CAPS)
 
-    def erred(request: httpx.Request) -> httpx.Response:  # a server error or a refusal, while calls side by side
-        sent.append(request.url)  # meet the cap
+    def erred(request: httpx.Request) -> httpx.Response:  # a server error, a refusal, or a reply cut short that
+        sent.append(request.url)  # counted what it wrote and not what it read, while calls side by side meet the cap
         Ledger(store, CAPS).record("extraction", NOW, RUNE, TokenCount(input_tokens=10**9), "side by side")
+        if status == 200:
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=CUT)
         return httpx.Response(status, headers={"retry-after": "0"})
 
     made = pydantic_ai.providers.infer_provider_class
@@ -355,7 +361,9 @@ def test_each_try_of_a_writing_models_call_is_checked_against_the_cap_before_it_
         workspace.ask_model("slack-channel-grouping", "{}")
     assert len(sent) == 1, f"{len(sent)} tries started; the second after the cap was met"
     paid = [r for r in store.rows(LOG, {"layer": "extraction"}) if r.data["run"] != "side by side"]
-    assert len(paid) == 1 and (paid[0].data["usd"] > 0) == (status == 503)  # at what it sent, unless it was refused
+    assert len(paid) == 1 and (paid[0].data["usd"] > 0) == (status != 402)  # at what it sent, unless it was refused
+    spec = workspace.models["extraction"]
+    assert status != 200 or paid[0].data["usd"] >= cost(spec.provider, spec.model, TokenCount(output_tokens=10**6))
 
 
 @pytest.mark.parametrize(("name", "args"), [("query", {"source": "facts", "filters": {"matching": "budget"}}),
