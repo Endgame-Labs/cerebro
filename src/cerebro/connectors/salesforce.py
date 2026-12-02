@@ -191,9 +191,10 @@ DEAL = {"name": "Name", "stage": "StageName", "amount": "Amount", "currency": CU
 
 _FIELD = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*){0,4}$")
 _ADDRESS = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-# A closing tag, or an html or table tag: an email's body that holds one is HTML, as some tools log it, and its own
-# line breaks are only layout.
-_HTML = re.compile(r"</[a-z][a-z0-9]*\s*>|<(html|table)[\s>]", re.IGNORECASE)
+# An email's body is HTML, as some tools log it, when it holds a tag and none of its line breaks falls between two
+# words: a body that breaks its own lines is text, whatever tag it mentions.
+_HTML = re.compile(r"</[a-z][a-z0-9]*\s*>|<(br|p|div|li|html|body|table)[\s/>]", re.IGNORECASE)
+_TEXT_BREAK = re.compile(r"[^>\s][ \t\r]*\n\s*[^<\s]")
 _LABEL = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
 _TOP = re.compile(r"^([a-z]+|xn--[a-z0-9-]*[a-z0-9])$")
 _SECOND_LEVEL = {"ac", "co", "com", "edu", "gov", "ltd", "net", "org", "plc"}
@@ -674,7 +675,7 @@ def record_text(object: str, row: dict[str, Any]) -> str:
 def _email_text(body: str) -> str:
     """An email's body as what its sender newly wrote, as `gmail_text.reduce` says, read as text first when it is
     HTML."""
-    return reduce(html_to_text(body) if _HTML.search(body) else body)
+    return reduce(html_to_text(body) if _HTML.search(body) and not _TEXT_BREAK.search(body) else body)
 
 
 def _record_at(object: str, row: dict[str, Any]) -> str:

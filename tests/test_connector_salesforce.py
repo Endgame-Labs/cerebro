@@ -623,7 +623,10 @@ def test_an_email_logged_as_html_reads_as_its_text() -> None:
     ("<table><tr><td>Seats</td><td>40</td></tr></table><span>We start on 2 March.</span>",
      "Seats 40\nWe start on 2 March."),
     ("Each line ends in a <br> tag, and a block opens with <div.\nWe start on 2 March.",
-     "Each line ends in a <br> tag, and a block opens with <div.\nWe start on 2 March.")])
+     "Each line ends in a <br> tag, and a block opens with <div.\nWe start on 2 March."),
+    ("Please bold <b>Seats</b> in the order form.\nWe start on 2 March.\n\nOn Mon, Jane <j@acme.example> wrote:\n> Hi",
+     "Please bold <b>Seats</b> in the order form.\nWe start on 2 March."),
+    ("<p>Hi Jordan,<br>We start on 2 March.<br>Best,<br>Sam", "Hi Jordan,\nWe start on 2 March.")])
 def test_an_emails_body_reads_as_html_only_when_it_is_html(body: str, want: str) -> None:
     assert record_text("EmailMessage", {"TextBody": body}) == f"\n{want}\n"
 
