@@ -113,6 +113,7 @@ def test_agents_run_by_hand_that_wrote_nothing_exits_0_and_moves_the_articles_cl
 def test_a_first_run_that_wrote_nothing_leaves_its_article_read_as_run_not_pending_and_a_second_says_only_why(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import json
+    import re
 
     from cerebro.article import NOTE_RAN_LEAD
 
@@ -128,7 +129,13 @@ def test_a_first_run_that_wrote_nothing_leaves_its_article_read_as_run_not_pendi
                                      "--workspace", str(weekly.root)])
     [article] = json.loads(read.output)["articles"]
     assert "pending" not in status and "pending" not in article and article["compiled_at"], (status, article)
-    assert NOTE_RAN_LEAD in (weekly.root / "articles" / "reports" / "weekly.md").read_text()
+    copy = (weekly.root / "articles" / "reports" / "weekly.md").read_text()
+    shown = re.search(r"To see what it read, run `cerebro ([^`]+)`", copy)
+    assert NOTE_RAN_LEAD in copy and shown, copy
+    monkeypatch.chdir(weekly.root)  # the command as the copy gives it, run in the workspace's folder
+    told = CliRunner().invoke(main, shown.group(1).split())
+    assert shown.group(1) == "agents run reports/weekly reports/weekly --show-prompt", shown.group(1)
+    assert told.exit_code == 0 and "<evidence>" in told.output, told.output
     found = CliRunner().invoke(main, ["tools", "query", "--json", '{"matching": "weekly"}', "--workspace",
                                       str(weekly.root)])
     assert json.loads(found.output)["items"] == [{"kind": "article", "id": "reports/weekly", "title": "Weekly"}]
