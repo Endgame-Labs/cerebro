@@ -334,9 +334,9 @@ def test_every_line_the_first_run_and_its_meter_spell_and_a_declined_runs_lines_
     bound = Row("p_1", "things/curator", "things", "Alder Works", "Named twice.")
     pile = Pile([Listed("things/curator", "things", [bound], said="Left out 1: 1 named once."),
                  Listed("parts/curator", "parts", [], said="Found nothing to weigh, so nothing was admitted.")],
-                groups=[Group([bound])])
+                groups=[Group([bound], why="Named once, in one record")])
     text = "\n".join([*out.lines, out.next, KEPT, NONE_LEFT, KEPT_LAST, *lines(pile), *lines(Pile(pile.lists, late=True))])
-    assert "Left out 1: 1 named once." in text and "parts: " not in text
+    assert "Left out 1: 1 named once." in text and "parts: " not in text and "left unticked: Named once" in text
     assert not words.search(text), words.findall(text)
 
 

@@ -2,7 +2,7 @@
 
 The rows are the proposals that wait. Proposals that share a path are one item. One call to the writing model, on
 the bundled `first-list` prompt, puts together the items of one collection that are the same thing, orders the
-groups and says which to tick. Code checks only each group's shape: none
+groups, says which to tick and why it leaves one unticked. Code checks only each group's shape: none
 across collections, and none that repeats an item. A group that fails stays separate items where it stood, no two of
 them ticked, and one line says so when its items may be other things. An id no item has is dropped, and an
 item the order leaves out comes last, unticked. A reply that is not the JSON asked for or orders no item, or no
@@ -62,6 +62,7 @@ class Group:
 
     rows: list[Row]
     tick: bool = False
+    why: str = ""  # why the model that arranged the list left it unticked, in its words
     under: list[Group] = field(default_factory=list)
     over: Group | None = None  # the group or article this one sits under, as its `linked` names it
     article: tuple[str, str] = ("", "")  # the id and title of an article of the working set, for a group of no rows
@@ -176,7 +177,10 @@ def checked(text: str, found: list[list[Row]]) -> tuple[list[Group] | None, str]
             ticked.add(g)
             taken |= {*g}
     order += [g for g in dict.fromkeys(group_of.values()) if g not in order]
-    groups = [Group([row for i in ids for row in by_id[i]], ids in ticked) for ids in order]
+    why = reply.get("unticked") if isinstance(reply.get("unticked"), dict) else {}
+    groups = [Group([row for i in ids for row in by_id[i]], ids in ticked,
+                    "" if ids in ticked else next((w for i in ids if isinstance(w := why.get(i), str)), ""))
+              for ids in order]
     if len(said) != 1:
         return groups, KEPT_GROUPS.format(n=len(said)) if said else ""
     names = [shown(" ".join(Group(by_id[i]).name.split()), NAME_CAP) for i in said[0]]

@@ -40,6 +40,18 @@ def test_a_reply_is_taken_as_given_and_only_one_that_is_not_the_json_asked_for_o
         assert checked(reply if isinstance(reply, str) else json.dumps(reply), found) == (None, why)
 
 
+def test_an_item_the_model_leaves_unticked_shows_why_on_the_list_in_the_models_words() -> None:
+    from cerebro.first_run import lines
+
+    reply = {"same": [], "tick": ["n1"], "order": ["n1", "n3"],
+             "unticked": {"n1": "Ticked all the same", "n3": "Named once, in one record"}}
+    groups, _ = checked(json.dumps(reply), items(rows()))
+    shown = [line.strip() for line in lines(Pile([Listed("things/curator", "things", rows())],
+                                                  groups=tree(groups, {}, {})))]
+    assert "left unticked: Named once, in one record" in shown
+    assert not any("Ticked all the same" in line for line in shown)  # a ticked item says none
+
+
 @pytest.mark.parametrize(("same", "order", "tick", "groups", "line"), [
     ([["n4", "n2"]], ["n6", "n4", "n1", "n3"], ["n4", "n1"],
      [("p_5 p_6", False), ("p_2", True), ("p_4", False), ("p_1", True), ("p_3", False)],
