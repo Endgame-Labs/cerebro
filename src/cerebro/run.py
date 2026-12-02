@@ -274,7 +274,7 @@ def _streamed() -> type:
 
         async def _try(self, messages: Any, settings: Any, model_request_parameters: Any) -> Any:
             """One try, its reply read whole: a try that fails is held as spent, at what its stream counted, unless
-            the provider refused it before its reply started."""
+            the provider refused it before its stream opened."""
             stream, started = None, False
             try:
                 with anyio.fail_after(FIRST_BYTE) as deadline:
@@ -293,8 +293,8 @@ def _streamed() -> type:
                 if reply.finish_reason == "content_filter" or (reply.provider_details or {}).get("finish_reason"):
                     return reply
                 failure = ModelConnectionError(self.model_name, "the reply stopped before it ended")
-            if self.tries is not None:  # None: refused before its reply started, which the provider bills nothing
-                refused = _refused(failure) and not started
+            if self.tries is not None:  # None: refused before its stream opened, which the provider bills nothing
+                refused = _refused(failure) and stream is None
                 self.tries.spent(None if refused else stream.usage if stream is not None else RequestUsage())
             raise failure
 
@@ -1236,7 +1236,7 @@ class _Tries:
     """A run's tries of its requests to a provider, as `models.Tried` is told of them: each try again is checked
     against what the run is held to before it starts, and each try that failed is held as spent, at what its stream
     counted, or with no count of what it read, at what the run holds, as the provider bills what it read, and one
-    refused before its reply started at nothing."""
+    refused before its stream opened at nothing."""
 
     def __init__(self, held: list[MeterTurn | Spending], name: str, room: _Room):
         self.held, self.name, self.room = held, name, room
@@ -1546,7 +1546,7 @@ class RewriteFailed(CerebroError):
 @dataclass(frozen=True)
 class _Sent:
     """A caller's `Tried` for one request: a try that failed with no count of what it read is held at `tokens`, and
-    one refused before its reply started at nothing."""
+    one refused before its stream opened at nothing."""
 
     tried: Tried
     tokens: int
