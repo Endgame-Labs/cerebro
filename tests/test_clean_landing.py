@@ -67,6 +67,13 @@ def test_a_quote_is_cleaned_on_one_line_and_a_citations_source_is_kept_as_the_re
     assert any(line.startswith("the footnote of [^f_1]: escaped raw HTML") for line in said)
 
 
+def test_one_change_to_the_quotes_of_many_footnotes_is_said_once_naming_each(store: Store) -> None:
+    cited = [Citation("record", f"f_{n}", "issues/1", "Ann <ann@x.example<mailto:ann@x.example>>") for n in (1, 2, 3)]
+    said = store.write_compilation(Compilation("things/alder", "Overview", "Alder shipped [^f_1] [^f_2] [^f_3].",
+                                               by="x", citations=cited))
+    assert [line.split(": ", 1)[0] for line in said] == ["the footnotes of [^f_1], [^f_2] and [^f_3]"]
+
+
 @pytest.mark.parametrize("source", ["issues/<img src=x onerror=alert(1)>", "[x](javascript:alert(1))", "javascript:x",
                                     "a`b", "issues/42"])
 def test_a_footnotes_source_shows_as_written_and_is_never_markup(source: str) -> None:

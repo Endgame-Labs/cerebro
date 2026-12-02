@@ -360,14 +360,18 @@ class Store:
             heading = title.text
             changed += [f"its heading: {line}" for line in title.removed]
             noted += [f"its heading: {line}" for line in title.noted]
-        citations = []
+        citations, said = [], [{}, {}]  # each change, then each note, to the quotes: by its line, the footnotes it is in
         for citation in compilation.citations:
             if citation.quote:
                 quote = land_line(citation.quote, mask)
-                changed += [f"the footnote of [^{label(citation.id)}]: {line}" for line in quote.removed]
-                noted += [f"the footnote of [^{label(citation.id)}]: {line}" for line in quote.noted]
+                for lines, by in zip((quote.removed, quote.noted), said):
+                    for line in lines:
+                        by.setdefault(line, []).append(f"[^{label(citation.id)}]")
                 citation = replace(citation, quote=quote.text)
             citations.append(citation)
+        for lines, by in zip((changed, noted), said):
+            lines += [(f"the footnote of {where[0]}: " if len(where) == 1 else
+                       f"the footnotes of {', '.join(where[:-1])} and {where[-1]}: ") + line for line, where in by.items()]
         out = replace(compilation, heading=heading, text=done.text.rstrip("\n"), citations=citations)
         kept = list(landing.items())[-(LANDINGS_KEPT - 1):]  # the newest, leaving room for this one
         self._landing = {**dict(kept), _landing_key(out): (mask, out)}
