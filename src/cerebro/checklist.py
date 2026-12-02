@@ -114,6 +114,7 @@ class Key(Enum):
 class Row:
     """One row: its label, whether it starts checked, and its detail, a line under it the cursor never rests on.
     `more` are lines under the detail, and `more_off`, when set, the lines shown in their place while it is unchecked.
+    A label holds the row's name, then what it draws on after two spaces, shown muted, as a header's does.
     """
 
     label: str
@@ -480,14 +481,15 @@ class Model:
         elif n > 0:
             box = draw("muted", "[") + draw("checked", "-") + draw("muted", "]")
         if ln.kind == _ROW:
-            label = lst.rows[ln.at].label
-            return mark + pad + box + " " + (draw("strong", label) if on else label)
+            name, sep, rest = lst.rows[ln.at].label.partition("  ")
+            return mark + pad + box + " " + (draw("strong", name) if on else name) + (
+                "  " + draw("muted", rest) if sep else "")
         if ln.kind == _GROUP:
             fold, tail = "▾ ", ""
             if not self.open[ln.at]:
                 fold, tail = "▸ ", "  " + draw("muted", count_of(n, len(rows)))
             return mark + pad + box + " " + fold + self._header(ln.text, draw) + tail
-        return mark + pad + box + " " + draw("title", ln.text) + "  " + draw("muted", count_of(n, len(rows)))
+        return mark + pad + box + " " + self._header(ln.text, draw) + "  " + draw("muted", count_of(n, len(rows)))
 
     @staticmethod
     def _header(text: str, draw: _Draw) -> str:

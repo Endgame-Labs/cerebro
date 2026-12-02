@@ -183,6 +183,15 @@ def test_with_styles_a_row_with_a_detail_is_set_apart_and_the_keys_from_the_sele
     assert drawn[-3] == ""
 
 
+def test_with_styles_what_a_row_or_a_heading_draws_after_its_name_is_muted() -> None:
+    styles = Styles("256", True)
+    lst = Checklist(rows=[Row("Cedar  of the workspace's own side", detail="named twice")],
+                    groups=[Group("", [0], heading="Atlas  projects")])
+    text = "\n".join(Model(lst).render(80, 20, False, styles))
+    assert "Cedar  " + styles.paint("muted", "of the workspace's own side") in text
+    assert styles.paint("section", "Atlas") + "  " + styles.paint("muted", "projects") in text
+
+
 def test_a_line_wider_than_the_terminal_is_cut_with_an_ellipsis() -> None:
     lst = sample()
     lst.rows[0].detail = "a very long detail " * 10

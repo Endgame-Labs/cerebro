@@ -43,12 +43,10 @@ def _label(g: Group) -> str:
 
 
 def _lines(g: Group) -> list[str]:
-    """The lines under a group's name: its lead's reason, why the list left it unticked when the model that arranged
-    it said, that a tick leaves it to its collection's curator when another curator filed it, and who proposed it
-    when more than one proposal did."""
-    out = _reason(g.lead.reason) if g.lead else []
-    if g.why:
-        out += _reason(f"left unticked: {_one(g.why, NOTE_CAP)}")
+    """The lines under a group's name: why the list left it unticked, when the model that arranged it said, else its
+    lead's reason; that a tick leaves it to its collection's curator when another curator filed it; and who proposed
+    it when more than one proposal did."""
+    out = _reason(_one(g.why, NOTE_CAP)) if g.why else _reason(g.lead.reason) if g.lead else []
     if g.lead and g.lead.agent != f"{g.collection}/curator":  # an ask: a yes leaves it to that curator
         out.append("its curator carries it out on its next run")
     if len(g.rows) > 1:
