@@ -561,7 +561,7 @@ def test_a_failed_or_cut_run_keeps_no_own_line() -> None:
         assert state.get("said", "") == kept, status
 
 
-def test_each_own_line_names_its_collection_and_is_cut_to_its_cap() -> None:
+def test_each_own_line_names_its_collections_once_and_is_cut_to_its_cap() -> None:
     from cerebro.first_run import Listed, Pile, Row, lines
 
     long = "Left out 9: " + ", ".join(f"{n} named once on note {n}" for n in range(1, 60)) + "."
@@ -571,7 +571,7 @@ def test_each_own_line_names_its_collection_and_is_cut_to_its_cap() -> None:
                         said="Left out 1: 1 named once."),
                  Listed("members/curator", "members", [], said=long)])
     shown = lines(pile)
-    assert "  things: Left out 1: 1 named once." in shown and "  parts: Left out 1: 1 named once." in shown
+    assert [line for line in shown if "named once." in line] == ["  things, parts: Left out 1: 1 named once."]
     [members] = [line for line in shown if "Left out 9" in line]
     assert members.startswith("  members: Left out 9: 1 named once") and "… (" in members  # cut, saying how long
 

@@ -511,10 +511,13 @@ SAID_CAP = 2 * NOTE_CAP  # characters of a curator's own line the list shows
 
 
 def said_lines(pile: Pile) -> list[str]:
-    """Each curator's own last line, which counts what it left out by reason, named by its collection and cut to
-    `SAID_CAP`."""
-    return [f"{_show(listed.collection, NAME_CAP)}: {_show(listed.said, SAID_CAP)}" for listed in pile.lists
-            if listed.said]
+    """Each curator's own last line, which counts what it left out by reason, cut to `SAID_CAP`, once, named by every
+    collection whose curator said it."""
+    by: dict[str, list[str]] = {}
+    for listed in pile.lists:
+        if listed.said:
+            by.setdefault(_show(listed.said, SAID_CAP), []).append(_show(listed.collection, NAME_CAP))
+    return [f"{', '.join(names)}: {said}" for said, names in by.items()]
 
 
 _URL = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://\S+")
