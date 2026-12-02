@@ -149,7 +149,7 @@ class Compiled:
     lost: int = 0  # how many of `cleaned` dropped what could not show
 
 
-def made_safe(n: int, lost: int) -> str:
+def as_written(n: int, lost: int) -> str:
     """How many changes landing made to an article's text so it shows as written, and how many of them dropped what
     could not show: a table's cell past its last column, a block of frontmatter at the top, or a link's or an image's
     address."""

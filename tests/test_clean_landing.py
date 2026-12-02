@@ -90,11 +90,13 @@ def test_a_compile_says_what_cleaning_changed_once_and_not_on_a_pass_that_lands_
     assert not again.skipped and not any("escaped" in line for line in again.cleaned)
 
 
-def test_a_change_that_drops_what_could_not_show_is_counted_apart(tmp_path: Path) -> None:
-    _, _, _, common = setup(tmp_path)
+def test_a_change_that_drops_what_could_not_show_in_the_text_or_a_quote_is_counted_apart(tmp_path: Path) -> None:
+    _, items, _, common = setup(tmp_path)
+    items[:] = ["see [x](javascript:alert(1)) now"]
+    common["functions"] = {"items": lambda: [{"id": f"r{n}", "text": t, "quote": t} for n, t in enumerate(items)]}
     write: Callable[[str], str] = lambda prompt: "| a |\n|---|\n| b | extra |\n\nAlder <b>shipped</b> [^r0]."
     compiled = compile_article(AGENT, agent_run=ScriptedRun(write), **common)
-    assert (len(compiled.cleaned), compiled.lost) == (3, 1)
+    assert (len(compiled.cleaned), compiled.lost) == (4, 2)  # the cell, and the quote's link target
 
 
 def test_one_change_to_the_quotes_two_parts_cite_is_said_once_for_the_article_naming_each_footnote(

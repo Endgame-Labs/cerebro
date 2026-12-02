@@ -42,7 +42,7 @@ from .agent import Agent, refusal_of, refused_ids
 from .app import Cerebro, PassResult
 from .budget import Approval, BudgetSpent, UnpricedModel, approve_line, overage, spend_digits, waits_for
 from .caller import KIND_WORDS, Caller
-from .compile import Compiled, fixed, keep_grounding, left_alone, made_safe, out_of_working_set, targets
+from .compile import Compiled, as_written, fixed, keep_grounding, left_alone, out_of_working_set, targets
 from .connector import one_line
 from .errors import CerebroError
 from .forget import Outside, claims_file, left_behind, of_workspace, remove, there
@@ -266,7 +266,7 @@ def _print(result: PassResult, said: set[str] | None = None, agents: bool = True
             if did := counted(tally):
                 _echo(f"grounding {key}: {did}")
     for key, (n, lost) in result.cleaned.items():  # each thing it changed is kept on its run's line
-        _echo(f"markup    {key}: {made_safe(n, lost)}")
+        _echo(f"markup    {key}: {as_written(n, lost)}")
     for agent, why in result.skipped.items():
         _echo(f"skipped   {agent}: {why}")
     for agent, why in result.held.items():
@@ -359,7 +359,7 @@ def _print_compiled(agent: str, article_id: str, compiled: Compiled, alone: bool
     if did := counted(compiled.grounding):  # each score is kept on its run's line, as a pass keeps it
         _echo(f"grounding {key}: {did}")
     if compiled.cleaned:  # each line of it is kept on its run's line, as a pass keeps it
-        _echo(f"markup   {key}: {made_safe(len(compiled.cleaned), compiled.lost)}")
+        _echo(f"markup   {key}: {as_written(len(compiled.cleaned), compiled.lost)}")
     if compiled.warning:
         _echo(f"warning  {compiled.warning}")
     if nothing or compiled.article is not None:
@@ -1930,7 +1930,7 @@ def _by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Compiled,
             _echo(f"grounding {article}: {did}")
         if compiled.cleaned:  # each line of it kept on its run's line, as a pass keeps it
             keep_grounding(workspace.store, compiled.run, None, compiled.cleaned)
-            _echo(f"markup   {article}: {made_safe(len(compiled.cleaned), compiled.lost)}")
+            _echo(f"markup   {article}: {as_written(len(compiled.cleaned), compiled.lost)}")
         if compiled.warning:
             _echo(f"warning  {compiled.warning}")
         return "written"

@@ -557,8 +557,7 @@ class _Pass:
                 out.append(lines[n])
                 n += 1
                 continue
-            self.remove(f"removed the footnote [^{m.group(1)}] the text defines: each citation's footnote is written "
-                        "apart, from its evidence")
+            start = n
             n += 1
             while n < len(lines) and lines[n].strip() and n not in fences and not BLOCK_START.match(
                     lines[n].lstrip(" >")):
@@ -573,6 +572,9 @@ class _Pass:
                         n += 1
                 else:
                     break
+            words = " ".join([lines[start][m.end():], *lines[start + 1:n]])
+            self.drop(f'removed the footnote [^{m.group(1)}] the text defines, "{_quoted(words)}": each citation\'s '
+                      "footnote is written apart, from its evidence")
         return "\n".join(out)
 
     def blocks(self, text: str) -> str:

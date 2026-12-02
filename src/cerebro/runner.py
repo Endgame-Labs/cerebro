@@ -85,12 +85,12 @@ from .compile import (
     FAILED_WAIT_MOST,
     UNMIRRORED,
     UNREAD_YET,
+    as_written,
     birth,
     drop_material,
     fixed,
     keep_grounding,
     left_alone,
-    made_safe,
     retracted_of,
     targets,
     unmirrored,
@@ -2262,7 +2262,7 @@ def _compile_one(workspace: Cerebro, result: PassResult, agent: Agent, word: str
     result.step("compile", "end", article, **({"mark": "skipped", "text": "waits for the daily cap"} if cut else
                                               _compiled_step(agent, compiled)))
     # what grounding did and what landing made safe, as counts, under the article's row
-    safe = made_safe(len(compiled.cleaned), compiled.lost) if compiled.cleaned else ""
+    safe = as_written(len(compiled.cleaned), compiled.lost) if compiled.cleaned else ""
     if said := ", ".join(n for n in (counted(compiled.grounding), safe) if n):
         result.step("compile", "note", article, text=said)
     return compiled
