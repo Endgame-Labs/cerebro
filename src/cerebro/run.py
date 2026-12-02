@@ -451,6 +451,8 @@ DECIDED_EMPTY = "it ended with an empty reply"  # a curator's, which hands in no
 FAILED_AFTER = "it failed after its first hand-in"  # then why, in brackets, and what of it lands
 OUTPUT_RETRIES = "Exceeded maximum output retries"  # the library's words, and the gate's, for hand-ins asked for again
 MALFORMED = "its hand-in was malformed, also after the turn that asked for it again"  # those words, plain
+TOOL_RETRIES = re.compile(r"Tool '([^']+)' exceeded max retries")  # the library's words, for a tool's calls refused
+BAD_CALL = "stopped after a bad call to "  # then the tool: those words, plain
 REFUSED_CALL = "the provider refused the call, for its key, for payment due or for a spend limit"
 
 
@@ -1452,7 +1454,7 @@ class PydanticRun(AgentRun):
                                          max_retries=again),
                               ToolOutput(nothing, name=NOTHING, description=said[NOTHING]), TextOutput(spoke)]
         provided = _provided(model, self.key, route, tries)
-        loop = pydantic_ai.Agent(provided, instructions=told, retries={"output": again},
+        loop = pydantic_ai.Agent(provided, instructions=told, retries={"tools": 3, "output": again},
                                  output_type=outputs if writes else str, end_strategy="exhaustive",
                                  capabilities=[_guarded(room, takes, asked, self.masks, name)],
                                  tools=[_bounded(tool, room, self.masks) for tool in tools])
@@ -1518,6 +1520,8 @@ class PydanticRun(AgentRun):
             result.usage.input_tokens += room.held
         if result.status == "failed" and OUTPUT_RETRIES in result.note:  # the library's words, in plain ones
             result.note = MALFORMED
+        elif result.status == "failed" and (bad := TOOL_RETRIES.search(result.note)):
+            result.note = BAD_CALL + bad[1]
         if result.status not in ("done", WROTE_NOTHING, "budget spent") and takes.held is not None:
             if result.status in ("failed", "refused"):  # why it failed stays
                 why = f"{REFUSED_CALL}: {result.note}" if result.status == "refused" else result.note

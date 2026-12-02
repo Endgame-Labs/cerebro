@@ -1299,12 +1299,14 @@ class by_hand:
         if session is not None and self.agent.id in (session.get("cut") or []):
             session["cut"] = [id for id in session["cut"] if id != self.agent.id]
             _save(self.workspace, session)
-        return lambda run: self.runs.append(run.id) if run is not None and run.id else None
+        return lambda run: self.runs.append(run) if run is not None and run.id else None
 
     def __exit__(self, *_: object) -> None:
         session = _state(self.workspace)
         if session is not None and session.get("status") != "done" and self.runs:
-            session["runs"] = [*session.get("runs", []), *self.runs]
+            session["runs"] = [*session.get("runs", []), *(run.id for run in self.runs)]
+            if (listed := (session.get("lists") or {}).get(self.agent.id)) and self.runs[-1].status != "failed":
+                listed.update(state="proposed", note="")  # the list no longer says it did not finish
             _save(self.workspace, session)
 
 

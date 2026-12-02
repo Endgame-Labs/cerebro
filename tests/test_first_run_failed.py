@@ -145,3 +145,31 @@ def test_serve_once_with_a_failure_that_names_no_command_ends_naming_serve_once(
     done = CliRunner().invoke(main, ["serve", "--once", "--yes", "--workspace", str(root)])
     assert done.exit_code == 1, done.output
     assert done.output.splitlines()[-1].endswith("Failed. Run: cerebro serve --once")
+
+
+def test_a_curator_stopped_by_a_bad_call_says_the_command_to_try_again_and_that_command_clears_the_line(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from dataclasses import replace
+
+    from click.testing import CliRunner
+
+    from cerebro import cli
+    from cerebro.cli import main
+    from cerebro.first_run import LocalApproval
+
+    class BadCall(Script):
+        def run(self, agent, evidence, tools, budget):  # type: ignore[no-untyped-def]
+            done = super().run(agent, evidence, tools, budget)
+            bad = agent.id == "parts/curator" and self.ran.count(agent.id) == 1
+            return replace(done, status="failed", note="stopped after a bad call to admit") if bad else done
+
+    root = lay_out_workspace(tmp_path)
+    script = BadCall({"things/curator": [by_record("T1")], "parts/curator": []})
+    told = "parts: the curator stopped after a bad call to admit: run cerebro agents run parts/curator to try again"
+    with open_it(root, script) as workspace:
+        run(workspace, choose=None, say=lambda line: None)
+        assert told in lines(LocalApproval(workspace).pile())
+    monkeypatch.setattr(cli, "open_workspace", lambda root: open_it(root, script))
+    assert CliRunner().invoke(main, ["agents", "run", "parts/curator", "--workspace", str(root)]).exit_code == 0
+    with open_it(root, script) as workspace:
+        assert not any("parts: the curator" in line for line in lines(LocalApproval(workspace).pile()))

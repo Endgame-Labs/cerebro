@@ -13,6 +13,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from .first_run import CLOSED_OVER, NAME_CAP, NOTE_CAP, SHOWN_ROWS, Choices, Group, Listed, Pile, said_lines
+from .run import BAD_CALL
 from .shown import shown
 
 if TYPE_CHECKING:
@@ -74,6 +75,9 @@ def _top_line(top: Group) -> str:
 
 def _state(listed: Listed) -> str:
     """What a curator's part says of itself, or "" for one that proposed rows."""
+    if listed.state == "failed" and (at := listed.note.find(BAD_CALL)) >= 0:
+        return (f"{_one(listed.collection, NAME_CAP)}: the curator {_one(listed.note[at:], NOTE_CAP)}: run cerebro "
+                f"agents run {_one(listed.agent, NAME_CAP)} to try again")
     count = len(listed.rows)
     state = {"failed": "did not finish", "budget": "budget reached"}.get(listed.state, "")
     if not state and count and not listed.note:
