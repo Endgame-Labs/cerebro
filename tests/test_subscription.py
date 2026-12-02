@@ -12,7 +12,7 @@ import httpx
 import pytest
 from suites.agent_run import AGENT, EVIDENCE, Budget
 
-from cerebro import subscription
+from cerebro import Cerebro, subscription
 from cerebro.bridge import Bridge, embed
 from cerebro.budget import CallRefused
 from cerebro.fakes import FakeDecider
@@ -184,3 +184,54 @@ def test_the_facts_layer_reaches_the_bridge_directly_whatever_proxy_the_environm
         assert type(http._transport_for_url(httpx.URL("http://other.example/")).inner._pool) is httpcore.HTTPProxy
     finally:
         extraction.close()
+
+
+class _Keychain:
+    """A keychain that notes each call, so a test sees whether a workspace touched it at all."""
+
+    priority = 5
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.items: dict[tuple[str, str], str] = {}
+
+    def get_password(self, service: str, name: str) -> str | None:
+        self.calls.append(f"get {name}")
+        return self.items.get((service, name))
+
+    def set_password(self, service: str, name: str, value: str) -> None:
+        self.calls.append(f"set {name}")
+        self.items[(service, name)] = value
+
+    def delete_password(self, service: str, name: str) -> None:
+        self.calls.append(f"delete {name}")
+        del self.items[(service, name)]
+
+
+def test_a_workspace_on_a_plan_keeps_no_key_so_it_never_touches_the_keychain_or_says_where_keys_are_kept(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from click.testing import CliRunner
+
+    from cerebro.cli import main
+
+    keychain = _Keychain()
+    monkeypatch.setattr("cerebro.secrets._default_backend", lambda: keychain)
+    root = tmp_path / "wiki"
+    made = CliRunner().invoke(main, ["init", str(root), "--provider", "claude-code", "--timezone", "UTC"])
+    assert made.exit_code == 0, made.output
+    status = CliRunner().invoke(main, ["--workspace", str(root), "status"])
+    assert keychain.calls == [] and "secrets" not in status.output
+    with Cerebro(root) as workspace:
+        workspace.mask_every()("nothing here")
+        assert workspace.secrets.names() == [] and keychain.calls == []
+        workspace.secrets.set("NOTES_TOKEN", "tok-0123456789")  # a source's login: now the keychain holds one
+    with Cerebro(root) as workspace:
+        assert workspace.secrets.get("NOTES_TOKEN") == "tok-0123456789"
+        assert workspace.mask_every()("tok-0123456789") != "tok-0123456789"
+    with monkeypatch.context() as file_store:  # the file store, likewise, is said only once it keeps something
+        file_store.setenv("CEREBRO_SECRETS_STORE", "file")
+        with Cerebro(root) as workspace:
+            assert not [n for n in workspace.notices if n.startswith("secrets:")]
+            workspace.secrets.set("NOTES_TOKEN", "tok-0123456789")
+        with Cerebro(root) as workspace:
+            assert [n for n in workspace.notices if n.startswith("secrets:")]

@@ -211,7 +211,7 @@ To use fiscal time ranges such as `this_fiscal_year`, add one line to its body, 
 
 ## Keys and logins
 
-Cerebro keeps keys in a secrets store outside the folder: your system keychain when one works, or else a file only you can read under `~/.config/cerebro/secrets/`.
+Cerebro keeps keys in a secrets store outside the folder: your system keychain when one works, or else a file only you can read under `~/.config/cerebro/secrets/`. A workspace that keeps no key, as one on a Claude or ChatGPT plan, never opens the keychain.
 
 | To keep | Run |
 |---|---|

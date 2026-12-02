@@ -439,7 +439,7 @@ class Cerebro:
         self.notices = list(project.notices) + sources.notices + prompts.outdated(self.root)
         self.notices += [f"sources/{name}: {c.lists_nothing}, so a pass does not list it"
                          for name, c in self.connectors.items() if c.lists_nothing]
-        if isinstance(self.secrets, FileSecrets) and secrets is None:
+        if isinstance(self.secrets, FileSecrets) and secrets is None and self.secrets.path.exists():
             why = ("CEREBRO_SECRETS_STORE=file asks for it" if os.environ.get(STORE_ENV) == "file"
                    else "no keychain is usable here")
             self.notices.append(f"secrets: {why}, so this workspace's keys and logins are kept in plain text in "
