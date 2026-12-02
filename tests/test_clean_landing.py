@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
-from test_compile import AGENT, setup
+from test_compile import AGENT, JOINED, ByAgent, briefs, setup
 
 from cerebro.article import Article, Citation, Compilation, Identity, markdown
 from cerebro.compile import compile_article
@@ -91,15 +91,14 @@ def test_a_compile_says_what_cleaning_changed_once_and_not_on_a_pass_that_lands_
 
 
 def test_one_change_to_the_quotes_two_parts_cite_is_said_once_for_the_article_naming_each_footnote(
-        store: Store) -> None:
-    from cerebro.compile import _land, _Part
-
-    quote = "Ann <ann@x.example<mailto:ann@x.example>>"
-    cited = {f"f_{n}": Citation("record", f"f_{n}", "issues/1", quote) for n in (1, 2)}
-    parts = [_Part(heading, "x", "Alder shipped [^f_1] [^f_2].", cited, "2026-11-01T00:00:00Z", "2026-11-01T00:00:00Z")
-             for heading in ("One", "Two")]
-    changed, _ = _land(store, "things/alder", parts, "d", [], lambda: None)
-    assert [line.split(": ", 1)[0] for line in changed] == ["the footnotes of [^f_1] and [^f_2]"]
+        tmp_path: Path) -> None:
+    agents, _, items, common = briefs(tmp_path, JOINED)
+    items[:] = ["Ann <ann@x.example<mailto:ann@x.example>> met Bo.", "Cy <ann@x.example<mailto:ann@x.example>> met Di."]
+    common["functions"] = {"items": lambda: [{"id": f"r{n}", "text": t, "quote": t} for n, t in enumerate(items)]}
+    write = ScriptedRun(lambda prompt: "Met [^r0] [^r1].")
+    compiled = compile_article(agents["briefs/article"], this="briefs/alder", **common,
+                               agent_run=ByAgent({"briefs/subagents/risks": write, "briefs/subagents/people": write}))
+    assert [line.split(": ", 1)[0] for line in compiled.cleaned] == ["the footnotes of [^r0] and [^r1]"]
 
 
 def test_a_quote_cleaned_on_a_pass_whose_part_text_is_the_same_is_still_said(tmp_path: Path) -> None:
