@@ -78,6 +78,28 @@ def test_a_run_by_hand_cut_short_by_a_persons_archive_says_it_ran_and_nothing_la
     assert counted and json.loads(weekly.command("status", "--json").output)["grounding"] == counted  # as it was
 
 
+def test_a_first_run_by_hand_that_wrote_nothing_on_an_article_archived_meanwhile_says_nothing_landed(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from test_archived_articles import Weekly
+
+    from cerebro.fakes import ScriptedRun
+
+    weekly = Weekly(tmp_path / "w", monkeypatch)
+    told: list = []
+
+    def writer(prompt: str) -> str:  # a caller archives the article while this writer runs on it, and it writes nothing
+        with weekly.open() as other:
+            told.append(other.act(YOU, "archive", {"article": "reports/weekly", "reason": "done with it"}))
+        return ""
+
+    weekly.run = ScriptedRun(writer)
+    [line] = weekly.command("agents", "run", "reports/weekly").output.splitlines()
+    assert told and "and nothing of it landed: a person archived reports/weekly while it ran" in line, line
+    with weekly.open() as workspace:
+        assert workspace.store.article("reports/weekly").compilations == []
+    assert not (weekly.root / "articles" / "reports" / "weekly.md").exists()  # an archived article has no copy
+
+
 # -- an agent's admit of a merged article is listed as what it does, and its curator carries out the yes
 
 

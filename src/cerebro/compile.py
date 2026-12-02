@@ -936,8 +936,9 @@ def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], ow
                 try:
                     _land(store, article, [_Part(agent.id, agent.id, "", {}, run.started_at, run.ended_at, whole=True)],
                           stamp_, [agent.id], lambda: None)
-                except _LeftAlone:
-                    pass  # archived while it ran: nothing of the run lands
+                except _LeftAlone as left:
+                    return Compiled(run, store.article(article), skipped=True, waiting=str(left), left_alone=str(left),
+                                    runs=[run])
         if drew or ended and (gone or writes.sets or c.taken_back or not mine):  # what changed it: the copy follows
             _copy(store, article, store.article(article), c.root, grounding)
         return Compiled(run, None, dropped=dropped, runs=[run], notes=notes)
