@@ -983,7 +983,10 @@ def test_another_agents_article_still_moves_the_digest_of_an_agent_that_reads_it
     store.set_field("things/alder", "level", Property("high", OTHER, "2026-11-16T09:00:00Z"))
     after = digest(writer, gather(writer, lookup, {}))
     store.write_compilation(Compilation("things/alder", "Overview", "Alder renews.", by=OTHER.name))
-    assert len({before, after, digest(writer, gather(writer, lookup, {}))}) == 3
+    written = digest(writer, gather(writer, lookup, {}))
+    assert len({before, after, written}) == 3
+    store.write_compilation(Compilation("things/alder", "Overview", "Alder renews.[^unscored-cap]", by=OTHER.name))
+    assert digest(writer, gather(writer, lookup, {})) == written  # a mark grounding wrote moves nothing
 
 
 def test_a_passage_kept_from_the_second_of_two_parts_under_one_heading_cites_what_that_part_cites() -> None:

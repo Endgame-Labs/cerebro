@@ -18,7 +18,7 @@ import sys
 from typing import Any
 
 from cerebro.facts import Fact
-from cerebro.ground import Editor, Judge, fields_of
+from cerebro.ground import MARK, Editor, Judge, fields_of
 from cerebro.models import DEFAULTS, Decider, Decision, HttpDecider, ModelSpec, cost
 
 FACTS = {f"f_m{n}": text for n, text in enumerate([
@@ -83,7 +83,7 @@ def main() -> int:
         usd += decider.usd
         print(f"try {n + 1}: {decider.requests} requests, ${decider.usd:.4f}")
         for at, (verdict, (_, backed)) in enumerate(zip(verdicts, PASSAGE, strict=True), 1):
-            miss = "unscored" if verdict.score is None else "against its label" if verdict.weak == backed else ""
+            miss = "unscored" if verdict.score is None else "against its label" if (verdict.mark == MARK) == backed else ""
             wrong += [f"try {n + 1}, sentence {at} came out {miss}"] if miss else []
             score = f"{verdict.score:.2f}" if verdict.score is not None else "unscored"
             print(f"  {'MISS ' if miss else ''}{at} {'backed' if backed else 'not backed'}: {score}, {verdict.reason}")

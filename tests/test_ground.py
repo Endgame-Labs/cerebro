@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from cerebro.article import Article, Compilation, Identity, body
-from cerebro.budget import BudgetSpent
+from cerebro.budget import BudgetSpent, CallRefused
 from cerebro.facts import Fact, Quote
 from cerebro.fakes import FakeDecider
 from cerebro.ground import AGAIN, Editor, Judge, fields_of, split_sentences
@@ -66,7 +66,7 @@ term: ten years
 ```
 """
 MARKED = TEXT.replace("ten years [^f_1].", "ten years [^f_1].[^unsupported]").replace(
-    "now [^f_1].", "now [^f_1].[^unsupported]").replace("years:**", "years:**[^unsupported]").replace(
+    "now [^f_1].", "now [^f_1].[^unsupported]").replace(
     "ten years [^f_1] |", "ten years [^f_1][^unsupported] |").replace(
     "ten years\n```\n", "ten years\n```\n[^unsupported]\n")
 
@@ -84,7 +84,7 @@ class Weak(FakeDecider):
 
 
 def test_each_line_a_reader_sees_under_the_floor_lands_whole_with_one_mark_after_it_and_nothing_else_moves() -> None:
-    assert editor(Weak("ten years")).marked(TEXT) == MARKED  # a row, a comment, a label and a fence, never a heading
+    assert editor(Weak("ten years")).marked(TEXT) == MARKED  # a row, a comment and a fence, never a heading or label
     copied = MARKED + "[^unsupported]: Not fully backed by the facts it cites.\n"
     assert editor(FakeDecider()).marked(copied) == TEXT  # a mark a later score does not call for comes off
 
@@ -175,8 +175,15 @@ def test_a_passage_scored_once_or_seeded_with_its_scores_is_not_asked_again_and_
 
 
 class Spent(FakeDecider):
+    """Refuses each call, as the ledger at the cap does, or with `error` in its place."""
+
+    def __init__(self, error: BudgetSpent | None = None):
+        super().__init__()
+        self.error, self.calls = error or BudgetSpent("compilation spent its cap", "compilation"), 0
+
     def decide(self, state: Any, questions: dict[str, Question]) -> Decision:
-        raise BudgetSpent("compilation spent its cap", "compilation")
+        self.calls += 1
+        raise self.error
 
 
 class Silent(FakeDecider):
@@ -190,9 +197,11 @@ class Silent(FakeDecider):
 
 def test_a_sentence_left_unscored_lands_marked_with_why_and_the_article_defines_each_mark_once() -> None:
     text = "Alder signs for ten years [^f_1].\n\n## Next\n\nAlder renews in March [^f_1]."
-    quiet, spent, silent = editor(None), editor(Spent()), editor(Silent())
+    capped, refused = Spent(), Spent(CallRefused("Model calls stopped: payment is due", "payment is due"))
+    quiet, spent, silent = editor(None), editor(capped), editor(Silent())
     assert quiet.marked(text) == text.replace("[^f_1].", "[^f_1].[^unscored-no-model]")
-    assert spent.marked(text) == text.replace("[^f_1].", "[^f_1].[^unscored-cap]")
+    assert spent.marked(text) == text.replace("[^f_1].", "[^f_1].[^unscored-cap]") and capped.calls == 1
+    assert editor(refused).marked(text) == text.replace("[^f_1].", "[^f_1].[^unscored-failed]")  # a host's refusal
     assert silent.marked(text) == text.replace("[^f_1].", "[^f_1].[^unscored-no-answer]")
     assert quiet.tally == {"unscored": 2} and all(line.endswith("no decision model is set") for line in quiet.scores)
     assert [line.split('"')[0] for line in spent.scores] == ["(before the first heading): unscored ", "Next: unscored "]
@@ -202,7 +211,17 @@ def test_a_sentence_left_unscored_lands_marked_with_why_and_the_article_defines_
                     whole=True)]))
     defined = [line for line in landed.splitlines() if line.startswith("[^")]
     assert [line.split(":")[0] for line in defined] == ["[^unscored-no-model]", "[^unscored-cap]"]
+    assert all(line.endswith("run `cerebro agents run things/article things/alder`.") for line in defined)
     assert editor(FakeDecider()).marked(landed).rstrip() == f"{text} {text}"  # a mark a later score does not call for comes off
+
+
+def test_a_label_citing_nothing_is_context_never_scored_nor_marked_and_a_label_with_its_value_is_a_claim() -> None:
+    text = ("**Risks**\n\nStatus:\n\nTwo things changed this week:\n\n- **Owner:**\n- **Status:** open\n"
+            "- Alder signs [^f_1].")
+    quiet = editor(None)
+    assert quiet.marked(text) == text.replace("open", "open[^unscored-no-model]").replace(
+        "signs [^f_1].", "signs [^f_1].[^unscored-no-model]")
+    assert [line.split('"')[1] for line in quiet.scores] == ["**Status:** open", "Alder signs [^f_1]."]
 
 
 class Fails(FakeDecider):

@@ -102,17 +102,21 @@ NOTE_WAITING = "No facts match its keys yet. `cerebro status` shows what's still
 CITED = re.compile(r"\[\^([^\]\s]+)\]")
 MARK = "[^unsupported]"  # what grounding writes after a sentence its facts do not fully back
 UNSUPPORTED = f"{MARK}: Not fully backed by the facts it cites."  # its one definition, at the end of an article
+# what grounding writes after a sentence it never scored, by why
+NO_MODEL, CAPPED, FAILED, TOO_LARGE, NO_ANSWER = ("[^unscored-no-model]", "[^unscored-cap]", "[^unscored-failed]",
+                                                  "[^unscored-too-long]", "[^unscored-no-answer]")
 RUN_AGAIN = "run `cerebro agents run <agent> <article>`"
-# what grounding writes after a sentence it never scored, by why, each defined once at the end of an article
+# how an article defines each of them, once, at its end, the agent and the article named where they are known
 UNSCORED = {
-    "[^unscored-no-model]": f"no decision model is set. Set `models.decision` in settings.yaml, then {RUN_AGAIN}.",
-    "[^unscored-cap]": f"the daily compilation budget was spent. Once it resets at midnight, or once you raise "
-                       f"`budget.compilation_daily_usd`, {RUN_AGAIN}.",
-    "[^unscored-failed]": f"the decision model's call failed twice, or was refused. Its run's row in the `agent-runs` "
-                          f"log says why. Fix that, then {RUN_AGAIN}.",
-    "[^unscored-too-long]": f"with the facts it cites, it is more than the decision model reads at once. Ask its agent "
-                            f"for shorter sentences that cite fewer facts, then {RUN_AGAIN}.",
-    "[^unscored-no-answer]": f"the decision model gave no score for it. To check it again, {RUN_AGAIN}."}
+    NO_MODEL: f"the decision model has no key, or settings.yaml names none. `cerebro status` says which: set the key "
+              f"with `cerebro secrets set`, or name a model under `models.decision`, then {RUN_AGAIN}.",
+    CAPPED: f"the daily compilation budget was spent. Once it resets at midnight, or once you raise "
+            f"`budget.compilation_daily_usd`, {RUN_AGAIN}.",
+    FAILED: "the decision model's call failed. `cerebro tools query --json '{\"from\": \"agent-runs\", \"target\": "
+            f"\"<article>\"}}'` shows why on its latest run. Fix that, then {RUN_AGAIN}.",
+    TOO_LARGE: f"with the facts it cites, it is more than the decision model reads at once. Ask for shorter sentences "
+               f"that each cite fewer facts in `agents/<agent>.md`, then {RUN_AGAIN}.",
+    NO_ANSWER: f"the decision model gave no score for it. To check it again, {RUN_AGAIN}."}
 NOT_FOUND = "not found"  # the footnote of a citation that names nothing the article's runs read
 RETRACTED = "retracted"  # ... and of one that names a fact that was retracted
 # the first line of every copy's body, under its front matter
@@ -288,17 +292,22 @@ def part_text(compilation: Compilation) -> str:
     return f"## {compilation.heading}\n\n{compilation.text.strip()}" if compilation.text.strip() else ""
 
 
-def defined(text: str) -> list[str]:
-    """The definition of each mark grounding wrote in `text`, each once: `UNSUPPORTED`, then each `UNSCORED` one."""
-    return [UNSUPPORTED] * (MARK in text) + [f"{mark}: Not checked against its facts: {why}"
-                                             for mark, why in UNSCORED.items() if mark in text]
+def defined(article: Article) -> list[str]:
+    """The definition of each mark grounding wrote in the article, each once: `UNSUPPORTED`, then each `UNSCORED` one
+    with the article and the agent of the first part it marks named."""
+    out = [UNSUPPORTED] if any(MARK in c.text for c in article.compilations) else []
+    for mark, why in UNSCORED.items():
+        if by := next((c.by for c in article.compilations if mark in c.text), ""):
+            named = why.replace("<agent>", by).replace("<article>", article.identity.id)
+            out.append(f"{mark}: Not checked against its facts: {named}")
+    return out
 
 
 def body(article: Article) -> str:
     """The article's text: each part as `part_text` shows it, in order, and once at the end the definition of each
     mark grounding wrote in it."""
     text = "\n\n".join(text for compilation in article.compilations if (text := part_text(compilation)))
-    return "\n\n".join([text, *defined(text)])
+    return "\n\n".join([text, *defined(article)])
 
 
 def passages(article: Article) -> list[Compilation]:
@@ -525,7 +534,7 @@ def markdown(article: Article, facts: list[Fact] | None = None, zone: tzinfo = U
         # each its own block: a renderer without footnotes reads lines together as one paragraph, where a backtick or
         # a bracket of one quote would pair with the next line's
     lines += [line for found in unnamed for line in (f"[^{found}]: {RETRACTED if found in gone else NOT_FOUND}", "")]
-    lines += [line for said in defined(written) for line in (said, "")]
+    lines += [line for said in defined(article) for line in (said, "")]
     return "\n".join(lines).rstrip() + "\n"
 
 

@@ -17,7 +17,7 @@ from dataclasses import replace
 from typing import Any
 
 from cerebro.facts import Fact, Quote
-from cerebro.ground import Editor, Judge, fields_of
+from cerebro.ground import MARK, Editor, Judge, fields_of
 from cerebro.models import DEFAULTS, Decider, Decision, HttpDecider, ModelSpec, cost
 
 TEN = Fact("f_c1", "The weather mast logs a reading every ten minutes.", "weather mast", "", "2026-03-10T10:00:00Z",
@@ -67,10 +67,10 @@ def main() -> int:
             decider = Counted(spec)
             [verdict] = Editor(Judge(decider, "notes/mast", "A field station's notes.", "2026-03-20"), found).judged(said)
             usd += decider.usd
-            miss = verdict.score is None or verdict.weak == backed
+            miss = verdict.score is None or (verdict.mark == MARK) == backed
             wrong += [f"({name}) try {n + 1}"] if miss else []
             score = f"{verdict.score:.2f}" if verdict.score is not None else "unscored"
-            print(f"  try {n + 1}: {score} {'marked' if verdict.weak else 'passes'}{' MISS' if miss else ''} | "
+            print(f"  try {n + 1}: {score} {'marked' if verdict.mark == MARK else 'passes'}{' MISS' if miss else ''} | "
                   f"{verdict.reason}")
     print(f"spent ${usd:.4f}")
     for line in wrong:

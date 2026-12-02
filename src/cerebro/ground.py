@@ -10,9 +10,11 @@ retracted fact or record as retracted.
 
 Every sentence a reader sees is scored: a table's row and a block of code each as one, and an HTML comment as prose,
 since it lands shown as written. A heading is context: the judge reads it with its passage, and it is neither
-scored nor marked. Code is what CommonMark reads as code: a fence, in a list item or a quote too, an indented block
-and a code span. A mark never goes inside it: a block's goes on a line of its own after it, where what holds the
-block holds text, and a fence left open, which holds the rest of the text, gets none.
+scored nor marked. A label, a sentence that cites nothing and ends in a colon or is emphasis whole, as `**Risks**`
+or `Status:`, heads what follows: it is neither scored nor marked either. Code is what CommonMark reads as code: a
+fence, in a list item or a quote too, an indented block and a code span. A mark never goes inside it: a block's
+goes on a line of its own after it, where what holds the block holds text, and a fence left open, which holds the
+rest of the text, gets none.
 
 `review` gives the writer each sentence under its floor, `min_grounding`, with its score and reason, and each number
 in brackets outside code that no line leads, while it can still revise. `marked` gives the text as it lands:
@@ -34,7 +36,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 from typing import Any
 
-from .article import MARK, UNSCORED, UNSUPPORTED, Citation, atx
+from .article import CAPPED, FAILED, MARK, NO_ANSWER, NO_MODEL, TOO_LARGE, UNSCORED, UNSUPPORTED, Citation, atx
 from .budget import BudgetSpent
 from .clean import PARSER, inert
 from .connector import masked_first
@@ -48,7 +50,6 @@ __all__ = ["CONTRACT", "FLOOR", "MARK", "SCALE", "UNSUPPORTED", "Editor", "Judge
            "split_sentences", "stated_on", "tallied", "unmarked"]
 
 FLOOR = 0.6  # `min_grounding` when neither the agent file nor settings.yaml sets one
-NO_MODEL, CAPPED, FAILED, TOO_LARGE, NO_ANSWER = UNSCORED  # the mark of each reason a sentence goes unscored
 MARKS = "|".join(re.escape(mark) for mark in (MARK, *UNSCORED))
 MARK_LINE = re.compile(rf"[ \t>]*(?:{MARKS})(?::.*)?[ \t]*\r?\n?")  # a block's mark, or a copy of its definition
 SPAN_OR_MARK = re.compile(r"(`+).*?(?<!`)\1(?!`)|" + MARKS)
@@ -545,6 +546,14 @@ class _Passage:
     units: list[_Unit]
 
 
+def _label(text: str) -> bool:
+    """Whether a sentence is a label: it cites nothing, and ends in a colon or is emphasis whole with no end mark."""
+    bare = text.strip()
+    inner = bare.strip("*_").strip()
+    return not CITE.search(bare) and (inner.endswith(":") or bare[:1] in "*_" and bare[-1:] in "*_"
+                                      and inner[-1:] not in ".!?")
+
+
 def _passages(text: str, first: str = "") -> list[_Passage]:
     """`text` cut at each heading outside code, each passage with the units it holds, placed in `text`, in order, a
     unit with no word left out. Text before the first heading is a passage under `first`, as a part is under the
@@ -554,7 +563,7 @@ def _passages(text: str, first: str = "") -> list[_Passage]:
 
     def close(end: int) -> None:
         body, own = text[begin:end], _code(text[begin:end])
-        found = [_unit(s.text, begin + s.end) for s in _prose_sentences(body, own)] + [
+        found = [_unit(s.text, begin + s.end) for s in _prose_sentences(body, own) if not _label(s.text)] + [
             _unit(s.text, begin + s.end) for s in _rows(body, own)] + [
             _unit(body[c.start:c.end], begin + c.end if c.mark else None, CITE.sub("", body[c.start:c.end]).strip(),
                   c.mark) for c in own]
@@ -575,13 +584,12 @@ def _passages(text: str, first: str = "") -> list[_Passage]:
 
 @dataclass(frozen=True)
 class Verdict:
-    """One sentence as grounding read it: its words, its score from 0 to 1 or None when unscored, why, whether it
-    lands marked as not fully backed, and the mark it lands with, or "" for none."""
+    """One sentence as grounding read it: its words, its score from 0 to 1 or None when unscored, why, and the mark it
+    lands with: `MARK` under the floor, an `UNSCORED` one, or "" for none."""
 
     sentence: str
     score: float | None
     reason: str
-    weak: bool = False
     mark: str = ""
 
 
@@ -646,8 +654,8 @@ class Judge:
                     if again and isinstance(error, DecisionError):
                         continue
                     self.decider = None
-                    # a cap's refusal names its layer, and a host's refusal or a failed call none
-                    self.unscored = (None, f"unscored: {error}", CAPPED if getattr(error, "layer", "") else FAILED)
+                    capped = isinstance(error, BudgetSpent) and error.layer  # Cerebro's own cap, never a host's
+                    self.unscored = (None, f"unscored: {error}", CAPPED if capped else FAILED)
                     out[lo:hi] = [self.unscored] * (hi - lo)
                     return
             for n in range(lo, hi):
@@ -713,15 +721,12 @@ class Editor:
                                        ("retracted", [id for id in unit.cited if id in found and found[id] is None])):
                         if reason and named:
                             reason += f"; it cites {', '.join(f'[^{id}]' for id in named)}, {why}"
-                    kept.append(Verdict(unit.shown, score, reason, mark=mark))
+                    kept.append(Verdict(unit.shown, score, reason, mark))
                 self.asked[asked] = kept
             if set(ids) <= set(found) and all(v.score is not None for v in kept):  # else a later run asks again
                 self.known[key] = kept
-        out = []
-        for u, v in zip(passage.units, kept):
-            weak = v.score is not None and v.score < self.floor and u.end is not None
-            out.append(Verdict(u.shown, v.score, v.reason, weak, MARK if weak else v.mark))
-        return out
+        return [Verdict(u.shown, v.score, v.reason, "" if u.end is None else MARK if v.score is not None
+                        and v.score < self.floor else v.mark) for u, v in zip(passage.units, kept)]
 
     def judged(self, text: str) -> list[Verdict]:
         """The verdict on each sentence of `text`, in order."""
@@ -733,13 +738,13 @@ class Editor:
         plain, out, at = unmarked(text), [], 0
         for passage in _passages(plain, self.heading):
             for unit, verdict in zip(passage.units, self.verdicts(passage)):
-                if verdict.mark and unit.end is not None:
+                if verdict.mark:
                     out += [plain[at:unit.end], unit.mark.replace(MARK, verdict.mark)]
                     at = unit.end
                 said, why = (f"{verdict.score:.2f}", verdict.reason) if verdict.score is not None else \
                     verdict.reason.split(": ", 1)
                 self.scores.append(f'{passage.heading or BEFORE_ANY}: {said} "{unit.shown}": {why}')
-                self.tally.update(kind for kind, said_so in (("marked", verdict.weak), ("unscored", said == "unscored"))
+                self.tally.update(kind for kind, said_so in (("marked", verdict.mark == MARK), ("unscored", said == "unscored"))
                                   if said_so)
         return "".join(out) + plain[at:]
 
@@ -747,7 +752,7 @@ class Editor:
         """What the writer is told of `text` while it can revise: each sentence under the floor, with its score and
         why, and each number in brackets that no line leads, as `[1]: url` does, code read for neither, or "" when
         there is nothing to tell."""
-        weak = [v for v in self.judged(text) if v.weak]
+        weak = [v for v in self.judged(text) if v.mark == MARK]
         plain, at, refs, led = unmarked(text), 0, [], []
         code = _code(plain)
         for line in plain.splitlines(keepends=True):

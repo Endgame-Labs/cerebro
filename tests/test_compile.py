@@ -152,15 +152,15 @@ def test_a_compile_says_of_each_run_that_its_first_hand_in_landed_after_it_faile
 
 
 def test_a_passage_over_what_the_judge_reads_in_one_request_lands_unscored_and_the_run_is_done(tmp_path: Path) -> None:
-    from cerebro.article import defined, markdown
+    from cerebro.article import markdown
     from cerebro.models import DEFAULTS, HttpDecider
 
-    [too] = defined("[^unscored-too-long]")
     store, items, _, common = setup(tmp_path)
     items[0] = "word " * 6000  # with its fact, the one sentence is over the bound of a decision request
     decider = HttpDecider(DEFAULTS["decision"], key=lambda: "unused", send=lambda *_: pytest.fail("it was sent"))
     compiled = compile_article(AGENT, agent_run=ScriptedRun(lambda p: "One shipped [^r0]."), decider=decider, **common)
-    assert compiled.run.status == "done" and with_marks(compiled.article) == f"One shipped [^r0].[^unscored-too-long]\n\n{too}"
+    assert compiled.run.status == "done" and with_marks(compiled.article).startswith(
+        "One shipped [^r0].[^unscored-too-long]\n\n[^unscored-too-long]: Not checked against its facts")
     assert markdown(compiled.article).count("[^unscored-too-long]:") == 1  # defined once, and never as not found
     notes = [r.data for r in store.rows("agent-runs") if r.data.get("run") == compiled.run.id][-1]["notes"]
     assert any("unscored" in line and "more than the judge reads" in line for line in notes), notes
