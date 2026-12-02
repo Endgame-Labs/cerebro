@@ -601,7 +601,7 @@ def test_a_retract_whose_take_back_stops_says_the_record_is_retracted_and_a_seco
     store, facts, failed = MemoryStore(), Failing(), []
     told = tell(store, facts, YOU, "The review moved to Friday.", as_="fact")
     with pytest.raises(CerebroError, match=rf"^retract: {told.record} is retracted, but withdrawing what it gave "
-                                           r"stopped partway: the disk is full\. The next pass withdraws the "
+                                           r"stopped partway \(the disk is full\)\. The next pass withdraws the "
                                            r"rest\.$"):
         retract(store, facts, YOU, told.record)
     assert retract(store, facts, YOU, told.record).withdrew == told.facts and facts.facts(record=told.record) == []
@@ -616,8 +616,8 @@ def test_a_facts_retract_the_facts_layer_refuses_says_the_fact_still_stands_and_
 
     store, facts = MemoryStore(), Failing()
     fact = tell(store, facts, YOU, "The review moved to Friday.", as_="fact").facts[0]
-    with pytest.raises(CerebroError, match=rf"^retract: the facts layer did not withdraw {fact}: the disk is full\. "
-                                           rf"So {fact} still stands: retract it again\.$"):
+    with pytest.raises(CerebroError, match=rf"^retract: {fact} still stands: withdrawing it failed \(the disk is "
+                                           r"full\)\. Retract it again\.$"):
         retract(store, facts, YOU, fact)
     assert proposals(store) == [] and facts.facts(ids=[fact])[0].status != "retracted"
 

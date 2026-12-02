@@ -1088,8 +1088,6 @@ def _articles(connector: Connector, listed: _Listed, name: str, result: PassResu
         result.listed[name] += len(listing.records)
         said = (f"sources/{name}: {line}" for line in listing.notices)  # a source may give each again on every page
         result.warnings += [line for line in dict.fromkeys(said) if line not in result.warnings]
-        noted = (f"sources/{name}: {line}" for line in listing.notes)
-        result.notices += [line for line in dict.fromkeys(noted) if line not in result.notices]
         listed.records += listing.records
         listed.removed += listing.removed
         listed.cursor, listed.moved = listing.cursor, True
@@ -1820,7 +1818,7 @@ def _leave_no_retract_half_done(workspace: Cerebro, result: PassResult) -> None:
         result.retracted += len(facts)
         record = workspace.store.record(id)  # a fact's retract names no record
         result.notices.append(_retracted_notice(record) if record is not None else
-                              f"fact {id} was retracted, so it no longer stands")
+                              f"{id} is withdrawn now, as its retract asked")
 
 
 def _retracted_notice(record: Record) -> str:

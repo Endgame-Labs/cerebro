@@ -813,7 +813,6 @@ class _State:
     seen: dict[str, list[str]] = field(default_factory=dict)
     stamp: str | None = None
     ask: str = ""
-    one_currency: bool = False  # a pass said the org has one currency, which no later pass says again
 
 
 @dataclass
@@ -1123,7 +1122,8 @@ class SalesforceConnector(Connector):
     def _deal_rows(self, session: _Session, where: str, key: str = "", ids: list[str] | None = None,
                    extra: tuple[str, ...] = ()) -> list[dict[str, Any]]:
         """Opportunities that meet `where`, by `key` among `ids` when a key is given. An org with one currency
-        refuses CurrencyIsoCode: the connector asks again without it from then on."""
+        refuses CurrencyIsoCode: the connector asks again without it from then on, and labels each deal with the
+        currency its org names."""
         while True:
             fields = [*DISTILL[OPPORTUNITY], *extra, *(() if self.one_currency else (CURRENCY,))]
             try:
@@ -1135,10 +1135,18 @@ class SalesforceConnector(Connector):
                 if self.one_currency or refused.code != "INVALID_FIELD" or CURRENCY not in str(refused):
                     raise
                 self.one_currency = True
+                self.currency = self._org_currency(session)
 
-    def _one_currency(self) -> str:
-        return (f"this org has one currency, so every deal is labelled {self.currency}: if it uses another, set "
-                f"opportunities.default_currency in sources/{self.name}.yaml")
+    def _org_currency(self, session: _Session) -> str:
+        """The one currency an org names, or `opportunities.default_currency` when it refuses to say, said once."""
+        try:
+            rows = self._query(session, "SELECT DefaultCurrencyIsoCode FROM Organization")
+        except Refused as refused:
+            self.notices.append(f"the org refused to name its currency ({refused.code or refused.status}), so every "
+                                f"deal is labelled {self.currency}: if it uses another, set "
+                                f"opportunities.default_currency in sources/{self.name}.yaml")
+            return self.currency
+        return next((code for row in rows if (code := _text(row, "DefaultCurrencyIsoCode"))), self.currency)
 
     def _handed(self) -> list[str]:
         """The notices not handed out yet, now handed out."""
@@ -1412,9 +1420,7 @@ class SalesforceConnector(Connector):
         # 18-character form alone, and an article's key in the short form reaches none.
         short = [f"{who} holds salesforce_id {a}, a 15-character id no record carries: write {id18(a)} in its place"
                  for a in sorted(handed) if len(a) == 15 and id18(a) for who in self.holders(a)]
-        notes = [self._one_currency()] if self.one_currency and not state.one_currency else []
-        state.one_currency = state.one_currency or self.one_currency
-        return Listing(records, self._cursor(state), sorted(removed), more, [*self._handed(), *short], notes=notes)
+        return Listing(records, self._cursor(state), sorted(removed), more, [*self._handed(), *short])
 
     # -- a curator's questions
     questions = QUESTIONS
@@ -1527,8 +1533,7 @@ class SalesforceConnector(Connector):
                             "domain": website_domain(_text(row, "Account.Website"))}
             deal.body, deal.links, deal.extract = None, [], ""
             answer.append(deal)
-        said = [*self._handed(), *([self._one_currency()] if self.one_currency else [])]
-        return Listing(answer, None, [], len(rows) > limit, [self._say(line) for line in said])
+        return Listing(answer, None, [], len(rows) > limit, [self._say(line) for line in self._handed()])
 
     def _owners(self, session: _Session, owner: str) -> list[str] | None:
         """The users a question reads the records of: the login for me, everyone below it in the reporting tree for

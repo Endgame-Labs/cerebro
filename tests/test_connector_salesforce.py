@@ -86,6 +86,8 @@ class FakeOrg:
 
     def __init__(self, rows: dict[str, list[dict[str, Any]]], page_size: int = 2000):
         self.rows = {object: [dict(r, IsDeleted=False) for r in list_] for object, list_ in rows.items()}
+        self.rows.setdefault("Organization", [{"Id": "00D000000000001AAA", "DefaultCurrencyIsoCode": "USD",
+                                               "IsDeleted": False}])
         self.page_size = page_size
         self.requests: list[httpx.Request] = []
         self.queries: list[str] = []
@@ -199,9 +201,11 @@ class FakeOrg:
         if peek() == "WHERE":
             take("WHERE")
             where = either()
-        take("ORDER")
-        take("BY")
-        assert take()[1] == "Id" and at == len(tokens), soql
+        if peek() == "ORDER":
+            take("ORDER")
+            take("BY")
+            assert take()[1] == "Id", soql
+        assert at == len(tokens), soql
         return fields, object, where
 
     def page(self, rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -965,22 +969,29 @@ def test_an_opportunities_setting_that_does_not_read_is_refused_with_one_line(or
         make(org, source=salesforce_source(opportunities="USD"))
 
 
-def test_an_org_with_one_currency_is_asked_again_without_it_and_its_first_pass_alone_notes_so(org: FakeOrg) -> None:
+def test_an_org_with_one_currency_labels_each_deal_with_the_currency_it_names_and_says_nothing(org: FakeOrg) -> None:
+    org.refuse = lambda soql: ((400, "INVALID_FIELD", "No such column 'CurrencyIsoCode' on entity 'Opportunity'.")
+                               if "CurrencyIsoCode" in soql and "Organization" not in soql else None)
+    org.rows["Organization"][0]["DefaultCurrencyIsoCode"] = "EUR"
+    listed = every_page(make(org))  # no default_currency set: it would say USD
+    assert {r.fields["currency"] for r in listed.records if r.id.startswith("006")} == {"EUR"}
+    assert listed.notices == []
+    org.queries.clear()
+    later = make(org)  # the next pass of another process
+    assert every_page(later, listed.cursor).notices == [] and later.get(RENEWAL).fields["currency"] == "EUR"
+    assert any("CurrencyIsoCode" in q for q in org.queries)  # asked again, as an org may take on more currencies
+
+
+def test_an_org_that_refuses_to_name_its_currency_labels_deals_with_the_setting_and_says_so_once(
+        org: FakeOrg) -> None:
     org.refuse = lambda soql: ((400, "INVALID_FIELD", "No such column 'CurrencyIsoCode' on entity 'Opportunity'.")
                                if "CurrencyIsoCode" in soql else None)
-    euro = salesforce_source(opportunities={"default_currency": "EUR"})
-    serving = make(org, source=euro)
+    serving = make(org, source=salesforce_source(opportunities={"default_currency": "EUR"}))
     listed = every_page(serving)
     assert {r.fields["currency"] for r in listed.records if r.id.startswith("006")} == {"EUR"}
-    noted = ("this org has one currency, so every deal is labelled EUR: if it uses another, set "
-             "opportunities.default_currency in sources/crm.yaml")
-    assert (listed.notes, listed.notices) == ([noted], [])
-    assert every_page(serving, listed.cursor).notes == []  # the next pass of the same serve
-    org.queries.clear()
-    later = make(org, source=euro)  # the next pass of another process, which lists from the cursor the first left
-    assert every_page(later, listed.cursor).notes == [] and later.get(RENEWAL).fields["currency"] == "EUR"
-    assert any("CurrencyIsoCode" in q for q in org.queries)  # asked again, as an org may take on more currencies
-    assert later.ask("opportunities_i_own").notices[-1].startswith("salesforce source crm: this org has one currency")
+    assert listed.notices == [("the org refused to name its currency (INVALID_FIELD), so every deal is labelled EUR: "
+                               "if it uses another, set opportunities.default_currency in sources/crm.yaml")]
+    assert every_page(serving, listed.cursor).notices == []  # the next pass of the same serve
 
 
 def test_any_other_refusal_of_a_deal_query_is_not_taken_for_one_currency(org: FakeOrg) -> None:

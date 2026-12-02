@@ -755,7 +755,7 @@ def test_reviews_lines_for_a_line_that_cannot_land_and_a_value_that_names_nothin
     seen.append(workspace.run("review", "--accept", "p_retract00001").output)
     assert any("is retracted already" in line for line in seen), seen
     assert any("it names no curator" in line for line in seen), seen
-    assert any("The facts layer kept" in line for line in seen), seen
+    assert any("the next pass withdraws it" in line for line in seen), seen
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 
 
@@ -1258,8 +1258,8 @@ def test_the_lines_reading_by_key_brings_say_no_section_brain_page_pin_or_bind(t
     org.refuse = lambda soql: (400, "INVALID_FIELD", "No such column 'CurrencyIsoCode'") if "CurrencyIsoCode" in soql \
         else None  # an org of one currency
     short = salesforce(org, admitted=["001A0000006VM9R"], holders=lambda id: ["accounts/acme"]).list()
-    lines += short.notices + every_page(salesforce(org)).notes
-    assert short.notices and "one currency" in lines[-1]
+    lines += short.notices + every_page(salesforce(org)).notices  # it refuses to name its currency too
+    assert short.notices and "name its currency" in lines[-1]
     barred = re.compile(r"\b(sections?|brains?|pages?|pin(s|ned)?|bind(s|ing)?|bound)\b", re.IGNORECASE)
     assert not [line for line in lines if barred.search(line)]
 
@@ -1281,3 +1281,27 @@ def test_what_each_source_reads_the_preview_and_the_checks_ranges_say_no_section
                                                          {"floor": "2026-09-01", "evidence": "2025-11-30"})), *listed]
     barred = re.compile(r"\b(sections?|brains?|pages?|pin(s|ned)?|bind(s|ing)?|bound)\b", re.IGNORECASE)
     assert not [line for line in lines if barred.search(line)]
+
+
+
+def test_a_passs_last_line_and_the_first_runs_left_out_block_say_no_section_brain_or_page(
+        monkeypatch: Any, capsys: Any) -> None:
+    import io
+    from types import SimpleNamespace
+
+    from cerebro import cli, first_run_list
+    from cerebro.first_run import Listed, Pile, Row
+    from cerebro.output import Printer
+    from cerebro.runner import PassResult
+
+    printer = Printer(io.StringIO(), io.StringIO(), terminal=lambda stream: False)
+    screen = SimpleNamespace(p=printer, broken="", close=lambda lines: set(), shown_keys=set)
+    cli._print_end(screen, PassResult(warnings=["things/a: dropped one: it cites nothing"],
+                                      failed={"things/b": "a model error"}), fails=False)
+    pile = Pile([Listed("things/curator", "things", [Row("p_1", "things/curator", "things", "Alder", "Named.")],
+                        said="Left out 2: 2 named once.")])
+    monkeypatch.setattr(first_run_list, "draw", lambda p: None)
+    cli._checklist(pile)
+    said = [printer.err.getvalue(), capsys.readouterr().out]
+    assert "Check: things/b failed (and 1 more warning above)" in said[0] and "What the curators left out:" in said[1]
+    assert not [line for line in said if re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE)], said

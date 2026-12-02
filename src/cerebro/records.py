@@ -567,8 +567,8 @@ def retract(store: Store, extraction: Extraction | None, caller: Caller, id: str
         if _proposal(store, row.id) is not None:
             raise CerebroError(_partway(id, row.kind, error)) from error
         if what == "fact" and not isinstance(error, NothingStands):  # the facts layer's own error: nothing was filed
-            raise CerebroError(f"retract: the facts layer did not withdraw {id}: {error}. So {id} still stands: "
-                               "retract it again.") from error
+            raise CerebroError(f"retract: {id} still stands: withdrawing it failed ({error}). Retract it "
+                               "again.") from error
         raise
     propose(store, replace(row, applied={"at": at, "withdrew": withdrew}))
     return RetractResult(id, withdrew, row.kind, row.id, stands)
@@ -577,9 +577,8 @@ def retract(store: Store, extraction: Extraction | None, caller: Caller, id: str
 def _partway(id: str, kind: str, error: BaseException) -> str:
     """What a caller is told of a retract that is filed but whose take-back stopped, which the next pass finishes."""
     if kind == "fact.retract":
-        return (f"retract: {id} is retracted, but the facts layer did not withdraw it yet: {error}. The next pass "
-                "withdraws it.")
-    return f"retract: {id} is retracted, but withdrawing what it gave stopped partway: {error}. The next pass " \
+        return f"retract: {id} is retracted, but withdrawing it failed ({error}). The next pass withdraws it."
+    return f"retract: {id} is retracted, but withdrawing what it gave stopped partway ({error}). The next pass " \
            "withdraws the rest."
 
 
@@ -1598,7 +1597,7 @@ def _land(store: Store, extraction: Extraction | None, caller: Caller, entries: 
                   next(iter(result.notes)))
         said = result.notes[by].replace(f", {fact}", "").replace(f"Withdrew {fact}, ", "Withdrew ")
         result.notes[by] = said.replace(f" Withdrew {fact}.", "") + (
-            f" The facts layer kept {fact}: {error}. So {fact} still stands, though {by} is accepted: the next pass "
+            f" Withdrawing {fact} failed ({error}), so it still stands, though {by} is accepted: the next pass "
             "withdraws it.")
     return result
 

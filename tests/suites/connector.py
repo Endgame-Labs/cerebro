@@ -29,7 +29,6 @@ def every_page(connector: Connector, since: str | None = None) -> Listing:
         whole.removed += page.removed
         whole.cursor = page.cursor
         whole.notices = page.notices  # each page says the same of the whole source
-        whole.notes += page.notes
         if not page.more:
             return whole
     raise AssertionError("the listing never ended: the last page must say more is False")

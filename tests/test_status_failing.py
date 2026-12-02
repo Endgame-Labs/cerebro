@@ -281,11 +281,13 @@ def test_every_new_line_in_every_state_says_no_page_section_or_brain(
     store.set_state("failing:reports/weekly:reports/weekly", {"stamp": "s1", "times": 2, "at": "2026-11-19T09:59:30Z"})
     store.set_state("failed:local", ["notes/a.md"])
     spend(store, "2026-11-19T00:05:00Z", "compilation", 60.0)
+    store.append("spend", {"at": "2026-11-19T00:06:00Z", "layer": "compilation", "usd": 0.5, "provider": "typesafe",
+                           "model": "jev-1.13.0", "run": ""})  # a decision's share, which the spent line says
     store.append("mcp-requests", {"at": "2026-11-19T09:00:00Z", "tool": "find", "result": "miss"})
     store.create(Identity("things/gone", "things", "Gone", status="archived"))
     store.create(Identity("reports/week", "reports", "Week", admitted_by=Caller("reports/week", "agent")))
     said = status(monkeypatch, root, store).output + status(monkeypatch, root, store, "--json").output
-    assert not re.search(r"\b(pages?|sections?|brains?)\b", said, re.IGNORECASE), said
+    assert "(decisions $0.50)" in said and not re.search(r"\b(pages?|sections?|brains?)\b", said, re.IGNORECASE), said
 
 
 class CountingStore(MemoryStore):

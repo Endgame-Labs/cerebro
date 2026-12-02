@@ -1356,8 +1356,9 @@ def test_a_pass_finishes_a_retract_whose_take_back_stopped_partway(tmp_path: Pat
         assert len(cerebro.store.rows("proposals", {"id": asked[0]})) == 1  # an app's ask is filed once
         cerebro.decide(you, accept=asked)  # the store keeps it, and the facts layer then keeps the fact
     else:
-        with pytest.raises(CerebroError, match=f"^retract: {target} is retracted, but .*: the disk is full. The next "
-                                               "pass withdraws (it|the rest).$"):
+        stopped = "withdrawing it failed (the disk is full). The next pass withdraws it." if kind == "fact" else \
+            "withdrawing what it gave stopped partway (the disk is full). The next pass withdraws the rest."
+        with pytest.raises(CerebroError, match=re.escape(f"retract: {target} is retracted, but {stopped}")):
             if path == "retract":
                 cerebro.retract(you, target, "wrong")
             else:
@@ -1366,7 +1367,7 @@ def test_a_pass_finishes_a_retract_whose_take_back_stopped_partway(tmp_path: Pat
     assert tried.failed == {f"retract of {target}": "OSError: the disk is full. The next pass tries again."}
     passed = cerebro.run_once()  # the record did not change, and its retract is finished all the same
     notice = f"note/{kept.id}: record {kept.id} was retracted, so the facts read from it are withdrawn" \
-        if kind == "record" else f"fact {target} was retracted, so it no longer stands"
+        if kind == "record" else f"{target} is withdrawn now, as its retract asked"
     assert passed.retracted == 1 and [n for n in passed.notices if "retract" in n] == [notice]
     assert extraction.facts(record=kept.id) == [] and not [n for n in cerebro.run_once().notices if "retract" in n]
 
@@ -1857,16 +1858,3 @@ def test_a_record_an_article_a_curator_admits_mid_pass_has_a_key_of_is_read_befo
     result = cerebro.run_once()
     assert "people/kim-vale" in result.compiled and "Kim Vale sends the plan." in written[-1], (result.skipped, result.warnings, result.notices, result.failed)
 
-
-def test_a_sources_note_is_a_pass_notice_and_its_warning_stays_a_warning(tmp_path: Path) -> None:
-    from cerebro.connector import Listing
-    from cerebro.fakes import FakeConnector, FakeExtraction
-
-    class Noting(FakeConnector):
-        def list(self, since: str | None = None) -> Listing:
-            return replace(super().list(since), notices=["fix this"], notes=["know this"])
-
-    (tmp_path / "settings.yaml").write_text("{}\n")
-    with Cerebro(tmp_path, extraction=FakeExtraction(), connectors=[Noting("crm", [])], trusted=True) as workspace:
-        result = workspace.run_once()
-    assert ("sources/crm: know this" in result.notices, result.warnings) == (True, ["sources/crm: fix this"])
