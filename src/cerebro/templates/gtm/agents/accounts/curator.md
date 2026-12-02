@@ -51,6 +51,10 @@ from, in this order:
 After the line goes the name of the source you fetched it from, so two sources of one kind name a line each. An
 account goes under the first line that finds it, once.
 
+A line says where you found an account, never that it earns one. An account you own, or your reports own, earns a
+proposal as any other does: by the engagement above, or an open deal. Who owns it is no engagement, a date of last
+activity shows none, and an owner's address is never an account's key.
+
 
 A line that says you holds only what you took part in. For from
 calls you attended, ask each Gong source for calls_by_domain with
