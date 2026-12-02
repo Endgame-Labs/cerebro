@@ -85,3 +85,6 @@ What clearly matters first: a call that is recent or coming up, and a call
 of an account with an open deal that closes soon.
 
 Archive a call whose accounts are all gone from the working set.
+
+When you end with left_out, give each line of your mandate that left calls out
+its own reason, such as 2 already found by an earlier line, or 1 a vendor.
