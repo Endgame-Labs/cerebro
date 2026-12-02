@@ -526,7 +526,7 @@ def test_an_org_without_email_message_reads_the_rest_and_says_so_once(org: FakeO
     ids = {r.id for r in every_page(connector).records}
     assert sf_id("00U", 1) in ids and sf_id("02s", 1) not in ids
     assert [n for n in connector.notices if "EmailMessage" in n] == [
-        "salesforce source crm: this org has no EmailMessage object, so emails are not read"]
+        "this org has no EmailMessage object, so emails are not read"]
     org.queries.clear()
     connector.list()
     assert not any("FROM EmailMessage" in q for q in org.queries)
@@ -645,8 +645,8 @@ def test_an_articles_fifteen_character_id_is_named_with_its_own_eighteen_charact
         for who, id, _ in held:
             workspace.store.create(Identity(who, "accounts", who, {"salesforce_id": [id]}))
         notices = workspace.connectors["crm"].list().notices
-    assert notices[-2:] == [f"salesforce source crm: {who} holds salesforce_id {id}, a 15-character id no record "
-                            f"carries: write {full} in its place" for who, id, full in held]
+    assert notices[-2:] == [f"{who} holds salesforce_id {id}, a 15-character id no record carries: write {full} in "
+                            "its place" for who, id, full in held]
 
 
 # -- what a pass lists, in what order, within what window, and how its cursor moves
@@ -965,17 +965,18 @@ def test_an_opportunities_setting_that_does_not_read_is_refused_with_one_line(or
         make(org, source=salesforce_source(opportunities="USD"))
 
 
-def test_an_org_with_one_currency_is_asked_again_without_it_and_says_so_once(org: FakeOrg) -> None:
+def test_an_org_with_one_currency_is_asked_again_without_it_and_says_so_on_its_first_pass_alone(org: FakeOrg) -> None:
     org.refuse = lambda soql: ((400, "INVALID_FIELD", "No such column 'CurrencyIsoCode' on entity 'Opportunity'.")
                                if "CurrencyIsoCode" in soql else None)
-    connector = make(org, source=salesforce_source(opportunities={"default_currency": "EUR"}))
-    listed = every_page(connector)
+    euro = salesforce_source(opportunities={"default_currency": "EUR"})
+    listed = every_page(make(org, source=euro))
     assert {r.fields["currency"] for r in listed.records if r.id.startswith("006")} == {"EUR"}
-    assert [n for n in connector.notices if "one currency" in n] == [(
-        "salesforce source crm: this org has one currency, so every deal's currency is EUR, as "
-        "opportunities.default_currency says")]
+    assert [n for n in listed.notices if "one currency" in n] == [(
+        "this org has one currency, so every deal is labelled EUR, as opportunities.default_currency says: set it "
+        "there if the org uses another")]
     org.queries.clear()
-    assert connector.get(RENEWAL).fields["currency"] == "EUR"
+    later = make(org, source=euro)  # the next pass, which lists from the cursor the first left
+    assert every_page(later, listed.cursor).notices == [] and later.get(RENEWAL).fields["currency"] == "EUR"
     assert org.queries and not any("CurrencyIsoCode" in q for q in org.queries)
 
 

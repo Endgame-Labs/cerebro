@@ -1810,7 +1810,7 @@ def _withdraw_retracted(workspace: Cerebro, record: Record, result: PassResult) 
 
 
 def _leave_no_retract_half_done(workspace: Cerebro, result: PassResult) -> None:
-    """Finish each retract whose take-back stopped partway, and name what each withdrew."""
+    """Finish each retract whose take-back stopped partway, and name each record or fact it took back."""
     withdrawn, failed = finish_retracts(workspace.store, workspace.extraction,  # type: ignore[arg-type]
                                         stamp(workspace.clock()))
     result.failed.update(failed)

@@ -123,6 +123,7 @@ def pieces(dark: bool, plain: bool = False, profile: str = "truecolor") -> str:
     p.line(p.last_line(failed=True, run="cerebro trust .../sample-wiki"))
     p.line(p.last_line())
     p._state.checks.clear()
+    p._state.above = 0
     p.next("cerebro serve --workspace .../sample-wiki")
     p.line(p.last_line())
     return stream.getvalue()

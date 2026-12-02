@@ -126,13 +126,13 @@ def test_on_a_pseudo_terminal_a_pass_draws_one_region_in_place_and_leaves_it_who
     assert "  ✓ notes  articles/things/notes.md  " in last and "  ✓ review  articles/things/review.md  " in last
     assert "  ✗ writer  articles/parts/writer.md  " in last
     assert "    parts/writer: TimeoutError: the stand-in model gave no answer\n" in last
-    # then the end: a table of what the pass did, and the last line, which names what to check; what the region
+    # then the end: a table of what the pass did, and the last line, which counts what to check; what the region
     # showed, as the listing, what was written and the writer's failure, is not said again
     assert last.index("0 in flight") < last.index("Sources checked   1") < last.index("Articles written  2")
     assert "listed    " not in last and "wrote     " not in last and "Done: " not in last
     flat = " ".join(last.split())  # lines broken at a space past the width read as one
-    assert flat.count("the stand-in model gave no answer") == 2  # under its row, and in the last line's Check
-    assert flat.endswith("Done with warnings. Check: parts/writer: TimeoutError: the stand-in model gave no answer")
+    assert flat.count("the stand-in model gave no answer") == 1  # under its row alone
+    assert flat.endswith("Done with warnings. Check: the warning above")
     assert not re.search(r"[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]", last)  # nothing in flight once it ends
 
 

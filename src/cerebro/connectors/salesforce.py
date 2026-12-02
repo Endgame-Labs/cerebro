@@ -813,6 +813,7 @@ class _State:
     seen: dict[str, list[str]] = field(default_factory=dict)
     stamp: str | None = None
     ask: str = ""
+    one_currency: bool = False  # the org refused CurrencyIsoCode, so it has one currency and is not asked for it again
 
 
 @dataclass
@@ -962,7 +963,7 @@ class SalesforceConnector(Connector):
         self.now = now or system_clock
         self.zone = zone  # the workspace's zone, in which a question's days are counted
         self.page_size = max(1, page_size)
-        self.notices: list[str] = []
+        self.notices: list[str] = []  # a pass names the source of each, and an answer names it with `_say`
         self.objects = _mapping(source)
         self.currency = _deal_settings(source)
         self.depth = replace(source.depth(), zone=zone)
@@ -1134,8 +1135,8 @@ class SalesforceConnector(Connector):
                 if self.one_currency or refused.code != "INVALID_FIELD" or CURRENCY not in str(refused):
                     raise
                 self.one_currency = True
-                self.notices.append(self._say(f"this org has one currency, so every deal's currency is "
-                                              f"{self.currency}, as opportunities.default_currency says"))
+                self.notices.append(f"this org has one currency, so every deal is labelled {self.currency}, as "
+                                    "opportunities.default_currency says: set it there if the org uses another")
 
     # -- rows to records
     def _url(self, session: _Session, object: str, id: str) -> str:
@@ -1268,7 +1269,7 @@ class SalesforceConnector(Connector):
                 if object != EMAIL or refused.code != "INVALID_TYPE":
                     raise
                 self.no_email = True
-                self.notices.append(self._say("this org has no EmailMessage object, so emails are not read"))
+                self.notices.append("this org has no EmailMessage object, so emails are not read")
                 continue
             found += self._records(session, object, rows)
         return found
@@ -1354,6 +1355,7 @@ class SalesforceConnector(Connector):
     def list(self, since: str | None = None) -> Listing:
         self._read = {}  # a row read ahead serves the pass that read it alone
         state = self._state(since)
+        self.one_currency = self.one_currency or state.one_currency
         if state.began is None:  # a pass begins: it reads the login the CLI holds now
             self._kept = None
         session = self._session()
@@ -1402,8 +1404,9 @@ class SalesforceConnector(Connector):
             records.append(record)
         # A key matches in any letter case, and two 15-character ids may differ in case alone, so records carry the
         # 18-character form alone, and an article's key in the short form reaches none.
-        short = [self._say(f"{who} holds salesforce_id {a}, a 15-character id no record carries: write {id18(a)} in "
-                           "its place") for a in sorted(handed) if len(a) == 15 and id18(a) for who in self.holders(a)]
+        short = [f"{who} holds salesforce_id {a}, a 15-character id no record carries: write {id18(a)} in its place"
+                 for a in sorted(handed) if len(a) == 15 and id18(a) for who in self.holders(a)]
+        state.one_currency = self.one_currency
         return Listing(records, self._cursor(state), sorted(removed), more, [*self.notices, *short])
 
     # -- a curator's questions
@@ -1517,7 +1520,7 @@ class SalesforceConnector(Connector):
                             "domain": website_domain(_text(row, "Account.Website"))}
             deal.body, deal.links, deal.extract = None, [], ""
             answer.append(deal)
-        return Listing(answer, None, [], len(rows) > limit, list(self.notices))
+        return Listing(answer, None, [], len(rows) > limit, [self._say(line) for line in self.notices])
 
     def _owners(self, session: _Session, owner: str) -> list[str] | None:
         """The users a question reads the records of: the login for me, everyone below it in the reporting tree for
