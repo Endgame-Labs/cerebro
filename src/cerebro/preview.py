@@ -272,8 +272,8 @@ class _Reading:
         self.ranked = False
         self.lookup.rerank = self._unranked if workspace.lookup.rerank is not None else None
         self.lookup.index = SQLiteIndex(self.store if isinstance(self.store, SQLiteStore) else None)
-        decision = workspace.models.get("decision")  # a pass with its key judges a keep line; one with none reads it whole
-        judged = workspace.decider is not None or decision is not None and bool(PROVIDERS[decision.provider].decision_url)
+        decision = workspace.models["decision"]  # a pass with its key judges a keep line; one with none reads it whole
+        judged = workspace.decider is not None or bool(PROVIDERS[decision.provider].decision_url)
         self.judge = _Unjudged(self.store, workspace.clock, decision, workspace.root) if judged else None
         kinds = [kind for app in workspace.apps for kind in app.kinds]
         self.handle = Workspace(self.lookup, self.store, kinds, workspace.clock, mask=workspace.mask_every)
@@ -906,8 +906,8 @@ def _rows_of(reading: _Reading, out: Stale, agent: Agent, articles: list[str], w
 
 def estimate_line(workspace: Cerebro, report: Stale) -> str:
     """What the stale runs of `report` are estimated to cost, as `budget.run_estimate` prices each: what the agent's
-    last run spent, else a guess. Runs all on a plan are priced at what the same tokens cost on its API, labelled as
-    included in the plan. Empty when nothing is stale."""
+    last run spent, else a guess. Runs whose writing and checks are all on a plan are priced at what the same tokens
+    cost on its API, labelled as included in the plan. Empty when nothing is stale."""
     agents = {a.id: a for a in workspace.agents}
     runs = [agents[row.agent] for row in report.rows if row.status == "stale" and row.agent in agents]
     if not runs:
@@ -921,7 +921,8 @@ def estimate_line(workspace: Cerebro, report: Stale) -> str:
     if priced.unpriced:
         return f"estimate  compilation of {counted}: not known, since {priced.unpriced[0]} has no list price"
     guess = ", a guess until a run has spent" if priced.guessed else ""
-    plan = f" ({INCLUDED})" if plans == len(runs) else ""
+    checks = PROVIDERS[workspace.models["decision"].provider].program  # what grounding's checks of each run spend
+    plan = f" ({INCLUDED})" if plans == len(runs) and checks else ""
     return f"estimate  compilation of {counted} about ${priced.usd:.2f}{plan}{guess}"
 
 

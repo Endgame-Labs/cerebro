@@ -2386,8 +2386,8 @@ def refusal(workspace: Cerebro, who: str) -> BudgetSpent | None:
 
 def _usd(workspace: Cerebro, runs: list[Run], checks: float = 0.0) -> str:
     """What the runs cost on their agents' models, as a line says it, and once grounding's `checks` of their text
-    cost anything, what the writing and the checks each cost, at places where the two add up to the whole. Runs whose
-    models are all on a plan say so."""
+    cost anything, what the writing and the checks each cost, at places where the two add up to the whole. Dollars
+    the writing and the checks all spent on a plan say so."""
     total, plan = 0.0, bool(runs)
     for run in runs:
         agent = workspace.agent(run.agent) if hasattr(workspace, "agent") else None
@@ -2395,6 +2395,7 @@ def _usd(workspace: Cerebro, runs: list[Run], checks: float = 0.0) -> str:
         if spec is not None:
             total += cost(spec.provider, spec.model, run.usage)
         plan = plan and spec is not None and bool(PROVIDERS[spec.provider].program)
+    plan = plan and (not checks or bool(PROVIDERS[workspace.models["decision"].provider].program))
     if not checks:
         return f"${total:.4f}" + (f" ({INCLUDED})" if plan else "")
     digits = spend_digits(total + checks, [total, checks], least=4)

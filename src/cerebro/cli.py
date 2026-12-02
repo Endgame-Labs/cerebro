@@ -40,7 +40,7 @@ from . import review as reviewing
 from . import trust as trusting
 from .agent import Agent, refusal_of, refused_ids
 from .app import Cerebro, PassResult
-from .budget import Approval, BudgetSpent, UnpricedModel, approve_line, overage, spend_digits, waits_for
+from .budget import LAYERS, Approval, BudgetSpent, UnpricedModel, approve_line, overage, spend_digits, waits_for
 from .caller import KIND_WORDS, Caller
 from .compile import Compiled, could_not_show, fixed, keep_grounding, left_alone, out_of_working_set, targets
 from .connector import one_line
@@ -1078,9 +1078,7 @@ def status(root: Path | None, as_json: bool) -> None:
         data = workspace.masked(data)
         zone, held_to, routes = zone_of(workspace.settings), workspace.ledger.caps, route_lines(workspace.settings)
         resets = workspace.ledger.day_ends(workspace.clock())
-        plan = {layer for layer, job in (("extraction", "extraction"), ("compilation", "compilation"),
-                                         ("evaluation", "decision"), ("rerank", "decision"))
-                if PROVIDERS[workspace.models[job].provider].program}  # each layer's dollars, by the job it runs on
+        plan = {layer for layer in LAYERS if workspace.ledger.on_plan(workspace.clock(), layer)}
     data["refused"] = list(map(_masking(data["refused"], root), data["refused"]))
     if as_json:
         _print_json(data)
@@ -1174,11 +1172,10 @@ def status(root: Path | None, as_json: bool) -> None:
     decided = spent["decisions"]  # each job's share that went to decision model calls, which count toward it
     digits = max([spend_digits(spent["total"], [spent[layer] for layer in shown]),
                   *(spend_digits(spent[layer], [usd, spent[layer] - usd]) for layer, usd in decided.items())])
-    notes = {layer: ([f"decisions {_money(decided[layer], digits)}"] if layer in decided else [])
-             + ([INCLUDED] if layer in plan else []) for layer in shown}
     layers = [f"{layer} {_money(spent[layer], digits)}" + (f" of {_money(caps[layer])}" if caps[layer] is not None
                                                             else "")
-              + (f" ({', '.join(notes[layer])})" if notes[layer] else "") for layer in shown]
+              + (f" (decisions {_money(decided[layer], digits)})" if layer in decided else f" ({INCLUDED})"
+                 if layer in plan else "") for layer in shown]  # decision models' calls are never on a plan
     _echo(f"spent     today {_money(spent['total'], digits)}: {', '.join(layers)}. Daily budgets reset at "
           f"{resets:%H:%M %Z}.")
     for name in data["missing_keys"]:

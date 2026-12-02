@@ -20,7 +20,8 @@ from cerebro.agent import Agent, Budget
 from cerebro.article import Identity
 from cerebro.cli import main
 from cerebro.evidence import Evidence
-from cerebro.fakes import FakeConnector, FakeExtraction, ScriptedRun
+from cerebro.fakes import FakeConnector, FakeDecider, FakeExtraction, ScriptedRun
+from cerebro.models import Decision, TokenCount
 from cerebro.preview import NOT_KNOWN, UNREAD_SOURCES, UNTOLD
 from cerebro.run import AgentRun, Run, instructions, opening
 from cerebro.shown import shown
@@ -218,20 +219,32 @@ def test_compile_dry_run_says_what_is_stale_and_writes_nothing(tmp_path: Path, m
         "Nothing stale: 3 agent runs fresh, 1 not due. Nothing was run or written.", UNREAD_SOURCES]
 
 
-def test_a_plans_dollars_are_priced_at_the_apis_list_prices_and_said_to_be_included_in_it(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+class Checks(FakeDecider):
+    """Backs every sentence, at what a real call's tokens cost."""
+
+    def decide(self, state: Any, questions: dict[str, Any]) -> Decision:
+        return replace(super().decide(state, questions), usage=TokenCount(input_tokens=1000, output_tokens=10))
+
+
+@pytest.mark.parametrize("decision", ["claude-code", "typesafe"])
+def test_a_plans_dollars_are_priced_at_the_apis_list_prices_and_said_to_be_included_in_it_only_when_all_are(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, decision: str) -> None:
     plan = "models:\n" + "".join(f"  {job}: {{ provider: {on}, model: {model} }}\n" for job, on, model in (
-        ("extraction", "fireworks", "glm-5p3-flash"), ("decision", "typesafe", "jev-1.13.0"),
+        ("extraction", "fireworks", "glm-5p3-flash"),
+        ("decision", decision, "claude-haiku-5-5" if decision == "claude-code" else "jev-1.13.0"),
         ("compilation", "claude-code", "claude-opus-5-5")))
-    w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."), settings=plan)
+    w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."), settings=plan, decider=Checks())
+    included = " (included in plan)" if decision == "claude-code" else ""  # checks on an API are not in the plan
     dry = w.run("compile", "--dry-run", "--article", "things/beta")
-    assert dry.output.splitlines()[1] == ("estimate  compilation of 1 run about $0.04 (included in plan), a guess "
-                                          "until a run has spent"), dry.output
+    assert dry.output.splitlines()[1] == (f"estimate  compilation of 1 run about $0.04{included}, a guess until a run "
+                                          "has spent"), dry.output
     w.model = Records(w.hands, tmp_path)
-    ran = w.run("serve", "--once", "--plain").output
-    assert "ran       things/article on things/beta: wrote articles/things/beta.md, $0.0000 (included in plan)" in ran
+    ran = next(line for line in w.run("serve", "--once", "--plain").output.splitlines() if "on things/beta:" in line)
+    assert re.fullmatch(rf"ran       things/article on things/beta: wrote articles/things/beta.md, \$[\d.]+ "
+                        rf"\(writing \$0\.0+, checks \$[\d.]+{', included in plan' if included else ''}\)", ran), ran
     spent = next(line for line in w.run("status").output.splitlines() if line.startswith("spent"))
-    assert re.search(r": extraction \$[\d.]+, compilation \$[\d.]+ \(included in plan\)\. Daily", spent), spent
+    assert re.search(rf": extraction \$[\d.]+, compilation \$[\d.]+( \(decisions \$[\d.]+\))?{re.escape(included)}\. "
+                     "Daily", spent), spent
 
 
 def test_compile_dry_run_heeds_an_agents_cooldown_unless_the_article_is_named(tmp_path: Path,

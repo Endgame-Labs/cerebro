@@ -189,13 +189,16 @@ def test_the_spent_line_shows_what_decisions_cost_of_each_job_that_asked_them_an
         "spent     today $17.98: extraction $6.46 of $50.00 (decisions $4.08), compilation $11.52 of $50.00. ")
     data = json.loads(status(monkeypatch, root, store, "--json").output)["spent_today"]
     assert (data["extraction"], data["decisions"]) == (6.46, {"extraction": 4.08})  # a writer named rune decides none
-    plan = lay_out_workspace(tmp_path / "plan", MODELS.replace("fireworks, model: made-up-8", "claude-code, model: "
-                                                               "claude-opus-5-5"))
-    store.append("spend", {"at": "2026-11-19T00:07:00Z", "layer": "compilation", "usd": 0.5, "provider": "typesafe",
-                           "model": "jev-1.13.0", "run": ""})
-    lines = status(monkeypatch, plan, store).output.splitlines()
-    assert ", compilation $12.02 (decisions $0.50, included in plan). " in next(
-        line for line in lines if line.startswith("spent     "))
+    plan = MemoryStore()  # each compilation call on a plan, and extraction's beside a decision model's on an API
+    for layer, provider, model, usd in (("compilation", "claude-code", "claude-opus-5-5", 0.4),
+                                        ("compilation", "claude-code", "claude-haiku-5-5", 0.1),
+                                        ("extraction", "claude-code", "claude-haiku-5-5", 0.2),
+                                        ("extraction", "typesafe", "jev-1.13.0", 0.05)):
+        plan.append("spend", {"at": "2026-11-19T00:07:00Z", "layer": layer, "usd": usd, "provider": provider,
+                              "model": model, "run": ""})
+    assert next(line for line in status(monkeypatch, root, plan).output.splitlines() if line.startswith("spent")) \
+        .startswith("spent     today $0.75: extraction $0.25 of $50.00 (decisions $0.05), compilation $0.50 of $50.00 "
+                    "(included in plan). ")
 
 
 MODELS = ("models:\n  extraction: { provider: fireworks, model: glm-5p3-flash }\n  decision: { provider: typesafe, "

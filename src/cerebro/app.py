@@ -870,8 +870,8 @@ class Cerebro:
         key = self.model_key(spec)
         if not key():
             self.notices.append(f"models.decision has no key: {spec.key_name} is not in the secrets store and "
-                                f"{spec.variable} is not set, so grounding scores no sentence: set the key, or name a "
-                                "decision model")
+                                f"{spec.variable} is not set, so grounding scores no sentence: set the key, or name "
+                                "another decision model")
             return None
         if PROVIDERS[spec.provider].decision_url:
             return HttpDecider(spec, key=key, route=self.gateway.route(spec.provider), mask=self.mask_quoted)
@@ -1313,7 +1313,7 @@ class Cerebro:
         asked = read_rerank(self.settings)
         on = self.lookup.rerank is not None and asked.on
         return {"asked": asked.on, "on": on, "top": asked.top,
-                "model": self.models["decision"].model if on and self.models.get("decision") else ""}
+                "model": self.models["decision"].model if on else ""}
 
     def _missing_logins(self) -> list[str]:
         """The sources whose kind needs a login that the secrets store does not hold, which `cerebro connect` gets."""

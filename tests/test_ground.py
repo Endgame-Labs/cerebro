@@ -212,6 +212,9 @@ def test_a_sentence_left_unscored_lands_marked_with_why_and_the_article_defines_
     defined = [line for line in landed.splitlines() if line.startswith("[^")]
     assert [line.split(":")[0] for line in defined] == ["[^unscored-no-model]", "[^unscored-cap]"]
     assert all(line.endswith("run `cerebro agents run things/article things/alder`.") for line in defined)
+    assert defined[0] == ("[^unscored-no-model]: Not checked against its facts: the decision model has no key. `cerebro "
+                          "status` names it: set it with `cerebro secrets set`, or name another model under "
+                          "`models.decision`, then run `cerebro agents run things/article things/alder`.")
     assert editor(FakeDecider()).marked(landed).rstrip() == f"{text} {text}"  # a mark a later score does not call for comes off
 
 

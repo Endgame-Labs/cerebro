@@ -1294,10 +1294,11 @@ def test_what_a_workspace_on_a_plan_says_of_its_program_keys_cost_and_limit_says
     import datetime
     import subprocess
 
-    from test_try_first import Workspace, note
+    from test_try_first import Records, Workspace, note
 
-    from cerebro import subscription
+    from cerebro import guided, subscription
     from cerebro.budget import CallRefused
+    from cerebro.fakes import FakeDecider
     from cerebro.gateway import Gateway
     from cerebro.models import ModelSpec
 
@@ -1322,10 +1323,14 @@ def test_what_a_workspace_on_a_plan_says_of_its_program_keys_cost_and_limit_says
     for n, settings in enumerate(("{}\n", ("models:\n  extraction: { provider: claude-code, model: claude-haiku-5-5 }\n"
                                          "  decision: { provider: claude-code, model: claude-haiku-5-5 }\n"
                                          "  compilation: { provider: claude-code, model: claude-opus-5-5 }\n"))):
-        w = Workspace(tmp_path / f"try{n}", monkeypatch, note("n1", "The launch moved."), settings=settings)
+        w = Workspace(tmp_path / f"try{n}", monkeypatch, note("n1", "The launch moved."), settings=settings,
+                      decider=FakeDecider())
         lines += [line for line in w.run("compile", "--dry-run").output.splitlines() if line.startswith("estimate")]
+        w.model = Records(w.hands, tmp_path)
+        lines += [line for line in w.run("serve", "--once", "--plain").output.splitlines() if line.startswith("ran")]
         lines += [line for line in w.run("status").output.splitlines() if line.startswith("spent")]
-    assert len([line for line in lines if "(included in plan)" in line]) == 2 and len(lines) >= 9, lines
+    lines.append(guided._price(ModelSpec("codex", "gpt-6-luna")))  # the model picker's
+    assert len([line for line in lines if "(included in plan)" in line]) >= 5 and len(lines) >= 12, lines
     for line in lines:
         assert not WORDS.search(line) and not re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE), line
 
