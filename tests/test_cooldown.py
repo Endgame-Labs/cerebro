@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -94,17 +95,40 @@ def test_with_no_setting_new_evidence_waits_four_hours_after_a_writers_last_run(
     assert cerebro.run_once(scheduled=True).compiled == ["things/first"]
 
 
-def test_under_serve_a_curator_that_new_evidence_alone_wakes_waits_four_hours_and_its_edited_file_does_not(
+CURATOR = "---\nevidence:\n  - query: { from: facts, source: notes }\n---\n\nKeep the things.\n"
+
+
+def test_under_serve_a_curator_that_new_evidence_alone_wakes_waits_four_hours_and_an_edited_workspace_md_does_not(
         tmp_path: Path) -> None:
-    curator = tmp_path / "agents" / "things" / "curator.md"
-    curator.parent.mkdir(parents=True)
-    curator.write_text("---\nevidence:\n  - query: { from: facts, source: notes }\n---\n\nKeep the things.\n")
+    (tmp_path / "agents" / "things").mkdir(parents=True)
+    (tmp_path / "agents" / "things" / "curator.md").write_text(CURATOR)
     cerebro, _, _ = started(tmp_path, run=lambda prompt: {} if "Keep the things" in prompt else cited(prompt))
     held = cerebro.run_once(scheduled=True)
     assert held.skipped["things/curator"] == "cooling down: new evidence waits until 2026-11-17 13:00, cooldown 4h"
-    curator.write_text(curator.read_text().replace("Keep the things.", "Keep the things and their dates."))
-    cerebro.agents_read()
-    assert [run.agent for run in cerebro.run_once(scheduled=True).runs] == ["things/curator"]
+    (tmp_path / "workspace.md").write_text("We make garden tools.\n")
+    assert "things/curator" in [run.agent for run in cerebro.run_once(scheduled=True).runs]
+
+
+def test_under_serve_a_curator_whose_run_failed_tries_again_after_its_short_wait_not_its_cooldown(
+        tmp_path: Path) -> None:
+    class FailsOnce(ScriptedRun):  # the curator's first run comes back failed, as a server error's does
+        def run(self, agent: Any, evidence: Any, tools: Any, budget: Any) -> Any:
+            done = super().run(agent, evidence, tools, budget)
+            if agent.role == "curator" and not failed:
+                failed.append(agent.id)
+                done.status, done.note = "failed", "the model went away"
+            return done
+
+    failed: list[str] = []
+    hands = Hands(datetime(2026, 11, 17, 9, tzinfo=UTC))
+    (tmp_path / "agents" / "things").mkdir(parents=True)
+    (tmp_path / "agents" / "things" / "curator.md").write_text(CURATOR)
+    cerebro, notes = workspace(tmp_path, hands)
+    cerebro.agent_run = FailsOnce(lambda prompt: {} if "Keep the things" in prompt else cited(prompt), clock=hands)
+    assert "things/curator" in cerebro.run_once(scheduled=True).failed
+    notes.add(replace(note("n1", "A later note."), at="2026-11-17T09:00:30Z"))
+    hands.move(minutes=1)
+    assert "things/curator" in [run.agent for run in cerebro.run_once(scheduled=True).runs]
 
 
 def test_a_read_says_the_article_is_behind_its_facts_while_its_writer_cools_down(tmp_path: Path) -> None:

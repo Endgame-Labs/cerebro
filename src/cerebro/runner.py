@@ -612,8 +612,9 @@ def _at_once(workspace: Cerebro, agent: Agent, article_id: str, mark: dict[str, 
     `mark`: the article's first build, a change to the agent's file or a subagent's, a change to `workspace.md` or an
     ejected prompt, an instruction on the article that another than the agent decided, or a fact its text cites that
     was retracted, or that stood at that run and no longer stands. Each counts once, against the run that took it in,
-    since that run moves the mark: a fact retracted while the run was under way stood at none, and still counts."""
-    if not written(workspace, agent, article_id):
+    since that run moves the mark: a fact retracted while the run was under way stood at none, and still counts. A
+    curator, on its collection, writes nothing there: its mark alone says it ran."""
+    if agent.role != "curator" and not written(workspace, agent, article_id):
         return "its first build"
     if mark.get("file") != _file_stamp(workspace, agent):
         return "its agent file changed"
@@ -646,19 +647,13 @@ def _hold(workspace: Cerebro, agent: Agent, article: str, cadence: bool = True) 
         ran = _when(mark.get("ran"))
         if ran is None or _at_once(workspace, agent, article, mark):
             return ""
-        return _cooling(workspace, agent, ran, cadence)
+        seconds, said = cooldown(workspace, agent, cadence)
+        until = ran + timedelta(seconds=seconds)
+        if not seconds or workspace.clock() >= until:
+            return ""
+        return f"{COOLING}new evidence waits until {until.astimezone(zone_of(workspace.settings)):%Y-%m-%d %H:%M}, " \
+               f"cooldown {said}"
     return hold
-
-
-def _cooling(workspace: Cerebro, agent: Agent, ran: datetime, cadence: bool = True) -> str:
-    """Why new evidence waits for `agent`, whose last run began at `ran`: its cooldown has not passed. Empty once it
-    has, or with none."""
-    seconds, said = cooldown(workspace, agent, cadence)
-    until = ran + timedelta(seconds=seconds)
-    if not seconds or workspace.clock() >= until:
-        return ""
-    return f"{COOLING}new evidence waits until {until.astimezone(zone_of(workspace.settings)):%Y-%m-%d %H:%M}, " \
-           f"cooldown {said}"
 
 
 WAITS = "waits:"  # + an agent's id: its runs that wait after a failure or a stop at its budget, by article
@@ -1230,13 +1225,12 @@ def curators_due(workspace: Cerebro, result: PassResult, served: bool = False) -
     woken = {agent.id for agent in curators if _beat(workspace, agent).again or new_yes(workspace.store, agent)}
     now, zone = workspace.clock(), zone_of(workspace.settings)
     for agent in curators:  # a scheduled run does not wait, as a writer's does not
-        beat, older = _beat(workspace, agent), bool(_older(workspace, agent))
-        word, _, held = _wake(agent, beat, older, now, zone)
+        word, _, held = _wake(agent, _beat(workspace, agent), bool(_older(workspace, agent)), now, zone)
         if agent.id in listed or word is not None or held:
             continue
-        ran = _when(beat.ran)  # its first run, its edited file and a caller's yes run it at once
-        cools = served and not older and agent.id not in woken and ran is not None
-        if why := waits_after(workspace, agent, agent.target) or (_cooling(workspace, agent, ran) if cools else ""):
+        # new evidence alone waits out its cooldown, as a writer's does, and a caller's yes runs it at once
+        if why := waits_after(workspace, agent, agent.target) or (
+                "" if agent.id in woken else _hold(workspace, agent, agent.target, served)()):
             listed[agent.id] = []
             result.skipped[agent.id] = why
     return _due(workspace, [agent for agent in curators if agent.id not in listed], result, woken)
@@ -1308,8 +1302,12 @@ def _curate_due(workspace: Cerebro, due: list[tuple[Agent, str | None]], result:
             _again(workspace, agent, curated)
         if word is None and spends and not why and curated is not None and curated.run is not None:
             word = next((w for w in agent.heartbeat if w in SCHEDULES), None)
-        # a run that did not fail, or a skip that found nothing moved since the last, read its files as they are
-        _ran(workspace, agent, word, curated.run if curated else None, bool(why), began, None if why else [agent.target])
+        # a run that did not fail moves its mark, from which its cooldown counts; a skip that found nothing moved since
+        # the last read its files as they are, and keeps the mark's time
+        run = curated.run if curated else None
+        _ran(workspace, agent, word, run, bool(why), began, [agent.target] if run is not None and not why else None)
+        if run is None and not why:
+            _read_on(workspace, agent, [agent.target])
 
 
 def _again(workspace: Cerebro, agent: Agent, curated: Any) -> None:
