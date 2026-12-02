@@ -1123,23 +1123,6 @@ def test_a_long_read_gives_way_to_compile_and_the_next_pass_under_serve_reads_on
     assert cerebro.connectors["notes"].inner.asked == 1
 
 
-def test_what_an_articles_lines_reach_by_its_keys_is_read_first_then_the_rest_each_the_newest_first(
-        tmp_path: Path) -> None:
-    class Ordered(FakeExtraction):
-        def extract(self, record: Record) -> Any:
-            order.append(record.id)
-            return super().extract(record)
-
-    order: list[str] = []
-    dated = {"keyed-old": ("2026-11-10", WEEKLY), "other-new": ("2026-11-15", {}), "keyed-new": ("2026-11-12", WEEKLY),
-             "other-old": ("2026-11-11", {})}
-    notes = FakeConnector("notes", [Record(id=id, source="notes", revision="1", at=at, body=f"Note {id}.", keys=keys)
-                                    for id, (at, keys) in dated.items()], ingest=("all",))
-    cerebro = workspace(tmp_path, "[change]", Ordered(), notes, Hands(datetime(2026, 11, 17, 9, tzinfo=UTC)),
-                        line="query: { from: facts, source: notes, about: this }")
-    cerebro.run_once(agents=False)
-    assert order == ["keyed-new", "keyed-old", "other-new", "other-old"]
-
 
 def test_a_record_left_unread_that_its_source_no_longer_holds_is_gone_not_failed(tmp_path: Path) -> None:
     cerebro = workspace(tmp_path, "[change]", FakeExtraction(), clock=Hands(datetime(2026, 11, 18, 9, tzinfo=UTC)))

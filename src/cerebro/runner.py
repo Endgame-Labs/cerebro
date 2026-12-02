@@ -1484,14 +1484,10 @@ class _Early:
 def queue_of(workspace: Cerebro, sources: list[_Listed], reach: Reach) -> tuple[Iterator[tuple[Record, _Listed]],
                                                                                  dict[str, tuple[int, int]],
                                                                                  dict[str, set[str]]]:
-    """Every source's records as one stream, those `reach.keyed` says a keyed line reaches first, then the rest, each
-    the newest first and an undated one last: those it listed and those kept unread since, but for those its listing
-    says are gone and those older than its depth reaches. With how many records of each source `reach` reads, and how
-    many of those are read with their text, and the ids of its rows past its depth."""
-
-    def place(pair: tuple[Record, _Listed]) -> tuple[bool, str]:
-        return reach.keyed(pair[0]), utc_text(pair[0].at)
-
+    """Every source's records as one stream, newest first, an undated one last: those it listed and those kept unread
+    since, but for those its listing says are gone and those older than its depth reaches. With how many records of
+    each source `reach` reads, and how many of those are read with their text, and the ids of its rows past its
+    depth."""
     now, streams, totals, aged = workspace.clock(), [], {}, {}
     for listed in sources:
         name, fresh = listed.connector.name, {record.id for record in listed.records} | set(listed.removed)
@@ -1505,9 +1501,9 @@ def queue_of(workspace: Cerebro, sources: list[_Listed], reach: Reach) -> tuple[
                 read.append(record.extract != "records")
         read += [record.extract != "records" for record in listed.records if reach.reads(record)]
         totals[name] = (len(read), sum(read))
-        streams += [*(_rows(workspace, listed, fresh | aged[name], reach, keyed) for keyed in (True, False)),
-                    sorted(((record, listed) for record in listed.records), key=place, reverse=True)]
-    return heapq.merge(*streams, key=place, reverse=True), totals, aged
+        streams += [_rows(workspace, listed, fresh | aged[name]),
+                    sorted(((record, listed) for record in listed.records), key=_newest, reverse=True)]
+    return heapq.merge(*streams, key=_newest, reverse=True), totals, aged
 
 
 def _unlisted_own(workspace: Cerebro, sources: list[_Listed], reach: Reach, result: PassResult) -> None:
@@ -1538,13 +1534,16 @@ def _unlisted_own(workspace: Cerebro, sources: list[_Listed], reach: Reach, resu
                 result.failed[f"sources/{name}/{value}"] = f"{type(error).__name__}: {error}"
 
 
-def _rows(workspace: Cerebro, listed: _Listed, skip: set[str], reach: Reach,
-          keyed: bool) -> Iterator[tuple[Record, _Listed]]:
-    """A source's unread rows but those in `skip`, those a keyed line reaches or the rest, as `keyed` says, newest
-    first, read a page at a time as the queue reaches them."""
+def _rows(workspace: Cerebro, listed: _Listed, skip: set[str]) -> Iterator[tuple[Record, _Listed]]:
+    """A source's unread rows but those in `skip`, newest first, read a page at a time as the queue reaches them."""
     for record in workspace.store.unread(listed.connector.name):
-        if record.id not in skip and reach.keyed(record) == keyed:
+        if record.id not in skip:
             yield record, listed
+
+
+def _newest(pair: tuple[Record, _Listed]) -> str:
+    """Where a record stands in the queue: by its own time, the newest first, and an undated one last."""
+    return utc_text(pair[0].at)
 
 
 SAID_EVERY = timedelta(minutes=1)  # how often a read under way says how far it is, as a plain line
