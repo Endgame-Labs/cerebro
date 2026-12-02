@@ -887,9 +887,11 @@ def test_a_header_line_whose_word_holds_a_value_stays_in_the_text_and_the_header
                                       "The door moved.")
 
 
-def test_a_person_named_in_a_header_line_keeps_the_address_written_beside_the_name_in_the_files_rows(
+def test_a_person_named_in_a_header_line_keeps_the_address_written_beside_the_name_and_yours_is_marked_in_the_files_rows(
         root: Path) -> None:
     from cerebro.connector import Ours
+    from cerebro.fetch import fetch_tool
+    from cerebro.held import OWN_SIDE
 
     for path, text in {"notes/one.md": "Project: Apollo\nCrew: Lee Park <lee@cedar.example>, Ada Vo, Kim Vale "
                                        "<kim@ours.example>\n\nKickoff.\n",
@@ -904,6 +906,10 @@ def test_a_person_named_in_a_header_line_keeps_the_address_written_beside_the_na
     assert rows["Lee Park, Kim Vale"].fields["written"] == [
         "Lee Park <lee@cedar.example>, Ada Vo, Kim Vale <kim@ours.example>"]  # the line as the file writes it
     assert "written" not in rows["Ada Vo"].fields  # a line of names alone is its key as written
+    fetch = fetch_tool({"local": connector})
+    for params in ({"each": "crew", "with": "project"}, {"with": "crew"}):  # a row of the line, and of its file
+        marked = [row["fields"].get(OWN_SIDE) for row in fetch(source="local", question="files", params=params)["rows"]]
+        assert len(marked) == 2 and [names for names in marked if names] == [["Kim Vale"]], params
 
 
 def test_a_note_headed_by_a_line_carries_its_key_and_is_not_named_by_it(root: Path) -> None:

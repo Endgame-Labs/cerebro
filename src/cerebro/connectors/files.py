@@ -1282,7 +1282,7 @@ class FilesConnector(Connector):
         answer = [Record(id=row["name"], source=self.name, revision="", keys={each: [row["name"]]},
                          fields={"name": row["name"], **({with_: row["with"]} if with_ else {}),
                                  **({"written": row["written"]} if row["written"] else {}),
-                                 "files": len(row["files"]),
+                                 **self._own(row["written"]), "files": len(row["files"]),
                                  "first": min(row["dates"], default=""), "last": max(row["dates"], default="")})
                   for row in rows[:limit]]
         return Listing(answer, None, [], len(rows) > limit, [])
@@ -1299,8 +1299,13 @@ class FilesConnector(Connector):
             written = [w for v in values if (w := self._written.get(record.id, {}).get(with_, {}).get(v))]
             answer.append(Record(id=record.id, source=self.name, revision="", fields={
                 **({with_: values} if with_ else {}), **({"written": written} if written else {}),
-                "date": (record.at or "")[:10]}))
+                **self._own(written), "date": (record.at or "")[:10]}))
         return Listing(answer, None, [], len(found) > limit, [])
+
+    def _own(self, written: list[str]) -> dict[str, list[str]]:
+        """The people the written lines name at your own addresses or domains, under `ours` as a record has them."""
+        own = list(dict.fromkeys(name for line in written for name in (parties(line, self.ours) or ("", [], []))[2]))
+        return {"ours": own} if own else {}
 
     def get(self, id: str) -> Record:
         """One record whole, read again from where the last read found it, or from a new read of every file when

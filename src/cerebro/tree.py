@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from .errors import CerebroError
+from .held import OWN_SIDE
 from .identity import follow
 from .shown import shown
 
@@ -114,6 +115,8 @@ def _data(found: list[list[Row]]) -> list[dict[str, Any]]:
             one["keys"] = keys
         if linked := list(dict.fromkeys(p for row in item for p in row.linked)):
             one["linked"] = linked
+        if any(row.own for row in item):
+            one[OWN_SIDE] = True
         one["proposals"] = [{"by": row.agent, "reason": row.reason[:REASON_CAP]} for row in item]
         out.append(one)
     return out
