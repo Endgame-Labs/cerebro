@@ -619,6 +619,15 @@ def test_an_email_logged_as_html_reads_as_its_text() -> None:
     assert record_text("EmailMessage", {"TextBody": body}).endswith(want)
 
 
+@pytest.mark.parametrize(("body", "want"), [
+    ("<table><tr><td>Seats</td><td>40</td></tr></table><span>We start on 2 March.</span>",
+     "Seats 40\nWe start on 2 March."),
+    ("Each line ends in a <br> tag, and a block opens with <div.\nWe start on 2 March.",
+     "Each line ends in a <br> tag, and a block opens with <div.\nWe start on 2 March.")])
+def test_an_emails_body_reads_as_html_only_when_it_is_html(body: str, want: str) -> None:
+    assert record_text("EmailMessage", {"TextBody": body}) == f"\n{want}\n"
+
+
 def test_an_id_of_fifteen_characters_finds_its_record(connector: SalesforceConnector) -> None:
     assert connector.get("001000000000001").id == ACME
 
