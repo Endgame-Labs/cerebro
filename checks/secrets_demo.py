@@ -50,7 +50,7 @@ def opened(dark: bool | None) -> list[str]:
     else:
         p = Printer(drawn, drawn, terminal=lambda stream: True, dark=dark, width=lambda: WIDTH,
                     getenv=lambda name: {"COLORTERM": "truecolor"}.get(name))
-    keys.view(guided.TerminalScreen(p, drawn.write), "Anthropic", "Pasted contents are not shown and are stored in "
+    keys.view(guided.TerminalScreen(p, drawn.write), "anthropic", "Pasted contents are not shown and are stored in "
               "a file only your user can read.", drawn=True)
     return drawn.getvalue().split("\n")[:-1]
 

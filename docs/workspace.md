@@ -187,8 +187,14 @@ Cerebro keeps keys in a secrets store outside the folder: your system keychain w
 | A source's login | `cerebro connect <source>`, which checks it first |
 | Anything else | `cerebro secrets set <name>` |
 
-Make a Fireworks key in the [API keys settings](https://app.fireworks.ai/settings/users/api-keys) of the Fireworks console.
-Make a Typesafe key in the [Typesafe console](https://console.typesafe.ai/keys).
+Make each model key in its provider's console:
+
+| Provider | Make a key at |
+|---|---|
+| Fireworks | [app.fireworks.ai/settings/users/api-keys](https://app.fireworks.ai/settings/users/api-keys) |
+| Typesafe | [console.typesafe.ai/keys](https://console.typesafe.ai/keys) |
+| OpenAI | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) |
+| Anthropic | [platform.claude.com/settings/keys](https://platform.claude.com/settings/keys) |
 
 `cerebro secrets list` shows the names kept, never the values. A key in your environment, such as `FIREWORKS_API_KEY`, works too. Cerebro masks every stored value in everything it keeps, logs or sends to a model.
 

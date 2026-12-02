@@ -131,7 +131,7 @@ def test_at_a_plain_terminal_it_asks_for_names_then_each_key_hidden_proves_it_an
                                  "Set which? Names, with commas [Enter to skip]: nope\n"
                                  "          nope is not one of fireworks, typesafe\n"
                                  "Set which? Names, with commas [Enter to skip]: Fireworks\n"), got.output
-    assert ("\nFireworks\nMake a key in the API keys settings of the Fireworks console and paste it below.\n"
+    assert ("\nFireworks\nGet a key at https://app.fireworks.ai/settings/users/api-keys and paste it here.\n"
             "Pasted contents are not shown and are stored in a file only your user can read.\n"
             "Fireworks API key [Enter to skip]: \n"
             "[ok] Fireworks connection verified, key added to secrets store\n"
@@ -541,7 +541,7 @@ def test_a_providers_view_is_styled_drawn_apart_and_gone_once_its_key_is_given(t
         (b" move", 2, b"\r"), (b"Fireworks API key", 1, b"made-up-one\r", 0.5),
         (b"connection verified", 2, b"\x1b[B\r", 0.5), (b"Typesafe API key", 1, b"made-up-two\r", 0.5),
         (b"connection verified", 4, ESC, 0.5)))
-    views = [at for at in range(len(got)) if got.startswith(b"paste it below", at)]
+    views = [at for at in range(len(got)) if got.startswith(b"paste it here", at)]
     assert len(views) == 2, got[-800:]
     on, off = got.find(ALT_ON), got.rfind(ALT_OFF)
     for at in views:  # the lobby and each view on the alternate screen, each view from a cleared screen
@@ -550,7 +550,8 @@ def test_a_providers_view_is_styled_drawn_apart_and_gone_once_its_key_is_given(t
         assert b" submit" in got[at:] and b" back" in got[at:]  # its prompt's legend
     view = got[got.rfind(b"\x1b[2J", 0, views[0]):views[0]]
     assert b"\x1b[1m" in view or b";1m" in view or b"\x1b[" in view.split(b"Fireworks")[0][-12:]  # styled heading
-    assert b"API keys settings" in view and view.split(b"API keys settings")[0].endswith(b"m")  # in the accent
+    page = b"https://app.fireworks.ai/settings/users/api-keys"  # where a Fireworks key is made, in the accent
+    assert page in view and view.split(page)[0].endswith(b"m")
     assert got.rfind(ALT_ON) < got.rfind(ALT_OFF)  # the main screen is back at the end
     assert kept(root) == ["fireworks", "typesafe"]
 

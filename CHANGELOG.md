@@ -5,6 +5,7 @@ What changed in each release, newest first.
 ## 0.1.7 (unreleased)
 
 - **Once the day's compilation budget is spent, an article you ask for waits until midnight.** `cerebro agents run` and `cerebro compile --article` now take `--approve-overage`, which approves one named article's run past the day's budget, and each agent in it still stops at its own budget. Its spend counts as usual, and `status` shows the day's spend past the cap. Without the flag, a run the budget holds ends with the command that approves it, so you can finish a run the budget cut short, which no pass does for a `manual` agent.
+- **The keys screen does not say where to make a key.** Each provider's view in `init` and `cerebro secrets` now links where you make its key, as `Get a key at https://platform.openai.com/api-keys and paste it here.`, for Fireworks, Typesafe, OpenAI and Anthropic. The workspace docs list the four links too.
 
 ## 0.1.6
 

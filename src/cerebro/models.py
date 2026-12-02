@@ -69,22 +69,27 @@ class DecisionTooLarge(DecisionError):
 @dataclass(frozen=True)
 class Provider:
     """A provider: its name, the URL of its decision API if it has one, the environment variable that may hold its
-    key, and the jobs it can run. Its key is kept in the secrets store under its name."""
+    key, the jobs it can run, and the page where a person makes its key. Its key is kept in the secrets store under
+    its name."""
 
     name: str
     label: str
     variable: str
     jobs: tuple[str, ...]
+    keys_url: str
     decision_url: str = ""
 
 
 PROVIDERS: dict[str, Provider] = {
-    "fireworks": Provider("fireworks", "Fireworks", "FIREWORKS_API_KEY",
-                          JOBS, "https://api.fireworks.ai/inference/v1/systemone"),
-    "openai": Provider("openai", "OpenAI", "OPENAI_API_KEY", ("extraction", "compilation")),
+    "fireworks": Provider("fireworks", "Fireworks", "FIREWORKS_API_KEY", JOBS,
+                          "https://app.fireworks.ai/settings/users/api-keys",
+                          "https://api.fireworks.ai/inference/v1/systemone"),
+    "openai": Provider("openai", "OpenAI", "OPENAI_API_KEY", ("extraction", "compilation"),
+                       "https://platform.openai.com/api-keys"),
     # extraction runs through Factoid, which has no Anthropic provider
-    "anthropic": Provider("anthropic", "Anthropic", "ANTHROPIC_API_KEY", ("compilation",)),
-    "typesafe": Provider("typesafe", "Typesafe", "TYPESAFE_API_KEY", ("decision",),
+    "anthropic": Provider("anthropic", "Anthropic", "ANTHROPIC_API_KEY", ("compilation",),
+                          "https://platform.claude.com/settings/keys"),
+    "typesafe": Provider("typesafe", "Typesafe", "TYPESAFE_API_KEY", ("decision",), "https://console.typesafe.ai/keys",
                          "https://api.typesafe.ai/v1/systemone"),
 }
 
