@@ -11,7 +11,6 @@ by a made-up helper
 
       [x] Larkspur Mills
           Named once on 2026-09-18, nothing since.
-
 >   [x] ▾ from the files source  (local)
       [x] Harbor Row 1
       [x] Harbor Row 2
@@ -21,7 +20,8 @@ by a made-up helper
       [x] Harbor Row 6
       [x] Harbor Row 7
       [x] Harbor Row 8
-  … 5 more
+      [x] Harbor Row 9
+  … 4 more
 
 14 of 16 selected · about $14.00 to write the checked rows
 

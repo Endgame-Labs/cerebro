@@ -245,7 +245,7 @@ class Model:
         lst = self.list
         self.lines = []
         for gi, g in enumerate(lst.groups):
-            if gi > 0:
+            if gi > 0 and (lst.opens_heading(gi) or not (lst.fold and g.heading)):  # one heading's groups sit together
                 self.lines.append(_Line(_TEXT))
             depth = 1 if lst.fold and g.heading else 0
             if lst.opens_heading(gi):

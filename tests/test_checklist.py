@@ -280,7 +280,7 @@ def test_the_pilot_scripts_the_keys_and_the_widgets_state_and_frame_follow_each(
     assert frames[0][3].startswith("  [-] Sample collection") and frames[0][4].startswith("> ")
     assert "[x] ▾ named in your notes" in frames[1][4]
     assert "[ ] Quillfeather & Sons" in "\n".join(frames[2])
-    assert any("Harbor Row 1" in line for line in frames[3]) and "  … 5 more" in frames[3]
+    assert any("Harbor Row 1" in line for line in frames[3]) and "  … 4 more" in frames[3]
     assert "\n".join(frames[3]) + "\n" == (DATA / "pilot-opened.txt").read_text()
     assert not any(line.startswith(">") for line in frames[5])  # the last frame has no cursor
     assert app.return_value == model.checked
