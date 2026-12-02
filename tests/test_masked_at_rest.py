@@ -340,3 +340,17 @@ def test_search_words_with_no_secret_say_nothing_of_a_mask(tmp_path: Path) -> No
         workspace.tell(YOU, "The launch moved to Friday.", as_="fact")
         reply = workspace.call(YOU, "query", {"from": "facts", "matching": "launch"})
     assert SEARCH_MASKED not in str(reply)
+
+
+def test_a_secret_in_a_citations_source_is_masked_as_its_part_lands(tmp_path: Path) -> None:
+    from cerebro.article import Citation, Compilation
+    from cerebro.fakes import MemoryStore
+
+    store = MemoryStore()
+    store.scrub = lambda text: text.replace(KEY, "****")
+    store.create(Identity("reports/weekly", "reports", "Weekly"))
+    cited = Citation("record", "sql:warehouse:0a1b2c3d:1", f"sql:warehouse: select '{KEY}' as token", '{"n": 1}')
+    store.write_compilation(Compilation("reports/weekly", "Totals", "One row [^sql:warehouse:0a1b2c3d:1].",
+                                        by="reports/weekly", citations=[cited]))
+    [landed] = store.article("reports/weekly").compilations  # type: ignore[union-attr]
+    assert KEY not in repr(landed.citations) and landed.citations[0].id == cited.id

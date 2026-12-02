@@ -1560,7 +1560,8 @@ class _Gatherer:
         for i, row in enumerate(rows.rows, 1):
             cid, text = f"sql:{name}:{key}:{i}", row_text(rows.columns, row)
             entry.items.append(Item(cid, f"- [^{cid}] {text}",
-                                    [Citation("record", cid, f"sql:{name}: {query}", bounded_quote(text))]))
+                                    [Citation("record", cid, f"sql:{name}, {self.name} evidence {n}",
+                                              bounded_quote(text))]))
         if rows.more:
             entry.notes.append(f"it gave more than {len(rows.rows)} rows, so the rest were not read: aggregate or "
                                "filter in the query")
