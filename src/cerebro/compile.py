@@ -711,23 +711,25 @@ def _workspace(root: Path) -> str:
     return text.strip()
 
 
-def _finish(store: Store, article_id: str, root: Path, compiled: Compiled, grounding: _Grounding) -> Compiled:
+def _finish(store: Store, article_id: str, root: Path, compiled: Compiled, grounding: _Grounding,
+            writer: str) -> Compiled:
     article = store.article(article_id)
     if article is None:
         raise StoreError(f"article {article_id} was written and does not read back: check the store")
     compiled.article = article
-    compiled.warning = _copy(store, article_id, article, root, grounding)
+    compiled.warning = _copy(store, article_id, article, root, grounding, writer)
     return compiled
 
 
-def _copy(store: Store, article_id: str, article: Article | None, root: Path, grounding: _Grounding) -> str:
-    """Write `article_id`'s copy in `articles/`, or remember that it did not write, for the next pass to try again, and
-    say so."""
+def _copy(store: Store, article_id: str, article: Article | None, root: Path, grounding: _Grounding,
+          writer: str) -> str:
+    """Write `article_id`'s copy in `articles/`, whose run `writer` lands, or remember that it did not write, for the
+    next pass to try again, and say so."""
     if article is None:
         return ""
     try:
         mirror(article, root, facts=grounding.linked(), zone=grounding.zone,
-               retracted=partial(retracted_of, grounding.lookup))
+               retracted=partial(retracted_of, grounding.lookup), writer=writer)
     except OSError as error:
         unmirrored(store, article_id, True)
         return (f"{article_id} is stored, and its copy articles/{article_id}.md was not written ({error.strerror or error}): fix "
@@ -943,7 +945,7 @@ def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], ow
                     return Compiled(run, store.article(article), skipped=True, waiting=str(left), left_alone=str(left),
                                     runs=[run])
         if drew or ended and (gone or writes.sets or c.taken_back or not mine):  # what changed it: the copy follows
-            _copy(store, article, store.article(article), c.root, grounding)
+            _copy(store, article, store.article(article), c.root, grounding, agent.id)
         return Compiled(run, None, dropped=dropped, runs=[run], notes=notes)
     if fixed(agent):
         birth(store, agent, article, run.started_at)
@@ -968,7 +970,7 @@ def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], ow
     short += [line for line in run.note.split("; ") if line.startswith(FAILED_AFTER)] \
         if run.status == "done" else []
     return _finish(store, article, c.root, Compiled(run, None, dropped=dropped, runs=[run], notes=[*short, *noted],
-                                                    cleaned=again), grounding)
+                                                    cleaned=again), grounding, agent.id)
 
 
 FAILED_WAIT = 30  # seconds after a first failed run, one pass under serve's default: each failure on the same
@@ -1634,7 +1636,7 @@ class _Composing:
         else:
             compiled.notes.append(NONE_STAND)
         if gone or self.writes.sets or any(w.sets for w in self.sub_writes.values()) or c.taken_back:
-            _copy(store, article, store.article(article), c.root, c.grounding)
+            _copy(store, article, store.article(article), c.root, c.grounding, self.composer.id)
         return compiled
 
     def land(self) -> Compiled:
@@ -1652,7 +1654,8 @@ class _Composing:
                 return Compiled(None, current, skipped=True)
             if self.leave:  # no text of this run lands: what stood, less each line whose every cited fact was withdrawn
                 compiled.dropped += _withdrawn(c.grounding, store, article, self.writers)
-            return compiled if not self.leave else _finish(store, article, c.root, compiled, c.grounding)
+            return compiled if not self.leave else _finish(store, article, c.root, compiled, c.grounding,
+                                                           self.composer.id)
         if fixed(self.composer) and plan:
             birth(store, self.composer, article, min((p.started for p in plan if p.started), default=stamp(c.clock())))
         def after() -> None:
@@ -1682,7 +1685,7 @@ class _Composing:
             _scored(store, own, self.editor)
         if stood := [p.by for p in plan if p.by not in self.stood]:  # a part its writer left as it was, not text new
             compiled.dropped += _withdrawn(c.grounding, store, article, stood)  # to this run, which the editor scored
-        return _finish(store, article, c.root, compiled, c.grounding)
+        return _finish(store, article, c.root, compiled, c.grounding, self.composer.id)
 
 
 def _cut(text: str, scrub: Callable[[str], str] | None, most: int) -> str:

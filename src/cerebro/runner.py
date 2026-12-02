@@ -2492,9 +2492,11 @@ def _copy(workspace: Cerebro, article_id: str, result: PassResult) -> None:
     if article is None:
         unmirrored(workspace.store, article_id, False)
         return
+    writer = workspace.writer_of(article_id)
     try:
         mirror(article, workspace.root, facts=workspace.lookup.read(Caller("compile", "agent"), [article_id]).facts,
-               zone=workspace.zone, retracted=partial(retracted_of, workspace.lookup))
+               zone=workspace.zone, retracted=partial(retracted_of, workspace.lookup),
+               writer=writer.id if writer is not None else "")
     except OSError as error:
         unmirrored(workspace.store, article_id, True)
         line = (f"{article_id} is stored, and its copy articles/{article_id}.md was not written ({error.strerror or error}): "

@@ -401,11 +401,15 @@ def test_what_the_first_runs_list_shows_says_selected_and_never_pick(tmp_path: P
     assert not pick.search(text), pick.findall(text)
 
 
-def test_the_pending_mark_and_status_block_call_it_an_article_and_never_a_brain_or_page() -> None:
-    from cerebro.article import PENDING
+def test_the_pending_mark_the_empty_note_and_status_block_call_it_an_article_and_never_a_brain_or_page() -> None:
+    from cerebro.article import PENDING, Article, Compilation, Identity, empty_note
 
     words = re.compile(r"\b(brain|pages?|sections?)\b", re.IGNORECASE)
     assert PENDING == "pending: article admitted but not yet written" and not words.search(PENDING)
+    keyed = Article(Identity("things/a", "things", "A", keys={"part": ["P1"]}))
+    ran = Article(Identity("things/b", "things", "B"), [Compilation("things/b", "things/article", "", "things/article")])
+    noted = [*empty_note(keyed), *empty_note(ran, writer="things/article")]
+    assert len(noted) == 4 and not [line for line in noted if words.search(line)], noted
     source = (Path(__file__).resolve().parents[1] / "src" / "cerebro" / "cli.py").read_text(encoding="utf-8")
     block = source[source.index('if waits := data["pending"]'):source.index('if data["requests"]["total"]')]
     assert "not yet written:" in block and not words.search(block)
