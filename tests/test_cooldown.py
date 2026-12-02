@@ -109,6 +109,20 @@ def test_under_serve_a_curator_that_new_evidence_alone_wakes_waits_four_hours_an
     assert "things/curator" in [run.agent for run in cerebro.run_once(scheduled=True).runs]
 
 
+def test_under_serve_a_curator_cooling_down_runs_at_once_on_a_proposal_a_caller_accepted_for_its_collection(
+        tmp_path: Path) -> None:
+    (tmp_path / "agents" / "things").mkdir(parents=True)
+    (tmp_path / "agents" / "things" / "curator.md").write_text(CURATOR)
+    cerebro, _, hands = started(tmp_path, run=lambda prompt: {} if "Keep the things" in prompt else cited(prompt))
+    assert "things/curator" in cerebro.run_once(scheduled=True).skipped  # cooling down
+    at = stamp(hands())
+    propose(cerebro.store, Proposal(id="p_second", kind="article.admit", target="things/second", by=YOU, at=at,
+                                    payload={"frontmatter": {"title": "Second"}}, status="accepted", decided_by=YOU,
+                                    decided_at=at))
+    hands.move(minutes=1)
+    assert "things/curator" in [run.agent for run in cerebro.run_once(scheduled=True).runs]
+
+
 def test_under_serve_a_curator_whose_run_failed_tries_again_after_its_short_wait_not_its_cooldown(
         tmp_path: Path) -> None:
     class FailsOnce(ScriptedRun):  # the curator's first run comes back failed, as a server error's does
