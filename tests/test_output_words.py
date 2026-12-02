@@ -1180,12 +1180,9 @@ def test_the_lines_reading_by_key_brings_say_no_section_brain_page_pin_or_bind(t
     from test_connector_salesforce import FakeOrg, seed
     from test_connector_salesforce import make as salesforce
 
-    from cerebro.facts import GUIDANCE, REPAIR_GUIDANCE
-
     short = salesforce(FakeOrg(seed()), admitted=["001A0000006VM9R"], holders=lambda id: ["accounts/acme"]).list()
     assert short.notices
-    # the one exception: a PIN in the extraction rules is a code, not a key
-    lines += [*short.notices, GUIDANCE.replace("PIN", ""), REPAIR_GUIDANCE.replace("PIN", "")]
+    lines += short.notices
     barred = re.compile(r"\b(sections?|brains?|pages?|pin(s|ned)?|bind(s|ing)?|bound)\b", re.IGNORECASE)
     assert not [line for line in lines if barred.search(line)]
 

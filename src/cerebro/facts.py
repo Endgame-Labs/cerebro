@@ -428,8 +428,7 @@ EXTRACT = Path(__file__).with_name("facts_extract.md.j2")
 #: The rules the extractor is told for every fact of every record, before each kind of fact's own guidance. The
 #: first is there because Factoid's "grounded" check drops a fact that says more than its passage, so a year, a cause
 #: or a judgment the extractor adds loses the whole fact. The second is there because a fact is one claim, and a fact
-#: that holds two fails the "atomic" check, and can be lost in its repair. The third is there because a code in a
-#: record's text, such as a dial-in passcode, is masked only when the secrets store keeps it, and a fact shows it.
+#: that holds two fails the "atomic" check, and can be lost in its repair.
 GUIDANCE = (
     "Rules for every fact from this record:\n"
     "- State only what the passage says. Add no detail it does not give: no year, weekday or time for a date the "
@@ -438,11 +437,7 @@ GUIDANCE = (
     "- Keep each claim the passage makes, in its own words where you can, each pronoun among them replaced by "
     "what it stands for, and keep who said it. A sentence that "
     "states two claims, such as who someone is and what they did, or an event and what it leads to, gives a fact "
-    "for each, and each keeps who said it.\n"
-    "- Leave out every password, passcode, PIN, API key or other code that lets someone in, such as a meeting's "
-    "passcode, and any link that carries one: no fact states one. A meeting's id, a dial-in number with no passcode "
-    "in it, a rule about passwords, and that a code or a link was given are not such codes, and the rest of a "
-    "sentence that holds one still gives its facts."
+    "for each, and each keeps who said it."
 )
 #: The rule the extractor is told right after the record's details, outside the block that holds them, since it reads
 #: them. It is there because a reader sees each fact alone, so a fact must name what it is about, and a record's
@@ -450,13 +445,11 @@ GUIDANCE = (
 NAMING = ("Name what the record is about in every fact about it, as the details above name it, so the fact reads on "
           "its own; do not leave it implied by \"we\", \"they\", \"our\" or \"the team\". The record's title names "
           "the record itself: leave it out of the facts.")
-#: The rules a repair is told, after Factoid's own. The first is there because a repair that rewords a fact can fill
-#: in what an open reference means, and a guess there gives the fact the wrong subject. The second is there because a
-#: repair reads the passage, not `GUIDANCE`, and can put back a code the extractor left out.
+#: The rule a repair is told, after Factoid's own. It is there because a repair that rewords a fact can fill in what
+#: an open reference means, and a guess there gives the fact the wrong subject.
 REPAIR_GUIDANCE = (
     'Keep a reference the text leaves open as worded, such as "its" when the text does not say which thing it '
-    "means. Never guess what it refers to. Never add a password, passcode, PIN, API key or other secret that lets "
-    "someone in, nor a link that carries one, even where the text gives it."
+    "means. Never guess what it refers to."
 )
 
 
