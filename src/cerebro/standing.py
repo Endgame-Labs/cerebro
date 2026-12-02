@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any
 
-from .budget import LOG, spent_words, stop_line
+from .budget import spent_words, stop_line
 from .clock import stamp
 from .compile import FAILED_WAIT, FAILED_WAIT_MOST
 from .lookup import REQUESTS
@@ -40,19 +40,17 @@ def _clock(at: datetime, zone: tzinfo) -> str:
 
 
 def caps_reached(workspace: Cerebro, now: datetime) -> list[dict[str, Any]]:
-    """Each cap today's spend reached: the setting, the layer, the cap, what the day spent so far and the time of its
-    last paid call, past the cap too, as an approved run spends, and when calls resume, at midnight. With them, what
-    the last passes left waiting for it, `records` and `agent_runs`, while the cap stands reached on the day they
-    counted, by the same call or a later one, as after a raise to less than the day's spend."""
+    """Each cap today's spend reached: the setting, the layer, the cap, what the day spent so far, past the cap too, as
+    an approved run spends, when the cap was met, and when calls resume, at midnight. With them, what the last passes
+    left waiting for it, `records` and `agent_runs`, while the cap stands reached on the day they counted, by the
+    same call or a later one, as after a raise to less than the day's spend."""
     kept = {stop.get("cap"): stop for stop in (workspace.store.state(STOPPED) or {}).get("stops") or []}
     out, day = [], workspace.ledger.day
     for crossing in workspace.ledger.reached(now):
         stop = kept.get(crossing["cap"]) or {}
         if stop and day(_when(stop["at"])) == day(now):  # kept today: a later crossing keeps it
             crossing |= {kind: stop[kind] for kind in ("records", "agent_runs") if stop.get(kind) is not None}
-        paid = [row.data for row in workspace.store.rows(LOG) if row.data.get("layer") == crossing["layer"]
-                and float(row.data.get("usd") or 0) > 0 and day(_when(row.data["at"])) == day(now)]
-        out.append(crossing | {"spent": round(sum(float(row["usd"]) for row in paid), 6), "at": str(paid[-1]["at"])})
+        out.append(crossing | {"spent": round(workspace.ledger.spent(now, crossing["layer"]), 6)})
     return out
 
 

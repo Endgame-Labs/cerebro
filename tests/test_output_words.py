@@ -819,7 +819,7 @@ def test_the_lines_said_of_work_a_daily_cap_kept_from_starting_say_no_section_br
     seen += waits.cli(monkeypatch, "compile", "--dry-run", "--approve-overage").output.splitlines()
     seen += waits.cli(monkeypatch, "agents", "run", "things/article", "--approve-overage").output.splitlines()
     seen += waits.cli(monkeypatch, "compile", "--article", "things", "--approve-overage").output.splitlines()
-    seen += waits.cli(monkeypatch, "compile", "--article", "things/b", "--approve-overage").output.splitlines()
+    seen.append(cli.JUDGED)  # an approved run whose judges the cap held ends with it
     said: list[str] = []
     monkeypatch.setattr(cli, "_echo", lambda message="", **kw: said.append(str(message)))
     workspace = waits.open()
@@ -830,11 +830,11 @@ def test_the_lines_said_of_work_a_daily_cap_kept_from_starting_say_no_section_br
     seen += said
     for wording in ("UnpricedModel: fireworks model made-up-7 has no known price",
                     "waiting  things/b: the daily compilation budget is spent", "Daily budgets reset at",
-                    "so model calls resume", "approve one article's run past it with cerebro agents run",
+                    "so model calls resume", "approve one article's run past the budget: cerebro agents run",
                     "things/curator is a curator", "--approve-overage approves the run --article names",
                     "--approve-overage approves one article's run: give one article, as cerebro agents run",
                     "--approve-overage approves one article's run: give one article, as cerebro compile",
-                    "past the daily compilation budget the decision model is asked nothing"):
+                    "grounding leaves this run's sentences unscored, and an articles line with keep: loads every passage"):
         assert any(wording in line for line in seen), (wording, seen)
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 

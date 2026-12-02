@@ -40,7 +40,7 @@ from . import review as reviewing
 from . import trust as trusting
 from .agent import Agent, refusal_of, refused_ids
 from .app import Cerebro, PassResult
-from .budget import BudgetSpent, UnpricedModel, overage, spend_digits, waits_for, ways_past
+from .budget import Approval, BudgetSpent, UnpricedModel, approve_line, overage, spend_digits, waits_for
 from .caller import KIND_WORDS, Caller
 from .compile import Compiled, fixed, keep_grounding, left_alone, made_safe, out_of_working_set, targets
 from .connector import one_line
@@ -1357,7 +1357,7 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
         if approve_overage:
             _one_article(len(articles), f"cerebro agents run {id} <article>")
         one = articles[0] if article and not fixed(lists) else ""  # the one article of its collection it ran on
-        with workspace.hold(lists), overage(approve_overage):
+        with workspace.hold(lists), overage(approve_overage) as approval:
             workspace.ready_by_hand(lists, articles)
             from .app import MissingModelKey
 
@@ -1406,7 +1406,7 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
                     failed[article_id] = next(iter(new.values()))  # a part failed and the article stands: its line says it
             for told, why in left.failed.items():
                 _echo(f"failed   {told}: {why}")
-            _judges_held(workspace, approve_overage)
+            _judges_held(approval)
             if stopped is None and not only and not failed and not skipped and not left.waiting_runs:
                 ran_by_hand(workspace, lists, began, one)  # its job done: what it ran waits no more
             if stopped is not None or left.waiting_runs:
@@ -1418,7 +1418,7 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
                 for line in stops:
                     _echo(line)
                 first = [*waiting, *left.waiting_runs][0].split(" on ")[-1]
-                if past := ways_past(error, f"cerebro agents run {id} {first}"):
+                if past := approve_line(error, f"cerebro agents run {id} {first}"):
                     _echo(past)
             if len(articles) == 1 and failed.get(articles[0]):
                 raise click.ClickException(f"{lists.id}: {failed[articles[0]]}")
@@ -1792,7 +1792,7 @@ def compile(article: str | None, root: Path | None, dry_run: bool, approve_overa
         return
     if not article:
         raise click.UsageError("Missing option '--article'.")
-    with open_workspace(root) as workspace, overage(approve_overage):
+    with open_workspace(root) as workspace, overage(approve_overage) as approval:
         if why := _out_of_working_set(workspace, article):
             _echo(f"Nothing to run. {why}.")  # said before a key is asked for, since no model would run
             return
@@ -1824,11 +1824,11 @@ def compile(article: str | None, root: Path | None, dry_run: bool, approve_overa
                     except Exception as error:  # noqa: BLE001
                         counts[_by_hand_failed(workspace, agent, article_id, error)] += 1
                         continue
-                    if (done := _by_hand(workspace, agent, article_id, compiled, capped)) == "written":
-                        ran_by_hand(workspace, agent, workspace.clock(), article_id)  # it waits no more
+                    if (done := _by_hand(workspace, agent, article_id, compiled, capped)) == "written" and approval:
+                        ran_by_hand(workspace, agent, workspace.clock(), article_id)  # it waits for the cap no more
                     counts[done] += 1
                     paid = paid or compiled.article is not None or any(run.id for run in compiled.runs)
-        _judges_held(workspace, approve_overage)
+        _judges_held(approval)
         for id in picked.archived:
             _echo(f"{id} is archived, left alone")
         if picked.collection:
@@ -1842,11 +1842,14 @@ def compile(article: str | None, root: Path | None, dry_run: bool, approve_overa
             raise SystemExit(1)
 
 
-def _judges_held(workspace: Cerebro, approved: bool) -> None:
-    """Say, once an approved run went past the daily compilation cap, what its decision model's checks did there."""
-    if approved and any(cap["layer"] == "compilation" for cap in workspace.ledger.reached(workspace.clock())):
-        _echo("note     past the daily compilation budget the decision model is asked nothing: grounding leaves the "
-              "run's sentences unscored, and a keep line loads its passages as if it had no keep")
+JUDGED = ("note     past the daily compilation budget, grounding leaves this run's sentences unscored, and an articles "
+          "line with keep: loads every passage")
+
+
+def _judges_held(approval: Approval | None) -> None:
+    """Say, once the cap held a decision model's check of an approved run, what that left undone."""
+    if approval is not None and approval.judged:
+        _echo(JUDGED)
 
 
 def _one_article(count: int, example: str) -> None:
@@ -1894,7 +1897,7 @@ def _capped(workspace: Cerebro, agent: Agent, article: str, error: BaseException
     own `line` and the ways past the cap to say once after the runs, and count it waiting."""
     _echo(f"waiting  {article}  {agent.id}: {waits_for(error, 'compilation')}")
     if not capped:
-        capped += [line, *filter(None, [ways_past(error, f"cerebro compile --article {article}")])]
+        capped += [line, *filter(None, [approve_line(error, f"cerebro compile --article {article}")])]
     return "waiting"
 
 
