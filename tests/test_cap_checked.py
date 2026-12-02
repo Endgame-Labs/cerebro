@@ -17,7 +17,7 @@ from cerebro.budget import LOG, BudgetSpent, Caps, Held, Ledger, Metered
 from cerebro.evidence import DecisionKeepJudge, Passage, estimate_tokens
 from cerebro.facts import Extracted
 from cerebro.fakes import FakeExtraction
-from cerebro.models import DEFAULTS, Answer, Decision, ModelSpec, TokenCount, cost
+from cerebro.models import DEFAULTS, Answer, Decision, ModelSpec, Score, TokenCount, cost
 from cerebro.rerank import DecisionReranker
 from cerebro.run import RewriteFailed
 from cerebro.search import FACT, Hit
@@ -234,16 +234,23 @@ def test_a_try_that_failed_counts_whether_its_connection_dropped_or_the_server_e
     assert len(sent) == 3 and len(rows) == 3 and all(r.data["usd"] > 0 for r in rows)
 
 
-@pytest.mark.parametrize("reply", [json.dumps({"model": "m", "usage": {"input_tokens": 500_000}}).encode(), b"<html>"],
-                         ids=["no answers", "not json"])
+QUESTION = Score.of("How well is it backed?", ["not", "fully"])
+USED = {"input_tokens": 500_000}
+
+
+@pytest.mark.parametrize("reply", [
+    json.dumps({"model": "m", "usage": USED}).encode(), b"<html>",
+    json.dumps({"model": "m", "usage": USED,
+                "answers": {QUESTION.key(): {"type": "score", "score": 5, "confidence": 1.0}}}).encode()],
+    ids=["no answers", "not json", "a score outside its levels"])
 def test_a_reply_that_came_back_and_cannot_be_read_counts_what_it_cost(reply: bytes) -> None:
-    from cerebro.models import DecisionUnread, HttpDecider, YesNo
+    from cerebro.models import DecisionUnread, HttpDecider
 
     store = SQLiteStore()
     decider = HttpDecider(RUNE, key=lambda: "k", send=lambda *_: (200, {}, reply), sleep=lambda _: None)
     with pytest.raises(DecisionUnread):
         Held(decider, Ledger(store, Caps(compilation=10.0)), "compilation", RUNE, lambda: NOW, "ground x").decide(
-            {"passage": "a sentence"}, {"q": YesNo("Is it backed?")})
+            {"passage": "a sentence"}, {"q": QUESTION})
     [row] = store.rows(LOG, {"layer": "compilation"})
     booked = cost(RUNE.provider, RUNE.model, TokenCount(500_000, 0)) if b"usage" in reply else 0.0
     assert row.data["usd"] > 0 and float(row.data["usd"]) >= float(booked)  # its own usage, where it gives one
