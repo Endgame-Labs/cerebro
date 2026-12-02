@@ -1052,7 +1052,7 @@ def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_
     from cerebro.errors import CerebroError
     from cerebro.fakes import FakeExtraction
     from cerebro.lookup import StoreLookup
-    from cerebro.records import finish_retracts, retract
+    from cerebro.records import finish_retracts, retract, tell
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     you, store = Caller("you", "person"), MemoryStore()
@@ -1083,6 +1083,14 @@ def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_
     except CerebroError as error:
         said.append(str(error))
     said += [f"{k}: {v}" for k, v in finish_retracts(store, failing, "2026-11-20T09:00:00Z")[1].items()]  # it fails
+    store.keep(Record(id="note_3", source="note", revision="1", body="The gate shuts at nine.", by=you))
+    fact = failing.extract(store.record("note_3")).facts[0].id  # type: ignore[arg-type]
+    for told in (False, True):  # the retract tool, then a told retract, of a fact the facts layer keeps
+        try:
+            tell(store, failing, you, "x", target=fact, as_="proposal", kind="fact.retract") if told else \
+                retract(store, failing, you, fact)
+        except CerebroError as error:
+            said.append(str(error))
 
     class Racing(FakeExtraction):  # a retract lands as a pass reads the note
         def extract(self, record: Record) -> Any:
@@ -1094,9 +1102,17 @@ def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_
     cerebro = kept_notes(tmp_path, Racing())
     cerebro.handle.keep(you, "note", "The gate opens at six.", {"collection": "notes"})
     said += [line for line in cerebro.run_once().notices if "retracted" in line]
+    kept = cerebro.handle.keep(you, "note", "The gate opens at seven.", {"collection": "notes"})
+    cerebro.run_once()
+    held, cerebro.extraction.retract = cerebro.extraction.retract, failing.retract  # type: ignore[method-assign]
+    fact = cerebro.extraction.facts(record=kept.id)[0].id
+    with pytest.raises(CerebroError):  # said above: it is filed, and the next pass finishes it
+        cerebro.tell(you, "x", target=fact, as_="proposal", kind="fact.retract")
+    cerebro.extraction.retract = held  # type: ignore[method-assign]
+    said += [line for line in cerebro.run_once().notices if fact in line]
     said += cerebro.query(you, "facts", {"source": ["note", "gong"]}).warnings  # a source the workspace lacks
     said += lookup.query(you, "things", matching="pricing").warnings  # a search that found none of them
-    assert len(said) == 18 and not [line for line in said if words.search(line) or WORDS.search(line)], said
+    assert len(said) == 21 and not [line for line in said if words.search(line) or WORDS.search(line)], said
 
 
 def test_the_first_runs_nothing_to_propose_row_and_its_build_line_say_no_section_brain_or_page() -> None:

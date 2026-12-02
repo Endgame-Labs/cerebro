@@ -1810,14 +1810,15 @@ def _withdraw_retracted(workspace: Cerebro, record: Record, result: PassResult) 
 
 
 def _leave_no_retract_half_done(workspace: Cerebro, result: PassResult) -> None:
-    """Finish each retract whose take-back stopped partway, and say what a record's withdrew."""
+    """Finish each retract whose take-back stopped partway, and name what each withdrew."""
     withdrawn, failed = finish_retracts(workspace.store, workspace.extraction,  # type: ignore[arg-type]
                                         stamp(workspace.clock()))
     result.failed.update(failed)
     for id, facts in withdrawn.items():
         result.retracted += len(facts)
-        if (record := workspace.store.record(id)) is not None:  # a fact's retract names no record
-            result.notices.append(_retracted_notice(record))
+        record = workspace.store.record(id)  # a fact's retract names no record
+        result.notices.append(_retracted_notice(record) if record is not None else
+                              f"fact {id} was retracted, so it no longer stands")
 
 
 def _retracted_notice(record: Record) -> str:

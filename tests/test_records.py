@@ -601,10 +601,25 @@ def test_a_retract_whose_take_back_stops_says_the_record_is_retracted_and_a_seco
     store, facts, failed = MemoryStore(), Failing(), []
     told = tell(store, facts, YOU, "The review moved to Friday.", as_="fact")
     with pytest.raises(CerebroError, match=rf"^retract: {told.record} is retracted, but withdrawing what it gave "
-                                           rf"stopped partway: the disk is full\. Retract {told.record} again to "
-                                           r"withdraw the rest\.$"):
+                                           r"stopped partway: the disk is full\. The next pass withdraws the "
+                                           r"rest\.$"):
         retract(store, facts, YOU, told.record)
     assert retract(store, facts, YOU, told.record).withdrew == told.facts and facts.facts(record=told.record) == []
+
+
+def test_a_facts_retract_the_facts_layer_refuses_says_the_fact_still_stands_and_to_retract_it_again() -> None:
+    from cerebro.errors import CerebroError
+
+    class Failing(FakeExtraction):
+        def retract(self, fact_id: str) -> None:
+            raise OSError("the disk is full")
+
+    store, facts = MemoryStore(), Failing()
+    fact = tell(store, facts, YOU, "The review moved to Friday.", as_="fact").facts[0]
+    with pytest.raises(CerebroError, match=rf"^retract: the facts layer did not withdraw {fact}: the disk is full\. "
+                                           rf"So {fact} still stands: retract it again\.$"):
+        retract(store, facts, YOU, fact)
+    assert proposals(store) == [] and facts.facts(ids=[fact])[0].status != "retracted"
 
 
 def test_an_accepted_instruction_leaves_the_article_as_its_run_wrote_it(store: Store) -> None:
