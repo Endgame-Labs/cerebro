@@ -293,7 +293,7 @@ class MemoryStore(Store):
         self.history.append(("article", identity.id))
 
     def write_compilation(self, compilation: Compilation) -> list[str]:
-        compilation, changed, noted, quoted = self.landed(compilation)
+        compilation, changed, noted, quoted, _ = self.landed(compilation)
         self._known(compilation.article)
         compilations = self.compilations.setdefault(compilation.article, [])
         found = [n for n, s in enumerate(compilations) if s.heading == compilation.heading]

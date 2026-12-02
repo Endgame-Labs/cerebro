@@ -347,9 +347,11 @@ class Store:
 
         return masked(name, mask), replace(prop, value=_all_masked(prop.value, mask))
 
-    def landed(self, compilation: Compilation) -> tuple[Compilation, list[str], list[str], list[tuple[str, str]]]:
+    def landed(self, compilation: Compilation) -> tuple[Compilation, list[str], list[str], list[tuple[str, str]],
+                                                         list[str]]:
         """`compilation` as it is written, a line for each thing cleaning changed, one for each thing it noted and
-        left as written, and each change to a citation's quote with its footnote's marker, as `footnoted` reads them:
+        left as written, each change to a citation's quote with its footnote's marker, as `footnoted` reads them, and
+        the lines of those changes that dropped what could not show, as they are given:
         its text masked with `scrubbing`, then cleaned under its heading, its heading and each citation's quote
         likewise on one line, as `clean.land` says. A citation's id and source, which name a record,
         are left as they are: changed, they would name a record that does not exist. Landing a part already landed
@@ -360,27 +362,29 @@ class Store:
         landing = getattr(self, "_landing", {})  # the parts last landed, by key, each with the mask it took
         if (done_before := landing.get(_landing_key(compilation))) is not None and done_before[0] is mask:
             before = done_before[1]
-            return replace(compilation, heading=before.heading, text=before.text, citations=before.citations), [], [], []
+            return replace(compilation, heading=before.heading, text=before.text, citations=before.citations), [], [], [], []
         cited = tuple(c.id for c in compilation.citations)
         done = land(compilation.text, mask, top=1 if compilation.whole else 2, cited=cited)
-        changed, noted = list(done.removed), list(done.noted)
+        changed, noted, dropped = list(done.removed), list(done.noted), list(done.dropped)
         heading = compilation.heading
         if not compilation.whole:
             title = land_heading(compilation.heading, mask)
             heading = title.text
             changed += [f"its heading: {line}" for line in title.removed]
+            dropped += [f"its heading: {line}" for line in title.dropped]
             noted += [f"its heading: {line}" for line in title.noted]
         citations, quoted = [], []
         for citation in compilation.citations:
             if citation.quote:
                 quote = land_line(citation.quote, mask)  # on one line, it holds no link or block to note
                 quoted += [(f"[^{label(citation.id)}]", line) for line in quote.removed]
+                dropped += quote.dropped
                 citation = replace(citation, quote=quote.text)
             citations.append(citation)
         out = replace(compilation, heading=heading, text=done.text.rstrip("\n"), citations=citations)
         kept = list(landing.items())[-(LANDINGS_KEPT - 1):]  # the newest, leaving room for this one
         self._landing = {**dict(kept), _landing_key(out): (mask, out)}
-        return out, list(dict.fromkeys(changed)), list(dict.fromkeys(noted)), quoted
+        return out, list(dict.fromkeys(changed)), list(dict.fromkeys(noted)), quoted, dropped
 
     def write_compilation(self, compilation: Compilation) -> list[str]:
         """Write one part, replacing that heading's earlier text in its place, landed as `landed` says, and give
@@ -1119,7 +1123,7 @@ class SQLiteStore(Store):
             db.executemany("insert into keys values (?,?,?)", [(identity.id, key, str(v).lower()) for v in values])
 
     def write_compilation(self, compilation: Compilation) -> list[str]:
-        compilation, changed, noted, quoted = self.landed(compilation)
+        compilation, changed, noted, quoted, _ = self.landed(compilation)
         with self._tx() as db:
             self._collection(db, compilation.article)
             found = db.execute("select position from compilations where article_id = ? and heading = ?",

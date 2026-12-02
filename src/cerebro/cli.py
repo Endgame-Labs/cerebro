@@ -265,8 +265,8 @@ def _print(result: PassResult, said: set[str] | None = None, agents: bool = True
         for key, tally in result.grounding.items():
             if did := counted(tally):
                 _echo(f"grounding {key}: {did}")
-    for key, n in result.cleaned.items():  # each thing it made safe is kept on its run's line
-        _echo(f"cleaned   {key}: {made_safe(n)}")
+    for key, (n, lost) in result.cleaned.items():  # each thing it changed is kept on its run's line
+        _echo(f"markup    {key}: {made_safe(n, lost)}")
     for agent, why in result.skipped.items():
         _echo(f"skipped   {agent}: {why}")
     for agent, why in result.held.items():
@@ -359,7 +359,7 @@ def _print_compiled(agent: str, article_id: str, compiled: Compiled, alone: bool
     if did := counted(compiled.grounding):  # each score is kept on its run's line, as a pass keeps it
         _echo(f"grounding {key}: {did}")
     if compiled.cleaned:  # each line of it is kept on its run's line, as a pass keeps it
-        _echo(f"cleaned  {key}: {made_safe(len(compiled.cleaned))}")
+        _echo(f"markup   {key}: {made_safe(len(compiled.cleaned), compiled.lost)}")
     if compiled.warning:
         _echo(f"warning  {compiled.warning}")
     if nothing or compiled.article is not None:
@@ -1930,7 +1930,7 @@ def _by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Compiled,
             _echo(f"grounding {article}: {did}")
         if compiled.cleaned:  # each line of it kept on its run's line, as a pass keeps it
             keep_grounding(workspace.store, compiled.run, None, compiled.cleaned)
-            _echo(f"cleaned  {article}: {made_safe(len(compiled.cleaned))}")
+            _echo(f"markup   {article}: {made_safe(len(compiled.cleaned), compiled.lost)}")
         if compiled.warning:
             _echo(f"warning  {compiled.warning}")
         return "written"

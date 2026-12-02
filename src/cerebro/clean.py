@@ -101,12 +101,13 @@ CELL_SPLIT = re.compile(r"(?<!\\)\|")
 
 @dataclass
 class Cleaned:
-    """Text as `clean` leaves it, a line for each thing it removed or escaped to make the text safe, and a line for
-    each thing it reports and leaves as written."""
+    """Text as `clean` leaves it, a line for each thing it removed or escaped to make the text safe, those of them that
+    dropped what could not show, and a line for each thing it reports and leaves as written."""
 
     text: str
     removed: list[str] = field(default_factory=list)
     noted: list[str] = field(default_factory=list)
+    dropped: list[str] = field(default_factory=list)
 
 
 def clean(text: str, *, images: tuple[str, ...] | frozenset[str] | set[str] | list[str] = (),
@@ -217,7 +218,7 @@ def land(text: str, mask: Callable[[str], str] | None = None, *, images: Iterabl
     if mask is not None and (again := masked(done.text, mask)) != done.text:
         more = clean(again, images=tuple(images), links=None if links is None else tuple(links), top=top,
                      cited=cited)
-        done = Cleaned(more.text, done.removed + more.removed, done.noted + more.noted)
+        done = Cleaned(more.text, done.removed + more.removed, done.noted + more.noted, done.dropped + more.dropped)
     done.removed, done.noted = list(dict.fromkeys(done.removed)), list(dict.fromkeys(done.noted))
     return done
 
@@ -454,6 +455,11 @@ class _Pass:
     def remove(self, line: str) -> None:
         self.out.removed.append(line)
 
+    def drop(self, line: str) -> None:
+        """`remove`, for a change that drops words or an address a reader would have seen."""
+        self.remove(line)
+        self.out.dropped.append(line)
+
     def note(self, line: str) -> None:
         self.out.noted.append(line)
 
@@ -533,7 +539,7 @@ class _Pass:
             return "\n".join(lines)
         first, close = found
         inner = [line for line in lines[first + 1:close] if line.strip()]
-        self.remove(f'removed a block of frontmatter at the top of the text, "{_quoted(" ".join(inner))}": the '
+        self.drop(f'removed a block of frontmatter at the top of the text, "{_quoted(" ".join(inner))}": the '
                     "article's frontmatter is written apart, and a reader would take this for it")
         return "\n".join(lines[:first] + lines[close + 1:])
 
@@ -772,7 +778,7 @@ class _Pass:
             prefix, row = _row(lines[n] or "", marks)
             cells = _cells(row)
             if len(cells) > width:
-                self.remove(f'removed {len(cells) - width} cell(s) past the last column of a table, "'
+                self.drop(f'removed {len(cells) - width} cell(s) past the last column of a table, "'
                             f'{_quoted(" | ".join(cells[width:]))}": a renderer does not show them')
             cells = (cells + [""] * width)[:width]
             cells = [self.inline(cell, cell=" | ".join(cells[k + 1:]) or " ") for k, cell in enumerate(cells)]
@@ -1035,7 +1041,7 @@ class _Inline:
             url = m.group(1)
             kind, scheme = _kind(url) if "@" not in url or ":" in url else ("mailto", "")
             if kind == "bad":
-                self.p.remove(f'removed the target of a link to "{_quoted(url)}": a {scheme}: address can run code '
+                self.p.drop(f'removed the target of a link to "{_quoted(url)}": a {scheme}: address can run code '
                               "or reach a reader's machine")
                 return _Inline(self.p, url).run()
             if kind == "outside":
@@ -1087,12 +1093,12 @@ class _Inline:
                 return i + 1
             if out and out[-1].endswith("!"):
                 out[-1] = out[-1][:-1]
-            self.p.remove(f'removed the image "{_quoted(target)}", keeping its words: an image loads its address as '
+            self.p.drop(f'removed the image "{_quoted(target)}", keeping its words: an image loads its address as '
                           "the article is shown, and no cited evidence holds it")
             ends[close] = (tail_end, keep_lines)
             return i + 1
         if kind == "bad":
-            self.p.remove(f'removed the target of the link "{_quoted(inner)}" to "{_quoted(target)}", keeping its '
+            self.p.drop(f'removed the target of the link "{_quoted(inner)}" to "{_quoted(target)}", keeping its '
                           f"words: a {scheme}: address can run code or reach a reader's machine")
             ends[close] = (tail_end, keep_lines)
             return i + 1

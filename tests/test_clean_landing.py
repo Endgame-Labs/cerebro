@@ -90,6 +90,13 @@ def test_a_compile_says_what_cleaning_changed_once_and_not_on_a_pass_that_lands_
     assert not again.skipped and not any("escaped" in line for line in again.cleaned)
 
 
+def test_a_change_that_drops_what_could_not_show_is_counted_apart(tmp_path: Path) -> None:
+    _, _, _, common = setup(tmp_path)
+    write: Callable[[str], str] = lambda prompt: "| a |\n|---|\n| b | extra |\n\nAlder <b>shipped</b> [^r0]."
+    compiled = compile_article(AGENT, agent_run=ScriptedRun(write), **common)
+    assert (len(compiled.cleaned), compiled.lost) == (3, 1)
+
+
 def test_one_change_to_the_quotes_two_parts_cite_is_said_once_for_the_article_naming_each_footnote(
         tmp_path: Path) -> None:
     agents, _, items, common = briefs(tmp_path, JOINED)

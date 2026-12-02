@@ -169,16 +169,16 @@ def test_what_landing_made_safe_is_counted_per_article_and_each_line_kept_on_its
         passed = workspace.store.rows("agent-runs", {"agent": "digests/weekly"})[-1].data
     assert result.grounding == {"digests/weekly": {"unscored": 3}}
     assert [line for line in passed["notes"] if "escaped raw HTML" in line], passed
-    assert [e.text for e in events if e.kind == "note"] == ["left 3 sentences unscored, made 2 safety edits"]
+    assert [e.text for e in events if e.kind == "note"] == ["left 3 sentences unscored, changed 2 spots so the text shows as written"]
     cli._print(result)
     printed = capsys.readouterr().out
-    assert "cleaned   digests/weekly: made 2 safety edits" in printed.splitlines(), printed
+    assert "markup    digests/weekly: changed 2 spots so the text shows as written" in printed.splitlines(), printed
     assert "escaped raw HTML" not in printed  # no line of it, only its count
     assert "kept invisible characters" in printed  # the yaml block's: it changed nothing, so it is its own line
     by_hand = CliRunner().invoke(cli.main, ["agents", "run", "digests/weekly", "--workspace", str(root)])
     with cli.open_workspace(root) as workspace:
         kept = workspace.store.rows("agent-runs", {"agent": "digests/weekly"})[-1].data  # the run by hand's line
-    assert "cleaned  digests/weekly: made 2 safety edits" in by_hand.output.splitlines(), by_hand.output
+    assert "markup   digests/weekly: changed 2 spots so the text shows as written" in by_hand.output.splitlines(), by_hand.output
     def edits(row: dict[str, Any]) -> list[str]:  # what landing made safe: each run's scores name its own text
         return [line for line in row["notes"] if " unscored " not in line]
 
@@ -187,7 +187,7 @@ def test_what_landing_made_safe_is_counted_per_article_and_each_line_kept_on_its
     by_article = CliRunner().invoke(cli.main, ["compile", "--article", "digests/weekly", "--workspace", str(root)])
     with cli.open_workspace(root) as workspace:
         kept = workspace.store.rows("agent-runs", {"agent": "digests/weekly"})[-1].data
-    assert "cleaned  digests/weekly: made 2 safety edits" in by_article.output.splitlines(), by_article.output
+    assert "markup   digests/weekly: changed 2 spots so the text shows as written" in by_article.output.splitlines(), by_article.output
     assert edits(kept) == edits(passed), kept
 
 
