@@ -149,12 +149,10 @@ class Compiled:
     lost: int = 0  # how many of `cleaned` dropped what could not show
 
 
-def as_written(n: int, lost: int) -> str:
-    """How many changes landing made to an article's text so it shows as written, and how many of them dropped what
-    could not show: a table's cell past its last column, a block of frontmatter at the top, or a link's or an image's
-    address."""
-    said = f"changed {n} spot{'' if n == 1 else 's'} so the text shows as written"
-    return said + (f", {lost} of them by dropping what could not show" if lost else "")
+def could_not_show(lost: int) -> str:
+    """How many spots of an article's text landing dropped because they could not show: a table's cell past its last
+    column, a block of frontmatter at the top, or a link's or an image's address. Said only when it dropped one."""
+    return f"dropped {lost} spot{'' if lost == 1 else 's'} that could not show"
 
 
 def agent_surface(lookup: Lookup, caller: Caller, seen: list[Fact | Article] | None = None) -> list[Callable[..., Any]]:

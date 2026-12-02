@@ -39,6 +39,7 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import sys
 import threading
 import types
@@ -1029,7 +1030,12 @@ class FactoidExtraction(Extraction):
             try:
                 self.app = Factoid(settings, documents=[], entities=[], facts=self.classes, root=self.root,
                                    data_dir=self.data)
-            except PermissionError as error:  # such as an index an older Factoid wrote, opened read-only
+            except PermissionError as error:
+                cause = error.__cause__  # SQLite's refusal to write is how Factoid's index says an older one wrote it
+                if isinstance(cause, sqlite3.OperationalError) and cause.sqlite_errorcode == sqlite3.SQLITE_READONLY:
+                    raise CerebroError(f"after the upgrade, this workspace's search index must be rebuilt once, and "
+                                       f"{self.data} can't be written here: run any cerebro command where it can be, "
+                                       "such as cerebro status") from None
                 raise CerebroError(str(error)) from None
             if client is not None:
                 self.app.client = client

@@ -108,8 +108,8 @@ NO_MODEL, CAPPED, FAILED, TOO_LARGE, NO_ANSWER = ("[^unscored-no-model]", "[^uns
 RUN_AGAIN = "run `cerebro agents run <agent> <article>`"
 # how an article defines each of them, once, at its end, the agent and the article named where they are known
 UNSCORED = {
-    NO_MODEL: f"the decision model has no key, or settings.yaml names none. `cerebro status` says which: set the key "
-              f"with `cerebro secrets set`, or name a model under `models.decision`, then {RUN_AGAIN}.",
+    NO_MODEL: f"the decision model has no key. `cerebro status` names it: set it with `cerebro secrets set`, or name "
+              f"another model under `models.decision`, then {RUN_AGAIN}.",
     CAPPED: f"the daily compilation budget was spent. Once it resets at midnight, or once you raise "
             f"`budget.compilation_daily_usd`, {RUN_AGAIN}.",
     FAILED: "the decision model's call failed. `cerebro tools query --json '{\"from\": \"agent-runs\", \"target\": "

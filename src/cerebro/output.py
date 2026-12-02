@@ -775,7 +775,7 @@ class Printer:
             check = _commands(st, " ".join(checks[0].split("\n"))) if checks else \
                 "the warning above" if above == 1 else f"the {above} warnings above"
             if checks and (n := len(checks) - 1 + above) > 0:
-                check += st.paint("muted", f" (and {n} more warning{'' if n == 1 else 's'} above)")
+                check += st.paint("muted", f" (and {n} more above)")
             return state(Mark.WARNING, "Done with warnings.") + " " + st.paint("hint", "Check:") + " " + check
         line = state(Mark.DONE, "Done.")
         if self._state.next:

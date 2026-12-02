@@ -40,13 +40,13 @@ from . import review as reviewing
 from . import trust as trusting
 from .agent import Agent, refusal_of, refused_ids
 from .app import Cerebro, PassResult
-from .budget import Approval, BudgetSpent, UnpricedModel, approve_line, overage, spend_digits, waits_for
+from .budget import LAYERS, Approval, BudgetSpent, UnpricedModel, approve_line, overage, spend_digits, waits_for
 from .caller import KIND_WORDS, Caller
-from .compile import Compiled, as_written, fixed, keep_grounding, left_alone, out_of_working_set, targets
+from .compile import Compiled, could_not_show, fixed, keep_grounding, left_alone, out_of_working_set, targets
 from .connector import one_line
 from .errors import CerebroError
 from .forget import Outside, claims_file, left_behind, of_workspace, remove, there
-from .models import PROVIDERS, ModelSpec
+from .models import INCLUDED, PROVIDERS, ModelSpec
 from .reach import reads_line
 from .run import WROTE_NOTHING
 from .runner import (
@@ -265,8 +265,8 @@ def _print(result: PassResult, said: set[str] | None = None, agents: bool = True
         for key, tally in result.grounding.items():
             if did := counted(tally):
                 _echo(f"grounding {key}: {did}")
-    for key, (n, lost) in result.cleaned.items():  # each thing it changed is kept on its run's line
-        _echo(f"markup    {key}: {as_written(n, lost)}")
+    for key, lost in result.lost.items():  # each thing it changed is kept on its run's line
+        _echo(f"markup    {key}: {could_not_show(lost)}")
     for agent, why in result.skipped.items():
         _echo(f"skipped   {agent}: {why}")
     for agent, why in result.held.items():
@@ -358,8 +358,8 @@ def _print_compiled(agent: str, article_id: str, compiled: Compiled, alone: bool
         _echo(f"warning  {key}: {line}")
     if did := counted(compiled.grounding):  # each score is kept on its run's line, as a pass keeps it
         _echo(f"grounding {key}: {did}")
-    if compiled.cleaned:  # each line of it is kept on its run's line, as a pass keeps it
-        _echo(f"markup   {key}: {as_written(len(compiled.cleaned), compiled.lost)}")
+    if compiled.lost:  # each line of what landing changed is kept on its run's line, as a pass keeps it
+        _echo(f"markup   {key}: {could_not_show(compiled.lost)}")
     if compiled.warning:
         _echo(f"warning  {compiled.warning}")
     if nothing or compiled.article is not None:
@@ -1078,6 +1078,7 @@ def status(root: Path | None, as_json: bool) -> None:
         data = workspace.masked(data)
         zone, held_to, routes = zone_of(workspace.settings), workspace.ledger.caps, route_lines(workspace.settings)
         resets = workspace.ledger.day_ends(workspace.clock())
+        plan = {layer for layer in LAYERS if workspace.ledger.on_plan(workspace.clock(), layer)}
     data["refused"] = list(map(_masking(data["refused"], root), data["refused"]))
     if as_json:
         _print_json(data)
@@ -1173,7 +1174,8 @@ def status(root: Path | None, as_json: bool) -> None:
                   *(spend_digits(spent[layer], [usd, spent[layer] - usd]) for layer, usd in decided.items())])
     layers = [f"{layer} {_money(spent[layer], digits)}" + (f" of {_money(caps[layer])}" if caps[layer] is not None
                                                             else "")
-              + (f" (decisions {_money(decided[layer], digits)})" if layer in decided else "") for layer in shown]
+              + (f" (decisions {_money(decided[layer], digits)})" if layer in decided else f" ({INCLUDED})"
+                 if layer in plan else "") for layer in shown]  # decision models' calls are never on a plan
     _echo(f"spent     today {_money(spent['total'], digits)}: {', '.join(layers)}. Daily budgets reset at "
           f"{resets:%H:%M %Z}.")
     for name in data["missing_keys"]:
@@ -1218,7 +1220,7 @@ def _closing(checks: list[str]) -> None:
     `output.Printer`'s plain last line. It is written as every other line of `status` is, plain, so it carries no
     escape code and asks the terminal nothing."""
     n = len(checks) - 1
-    more = f" (and {n} more warning{'' if n == 1 else 's'} above)" if n > 0 else ""
+    more = f" (and {n} more above)" if n > 0 else ""
     _echo(f"[!] Done with warnings. Check: {checks[0]}{more}", err=True)
 
 
@@ -1946,7 +1948,8 @@ def _by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Compiled,
             _echo(f"grounding {article}: {did}")
         if compiled.cleaned:  # each line of it kept on its run's line, as a pass keeps it
             keep_grounding(workspace.store, compiled.run, None, compiled.cleaned)
-            _echo(f"markup   {article}: {as_written(len(compiled.cleaned), compiled.lost)}")
+        if compiled.lost:
+            _echo(f"markup   {article}: {could_not_show(compiled.lost)}")
         if compiled.warning:
             _echo(f"warning  {compiled.warning}")
         return "written"

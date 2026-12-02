@@ -385,7 +385,7 @@ def test_a_pass_ends_on_a_terminal_with_a_table_and_says_only_what_its_region_di
     assert shown.count("dropped one") == 1 and shown.count("a warning of no row") == 1
     assert "cerebro: warning: things/other: a warning of no row" in shown
     last = " ".join(shown[shown.rindex("!"):].split())  # the last line, broken at a space past the width
-    assert last == "! Done with warnings. Check: parts/writer on parts/gamma (and 1 more warning above)"
+    assert last == "! Done with warnings. Check: parts/writer on parts/gamma (and 1 more above)"
     assert all(len(row) < 100 for row in shown.split("\n"))
     assert "wrote     " not in shown and "listed    " not in shown
 

@@ -82,9 +82,9 @@ With `claude-code` or `codex` you need no API key. Each model call runs the prog
 
 `cerebro status` prints a `plan` line, and ends with a warning, while the program is missing, not signed in, or signed in with an API key, which bills by the token and not your plan.
 
-- **The decision model** is the small model on these providers, asked every question about a text in one request. Leave `decision` out of `models:` and the compilation provider's small model decides.
+- **The decision model** is the small model on these providers, asked every question about a text in one request.
 
-- **Daily caps** still count dollars. A call on a plan costs nothing, so it counts what the same tokens cost on that model's API. The caps then bound how much one day's passes do.
+- **Daily caps** still count dollars. A call on a plan costs nothing, so it counts what the same tokens cost on that model's API. The caps then bound how much one day's passes do. Those dollars show labelled `(included in plan)`, as `compilation $0.014 of $25.00 (included in plan)`.
 - **A plan's limit.** When the program says your plan's limit is reached, Cerebro calls it no more for the rest of the pass, and the line quotes what the program said, which may say when the limit resets. A call that fails for any other reason is tried again.
 - **Search** on these providers, and on Anthropic, embeds on your machine, by the words a text shares. It costs nothing, and it is weaker than an embedding model:
   - Search finds a fact reworded in other words less often.

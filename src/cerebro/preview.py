@@ -69,7 +69,7 @@ from .errors import CerebroError
 from .evidence import DecisionKeepJudge, Evidence, Finished, Item, KeepScores, Launch, digest, gather
 from .facts import Extracted
 from .held import BUILDING
-from .models import PROVIDERS
+from .models import INCLUDED, PROVIDERS
 from .run import DECIDE_NOTE, LEFT_OUT, NOTHING, _Room, hand_in, instructions, opening
 from .runner import (
     COOLING,
@@ -272,8 +272,8 @@ class _Reading:
         self.ranked = False
         self.lookup.rerank = self._unranked if workspace.lookup.rerank is not None else None
         self.lookup.index = SQLiteIndex(self.store if isinstance(self.store, SQLiteStore) else None)
-        decision = workspace.models.get("decision")  # a pass with its key judges a keep line; one with none reads it whole
-        judged = workspace.decider is not None or decision is not None and bool(PROVIDERS[decision.provider].decision_url)
+        decision = workspace.models["decision"]  # a pass with its key judges a keep line; one with none reads it whole
+        judged = workspace.decider is not None or bool(PROVIDERS[decision.provider].decision_url)
         self.judge = _Unjudged(self.store, workspace.clock, decision, workspace.root) if judged else None
         kinds = [kind for app in workspace.apps for kind in app.kinds]
         self.handle = Workspace(self.lookup, self.store, kinds, workspace.clock, mask=workspace.mask_every)
@@ -906,25 +906,24 @@ def _rows_of(reading: _Reading, out: Stale, agent: Agent, articles: list[str], w
 
 def estimate_line(workspace: Cerebro, report: Stale) -> str:
     """What the stale runs of `report` are estimated to cost, as `budget.run_estimate` prices each: what the agent's
-    last run spent, else a guess. A run on a subscription is said as runs on the plan, with what the same tokens cost
-    on its API. Empty when nothing is stale."""
+    last run spent, else a guess. Runs whose writing and checks are all on a plan are priced at what the same tokens
+    cost on its API, labelled as included in the plan. Empty when nothing is stale."""
     agents = {a.id: a for a in workspace.agents}
     runs = [agents[row.agent] for row in report.rows if row.status == "stale" and row.agent in agents]
     if not runs:
         return ""
-    priced, plans = Priced(), []
+    priced, plans = Priced(), 0
     for agent in runs:
         model = workspace.model_of(agent)
         priced = priced + run_estimate(workspace.store, agent.id, model, first_run._own_budget(agent))
-        plans += [PROVIDERS[model.provider].plan] if PROVIDERS[model.provider].program else []
+        plans += bool(PROVIDERS[model.provider].program)
     counted = f"{len(runs)} run" + ("" if len(runs) == 1 else "s")
     if priced.unpriced:
         return f"estimate  compilation of {counted}: not known, since {priced.unpriced[0]} has no list price"
     guess = ", a guess until a run has spent" if priced.guessed else ""
-    if plans and len(plans) == len(runs):
-        return (f"estimate  compilation of {counted} on your {plans[0]} plan, about ${priced.usd:.2f} at the API's "
-                f"list prices{guess}")
-    return f"estimate  compilation of {counted} about ${priced.usd:.2f}{guess}"
+    checks = PROVIDERS[workspace.models["decision"].provider].program  # what grounding's checks of each run spend
+    plan = f" ({INCLUDED})" if plans == len(runs) and checks else ""
+    return f"estimate  compilation of {counted} about ${priced.usd:.2f}{plan}{guess}"
 
 
 def stale_lines(report: Stale, estimate: str = "") -> list[str]:

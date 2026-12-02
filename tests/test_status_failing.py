@@ -111,7 +111,7 @@ def test_a_run_held_after_failing_says_when_it_runs_again_and_one_whose_wait_end
                      "its schedule comes")
     assert lines[at + 1] == ("          reports/weekly on reports/weekly: failed 2 times, runs again after "
                              "2026-11-19T10:00:30Z: failed")  # a run kept with no note gives its end as the reason
-    assert lines[-1] == CLOSING + "1 agent failed its last run: see the failing line (and 1 more warning above)"
+    assert lines[-1] == CLOSING + "1 agent failed its last run: see the failing line (and 1 more above)"
     data = json.loads(status(monkeypatch, root, store, "--json").output)
     assert data["held_runs"] == [{"agent": "reports/weekly", "article": "reports/weekly", "times": 2,
                                   "at": "2026-11-19T09:59:30Z", "until": "2026-11-19T10:00:30Z", "reason": "failed"}]
@@ -149,7 +149,7 @@ def test_a_spent_cap_leads_status_with_when_it_was_reached_and_when_calls_resume
                           "00:00 UTC."),
                          f"workspace {root}"]
     assert lines[-1] == (CLOSING + "the daily extraction budget is spent: extraction calls resume at 00:00 UTC, or "
-                         "raise budget.extraction_daily_usd in settings.yaml (and 1 more warning above)")
+                         "raise budget.extraction_daily_usd in settings.yaml (and 1 more above)")
     data = json.loads(status(monkeypatch, root, store, "--json").output)
     assert data["caps_reached"] == [
         {"cap": "extraction_daily_usd", "layer": "extraction", "usd": 25.0, "spent": 30.0, "at": "2026-11-19T00:05:00Z",
@@ -189,6 +189,16 @@ def test_the_spent_line_shows_what_decisions_cost_of_each_job_that_asked_them_an
         "spent     today $17.98: extraction $6.46 of $50.00 (decisions $4.08), compilation $11.52 of $50.00. ")
     data = json.loads(status(monkeypatch, root, store, "--json").output)["spent_today"]
     assert (data["extraction"], data["decisions"]) == (6.46, {"extraction": 4.08})  # a writer named rune decides none
+    plan = MemoryStore()  # each compilation call on a plan, and extraction's beside a decision model's on an API
+    for layer, provider, model, usd in (("compilation", "claude-code", "claude-opus-5-5", 0.4),
+                                        ("compilation", "claude-code", "claude-haiku-5-5", 0.1),
+                                        ("extraction", "claude-code", "claude-haiku-5-5", 0.2),
+                                        ("extraction", "typesafe", "jev-1.13.0", 0.05)):
+        plan.append("spend", {"at": "2026-11-19T00:07:00Z", "layer": layer, "usd": usd, "provider": provider,
+                              "model": model, "run": ""})
+    assert next(line for line in status(monkeypatch, root, plan).output.splitlines() if line.startswith("spent")) \
+        .startswith("spent     today $0.75: extraction $0.25 of $50.00 (decisions $0.05), compilation $0.50 of $50.00 "
+                    "(included in plan). ")
 
 
 MODELS = ("models:\n  extraction: { provider: fireworks, model: glm-5p3-flash }\n  decision: { provider: typesafe, "
@@ -210,7 +220,7 @@ def test_a_model_with_no_price_under_a_cap_and_an_agents_own_missing_key_are_nam
     assert ("price     agents/reports/weekly.md runs on openai made-up-9, which the model catalog has no price for, so "
             "no compilation call runs on it while budget.compilation_daily_usd is set: pick a priced model, or remove "
             "the cap") in lines
-    assert lines[-1] == CLOSING + "1 agent lacks a key for its own model: see the key lines (and 1 more warning above)"
+    assert lines[-1] == CLOSING + "1 agent lacks a key for its own model: see the key lines (and 1 more above)"
     data = json.loads(status(monkeypatch, root, MemoryStore(), "--json").output)
     assert data["agent_keys"] == [{"agent": "reports/weekly", "provider": "openai", "model": "made-up-9",
                                    "variable": "OPENAI_API_KEY"}]
@@ -489,4 +499,4 @@ def test_the_last_line_of_status_is_plain_and_asks_the_terminal_nothing(monkeypa
     monkeypatch.setenv("TERM", "xterm-256color")
     monkeypatch.setattr(output, "Printer", no_printer)
     cli._closing(["1 model key not set: see the key lines", "another"])
-    assert err.getvalue() == "[!] Done with warnings. Check: 1 model key not set: see the key lines (and 1 more warning above)\n"
+    assert err.getvalue() == "[!] Done with warnings. Check: 1 model key not set: see the key lines (and 1 more above)\n"

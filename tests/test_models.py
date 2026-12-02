@@ -330,9 +330,9 @@ def test_every_listed_model_has_its_own_price_and_an_unknown_one_has_none() -> N
     assert price_of("openai", "accounts/fireworks/models/glm-5p3") is None  # the provider is part of the key
 
 
-def test_with_no_decision_model_named_the_compilation_providers_small_model_judges() -> None:
-    models = read_models({"models": {k: v for k, v in TODAY["models"].items() if k != "decision"}})
-    assert models["decision"] == ModelSpec("anthropic", "claude-haiku-5-5", "", "decision")
+def test_a_missing_decision_model_is_refused_with_the_compilation_providers_small_model_as_the_fix() -> None:
+    with pytest.raises(ModelSettingsError, match=r"write decision: \{ provider: anthropic, model: claude-haiku-5-5 \}"):
+        read_models({"models": {k: v for k, v in TODAY["models"].items() if k != "decision"}})
 
 
 def test_a_subscriptions_call_is_priced_as_the_same_model_on_its_api() -> None:

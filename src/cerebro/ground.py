@@ -10,11 +10,9 @@ retracted fact or record as retracted.
 
 Every sentence a reader sees is scored: a table's row and a block of code each as one, and an HTML comment as prose,
 since it lands shown as written. A heading is context: the judge reads it with its passage, and it is neither
-scored nor marked. A label, a sentence that cites nothing and ends in a colon, as `**Upkeep:**` or `Status:`, heads
-what follows: it is neither scored nor marked either. Code is what CommonMark reads as code: a
-fence, in a list item or a quote too, an indented block and a code span. A mark never goes inside it: a block's
-goes on a line of its own after it, where what holds the block holds text, and a fence left open, which holds the
-rest of the text, gets none.
+scored nor marked. Code is what CommonMark reads as code: a fence, in a list item or a quote too, an indented block
+and a code span. A mark never goes inside it: a block's goes on a line of its own after it, where what holds the block
+holds text, and a fence left open, which holds the rest of the text, gets none.
 
 `review` gives the writer each sentence under its floor, `min_grounding`, with its score and reason, and each number
 in brackets outside code that no line leads, while it can still revise. `marked` gives the text as it lands:
@@ -546,11 +544,6 @@ class _Passage:
     units: list[_Unit]
 
 
-def _label(text: str) -> bool:
-    """Whether a sentence is a label: it cites nothing, and ends in a colon, inside emphasis or outside it."""
-    return not CITE.search(text) and text.strip().strip("*_").strip().endswith(":")
-
-
 def _passages(text: str, first: str = "") -> list[_Passage]:
     """`text` cut at each heading outside code, each passage with the units it holds, placed in `text`, in order, a
     unit with no word left out. Text before the first heading is a passage under `first`, as a part is under the
@@ -560,7 +553,7 @@ def _passages(text: str, first: str = "") -> list[_Passage]:
 
     def close(end: int) -> None:
         body, own = text[begin:end], _code(text[begin:end])
-        found = [_unit(s.text, begin + s.end) for s in _prose_sentences(body, own) if not _label(s.text)] + [
+        found = [_unit(s.text, begin + s.end) for s in _prose_sentences(body, own)] + [
             _unit(s.text, begin + s.end) for s in _rows(body, own)] + [
             _unit(body[c.start:c.end], begin + c.end if c.mark else None, CITE.sub("", body[c.start:c.end]).strip(),
                   c.mark) for c in own]
