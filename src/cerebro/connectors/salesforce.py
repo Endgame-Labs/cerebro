@@ -14,10 +14,9 @@ read as `me` for the login itself, else the user's email. An opportunity is a de
 fields are the deal's properties, a date as YYYY-MM-DD, an amount and a probability as numbers, whether it is closed
 and won as booleans, its owner as an account's is, and its account by the account's id. Its account is no key of
 it, and its facts reach its account through its links, which name its id. Its owner is a field of the deal, never a link: a fact of the deal is not about its owner. Opportunities, tasks, events and emails are read for
-extraction: their body is their text as header lines and then their long text, an email's reduced to what its
-sender newly wrote, as `gmail_text.reduce` says. A task is a logged activity and its
-text opens `Logged activity: <subject>`. One logged from an email has its description reduced to what its sender
-newly wrote.
+extraction: their body is their text as header lines and then their long text, an email's read as text when it is
+HTML and reduced to what its sender newly wrote, as `gmail_text.reduce` says. A task is a logged activity and its
+text opens `Logged activity: <subject>`. One logged from an email has its description read as an email's.
 
 Every request is a GET, and every query a SELECT. A refusal for the org's request limit stops the pass, with no
 retry, and every request after it is refused without asking until a pause has passed on the clock handed in. The
@@ -68,7 +67,7 @@ from ..connector import CursorError as SharedCursorError
 from ..errors import CerebroError
 from ..source import SourceError, SourceFile
 from .connecting import CliLogin, KeyRefused, KeyUnproven, Need
-from .gmail_text import reduce
+from .gmail_text import html_to_text, reduce
 from .questions import Days, Text, Word, asked
 
 __all__ = [
@@ -193,6 +192,9 @@ _FIELD = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*){0,4}$")
 _ID = re.compile(r"^[A-Za-z0-9]{15}([A-Za-z0-9]{3})?$")
 _SUFFIX = "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"
 _ADDRESS = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+# A tag that breaks a line: an email's body that holds one is HTML, as some tools log it, and its own line breaks are
+# only layout.
+_HTML_BREAK = re.compile(r"<(br|p|div|li)[\s/>]", re.IGNORECASE)
 _LABEL = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
 _TOP = re.compile(r"^([a-z]+|xn--[a-z0-9-]*[a-z0-9])$")
 _SECOND_LEVEL = {"ac", "co", "com", "edu", "gov", "ltd", "net", "org", "plc"}
@@ -666,7 +668,7 @@ def record_text(object: str, row: dict[str, Any]) -> str:
                             ("With", "Who.Name"), ("Owner", "Owner.Name")):
             line(label, path)
         body = _text(row, "Description")
-        body = reduce(body) if _text(row, "TaskSubtype") == "Email" else body
+        body = _email_text(body) if _text(row, "TaskSubtype") == "Email" else body
     elif object == EVENT:
         lines.append("Event: " + _flat(_text(row, "Subject")))
         for label, path in (("Account", "Account.Name"), ("Starts", "StartDateTime"), ("Ends", "EndDateTime"),
@@ -679,9 +681,15 @@ def record_text(object: str, row: dict[str, Any]) -> str:
             lines.append("From: " + sender)
         for label, path in (("To", "ToAddress"), ("Cc", "CcAddress"), ("Date", "MessageDate"), ("Subject", "Subject")):
             line(label, path)
-        body = reduce(_text(row, "TextBody"))
+        body = _email_text(_text(row, "TextBody"))
     text = "".join(f"{entry}\n" for entry in lines)
     return text + (f"\n{body}\n" if body else "")
+
+
+def _email_text(body: str) -> str:
+    """An email's body as what its sender newly wrote, as `gmail_text.reduce` says, read as text first when it is
+    HTML."""
+    return reduce(html_to_text(body) if _HTML_BREAK.search(body) else body)
 
 
 def _record_at(object: str, row: dict[str, Any]) -> str:

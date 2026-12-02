@@ -611,6 +611,14 @@ def test_an_emails_text_is_what_its_sender_newly_wrote() -> None:
                     "Hi Jordan,\n\nWe can start the pilot on 2 March with 40 seats.\n")
 
 
+def test_an_email_logged_as_html_reads_as_its_text() -> None:
+    body = ("<div>Hi Jordan,</div><div><br></div><div>We can start the pilot on 2 March with:</div>"
+            "<ul><li>40 seats</li><li>two teams</li></ul><div>Best,<br>Sam</div>")
+    want = "\nHi Jordan,\n\nWe can start the pilot on 2 March with:\n- 40 seats\n- two teams\n"
+    assert record_text("Task", {"TaskSubtype": "Email", "Description": body}).endswith(want)
+    assert record_text("EmailMessage", {"TextBody": body}).endswith(want)
+
+
 def test_an_id_of_fifteen_characters_finds_its_record(connector: SalesforceConnector) -> None:
     assert connector.get("001000000000001").id == ACME
 

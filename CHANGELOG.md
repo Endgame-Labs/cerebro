@@ -6,6 +6,7 @@ What changed in each release, newest first.
 
 - **Once the day's compilation budget is spent, an article you ask for waits until midnight.** `cerebro agents run` and `cerebro compile --article` now take `--approve-overage`, which approves one named article's run past the day's budget, and each agent in it still stops at its own budget. Its spend counts as usual, and `status` shows the day's spend past the cap. Without the flag, a run the budget holds ends with the command that approves it, so you can finish a run the budget cut short, which no pass does for a `manual` agent.
 - **A signature with a web link loses the forward under it.** An email's web link now reads as a mailto or tel link does: its target goes when the text in front of it shows it, as in `www.example.com<http://www.example.com/>`, and stays in brackets after the text when it does not. A signature whose only contact detail is a link such as `Book a meeting<https://…>` now reads as a signature, so the forwarded mail under it is kept.
+- **Emails logged in Salesforce reach facts as raw HTML.** An email's body that Salesforce holds as HTML now reads as text before it is kept, the way Gmail's does, with its line breaks and a dash for each list item. Facts quote that text, so their quotes no longer carry tags. An email read before keeps its facts until it changes in Salesforce.
 
 ## 0.1.6
 
