@@ -421,6 +421,14 @@
   [
    "Write to Support Quillmoor Example\u003cmailto:support@quillmoor.example\u003e for help.",
    "Write to Support Quillmoor Example (support@quillmoor.example) for help."
+  ],
+  [
+   "Read the plan\u003chttps://docs.quillmoor.example/plan\u003e before Friday.\nwww.quillmoor.example\u003chttp://www.quillmoor.example/\u003e\n\u003chttps://docs.quillmoor.example/faq\u003e\nIt starts on 2 March.",
+   "Read the plan (https://docs.quillmoor.example/plan) before Friday.\nwww.quillmoor.example\nhttps://docs.quillmoor.example/faq\nIt starts on 2 March."
+  ],
+  [
+   "Sam Rivera\nAccount Executive | Quillmoor\nBook a meeting\u003chttps://cal.quillmoor.example/sam\u003e\n\n________________________________\nFrom: Jane Doe \u003cjane-doe@acme.example\u003e\nSent: Monday\nTo: Lee Moss\nSubject: Pilot\n\nAn earlier line.",
+   "________________________________\nFrom: Jane Doe \u003cjane-doe@acme.example\u003e\nSent: Monday\nTo: Lee Moss\nSubject: Pilot\n\nAn earlier line."
   ]
  ]
 }
