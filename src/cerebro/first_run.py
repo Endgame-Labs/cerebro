@@ -85,7 +85,7 @@ from .reach import reach_of
 from .records import ACCEPTED, WAITING, NotAllowed, Proposal, proposals, propose, stated
 from .records import _slug as record_slug
 from .review import held_lines
-from .run import Run
+from .run import REFUSED_CALL, Run
 from .runner import PassResult, Progress, first_list, run_curators, run_pass
 from .shown import shown
 from .tree import Group, Row, arrange, plain, tree
@@ -935,12 +935,32 @@ def _turn(workspace: Cerebro, agent: Agent, meter: Meter, ended: list[str]) -> _
     return _Turn(agent, before, result, capped=turn.cut, stops=stops)
 
 
+# What the library's errors mean, in the words a person reads after "the curator stopped", with the error's own words
+# in place of {}
+PLAIN = {"ModelConnectionError": "because the connection to the provider broke",
+         "RunTimedOut": "because the model gave no answer in time",
+         "ContentFilterError": "because the provider's content filter stopped the reply",
+         "ModelRateLimitError": "because the provider's rate limit held its calls",
+         "ModelUnavailableError": "because the provider was unavailable",
+         "ModelServerError": "because the provider had a server error",
+         "ModelHTTPError": "because the provider answered {}",
+         "UnexpectedModelBehavior": "because the model's reply could not be read"}
+
+
 def _failure(result: PassResult, agent: str) -> str:
-    """Why a curator's run in `result` failed, or "": what it raised, or the note of a run the runtime gave back as
-    failed, as it gives back a server error, a timeout or a dropped connection. A curator's run
-    error is its failure however it is reported."""
-    return result.failed.get(agent) or next(
-        (run.note or "its run failed" for run in result.runs if run.agent == agent and run.status == "failed"), "")
+    """Why a curator's run in `result` stopped, in plain words that follow "stopped", or "": what it raised, or the
+    note of a run the runtime gave back as failed or refused, as it gives back a server error, a timeout or a dropped
+    connection. A curator's run error is its failure however it is reported."""
+    run = next((run for run in result.runs if run.agent == agent and run.status in ("failed", "refused")), None)
+    why = result.failed.get(agent) or (run.note or "its run failed" if run is not None else "")
+    if not why or run is not None and run.status == "refused":
+        return f"because {REFUSED_CALL}" if why else ""
+    if why.startswith("stopped "):  # the run's own plain words
+        return why.removeprefix("stopped ")
+    kind, _, said = why.partition(": ")
+    if kind.isidentifier() and kind[:1].isupper() and said:  # a raised error's type, then its words
+        return PLAIN.get(kind, "because {}").format(said)
+    return f"because {why}"
 
 
 def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Callable[[str], None],

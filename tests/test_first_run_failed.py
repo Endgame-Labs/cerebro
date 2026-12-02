@@ -89,7 +89,9 @@ def test_some_curators_failed_and_some_proposed_the_list_goes_on_and_each_failur
         out = run(workspace, choose=Choices.starter, say=lambda line: None)
         assert out is not None and not out.failed and out.result is not None
         assert workspace.store.state(KEY)["status"] == "done" and workspace.store.article("things/alder-works") is not None
-        assert "Discovery for parts collection did not finish: RuntimeError: the provider is down" in out.lines
+        assert "Discovery for parts collection did not finish: because the provider is down" in out.lines
+        assert "parts: the curator stopped because the provider is down: run cerebro agents run parts/curator to try " \
+            "again" in lines(out.pile)
 
 
 def test_a_failure_or_an_articles_title_kept_before_its_value_was_saved_as_a_secret_is_masked_on_the_list(
@@ -104,8 +106,8 @@ def test_a_failure_or_an_articles_title_kept_before_its_value_was_saved_as_a_sec
         workspace.store.create(Identity("things/thing-x", "things", f"Thing {VALUE}"))
         secrets.set("vault", VALUE)  # never read here
         out = run(workspace, choose=Choices.starter, say=lambda line: None)
-    assert out is not None and "Discovery for parts collection did not finish: RuntimeError: the provider said " \
-        "[secret]" in out.lines
+    assert out is not None and "Discovery for parts collection did not finish: because the provider said [secret]" \
+        in out.lines
     assert not any(VALUE in line for line in [*lines(out.pile), *out.lines])
 
 
