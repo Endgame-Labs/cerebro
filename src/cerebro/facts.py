@@ -428,7 +428,8 @@ EXTRACT = Path(__file__).with_name("facts_extract.md.j2")
 #: The rules the extractor is told for every fact of every record, before each kind of fact's own guidance. The
 #: first is there because Factoid's "grounded" check drops a fact that says more than its passage, so a year, a cause
 #: or a judgment the extractor adds loses the whole fact. The second is there because a fact is one claim, and a fact
-#: that holds two fails the "atomic" check, and can be lost in its repair.
+#: that holds two fails the "atomic" check, and can be lost in its repair. The third is there because a code in a
+#: record's text, such as a dial-in passcode, is masked only when the secrets store keeps it, and a fact shows it.
 GUIDANCE = (
     "Rules for every fact from this record:\n"
     "- State only what the passage says. Add no detail it does not give: no year, weekday or time for a date the "
@@ -437,7 +438,9 @@ GUIDANCE = (
     "- Keep each claim the passage makes, in its own words where you can, each pronoun among them replaced by "
     "what it stands for, and keep who said it. A sentence that "
     "states two claims, such as who someone is and what they did, or an event and what it leads to, gives a fact "
-    "for each, and each keeps who said it."
+    "for each, and each keeps who said it.\n"
+    "- Leave out every password, passcode, PIN or other code that lets someone in, such as a meeting's dial-in "
+    "passcode, and any link that carries one: no fact states one."
 )
 #: The rule the extractor is told right after the record's details, outside the block that holds them, since it reads
 #: them. It is there because a reader sees each fact alone, so a fact must name what it is about, and a record's

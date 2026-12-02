@@ -9,6 +9,7 @@ What changed in each release, newest first.
 - **Emails logged in Salesforce reach facts as raw HTML.** An email's body that Salesforce holds as HTML now reads as text before it is kept, the way Gmail's does, with its line breaks and a dash for each list item. Facts quote that text, so their quotes no longer carry tags. An email read before keeps its facts until it changes in Salesforce.
 - **A Salesforce email sent to a list keeps its signature and footer.** A task logged from a list email now reads as one logged from an email does, so only what its sender newly wrote reaches facts.
 - **An article keyed by a Salesforce id in its 15-character form reads nothing, and does not say why.** Records carry the 18-character form of their ids, since the short form tells two ids apart by letter case alone and keys match in any case. A pass now names each such key and its 18-character form, so you can write that in its place.
+- **A meeting's dial-in passcode becomes a fact any reader sees.** Extraction is now told to leave out passwords, passcodes, PINs and any link that carries one. Masking covers only what your secrets store keeps, and a record stays as it came, so this keeps such a code out of facts. A record read before keeps its facts until it changes.
 
 ## 0.1.6
 
