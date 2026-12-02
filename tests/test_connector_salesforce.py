@@ -635,12 +635,18 @@ def test_an_id_of_fifteen_characters_finds_its_record(connector: SalesforceConne
     assert connector.get("001000000000001").id == ACME
 
 
-def test_an_articles_fifteen_character_id_is_named_with_its_own_eighteen_character_form(org: FakeOrg) -> None:
-    held = {"001A0000006VM9R": "accounts/upper", "001a0000006vm9r": "accounts/lower"}  # they differ only in case
-    notices = make(org, admitted=list(held), holders=lambda id: [held[id]]).list().notices
-    assert notices == [f"{who} holds salesforce_id {id}, a 15-character id no record carries: write {full} in its place"
-                       for who, id, full in [("accounts/upper", "001A0000006VM9R", "001A0000006VM9RIAW"),
-                                             ("accounts/lower", "001a0000006vm9r", "001a0000006vm9rAAA")]]
+def test_an_articles_fifteen_character_id_is_named_with_its_own_eighteen_character_form(tmp_path: Path,
+                                                                                         org: FakeOrg) -> None:
+    from cerebro.article import Identity
+
+    held = [("accounts/upper", "001A0000006VM9R", "001A0000006VM9RIAW"),  # two ids that differ only in case
+            ("accounts/lower", "001a0000006vm9r", "001a0000006vm9rAAA")]
+    with _waiting(tmp_path, org, 0) as workspace:
+        for who, id, _ in held:
+            workspace.store.create(Identity(who, "accounts", who, {"salesforce_id": [id]}))
+        notices = workspace.connectors["crm"].list().notices
+    assert notices[-2:] == [f"salesforce source crm: {who} holds salesforce_id {id}, a 15-character id no record "
+                            f"carries: write {full} in its place" for who, id, full in held]
 
 
 # -- what a pass lists, in what order, within what window, and how its cursor moves

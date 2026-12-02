@@ -1402,8 +1402,8 @@ class SalesforceConnector(Connector):
             records.append(record)
         # A key matches in any letter case, and two 15-character ids may differ in case alone, so records carry the
         # 18-character form alone, and an article's key in the short form reaches none.
-        short = [f"{who} holds salesforce_id {a}, a 15-character id no record carries: write {id18(a)} in its place"
-                 for a in sorted(handed) if len(a) == 15 and id18(a) for who in self.holders(a)]
+        short = [self._say(f"{who} holds salesforce_id {a}, a 15-character id no record carries: write {id18(a)} in "
+                           "its place") for a in sorted(handed) if len(a) == 15 and id18(a) for who in self.holders(a)]
         return Listing(records, self._cursor(state), sorted(removed), more, [*self.notices, *short])
 
     # -- a curator's questions
