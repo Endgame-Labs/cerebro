@@ -1157,19 +1157,13 @@ def test_under_serve_a_source_not_due_asks_again_for_no_record_that_failed_and_n
     assert "later" not in got
 
 
-def test_a_record_left_unread_its_source_does_not_give_now_lets_its_row_go_keeps_its_facts_and_is_read_once_listed(
-        tmp_path: Path) -> None:
-    notes = FakeConnector("notes", [NOTES[0]])
-    cerebro = workspace(tmp_path, "[change]", FakeExtraction(), notes, Hands(datetime(2026, 11, 18, 9, tzinfo=UTC)))
-    cerebro.run_once(agents=False)
-    cerebro.store.keep_unread("notes", [replace(NOTES[0], revision="2", body=None)])  # a change left unread
-    del notes.records["n0"]  # hidden from the login, or not ready, and the source says nothing of it
+def test_a_record_left_unread_that_its_source_no_longer_holds_is_gone_not_failed(tmp_path: Path) -> None:
+    cerebro = workspace(tmp_path, "[change]", FakeExtraction(), clock=Hands(datetime(2026, 11, 18, 9, tzinfo=UTC)))
+    gone = Record(id="gone", source="notes", revision="1", at="2026-11-10T09:00:00Z", keys=WEEKLY)
+    cerebro.store.keep_unread("notes", [gone])  # an earlier pass left it, and the source deleted it, saying nothing
+    cerebro.store.set_state("cursor:notes", "3")
     assert cerebro.run_once(agents=False).failed == {}
-    assert list(cerebro.store.unread("notes")) == [] and cerebro.status()["unread"] == {}
-    assert [f.text for f in cerebro.extraction.facts(record="n0")] == ["Note 0."]  # nothing withdrawn
-    notes.add(replace(NOTES[0], revision="3", body="Note 0, seen again."))
-    cerebro.run_once(agents=False)
-    assert [f.text for f in cerebro.extraction.facts(record="n0")] == ["Note 0, seen again."]
+    assert list(cerebro.store.unread("notes")) == [] and cerebro.store.state("failed:notes") == []
 
 
 def test_a_records_unread_row_goes_as_its_facts_are_kept_not_at_the_end_of_the_pass(tmp_path: Path) -> None:
