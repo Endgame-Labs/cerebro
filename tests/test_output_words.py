@@ -541,6 +541,7 @@ def test_every_line_connects_lobby_its_lists_and_their_writes_spell_says_no_sect
                                   "_nothing", "_read", "connect", "_Check", "_take_back", "_set_profile",
                                   "_profile_list"},
              src / "connectors" / "gong.py": {"find_you", "_users", "prove", "prove_key"},
+             src / "connectors" / "gmail.py": {"UNCHECKED"},
              src / "connectors" / "mcp_oauth.py": {"authorize"},
              src / "connector.py": {"with_list", "_block", "_item", "_comment_of"},
              src / "connectors" / "slack.py": {"offer", "_choice", "_grouped", "_grouping_request", "_grouping",
