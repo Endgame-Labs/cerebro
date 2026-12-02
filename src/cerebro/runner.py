@@ -1658,12 +1658,15 @@ def _keep_extracted(workspace: Cerebro, listed: _Listed, read: set[str], aged: s
 def _extract(workspace: Cerebro, connector: Connector, id: str, result: PassResult,
              landed: list[tuple[Fact, Record]], early: _Early | None = None) -> bool:
     """Fetch one record whole and extract it, adding its facts to `landed`. False, with the reason on the pass, if it
-    failed, or if it waits for the extraction cap."""
+    failed, or if it waits for the extraction cap. One its source no longer holds is withdrawn, as one it removed."""
     try:
         record = (early.take(connector.name, id) if early is not None else None) or connector.get(id)
         return _extract_whole(workspace, record, result, landed, fields=True)
     except Stopped:
         return False
+    except RecordNotFound:  # gone from a source that never said so: its row and its retry go
+        _retract(workspace, connector.name, id, result)
+        return True
     except Exception as error:  # noqa: BLE001 - one record's failure is reported, and the rest go on
         if not _paused(workspace, "extraction", result, error):
             result.failed[f"sources/{connector.name}/{id}"] = f"{type(error).__name__}: {error}"
