@@ -563,6 +563,7 @@ def test_a_failed_or_cut_run_keeps_no_own_line() -> None:
 
 def test_each_own_line_names_its_collections_once_and_is_cut_to_its_cap() -> None:
     from cerebro.first_run import Listed, Pile, Row, lines
+    from cerebro.first_run_list import WRAP, checklist
 
     long = "Left out 9: " + ", ".join(f"{n} named once on note {n}" for n in range(1, 60)) + "."
     pile = Pile([Listed("things/curator", "things", [Row("p_1", "things/curator", "things", "Alder Works", "Named.")],
@@ -574,6 +575,8 @@ def test_each_own_line_names_its_collections_once_and_is_cut_to_its_cap() -> Non
     assert [line for line in shown if "named once." in line] == ["  things, parts: Left out 1: 1 named once."]
     [members] = [line for line in shown if "Left out 9" in line]
     assert members.startswith("  members: Left out 9: 1 named once") and "… (" in members  # cut, saying how long
+    screen = checklist(pile)[0].after  # the screen breaks it at a word to fit
+    assert len(screen) > 2 and all(len(line) <= WRAP for line in screen)
 
 
 def test_a_late_list_never_repeats_a_line_said_at_discovery(tmp_path: Path) -> None:
