@@ -886,6 +886,11 @@ def test_an_entrys_name_folds_every_run_of_hyphens(tmp_path: Path, folder: str, 
     assert scaffold.mcp_entry(tmp_path / folder, "cerebro")["name"] == name
 
 
+@pytest.mark.parametrize(("folder", "name"), [("cerebro-wiki", "cerebro-wiki"), ("cerebro", "cerebro"), ("cerebrowiki", "cerebro-cerebrowiki")])
+def test_an_entrys_name_does_not_repeat_the_prefix(tmp_path: Path, folder: str, name: str) -> None:
+    assert scaffold.mcp_entry(tmp_path / folder, "cerebro")["name"] == name
+
+
 def test_a_budget_that_does_not_do_is_asked_again_as_it_is_typed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli, "_asking", lambda: True)
     got = CliRunner().invoke(cli.main, ["init", str(tmp_path / "w")], input="\n\n\n\n0\n7\n8\nUTC\n")

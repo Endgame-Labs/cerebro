@@ -509,10 +509,11 @@ def missing_keys(models: Mapping[str, ModelSpec], held: Mapping[str, str] | Call
 
 def mcp_entry(root: Path, command: str) -> dict[str, Any]:
     """The entry that adds the workspace to an MCP client: a server name from the folder's name, every run of other
-    characters and of hyphens made one hyphen, the command, and its arguments. The
-    guided init writes it into a client's config where the person says so."""
-    slug = SLUG.sub("-", Path(root).name).strip("-") or "workspace"
-    return {"name": re.sub(r"-{2,}", "-", f"cerebro-{slug}"), "command": command, "args": ["mcp", "--workspace", str(Path(root).resolve())]}
+    characters and of hyphens made one hyphen, and prefixed with cerebro- unless the folder's name already is, the
+    command, and its arguments. The guided init writes it into a client's config where the person says so."""
+    slug = re.sub(r"-{2,}", "-", SLUG.sub("-", Path(root).name).strip("-")) or "workspace"
+    name = slug if re.match(r"cerebro(-|$)", slug, re.IGNORECASE) else f"cerebro-{slug}"
+    return {"name": name, "command": command, "args": ["mcp", "--workspace", str(Path(root).resolve())]}
 
 
 def _gitignore(path: Path) -> list[str]:
