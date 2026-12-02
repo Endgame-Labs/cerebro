@@ -1158,9 +1158,12 @@ def status(root: Path | None, as_json: bool) -> None:
         click.echo("search    search.rerank is on, and with no decision model matching keeps its search order")
     shown = ["extraction", "compilation"] + (["evaluation"] if spent.get("evaluation") else []) + (
         ["rerank"] if rerank["on"] or spent.get("rerank") else [])  # evals when run, re-ranking when on
-    digits = spend_digits(spent["total"], [spent[layer] for layer in shown])
+    decided = spent["decisions"]  # each job's share that went to decision model calls, which count toward it
+    digits = max([spend_digits(spent["total"], [spent[layer] for layer in shown]),
+                  *(spend_digits(spent[layer], [usd, spent[layer] - usd]) for layer, usd in decided.items())])
     layers = [f"{layer} {_money(spent[layer], digits)}" + (f" of {_money(caps[layer])}" if caps[layer] is not None
-                                                            else "") for layer in shown]
+                                                            else "")
+              + (f" (decisions {_money(decided[layer], digits)})" if layer in decided else "") for layer in shown]
     _echo(f"spent     today {_money(spent['total'], digits)}: {', '.join(layers)}. Daily budgets reset at "
           f"{resets:%H:%M %Z}.")
     for name in data["missing_keys"]:
@@ -3569,7 +3572,7 @@ def _checklist(pile: Any) -> Any:
             pass
         else:
             if said := said_lines(pile):
-                for line in ["What the curators left out:", *(f"  {line}" for line in said)]:
+                for line in ["", "What the curators left out:", *(f"  {line}" for line in said)]:
                     _echo(line)
             return got
     for line in lines(pile):
@@ -3705,15 +3708,17 @@ def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[
     waiting = list(getattr(out, "after", ()))  # how many rows of the list wait
     after = [*already, *waiting]  # said after the summary
     out.result.warnings += out.lines
-    if screen is not None:  # on a terminal the last line is last: what waits is to check first, which it names
+    if screen is not None:  # on a terminal the last line is last
         out.result.notices += already
-        out.result.warnings[:0] = waiting
         after = []
     agents = workspace.agents if workspace is not None else ()
     fails = _pass_fails(out.result, agents, admitted=sum(len(applied.accepted) for applied in out.applied))
-    if screen is not None:  # what waits is said once: by the last line, or above a last line that says it failed
-        _print_end(screen, _masked(out.result, root), fails, said=screen.lines_said | set([] if fails else waiting),
-                   ending=out.ending)
+    if screen is not None:  # what waits is said once: named by the last line, or above a last line that says it failed
+        if fails:
+            out.result.warnings[:0] = waiting
+        for line in [] if fails else waiting:
+            screen.p.check(line)
+        _print_end(screen, _masked(out.result, root), fails, said=screen.lines_said, ending=out.ending)
     else:
         _print(_masked(out.result, root))
     for line in [*after, *(out.ending if screen is None else [])]:  # after the summary
@@ -3895,8 +3900,7 @@ def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = fr
                ending: list[str] | None = None) -> None:
     """How a pass ends on a terminal: its region drawn a last time with
     what the pass warned of each article threaded under its row, then a table of what it did, then each line the
-    region did not show, each warning once on stderr, kept as what to check, and the last line, which names the
-    first of them. A first run's build says `ending` above the last line, which then names nothing next. What the
+    region did not show, each warning once on stderr, and the last line, which counts them. A first run's build says `ending` above the last line, which then names nothing next. What the
     region showed is not said again; off a terminal `_print` says every line."""
     from .output import _wrap
 
@@ -3925,17 +3929,17 @@ def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = fr
         p.line(f"held: {len(result.held)} agent run{'' if len(result.held) == 1 else 's'} · cerebro status")
     for line in result.stops:
         p.line(_wrap(line, 0, width))
-    # a warning no row threads is said on stderr, once, and every one is kept as what to
-    # check, so the last line names the first and counts the rest
+    # a warning no row threads is said on stderr, once, so the last line names the first by its path alone
     for line in warnings:
         if line not in threaded and line not in said:
             p.err_line("cerebro: warning: " + _wrap(line, 18, width))
-        p.check(line)
     for key, why in result.failed.items():
         line = f"{key}: {why}"
         if line not in threaded and key not in shown:
             p.err_line("cerebro: " + _wrap(line, 9, width))
-        p.check(line)
+    if named := [f"{key} failed" for key in result.failed] + [line.partition(": ")[0] for line in warnings]:
+        p.check(named[0])
+        p.said_above(len(named) - 1)
     if ending:
         for line in ending:
             p.line(_wrap(line, 0, width))

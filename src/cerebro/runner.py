@@ -1810,14 +1810,15 @@ def _withdraw_retracted(workspace: Cerebro, record: Record, result: PassResult) 
 
 
 def _leave_no_retract_half_done(workspace: Cerebro, result: PassResult) -> None:
-    """Finish each retract whose take-back stopped partway, and say what a record's withdrew."""
+    """Finish each retract whose take-back stopped partway, and name each record or fact it took back."""
     withdrawn, failed = finish_retracts(workspace.store, workspace.extraction,  # type: ignore[arg-type]
                                         stamp(workspace.clock()))
     result.failed.update(failed)
     for id, facts in withdrawn.items():
         result.retracted += len(facts)
-        if (record := workspace.store.record(id)) is not None:  # a fact's retract names no record
-            result.notices.append(_retracted_notice(record))
+        record = workspace.store.record(id)  # a fact's retract names no record
+        result.notices.append(_retracted_notice(record) if record is not None else
+                              f"{id} is withdrawn now, as its retract asked")
 
 
 def _retracted_notice(record: Record) -> str:
@@ -2435,7 +2436,7 @@ def _compiled_line(workspace: Cerebro, key: str, compiled: Any) -> str:
     if run is not None and run.status == WROTE_NOTHING:  # its status is what the line says already: why, once
         return (f"ran       {key}: wrote nothing: {run.note or 'it handed in nothing'}, "
                 f"{_usd(workspace, runs, compiled.checks)}")
-    said = "no run" if run is None else run.status + (f": {run.note}" if run.note else "")
+    said = "no run" if run is None else run.status  # why it ended so is said once, by the pass's failed line
     return f"ran       {key}: {said}, {_usd(workspace, runs, compiled.checks)}"
 
 
@@ -2450,9 +2451,7 @@ def _compiled_step(agent: Agent, compiled: Any) -> dict[str, str]:
     run = _shown(compiled)
     if run is not None and run.status == WROTE_NOTHING:  # its inputs are recorded: no failure
         return {"mark": "ran", "text": f"ran and wrote nothing: {run.note or 'it handed in nothing'}"}
-    said = "no run" if run is None else run.status + (f": {run.note}" if run.note else "")
-    who = agent.id if run is None or run.agent == agent.id else run.agent
-    return {"mark": "failed", "why": f"{who}: {said}"}
+    return {"mark": "failed", "why": f"{agent.id}: {'no run' if run is None else failure(run, agent.id)}"}
 
 
 def _n(n: int, noun: str) -> str:

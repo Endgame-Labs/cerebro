@@ -206,7 +206,7 @@ heartbeat: [manual]   # try it with agents run, then set [change, daily] once it
 Decide which articles projects holds. Read what your evidence says, ask
 the workspace's sources with fetch where one answers questions, admit what belongs
 with a one-line reason, and archive or merge where one is called for. Admit at most 25 a run. When a name has several candidates and nothing
-gives a clear winner, say so in your last line instead of guessing.
+gives a clear winner, leave it out with that reason instead of guessing.
 ```
 
 - **Every curator** can add an article with `admit`, change it with `edit`, take one out with `archive`, say two are one thing with `merge`, and say one is several with `split`. It asks a source a question with `fetch` where one answers, and turns down a proposal waiting on its collection with `reject`, giving a reason its proposer reads. Each act can name another collection: it waits there as a proposal, for that collection's curator or for you. `cerebro review` counts these in one line instead of listing them, and you can still decide one by its id.

@@ -126,13 +126,13 @@ def test_on_a_pseudo_terminal_a_pass_draws_one_region_in_place_and_leaves_it_who
     assert "  ✓ notes  articles/things/notes.md  " in last and "  ✓ review  articles/things/review.md  " in last
     assert "  ✗ writer  articles/parts/writer.md  " in last
     assert "    parts/writer: TimeoutError: the stand-in model gave no answer\n" in last
-    # then the end: a table of what the pass did, and the last line, which names what to check; what the region
+    # then the end: a table of what the pass did, and the last line, which names what to check by its path; what the region
     # showed, as the listing, what was written and the writer's failure, is not said again
     assert last.index("0 in flight") < last.index("Sources checked   1") < last.index("Articles written  2")
     assert "listed    " not in last and "wrote     " not in last and "Done: " not in last
     flat = " ".join(last.split())  # lines broken at a space past the width read as one
-    assert flat.count("the stand-in model gave no answer") == 2  # under its row, and in the last line's Check
-    assert flat.endswith("Done with warnings. Check: parts/writer: TimeoutError: the stand-in model gave no answer")
+    assert flat.count("the stand-in model gave no answer") == 1  # under its row alone
+    assert flat.endswith("Done with warnings. Check: parts/writer failed")
     assert not re.search(r"[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]", last)  # nothing in flight once it ends
 
 
@@ -272,3 +272,33 @@ def test_a_pass_hands_its_events_in_order_each_masked_and_draws_nothing_itself(
         events = []
         workspace.run_once(on=events.append, only="local")
     assert all("Vega" not in f"{e.key} {e.text} {e.why}" for e in events)
+
+
+def test_a_writer_given_no_heading_that_hands_in_nothing_shows_one_failure_line_with_no_heading_clause(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from pydantic_ai.messages import ModelResponse, TextPart
+    from pydantic_ai.models.function import FunctionModel
+
+    from cerebro.run import PydanticRun
+
+    (tmp_path / "agents" / "digests").mkdir(parents=True)
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    (tmp_path / "agents" / "digests" / "weekly.md").write_text(  # no heading to write under
+        "---\nevidence:\n  - query: { from: facts, source: notes }\n---\n\nSummarize the notes.\n")
+    said = FunctionModel(lambda messages, info: ModelResponse(parts=[TextPart("The launch moved.")]), model_name="x")
+    notes = FakeConnector("notes", [Record(id="n0", source="notes", revision="1", at="2026-11-17T08:00:00Z",
+                                           body="The launch moved.")])
+    with Cerebro(tmp_path, extraction=FakeExtraction(), connectors=[notes], agent_run=PydanticRun(said),
+                 trusted=True) as workspace:
+        events: list[Progress] = []
+        told: list[str] = []
+        result = workspace.run_once(on=events.append, say=told.append)
+    cli._print(result)  # off a terminal: the lines said as it ran, then the summary
+    plain = [line for line in [*told, *capsys.readouterr().out.splitlines()] if "handed in nothing" in line]
+    assert len(plain) == 1 and plain[0].startswith("failed    digests/weekly: run run_"), plain
+    screen = LiveProgress(printer(width=200), now=lambda: 1.0, ticking=False)
+    for event in events:
+        screen(event)
+    screen.thread([f"{key}: {why}" for key, why in result.failed.items()])
+    under = [strip_escapes(line).strip() for line in screen.frame() if "handed in nothing" in line]
+    assert len(under) == 1 and "heading" not in under[0] and under[0].startswith("digests/weekly: run run_"), under

@@ -343,9 +343,11 @@ def test_a_runs_own_lines_on_its_hand_in_and_its_room_say_no_section_brain_or_pa
         REFUSED_CALL,
         SPENT_NOTHING,
         TOOK_REPLY,
+        UNCOUNTED,
         WRITES,
         WROTE_NOTHING,
         _Room,
+        _told,
     )
     from cerebro.runner import _compiled_line, _compiled_step
 
@@ -357,7 +359,8 @@ def test_a_runs_own_lines_on_its_hand_in_and_its_room_say_no_section_brain_or_pa
     step = _compiled_step(SimpleNamespace(id="things/article"), ran)["text"]
     told = _compiled_line(SimpleNamespace(), "things/article", ran)
     lines = [WRITES, TOOK_REPLY, HANDED_NOTHING, SPENT_NOTHING, CUT_NOTHING, CUT_LATER, DECIDED_CUT, REFUSED_CALL, step,
-             told, DECIDE_NOTE, floor, NO_ROOM, NO_CALLS, NO_ROOM_DECIDING, NO_CALLS_DECIDING, *tools]
+             told, DECIDE_NOTE, floor, NO_ROOM, NO_CALLS, NO_ROOM_DECIDING, NO_CALLS_DECIDING, UNCOUNTED, *tools,
+             *_told(SimpleNamespace(role="curator")).values()]  # type: ignore[arg-type]
     assert all(tools) and not [line for line in lines if words.search(line) or WORDS.search(line)]
     assert "admit or reject" in floor and "(writing $" in told
     assert not [line for line in (DECIDE_NOTE, floor, NO_ROOM_DECIDING, NO_CALLS_DECIDING) if "hand in" in line.lower()]
@@ -754,7 +757,7 @@ def test_reviews_lines_for_a_line_that_cannot_land_and_a_value_that_names_nothin
     seen.append(workspace.run("review", "--accept", "p_retract00001").output)
     assert any("is retracted already" in line for line in seen), seen
     assert any("it names no curator" in line for line in seen), seen
-    assert any("The facts layer kept" in line for line in seen), seen
+    assert any("the next pass withdraws it" in line for line in seen), seen
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 
 
@@ -1053,7 +1056,7 @@ def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_
     from cerebro.errors import CerebroError
     from cerebro.fakes import FakeExtraction
     from cerebro.lookup import StoreLookup
-    from cerebro.records import finish_retracts, retract
+    from cerebro.records import finish_retracts, retract, tell
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     you, store = Caller("you", "person"), MemoryStore()
@@ -1084,6 +1087,14 @@ def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_
     except CerebroError as error:
         said.append(str(error))
     said += [f"{k}: {v}" for k, v in finish_retracts(store, failing, "2026-11-20T09:00:00Z")[1].items()]  # it fails
+    store.keep(Record(id="note_3", source="note", revision="1", body="The gate shuts at nine.", by=you))
+    fact = failing.extract(store.record("note_3")).facts[0].id  # type: ignore[arg-type]
+    for told in (False, True):  # the retract tool, then a told retract, of a fact the facts layer keeps
+        try:
+            tell(store, failing, you, "x", target=fact, as_="proposal", kind="fact.retract") if told else \
+                retract(store, failing, you, fact)
+        except CerebroError as error:
+            said.append(str(error))
 
     class Racing(FakeExtraction):  # a retract lands as a pass reads the item
         def extract(self, record: Record) -> Any:
@@ -1095,9 +1106,17 @@ def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_
     cerebro = kept_items(tmp_path, Racing())
     cerebro.handle.keep(you, "item", "The gate opens at six.", {"collection": "items"})
     said += [line for line in cerebro.run_once().notices if "retracted" in line]
+    kept = cerebro.handle.keep(you, "item", "The gate opens at seven.", {"collection": "items"})
+    cerebro.run_once()
+    held, cerebro.extraction.retract = cerebro.extraction.retract, failing.retract  # type: ignore[method-assign]
+    fact = cerebro.extraction.facts(record=kept.id)[0].id
+    with pytest.raises(CerebroError):  # said above: it is filed, and the next pass finishes it
+        cerebro.tell(you, "x", target=fact, as_="proposal", kind="fact.retract")
+    cerebro.extraction.retract = held  # type: ignore[method-assign]
+    said += [line for line in cerebro.run_once().notices if fact in line]
     said += cerebro.query(you, "facts", {"source": ["item", "gong"]}).warnings  # a source the workspace lacks
     said += lookup.query(you, "things", matching="pricing").warnings  # a search that found none of them
-    assert len(said) == 18 and not [line for line in said if words.search(line) or WORDS.search(line)], said
+    assert len(said) == 21 and not [line for line in said if words.search(line) or WORDS.search(line)], said
 
 
 def test_the_first_runs_nothing_to_propose_row_and_its_build_line_say_no_section_brain_or_page() -> None:
@@ -1233,12 +1252,16 @@ def test_the_lines_reading_by_key_brings_say_no_section_brain_page_pin_or_bind(t
     assert refusals[-1].endswith("this_quarter or this_fiscal_year, or all")
     lines = [READ_ONLY, *PROTECTED.values(), *GONE.values(), *refusals, own_label('"Kim Vale"'), *github.notices]
     assert github.notices and "of this workspace's own side" in lines[-2]
+    from suites.connector import every_page
     from test_connector_salesforce import FakeOrg, seed
     from test_connector_salesforce import make as salesforce
 
-    short = salesforce(FakeOrg(seed()), admitted=["001A0000006VM9R"], holders=lambda id: ["accounts/acme"]).list()
-    assert short.notices
-    lines += short.notices
+    org = FakeOrg(seed())
+    org.refuse = lambda soql: (400, "INVALID_FIELD", "No such column 'CurrencyIsoCode'") if "CurrencyIsoCode" in soql \
+        else None  # an org of one currency
+    short = salesforce(org, admitted=["001A0000006VM9R"], holders=lambda id: ["accounts/acme"]).list()
+    lines += short.notices + every_page(salesforce(org)).notices  # it refuses to name its currency too
+    assert short.notices and "name its currency" in lines[-1]
     barred = re.compile(r"\b(sections?|brains?|pages?|pin(s|ned)?|bind(s|ing)?|bound)\b", re.IGNORECASE)
     assert not [line for line in lines if barred.search(line)]
 
@@ -1260,3 +1283,27 @@ def test_what_each_source_reads_the_preview_and_the_checks_ranges_say_no_section
                                                          {"floor": "2026-09-01", "evidence": "2025-11-30"})), *listed]
     barred = re.compile(r"\b(sections?|brains?|pages?|pin(s|ned)?|bind(s|ing)?|bound)\b", re.IGNORECASE)
     assert not [line for line in lines if barred.search(line)]
+
+
+
+def test_a_passs_last_line_and_the_first_runs_left_out_block_say_no_section_brain_or_page(
+        monkeypatch: Any, capsys: Any) -> None:
+    import io
+    from types import SimpleNamespace
+
+    from cerebro import cli, first_run_list
+    from cerebro.first_run import Listed, Pile, Row
+    from cerebro.output import Printer
+    from cerebro.runner import PassResult
+
+    printer = Printer(io.StringIO(), io.StringIO(), terminal=lambda stream: False)
+    screen = SimpleNamespace(p=printer, broken="", close=lambda lines: set(), shown_keys=set)
+    cli._print_end(screen, PassResult(warnings=["things/a: dropped one: it cites nothing"],
+                                      failed={"things/b": "a model error"}), fails=False)
+    pile = Pile([Listed("things/curator", "things", [Row("p_1", "things/curator", "things", "Alder", "Named.")],
+                        said="Left out 2: 2 named once.")])
+    monkeypatch.setattr(first_run_list, "draw", lambda p: None)
+    cli._checklist(pile)
+    said = [printer.err.getvalue(), capsys.readouterr().out]
+    assert "Check: things/b failed (and 1 more warning above)" in said[0] and "What the curators left out:" in said[1]
+    assert not [line for line in said if re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE)], said

@@ -319,6 +319,60 @@ def test_a_curator_run_is_told_it_curates_and_has_no_part_to_write() -> None:
     assert offered == [[]] and told[0].startswith("You are a curator.") and "hand in" not in told[0]
 
 
+def test_a_curator_run_ends_on_left_out_with_its_last_act_and_its_count_reads_by_reason() -> None:
+    from dataclasses import replace
+
+    from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+    from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+    from cerebro.first_run import left_out_line
+
+    admitted: list[str] = []
+
+    def admit(article: str) -> str:
+        """Admit an article."""
+        admitted.append(article)
+        return "done"
+
+    def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        assert [tool.name for tool in info.output_tools] == ["left_out"] and info.allow_text_output
+        return ModelResponse(parts=[ToolCallPart("admit", {"article": "things/alder"}), ToolCallPart(
+            "left_out", {"reasons": [{"reason": "named once", "count": 2}]})])
+
+    curator = replace(AGENT, id="things/curator", role="curator", target="things", output=[])
+    run = PydanticRun(FunctionModel(reply, model_name="curator")).run(curator, EVIDENCE, [admit], Budget())
+    assert run.status == "done" and run.usage.requests == 1 and admitted == ["things/alder"]
+    assert left_out_line(run) == "Left out 2: 2 named once."
+
+
+
+@pytest.mark.parametrize("reasons", [[{"reason": 2, "count": "two"}], "Left out 0.", None,
+                                     [{"reason": "named once", "count": 2.5}], [{"reason": "named once", "count": -3}]])
+def test_a_curator_whose_count_never_reads_ends_done_its_acts_standing_and_shows_no_line(reasons: object) -> None:
+    from dataclasses import replace
+
+    from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+    from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+    from cerebro.first_run import left_out_line
+    from cerebro.run import UNCOUNTED
+
+    admitted: list[str] = []
+
+    def admit(article: str) -> str:
+        """Admit an article."""
+        admitted.append(article)
+        return "done"
+
+    def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        first = [ToolCallPart("admit", {"article": "things/alder"})] if len(messages) == 1 else []
+        return ModelResponse(parts=[*first, ToolCallPart("left_out", {} if reasons is None else {"reasons": reasons})])
+
+    curator = replace(AGENT, id="things/curator", role="curator", target="things", output=[])
+    run = PydanticRun(FunctionModel(reply, model_name="curator")).run(curator, EVIDENCE, [admit], Budget())
+    assert (run.status, run.note, admitted, left_out_line(run)) == ("done", UNCOUNTED, ["things/alder"], "")
+
+
 def _talker(turns: list[list[tuple[str, dict[str, object]]] | str], seen: list[int],
             then: str = "All four parts are written, and here is what each says.") -> object:
     """A function model that makes each turn's calls in order, or says a turn's text, then keeps talking with text,

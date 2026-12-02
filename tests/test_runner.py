@@ -1374,7 +1374,9 @@ def test_a_pass_finishes_a_retract_whose_take_back_stopped_partway(tmp_path: Pat
         assert len(cerebro.store.rows("proposals", {"id": asked[0]})) == 1  # an app's ask is filed once
         cerebro.decide(you, accept=asked)  # the store keeps it, and the facts layer then keeps the fact
     else:
-        with pytest.raises(CerebroError, match="stopped partway"):
+        stopped = "withdrawing it failed (the disk is full). The next pass withdraws it." if kind == "fact" else \
+            "withdrawing what it gave stopped partway (the disk is full). The next pass withdraws the rest."
+        with pytest.raises(CerebroError, match=re.escape(f"retract: {target} is retracted, but {stopped}")):
             if path == "retract":
                 cerebro.retract(you, target, "wrong")
             else:
@@ -1382,9 +1384,9 @@ def test_a_pass_finishes_a_retract_whose_take_back_stopped_partway(tmp_path: Pat
     tried = cerebro.run_once()
     assert tried.failed == {f"retract of {target}": "OSError: the disk is full. The next pass tries again."}
     passed = cerebro.run_once()  # the record did not change, and its retract is finished all the same
-    notice = f"item/{kept.id}: record {kept.id} was retracted, so the facts read from it are withdrawn"
-    said = [notice] if kind == "record" else []  # a fact's retract names no record
-    assert passed.retracted == 1 and [n for n in passed.notices if "retract" in n] == said
+    notice = f"item/{kept.id}: record {kept.id} was retracted, so the facts read from it are withdrawn" \
+        if kind == "record" else f"{target} is withdrawn now, as its retract asked"
+    assert passed.retracted == 1 and [n for n in passed.notices if "retract" in n] == [notice]
     assert extraction.facts(record=kept.id) == [] and not [n for n in cerebro.run_once().notices if "retract" in n]
 
 
@@ -1873,3 +1875,4 @@ def test_a_record_an_article_a_curator_admits_mid_pass_has_a_key_of_is_read_befo
         "title": "Kim Vale", "identity": {"email": ["kim@vale.example"]}}})]
     result = cerebro.run_once()
     assert "people/kim-vale" in result.compiled and "Kim Vale sends the plan." in written[-1], (result.skipped, result.warnings, result.notices, result.failed)
+

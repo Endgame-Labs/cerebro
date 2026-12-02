@@ -188,7 +188,7 @@ def test_a_compile_that_ran_and_wrote_nothing_ends_its_step_as_ran_never_failed(
     run = SimpleNamespace(status=WROTE_NOTHING, note=DECLINED)
     step = _compiled_step(AGENT, SimpleNamespace(skipped=False, article=None, run=run, runs=[run]))
     assert step == {"mark": "ran", "text": f"ran and wrote nothing: {DECLINED}"}
-    failed = SimpleNamespace(status="failed", note="a model error", agent=AGENT.id)
+    failed = SimpleNamespace(id="run_1", status="failed", note="a model error", agent=AGENT.id)
     assert _compiled_step(AGENT, SimpleNamespace(skipped=False, article=None, run=failed, runs=[failed]))["mark"] == "failed"
 
 

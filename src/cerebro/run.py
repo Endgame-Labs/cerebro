@@ -55,7 +55,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, tzinfo
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict
 
 from . import prompts
 from .agent import Agent, Budget
@@ -357,7 +357,27 @@ class _Blocking:
 # -- what the model is told
 
 WRITE, RETURN, NOTHING = "write_article", "return_content", "nothing_to_write"
-HAND_INS = (WRITE, RETURN, NOTHING)  # the model's own tools for handing in, which no agent file or app tool may name
+LEFT_OUT = "left_out"  # how a curator ends its run: what it left out, counted by reason
+HAND_INS = (WRITE, RETURN, NOTHING, LEFT_OUT)  # the model's own tools for ending a run, which no file or app tool may name
+
+
+class Reason(TypedDict):  # its name and fields reach the model, in left_out's schema
+    reason: str
+    count: int
+
+
+def left_out_of(args: dict[str, Any]) -> list[tuple[int, str]] | None:
+    """What a left_out call counts, each count with its reason, or None when it does not read: a list of reasons,
+    each with a count of 0 or more."""
+    from pydantic import TypeAdapter, ValidationError
+
+    try:
+        reasons = TypeAdapter(list[Reason]).validate_python(args.get("reasons"))
+    except ValidationError:
+        return None
+    if any(r["count"] < 0 for r in reasons):
+        return None
+    return [(r["count"], " ".join(r["reason"].split()).rstrip(".")) for r in reasons]
 
 
 def instructions(agent: Agent, root: Path | None = None) -> str:
@@ -431,6 +451,11 @@ ENDS = " The run ends once it lands, so hand it in last, in the same reply as an
 
 def _told(agent: Agent) -> dict[str, str]:
     """What each hand-in tool says it does, to the model, by name, for the agent's role."""
+    if agent.role == "curator":
+        return {LEFT_OUT: "End your run with this, once, when you are done: what you left out, counted by reason, as "
+                          '[{"reason": "named once", "count": 2}]. Each reason is a few plain words in a neutral '
+                          "voice. Give [] when you left out nothing. The run ends once it lands, so call it last, in "
+                          "the same reply as any act."}
     cite = " Cite evidence by its id, copied exactly as the evidence gives it, as [^fact_01m7p4qga4pxpjkgvf]."
     if agent.role == "subagent":
         return {RETURN: "Hand in your content, once, when you are done: the text that goes under your heading, which "
@@ -459,6 +484,7 @@ DECIDED_EMPTY = "it ended with an empty reply"  # a curator's, which hands in no
 FAILED_AFTER = "it failed after its first hand-in"  # then why, in brackets, and what of it lands
 OUTPUT_RETRIES = "Exceeded maximum output retries"  # the library's words, and the gate's, for hand-ins asked for again
 MALFORMED = "its hand-in was malformed, also after the turn that asked for it again"  # those words, plain
+UNCOUNTED = "its count of what it left out did not read, also after the turn that asked for it again"  # a curator's
 TOOL_RETRIES = re.compile(r"Tool '(.+?)' exceeded max retries")  # the library's words, for a tool's calls refused
 BAD_CALL = "stopped after a bad call to "  # then the tool: those words, plain
 REQUESTS = "stopped after {} requests without finishing"  # the request limit's words, plain
@@ -588,7 +614,8 @@ class _Candidates:
             run.note = TOOK_REPLY
 
     def finished(self, run: Run, output: Any, mask: Callable[[str], str] | None) -> None:
-        """Land what a run that ended on its own gives: a hand-in, a decline, or a curator's last line."""
+        """Land what a run that ended on its own gives: a hand-in, a decline, or a curator's count of what it left
+        out, which lands nothing."""
         if isinstance(output, Result):  # one under none of the listed headings gives way to an
             # earlier candidate with the mark
             if not self.carries(output.text) and (got := self.latest()) is not None:
@@ -622,8 +649,8 @@ class _Candidates:
         elif not last:  # a subagent's failure fails its whole article, so its part stands instead
             said = self.writes and any(reply.text for reply in self.replies)
             run.status = "failed" if self.writes and self.agent.role != "subagent" else WROTE_NOTHING
-            run.note = f"{HANDED_NOTHING}, and {UNMARKED}" if said else HANDED_NOTHING if self.writes \
-                else DECIDED_EMPTY
+            run.note = f"{HANDED_NOTHING}, and {UNMARKED}" if said and self.agent.output else HANDED_NOTHING \
+                if self.writes else DECIDED_EMPTY
             logging.getLogger(__name__).debug("%s handed in nothing, also after the turn that asked: %s",
                                               self.agent.id, mask(error) if mask is not None else error)
         else:
@@ -784,8 +811,8 @@ class _Room:
         with_ = "your decision tools" if not names else names[0] if len(names) == 1 else \
             ", ".join(names[:-1]) + " or " + names[-1]
         return (f"Your budget is nearly spent: {calls} tool call{'' if calls == 1 else 's'} and {left} tokens are "
-                f"left. {FLOOR_HEAD}: make each decision your evidence supports with {with_}, or reply with your "
-                "last line if it supports none. Any other tool call is refused from here.")
+                f"left. {FLOOR_HEAD}: make each decision your evidence supports with {with_}, then end with "
+                f"{LEFT_OUT}. Any other tool call is refused from here.")
 
     def hold(self, n: int) -> None:
         with self.lock:
@@ -834,13 +861,13 @@ class _Room:
 NO_ROOM = ("not run: this run has no room left for another tool reply, only the room it keeps to write. Hand in "
            "your text now from what you have read.")
 NO_CALLS = "not run: this run has made every tool call its budget allows. Hand in your text now from what you have read."
-DECIDE_LEFT = ("Make each decision your evidence supports now, with its tool, or reply with your last line if it "
-               "supports none.")  # what a curator out of room or calls is told, since it hands in no text
+# what a curator out of room or calls is told, since it hands in no text
+DECIDE_LEFT = f"Make each decision your evidence supports now, with its tool, then end with {LEFT_OUT}."
 NO_ROOM_DECIDING = f"not run: this run has no room left for another tool reply. {DECIDE_LEFT}"
 NO_CALLS_DECIDING = f"not run: this run has made every tool call its budget allows. {DECIDE_LEFT}"
 DECIDE_NOTE = ("This run's room is short. Decide now from what you have, with your tools: make each decision your "
-               "evidence supports with its tool, or reply with your last line if it supports none. A decision named "
-               "only in a reply is not kept.")  # told a curator once, ahead of a turn, while it still has its tools
+               f"evidence supports with its tool, then end with {LEFT_OUT}. A decision named only in a reply is not "
+               "kept.")  # told a curator once, ahead of a turn, while it still has its tools
 
 
 def _said(result: Any, line: str) -> Any:
@@ -1457,14 +1484,20 @@ class PydanticRun(AgentRun):
         def spoke(text: str) -> Result:
             raise ModelRetry(unwritten(agent, self.root))
 
+        def left_out(reasons: list[Reason]) -> list[Reason]:  # read from the transcript, as `left_out_of` reads it
+            if left_out_of({"reasons": reasons}) is None:
+                raise ModelRetry("Each count is a whole number, 0 or more.")
+            return reasons
+
         said = _told(agent)
         again = 1 + (takes.review is not None)  # the editor's word takes a retry: `_guarded` holds the rest to one
         outputs: list[Any] = [ToolOutput(takes.handed, name=hand_in(agent), description=said[hand_in(agent)],
                                          max_retries=again),
-                              ToolOutput(nothing, name=NOTHING, description=said[NOTHING]), TextOutput(spoke)]
+                              ToolOutput(nothing, name=NOTHING, description=said[NOTHING]), TextOutput(spoke)] \
+            if writes else [ToolOutput(left_out, name=LEFT_OUT, description=said[LEFT_OUT]), str]
         provided = _provided(model, self.key, route, tries)
         loop = pydantic_ai.Agent(provided, instructions=told, retries={"tools": 3, "output": again},
-                                 output_type=outputs if writes else str, end_strategy="exhaustive",
+                                 output_type=outputs, end_strategy="exhaustive",
                                  capabilities=[_guarded(room, takes, asked, self.masks, name)],
                                  tools=[_bounded(tool, room, self.masks) for tool in tools])
         files = [_binary(file) for entry in evidence for file in entry.files]
@@ -1532,7 +1565,9 @@ class PydanticRun(AgentRun):
         if result.status == STOPPED and asked.asking > 0:  # no count came back: what it read is held as spent
             result.usage.requests += asked.asking
             result.usage.input_tokens += room.held
-        if result.status == "failed" and OUTPUT_RETRIES in result.note:  # the library's words, in plain ones
+        if result.status == "failed" and OUTPUT_RETRIES in result.note and not writes:  # a count that never read
+            result.status, result.note = "done", UNCOUNTED
+        elif result.status == "failed" and OUTPUT_RETRIES in result.note:  # the library's words, in plain ones
             result.note = MALFORMED
         elif result.status == "failed" and (bad := TOOL_RETRIES.search(result.note)):
             result.note = BAD_CALL + bad[1]
