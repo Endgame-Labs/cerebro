@@ -362,8 +362,9 @@ def made_by_its_agent(identity: Identity) -> bool:
     return identity.admitted_by == Caller(identity.id, "agent")
 
 
-def _joined(names: list[str]) -> str:
-    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+def joined(items: list[str], conj: str = "and") -> str:
+    """`items` as a sentence lists them: `a`, `a and b`, `a, b and c`, with `conj` before the last."""
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} {conj} {items[-1]}"
 
 
 def _day(at: str, zone: tzinfo) -> str:
@@ -396,7 +397,7 @@ def empty_note(article: Article, facts: list[Fact] | None = None, zone: tzinfo =
 
     if current := [f for f in facts or [] if f.status in LIVE]:
         sources = list(dict.fromkeys(f.source for f in current if f.source))
-        line += f" {len(current)} fact{'s' if len(current) != 1 else ''}" + (f" from {_joined(sources)}" if sources else "")
+        line += f" {len(current)} fact{'s' if len(current) != 1 else ''}" + (f" from {joined(sources)}" if sources else "")
         day = _day(max(f.at for f in current), zone)
         line += f", the latest {day}." if day else "."
     elif article.identity.keys:

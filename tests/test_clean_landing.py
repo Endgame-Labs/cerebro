@@ -67,13 +67,6 @@ def test_a_quote_is_cleaned_on_one_line_and_a_citations_source_is_kept_as_the_re
     assert any(line.startswith("the footnote of [^f_1]: escaped raw HTML") for line in said)
 
 
-def test_one_change_to_the_quotes_of_many_footnotes_is_said_once_naming_each(store: Store) -> None:
-    cited = [Citation("record", f"f_{n}", "issues/1", "Ann <ann@x.example<mailto:ann@x.example>>") for n in (1, 2, 3)]
-    said = store.write_compilation(Compilation("things/alder", "Overview", "Alder shipped [^f_1] [^f_2] [^f_3].",
-                                               by="x", citations=cited))
-    assert [line.split(": ", 1)[0] for line in said] == ["the footnotes of [^f_1], [^f_2] and [^f_3]"]
-
-
 @pytest.mark.parametrize("source", ["issues/<img src=x onerror=alert(1)>", "[x](javascript:alert(1))", "javascript:x",
                                     "a`b", "issues/42"])
 def test_a_footnotes_source_shows_as_written_and_is_never_markup(source: str) -> None:
@@ -95,6 +88,16 @@ def test_a_compile_says_what_cleaning_changed_once_and_not_on_a_pass_that_lands_
     items.append("two")
     again = compile_article(AGENT, agent_run=ScriptedRun(write), **common)
     assert not again.skipped and not any("escaped" in line for line in again.cleaned)
+
+
+def test_one_kind_of_change_to_the_quotes_an_article_cites_is_one_line_naming_each_footnote(tmp_path: Path) -> None:
+    store, items, _, common = setup(tmp_path)
+    items[:] = ["Ann​ met Bo.", "Cy​​ met Di.", "<b>Ed</b> met Fa."]
+    common["functions"] = {"items": lambda: [{"id": f"r{n}", "text": t, "quote": t} for n, t in enumerate(items)]}
+    write: Callable[[str], dict[str, str]] = lambda prompt: {"Summary": "Met [^r0] [^r1] [^r2].", "Next": "Met [^r0]."}
+    compiled = compile_article(AGENT, agent_run=ScriptedRun(write), **common)
+    assert [line.split(": ", 1)[0] for line in compiled.cleaned] == ["the footnotes of [^r0] and [^r1]",
+                                                                     "the footnote of [^r2]"]
 
 
 def test_a_quote_cleaned_on_a_pass_whose_part_text_is_the_same_is_still_said(tmp_path: Path) -> None:

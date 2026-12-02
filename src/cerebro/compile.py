@@ -102,7 +102,7 @@ from .run import (
     new_run_id,
 )
 from .secrets import MARK
-from .store import PropertyError, Store, StoreError, check_value, own_key, update_state
+from .store import PropertyError, Store, StoreError, check_value, footnoted, own_key, update_state
 from .tokens import MASKED
 from .workspace import Workspace
 
@@ -485,9 +485,10 @@ def _land(store: Store, article: str, parts: list[_Part], digest_: str, writers:
             if s.by in writers and s.heading not in written]
     changed: list[str] = []
     noted: list[str] = []
+    quoted: list[tuple[str, str]] = []
     landing = []
     for part in parts:
-        landed, edits, notes = store.landed(Compilation(article, part.heading, part.text, by=part.by,
+        landed, edits, notes, quotes = store.landed(Compilation(article, part.heading, part.text, by=part.by,
                                                    digest=digest_ if part.digest is None else part.digest, at=part.at,
                                                    citations=_cited(part.text, part.citable), started=part.started,
                                                    whole=part.whole))
@@ -495,7 +496,9 @@ def _land(store: Store, article: str, parts: list[_Part], digest_: str, writers:
             under = "" if part.whole else f"under {part.heading}: "
             changed += [under + line for line in edits]
             noted += [under + line for line in notes]
+            quoted += quotes
         landing.append(landed)
+    changed += footnoted(quoted)  # once for the article: its parts cite the same footnotes
     with store.exclusive():
         found = store.article(article)
         if why := out_of_working_set(article, found.identity if found is not None else None):

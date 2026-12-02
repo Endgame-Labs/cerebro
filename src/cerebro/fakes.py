@@ -54,6 +54,7 @@ from .store import (
     check_value,
     check_where,
     compares,
+    footnoted,
     made_unique,
     order_key,
     scrubbed,
@@ -292,7 +293,7 @@ class MemoryStore(Store):
         self.history.append(("article", identity.id))
 
     def write_compilation(self, compilation: Compilation) -> list[str]:
-        compilation, changed, noted = self.landed(compilation)
+        compilation, changed, noted, quoted = self.landed(compilation)
         self._known(compilation.article)
         compilations = self.compilations.setdefault(compilation.article, [])
         found = [n for n, s in enumerate(compilations) if s.heading == compilation.heading]
@@ -301,7 +302,7 @@ class MemoryStore(Store):
         else:
             compilations.append(deepcopy(compilation))
         self.history.append(("article", compilation.article))
-        return [*changed, *noted]
+        return [*changed, *footnoted(quoted), *noted]
 
     def delete_compilation(self, article: str, heading: str) -> None:
         compilations = self.compilations.get(article, [])
