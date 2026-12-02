@@ -972,8 +972,9 @@ def test_an_org_with_one_currency_is_asked_again_without_it_and_its_first_pass_a
     serving = make(org, source=euro)
     listed = every_page(serving)
     assert {r.fields["currency"] for r in listed.records if r.id.startswith("006")} == {"EUR"}
-    assert (listed.notes, listed.notices) == (["this org has one currency, so every deal is labelled EUR: if it uses "
-                                               "another, set opportunities.default_currency in sources/crm.yaml"], [])
+    noted = ("this org has one currency, so every deal is labelled EUR: if it uses another, set "
+             "opportunities.default_currency in sources/crm.yaml")
+    assert (listed.notes, listed.notices) == ([noted], [])
     assert every_page(serving, listed.cursor).notes == []  # the next pass of the same serve
     org.queries.clear()
     later = make(org, source=euro)  # the next pass of another process, which lists from the cursor the first left
