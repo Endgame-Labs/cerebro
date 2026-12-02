@@ -622,8 +622,8 @@ class _Candidates:
         elif not last:  # a subagent's failure fails its whole article, so its part stands instead
             said = self.writes and any(reply.text for reply in self.replies)
             run.status = "failed" if self.writes and self.agent.role != "subagent" else WROTE_NOTHING
-            run.note = f"{HANDED_NOTHING}, and {UNMARKED}" if said else HANDED_NOTHING if self.writes \
-                else DECIDED_EMPTY
+            run.note = f"{HANDED_NOTHING}, and {UNMARKED}" if said and self.agent.output else HANDED_NOTHING \
+                if self.writes else DECIDED_EMPTY
             logging.getLogger(__name__).debug("%s handed in nothing, also after the turn that asked: %s",
                                               self.agent.id, mask(error) if mask is not None else error)
         else:

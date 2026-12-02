@@ -272,3 +272,29 @@ def test_a_pass_hands_its_events_in_order_each_masked_and_draws_nothing_itself(
         events = []
         workspace.run_once(on=events.append, only="local")
     assert all("Vega" not in f"{e.key} {e.text} {e.why}" for e in events)
+
+
+def test_a_writer_given_no_heading_that_hands_in_nothing_shows_one_failure_line_with_no_heading_clause(
+        tmp_path: Path) -> None:
+    from pydantic_ai.messages import ModelResponse, TextPart
+    from pydantic_ai.models.function import FunctionModel
+
+    from cerebro.run import PydanticRun
+
+    (tmp_path / "agents" / "digests").mkdir(parents=True)
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    (tmp_path / "agents" / "digests" / "weekly.md").write_text(  # no heading to write under
+        "---\nevidence:\n  - query: { from: facts, source: notes }\n---\n\nSummarize the notes.\n")
+    said = FunctionModel(lambda messages, info: ModelResponse(parts=[TextPart("The launch moved.")]), model_name="x")
+    notes = FakeConnector("notes", [Record(id="n0", source="notes", revision="1", at="2026-11-17T08:00:00Z",
+                                           body="The launch moved.")])
+    with Cerebro(tmp_path, extraction=FakeExtraction(), connectors=[notes], agent_run=PydanticRun(said),
+                 trusted=True) as workspace:
+        events: list[Progress] = []
+        result = workspace.run_once(on=events.append)
+    screen = LiveProgress(printer(width=200), now=lambda: 1.0, ticking=False)
+    for event in events:
+        screen(event)
+    screen.thread([f"{key}: {why}" for key, why in result.failed.items()])
+    under = [strip_escapes(line).strip() for line in screen.frame() if "handed in nothing" in line]
+    assert len(under) == 1 and "heading" not in under[0] and under[0].startswith("digests/weekly: run run_"), under

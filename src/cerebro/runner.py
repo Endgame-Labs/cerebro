@@ -2450,9 +2450,7 @@ def _compiled_step(agent: Agent, compiled: Any) -> dict[str, str]:
     run = _shown(compiled)
     if run is not None and run.status == WROTE_NOTHING:  # its inputs are recorded: no failure
         return {"mark": "ran", "text": f"ran and wrote nothing: {run.note or 'it handed in nothing'}"}
-    said = "no run" if run is None else run.status + (f": {run.note}" if run.note else "")
-    who = agent.id if run is None or run.agent == agent.id else run.agent
-    return {"mark": "failed", "why": f"{who}: {said}"}
+    return {"mark": "failed", "why": f"{agent.id}: {'no run' if run is None else failure(run, agent.id)}"}
 
 
 def _n(n: int, noun: str) -> str:
