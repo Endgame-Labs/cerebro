@@ -241,6 +241,8 @@ def test_init_then_a_note_then_serve_once_then_status(tmp_path: Path, stand_ins:
         assert passed.exit_code == 0 and passed.output.splitlines()[-1] == "Done."
         assert "agents    0 loaded" in status.output and "articles  none yet" in status.output
         assert "working   0 articles in the working set" in status.output
+        (workspace / "local" / "kickoff.md").unlink()  # its source no longer holds the note, so its facts go
+        assert "facts     2 facts withdrawn\n" in run("distill", "--workspace", str(workspace)).output
     else:
         assert passed.exit_code == 0, passed.output
         assert "wrote     accounts/acme-corp  articles/accounts/acme-corp.md" in passed.output

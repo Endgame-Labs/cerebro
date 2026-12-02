@@ -249,7 +249,8 @@ def _print(result: PassResult, said: set[str] | None = None, agents: bool = True
         if count or source in result.from_start:  # listed from the start, none says the source holds none
             _echo(f"listed    {source}: {_count(count, 'record')}")
     if counts := ", ".join(f"{_count(n, noun)} {verb}" for noun, verb, n in (
-            ("record", "read", result.read), ("fact", "extracted", result.extracted)) if n):
+            ("record", "read", result.read), ("fact", "extracted", result.extracted),
+            ("fact", "withdrawn", result.retracted)) if n):
         _echo(f"facts     {counts}")
     for agent, why in result.due.items():
         _echo(f"due       {agent}: {why}")
@@ -3903,7 +3904,8 @@ def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = fr
     p = screen.p
     p.table([[label, str(n)] for label, n in (
         ("Sources checked", len(result.listed)), ("Records landed", result.read), ("Facts appended", result.extracted),
-        ("Articles written", len(result.compiled)), ("Agents run", len(result.runs))) if n])
+        ("Facts withdrawn", result.retracted), ("Articles written", len(result.compiled)),
+        ("Agents run", len(result.runs))) if n])
     width = p.width()
     for kind, lines in (("refused", result.refused), ("notice", result.notices)):
         for line in lines:

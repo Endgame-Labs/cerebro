@@ -8,6 +8,7 @@ What changed in each release, newest first.
 - **The keys screen does not say where to make a key.** Each provider's view in `init` and `cerebro secrets` now links where you make its key, as `Get a key at https://platform.openai.com/api-keys and paste it here.`, for Fireworks, Typesafe, OpenAI and Anthropic. The workspace docs list the four links too.
 - **The keys screen says a key is not added when another terminal set it.** The keys screen in `init` and `cerebro secrets` now reads the keys again at each key you press, so one you keep with `cerebro secrets set` in another terminal shows as connected. It also says where it looks: its secrets store and this terminal's environment, which a variable exported in another terminal never reaches.
 - **An article built from parts starts without the key of a part's own model.** Before it runs, Cerebro now checks the key of each subagent's model as well as its article's, and refuses in one line that names the part, as `agents/reports/subagents/risks.md runs on openai gpt-5.5, and no key for it is kept or set`. Before, the part failed once the run was under way.
+- **A pass does not say how many facts it withdrew.** When a source removes a record, the pass's facts line now counts the facts it withdrew, as `facts     2 facts withdrawn`, and a terminal's table counts them as `Facts withdrawn`. A pass that withdraws none says nothing more.
 
 ## 0.1.6
 
