@@ -12,7 +12,7 @@ import textwrap
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from .first_run import CLOSED_OVER, NAME_CAP, NOTE_CAP, SHOWN_ROWS, Choices, Group, Listed, Pile, said_by
+from .first_run import CLOSED_OVER, NAME_CAP, NOTE_CAP, SHOWN_ROWS, Choices, Group, Listed, Pile, said_lines
 from .shown import shown
 
 if TYPE_CHECKING:
@@ -35,17 +35,24 @@ def _reason(text: str) -> list[str]:
     return textwrap.wrap(one, REASON_WRAP, break_long_words=True, break_on_hyphens=False) if one else []
 
 
-def _label(g: Group) -> str:
-    """A group's name, with the other names its rows go by."""
+def _named(g: Group) -> tuple[str, str]:
+    """A group's name, and its tag: the other names its rows go by, and that it is of the workspace's own side."""
     names = list(dict.fromkeys(_one(row.name, NAME_CAP) for row in g.rows)) or [_one(g.name, NAME_CAP)]
-    return names[0] + (f"  same as {', '.join(names[1:])}" if len(names) > 1 else "") + (
-        "  of the workspace's own side" if any(row.own for row in g.rows) else "")
+    return names[0], "  ".join([*([f"same as {', '.join(names[1:])}"] if len(names) > 1 else []),
+                                *(["of the workspace's own side"] if any(row.own for row in g.rows) else [])])
+
+
+def _label(g: Group) -> str:
+    """A group's name with its tag, as one line of text."""
+    name, tag = _named(g)
+    return f"{name}  {tag}" if tag else name
 
 
 def _lines(g: Group) -> list[str]:
-    """The lines under a group's name: its lead's reason, that a tick leaves it to its collection's curator when
-    another curator filed it, and who proposed it when more than one proposal did."""
-    out = _reason(g.lead.reason) if g.lead else []
+    """The lines under a group's name: why the list left it unticked, when the model that arranged it said, else its
+    lead's reason; that a tick leaves it to its collection's curator when another curator filed it; and who proposed
+    it when more than one proposal did."""
+    out = _reason(_one(g.why, NOTE_CAP)) if g.why else _reason(g.lead.reason) if g.lead else []
     if g.lead and g.lead.agent != f"{g.collection}/curator":  # an ask: a yes leaves it to that curator
         out.append("its curator carries it out on its next run")
     if len(g.rows) > 1:
@@ -111,7 +118,8 @@ def checklist(pile: Pile, reject: Callable[[int], None] | None = None) -> tuple[
 
     def add(g: Group) -> int:
         first, *rest = _lines(g) or [""]
-        rows.append(Line(_label(g), checked=g.tick, detail=first, more=rest))
+        name, tag = _named(g)
+        rows.append(Line(name, checked=g.tick, detail=first, more=rest, tag=tag))
         of.append(g)
         return len(rows) - 1
 
@@ -144,8 +152,8 @@ def checklist(pile: Pile, reject: Callable[[int], None] | None = None) -> tuple[
     agents = [f"agents/{_one(listed.agent, NAME_CAP)}.md" for listed in pile.lists if listed.rows]
     return Checklist(rows=rows, groups=heads, head=[TITLE, "by " + ", ".join(agents)],
                      note=[line for text in notes(pile) for line in textwrap.wrap(text, WRAP)],
-                     after=[_one(line, None) for line in said_by(pile).values()], verb="Approve",
-                     toggled=toggled, reject=reject), of
+                     after=[line for text in said_lines(pile) for line in textwrap.wrap(text, WRAP)],
+                     verb="Approve", toggled=toggled, reject=reject), of
 
 
 def draw(pile: Pile, printer: Printer | None = None,
@@ -216,5 +224,5 @@ def plain(pile: Pile) -> list[str]:
     if said := notes(pile):
         out += ["", *said]
     out += ["", selected(_every(pile), on)]
-    out += [f"  {line}" for line in said_by(pile).values()]
+    out += [f"  {line}" for line in said_lines(pile)]
     return out

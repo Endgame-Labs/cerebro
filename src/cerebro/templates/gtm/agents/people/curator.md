@@ -61,7 +61,8 @@ the first. Admit at most 50 a run.
   as larchmont.example for Larchmont Dairy. A personal mailbox, at a mail
   service anyone can sign up to such as gmail.com or outlook.com, names no
   account and places no one. Which side a person is on is never a guess: your own
-  side is marked for you, by a fact's label "of this workspace's own side", and by the
+  side is marked for you, by a fact's label "of this workspace's own side", by the
+  names under `of_this_workspaces_own_side` on any row a fetch gives, and by the
   words of a note or a fact that places someone on our side. A person nothing
   marks so is not on your side: never leave them out as perhaps on it.
 

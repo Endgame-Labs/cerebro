@@ -22,6 +22,7 @@ from typing import Any
 
 from .connector import Connector, Record, one_line
 from .errors import CerebroError
+from .held import OWN_SIDE
 
 __all__ = ["MAX_BYTES", "MAX_KEY", "MAX_ROWS", "NOTE", "askable", "fetch_tool"]
 
@@ -58,10 +59,12 @@ def _whole(text: object) -> bool:
 def _row(record: Record) -> dict[str, Any] | None:
     """A row as the model reads it, its id, its keys and the text a question gives with it whole, and the rest cut to
     `MAX_TEXT`, or None for one whose id or a key cannot go whole. A row the source gives no name has none: its id is
-    never written as one."""
+    never written as one. The names a row gives as the workspace's own are under the mark a query's facts carry."""
     if not _whole(record.id) or not all(_whole(k) and all(_whole(v) for v in vs) for k, vs in record.keys.items()):
         return None
     fields = dict(record.fields)
+    if "ours" in fields:
+        fields[OWN_SIDE] = fields.pop("ours")
     name = fields.pop("name", "")
     row = _plain({"name": name, "fields": fields})
     return {"id": record.id, **({"name": row["name"]} if row["name"] else {}),

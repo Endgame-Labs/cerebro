@@ -93,14 +93,14 @@ by agents/projects/curator.md, agents/notes/curator.md
               a meeting note about Atlas
 [ ] Not grouped (1)
     [ ] Borealis  projects
-          named once
+          too little behind it to tell what it is
 
 3 of 4 selected
 ```
 
 Each line is one article. What an article links to sits under it, by collection. Proposals of the same thing under two names are one line.
 
-One model call arranges the tree and says what to tick. When the checks refuse one of its joins, those lines stay apart, and a line says why. When it cannot arrange the tree at all, you see the order the curators filed them, with nothing ticked, and a line that says why.
+One model call arranges the tree and says what to tick. Under a line it leaves unticked, it says why, in place of the curator's reason. When the checks refuse one of its joins, those lines stay apart, and a line says why. When it cannot arrange the tree at all, you see the order the curators filed them, with nothing ticked, and a line that says why.
 
 If a curator fails, the run ends with a line that says so, and that curator runs again on a later pass. A curator with nothing to read yet, such as one that reads only facts, proposes nothing at first.
 

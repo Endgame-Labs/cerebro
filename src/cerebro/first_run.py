@@ -510,21 +510,14 @@ def lines(pile: Pile) -> list[str]:
 SAID_CAP = 2 * NOTE_CAP  # characters of a curator's own line the list shows
 
 
-def said_by(pile: Pile) -> dict[str, str]:
-    """Each curator's own last line, which counts what it left out by reason, by the curator's id, shown
-    under its collection: a line another curator said already is not shown again, and each is cut to
-    `SAID_CAP`."""
-    out: dict[str, str] = {}
-    for listed in pile.lists:
-        if listed.said and listed.said not in out.values():
-            out[listed.agent] = listed.said
-    return {agent: _show(said, SAID_CAP) for agent, said in out.items()}
-
-
 def said_lines(pile: Pile) -> list[str]:
-    """Each curator's own line, once, named by its collection, as a first run that proposes nothing prints them."""
-    said = said_by(pile)
-    return [f"{listed.collection}: {said[listed.agent]}" for listed in pile.lists if listed.agent in said]
+    """Each curator's own last line, which counts what it left out by reason, cut to `SAID_CAP`, once, named by every
+    collection whose curator said it."""
+    by: dict[str, list[str]] = {}
+    for listed in pile.lists:
+        if listed.said:
+            by.setdefault(_show(listed.said, SAID_CAP), []).append(_show(listed.collection, NAME_CAP))
+    return [f"{', '.join(names)}: {said}" for said, names in by.items()]
 
 
 _URL = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://\S+")

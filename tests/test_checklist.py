@@ -183,6 +183,16 @@ def test_with_styles_a_row_with_a_detail_is_set_apart_and_the_keys_from_the_sele
     assert drawn[-3] == ""
 
 
+def test_with_styles_a_rows_tag_and_what_a_heading_draws_after_its_name_are_muted_and_a_name_is_not() -> None:
+    styles = Styles("256", True)
+    lst = Checklist(rows=[Row("Cedar", detail="named twice", tag="of the workspace's own side"),
+                          Row("Data  Platform (DP)")], groups=[Group("", [0, 1], heading="Atlas  projects")])
+    text = "\n".join(Model(lst).render(80, 20, False, styles))
+    assert "Cedar  " + styles.paint("muted", "of the workspace's own side") in text
+    assert styles.paint("section", "Atlas") + "  " + styles.paint("muted", "projects") in text
+    assert " Data  Platform (DP)" in text  # two spaces inside a name are the name's own
+
+
 def test_a_line_wider_than_the_terminal_is_cut_with_an_ellipsis() -> None:
     lst = sample()
     lst.rows[0].detail = "a very long detail " * 10

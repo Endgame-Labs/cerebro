@@ -206,11 +206,11 @@ def test_under_its_collection_is_each_curators_own_last_line_and_no_count_the_co
         run(workspace, choose=None, say=lambda line: None)
         pile = LocalApproval(workspace).pile()
     said = lines(pile)
-    own = said.index("  Left out 2: 1 cold pitch, 1 machine-sent invite")
+    own = said.index("  things: Left out 2: 1 cold pitch, 1 machine-sent invite")
     assert any(" selected" in line for line in said[:own])  # under the selection line, as the curator's own line
     screen, _ = checklist(pile)
     # on the screen, under the selection
-    assert "Left out 2: 1 cold pitch, 1 machine-sent invite" in screen.after
+    assert "things: Left out 2: 1 cold pitch, 1 machine-sent invite" in screen.after
     assert not any("Left out 2" in line for line in screen.note)
 
 
@@ -219,7 +219,7 @@ def test_a_curators_last_line_with_a_terminal_escape_is_printed_clean() -> None:
 
     said = lines(Pile(lists=[Listed("things/curator", "things", said="Left out 1: a\x1b[2J forged\x07 line")]))
     assert not any("\x1b" in line or "\x07" in line for line in said)
-    assert any(line.strip().startswith("Left out 1: a") for line in said)  # under its collection's menu row
+    assert any(line.strip().startswith("things: Left out 1: a") for line in said)
 
 
 # -- a curator that proposed nothing proposes at its own heartbeat
@@ -561,8 +561,9 @@ def test_a_failed_or_cut_run_keeps_no_own_line() -> None:
         assert state.get("said", "") == kept, status
 
 
-def test_each_own_line_shows_once_and_cut_to_its_cap() -> None:
+def test_each_own_line_names_its_collections_once_and_is_cut_to_its_cap() -> None:
     from cerebro.first_run import Listed, Pile, Row, lines
+    from cerebro.first_run_list import WRAP, checklist
 
     long = "Left out 9: " + ", ".join(f"{n} named once on note {n}" for n in range(1, 60)) + "."
     pile = Pile([Listed("things/curator", "things", [Row("p_1", "things/curator", "things", "Alder Works", "Named.")],
@@ -571,10 +572,11 @@ def test_each_own_line_shows_once_and_cut_to_its_cap() -> None:
                         said="Left out 1: 1 named once."),
                  Listed("members/curator", "members", [], said=long)])
     shown = lines(pile)
-    assert shown.count("  Left out 1: 1 named once.") == 1  # a repeat is dropped
-    [members] = [line for line in shown if line.strip().startswith("Left out 9")]
-    assert members.strip().startswith("Left out 9: 1 named once") and "… (" in members  # cut, saying how long
-    assert not any(line.startswith("  things: ") for line in shown)  # none heaped under the footer
+    assert [line for line in shown if "named once." in line] == ["  things, parts: Left out 1: 1 named once."]
+    [members] = [line for line in shown if "Left out 9" in line]
+    assert members.startswith("  members: Left out 9: 1 named once") and "… (" in members  # cut, saying how long
+    screen = checklist(pile)[0].after  # the screen breaks it at a word to fit
+    assert len(screen) > 2 and all(len(line) <= WRAP for line in screen)
 
 
 def test_a_late_list_never_repeats_a_line_said_at_discovery(tmp_path: Path) -> None:

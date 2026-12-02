@@ -40,6 +40,24 @@ def test_a_reply_is_taken_as_given_and_only_one_that_is_not_the_json_asked_for_o
         assert checked(reply if isinstance(reply, str) else json.dumps(reply), found) == (None, why)
 
 
+def test_an_item_the_model_leaves_unticked_shows_why_in_place_of_its_proposals_reason() -> None:
+    from dataclasses import replace
+
+    from cerebro.first_run import lines
+
+    filed = [replace(row, reason=f"named in note {n}") for n, row in enumerate(rows(), 1)]
+    reply = {"same": [], "tick": ["n1"], "order": ["n1", "n3"],
+             "unticked": {"n1": "ticked all the same", "n3": "named once, in one record", "n4": "far " * 200}}
+    groups, _ = checked(json.dumps(reply), items(filed))
+    shown = [line.strip() for line in lines(Pile([Listed("things/curator", "things", filed)],
+                                                  groups=tree(groups, {}, {})))]
+    assert "named once, in one record" in shown and "named in note 3" not in shown
+    assert "named in note 1" in shown and "ticked all the same" not in shown  # a ticked item keeps its own
+    assert "named in note 2" in shown  # and so does one the model gave no reason for
+    text = " ".join(shown)
+    assert "… (" in text and text.count("far") < 100  # a long reason is cut, saying how long
+
+
 @pytest.mark.parametrize(("same", "order", "tick", "groups", "line"), [
     ([["n4", "n2"]], ["n6", "n4", "n1", "n3"], ["n4", "n1"],
      [("p_5 p_6", False), ("p_2", True), ("p_4", False), ("p_1", True), ("p_3", False)],
