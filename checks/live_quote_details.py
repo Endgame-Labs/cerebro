@@ -13,8 +13,10 @@ or the date of the event it states, or give what the agent file asks for, such a
 keep those. Some cases are controls whose quote says no more than the fact. Facts come from the stand-in facts layer,
 so the writer and grounding are the only models, and every name is made up.
 
-`TUNED` are the cases the writer's line was first worded on, and `HELD_OUT` are cases it was not. `--rules` puts a
-file in the workspace's `prompts/rules.md`, in place of the bundled one, to measure the line before a change.
+`TUNED` are the cases the writer's line was first worded on, and `WIDER` more kinds of case: units, currencies, dates,
+speakers, and people and deals as their own agent files ask. Both have been used to word the line, so a change to it
+is measured on cases outside them too. `--rules` puts a file in the workspace's `prompts/rules.md`, in place of the
+bundled one, to measure the line before a change.
 
 It prints each article and, for each case, the quote-only details it states, the open references it keeps, the facts'
 own details it leaves out, and the quote's details it should keep and does, then totals for each set and what it
@@ -122,7 +124,7 @@ TUNED = [
          ["Mirela Danko manages the Hollin sample archive."],
          [r"twice|two times", r"archive"], keep=[r"quality control"]),
 ]
-HELD_OUT = [
+WIDER = [
     Case("brindle-line", "Brindle line",
          "The Brindle line's top speed is 140.",
          "Tested last spring, the Brindle line's top speed is 140 km/h.",
@@ -167,7 +169,7 @@ HELD_OUT = [
          [r"migration", r"platform engineer"], [r"audit"], collection="people"),
     Case("garrow-renewal", "Garrow renewal",
          "The Garrow renewal is in negotiation, worth $85,000, expected to close on 30 January 2027.",
-         "stage: Negotiation; amount: 85000; close date: 2027-01-30; owner: Pia Lund; next step: send redlines",
+         "Garrow renewal is in Negotiation at 85000, closing 2027-01-30, owner Pia Lund, next step send redlines.",
          ["The Garrow renewal covers 40 seats of the Kitefin platform."],
          [r"negotiat", r"85,000|85k|85000", r"30 January|January 30|2027-01-30", r"40 seats|forty seats", r"Kitefin"],
          [r"Pia|Lund", r"redline"], collection="deals"),
@@ -269,13 +271,13 @@ def main() -> int:
         print("skip: set FIREWORKS_API_KEY and TYPESAFE_API_KEY")
         return 0
     rules = args.rules.read_text() if args.rules else None
-    sets = {"tuned": TUNED, "held out": HELD_OUT}
+    sets = {"tuned": TUNED, "wider": WIDER}
     spent, totals = 0.0, {name: dict.fromkeys(COUNTS, 0) for name in sets}
     for n in range(args.tries):
         with tempfile.TemporaryDirectory() as folder:
             os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")  # its own, never the person's
             os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
-            articles, usd = trial(Path(folder), TUNED + HELD_OUT, rules)
+            articles, usd = trial(Path(folder), TUNED + WIDER, rules)
         spent += usd
         print(f"== try {n + 1}: ${usd:.4f}")
         for name, cases in sets.items():
