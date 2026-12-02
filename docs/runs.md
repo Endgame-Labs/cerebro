@@ -150,7 +150,7 @@ These go in `settings.yaml`. The values shown are the defaults:
 ```yaml
 schedule:
   sources: 15m    # how often each source is checked, and how long a pass reads before it writes
-  articles: 4h    # how long new evidence waits after an article is written
+  articles: 4h    # how long new evidence waits after an article is written, or a curator runs
   settle: 2m      # how long a changed file must sit still before it is read
 serve:
   interval: 30    # seconds between passes

@@ -150,7 +150,7 @@ After you save an agent's file, the next pass runs the agent on it at once, unle
 
 An agent woken only by `hourly`, `daily` or `weekly` runs at once on each article it last wrote from the old file. If that run fails, a later pass tries the article again. An article added after its run in a period waits for the next one.
 
-After an agent writes an article, new evidence waits four hours before it rewrites it, so a busy afternoon gives one rewrite, not twenty. An agent can set its own wait:
+After an agent writes an article, new evidence waits four hours before it rewrites it, so a busy afternoon gives one rewrite, not twenty. Under `cerebro serve`, a curator that new evidence alone wakes waits four hours after its last run too. Its first run, a change to its file, and a proposal you accept for its collection run it at once. A writer can set its own wait:
 
 ```yaml
 heartbeat: { on: [change], cooldown: 30m }

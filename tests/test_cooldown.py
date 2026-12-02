@@ -94,6 +94,19 @@ def test_with_no_setting_new_evidence_waits_four_hours_after_a_writers_last_run(
     assert cerebro.run_once(scheduled=True).compiled == ["things/first"]
 
 
+def test_under_serve_a_curator_that_new_evidence_alone_wakes_waits_four_hours_and_its_edited_file_does_not(
+        tmp_path: Path) -> None:
+    curator = tmp_path / "agents" / "things" / "curator.md"
+    curator.parent.mkdir(parents=True)
+    curator.write_text("---\nevidence:\n  - query: { from: facts, source: notes }\n---\n\nKeep the things.\n")
+    cerebro, _, _ = started(tmp_path, run=lambda prompt: {} if "Keep the things" in prompt else cited(prompt))
+    held = cerebro.run_once(scheduled=True)
+    assert held.skipped["things/curator"] == "cooling down: new evidence waits until 2026-11-17 13:00, cooldown 4h"
+    curator.write_text(curator.read_text().replace("Keep the things.", "Keep the things and their dates."))
+    cerebro.agents_read()
+    assert [run.agent for run in cerebro.run_once(scheduled=True).runs] == ["things/curator"]
+
+
 def test_a_read_says_the_article_is_behind_its_facts_while_its_writer_cools_down(tmp_path: Path) -> None:
     cerebro, _, _ = started(tmp_path)
     assert cerebro.run_once(scheduled=True).compiled == []

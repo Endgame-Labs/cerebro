@@ -289,7 +289,7 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
         for listed in sources:  # who each listing names as the workspace's own, kept before any curator weighs a name
             keep_own(workspace.store, listed.connector.name, listed.records, workspace.ours, listed.removed)
         if agents and curators:
-            _curate(workspace, result)
+            _curate(workspace, result, served=scheduled)
         if not until:
             result.tell("stage     extract: reading what the sources listed into facts")
             if workspace.extraction is not None:
@@ -564,12 +564,13 @@ def due_articles(workspace: Cerebro, agent: Agent, word: str | None, articles: l
 
 
 def cooldown(workspace: Cerebro, agent: Agent, cadence: bool = True) -> tuple[int, str]:
-    """How long new evidence waits after `agent` runs on an article, in seconds and as written: its own heartbeat's
-    `cooldown:`, else for a writer the workspace's `schedule.articles`, 4h when left out. A curator has none: its file
-    may not set one. Without `cadence`, as a pass by hand counts it, only an agent's own cooldown holds."""
+    """How long new evidence waits after `agent` runs on an article, or a curator on its collection, in seconds and as
+    written: its own heartbeat's `cooldown:`, which a curator's file may not set, else the workspace's
+    `schedule.articles`, 4h when left out. Without `cadence`, as a pass by hand counts it, only an agent's own cooldown
+    holds."""
     if agent.cooldown is not None:
         return cooldown_seconds(agent.cooldown) or 0, agent.cooldown
-    if agent.role == "curator" or not cadence:
+    if not cadence:
         return 0, ""
     block = workspace.settings.get("schedule")
     said = block.get("articles") if isinstance(block, dict) else None
@@ -645,13 +646,19 @@ def _hold(workspace: Cerebro, agent: Agent, article: str, cadence: bool = True) 
         ran = _when(mark.get("ran"))
         if ran is None or _at_once(workspace, agent, article, mark):
             return ""
-        seconds, said = cooldown(workspace, agent, cadence)
-        until = ran + timedelta(seconds=seconds)
-        if not seconds or workspace.clock() >= until:
-            return ""
-        return f"{COOLING}new evidence waits until {until.astimezone(zone_of(workspace.settings)):%Y-%m-%d %H:%M}, " \
-               f"cooldown {said}"
+        return _cooling(workspace, agent, ran, cadence)
     return hold
+
+
+def _cooling(workspace: Cerebro, agent: Agent, ran: datetime, cadence: bool = True) -> str:
+    """Why new evidence waits for `agent`, whose last run began at `ran`: its cooldown has not passed. Empty once it
+    has, or with none."""
+    seconds, said = cooldown(workspace, agent, cadence)
+    until = ran + timedelta(seconds=seconds)
+    if not seconds or workspace.clock() >= until:
+        return ""
+    return f"{COOLING}new evidence waits until {until.astimezone(zone_of(workspace.settings)):%Y-%m-%d %H:%M}, " \
+           f"cooldown {said}"
 
 
 WAITS = "waits:"  # + an agent's id: its runs that wait after a failure or a stop at its budget, by article
@@ -1200,9 +1207,10 @@ def first_list_line(agent: str, waiting: int) -> str:
             f"review --accept-from agents/{agent}.md, or run cerebro serve --once at a terminal")
 
 
-def curators_due(workspace: Cerebro, result: PassResult) -> list[tuple[Agent, str | None]]:
+def curators_due(workspace: Cerebro, result: PassResult, served: bool = False) -> list[tuple[Agent, str | None]]:
     """The curators a pass runs now, in order, each with the schedule word it runs for, or None for a change; why
-    each other one waits goes on `result.skipped`. It takes each due one's lease, so `compile --dry-run` calls it on a
+    each other one waits goes on `result.skipped`. `served`, a pass under `serve`, holds one that new evidence alone
+    wakes to its cooldown, as a writer is held. It takes each due one's lease, so `compile --dry-run` calls it on a
     store apart."""
     curators = curator_order([agent for agent in workspace.agents if agent.role == "curator"])
     listed = {agent.id: ids for agent in curators if (ids := first_list(workspace, agent.id))}
@@ -1219,16 +1227,21 @@ def curators_due(workspace: Cerebro, result: PassResult) -> list[tuple[Agent, st
     woken = {agent.id for agent in curators if _beat(workspace, agent).again or new_yes(workspace.store, agent)}
     now, zone = workspace.clock(), zone_of(workspace.settings)
     for agent in curators:  # a scheduled run does not wait, as a writer's does not
-        word, _, held = _wake(agent, _beat(workspace, agent), bool(_older(workspace, agent)), now, zone)
-        if agent.id not in listed and word is None and not held and (why := waits_after(workspace, agent, agent.target)):
+        beat, older = _beat(workspace, agent), bool(_older(workspace, agent))
+        word, _, held = _wake(agent, beat, older, now, zone)
+        if agent.id in listed or word is not None or held:
+            continue
+        ran = _when(beat.ran)  # its first run, its edited file and a caller's yes run it at once
+        cools = served and not older and agent.id not in woken and ran is not None
+        if why := waits_after(workspace, agent, agent.target) or (_cooling(workspace, agent, ran) if cools else ""):
             listed[agent.id] = []
             result.skipped[agent.id] = why
     return _due(workspace, [agent for agent in curators if agent.id not in listed], result, woken)
 
 
-def _curate(workspace: Cerebro, result: PassResult) -> None:
+def _curate(workspace: Cerebro, result: PassResult, served: bool) -> None:
     _going(workspace)
-    due = curators_due(workspace, result)
+    due = curators_due(workspace, result, served)
     if due:
         result.tell(f"stage     curate: {len(due)} curator{'' if len(due) == 1 else 's'} due, one at a time")
         result.step("agents", "open", total=len(due))
