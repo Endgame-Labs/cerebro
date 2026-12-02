@@ -702,7 +702,7 @@ def test_calls_gives_a_row_a_call_by_its_records_id_the_latest_first_and_calls_b
     ({"domain": "ana@initech.example"}, ["initech.example"]),
     ({"domain": "http://initech.example"}, ["initech.example"]),
     ({"domain": "sales.initech.example"}, ["initech.example"]),
-    ({"account": "001SAMPLE000IN1"}, ["initech.example"]),
+    ({"account": "001SAMPLE000IN1"}, ["initech.example"]), ({"account": "001SAMPLE000IN1YPM"}, ["initech.example"]),
     ({"account": "initech"}, ["initech.example"]),
     ({"account": "Acme Corp"}, ["acme.example", "vandelay.example"]),
     ({"domain": "nobody.example"}, []),

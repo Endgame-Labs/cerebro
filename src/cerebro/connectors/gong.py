@@ -865,11 +865,11 @@ class GongConnector(Connector):
         id or name."""
         say = f"gong source {self.name}"
         read = asked(say, QUESTIONS, TAKES, question, params, limit)
-        domain = account = ""
+        domain = account = crm = ""
         if question == "calls_with":
             host = read["domain"].lower().rpartition("@")[2].removeprefix("https://").removeprefix("http://")
             host = host.partition("/")[0].removeprefix("www.")
-            domain, account = registrable(host) if host else "", read["account"].lower()
+            domain, account, crm = registrable(host) if host else "", read["account"].lower(), id18(read["account"])
             if read["domain"] and ("." not in host or any(c.isspace() or c in ":?#[]" for c in host)):
                 raise QuestionError(f"{say}: calls_with domain {read['domain'][:60]!r} is not a domain: give one, "
                                     "such as acme.example")
@@ -886,7 +886,7 @@ class GongConnector(Connector):
                 if read.get("took_part") == "me" and not talk.how:
                     continue
                 if question == "calls_with" and domain not in talk.outside and not any(
-                        account and (id.lower() == account or name.lower() == account)
+                        (crm and id18(id).lower() == crm.lower()) or (account and name.lower() == account)
                         for id, name in self._accounts(call)):
                     continue
                 talks.append((call, talk))
