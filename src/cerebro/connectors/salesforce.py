@@ -942,18 +942,22 @@ class SalesforceConnector(Connector):
 
     @classmethod
     def build(cls, source: SourceFile, root: Path, app: Any) -> SalesforceConnector:
-        """The ids it reads are the `salesforce_id`s of the working set and of its lines, as `reach.keyed` gives them.
-        The records waiting are those the store keeps unread for it, newest first, as a pass gets them."""
+        """The ids it reads are the `salesforce_id`s of the working set and of its lines, as `reach.keyed` gives them,
+        and the articles that hold one are those whose `salesforce_id` holds it in its own case. The records waiting
+        are those the store keeps unread for it, newest first, as a pass gets them."""
         from ..reach import keyed, wide
 
         org = str(source.settings.get("org") or "")
         return cls(source, http=app.http, login=lambda: sf_login(app.sf_run or run_sf, org, app.mask.add, source.name),
                    admitted=lambda: keyed(app, source.name, "salesforce_id"), wide=lambda: wide(app, source.name),
+                   holders=lambda id: [a.identity.id for a in map(app.store.article, app.store.keyed(id))
+                                       if a is not None and id in a.identity.keys.get("salesforce_id", [])],
                    waiting=lambda: ((record.at, record.id) for record in app.store.unread(source.name)),
                    now=app.clock, ours=app.ours, zone=app.zone)
 
     def __init__(self, source: SourceFile, *, http: httpx.Client, login: Callable[[], tuple[str, str]],
                  admitted: Callable[[], Iterable[str]] | None = None, wide: Callable[[], bool] | None = None,
+                 holders: Callable[[str], Iterable[str]] | None = None,
                  waiting: Callable[[], Iterable[tuple[str, str]]] | None = None,
                  now: Callable[[], datetime] | None = None,
                  page_size: int = PAGE_SIZE, ours: Ours = NOBODY, zone: tzinfo = UTC):
@@ -966,6 +970,7 @@ class SalesforceConnector(Connector):
         self.http = http
         self.login = login
         self.admitted = admitted or (list)
+        self.holders = holders or (lambda id: ())  # the articles whose salesforce_id is `id`
         self.wide = wide or (lambda: False)
         self.waiting = waiting or (list)  # the time and id of each record an earlier pass left unread
         self.ours = ours  # your addresses and your company's domains, which an email's keys never hold
@@ -1367,7 +1372,7 @@ class SalesforceConnector(Connector):
         if state.began is None:  # a pass begins: it reads the login the CLI holds now
             self._kept = None
         session = self._session()
-        handed = sorted({str(a).strip() for a in self.admitted()})
+        handed = {str(a).strip() for a in self.admitted()}
         scope = sorted(_unique(id18(a) for a in handed))
         state.began = state.began or _stamp(self.now())
         held = self._held is not None and self._held[0] == (state.began, tuple(scope))
@@ -1412,9 +1417,8 @@ class SalesforceConnector(Connector):
             records.append(record)
         # A key matches in any letter case, and two 15-character ids may differ in case alone, so records carry the
         # 18-character form alone, and an article's key in the short form reaches none.
-        short = [self._say(f"an article's salesforce_id {a} is an id's 15-character form, which no record "
-                           f"carries, so it reads nothing: write its 18-character form, {id18(a)}")
-                 for a in handed if len(a) == 15 and id18(a)]
+        short = [f"{who} holds salesforce_id {a}, a 15-character id no record carries: write {id18(a)} in its place"
+                 for a in sorted(handed) if len(a) == 15 and id18(a) for who in self.holders(a)]
         return Listing(records, self._cursor(state), sorted(removed), more, [*self.notices, *short])
 
     # -- a curator's questions
