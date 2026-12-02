@@ -653,9 +653,8 @@ def test_a_facts_layer_that_refuses_once_the_store_has_kept_the_line_is_named_wi
     assert done.output.splitlines() == [
         f"Accepted {lumen}. projects/lumen is a new article in the working set.",
         f"Accepted p_retract00001. Withdrew {one}.",
-        (f"Accepted p_retract00002. The facts layer kept {two}: the facts layer is read only: {two} stays. So {two} "
-         "still stands, though p_retract00002 is accepted: deciding p_retract00002 again changes nothing, and the "
-         f"retract tool takes {two} back.")]
+        (f"Accepted p_retract00002. Withdrawing {two} failed (the facts layer is read only: {two} stays), so it "
+         "still stands, though p_retract00002 is accepted: the next pass withdraws it.")]
     assert dict(state(workspace)[2]) == {one: "retracted", two: "current"} and workspace.waiting() == []
     saved = Kept(id="r_item00000001", source="items", revision="1", at="2026-11-18T09:00:00Z", body="Harbor reopened.",
                 by=Caller("you", "person"))

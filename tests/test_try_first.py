@@ -557,7 +557,7 @@ def curator_matches(w: Workspace, tmp_path: Path, curator: str) -> str:
     ran = w.run("agents", "run", curator)
     [(system, text, tools)] = w.model.sent
     got = blocks(shown_.output)
-    assert got["=== tools"] == ", ".join(tools)
+    assert got["=== tools"] == ", ".join([*tools, "left_out"])  # the tool a run ends on, beside those it is given
     assert got["=== system"] == sent_as_shown(system)
     assert got["=== opening message"].split("\n\nnote     ")[0] == sent_as_shown(text)
     w.model = Refuses()
@@ -572,7 +572,7 @@ def test_every_curator_is_given_one_set_of_tools_and_preview_shows_it_and_a_tool
     (tmp_path / "agents" / "things" / "curator.md").write_text(file)
     shown_ = curator_matches(w, tmp_path, "things/curator")
     assert blocks(shown_)["=== tools"] == ("query, read, admit, edit, archive, merge, split, reject, fetch, "
-                                           "lookup_thing")
+                                           "lookup_thing, left_out")
     (tmp_path / "agents" / "things" / "curator.md").write_text(file.replace("---\n", "---\ntools: [admit]\n", 1))
     refused = w.run("agents", "run", "things/curator", "--show-prompt")
     assert refused.exit_code == 1 and "a curator is given every curator tool, fetch where a source answers " \

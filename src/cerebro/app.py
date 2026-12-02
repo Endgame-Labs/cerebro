@@ -37,7 +37,7 @@ from .agent import Agent, load_agents, refuse_unknown_kinds, refuse_unknown_tool
 from .apps import App, Exposed, bind, check_apps, collect
 from .article import Identity, made_by_its_agent, pending
 from .bridge import Bridge
-from .budget import Held, Ledger, Metered
+from .budget import LAYERS, Held, Ledger, Metered
 from .caller import Caller
 from .clock import Clock, pinned, system_clock
 from .compile import Compiled, _workspace, compile_article, fixed
@@ -1262,7 +1262,9 @@ class Cerebro:
             "spent_today": {"extraction": self.ledger.spent(now, "extraction"),
                             "compilation": self.ledger.spent(now, "compilation"),
                             "evaluation": self.ledger.spent(now, "evaluation"),
-                            "rerank": self.ledger.spent(now, "rerank"), "total": self.ledger.spent(now)},
+                            "rerank": self.ledger.spent(now, "rerank"), "total": self.ledger.spent(now),
+                            "decisions": {layer: usd for layer in LAYERS  # each job's share, where it has one
+                                          if (usd := self.ledger.spent(now, layer, decisions=True))}},
             "caps": {"extraction": caps.extraction, "compilation": caps.compilation, "evaluation": caps.evaluation,
                      "rerank": caps.rerank},
             "rerank": self._rerank_status(),

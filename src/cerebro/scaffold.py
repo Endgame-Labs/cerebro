@@ -644,7 +644,7 @@ heartbeat: [manual]   # try it with agents run, then set [change, daily] once it
 Decide which articles {collection} holds. Read what your evidence says, ask
 the workspace's sources with fetch where one answers questions, admit what belongs
 with a one-line reason, and archive or merge where one is called for. Admit at most 25 a run. When a name has several candidates and nothing
-gives a clear winner, say so in your last line instead of guessing.
+gives a clear winner, leave it out with that reason instead of guessing.
 """
 
 

@@ -85,7 +85,7 @@ from .reach import reach_of
 from .records import ACCEPTED, WAITING, NotAllowed, Proposal, proposals, propose, stated
 from .records import _slug as record_slug
 from .review import held_lines
-from .run import REFUSED_CALL, Run
+from .run import LEFT_OUT, REFUSED_CALL, Run, left_out_of
 from .runner import PassResult, Progress, first_list, run_curators, run_pass
 from .shown import shown
 from .tree import Group, Row, arrange, plain, tree
@@ -172,7 +172,7 @@ class Listed:
     state: str = "proposed"
     note: str = ""
     cut: bool = False
-    said: str = ""  # the curator's own last line, which counts what it left out by reason, in its words
+    said: str = ""  # what the curator left out, counted by reason, in its words: none when it left out nothing
 
 
 
@@ -504,15 +504,15 @@ def lines(pile: Pile) -> list[str]:
     return plain(pile)
 
 
-# -- each curator's last line: what it left out, counted by reason, with no address in it ------------------------
+# -- each curator's line of what it left out, counted by reason, with no address in it ------------------------
 
 
 SAID_CAP = 2 * NOTE_CAP  # characters of a curator's own line the list shows
 
 
 def said_lines(pile: Pile) -> list[str]:
-    """Each curator's own last line, which counts what it left out by reason, cut to `SAID_CAP`, once, named by every
-    collection whose curator said it."""
+    """Each curator's line of what it left out, cut to `SAID_CAP`, once, named by every collection whose curator
+    said it."""
     by: dict[str, list[str]] = {}
     for listed in pile.lists:
         if listed.said:
@@ -530,20 +530,16 @@ _WRITTEN = (".md", ".yaml", ".yml", ".jsonl", ".json")  # the files a workspace 
 
 
 def left_out_line(run: Run | None) -> str:
-    """A curator run's own last line, the one its prompt asks to count what it left out by reason: the last line
-    holding a word of what its last turn wrote, its spaces folded, with every domain and address taken out:
-    none when that turn wrote no text."""
-    if run is None:
+    """What a curator run left out, as it counted it by reason when it ended, such as "Left out 3: 2 named once, 1
+    already in the wiki.", with every domain and address taken out: none when it left out nothing, or ended without
+    counting."""
+    calls = (entry.args for entry in (run.transcript if run is not None else [])
+             if entry.role == "call" and entry.tool == LEFT_OUT)
+    # the first that reads ended the run; one before it that did not was refused, and asked for again
+    counted = next((got for args in calls if (got := left_out_of(args)) is not None), [])
+    if not (total := sum(n for n, _ in counted)):
         return ""
-    turn: list[str] = []  # the last turn: what the model said after the last tool reply, never an earlier remark
-    for entry in reversed(run.transcript):
-        if entry.role not in ("model", "call"):
-            break
-        if entry.role == "model":
-            turn.insert(0, entry.text)
-    text = run.result.text if run.result is not None and run.result.text.strip() else "\n".join(turn)
-    last = next((" ".join(line.split()) for line in reversed(text.splitlines()) if line.strip()), "")
-    return without_domains(last)
+    return without_domains(f"Left out {total}: " + ", ".join(f"{n} {why}" for n, why in counted if n) + ".")
 
 
 def _file_name(line: str, start: int, end: int) -> bool:
@@ -1017,7 +1013,7 @@ def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Call
 
 
 def _keep_said(workspace: Cerebro, state: dict[str, Any], agent: str, result: PassResult) -> None:
-    """Keep the curator's own last line from its run in `result`, masked, under `said`, so a list shown on a later
+    """Keep the curator's line of what its run left out in `result`, masked, under `said`, so a list shown on a later
     run shows it too; a run that said none leaves the line it said before. A run that failed, or that a cap cut or
     ran out of budget, gives none."""
     if said := next((line for run in reversed(result.runs) if run.agent == agent and run.status == "done"
