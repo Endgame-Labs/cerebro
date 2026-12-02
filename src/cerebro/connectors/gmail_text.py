@@ -147,10 +147,9 @@ def _drop_contact_block(lines: list[str]) -> list[str]:
 
 
 def _contact(line: str) -> bool:
-    """Whether a line is contact details: an address, a site or a phone number starts it, with fewer than two
-    lowercase words after it, or is its last link target, with fewer than three before it, as a label such as "Book a
-    meeting" has and a sentence of a reply has not. A run of digits alone at the start is a phone number only with
-    nine digits or more: shorter, it is a date or a sum."""
+    """Whether a line is contact details: an address, a site or a phone number starts it, or is its last link
+    target, with fewer than two lowercase words after the one or before the other, as a sentence of a reply has. A
+    run of digits alone at the start is a phone number only with nine digits or more: shorter, it is a date or a sum."""
     t = line.strip()
     found = _CONTACT.match(t)
     number = found["number"] if found else None
@@ -161,7 +160,7 @@ def _contact(line: str) -> bool:
     targets = list(_TARGET.finditer(t))
     if not targets or _CONTACT.fullmatch(targets[-1][1]) is None:
         return False
-    return _lowercase_words(t[:targets[-1].start()]) < 3
+    return _lowercase_words(t[:targets[-1].start()]) < 2
 
 
 def _lowercase_words(text: str) -> int:

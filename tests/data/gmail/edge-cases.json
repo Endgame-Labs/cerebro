@@ -427,8 +427,12 @@
    "Read the plan (https://docs.quillmoor.example/plan) before Friday.\nwww.quillmoor.example\nhttps://docs.quillmoor.example/faq\nIt starts on 2 March."
   ],
   [
-   "Sam Rivera\nAccount Executive | Quillmoor\nBook a meeting\u003chttps://cal.quillmoor.example/sam\u003e\n\n________________________________\nFrom: Jane Doe \u003cjane-doe@acme.example\u003e\nSent: Monday\nTo: Lee Moss\nSubject: Pilot\n\nAn earlier line.",
-   "________________________________\nFrom: Jane Doe \u003cjane-doe@acme.example\u003e\nSent: Monday\nTo: Lee Moss\nSubject: Pilot\n\nAn earlier line."
+   "Hi Dagny\nSee the deck\u003chttps://docs.quillmoor.example/deck\u003e\n\n________________________________\nFrom: Jane Doe \u003cjane-doe@acme.example\u003e\nSent: Monday\nTo: Lee Moss\nSubject: Pilot\n\nAn earlier line.",
+   "Hi Dagny\nSee the deck (https://docs.quillmoor.example/deck)"
+  ],
+  [
+   "Hey Sam\nPlease sign here\u003chttps://sign.quillmoor.example/1\u003e\n\nOn Mon, 5 Oct 2026 at 09:14, Jane Doe \u003cjane-doe@acme.example\u003e wrote:\n\u003e Does Monday work?",
+   "Hey Sam\nPlease sign here (https://sign.quillmoor.example/1)"
   ]
  ]
 }
