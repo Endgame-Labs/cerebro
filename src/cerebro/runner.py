@@ -1005,7 +1005,8 @@ def _list(workspace: Cerebro, result: PassResult, scheduled: bool = False, only:
     keeps what it listed before the failure.
 
     `scheduled`, as under `serve`, checks a source only once its `refresh:` has passed since its last check,
-    and reads a file only once it has been left alone for `schedule.settle`. Otherwise every source is checked now,
+    and reads a file only once it has been left alone for `schedule.settle`. One not due is given unlisted, so the
+    pass reads on what it left unread. Otherwise every source is checked now,
     as `serve --once` does, or the one named `only`. A check that stopped on an error, a rate limit among them, is
     tried again after its window, never at the next pass."""
     out = []
@@ -1017,7 +1018,9 @@ def _list(workspace: Cerebro, result: PassResult, scheduled: bool = False, only:
             continue
         last = workspace.store.state(CHECKED + name) or {}
         if scheduled and last.get("next") and datetime.fromisoformat(last["next"]) > now:
-            continue  # not due: no request is made
+            if workspace.extraction is not None:  # not due: no request is made, and what it left unread is read on
+                out.append(_Listed(connector))
+            continue
         inner = getattr(connector, "inner", connector)
         if isinstance(inner, FilesConnector):
             inner.settle = settle if scheduled else None
@@ -1557,8 +1560,8 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
     says, and keep each source's cursor and what is left unread: a record nothing the pass reads reaches, one that
     waits for the extraction cap, and one whose read failed, which goes on `failed:<source>` too. With `compiles`, as
     in a pass that compiles next, the read gives way to compile once it has run for `schedule.sources`, so articles
-    refresh while a long read goes on: the rest waits unread, and each source it left records of is due on the next
-    pass, which reads on. A first run's build reads all its preview reaches before it compiles."""
+    refresh while a long read goes on: the rest waits unread, and the next pass reads on, its source due or not. A
+    first run's build reads all its preview reaches before it compiles."""
     reach, landed = reach_of(workspace), []
     if reach.owned:
         _unlisted_own(workspace, sources, reach, result)
@@ -1604,8 +1607,6 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
     finally:
         early.close()
     left = {name: count[1] - count[0] for name, count in counts.items() if gave_way and count[1] > count[0]}
-    for name in left:  # due on the next pass, whatever its refresh, so that pass reads on
-        update_state(workspace.store, CHECKED + name, lambda kept: {**(kept or {}), "next": stamp(workspace.clock())})
     if n := sum(left.values()):
         result.notices.append(f"extraction paused for article compilation: {_n(n, 'record')} "
                               f"{'waits' if n == 1 else 'wait'}")

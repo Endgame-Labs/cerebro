@@ -1100,7 +1100,7 @@ class Slow(FakeExtraction):
 def long_read(tmp_path: Path) -> tuple[Cerebro, Hands]:
     """A workspace whose five notes take half an hour to read, and whose source is checked once an hour."""
     hands = Hands(datetime(2026, 11, 18, 9, tzinfo=UTC))
-    notes = FakeConnector("notes", [replace(NOTES[0], id=f"n{n}", body=f"Note {n}.") for n in range(5)])
+    notes = Counting("notes", [replace(NOTES[0], id=f"n{n}", body=f"Note {n}.") for n in range(5)])
     cerebro = workspace(tmp_path, "[change]", Slow(hands), notes, hands)
     (tmp_path / "sources").mkdir()
     (tmp_path / "sources" / "notes.yaml").write_text("kind: github\nrefresh: 1h\n")  # read for its refresh
@@ -1113,8 +1113,9 @@ def test_a_long_read_gives_way_to_compile_and_the_next_pass_under_serve_reads_on
     first = cerebro.run_once(scheduled=True)  # it reads for schedule.sources, 15 minutes, then compiles
     assert (first.read, first.compiled) == (3, ["reports/weekly"]) and cerebro.status()["unread"] == {"notes": 2}
     hands.move(seconds=30)
-    second = cerebro.run_once(scheduled=True)
+    second = cerebro.run_once(scheduled=True)  # within its hour: not listed again
     assert second.read == 2 and list(cerebro.store.unread("notes")) == [] and cerebro.status()["unread"] == {}
+    assert cerebro.connectors["notes"].inner.asked == 1
 
 
 def test_what_an_articles_lines_reach_by_its_keys_is_read_first_then_the_rest_each_the_newest_first(
