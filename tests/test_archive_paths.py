@@ -92,11 +92,12 @@ def test_a_first_run_by_hand_that_wrote_nothing_on_an_article_archived_meanwhile
             told.append(other.act(YOU, "archive", {"article": "reports/weekly", "reason": "done with it"}))
         return ""
 
-    weekly.run = ScriptedRun(writer)
+    weekly.run = ScriptedRun(writer, calls=[("override", {"field": "level", "value": "high"})])
     [line] = weekly.command("agents", "run", "reports/weekly").output.splitlines()
     assert told and "and nothing of it landed: a person archived reports/weekly while it ran" in line, line
     with weekly.open() as workspace:
-        assert workspace.store.article("reports/weekly").compilations == []
+        found = workspace.store.article("reports/weekly")
+        assert found.compilations == [] and "level" not in found.properties  # not the field it set either
     assert not (weekly.root / "articles" / "reports" / "weekly.md").exists()  # an archived article has no copy
 
 

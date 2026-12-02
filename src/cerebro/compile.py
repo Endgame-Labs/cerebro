@@ -924,6 +924,9 @@ def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], ow
 
     lands = _lands(run, bool(text))  # land what it handed in
     if not lands or not text:
+        found = store.article(article)
+        if ended and (why := out_of_working_set(article, found.identity if found is not None else None)):
+            return Compiled(run, found, skipped=True, waiting=why, left_alone=why, runs=[run])  # nothing lands
         read()  # what it set lands, whatever its text
         notes: list[str] = []
         if ended:  # and a retraction still tells
