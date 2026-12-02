@@ -1159,11 +1159,11 @@ def status(root: Path | None, as_json: bool) -> None:
     shown = ["extraction", "compilation"] + (["evaluation"] if spent.get("evaluation") else []) + (
         ["rerank"] if rerank["on"] or spent.get("rerank") else [])  # evals when run, re-ranking when on
     decided = spent["decisions"]  # each job's share that went to decision model calls, which count toward it
-    digits = max(spend_digits(spent["total"], [spent[layer] for layer in shown]),
-                 *(spend_digits(spent[layer], [decided[layer], spent[layer] - decided[layer]]) for layer in shown))
+    digits = max([spend_digits(spent["total"], [spent[layer] for layer in shown]),
+                  *(spend_digits(spent[layer], [usd, spent[layer] - usd]) for layer, usd in decided.items())])
     layers = [f"{layer} {_money(spent[layer], digits)}" + (f" of {_money(caps[layer])}" if caps[layer] is not None
                                                             else "")
-              + (f" (decisions {_money(decided[layer], digits)})" if decided[layer] else "") for layer in shown]
+              + (f" (decisions {_money(decided[layer], digits)})" if layer in decided else "") for layer in shown]
     _echo(f"spent     today {_money(spent['total'], digits)}: {', '.join(layers)}. Daily budgets reset at "
           f"{resets:%H:%M %Z}.")
     for name in data["missing_keys"]:

@@ -180,15 +180,15 @@ def test_the_spent_line_shows_what_decisions_cost_of_each_job_that_asked_them_an
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root, store = lay_out_workspace(tmp_path), MemoryStore()
     spend(store, "2026-11-19T00:05:00Z", "extraction", 2.38)
-    spend(store, "2026-11-19T00:05:00Z", "compilation", 11.52)
+    store.append("spend", {"at": "2026-11-19T00:05:00Z", "layer": "compilation", "usd": 11.52,
+                           "provider": "fireworks", "model": "accounts/fireworks/models/rune-writer", "run": ""})
     store.append("spend", {"at": "2026-11-19T00:06:00Z", "layer": "extraction", "usd": 4.08, "provider": "typesafe",
                            "model": "jev-1.13.0", "run": ""})
     lines = status(monkeypatch, root, store).output.splitlines()
     assert next(line for line in lines if line.startswith("spent     ")).startswith(
         "spent     today $17.98: extraction $6.46 of $50.00 (decisions $4.08), compilation $11.52 of $50.00. ")
     data = json.loads(status(monkeypatch, root, store, "--json").output)["spent_today"]
-    assert (data["extraction"], data["decisions"]) == (6.46, {"extraction": 4.08, "compilation": 0.0,
-                                                              "evaluation": 0.0, "rerank": 0.0})
+    assert (data["extraction"], data["decisions"]) == (6.46, {"extraction": 4.08})  # a writer named rune decides none
 
 
 MODELS = ("models:\n  extraction: { provider: fireworks, model: glm-5p3-flash }\n  decision: { provider: typesafe, "

@@ -1235,7 +1235,8 @@ class Cerebro:
                             "compilation": self.ledger.spent(now, "compilation"),
                             "evaluation": self.ledger.spent(now, "evaluation"),
                             "rerank": self.ledger.spent(now, "rerank"), "total": self.ledger.spent(now),
-                            "decisions": {layer: self.ledger.spent(now, layer, decisions=True) for layer in LAYERS}},
+                            "decisions": {layer: usd for layer in LAYERS  # each job's share, where it has one
+                                          if (usd := self.ledger.spent(now, layer, decisions=True))}},
             "caps": {"extraction": caps.extraction, "compilation": caps.compilation, "evaluation": caps.evaluation,
                      "rerank": caps.rerank},
             "rerank": self._rerank_status(),

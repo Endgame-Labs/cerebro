@@ -100,9 +100,10 @@ def _is_rune(model: str) -> bool:
 
 
 def decides(provider: str, model: str) -> bool:
-    """Whether a model is a decision model: one of a provider that runs decisions alone, or Rune on Fireworks."""
-    return provider in PROVIDERS and PROVIDERS[provider].jobs == ("decision",) or provider == "fireworks" and \
-        _is_rune(model)
+    """Whether a model is a decision model: one of a provider that runs decisions alone, or Rune on Fireworks, by
+    its short name or its router's full id."""
+    return provider in PROVIDERS and PROVIDERS[provider].jobs == ("decision",) or provider == "fireworks" and (
+        "/" not in model or "/routers/" in model) and _is_rune(model)
 
 
 def wire_id(provider: str, model: str) -> str:
@@ -175,8 +176,7 @@ def read_model(entry: Any, where: str, job: str = "compilation") -> ModelSpec:
     if job not in PROVIDERS[provider].jobs:
         can = [p for p, v in PROVIDERS.items() if job in v.jobs]
         raise ModelSettingsError(f"{where}.provider is {provider}, which does not run {job}: use {' or '.join(can)}")
-    if job == "decision" and provider == "fireworks" and not (
-            "/" not in model and _is_rune(model) or "/routers/" in model and _is_rune(model)):
+    if job == "decision" and provider == "fireworks" and not decides(provider, model):
         raise ModelSettingsError(f"{where}.model is {model!r}, which is not Rune, the decision model Fireworks serves: "
                                  "use rune, rune-<suffix>, or a full id ending /routers/rune")
     if effort is not None and effort not in EFFORTS:
