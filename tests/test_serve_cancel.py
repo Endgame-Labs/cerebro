@@ -423,6 +423,8 @@ def test_a_stopped_writer_keeps_its_periods_run_due_and_records_the_article_it_f
 
 
 def test_the_records_a_pass_reaches_after_the_stop_stay_unread_and_off_the_retry_list(tmp_path: Path) -> None:
+    from datetime import UTC, datetime
+
     from cerebro.connector import Record
     from cerebro.fakes import FakeConnector
 
@@ -438,7 +440,8 @@ def test_the_records_a_pass_reaches_after_the_stop_stay_unread_and_off_the_retry
     notes = FakeConnector("notes", [Record(id=f"n{k}", source="notes", revision="1", at=f"2026-11-2{k}",
                                            body=f"Note {k}.") for k in range(3)])
     extraction = StopsAfterOne()
-    with Cerebro(tmp_path, store=MemoryStore(), extraction=extraction, connectors=[notes], trusted=True) as workspace:
+    with Cerebro(tmp_path, store=MemoryStore(), extraction=extraction, connectors=[notes], trusted=True,
+                 clock=lambda: datetime(2026, 11, 23, tzinfo=UTC)) as workspace:  # a day after the notes
         extraction.store = workspace.store
         workspace.run_once(agents=False)
         assert {fact.record for fact in extraction.facts()} == {"n2"}  # the newest, then the stop came

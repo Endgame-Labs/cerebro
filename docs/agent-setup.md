@@ -144,7 +144,7 @@ cerebro admit projects/atlas --title Atlas --identity project=Atlas --workspace 
 This is the first step that calls a model and costs money, or spends their plan. It needs the keys or the sign-in from step 4. Without them it fails with `MissingModelKey`, `ProgramMissing` or `NotSignedIn`, so do not run it. Run `cerebro compile --dry-run --workspace <folder>` and tell the person first:
 
 - Its `estimate` line, when there is one: what writing the articles is guessed to cost. It shows none when nothing is stale yet, as on a template's first run, whose list is decided first. Turning the notes into facts is not in it, and its own cap bounds it. On a plan, the line gives what the same work costs at API prices, and the plan's limits are what it spends.
-- Every model call is checked against its daily cap before it starts. A day can end a few cents over, or more if they approve one article's run past the compilation cap with `--approve-overage`.
+- Every model call is checked against its daily cap before it starts. A day can end over a cap by the calls already under way, which on a large model can be dollars. It can end further over if they approve one article's run past the compilation cap with `--approve-overage`. `cerebro status` shows the overrun.
 
 Wait for their yes, then run:
 

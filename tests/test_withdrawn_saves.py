@@ -13,12 +13,12 @@ import pytest
 from cerebro import Caller, Cerebro, Record, fakes
 from cerebro.article import Identity
 from cerebro.expiry import marks
-from cerebro.fakes import FakeChanges, FakeExtraction, MemoryStore, ScriptedRun, notes_app
+from cerebro.fakes import FakeChanges, FakeExtraction, MemoryStore, ScriptedRun, items_app
 from cerebro.records import proposals
 from cerebro.store import SQLiteStore, Store
 
 NOW = datetime(2026, 11, 18, 9, tzinfo=UTC)
-YOU, DESK, AGENT = Caller("you", "person"), Caller("desk-agent", "person"), Caller("notes/article", "agent")
+YOU, DESK, AGENT = Caller("you", "person"), Caller("desk-agent", "person"), Caller("things/article", "agent")
 DOC = "local/knowledge/discounts.md"
 TOPIC = {"topic": ["Discounts"]}  # the key the document carries, which the workspace's article has
 V1 = Record(id=DOC, source="local", revision="sha256:aaa1", at="2026-09-01", body="The discount limit is 10%.",
@@ -60,13 +60,13 @@ def every_save(workspace: Cerebro, record: str) -> list[tuple[str, str]]:
 # -- taking back takes back every save ------------------------------------------------------------------------------
 
 def test_a_person_taking_back_a_kept_record_takes_back_every_save_of_it(tmp_path: Path, kind: str) -> None:
-    workspace = workspace_of(tmp_path, kind, apps=[notes_app()])
-    first = workspace.handle.keep(YOU, "note", "Ada's home address is 12 Elm Street.", {"collection": "x"})
+    workspace = workspace_of(tmp_path, kind, apps=[items_app()])
+    first = workspace.handle.keep(YOU, "item", "Ada's home address is 12 Elm Street.", {"collection": "x"})
     workspace.run_once()
-    workspace.handle.keep(YOU, "note", "Ada moved; ask her for the new address.", {"collection": "x"}, id=first.id)
+    workspace.handle.keep(YOU, "item", "Ada moved; ask her for the new address.", {"collection": "x"}, id=first.id)
     workspace.run_once()
     assert ("Ada's home address is 12 Elm Street.", "replaced") in every_save(workspace, first.id)
-    taken = workspace.retract(YOU, first.id, "this note should not be here")
+    taken = workspace.retract(YOU, first.id, "this should not be here")
     assert every_save(workspace, first.id) == []
     assert len([id for id in taken.withdrew if id.startswith("fact_")]) == 2
 

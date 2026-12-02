@@ -392,8 +392,11 @@ def _replying(reply: Any) -> Any:
 ])
 def test_the_judge_refuses_a_reply_it_cannot_read_or_a_call_that_failed_as_the_decision_api_does(
         reply: str, said: str) -> None:
-    with pytest.raises(DecisionError, match=said):
+    from cerebro.models import DecisionUnread
+
+    with pytest.raises(DecisionError, match=said) as refused:
         JudgeDecider(ModelSpec("openai", "gpt-6-luna"), _replying(reply)).decide("a note", {"said": YesNo("Is it?")})
+    assert isinstance(refused.value, DecisionUnread) == (reply not in ("failed", "limit"))  # asked again once
 
 
 def test_under_a_cap_each_judge_request_is_checked_before_it_starts_and_counted_as_it_returns() -> None:

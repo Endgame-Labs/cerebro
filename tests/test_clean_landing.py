@@ -12,6 +12,7 @@ from test_compile import AGENT, setup
 from cerebro.article import Article, Citation, Compilation, Identity, markdown
 from cerebro.compile import compile_article
 from cerebro.fakes import MemoryStore, ScriptedRun
+from cerebro.ground import unmarked
 from cerebro.store import SQLiteStore, Store
 
 SECRET = "sk-standin-AAAA1111BBBB2222CCCC"
@@ -84,7 +85,7 @@ def test_a_compile_says_what_cleaning_changed_once_and_not_on_a_pass_that_lands_
     first = compile_article(AGENT, agent_run=ScriptedRun(write), **common)
     assert any('escaped raw HTML "<b>"' in line for line in first.cleaned)
     article = store.article("reports/weekly")
-    assert article is not None and article.compilations[0].text == "Alder &lt;b>shipped&lt;/b> [^r0]."
+    assert article is not None and unmarked(article.compilations[0].text) == "Alder &lt;b>shipped&lt;/b> [^r0]."
     items.append("two")
     again = compile_article(AGENT, agent_run=ScriptedRun(write), **common)
     assert not again.skipped and not any("escaped" in line for line in again.cleaned)
@@ -98,6 +99,6 @@ def test_a_quote_cleaned_on_a_pass_whose_part_text_is_the_same_is_still_said(tmp
     items[0] = "one <img src=x onerror=alert(1)>"  # the record's words change, and its id stays
     again = compile_article(AGENT, agent_run=ScriptedRun(write), **common)
     article = store.article("reports/weekly")
-    assert article is not None and article.compilations[0].text == "Alder shipped [^r0]."
+    assert article is not None and unmarked(article.compilations[0].text) == "Alder shipped [^r0]."
     assert article.compilations[0].citations[0].quote == "one &lt;img src=x onerror=alert(1)>"
     assert any(line.startswith("the footnote of [^r0]: escaped raw HTML") for line in again.cleaned)

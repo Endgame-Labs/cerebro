@@ -42,7 +42,7 @@ Code holds the lines that must never break, whatever a model says:
 
 - Cerebro runs a workspace only from a folder you trust.
 - Secrets are masked in everything stored, logged, returned, and sent to a model.
-- Every model call is checked against your spending cap before it starts. Once the cap is met, nothing new starts, unless you approve one named article's run past the compilation cap. Each agent in that run still stops at its own budget.
+- Every model call is checked against your spending cap before it starts. Once the cap is met, nothing new starts, unless you approve one named article's run past the compilation cap. Each agent in that run still stops at its own budget. A day can end over the cap by the calls already under way, which on a large model can be dollars. `cerebro status` shows the overrun.
 - Records are never changed. Only a run writes an article.
 - Every HTTP request needs a live token.
 - A curator does not undo your decision until something new about it arrives.

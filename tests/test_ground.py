@@ -9,11 +9,12 @@ from typing import Any
 
 import pytest
 
-from cerebro.budget import BudgetSpent
+from cerebro.article import Article, Compilation, Identity, body
+from cerebro.budget import BudgetSpent, CallRefused
 from cerebro.facts import Fact, Quote
 from cerebro.fakes import FakeDecider
 from cerebro.ground import AGAIN, Editor, Judge, fields_of, split_sentences
-from cerebro.models import Decision, DecisionTooLarge, Question
+from cerebro.models import Decision, DecisionError, DecisionTooLarge, DecisionUnread, Question
 
 DATA = Path(__file__).parent / "data" / "ground"
 SENTENCES = json.loads((DATA / "sentences.json").read_text(encoding="utf-8"))
@@ -65,7 +66,7 @@ term: ten years
 ```
 """
 MARKED = TEXT.replace("ten years [^f_1].", "ten years [^f_1].[^unsupported]").replace(
-    "now [^f_1].", "now [^f_1].[^unsupported]").replace("years:**", "years:**[^unsupported]").replace(
+    "now [^f_1].", "now [^f_1].[^unsupported]").replace(
     "ten years [^f_1] |", "ten years [^f_1][^unsupported] |").replace(
     "ten years\n```\n", "ten years\n```\n[^unsupported]\n")
 
@@ -83,7 +84,7 @@ class Weak(FakeDecider):
 
 
 def test_each_line_a_reader_sees_under_the_floor_lands_whole_with_one_mark_after_it_and_nothing_else_moves() -> None:
-    assert editor(Weak("ten years")).marked(TEXT) == MARKED  # a row, a comment, a label and a fence, never a heading
+    assert editor(Weak("ten years")).marked(TEXT) == MARKED  # a row, a comment and a fence, never a heading or label
     copied = MARKED + "[^unsupported]: Not fully backed by the facts it cites.\n"
     assert editor(FakeDecider()).marked(copied) == TEXT  # a mark a later score does not call for comes off
 
@@ -174,17 +175,83 @@ def test_a_passage_scored_once_or_seeded_with_its_scores_is_not_asked_again_and_
 
 
 class Spent(FakeDecider):
+    """Refuses each call, as the ledger at the cap does, or with `error` in its place."""
+
+    def __init__(self, error: BudgetSpent | None = None):
+        super().__init__()
+        self.error, self.calls = error or BudgetSpent("compilation spent its cap", "compilation"), 0
+
     def decide(self, state: Any, questions: dict[str, Question]) -> Decision:
-        raise BudgetSpent("compilation spent its cap")
+        self.calls += 1
+        raise self.error
 
 
-def test_with_no_decision_model_or_past_the_cap_a_sentence_is_unscored_says_why_and_lands_unmarked() -> None:
-    quiet, spent = editor(None), editor(Spent())
+class Silent(FakeDecider):
+    """Answers every question but the first."""
+
+    def decide(self, state: Any, questions: dict[str, Question]) -> Decision:
+        decided = super().decide(state, questions)
+        decided.answers.pop("s1")
+        return decided
+
+
+def test_a_sentence_left_unscored_lands_marked_with_why_and_the_article_defines_each_mark_once() -> None:
     text = "Alder signs for ten years [^f_1].\n\n## Next\n\nAlder renews in March [^f_1]."
-    assert quiet.marked(text) == spent.marked(text) == text
+    capped, refused = Spent(), Spent(CallRefused("Model calls stopped: payment is due", "payment is due"))
+    quiet, spent, silent = editor(None), editor(capped), editor(Silent())
+    assert quiet.marked(text) == text.replace("[^f_1].", "[^f_1].[^unscored-no-model]")
+    assert spent.marked(text) == text.replace("[^f_1].", "[^f_1].[^unscored-cap]") and capped.calls == 1
+    assert editor(refused).marked(text) == text.replace("[^f_1].", "[^f_1].[^unscored-failed]")  # a host's refusal
+    assert silent.marked(text) == text.replace("[^f_1].", "[^f_1].[^unscored-no-answer]")
     assert quiet.tally == {"unscored": 2} and all(line.endswith("no decision model is set") for line in quiet.scores)
     assert [line.split('"')[0] for line in spent.scores] == ["(before the first heading): unscored ", "Next: unscored "]
     assert spent.scores[0].endswith("compilation spent its cap") and spent.tally["unscored"] == 2
+    landed = body(Article(Identity("things/alder", "things", "Alder"), [
+        Compilation("things/alder", "things/article", quiet.marked(text) + " " + spent.marked(text), "things/article",
+                    whole=True)]))
+    defined = [line for line in landed.splitlines() if line.startswith("[^")]
+    assert [line.split(":")[0] for line in defined] == ["[^unscored-no-model]", "[^unscored-cap]"]
+    assert all(line.endswith("run `cerebro agents run things/article things/alder`.") for line in defined)
+    assert editor(FakeDecider()).marked(landed).rstrip() == f"{text} {text}"  # a mark a later score does not call for comes off
+
+
+def test_a_line_citing_nothing_that_ends_in_a_colon_is_a_label_never_scored_nor_marked_and_any_other_is_a_claim(
+        ) -> None:
+    text = ("Status:\n\nTwo things changed this week:\n\n- **Owner:**\n- **Status:** open\n\n**Alder renews**\n\n"
+            "*Note: the deal fell through*")
+    claims = ["**Status:** open", "**Alder renews**", "*Note: the deal fell through*"]
+    weak = editor(Weak(""))
+    marked = weak.marked(text)
+    assert marked == text.replace("open", "open[^unsupported]").replace("renews**", "renews**[^unsupported]").replace(
+        "through*", "through*[^unsupported]")
+    assert [line.split('"')[1] for line in weak.scores] == claims
+
+
+class Fails(FakeDecider):
+    """Fails its calls from the `first`, counted from 1, `times` calls in a row, with `error`."""
+
+    def __init__(self, first: int, times: int, error: type[DecisionError] = DecisionUnread):
+        super().__init__()
+        self.calls, self.first, self.times, self.error = 0, first, times, error
+
+    def decide(self, state: Any, questions: dict[str, Question]) -> Decision:
+        self.calls += 1
+        if self.first <= self.calls < self.first + self.times:
+            raise self.error("the decision model gave no answer for 's1': ask again, or report the reply")
+        return super().decide(state, questions)
+
+
+def test_a_reply_that_cannot_be_read_is_asked_once_more_and_any_other_failure_leaves_the_rest_of_the_run_marked(
+        ) -> None:
+    text = "Alder signs [^f_1].\n\n## Next\n\nAlder renews [^f_1].\n\n## Last\n\nAlder pays [^f_1]."
+    failed = text.replace("renews [^f_1].", "renews [^f_1].[^unscored-failed]").replace(
+        "pays [^f_1].", "pays [^f_1].[^unscored-failed]")
+    once = Fails(2, 1)
+    assert editor(once).marked(text) == text and once.calls == 4
+    twice = Fails(2, 2)
+    assert editor(twice).marked(text) == failed and twice.calls == 3
+    refused = Fails(2, 1, DecisionError)  # a refused key or an outage, which the transport tried again already
+    assert editor(refused).marked(text) == failed and refused.calls == 2
 
 
 class Bounded(FakeDecider):
@@ -200,7 +267,7 @@ def test_a_request_too_large_is_split_and_a_lone_sentence_too_large_is_unscored(
     decider = Bounded({"s1": 0})
     weak = editor(decider)
     marked = weak.marked("Alder signs [^f_1]. A long one [^f_1]. Alder renews [^f_1].")
-    assert marked == "Alder signs [^f_1].[^unsupported] A long one [^f_1]. Alder renews [^f_1]."
+    assert marked == "Alder signs [^f_1].[^unsupported] A long one [^f_1].[^unscored-too-long] Alder renews [^f_1]."
     assert decider.asked[-1][0]["before"] == ["Alder signs.", "A long one."]  # a piece is read after what came before
     assert "unscored" in weak.scores[1] and "more than the judge reads" in weak.scores[1]
 

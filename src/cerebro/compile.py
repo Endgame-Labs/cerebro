@@ -568,7 +568,7 @@ def _has_word(line: str) -> bool:
 def no_sentence(text: str) -> bool:
     """Whether `text` holds no sentence: every line is blank, a heading, part of an HTML comment, or holds no word
     past its marks, and a table holds no row of words under its header."""
-    lines = re.sub(r"<!--.*?(?:-->|$)", "", text, flags=re.DOTALL).splitlines()
+    lines = re.sub(r"<!--.*?(?:-->|$)", "", unmarked(text), flags=re.DOTALL).splitlines()
     n = 0
     while n < len(lines):
         line = lines[n].strip()

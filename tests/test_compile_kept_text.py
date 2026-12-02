@@ -85,7 +85,7 @@ def test_a_kept_body_drops_a_line_citing_only_a_record_taken_back(tmp_path: Path
     told = tell(store, extraction, you, "The pump in hall two failed on Monday.", as_="fact").record
     kept_record = tell(store, extraction, you, "The valve in hall one was mended.", as_="fact").record
     retract(store, extraction, you, told, "the wrong pump")
-    revised = Record(id="n1", source="note", revision="1", at="2026-11-10T09:00:00Z", body="The fan stopped.", by=you)
+    revised = Record(id="n1", source="item", revision="1", at="2026-11-10T09:00:00Z", body="The fan stopped.", by=you)
     store.keep(revised)
     retract(store, extraction, you, revised.id, "reworded", clock=lambda: datetime(2026, 11, 11, 9, tzinfo=UTC))
     store.keep(replace(revised, revision="2", at="2026-11-12T09:00:00Z"))  # its maker's word after the retract

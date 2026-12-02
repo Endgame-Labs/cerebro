@@ -2,7 +2,8 @@
 
 `JudgeDecider` asks every question about one state in one request, held to a schema, and reads a probability for each
 option, so its answers are as `models.HttpDecider` gives them. A call that fails raises `models.DecisionError`, as the
-decision API's client does, so a caller that does without the judge goes on.
+decision API's client does, so a caller that does without the judge goes on: `models.DecisionUnread` for a reply that
+came back and could not be read, its cost already told to the caller's `models.TRIES`.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from .models import (
     Decider,
     Decision,
     DecisionError,
+    DecisionUnread,
     ModelSpec,
     Question,
     Score,
@@ -116,10 +118,10 @@ class JudgeDecider(Decider):
         try:
             data = json.loads(text)
         except ValueError:  # held to the schema, but a reply cut at its length is no JSON
-            raise DecisionError(f"{self.spec.model} gave a reply that is not JSON: ask again, or report it") from None
+            raise DecisionUnread(f"{self.spec.model} gave a reply that is not JSON: ask again, or report it") from None
         rows = data.get("answers") if isinstance(data, dict) else None
         if not isinstance(rows, list):
-            raise DecisionError(f"{self.spec.model} gave a reply with no answers: ask again, or report it")
+            raise DecisionUnread(f"{self.spec.model} gave a reply with no answers: ask again, or report it")
         got = {short.get(str(r.get("id"))): r.get("probabilities") for r in rows if isinstance(r, dict)}
         return {key: self._answer(id, part[key], got.get(key)) for id, key in short.items()}, usage
 
@@ -129,7 +131,7 @@ class JudgeDecider(Decider):
         numbers = raw if isinstance(raw, list) and len(raw) == len(names) and all(
             isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0 for v in raw) else None
         if numbers is None or not math.fsum(numbers):
-            raise DecisionError(f"{self.spec.model} gave no probability for each option of {id}: ask again, or "
+            raise DecisionUnread(f"{self.spec.model} gave no probability for each option of {id}: ask again, or "
                                 "report it")
         total = math.fsum(numbers)
         shares = {name: float(v) / total for name, v in zip(names, numbers)}

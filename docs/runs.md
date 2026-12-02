@@ -125,7 +125,11 @@ Compiled 15 articles. The next pass reads the rest: run cerebro serve.
 
 The next pass reads everything your sources and agents declare, and each writer runs again as its facts change. Leave `cerebro serve` running and the wiki fills in.
 
-On a large source, such as a CRM with tens of thousands of records, that read can take many hours. After about 15 minutes, the `sources:` time in [Change the schedule](#change-the-schedule), a pass stops reading so articles are written, and the next pass reads on. So your articles fill in while the read goes on. Such a pass says `notice    extraction paused for article compilation: 4100 records wait`.
+On a large source, such as a CRM with tens of thousands of records, that read can take many hours. Cerebro reads records into facts one at a time, in order, because it checks each record's facts against the facts kept before it. On the default models, plan on 8 to 11 notes of about 170 words a minute, so 5,000 notes take 8 to 10 hours. Your provider's speed and how long your notes are set where you land.
+
+`compile.concurrency` in `settings.yaml`, 8 by default, also sets how many records Cerebro prepares ahead of their turn. At 1 the read takes twice as long, and above 8 it is no faster.
+
+After about 15 minutes, the `sources:` time in [Change the schedule](#change-the-schedule), a pass stops reading so articles are written, and the next pass reads on. So your articles fill in while the read goes on. Such a pass says `notice    extraction paused for article compilation: 4100 records wait`.
 
 Your agent can list and decide what waits, as you can. Off a terminal, the whole list waits:
 
@@ -172,7 +176,11 @@ budget:
   first_run_usd: 10          # what a first run may spend proposing articles
 ```
 
-Every model call is checked against its job's cap before it starts, each turn of an agent's run included. Past a cap, that job stops until midnight and the others go on. Each cap resets at midnight in the workspace's time zone, the `timezone` in `settings.yaml`, or UTC when it names none. A day can end past a cap by the model calls already under way when it is reached.
+Every model call is checked against its job's cap before it starts, each turn of an agent's run included. Past a cap, that job stops until midnight and the others go on. Each cap resets at midnight in the workspace's time zone, the `timezone` in `settings.yaml`, or UTC when it names none. A day can end past a cap by the model calls already under way when it is reached. On a large model that can be dollars. `cerebro status` shows the overrun:
+
+```text
+Daily compilation budget: $52.40 of $50.00 spent at 16:05 PST. Compilation calls resume at 00:00 PST.
+```
 
 To write one article now once the compilation cap is spent, approve its run past the cap:
 
@@ -180,7 +188,7 @@ To write one article now once the compilation cap is spent, approve its run past
 cerebro compile --article projects/atlas --approve-overage
 ```
 
-`cerebro agents run <id> <article>` takes the flag too. It approves one article's run each time. An article built from parts is one run, and each agent in it still stops at its own `budget:`. The decision model's checks stay held to the cap, so past it the run's sentences land unscored, and an `articles` line with `keep:` loads every passage. What it spends counts toward the day, and a pass never takes the flag.
+`cerebro agents run <id> <article>` takes the flag too. It approves one article's run each time. An article built from parts is one run, and each agent in it still stops at its own `budget:`. The decision model's checks stay held to the cap, so past it the run's sentences land marked `[^unscored-cap]`, and an `articles` line with `keep:` loads every passage. What it spends counts toward the day, and a pass never takes the flag.
 
 `find`, `read` and `query` keep working past every cap, except a search of the facts. That search costs a few tokens, counted as extraction. Past the extraction cap, `query` with `matching` and no `from` searches articles alone. A `query` with `from: facts` and `matching`, or a `read` with `matching`, is refused until midnight.
 
