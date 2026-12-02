@@ -100,6 +100,7 @@ from .reply import SINCE_WRITTEN, article_text, outside
 from .run import ids_kept, masked_error
 from .run import masked as masked_with
 from .runner import _read_caps
+from .scaffold import server_name
 from .search import ARTICLE, EVERYTHING, Found
 from .secrets import MARK
 from .store import LOGS, StoreBusy, StoreUnwritable, append_later, brief_wait, own_key
@@ -1108,7 +1109,7 @@ def server(workspace: Cerebro, *, budget: int = BUDGET, log: bool | None = None,
         tools.append(_tool(_served(name, fn, surface)))
     # The SDK sets up the process's logging when a server is made, at INFO unless told: that would print every model
     # request a pass makes beside the server. Warnings and errors still show.
-    made = _Masking(f"cerebro-{workspace.root.name}", tools=tools, log_level="WARNING", instructions=DATA)
+    made = _Masking(server_name(workspace.root), tools=tools, log_level="WARNING", instructions=DATA)
     made.every = getattr(workspace, "mask_every", None)
     _instructed(made, workspace)
     return made

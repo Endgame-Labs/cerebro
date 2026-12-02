@@ -61,6 +61,7 @@ __all__ = [
     "new_source",
     "own_domains",
     "prompts",
+    "server_name",
     "set_identity",
     "set_model",
     "settings_text",
@@ -507,12 +508,17 @@ def missing_keys(models: Mapping[str, ModelSpec], held: Mapping[str, str] | Call
     return list(dict.fromkeys(spec.variable for spec in models.values() if not read(spec).strip()))
 
 
+def server_name(root: Path) -> str:
+    """The MCP server's name, from the folder's name: every run of other characters and of hyphens made one hyphen,
+    and prefixed with cerebro- unless the folder's name already is. A client registers it and the server reports it."""
+    slug = re.sub(r"-{2,}", "-", SLUG.sub("-", Path(root).name).strip("-")) or "workspace"
+    return slug if re.match(r"cerebro(-|$)", slug, re.IGNORECASE) else f"cerebro-{slug}"
+
+
 def mcp_entry(root: Path, command: str) -> dict[str, Any]:
-    """The entry that adds the workspace to an MCP client: a server name from the folder's name, every run of other
-    characters and of hyphens made one hyphen, the command, and its arguments. The
-    guided init writes it into a client's config where the person says so."""
-    slug = SLUG.sub("-", Path(root).name).strip("-") or "workspace"
-    return {"name": re.sub(r"-{2,}", "-", f"cerebro-{slug}"), "command": command, "args": ["mcp", "--workspace", str(Path(root).resolve())]}
+    """The entry that adds the workspace to an MCP client: its server name, the command, and its arguments. The guided
+    init writes it into a client's config where the person says so."""
+    return {"name": server_name(root), "command": command, "args": ["mcp", "--workspace", str(Path(root).resolve())]}
 
 
 def _gitignore(path: Path) -> list[str]:
