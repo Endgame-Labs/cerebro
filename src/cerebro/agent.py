@@ -50,7 +50,7 @@ MODEL_KEYS = ("evidence", "tools", "model", "budget", "min_grounding")  # what o
 SCHEDULES = {"hourly": "1h", "daily": "1d", "weekly": "7d"}
 READ_TOOLS = ("query", "read")
 CURATOR_TOOLS = ("admit", "edit", "archive", "merge", "split", "fetch", "reject")
-EVIDENCE_OPTIONS = ("keep", "top", "keep_bar", "summary", "text_only")
+EVIDENCE_OPTIONS = ("keep", "top", "keep_bar", "text_only")
 FACTS_KEYS = ("about", "source", "window", "matching", "classes", "latest")
 FILES = ("facts", *LOGS)  # what a query reads as lines, not articles
 SITE = ("collections",)
@@ -495,6 +495,10 @@ def _evidence(file: _File, value: Any, curates: bool) -> list[EvidenceLine]:
     lines = []
     for n, entry in enumerate(value, 1):
         file.at = ("evidence", n - 1)
+        if isinstance(entry, dict) and "articles" in entry and "summary" in entry:
+            raise file.fail(f"evidence {n}, articles: summary is gone: write text_only: true to load each article's "
+                            "frontmatter and text, and keep: \"...\" beside it to load only the passages you name",
+                            "evidence", n - 1, "summary")
         kinds = [key for key in entry if key not in EVIDENCE_OPTIONS] if isinstance(entry, dict) else []
         if len(kinds) > 1:
             raise file.fail(f"evidence {n} names {len(kinds)} kinds, {' and '.join(map(str, kinds))}: give each entry "
@@ -563,18 +567,12 @@ def _options(file: _File, n: int, kind: str, options: dict[str, Any]) -> None:
     def fail(option: str, problem: str) -> AgentFileError:
         return file.fail(problem, *file.at[:2], option)  # an option sits beside the kind in its entry
 
-    summary, text_only = options.get("summary"), options.get("text_only", False)
-    if ("summary" in options or "text_only" in options) and kind != "articles":
-        raise fail("summary" if "summary" in options else "text_only", f"{where}: summary and text_only say how an articles entry loads each article, so they go on "
-                        "an articles entry")
+    text_only = options.get("text_only", False)
+    if "text_only" in options and kind != "articles":
+        raise fail("text_only", f"{where}: text_only says how an articles entry loads each article, so it goes on an "
+                                "articles entry")
     if "text_only" in options and not isinstance(text_only, bool):
         raise fail("text_only", f"{where}: text_only is {text_only!r}: write text_only: true")
-    if "summary" in options and (not isinstance(summary, str) or not summary.strip() or "#" in summary
-                                 or "\n" in summary):
-        raise fail("summary", f"{where}: summary is the heading of one part of each article, and {summary!r} is none: write summary: "
-                        "Overview")
-    if summary and text_only:
-        raise fail("text_only", f"{where} loads each article as a summary or as text_only, not both: keep one")
     top, keep = options.get("top"), options.get("keep")
     if "top" in options and (isinstance(top, bool) or not isinstance(top, int) or top < 1):
         raise fail("top", f"{where}: top is how many passages keep loads at most, so write a number of 1 or more")
@@ -591,9 +589,9 @@ def _options(file: _File, n: int, kind: str, options: dict[str, Any]) -> None:
         if not isinstance(keep, str) or not keep.strip():
             raise fail("keep", f"{where}: keep is an instruction that says which evidence the run needs, and it is "
                             "empty: write one in your own words")
-        if kind == "articles" and not summary and not text_only:
+        if kind == "articles" and not text_only:
             raise fail("keep", f"{where}: keep chooses among the passages of articles read as text, so add text_only: "
-                            "true or summary")
+                            "true")
         if kind in ("left", "files"):
             raise fail("keep", f"{where}: keep does not go on {kind}: delete it")
 

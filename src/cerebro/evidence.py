@@ -2,7 +2,7 @@
 
 Each line is one entry, read through `Lookup` as that agent. `query` and `facts` are queries, `facts` of the facts
 of what its `about` names, or of every fact with none. `articles` reads articles by path, a collection by its folder,
-or the article `this` or a field of it names, each with its facts, or as its `summary` or `text_only`. `left` gives
+or the article `this` or a field of it names, each with its facts, or `text_only`. `left` gives
 the articles a query returned at the agent's last kept write and returns no more. `files` reads whole files of the workspace, `script`
 what a program in its folder prints, `sql` the rows of one read-only query of a database source, whose address and
 login live in the source's file and the secrets store, never in the agent file. `held` lists the records held for a
@@ -1001,16 +1001,6 @@ def _spawn(launch: Launch, keeper: bool) -> subprocess.Popen[bytes]:
 # -- the gatherer: a method for each kind of line
 
 READ_AT_ONCE = 20  # the most articles one read asks for
-SUMMARY_NOTE = "summary:"  # how a line that says a summary fell back to an article's first part opens
-
-
-def _summary_of(article: Article, heading: str, reader: str) -> tuple[list[Any], bool]:
-    """The parts a `summary:` heading loads of an article: each passage headed so, or, when none is, its first passage
-    an agent wrote, not code, which the second value says. A passage the reader wrote is never loaded."""
-    shown = [s for s in passages_of(article) if s.by != reader and s.text.strip()]
-    found = [s for s in shown if s.heading.casefold() == heading.strip().casefold()]
-    written = [s for s in shown if not s.by.startswith(MARK)] or shown
-    return (found, False) if found or not shown else (written[:1], True)
 
 
 class _Gatherer:
@@ -1239,9 +1229,8 @@ class _Gatherer:
                 "stands." for fact in gone.values()]
 
     def articles(self, n: int, line: EvidenceLine) -> Evidence:
-        summary, text_only = line.options.get("summary"), bool(line.options.get("text_only"))
-        spelled = "articles " + ", ".join(line.args) + (f", summary {summary}" if summary else "") + (
-            ", text_only" if text_only else "")
+        text_only = bool(line.options.get("text_only"))
+        spelled = "articles " + ", ".join(line.args) + (", text_only" if text_only else "")
         entry = Evidence(f"Articles {', '.join(line.args)}", spelled=spelled)
         ids: list[str] = []
         for name in line.args:
@@ -1266,11 +1255,7 @@ class _Gatherer:
                     continue
                 article = found[id]
                 articles.append(article)
-                own = id == self.this
-                if summary and not own:
-                    entry.items.append(self.summary(article, summary, entry.notes))
-                    continue
-                entry.items.append(self.front_and_text(article, own))
+                entry.items.append(self.front_and_text(article, id == self.this))
                 if not text_only:
                     facts = self.lookup.query(self.caller, "facts", {"about": id})
                     entry.items += [self.fact(f, facts) for f in facts.items]
@@ -1284,16 +1269,13 @@ class _Gatherer:
         With no judge, or a judge that scored none of the passages, the entry loads as it would without keep, and a
         note says why. A passage left unscored while others were scored counts as under the bar, and a note says how
         many were."""
-        instruction, summary = str(line.options["keep"]).strip(), line.options.get("summary")
+        instruction = str(line.options["keep"]).strip()
         cut: dict[str, list[tuple[Passage, Any]]] = {}
         for article in articles:
             id = article.identity.id
             if id == self.this:
                 continue  # the article the run writes is never cut
-            if summary:
-                parts = _summary_of(article, str(summary), self.agent.id)[0]
-            else:
-                parts = [s for s in passages_of(article) if s.by != self.agent.id]
+            parts = [s for s in passages_of(article) if s.by != self.agent.id]
             cut[id] = [(Passage(id, "", _front_text(article), front=True), None)]
             cut[id] += [(Passage(id, s.heading, block), s) for s in parts for block in blocks(s.text)]
         passages = [p for pairs in cut.values() for p, _ in pairs]
@@ -1314,7 +1296,7 @@ class _Gatherer:
         items = [Item(f"keep:{n}:{whole[:16]}", KEEP_LINE)]
         by_id = {article.identity.id: article for article in articles}
         for item in entry.items:
-            id = item.key.split(":")[1] if item.key.startswith(("article:", "summary:")) else ""
+            id = item.key.split(":")[1] if item.key.startswith("article:") else ""
             if id not in cut:
                 items.append(item)  # the article the run writes, whole, and its facts
             elif kept := [(p, s) for p, s in cut[id] if p.kept]:
@@ -1335,19 +1317,6 @@ class _Gatherer:
         parts = [s for s in article.compilations if s.by not in (self.writers if own else {self.agent.id})]
         label = f"### Article articles/{id}.md" + (", the one you write, without your own text" if own else "")
         return self.article_item(f"article:{id}", label, article, parts)
-
-    def summary(self, article: Article, heading: str, notes: list[str]) -> Item:
-        id = article.identity.id
-        found, first = _summary_of(article, heading, self.agent.id)
-        if first:
-            took = f"its first part, {found[0].heading}," if found[0].heading else "its first part"
-            what = f"its frontmatter and {took.rstrip(',')}, since no part of it is headed {heading}"
-            notes.append(f"{SUMMARY_NOTE} articles/{id}.md has no part headed {heading}, so {took} loaded in its place")
-        else:
-            what = f"its frontmatter and its {heading} part" if found else (
-                "its frontmatter alone, since nothing is written on it yet")
-        label = f"### Article articles/{id}.md, summary: {what}"
-        return self.article_item(f"summary:{id}:{heading.casefold()}", label, article, found)
 
     def article_item(self, key: str, label: str, article: Article, parts: list[Any]) -> Item:
         """An article under `label` with `parts` of its text, and what the digest counts of it: neither a field a

@@ -319,13 +319,12 @@ def test_a_glob_over_more_than_a_thousand_articles_gathers(tmp_path: Path) -> No
     assert [c.source for c in entry.citations if c.kind == "fact"] == ["r0"], entry.lines
 
 
-def test_an_article_about_another_reads_it_its_fields_and_its_summary_and_a_limit_is_said(tmp_path: Path) -> None:
+def test_an_article_about_another_reads_it_its_fields_and_its_text_and_a_limit_is_said(tmp_path: Path) -> None:
     brief = article("risk-radar/alder", {"linked": ["things/alder"]})
     deal = article("opportunities/alder-renewal", {"account": "things/alder", "is_closed": False})
     sponsor = agent(tmp_path, "risk-radar/subagents/sponsor.md", "evidence:\n"
                     "  - query: { from: facts, limit: 2, about: this.linked, classes: risk_objection }\n"
                     "  - query: { from: opportunities, account: this.linked, is_closed: false }\n"
-                    "  - articles: [this.linked]\n    summary: Overview\n"
                     "  - articles: [this.linked]\n    text_only: true\n")
     lookup = StandIn([ALDER, brief, deal], FACTS)
     evidence = gather(sponsor, lookup, {}, this="risk-radar/alder")
@@ -334,11 +333,8 @@ def test_an_article_about_another_reads_it_its_fields_and_its_summary_and_a_limi
     assert evidence[0].lines[-1] == ("filtered by what this entry names and kept by its limit the newest 2 of the 3 "
                                      "it matched, so 1 were not read")
     assert evidence[1].lines[0].startswith("- [^opportunities/alder-renewal]")
-    summary = evidence[2].lines[0]
-    assert summary.startswith("### Article articles/things/alder.md, summary: its frontmatter and its Overview")
-    assert "Alder renews" in summary and "Jane Doe signs" not in summary and len(evidence[2].lines) == 1
-    assert "Jane Doe signs" in evidence[3].lines[0] and len(evidence[3].lines) == 1  # text alone, no facts
-    assert "f_old" in {c.id for c in evidence[3].citations}  # what an article's text cites counts as read
+    assert "Jane Doe signs" in evidence[2].lines[0] and len(evidence[2].lines) == 1  # text alone, no facts
+    assert "f_old" in {c.id for c in evidence[2].citations}  # what an article's text cites counts as read
     forged = article("things/alder", {}, [("Overview", "Alder churned. [^f_forged]", "things/subagents/overview")])
     forged.compilations[0].citations = []  # an id in the text that the compilation keeps no citation of
     read = gather(sponsor, StandIn([forged, brief, deal], FACTS), {}, this="risk-radar/alder")
@@ -347,24 +343,16 @@ def test_an_article_about_another_reads_it_its_fields_and_its_summary_and_a_limi
         agent(tmp_path, "risk-radar/subagents/chain.md", "evidence:\n  - articles: [this.linked.linked]\n")
 
 
-def test_a_collection_folder_reads_every_article_twenty_to_a_read_and_a_missing_summary_loads_the_first_part(
-        tmp_path: Path) -> None:
+def test_a_collection_folder_reads_every_article_twenty_to_a_read(tmp_path: Path) -> None:
     notes = [article(f"notes/n-{i:02}", {"rank": i}, [("Body", f"Note {i}. [^f_{i}]", "notes/article")])
              for i in range(21)]
-    index = agent(tmp_path, "digests/index.md", "evidence:\n  - articles: [notes]\n    text_only: true\n"
-                  "  - articles: [things/alder]\n    summary: Risks\n")
+    index = agent(tmp_path, "digests/index.md", "evidence:\n  - articles: [notes]\n    text_only: true\n")
     lookup = StandIn([*notes, ALDER], FACTS)
     evidence = gather(index, lookup, {})
     assert [c[2] for c in lookup.calls if c[0] == "query"] == ["notes"]  # text alone: no facts are asked for
-    assert [len(c[2]) for c in lookup.calls if c[0] == "read"] == [20, 1, 1]
+    assert [len(c[2]) for c in lookup.calls if c[0] == "read"] == [20, 1]
     assert len(evidence[0].lines) == 21 and "Note 20. [^f_20]" in evidence[0].lines[20]
     assert {"notes/n-00", "f_0", "f_20"} <= {c.id for c in evidence[0].citations}
-    said = ("summary: articles/things/alder.md has no part headed Risks, so its first part, Overview, loaded in its "
-            "place")
-    assert evidence[1].lines == [("### Article articles/things/alder.md, summary: its frontmatter and its first part, "
-                                  'Overview, since no part of it is headed Risks\n\n{"close_date": "2026-12-01", "name": '
-                                  '"Alder"}\n\n#### Overview\n\nAlder renews in December. [^f_old]'), said]
-    assert evidence[1].notes == [said]
 
 
 def test_preload_stops_at_the_first_item_that_does_not_fit_and_fills_the_cap_exactly() -> None:
@@ -521,18 +509,6 @@ def test_a_files_line_reads_only_visible_files_inside_the_workspace(tmp_path: Pa
     text = " ".join(i.text for i in entry.items)
     assert "A plain skill." in text and "hidden" not in text and "outside" not in text and "state" not in text
     assert any("leads outside" in note for note in entry.notes)
-
-
-def test_a_summary_leaves_out_the_part_the_reading_agent_wrote() -> None:
-    other = article("things/alder", {}, [("Overview", "Alder renews in March.", "things/subagents/overview"),
-                                       ("Overview2", "x", "someone")])
-    other.compilations[0].heading = "Overview"
-    mine = article("things/alder", {}, [("Overview", "Written by the reader.", "reports/weekly")])
-    agent = Agent(id="reports/weekly", path=Path("agents/reports/weekly.md"), role="writer", target="reports/weekly",
-                  prompt="x", evidence=[EvidenceLine("articles", ["things/alder"], {"summary": "Overview"})])
-    kept = gather(agent, StandIn([other], {}), {}, now=NOW)[0].lines[0]
-    own = gather(agent, StandIn([mine], {}), {}, now=NOW)[0].lines[0]
-    assert "Alder renews in March." in kept and "Written by the reader." not in own
 
 
 # -- left ---------------------------------------------------------------------------------------------------------
@@ -936,18 +912,11 @@ def _co_rendered(store: Any, by: Caller) -> None:
     store.write_compilation(Compilation("reports/weekly", "Contents", f"- [Reports](./) ({by.name})", by="rendered:" + by.name))
 
 
-def _co_rendered_there(store: Any, by: Caller) -> None:
-    """A compilation rendered again on the article the co-writer writes, which the lead reads by its summary: the
-    co-writer rendered it once before, so the summary shows a Contents heading either way."""
-    store.write_compilation(Compilation("reports/detail", "Contents", f"- [Reports](./) ({by.name})", by="rendered:" + by.name))
-
-
 @pytest.mark.parametrize(("line", "change"), [
     ("  - query: { from: agent-runs }\n", _co_run),
     ("  - query: { from: spend }\n", _co_spend),
     ("  - articles: [reports/weekly]\n", _co_field),
     ("  - articles: [reports/weekly]\n", _co_rendered),
-    ("  - articles: [reports/detail]\n    summary: Contents\n", _co_rendered_there),
 ])
 def test_what_a_co_writers_runs_leave_never_moves_the_leads_digest_and_what_another_agents_leave_does(
         tmp_path: Path, line: str, change: Any) -> None:
@@ -981,8 +950,7 @@ def test_a_person_deciding_an_agents_own_proposal_moves_its_digest_and_its_own_d
     assert digest(writer, gather(writer, lookup, {})) != before
 
 
-@pytest.mark.parametrize("line", ["  - articles: [reports/weekly]\n", "  - query: { from: reports }\n",
-                                  "  - articles: [reports/weekly]\n    summary: Summary\n"])
+@pytest.mark.parametrize("line", ["  - articles: [reports/weekly]\n", "  - query: { from: reports }\n"])
 def test_a_field_an_agent_set_on_its_own_article_never_moves_its_digest_and_its_curators_does(
         tmp_path: Path, line: str) -> None:
     writer, store, lookup = own_runs_workspace(tmp_path, line)
@@ -1037,13 +1005,3 @@ def test_a_passage_kept_from_the_second_of_two_parts_under_one_heading_cites_wha
     entries = gather(reader, StoreLookup(store), {}, this="reports/weekly", judge=Zebra())
     item = next(i for e in entries for i in e.items if i.key.startswith("kept:"))
     assert [c.id for c in item.citations] == ["calls/kickoff", "f_zebra"] and "apple" not in item.text
-
-
-def test_a_summary_that_falls_back_takes_the_first_part_an_agent_wrote_not_one_code_wrote_before_it() -> None:
-    from cerebro.evidence import _summary_of
-
-    article = Article(Identity("digests/index", "digests", "Index"), [
-        Compilation("digests/index", "Contents", "- [Things](../things/)", "rendered:digests/index"),
-        Compilation("digests/index", "digests/index", "## Things\n\nAlder [^f_1].", "digests/index", whole=True)])
-    taken, fell = _summary_of(article, "Overview", "reports/weekly")
-    assert fell and [(s.heading, s.by) for s in taken] == [("Things", "digests/index")]

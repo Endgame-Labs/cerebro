@@ -313,15 +313,11 @@ def test_a_change_to_a_dropped_passage_still_moves_the_digest() -> None:
     assert "Refactor" not in render(after) and digest(agent, after) != before
 
 
-def test_keep_on_a_summary_cuts_only_that_part_and_the_article_the_run_writes_loads_whole() -> None:
+def test_keep_cuts_the_articles_a_run_reads_and_the_article_the_run_writes_loads_whole() -> None:
     store = MemoryStore()
     articles(store)
     store.create(Identity("digests/pulse", "digests", "Pulse"))
     store.write_compilation(Compilation("digests/pulse", "Notes", "A person's note.", by="someone"))
-    summary = EvidenceLine("articles", ["projects/borealis"], {"summary": "Work", "keep": "The work."})
-    text = render(gather(replace(reader(), evidence=[summary]), StoreLookup(store), {},
-                         judge=ByText({"Refactor": 0.9}))[0:1])
-    assert "#### Work\n\nRefactor of the build tool." in text and "On track" not in text
     own = EvidenceLine("articles", ["projects/borealis", "digests/pulse"], {"text_only": True, "keep": "The work."})
     text = render(gather(replace(reader(), evidence=[own]), StoreLookup(store), {},
                          judge=ByText({"Refactor": 0.9}))[0:1])
