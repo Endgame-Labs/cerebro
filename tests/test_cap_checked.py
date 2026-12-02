@@ -19,6 +19,7 @@ from cerebro.facts import Extracted
 from cerebro.fakes import FakeExtraction
 from cerebro.models import DEFAULTS, Answer, Decision, ModelSpec, TokenCount
 from cerebro.rerank import DecisionReranker
+from cerebro.run import RewriteFailed
 from cerebro.search import FACT, Hit
 from cerebro.store import OWN, SQLiteStore
 
@@ -322,8 +323,9 @@ def test_each_try_of_a_decision_call_is_checked_against_the_cap_before_it_starts
     assert len(paid) == 1, [r.data for r in store.rows(LOG)]  # the try that failed counts
 
 
+@pytest.mark.parametrize(("status", "raised"), [(503, BudgetSpent), (402, RewriteFailed)])
 def test_each_try_of_a_writing_models_call_is_checked_against_the_cap_before_it_starts_and_a_failed_try_counts(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int, raised: type[Exception]) -> None:
     import httpx
     import pydantic_ai.models
     import pydantic_ai.providers
@@ -337,10 +339,10 @@ def test_each_try_of_a_writing_models_call_is_checked_against_the_cap_before_it_
     workspace = Cerebro(root, store=store, clock=lambda: NOW, trusted=True)  # left open: the test reads its store
     workspace.ledger = Ledger(store, CAPS)
 
-    def erred(request: httpx.Request) -> httpx.Response:  # a server error, while calls side by side meet the cap
-        sent.append(request.url)
+    def erred(request: httpx.Request) -> httpx.Response:  # a server error or a refusal, while calls side by side
+        sent.append(request.url)  # meet the cap
         Ledger(store, CAPS).record("extraction", NOW, RUNE, TokenCount(input_tokens=10**9), "side by side")
-        return httpx.Response(503, headers={"retry-after": "0"})
+        return httpx.Response(status, headers={"retry-after": "0"})
 
     made = pydantic_ai.providers.infer_provider_class
     monkeypatch.setattr(pydantic_ai.providers, "infer_provider_class", lambda name: lambda **kw: made(name)(
@@ -349,11 +351,11 @@ def test_each_try_of_a_writing_models_call_is_checked_against_the_cap_before_it_
     monkeypatch.setattr(pydantic_ai.models, "ALLOW_MODEL_REQUESTS", True)
     monkeypatch.setattr("cerebro.run.WAIT_MOST", 0)
     monkeypatch.setenv(workspace.models["extraction"].variable, "k")
-    with pytest.raises(BudgetSpent):
+    with pytest.raises(raised):
         workspace.ask_model("slack-channel-grouping", "{}")
     assert len(sent) == 1, f"{len(sent)} tries started; the second after the cap was met"
     paid = [r for r in store.rows(LOG, {"layer": "extraction"}) if r.data["run"] != "side by side"]
-    assert len(paid) == 1 and paid[0].data["usd"] > 0  # the try that failed counts, at what it sent
+    assert len(paid) == 1 and (paid[0].data["usd"] > 0) == (status == 503)  # at what it sent, unless it was refused
 
 
 @pytest.mark.parametrize(("name", "args"), [("query", {"source": "facts", "filters": {"matching": "budget"}}),
