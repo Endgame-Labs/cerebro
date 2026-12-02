@@ -569,6 +569,24 @@ def test_escape_then_enter_at_a_keys_prompt_goes_back_with_nothing_kept_or_prove
     assert screen.menus[-1][1][0][1] == "not added"
 
 
+def test_on_a_plan_the_walk_asks_for_no_key_says_what_its_program_lacks_and_prices_each_model_on_the_plan(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    codex = tmp_path / "codex"
+    codex.write_text("#!/bin/sh\nexit 1\n")
+    codex.chmod(0o755)
+    monkeypatch.setenv("CEREBRO_CODEX", str(codex))
+    root, home = scaffold.init(tmp_path / "wiki", timezone="UTC", provider="codex").root, tmp_path / "home"
+    w, screen, _ = walk(root, home, [0, 4, None, None, None])  # extraction, codex, then back out
+    w.keys()
+    w.models()
+    assert screen.said[:2] == ["keys      none needed: the models run on your plan, through its program",
+                               (f"plan      {codex} is not signed in: run codex login, once. Use the sign-in of the plan "
+                               "you want Cerebro to spend")]
+    head, rows = screen.menus[2]
+    assert screen.asked == [] and head[0] == "Extraction model"
+    assert ("gpt-6-luna", "$0.10 in, $0.50 out per million tokens, on your plan") in [row[:2] for row in rows]
+
+
 def test_a_key_that_does_not_verify_is_not_kept_and_says_why(tmp_path: Path) -> None:
     root, home = new(tmp_path), tmp_path / "home"
     w, screen, _ = walk(root, home, [0, "stand-in-key", None], prove=Proofs("401 unauthorized"))

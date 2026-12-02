@@ -36,6 +36,7 @@ from . import prompts, runner
 from .agent import Agent, load_agents, refuse_unknown_kinds, refuse_unknown_tools
 from .apps import App, Exposed, bind, check_apps, collect
 from .article import Identity, made_by_its_agent, pending
+from .bridge import Bridge
 from .budget import LAYERS, Held, Ledger, Metered
 from .caller import Caller
 from .clock import Clock, pinned, system_clock
@@ -58,10 +59,11 @@ from .curate import (
 )
 from .errors import CerebroError
 from .evidence import BUILTIN, STDERR_BYTES, Finished, Launch, start
+from .facts import EMBED, Extraction, FactoidExtraction, bridged, kind_notices
 from .facts import STATE as FACTS_STATE
-from .facts import Extraction, FactoidExtraction, kind_notices
 from .gateway import NO_KEY, Gateway, read_providers
 from .ground import TALLY
+from .judge import JudgeDecider
 from .lookup import (
     ACTS,
     OPERATIONS,
@@ -75,7 +77,7 @@ from .lookup import (
     StoreLookup,
     TellResult,
 )
-from .models import PROVIDERS, Decider, HttpDecider, ModelSpec, Question, YesNo, read_model
+from .models import PROVIDERS, Decider, HttpDecider, ModelSpec, Question, TokenCount, YesNo, read_model
 from .models import Decision as Decided
 from .private import SIDE_FILES, tighten
 from .project import Project, WorkspaceError, agent_notices, fiscal_now, load, min_grounding, read_fiscal, read_ours
@@ -96,6 +98,7 @@ from .run import (
     ids_kept,
     masked,
     masked_error,
+    rewriter,
 )
 from .runner import PassResult, Progress, run_pass
 from .search import Index
@@ -118,6 +121,7 @@ from .secrets import (
 )
 from .source import SourceError, SourceFile, Sources, load_sources, read_source
 from .store import DEFAULT_PATH, SQLiteIndex, SQLiteStore, Store, open_store, scrubbed
+from .subscription import unready
 from .tokens import Tokens
 from .workspace import Workspace
 
@@ -151,7 +155,7 @@ class MaskedDecider(Decider):
 
     def bounded(self, seconds: float) -> Decider:
         """The same, its model asking once with the time bound `HttpDecider.bounded` sets, when it has one."""
-        inner = self.inner.bounded(seconds) if isinstance(self.inner, HttpDecider) else self.inner
+        inner = self.inner.bounded(seconds) if isinstance(self.inner, (HttpDecider, JudgeDecider)) else self.inner
         return MaskedDecider(inner, self.masks)
 
 
@@ -427,7 +431,7 @@ class Cerebro:
         self.notices = list(project.notices) + sources.notices + prompts.outdated(self.root)
         self.notices += [f"sources/{name}: {c.lists_nothing}, so a pass does not list it"
                          for name, c in self.connectors.items() if c.lists_nothing]
-        if isinstance(self.secrets, FileSecrets) and secrets is None:
+        if isinstance(self.secrets, FileSecrets) and secrets is None and self.secrets.path.exists():
             why = ("CEREBRO_SECRETS_STORE=file asks for it" if os.environ.get(STORE_ENV) == "file"
                    else "no keychain is usable here")
             self.notices.append(f"secrets: {why}, so this workspace's keys and logins are kept in plain text in "
@@ -442,7 +446,8 @@ class Cerebro:
                                                           key=self._compile_key, kinds=project.kinds,
                                                           gateway=self.gateway, mask=self.mask_quoted,
                                                           speakers=lambda source: getattr(
-                                                              self.connectors.get(source), "speaker_pattern", ""))
+                                                              self.connectors.get(source), "speaker_pattern", ""),
+                                                          decision=self.models["decision"], bridge=self._bridge())
         self.ledger = Ledger(self.store, project.caps, self.gateway.check, project.zone)
         self.asker: Rewriter | None = None  # what `ask_model` asks, the extraction model when None
         kinds = [kind for app in self.apps for kind in app.kinds]
@@ -833,8 +838,10 @@ class Cerebro:
     def model_key(self, spec: ModelSpec) -> Callable[[], str]:
         """A function that reads a model's key when called: the secrets store first, under the provider's id, then
         the provider's environment variable. Each value read is masked from then on. A provider whose calls go to
-        a `base_url` of settings reads `NO_KEY`, and its own key is never sent there."""
-        if self.gateway.route(spec.provider).base_url:
+        a `base_url` of settings reads `NO_KEY`, and its own key is never sent there, as does one with no key's
+        variable, a plan's, which takes no key."""
+        known = PROVIDERS.get(spec.provider)
+        if self.gateway.route(spec.provider).base_url or known is not None and not known.variable:
             return lambda: NO_KEY
         return model_key(self.secrets, spec, seen=self.mask.add)
 
@@ -860,6 +867,8 @@ class Cerebro:
     def _decider(self) -> Decider | None:
         """The decision model's client, built from settings and its key, or None with one notice that says why."""
         spec = self.models.get("decision")
+        if spec is not None and not PROVIDERS[spec.provider].decision_url and self.model_key(spec)():
+            return JudgeDecider(spec, self.rewriter(spec, "decision"))
         if spec is not None and PROVIDERS[spec.provider].decision_url:
             key = self.model_key(spec)
             if key():
@@ -868,9 +877,30 @@ class Cerebro:
             why = (f"models.decision has no key: {spec.key_name} is not in the secrets store and {spec.variable} is "
                    "not set")
         else:
-            why = "settings.yaml names no decision model with a decision API"
+            why = (f"models.decision has no key: {spec.key_name} is not in the secrets store and {spec.variable} is "
+                   "not set") if spec is not None else "settings.yaml names no decision model"
         self.notices.append(f"{why}, so grounding scores no sentence: set the key, or name a decision model")
         return None
+
+    def _bridge(self) -> Bridge | None:
+        """The bridge the facts layer's models need, when they need one: see `facts.factoid_models`."""
+        if not bridged(self.models):
+            return None
+        spec = self.models["extraction"]
+
+        def write(system: str, prompt: str, most: int) -> tuple[str, TokenCount]:
+            return self.rewriter(spec, "extraction", most).rewrite(system, prompt)
+
+        def tried(job: str) -> Held:  # what a bridged call's failed try spent, which the facts layer never sees
+            return Held(None, self.ledger, "extraction", self.models[job], self.clock, "")
+
+        return Bridge(write if spec.provider not in EMBED else None, self.decider, tried)
+
+    def rewriter(self, spec: ModelSpec, what: str, max_tokens: int | None = None) -> Rewriter:
+        """A writing model asked one request on `spec`, as `run.rewriter` makes it, masked and routed as this
+        workspace's calls are."""
+        return rewriter(spec, what=what, key=self._compile_key, masks=self.mask_every, gateway=self.gateway,
+                        quoted=self.mask_quoted, max_tokens=max_tokens)
 
     def _reranker(self, extraction: Extraction | None) -> DecisionReranker | None:
         """What re-ranks the best hits of `matching` on the decision model, when `search: { rerank: true }` asks for
@@ -916,9 +946,7 @@ class Cerebro:
             raise MissingModelKey(f"the {job} model, {spec.provider} {spec.model}, has no key: run cerebro "
                                   f"secrets set {spec.key_name}, or export {spec.variable}")
         # a list's arrangement names every item once, and a model that reasons thinks from the same room
-        asker = self.asker or PydanticRewriter.from_spec(spec, key=self._compile_key, masks=self.mask_every,
-                                                         what=prompt, gateway=self.gateway, quoted=self.mask_quoted,
-                                                         max_tokens=32_000 if job == "compilation" else None)
+        asker = self.asker or self.rewriter(spec, prompt, 32_000 if job == "compilation" else None)
         return Held(asker, self.ledger, job, spec, self.clock, prompt).rewrite(system, request)[0]
 
     def prove_key(self, job: str, spec: ModelSpec, value: str) -> None:
@@ -1245,6 +1273,7 @@ class Cerebro:
             "notices": list(self.notices),
             "missing_keys": missing_keys(needed, lambda spec: self.model_key(spec)()),
             "missing_logins": self._missing_logins(),
+            "plans": unready(self.models.values()),
             "kinds": self.class_notices(),
             "checks": self.checks(),
             "reads": {name: reads_of(self, c) for name, c in sorted(self.connectors.items()) if not c.lists_nothing},

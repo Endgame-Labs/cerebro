@@ -7,6 +7,10 @@ one is usable, else a plain-text file only the owner can read, `<config>/cerebro
 and its folder 0700, where `<config>` is `$XDG_CONFIG_HOME` when that is an absolute path and `~/.config` otherwise.
 `CEREBRO_SECRETS_STORE=file` forces the file. Nothing is ever written inside a workspace's folder.
 
+A new workspace's keychain is not touched until a secret is kept: init leaves a mark, `.empty-<id>`, that says the
+keychain holds nothing of it, and the first secret kept there takes the mark away. So a workspace that keeps
+no key, as one on a Claude or ChatGPT plan, never asks for the keychain, and on a Mac never prompts for it.
+
 The rule: a secret's value never leaves this module but through `get`. No error, `repr`, listing or location holds
 one; names alone. `Scrubber` masks every stored value in a line before it is written, in the forms a log line, a URL,
 a JSON document or an error may carry it.
@@ -52,6 +56,7 @@ MARK = "[secret]"
 MIN_SCRUB_LENGTH = 6
 MAX_NAME_BYTES = 128
 INDEX = ".names"
+EMPTY = ".empty-"
 NO_KEYCHAIN = "this machine has no os keychain Cerebro can use, so none was looked in"
 _GENERATIONS: dict[str, int] = {}  # how many times this process changed the store at each place
 
@@ -342,7 +347,8 @@ class KeychainSecrets(Secrets):
     def __init__(self, backend: Any, folder: Path, workspace_id: str):
         self.backend = backend
         self.folder = folder
-        self.service = f"{APP}:{_check_id(workspace_id)}"
+        self.workspace_id = _check_id(workspace_id)
+        self.service = f"{APP}:{workspace_id}"
 
     def where(self) -> str:
         return f"the os keychain (service {self.service})"
@@ -356,6 +362,8 @@ class KeychainSecrets(Secrets):
                                f"use the file store instead") from None
 
     def _read(self, account: str) -> str | None:
+        if _empty(self.folder, self.workspace_id).exists():
+            return None
         return self._call(f"read {account}", "get_password", account)
 
     def _remove(self, account: str) -> bool:
@@ -383,6 +391,7 @@ class KeychainSecrets(Secrets):
     def set(self, name: str, value: str) -> None:
         _check_value(check_name(name), value)
         with _locked(self.folder):
+            _empty(self.folder, self.workspace_id).unlink(missing_ok=True)
             self._call(f"write {name}", "set_password", name, value)
             listed = self._index()
             if name not in listed:
@@ -412,6 +421,11 @@ class KeychainSecrets(Secrets):
 
 
 # -- choosing a store
+
+
+def _empty(folder: Path, workspace_id: str) -> Path:
+    """The mark that says the keychain holds nothing of `workspace_id`, so it is not read."""
+    return folder / f"{EMPTY}{workspace_id}"
 
 
 def _check_id(workspace_id: str) -> str:
@@ -497,6 +511,14 @@ def _claim(folder: Path, workspace_id: str, root: Path) -> None:
         os.replace(temp, path)
 
 
+def mark_new(workspace_id: str) -> None:
+    """Note that the new workspace `workspace_id` keeps nothing yet, so its keychain is not read until it keeps a
+    secret. Only init marks one: a workspace whose claim was lost is read as before."""
+    folder = secrets_dir()
+    with _locked(folder):
+        _empty(folder, _check_id(workspace_id)).touch(mode=FILE_MODE)
+
+
 def claims() -> dict[str, str]:
     """Each workspace id the secrets folder records a claim for, with the folder that claimed it. Nothing for a file
     that is not there or does not read."""
@@ -508,9 +530,11 @@ def claims() -> dict[str, str]:
 
 
 def release(workspace_id: str) -> bool:
-    """Drop the claim on `workspace_id`, and say whether there was one. Other claims are written back as they were."""
+    """Drop the claim on `workspace_id`, and its mark of an empty keychain, and say whether there was a claim. Other
+    claims are written back as they were."""
     folder = secrets_dir()
     path = folder / FOLDERS
+    _empty(folder, workspace_id).unlink(missing_ok=True)
     if not path.exists():
         return False
     with _locked(folder):

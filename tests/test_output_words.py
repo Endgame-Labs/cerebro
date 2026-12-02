@@ -48,8 +48,12 @@ def test_no_command_help_names_a_section_or_a_hand_in() -> None:
 
 def test_no_bundled_prompt_and_no_gtm_agent_file_names_a_section_or_a_hand_in_or_says_ask_as_a_noun() -> None:
     from cerebro.ground import CONTRACT
+    from cerebro.judge import JUDGE_SYSTEM
+    from cerebro.run import TURN_SYSTEM
 
-    texts = {name: prompts.load(name) for name in prompts.names()} | {"the judge's contract": CONTRACT}
+    texts = {name: prompts.load(name) for name in prompts.names()} | {"the judge's contract": CONTRACT,
+                                                                       "a general model's judging": JUDGE_SYSTEM,
+                                                                       "a plan's turn": TURN_SYSTEM}
     texts |= {str(path): path.read_text(encoding="utf-8") for path in sorted(GTM.rglob("*.md"))}
     for name, text in texts.items():
         assert not WORDS.search(text) and not ASK.search(text), name
@@ -1285,6 +1289,43 @@ def test_what_each_source_reads_the_preview_and_the_checks_ranges_say_no_section
     assert not [line for line in lines if barred.search(line)]
 
 
+def test_what_a_workspace_on_a_plan_says_of_its_program_keys_cost_and_limit_says_no_section_brain_or_page(
+        tmp_path: Path, monkeypatch: Any) -> None:
+    import datetime
+    import subprocess
+
+    from test_try_first import Workspace, note
+
+    from cerebro import subscription
+    from cerebro.budget import CallRefused
+    from cerebro.gateway import Gateway
+    from cerebro.models import ModelSpec
+
+    codex = tmp_path / "codex"
+    codex.write_text("#!/bin/sh\nexit 1\n")
+    codex.chmod(0o755)
+    monkeypatch.setenv("CEREBRO_CODEX", str(codex))
+    root = tmp_path / "wiki"
+    made = CliRunner().invoke(main, ["init", str(root), "--provider", "codex", "--timezone", "UTC"])
+    status = CliRunner().invoke(main, ["--workspace", str(root), "status"])
+    secrets = CliRunner().invoke(main, ["--workspace", str(root), "secrets", "set", "codex"], input="x\n")
+    lines = [line for line in made.output.splitlines() + status.output.splitlines() if line.startswith("plan")]
+    lines += [line for line in status.output.splitlines() if "not ready" in line] + secrets.output.splitlines()
+    gateway = Gateway({}, lambda: datetime.datetime(2026, 12, 1, 15, tzinfo=datetime.UTC), datetime.UTC)
+    limited = json.dumps({"type": "turn.failed", "error": {"message": "You've hit your usage limit. Try again later."}})
+    with pytest.raises(subscription.PlanLimited):
+        subscription.ask(ModelSpec("codex", "gpt-6-luna"), "s", "p", route=gateway.route("codex"),
+                         run=lambda argv, **_: subprocess.CompletedProcess(argv, 0, limited, ""))
+    with pytest.raises(CallRefused) as stopped:
+        gateway.check("codex")
+    lines.append(str(stopped.value))
+    for n, settings in enumerate(("{}\n", ("models:\n  extraction: { provider: claude-code, model: claude-haiku-5-5 }\n"
+                                         "  compilation: { provider: claude-code, model: claude-opus-5-5 }\n"))):
+        w = Workspace(tmp_path / f"try{n}", monkeypatch, note("n1", "The launch moved."), settings=settings)
+        lines += [line for line in w.run("compile", "--dry-run").output.splitlines() if line.startswith("estimate")]
+    assert len([line for line in lines if line.startswith("estimate")]) == 2 and len(lines) >= 7, lines
+    for line in lines:
+        assert not WORDS.search(line) and not re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE), line
 
 def test_a_passs_last_line_and_the_first_runs_left_out_block_say_no_section_brain_or_page(
         monkeypatch: Any, capsys: Any) -> None:

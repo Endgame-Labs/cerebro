@@ -4,6 +4,11 @@ one way to run an eval. Run it again whenever the judge's wording or model chang
 
     TYPESAFE_API_KEY=... uv run python checks/ground_eval.py [--model jev-1.13.0] [--workers 8] [--group voice]
     FIREWORKS_API_KEY=... uv run python checks/ground_eval.py --provider fireworks --model rune
+    uv run python checks/ground_eval.py --provider claude-code --model claude-haiku-5-5 --workers 4
+    uv run python checks/ground_eval.py --provider openai --model gpt-6-luna --base-url https://gateway.example
+
+A provider with no decision API is asked as the judge a workspace would ask (`judge.JudgeDecider`). `--base-url` sends the
+calls through a gateway that holds the key, as `providers:` in settings.yaml does, so no key need be set.
 
 Each case is one draft sentence, or a few, with the facts they cite, from `tests/data/ground/corpus.json`, labelled
 supported or unsupported before anything ran against it. A case scores as its weakest sentence. It prints what
@@ -25,12 +30,16 @@ import json
 import os
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 from cerebro import evals
 from cerebro.budget import Caps, Ledger
 from cerebro.fakes import MemoryStore
-from cerebro.models import DEFAULTS, HttpDecider, ModelSpec
+from cerebro.gateway import NO_KEY, Gateway, read_providers
+from cerebro.judge import JudgeDecider
+from cerebro.models import DEFAULTS, PROVIDERS, HttpDecider, ModelSpec
+from cerebro.run import rewriter
 
 CORPUS = Path(__file__).resolve().parents[1] / "tests" / "data" / "ground" / "corpus.json"
 
@@ -44,13 +53,19 @@ def main() -> int:
     parser.add_argument("--min-held", type=float, default=0.75, help="the least share of supported cases held")
     parser.add_argument("--min-marked", type=float, default=0.85, help="the least share of unsupported cases marked")
     parser.add_argument("--json", default="", help="a file to write each case's score to")
+    parser.add_argument("--base-url", default="", help="a gateway that holds the provider's key")
     args = parser.parse_args()
     spec = ModelSpec(args.provider, args.model, job="decision")
-    if not os.environ.get(spec.variable):
+    if spec.variable and not args.base_url and not os.environ.get(spec.variable):
         print(f"skip: {spec.variable} is not set")
         return 0
+    gateway = Gateway(read_providers({"providers": {spec.provider: {"base_url": args.base_url}}} if args.base_url
+                                     else {}), lambda: datetime.now(UTC), UTC)
+    key = lambda provider: os.environ.get(spec.variable, "") or NO_KEY
+    decider = HttpDecider(spec, key=lambda: key(spec.provider), route=gateway.route(spec.provider)) \
+        if PROVIDERS[spec.provider].decision_url else JudgeDecider(spec, rewriter(spec, what="decision", key=key, gateway=gateway))
     started = time.monotonic()
-    report = evals.run(None, evals.load(CORPUS), decider=HttpDecider(spec), model=spec,
+    report = evals.run(None, evals.load(CORPUS), decider=decider, model=spec,
                        ledger=Ledger(MemoryStore(), Caps(evaluation=None)), cap_usd=None, group=args.group,
                        workers=max(1, args.workers))
     for line in evals.lines(report):

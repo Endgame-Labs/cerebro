@@ -46,7 +46,7 @@ from .compile import Compiled, as_written, fixed, keep_grounding, left_alone, ou
 from .connector import one_line
 from .errors import CerebroError
 from .forget import Outside, claims_file, left_behind, of_workspace, remove, there
-from .models import PROVIDERS
+from .models import PROVIDERS, ModelSpec
 from .reach import reads_line
 from .run import WROTE_NOTHING
 from .runner import (
@@ -893,12 +893,17 @@ def _init_summary(done: Any, timezone: str | None) -> None:
               "placeholder from your email's domain.")
 @click.option("--preview-days", "preview_days", default=None, metavar="DAYS",
               help="How many days of data the first run previews. The default is 14.")
+@click.option("--provider", default="fireworks",
+              type=click.Choice(sorted(["fireworks", *(name for name, p in PROVIDERS.items() if p.large)])),
+              help="Run every job on one provider: an API key of anthropic, openai or fireworks (with typesafe), or "
+                   "a Claude or ChatGPT plan, as claude-code or codex, through the claude or codex program, with no "
+                   "key. The default is fireworks.")
 @click.option("--plain", is_flag=True, help="Ask on plain lines, one question at a time: no walk is drawn.")
 @_refusing
 def init(folder: Path | None, root: Path | None, template: str | None, extraction_usd: float | None,
          compilation_usd: float | None, no_cap: bool, timezone: str | None, domains: tuple[str, ...],
          your_name: str = "", email: str = "", org: str = "", preview_days: str | None = None,
-         plain: bool = False) -> None:
+         provider: str = "fireworks", plain: bool = False) -> None:
     """Create a workspace in FOLDER, or the current folder: settings, a local/ folder and the files source over it, an
     AGENTS.md for any agent working there, and a .gitignore. It is blank,
     with no agent, unless --template names one. It stores no key, and writes no client's config.
@@ -954,7 +959,7 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
     caps = [None if no_cap else DAILY_USD if usd is None else usd for usd in (extraction_usd, compilation_usd)]
     done = scaffold.init(target, template=template, extraction_usd=caps[0], compilation_usd=caps[1],
                          timezone=timezone, domains=domains, environ=os.environ,
-                         command=_own_command(), name=your_name, email=email, org=org)
+                         command=_own_command(), name=your_name, email=email, org=org, provider=provider)
     if days is not None:  # its first run begins now, with the days it previews, and serve --once carries it on
         from . import first_run
 
@@ -965,6 +970,11 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
         _labelled(f"check     {line}")
     for name in done.missing_keys:
         _labelled(_key_line(name))
+    if PROVIDERS[provider].program:
+        from .subscription import unready
+
+        for line in unready([ModelSpec(provider, "")]):
+            _labelled(f"plan      {line}")
     entry = done.mcp
     command = " ".join(shell_path(word) for word in [entry["command"], *entry["args"]])
     _echo("mcp       add the workspace to an MCP client. For Claude Code:")
@@ -1177,6 +1187,8 @@ def status(root: Path | None, as_json: bool) -> None:
         _echo(f"notice    {line}")
     for name in data["missing_logins"]:
         _echo(f"login     sources/{name}.yaml needs a login, and none is kept: run cerebro connect {name}")
+    for line in data["plans"]:
+        _echo(f"plan      {line}")
     for line in data["refused"]:
         _echo(f"refused   {line}")
     for line in data["notices"]:
@@ -1794,7 +1806,8 @@ def compile(article: str | None, root: Path | None, dry_run: bool, approve_overa
             if article:
                 approved(preview.chosen(workspace, workspace.lookup, article))
             refused, report = _refused_files(workspace, lambda: preview.stale(workspace, article or ""), said=not article)
-        for line in preview.stale_lines(report):
+            estimate = preview.estimate_line(workspace, report)
+        for line in preview.stale_lines(report, estimate):
             _echo(line)
         _failed_runs(report.count("failed"), len(refused))
         return
@@ -2200,11 +2213,14 @@ def _keys_alone(ctx: click.Context, root: Path, plain: bool) -> None:
     from . import guided, keys
     from .output import Printer
 
+    with open_workspace(root) as workspace:
+        kept = workspace.secrets.names() if workspace.secrets is not None else []
+        models = dict(workspace.models)
+    rows = keys.key_rows(models, kept, os.environ)
+    if not rows:
+        _echo(guided.NO_KEYS)
+        return
     if not _asking():
-        with open_workspace(root) as workspace:
-            kept = workspace.secrets.names() if workspace.secrets is not None else []
-            models = dict(workspace.models)
-        rows = keys.key_rows(models, kept, os.environ)
         for line in keys.table(rows):
             _echo(line)
         names = ", ".join(r.provider for r in rows)
@@ -2253,6 +2269,10 @@ def secrets_set(name: str, root: Path | None) -> None:
     _name_given(name)
     # A provider's key is kept under its id, so Fireworks typed by hand lands where the jobs look.
     name = next((provider for provider in PROVIDERS if provider.casefold() == name.casefold()), name)
+    if name in PROVIDERS and PROVIDERS[name].program:
+        raise click.ClickException(f"{name} runs on your {PROVIDERS[name].plan} plan, through the "
+                                   f"{PROVIDERS[name].program} program, and takes no key, so nothing was stored: "
+                                   f"{PROVIDERS[name].login}")
     with open_workspace(root) as workspace:
         if workspace.secrets is None:
             raise click.ClickException("settings.yaml has no id, so no secrets store is open: add a line such as id: "

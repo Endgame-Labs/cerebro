@@ -12,7 +12,8 @@ refuses a call on one while a cap is set, since it would count $0 toward the cap
 
 Decision models answer narrow questions with numbers, not prose, through their own API: Rune on Fireworks and JEV
 on Typesafe. They stay on this module's own client. `Decider` is the seam, with three kinds of question: a yes or
-no, one choice among several, and a score on ordered levels. `HttpDecider` is the real client.
+no, one choice among several, and a score on ordered levels. `HttpDecider` is their client. On any other provider a
+small general model is the judge (see `judge`).
 """
 
 from __future__ import annotations
@@ -38,9 +39,9 @@ if TYPE_CHECKING:
 __all__ = [
     "DECISION_MAX_BYTES", "DEFAULTS", "EFFORTS", "ENTRY_KEYS", "JOBS", "PRICES", "PROVIDERS", "RETRIES",
     "RUNE_MAX_QUESTIONS", "SETTINGS_KEYS", "TRIES", "WAIT_MOST", "Answer", "Choice", "Decider", "Decision",
-    "DecisionError", "DecisionTooLarge", "DecisionUnread", "HttpDecider", "ModelSettingsError", "ModelSpec", "Price", "Provider",
-    "Question", "Score", "TokenCount", "Tokens", "Tried", "YesNo", "advice_for", "cost", "price_of", "read_model",
-    "read_models", "wire_id",
+    "DecisionError", "DecisionTooLarge", "DecisionUnread", "HttpDecider", "ModelSettingsError", "ModelSpec", "Price",
+    "Provider", "Question", "Score", "TokenCount", "Tokens", "Tried", "YesNo", "advice_for", "cost", "price_of",
+    "read_model", "read_models", "setup", "wire_id",
 ]
 
 JOBS = ("extraction", "decision", "compilation")
@@ -75,7 +76,11 @@ class DecisionTooLarge(DecisionError):
 class Provider:
     """A provider: its name, the URL of its decision API if it has one, the environment variable that may hold its
     key, the jobs it can run, and the page where a person makes its key. Its key is kept in the secrets store under
-    its name."""
+    its name. `small` and `large` are the models a workspace on this provider alone runs, `small` judging where there
+    is no decision API. A provider with a `program` runs each call through that program, signed in on the person's
+    `plan`, with no key and no such page: `login` says how to sign it in, `places` are where its installers put it,
+    `kept` is what of the environment it reads of its own, and its calls are priced as `priced_as` prices the same
+    model (see `subscription`). `at_once` is how many of its calls run at once."""
 
     name: str
     label: str
@@ -83,19 +88,36 @@ class Provider:
     jobs: tuple[str, ...]
     keys_url: str
     decision_url: str = ""
+    small: str = ""
+    large: str = ""
+    program: str = ""
+    plan: str = ""
+    login: str = ""
+    places: tuple[str, ...] = ()
+    kept: tuple[str, ...] = ()
+    priced_as: str = ""
+    at_once: int = 16
 
 
 PROVIDERS: dict[str, Provider] = {
     "fireworks": Provider("fireworks", "Fireworks", "FIREWORKS_API_KEY", JOBS,
                           "https://app.fireworks.ai/settings/users/api-keys",
                           "https://api.fireworks.ai/inference/v1/systemone"),
-    "openai": Provider("openai", "OpenAI", "OPENAI_API_KEY", ("extraction", "compilation"),
-                       "https://platform.openai.com/api-keys"),
-    # extraction runs through Factoid, which has no Anthropic provider
-    "anthropic": Provider("anthropic", "Anthropic", "ANTHROPIC_API_KEY", ("compilation",),
-                          "https://platform.claude.com/settings/keys"),
+    "openai": Provider("openai", "OpenAI", "OPENAI_API_KEY", JOBS, "https://platform.openai.com/api-keys",
+                       small="gpt-6-luna", large="gpt-6-sol"),
+    "anthropic": Provider("anthropic", "Anthropic", "ANTHROPIC_API_KEY", JOBS, "https://platform.claude.com/settings/keys",
+                          small="claude-haiku-5-5", large="claude-opus-5-5"),
     "typesafe": Provider("typesafe", "Typesafe", "TYPESAFE_API_KEY", ("decision",), "https://console.typesafe.ai/keys",
                          "https://api.typesafe.ai/v1/systemone"),
+    # a plan's program: more calls at once only meet the plan's rate limit sooner
+    "claude-code": Provider("claude-code", "Claude Code", "", JOBS, "", small="claude-haiku-5-5",
+                            large="claude-opus-5-5", program="claude", plan="Claude",
+                            login="run claude, then /login, once",
+                            places=("~/.local/bin", "~/.claude/local", "/opt/homebrew/bin", "/usr/local/bin"),
+                            kept=("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"), priced_as="anthropic", at_once=4),
+    "codex": Provider("codex", "Codex", "", JOBS, "", small="gpt-6-luna", large="gpt-6-sol", program="codex",
+                      plan="ChatGPT", login="run codex login, once", places=("/opt/homebrew/bin", "/usr/local/bin"),
+                      kept=("CODEX_HOME",), priced_as="openai", at_once=4),
 }
 
 
@@ -162,6 +184,15 @@ DEFAULTS: dict[str, ModelSpec] = {
 }
 
 
+
+def setup(provider: str) -> dict[str, ModelSpec]:
+    """The models `init --provider` writes: `DEFAULTS` on Fireworks, else the provider's `small` and `large`."""
+    small, large = PROVIDERS[provider].small, PROVIDERS[provider].large
+    return DEFAULTS if provider == "fireworks" else {"extraction": ModelSpec(provider, small, "", "extraction"),
+                                                     "decision": ModelSpec(provider, small, "", "decision"),
+                                                     "compilation": ModelSpec(provider, large, "high", "compilation")}
+
+
 def read_model(entry: Any, where: str, job: str = "compilation") -> ModelSpec:
     """Check one entry, `{ provider, model, effort, retries }`, for `job`. `where` names it in the refusal, such as
     `settings.yaml models.decision` or `agents/things/article.md model`."""
@@ -193,7 +224,8 @@ def read_model(entry: Any, where: str, job: str = "compilation") -> ModelSpec:
 
 def read_models(settings: Mapping[str, Any]) -> dict[str, ModelSpec]:
     """The model of each job, from the `models:` block of settings. With no block, every job takes `DEFAULTS`, the
-    models `init` writes. A block must name all three jobs."""
+    models `init` writes. A block must name extraction and compilation. With no decision model named, the `small` model
+    of the compilation model's provider judges, where that provider has one."""
     block = settings.get("models")
     if block is None:
         return dict(DEFAULTS)
@@ -204,6 +236,10 @@ def read_models(settings: Mapping[str, Any]) -> dict[str, ModelSpec]:
         if key not in JOBS:
             raise ModelSettingsError(f"settings.yaml models.{key} is not a job: use extraction, decision or "
                                      "compilation")
+    named = block["compilation"].get("provider") if isinstance(block.get("compilation"), dict) else None
+    judge = PROVIDERS[named].small if named in PROVIDERS else ""
+    if "decision" not in block and judge:
+        block = {**block, "decision": {"provider": block["compilation"]["provider"], "model": judge}}
     for job in JOBS:
         if job not in block:
             raise ModelSettingsError(f"settings.yaml models.{job} is missing: write {job}: "
@@ -300,14 +336,17 @@ PRICES: dict[tuple[str, str], Price] = {
 
 # Embedding models Factoid calls, priced apart from PRICES, which lists the models a job can run on. Fireworks
 # prices embeddings by parameter count and bills input tokens only.
-EMBEDDING_PRICES: dict[tuple[str, str], Price] = {("fireworks", _F + "qwen3-embedding-8b"): Price(0.1, 0)}
+EMBEDDING_PRICES: dict[tuple[str, str], Price] = {("fireworks", _F + "qwen3-embedding-8b"): Price(0.1, 0),
+                                                 ("local", "hashed"): Price(0, 0)}
 
 # A provider whose every model has one price. Typesafe meters input tokens only, at one rate for every JEV model.
 PROVIDER_PRICES: dict[str, Price] = {"typesafe": Price(0.042, 0)}
 
 
 def price_of(provider: str, model: str) -> Price | None:
-    """The list price of a provider's model, named as settings name it or by its full id, or None when unknown."""
+    """The list price of a provider's model, named as settings name it or by its full id, or None when unknown. A
+    plan's model is priced as the same model on the API its provider is `priced_as`."""
+    provider = PROVIDERS[provider].priced_as or provider if provider in PROVIDERS else provider
     key = (provider, wire_id(provider, model))
     return PRICES.get(key) or EMBEDDING_PRICES.get(key) or PROVIDER_PRICES.get(provider)
 
@@ -433,7 +472,8 @@ class Decider:
 
 class Tried(Protocol):
     """What a caller that holds model calls to a cap is told of each try: `again` before each try after the first,
-    which raises to stop it, and `spent` with what a try that failed is held to have spent."""
+    which raises to stop it, and `spent` with what a try that failed is held to have spent, or what one request of
+    several spent as it returns (see `judge.JudgeDecider`)."""
 
     def again(self) -> None: ...
 
@@ -442,6 +482,8 @@ class Tried(Protocol):
 
 # The `Tried` the decision call under way tells of its tries, when its caller sets one.
 TRIES: ContextVar[Tried | None] = ContextVar("decision_tries", default=None)
+# When, by `time.monotonic`, the caller under way stops waiting: each call before then is tried once, and ends by then.
+DEADLINE: ContextVar[float | None] = ContextVar("call_deadline", default=None)
 
 
 def _probability(value: Any) -> bool:

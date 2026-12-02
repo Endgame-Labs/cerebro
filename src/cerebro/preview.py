@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import first_run, prompts
 from .agent import Agent, refusal_of
-from .budget import BudgetSpent, UnpricedModel, waits_for
+from .budget import BudgetSpent, Priced, UnpricedModel, run_estimate, waits_for
 from .clock import stamp
 from .compile import (
     DRAFTS,
@@ -904,9 +904,32 @@ def _rows_of(reading: _Reading, out: Stale, agent: Agent, articles: list[str], w
                 out.rows.append(replace(row, why=mask(row.why)))
 
 
-def stale_lines(report: Stale) -> list[str]:
+def estimate_line(workspace: Cerebro, report: Stale) -> str:
+    """What the stale runs of `report` are estimated to cost, as `budget.run_estimate` prices each: what the agent's
+    last run spent, else a guess. A run on a subscription is said as runs on the plan, with what the same tokens cost
+    on its API. Empty when nothing is stale."""
+    agents = {a.id: a for a in workspace.agents}
+    runs = [agents[row.agent] for row in report.rows if row.status == "stale" and row.agent in agents]
+    if not runs:
+        return ""
+    priced, plans = Priced(), []
+    for agent in runs:
+        model = workspace.model_of(agent)
+        priced = priced + run_estimate(workspace.store, agent.id, model, first_run._own_budget(agent))
+        plans += [PROVIDERS[model.provider].plan] if PROVIDERS[model.provider].program else []
+    counted = f"{len(runs)} run" + ("" if len(runs) == 1 else "s")
+    if priced.unpriced:
+        return f"estimate  compilation of {counted}: not known, since {priced.unpriced[0]} has no list price"
+    guess = ", a guess until a run has spent" if priced.guessed else ""
+    if plans and len(plans) == len(runs):
+        return (f"estimate  compilation of {counted} on your {plans[0]} plan, about ${priced.usd:.2f} at the API's "
+                f"list prices{guess}")
+    return f"estimate  compilation of {counted} about ${priced.usd:.2f}{guess}"
+
+
+def stale_lines(report: Stale, estimate: str = "") -> list[str]:
     """What `compile --dry-run` prints after its first lines, which say what it stands for and each agent file that
-    did not load: a line for each run that is not fresh, its columns aligned, then what it
+    did not load: a line for each run that is not fresh, its columns aligned, `estimate`, then what it
     counts. Fresh runs are counted, not listed. A dry run of the next pass ends saying the sources were not read,
     which a pass reads first."""
     if report.first == FIRST_WAITS:
@@ -921,6 +944,7 @@ def stale_lines(report: Stale) -> list[str]:
                    if (n := report.count(status)))
     held += f", {len(report.refused)} refused" if report.refused else ""
     lines += [f"{shown(id)} is archived, left alone" for id in report.archived]
+    lines += [estimate] if estimate else []
     if not stale_ and not failed and not report.refused:
         runs = f"{report.fresh} agent run" + ("" if report.fresh == 1 else "s")
         lines.append(f"Nothing stale: {runs} fresh{held}. {DRY_END}")

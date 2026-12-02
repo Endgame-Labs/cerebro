@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from .facts import FACTOID_DECISION
+from .facts import facts_decision
 from .models import PROVIDERS, ModelSpec
 
 if TYPE_CHECKING:
@@ -89,11 +89,11 @@ def key_rows(models: Mapping[str, ModelSpec], kept: Iterable[str], environ: Mapp
         if (spec := models.get(job)) is not None:
             pairs.append((job, spec))
         if job == "extraction":  # the facts layer decides with its own model while it extracts
-            pairs.append(("extraction", FACTOID_DECISION))
+            pairs.append(("extraction", facts_decision(models)))
     held = set(kept)
     grouped: dict[str, list[tuple[str, ModelSpec]]] = {}
     for job, spec in pairs:
-        if spec.provider in PROVIDERS:
+        if spec.provider in PROVIDERS and PROVIDERS[spec.provider].variable:  # a plan's takes no key
             grouped.setdefault(spec.provider, []).append((job, spec))
     return [KeyRow(provider, tuple(jobs), CONNECTED if provider in held else IN_ENVIRONMENT
                    if environ.get(PROVIDERS[provider].variable, "").strip() else NOT_ADDED)

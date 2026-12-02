@@ -280,6 +280,9 @@ def gather(workspace: Cerebro, status: dict[str, Any]) -> dict[str, Any]:
     if n := len(data["failed_records"]):
         check.append(f"{_count(n, 'record')} gave no facts on {'its' if n == 1 else 'their'} last try: see the failed "
                      "line")
+    if n := len(status.get("plans") or []):
+        check.append(f"{_count(n, 'program')} the models run on {'is' if n == 1 else 'are'} not ready: see the plan "
+                     "lines")
     if n := len(status.get("missing_logins") or []):
         check.append(f"{_count(n, 'source')} {'needs' if n == 1 else 'need'} a login: see the login lines")
     if n := len(status.get("refused") or []):

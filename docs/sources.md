@@ -161,6 +161,34 @@ Cerebro keeps [some article fields](agents.md#article-fields) itself, so an agen
 
 Give each row an `id:` of its own. Without one, a row is known by its line, and a new row above it makes every row below look new.
 
+## Research from the web
+
+Cerebro has no web source of its own. To build a wiki from what the web says, have your agent research and keep what it finds as notes. Each note is a record, so every fact cites it.
+
+**1. Make a source for the research,** so it stays apart from your own notes:
+
+```sh
+cerebro sources new research
+```
+
+**2. Keep one note a page,** such as `research/2026-11-28-acme-series-b.md`. The `Source:` line keeps the page's address on the record, and the first line of the text puts it where a fact can quote it:
+
+```text
+Topic: Acme
+Date: 2026-11-28
+Source: https://example.com/news/acme-series-b
+
+From https://example.com/news/acme-series-b, read on 1 December 2026:
+
+Acme raised a $40 million Series B led by Northwind Ventures, the company said on 28 November 2026.
+```
+
+Write what the page says, in its own words where you can, and leave out what you think of it. `Date:` is when the page says it happened.
+
+**3. Keep it fresh** by asking your agent to research again, on a schedule of yours. A changed note is read again, and the facts only its old text gave are marked replaced. A new page is a new note.
+
+**Or read a search server over MCP.** If you have an MCP server that lists pages and returns one by its address, an `mcp` source can read it, as [the next part](#read-from-any-mcp-server) shows. Name its tools under `binding:`, with `url: "{id}"` so each record links to its page.
+
 ## Read from any MCP server
 
 An `mcp` source reaches a server by `url:` or `command:`, and names two of its tools. `list` gives the ids of what changed, and `get` gives one record:

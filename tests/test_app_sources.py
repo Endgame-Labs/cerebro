@@ -75,7 +75,11 @@ def test_a_workspace_with_no_id_loads_and_a_source_that_needs_a_login_says_in_on
 def test_a_workspace_with_an_id_opens_its_own_secrets_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CEREBRO_SECRETS_STORE", "file")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-    with open_workspace(make_workspace(tmp_path / "workspace", settings="id: alder-wiki\n")) as workspace:
+    root = make_workspace(tmp_path / "workspace", settings="id: alder-wiki\n")
+    with open_workspace(root) as workspace:  # nothing kept yet, so nothing to say of where
+        assert not [n for n in workspace.notices if n.startswith("secrets:")]
+        workspace.secrets.set("NOTES_TOKEN", "tok-0123456789")
+    with open_workspace(root) as workspace:
         assert isinstance(workspace.secrets, FileSecrets)
         assert str(workspace.secrets.where()).endswith("alder-wiki.json")
         said = (f"secrets: CEREBRO_SECRETS_STORE=file asks for it, so this workspace's keys and logins are kept in plain "

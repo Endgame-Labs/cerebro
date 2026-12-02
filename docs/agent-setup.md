@@ -21,8 +21,12 @@ Words in angle brackets are yours to fill in. `<folder>` is the workspace folder
 Ask these four things together. Some question boxes hold only four.
 
 1. Where should the workspace go? Suggest `~/wikis/team-wiki`. The folder must be new or empty.
-2. A blank workspace, where you write the first agent together, or the `gtm` template, a ready-made set of agents for a sales team? For a blank one, also ask which model providers they want, if not the defaults. Facts can come from Fireworks or OpenAI, and articles from Fireworks, OpenAI or Anthropic.
-3. What should Cerebro read? Notes as Markdown files need no login. These need a login the person enters: `calendar`, `github`, `gmail`, `gong`, `granola`, `linear`, `slack`, `salesforce`. A database or an MCP server needs a source file written first, which [Sources](https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/sources.md) covers.
+2. A blank workspace, where you write the first agent together, or the `gtm` template, a ready-made set of agents for a sales team? Also ask which models to run on. Every job can run on one of these, so one account is enough:
+   - `claude-code`: their Claude plan, through Claude Code signed in on this machine. No key.
+   - `codex`: their ChatGPT plan, through Codex signed in on this machine. No key.
+   - `anthropic` or `openai`: one API key.
+   - `fireworks`, the default: a Fireworks key and a Typesafe key.
+3. What should Cerebro read? Notes as Markdown files need no login. So does what you research on the web for them, kept as notes, as [Sources](https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/sources.md#research-from-the-web) shows. These need a login the person enters: `calendar`, `github`, `gmail`, `gong`, `granola`, `linear`, `slack`, `salesforce`. A database or an MCP server needs a source file written first, which [Sources](https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/sources.md) covers.
 4. Their time zone and two daily spending caps. Offer the machine's own zone, as an IANA name such as `Europe/Berlin`, and the default caps of 25 dollars each. One cap is for turning records into facts, and one is for writing articles.
 
 In step 8 you connect the agent you are. Ask which agent to connect only if the person wants a different one.
@@ -31,7 +35,13 @@ In step 8 you connect the agent you are. Ask which agent to connect only if the 
 
 First run `cerebro version`. If it prints a version, Cerebro is already installed. Tell the person which version it is and ask whether to keep it. If they keep it, skip the rest of this step.
 
-You need `uv`. Check with `uv --version`. If it is missing, ask the person before you install it, and use the install steps in [uv's docs](https://docs.astral.sh/uv/). `uv` fetches Python 3.13 by itself if the machine has none.
+You need `uv`. Check with `uv --version`. If it is missing, ask the person before you install it. Use `brew install uv` on a Mac with Homebrew. Otherwise use this, which leaves their shell profile alone:
+
+```sh
+curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh
+```
+
+It installs into `~/.local/bin`, so call it as `~/.local/bin/uv` if `uv` is not found. `uv` fetches Python 3.13 by itself, which Cerebro needs. The Python a Mac ships is too old.
 
 ```sh
 git clone https://github.com/Endgame-Labs/cerebro ~/src/cerebro
@@ -42,7 +52,7 @@ If `~/src/cerebro` already exists, ask the person before you touch it.
 
 **Check:** `cerebro version` prints `cerebro` and a version number, such as `cerebro 0.1.7`.
 
-If the command is not found, `uv` printed a warning that names the folder it installed into, such as `~/.local/bin`. Use the full path, such as `~/.local/bin/cerebro`, in every command from here on, and show the person the warning. `uv tool update-shell` fixes it for good, but it edits their shell profile, so run it only with their yes.
+If the command is not found, `uv tool dir --bin` prints the folder it installed into, such as `~/.local/bin`. Use the full path, such as `~/.local/bin/cerebro`, in every command from here on, and in every command you hand the person. `uv tool update-shell` fixes it for good, but it edits their shell profile, so run it only with their yes.
 
 ## 3. Make the workspace
 
@@ -57,16 +67,18 @@ With no options at a terminal, `init` walks them through it: the template, where
 **For a blank workspace,** fill in their answers:
 
 ```sh
-cerebro init <folder> --timezone <zone> --extraction-daily-usd 25 --compilation-daily-usd 25 </dev/null
+cerebro init <folder> --provider <provider> --timezone <zone> --extraction-daily-usd 25 --compilation-daily-usd 25 </dev/null
 ```
 
-With these options, and `</dev/null` so it reads no terminal, `init` asks nothing. Save its output now. The `claude mcp add` line and the JSON block under it are what step 8 needs, and Cerebro does not print them again. `init` refuses a folder that is already a workspace, but not a folder that holds other files, so check first that `<folder>` is new or empty.
+`<provider>` is their answer to question 2: `claude-code`, `codex`, `anthropic`, `openai` or `fireworks`. With these options, and `</dev/null` so it reads no terminal, `init` asks nothing. Save its output now. The `claude mcp add` line and the JSON block under it are what step 8 needs, and Cerebro does not print them again. `init` refuses a folder that is already a workspace, but not a folder that holds other files, so check first that `<folder>` is new or empty.
 
-**Check:** `cerebro status --workspace <folder>` prints `workspace`, `agents` and `sources   local` lines. Until step 4 it also prints two `key ... is not set` lines, may print `notice` lines, and ends `[!] Done with warnings`. That is expected. `init` trusts the folder it makes, so `cerebro trust` is not needed.
+**Check:** `cerebro status --workspace <folder>` prints `workspace`, `agents` and `sources   local` lines. Until step 4 it also prints a `key ... is not set` line for each key, may print `notice` lines, and ends `[!] Done with warnings`. On a plan it prints a `plan` line in place of the key lines while the program is missing or not signed in, and ends the same way. That is expected. `init` trusts the folder it makes, so `cerebro trust` is not needed.
 
 ## 4. The person adds the model keys
 
-**If the person wants other providers,** change the `extraction` or `compilation` line under `models:` in `<folder>/settings.yaml` first. Keep each line's shape, and leave `decision` as it is. For facts from OpenAI and articles from Anthropic:
+**On a plan, with `claude-code` or `codex`,** there is no key. The program must be installed and signed in on this machine, once. [Workspace](https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/workspace.md#run-everything-on-one-provider) says how to install each. If `cerebro status --workspace <folder>` prints a `plan` line, hand them the command it names for their own terminal: `claude`, then `/login`, or `codex login`. Use the sign-in of the plan they want Cerebro to spend. Then go to step 5.
+
+**If the person wants to mix providers,** change the `extraction` or `compilation` line under `models:` in `<folder>/settings.yaml` first. Keep each line's shape. For facts from OpenAI and articles from Anthropic:
 
 ```yaml
 models:
@@ -77,7 +89,7 @@ models:
 
 [Workspace](https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/workspace.md) says which providers each job can run on. The model ids above are examples: use the ones the person picks. Then `cerebro status --workspace <folder>` prints a `key` line for each key the models still need, and a `price` line for a model Cerebro has no price for, which a daily cap refuses.
 
-Cerebro's default models need a Fireworks key and a Typesafe key. The Typesafe key is always needed. With other providers, use their names, such as `openai` or `anthropic`, in place of `fireworks`, one command for each.
+Cerebro's default models need a Fireworks key and a Typesafe key. The Typesafe key is needed while `decision` is on Typesafe or Fireworks. With other providers, use their names, such as `openai` or `anthropic`, in place of `fireworks`, one command for each.
 
 Hand the person these for their own terminal. Each one asks for the key and hides what they type:
 
@@ -129,10 +141,10 @@ cerebro admit projects/atlas --title Atlas --identity project=Atlas --workspace 
 
 ## 7. Run it once
 
-This is the first step that calls a model and costs money. It needs the keys from step 4. Without them it fails with `MissingModelKey`, so do not run it. Tell the person first:
+This is the first step that calls a model and costs money, or spends their plan. It needs the keys or the sign-in from step 4. Without them it fails with `MissingModelKey`, `ProgramMissing` or `NotSignedIn`, so do not run it. Run `cerebro compile --dry-run --workspace <folder>` and tell the person first:
 
+- Its `estimate` line, when there is one: what writing the articles is guessed to cost. It shows none when nothing is stale yet, as on a template's first run, whose list is decided first. Turning the notes into facts is not in it, and its own cap bounds it. On a plan, the line gives what the same work costs at API prices, and the plan's limits are what it spends.
 - Every model call is checked against its daily cap before it starts. A day can end over a cap by the calls already under way, which on a large model can be dollars. It can end further over if they approve one article's run past the compilation cap with `--approve-overage`. `cerebro status` shows the overrun.
-- What a run costs depends on how much it reads, so no one can say ahead of time. The two caps are the limit.
 
 Wait for their yes, then run:
 
@@ -183,6 +195,16 @@ Tell the person, in a few lines:
 - What Cerebro proposes: `cerebro review --json --workspace <folder>` lists it. Show them each proposal's `id`, `change`, `target` and `reason`. Accept only the ones they approve, with `cerebro review --accept <id>,<id> --workspace <folder>`, and use `--reject` for any they turn down.
 - What to try first: ask their agent about an article, add a note, and read one article under `<folder>/articles/`.
 - Before they update Cerebro: a newer version can refuse a workspace an older one made, so they should read the [changelog](https://github.com/Endgame-Labs/cerebro/blob/main/CHANGELOG.md) first.
+
+## On a Mac with Claude Desktop
+
+Claude Desktop starts Cerebro's MCP server itself. Its config file is `~/Library/Application Support/Claude/claude_desktop_config.json`. Say these to the person when Claude Desktop is their agent.
+
+- **Use full paths.** An app opened from the Dock does not get the shell's `PATH`. Put the full path to `cerebro` in Claude Desktop's config, as `init` prints it. Cerebro looks for `claude` and `codex` on `PATH`, then where their installers put them, as [Workspace](https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/workspace.md#run-everything-on-one-provider) lists. If one is elsewhere, add `"env": {"CEREBRO_CLAUDE": "<full path to claude>"}` to the server's entry.
+- **Claude Code from npm needs `node`,** which an app opened from the Dock may not find, so `claude` does not start. Install Claude Code with its own installer, which needs no `node`, or add `node`'s folder to `PATH` in the server's `env`, such as `"PATH": "/opt/homebrew/bin:/usr/bin:/bin"`.
+- **Codex installs only from npm,** so `codex` needs `node` the same way. Add `node`'s folder to `PATH` in the server's `env`, as above.
+- **Sign in the `claude` program.** On `claude-code`, Cerebro runs the `claude` program, not Claude Desktop. Run `claude` in Terminal, then `/login`, with the account of the plan to spend. `cerebro status` prints a `plan` line until it is signed in.
+- **Keys.** A new workspace on a plan asks the Keychain nothing until it keeps a secret, such as a source's login. Set `CEREBRO_SECRETS_STORE=file` in the server's `env` to keep keys in a file only their user can read.
 
 When something fails, these docs say what to do:
 

@@ -201,9 +201,11 @@ def test_compile_dry_run_says_what_is_stale_and_writes_nothing(tmp_path: Path, m
         "things/alpha    stale    things/article  its first build",
         "things/beta     stale    things/article  its first build",
         "things          not due  things/curator  heartbeat is manual: run it by hand",
+        "estimate  compilation of 3 runs about $0.03, a guess until a run has spent",
         "3 stale, 0 fresh, 0 failed, 1 not due. Nothing was run or written.", UNREAD_SOURCES]
     one = w.run("compile", "--dry-run", "--article", "things/beta")
     assert one.output.splitlines() == ["things/beta  stale  things/article  its first build",
+                                       "estimate  compilation of 1 run about $0.01, a guess until a run has spent",
                                        "1 stale, 0 fresh, 0 failed. Nothing was run or written."], one.output
     assert w.snapshot() == before
     assert not any(WORDS.search(line) for line in own_lines(dry.output))
@@ -214,6 +216,16 @@ def test_compile_dry_run_says_what_is_stale_and_writes_nothing(tmp_path: Path, m
     assert w.run("compile", "--dry-run").output.splitlines() == [
         "What the next pass, cerebro serve --once, would run now:", "things  not due  things/curator  heartbeat is manual: run it by hand",
         "Nothing stale: 3 agent runs fresh, 1 not due. Nothing was run or written.", UNREAD_SOURCES]
+
+
+def test_compile_dry_run_on_a_plan_estimates_at_the_apis_list_prices(tmp_path: Path,
+                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    plan = "models:\n" + "".join(f"  {job}: {{ provider: claude-code, model: {model} }}\n" for job, model in (
+        ("extraction", "claude-haiku-5-5"), ("compilation", "claude-opus-5-5")))
+    w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."), settings=plan)
+    dry = w.run("compile", "--dry-run", "--article", "things/beta")
+    assert dry.output.splitlines()[1] == ("estimate  compilation of 1 run on your Claude plan, about $0.04 at the "
+                                          "API's list prices, a guess until a run has spent"), dry.output
 
 
 def test_compile_dry_run_heeds_an_agents_cooldown_unless_the_article_is_named(tmp_path: Path,
@@ -232,6 +244,7 @@ def test_compile_dry_run_heeds_an_agents_cooldown_unless_the_article_is_named(tm
         "2 stale, 0 fresh, 0 failed, 1 cooling down, 1 not due. Nothing was run or written."
     named = w.run("compile", "--dry-run", "--article", "reports/weekly")
     assert named.output.splitlines() == ["reports/weekly  stale  reports/weekly  its evidence moved",
+                                         "estimate  compilation of 1 run about $0.01, a guess until a run has spent",
                                          "1 stale, 0 fresh, 0 failed. Nothing was run or written."], named.output
 
 

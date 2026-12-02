@@ -39,14 +39,17 @@ USAGE = {"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150}
 class Provider(ThreadingHTTPServer):
     """Answers each request with the next of `script`, and the last once it runs out: a status, `steady` (the hand-in
     in pieces, `GAP` seconds apart, or whole after all of them when the request asks for no stream), `stall`, `late`
-    (steady after a wait of five gaps for its first piece), `cut` (every piece, then closed with no finish), `spent`
+    (steady after a wait of five gaps for its first piece), `hang` (no piece) or `drip` (an empty piece each gap, then
+    steady), each until `release` is set or `HOLD` passes, `cut` (every piece, then closed with no finish), `spent`
     (a piece, then the refusal of a spent credit), or `opened` (what it read, then that refusal, before any piece)."""
 
     GAP, PIECES = 0.15, 6
 
+    HOLD = 8.0  # seconds `hang` and `drip` go on at most, unless `release` is set first
+
     def __init__(self, script: list[Any], answer: type[BaseHTTPRequestHandler]):
         super().__init__((LOOPBACK, 0), answer)
-        self.script, self.asked, self.bodies = script, 0, []
+        self.script, self.asked, self.bodies, self.release = script, 0, [], threading.Event()
 
 
 class _Answer(BaseHTTPRequestHandler):
@@ -71,6 +74,9 @@ class _Answer(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
             time.sleep(5 * self.server.GAP if step == "late" else 0)
+            if step == "hang":
+                self.server.release.wait(self.server.HOLD)
+                return
             if step == "opened":  # what it read counted as the stream opens, then the refusal, before any event
                 self._line({"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m", "choices": [],
                             "usage": {**USAGE, "completion_tokens": 0}})
@@ -80,6 +86,9 @@ class _Answer(BaseHTTPRequestHandler):
             pieces = [ARGS[i:i + size] for i in range(0, len(ARGS), size)]
             self._event({"role": "assistant", "tool_calls": [{**CALL, "function": {"name": "write_article",
                                                                                   "arguments": ""}, "index": 0}]})
+            held = time.monotonic() + self.server.HOLD
+            while step == "drip" and time.monotonic() < held and not self.server.release.wait(self.server.GAP):
+                self._event({"tool_calls": [{"index": 0, "function": {"arguments": ""}}]})
             for n, piece in enumerate(pieces):
                 if step == "stall" and n:
                     time.sleep(10 * self.server.GAP)
@@ -227,6 +236,25 @@ def test_a_failed_try_counts_and_goes_again_up_to_the_agents_retries_then_its_jo
         done = run.run(agent, EVIDENCE, [], Budget())
     assert done.status == status and server.asked == done.usage.requests == asked
     assert (turn.usd > 0) == (done.usage.input_tokens > 0) == billed  # a call refused before it started is not
+
+
+@pytest.mark.parametrize("step", ["hang", "drip"])
+def test_a_call_whose_caller_stops_waiting_is_tried_once_ends_by_then_and_counts(
+        provider: Any, monkeypatch: pytest.MonkeyPatch, step: str) -> None:
+    from cerebro.models import DEADLINE
+
+    server, run = provider([step])
+    monkeypatch.setattr("cerebro.run.FIRST_BYTE", 60.0)  # past the reply's own end: only the caller's bound ends it
+    began = time.monotonic()
+    token = DEADLINE.set(began + 2.0)
+    try:
+        with metered(Meter(100.0, lambda: 0.0)) as turn:
+            done = run.run(AGENT, EVIDENCE, [], Budget())
+    finally:
+        DEADLINE.reset(token)
+        server.release.set()
+    assert time.monotonic() - began < server.HOLD - 2  # it ended by the bound, not when the stand-in let go
+    assert done.status == "failed" and done.usage.requests == 1 and turn.usd > 0
 
 
 @pytest.mark.parametrize(("model", "effort", "thinking", "output"), [

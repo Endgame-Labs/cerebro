@@ -31,7 +31,7 @@ from . import mcp_clients, scaffold
 from .agent import FRONT, read_yaml
 from .errors import CerebroError
 from .held import PREVIEW_DAYS
-from .models import JOBS, PRICES, PROVIDERS, ModelSettingsError, ModelSpec, _is_rune, read_model, read_models
+from .models import JOBS, PRICES, PROVIDERS, ModelSettingsError, ModelSpec, _is_rune, price_of, read_model, read_models
 from .project import _identity_list
 from .shown import shown
 
@@ -412,11 +412,12 @@ def _dollars(v: float) -> str:
 
 def _price(spec: ModelSpec) -> str:
     """A model's list price per million tokens, such as `$1.40 in, $4.40 out per million tokens`."""
-    price = PRICES.get((spec.provider, spec.wire_id))
+    priced_as = PROVIDERS[spec.provider].priced_as
+    price = price_of(spec.provider, spec.model)
     if price is None:
         return "no list price"
     out = _dollars(price.input) + " in" + (f", {_dollars(price.output)} out" if price.output else "")
-    return out + " per million tokens"
+    return out + " per million tokens" + (", on your plan" if priced_as else "")
 
 
 def _named(spec: ModelSpec) -> str:
@@ -428,12 +429,12 @@ def models_menu(specs: Mapping[str, ModelSpec], status: Sequence[str] = (),
     """Model selection: one row a job, its title, the provider and model it runs on, and what the job does, then
     Done. Enter changes a job's model."""
     from .checklist import MenuList, MenuRow
-    from .facts import FACTOID_DECISION
+    from .facts import facts_decision
     from .output import Mark
 
-    # extraction decides on the facts it finds with the facts layer's own model, whatever the Decision row names, and
-    # the keys step asks for that provider's key: the row says so when no other row names that model
-    theirs, ours = specs["decision"], FACTOID_DECISION
+    # extraction decides on the facts it finds with the facts layer's own model, where the Decision row names one with
+    # a decision API, and the keys step asks for that provider's key: the row says so when no other row names that model
+    theirs, ours = specs["decision"], facts_decision(specs)
     also = (() if (theirs.provider, theirs.model) == (ours.provider, ours.model) else
             (f"and {ours.provider} {ours.model}, which decides on the facts it finds",))
     rows = [MenuRow(ACTIVITIES[job][0], f"{specs[job].provider} {shown(specs[job].model, CAP)}", ACTIVITIES[job][1],
@@ -443,16 +444,17 @@ def models_menu(specs: Mapping[str, ModelSpec], status: Sequence[str] = (),
 
 
 def _models_of(provider: str, job: str) -> list[ModelSpec]:
-    """The models of a provider's list prices that can run a job, by the name settings.yaml takes."""
+    """The models of a provider's list prices that can run a job, by the name settings.yaml takes: a subscription's
+    are those of the API it is priced as."""
     out = []
     for p, model in PRICES:
-        if p != provider:
+        if p != (PROVIDERS[provider].priced_as or provider):
             continue
         name = model.removeprefix(SHORT)
         if _is_rune(name) != (job == "decision") and provider == "fireworks":
             continue  # Rune decides, and decides only
         try:
-            out.append(read_model({"provider": p, "model": name}, "", job))
+            out.append(read_model({"provider": provider, "model": name}, "", job))
         except ModelSettingsError:
             continue
     return list(dict.fromkeys(out))
@@ -527,6 +529,7 @@ READY = ("Ready to compile an initial set of articles",
          ("Preview your workspace setup by compiling a small set of articles from a limited read of configured data "
           "sources."))
 PREVIEW = "How many days of data to preview?"
+NO_KEYS = "keys      none needed: the models run on your plan, through its program"  # a plan's program signs in
 
 
 # -- the walk
@@ -792,6 +795,14 @@ class Walk:
         import click
 
         session = self._key_session()
+        if not session.read():  # a plan's program signs in on its own: there is no key to keep
+            from .subscription import unready
+
+            self.screen.say(NO_KEYS)
+            for line in unready(self._specs().values()):
+                self.screen.say(f"plan      {line}")
+                self.checks.append(line)
+            return
         stopped = False
         if self._asking():
             try:
