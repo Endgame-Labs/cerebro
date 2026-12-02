@@ -519,9 +519,9 @@ class Ledger:
             return sum(self._runs.get(run, 0.0) for run in dict.fromkeys(runs) if run)
 
     def check(self, layer: str, at: datetime, model: ModelSpec | None = None) -> None:
-        """Refuse a call `layer` would start at `at`: `BudgetSpent` past a cap, but a compilation call of a run under
-        an approved `overage`, `UnpricedModel` for a model with no
-        known price while a cap is set, `CallRefused` once the host `model`'s calls go to refused one. With no cap, nothing is refused but a call inside an agent's run on a
+        """Refuse a call `layer` would start at `at`: `BudgetSpent` past a cap, but not a compilation call under an
+        approved `overage`, `UnpricedModel` for a model with no known price while a cap is set, `CallRefused` once the
+        host `model`'s calls go to refused one. With no cap, nothing is refused but a call inside an agent's run on a
         workspace whose serve is stopping, `Stopped`. A call outside a run, such as a request's own, is not: a request
         has the stop's wait to answer."""
         if _UNDER.get() is not None and stopping(self.store):
