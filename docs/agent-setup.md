@@ -131,7 +131,7 @@ cerebro admit projects/atlas --title Atlas --identity project=Atlas --workspace 
 
 This is the first step that calls a model and costs money. It needs the keys from step 4. Without them it fails with `MissingModelKey`, so do not run it. Tell the person first:
 
-- Every model call is checked against its daily cap before it starts. A day can end a few cents over.
+- Every model call is checked against its daily cap before it starts. A day can end a few cents over, or more if they approve one article's run past the compilation cap with `--approve-overage`.
 - What a run costs depends on how much it reads, so no one can say ahead of time. The two caps are the limit.
 
 Wait for their yes, then run:
