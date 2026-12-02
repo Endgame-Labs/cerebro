@@ -5,6 +5,7 @@ What changed in each release, newest first.
 ## 0.1.7 (unreleased)
 
 - **Once the day's compilation budget is spent, an article you ask for waits until midnight.** `cerebro agents run` and `cerebro compile --article` now take `--approve-overage`, which approves one named article's run past the day's budget, and each agent in it still stops at its own budget. Its spend counts as usual, and `status` shows the day's spend past the cap. Without the flag, a run the budget holds ends with the command that approves it, so you can finish a run the budget cut short, which no pass does for a `manual` agent.
+- **A call the provider refused counts as spend.** When the provider refuses a call for your key, your credit or your spend limit before its reply starts, the call now costs nothing in `status` and under your caps. Before, Cerebro counted it at its own estimate of what the call sent. A try that fails for any other reason still counts.
 
 ## 0.1.6
 

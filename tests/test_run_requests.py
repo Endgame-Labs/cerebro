@@ -207,13 +207,15 @@ def test_each_try_again_of_a_model_call_is_checked_against_the_spending_cap_befo
     ({}, None, [401], 1, "refused"),
     ({"claude": True}, None, ["spend"], 1, "refused"),
 ])
-def test_a_failed_try_is_tried_again_up_to_the_agents_retries_then_its_jobs_unless_its_key_or_spend_is_refused(
+def test_a_failed_try_counts_and_goes_again_up_to_the_agents_retries_then_its_jobs_unless_its_key_or_spend_is_refused(
         provider: Any, job: dict[str, int], own: dict[str, int] | None, script: list[Any], asked: int,
         status: str) -> None:
     server, run = provider(script, **job)
     agent = AGENT if own is None else replace(AGENT, model={"provider": "fireworks", "model": "glm-5p3", **own})
-    done = run.run(agent, EVIDENCE, [], Budget())
+    with metered(Meter(100.0, lambda: 0.0)) as turn:
+        done = run.run(agent, EVIDENCE, [], Budget())
     assert done.status == status and server.asked == done.usage.requests == asked
+    assert (turn.usd == 0) == (done.usage.input_tokens == 0) == (status == "refused")  # a refusal is billed nothing
 
 
 @pytest.mark.parametrize(("model", "effort", "thinking", "output"), [

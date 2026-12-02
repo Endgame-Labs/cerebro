@@ -245,8 +245,9 @@ def _streamed() -> type:
         ModelUnavailableError,
     )
     from pydantic_ai.models.wrapper import WrapperModel
+    from pydantic_ai.usage import RequestUsage
 
-    passing = (ModelConnectionError, ModelRateLimitError, ModelServerError, ModelUnavailableError)
+    passing =(ModelConnectionError, ModelRateLimitError, ModelServerError, ModelUnavailableError)
 
     class Streamed(WrapperModel):
         def __init__(self, wrapped: Any, tries: Tried | None):
@@ -272,7 +273,8 @@ def _streamed() -> type:
                     attempt += 1
 
         async def _try(self, messages: Any, settings: Any, model_request_parameters: Any) -> Any:
-            """One try, its reply read whole: a try that fails is held as spent, at what its stream counted."""
+            """One try, its reply read whole: a try that fails is held as spent, at what its stream counted, and with
+            no count at what its caller holds, unless the provider refused it, as it bills no call it refused."""
             stream, started = None, False
             try:
                 with anyio.fail_after(FIRST_BYTE) as deadline:
@@ -292,10 +294,18 @@ def _streamed() -> type:
                     return reply
                 failure = ModelConnectionError(self.model_name, "the reply stopped before it ended")
             if self.tries is not None:
-                self.tries.spent(stream.usage if stream is not None else None)
+                counted = stream.usage if stream is not None else RequestUsage()
+                self.tries.spent(counted if counted.input_tokens or _refused(failure) else None)
             raise failure
 
     return Streamed
+
+
+def _refused(error: BaseException) -> bool:
+    """Whether the provider refused a call, for its key, for payment due or for a spend limit: no try again helps."""
+    from pydantic_ai.exceptions import ModelQuotaExceededError
+
+    return getattr(error, "status_code", None) in STOP or isinstance(error, ModelQuotaExceededError)
 
 
 _MODELS = "pydantic_ai.models"
@@ -1238,8 +1248,7 @@ class _Tries:
     def spent(self, tokens: Any) -> None:
         from pydantic_ai.usage import RequestUsage
 
-        usage = tokens or RequestUsage()
-        self.failed.append(usage if usage.input_tokens else replace(usage, input_tokens=self.room.held))
+        self.failed.append(tokens if tokens is not None else RequestUsage(input_tokens=self.room.held))
         provider, _, wire = self.name.partition(":")
         for held in self.held:
             held.add(cost(provider, wire, self.failed[-1]), self.failed[-1])
@@ -1492,7 +1501,7 @@ class PydanticRun(AgentRun):
                 spent = isinstance(error, ModelQuotaExceededError)
                 if route is not None and isinstance(status := getattr(error, "status_code", None), int):
                     route.refused(status, AGENT_CALL, getattr(provided, "base_url", None) or "", spent)
-                if getattr(error, "status_code", None) in STOP or spent:
+                if _refused(error):
                     result.status = "refused"  # a refused key, or payment or a spend limit due: no retry helps
             except BaseException as error:  # an interrupt: what the turns made spent counts, then it goes on up
                 result.status, result.note = "stopped", f"stopped by {type(error).__name__}"
@@ -1543,7 +1552,7 @@ class _Sent:
         self.tried.again()
 
     def spent(self, usage: Any) -> None:
-        self.tried.spent(usage if usage is not None and usage.input_tokens else TokenCount(input_tokens=self.tokens))
+        self.tried.spent(usage if usage is not None else TokenCount(input_tokens=self.tokens))
 
 
 class Rewriter:
