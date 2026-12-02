@@ -182,11 +182,10 @@ def run(*args: str) -> Result:
     return CliRunner().invoke(main, list(args))
 
 
-def test_serve_refuses_yes_and_plain_without_once_and_names_the_command_that_takes_them(tmp_path: Path) -> None:
-    for flag, said in (("--yes", "--yes acts on the first run's list only with --once: run cerebro serve --once --yes"),
-                       ("--plain", "--plain prints plain lines only with --once: run cerebro serve --once --plain")):
-        refused = run("serve", flag, "--workspace", str(tmp_path))
-        assert refused.exit_code == 1 and said in refused.output, refused.output
+def test_serve_refuses_yes_without_once_and_names_the_command_that_takes_it(tmp_path: Path) -> None:
+    refused = run("serve", "--yes", "--workspace", str(tmp_path))
+    assert refused.exit_code == 1, refused.output
+    assert "--yes acts on the first run's list only with --once: run cerebro serve --once --yes" in refused.output
 
 
 def test_serve_once_with_every_agent_file_refused_says_the_refusals_and_not_to_write_one(tmp_path: Path,
@@ -421,7 +420,7 @@ def test_serve_runs_passes_beside_the_mcp_server_and_stops_them_when_it_ends(tmp
     from test_tokens import taken_port
 
     taken_port(monkeypatch)
-    served = run("serve", "--workspace", str(tmp_path))
+    served = run("--plain", "serve", "--workspace", str(tmp_path))  # --plain before a command holds for it
     assert served.exit_code == 0, served.output
     assert passed.is_set() and "a pass every 30 seconds" in served.output and "Done." in served.output.splitlines()
 
