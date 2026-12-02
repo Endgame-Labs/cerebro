@@ -2,6 +2,10 @@
 
 What changed in each release, newest first.
 
+## 0.1.7 (unreleased)
+
+- **Once the day's compilation budget is spent, an article you ask for waits until midnight.** `cerebro agents run` and `cerebro compile --article` now take `--approve-overage`, which approves one named article's run past the day's budget, and each agent in it still stops at its own budget. Its spend counts as usual, and `status` shows the day's spend past the cap. Without the flag, a run the budget holds ends with the command that approves it, so you can finish a run the budget cut short, which no pass does for a `manual` agent.
+
 ## 0.1.6
 
 - **Every run on Claude fails.** Cerebro now installs the Anthropic library, so compilation on `provider: anthropic` runs, and `init` can prove a Claude key. Before, each run on Claude failed for want of it, and so did the key's proof.

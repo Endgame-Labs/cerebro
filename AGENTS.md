@@ -37,7 +37,7 @@ The usual way to handle a judgment is a few hundred lines of deterministic code:
 
 - Cerebro runs a workspace only from a folder its owner trusts.
 - Secrets are never printed or stored in the clear, and are masked in everything stored, logged, returned and sent to a model.
-- Every model call is checked against a spending cap before it starts. The cap is a soft limit: once it is met nothing new starts, and a run may end over it by the calls already under way. A few cents over is fine. Dollars over is not. Do not build holds, reservations or estimates to make the cap exact.
+- Every model call is checked against a spending cap before it starts. The cap is a soft limit: once it is met nothing new starts, and a run may end over it by the calls already under way. A few cents over is fine. Dollars over is not, unless a caller approved it: a caller may approve one named article's run past the compilation cap, and each agent in that run still stops at its own budget. Do not build holds, reservations or estimates to make the cap exact.
 - Inputs are append-only. Only a run writes an article's text.
 - Every HTTP request needs a live token.
 - A curator does not undo what a caller decided until something new about it arrives. Code holds it for admit, archive, merge and split. A curator sees who set each part of an article, and its prompt holds the line for a caller's keys and links. A caller's instruction outranks an agent's. A caller's decision outranks an app's. A caller is anyone who sends a command at the command line, over local MCP, or over the network with a live token. A curator, an agent and an app are not callers.

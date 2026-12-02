@@ -791,8 +791,9 @@ def test_the_lines_a_stop_of_serve_says_and_the_refusal_of_a_stopped_call_say_no
 def test_the_lines_said_of_work_a_daily_cap_kept_from_starting_say_no_section_brain_or_page(
         tmp_path: Path, monkeypatch: Any) -> None:
     """Each of these lines a person sees, as it prints: an article's line when a part did not run for want of a
-    price, the `waiting` line and stop line of `agents run`, `status`'s line of what the day spent, and `serve`'s line
-    when calls resume."""
+    price, the `waiting` line and stop line of `agents run`, `status`'s line of what the day spent, `serve`'s line
+    when calls resume, the line of the ways past the cap, the refusals of `--approve-overage` for a curator, for
+    compile with no article, and for more than one article, and the note of an approved run past the cap."""
     from datetime import timedelta
 
     from test_pass_at_cap import DAY, PART, Logged, collection, composed, opener
@@ -813,6 +814,12 @@ def test_the_lines_said_of_work_a_daily_cap_kept_from_starting_say_no_section_br
     monkeypatch.setattr(waits, "open", opener(waits, Logged(waits, cross_at=1)))
     seen += waits.cli(monkeypatch, "agents", "run", "things/article").output.splitlines()
     seen += waits.cli(monkeypatch, "status").output.splitlines()
+    (waits.root / "agents" / "things" / "curator.md").write_text("---\nheartbeat: [manual]\n---\n\nAdmit things.\n")
+    seen += waits.cli(monkeypatch, "agents", "run", "things/curator", "--approve-overage").output.splitlines()
+    seen += waits.cli(monkeypatch, "compile", "--dry-run", "--approve-overage").output.splitlines()
+    seen += waits.cli(monkeypatch, "agents", "run", "things/article", "--approve-overage").output.splitlines()
+    seen += waits.cli(monkeypatch, "compile", "--article", "things", "--approve-overage").output.splitlines()
+    seen.append(cli.JUDGED)  # an approved run whose judges the cap held ends with it
     said: list[str] = []
     monkeypatch.setattr(cli, "_echo", lambda message="", **kw: said.append(str(message)))
     workspace = waits.open()
@@ -823,7 +830,11 @@ def test_the_lines_said_of_work_a_daily_cap_kept_from_starting_say_no_section_br
     seen += said
     for wording in ("UnpricedModel: fireworks model made-up-7 has no known price",
                     "waiting  things/b: the daily compilation budget is spent", "Daily budgets reset at",
-                    "so model calls resume"):
+                    "so model calls resume", "approve one article's run past the budget: cerebro agents run",
+                    "things/curator is a curator", "--approve-overage approves the run --article names",
+                    "--approve-overage approves one article's run: give one article, as cerebro agents run",
+                    "--approve-overage approves one article's run: give one article, as cerebro compile",
+                    "grounding leaves this run's sentences unscored, and an articles line with keep: loads every passage"):
         assert any(wording in line for line in seen), (wording, seen)
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 

@@ -40,9 +40,9 @@ def _clock(at: datetime, zone: tzinfo) -> str:
 
 
 def caps_reached(workspace: Cerebro, now: datetime) -> list[dict[str, Any]]:
-    """Each cap today's spend reached: the setting, the layer, the cap, the sum at the call that reached it, when that
-    was, and when calls resume, at midnight. With them, what the last passes left
-    waiting for it, `records` and `agent_runs`, while the cap stands reached on the day they counted, by the
+    """Each cap today's spend reached: the setting, the layer, the cap, what the day spent so far, past the cap too, as
+    an approved run spends, when the cap was met, and when calls resume, at midnight. With them, what the last passes
+    left waiting for it, `records` and `agent_runs`, while the cap stands reached on the day they counted, by the
     same call or a later one, as after a raise to less than the day's spend."""
     kept = {stop.get("cap"): stop for stop in (workspace.store.state(STOPPED) or {}).get("stops") or []}
     out, day = [], workspace.ledger.day
@@ -50,7 +50,7 @@ def caps_reached(workspace: Cerebro, now: datetime) -> list[dict[str, Any]]:
         stop = kept.get(crossing["cap"]) or {}
         if stop and day(_when(stop["at"])) == day(now):  # kept today: a later crossing keeps it
             crossing |= {kind: stop[kind] for kind in ("records", "agent_runs") if stop.get(kind) is not None}
-        out.append(crossing)
+        out.append(crossing | {"spent": round(workspace.ledger.spent(now, crossing["layer"]), 6)})
     return out
 
 
