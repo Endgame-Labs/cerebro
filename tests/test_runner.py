@@ -19,6 +19,7 @@ from cerebro.lookup import reads
 from cerebro.records import _slug, proposals
 from cerebro.run import WROTE_NOTHING, AgentRun
 
+ON = datetime(2026, 11, 18, 9, tzinfo=UTC)  # a day after the notes, so no window leaves one out
 WEEKLY = {"desk": ["weekly"]}  # the key the weekly report has, so a pass reads every note that carries it
 NOTES = [Record(id=f"n{n}", source="notes", revision="1", at="2026-11-10T09:00:00Z", body=f"Note {n}.", keys=WEEKLY)
          for n in range(3)]
@@ -27,7 +28,8 @@ NOTES = [Record(id=f"n{n}", source="notes", revision="1", at="2026-11-10T09:00:0
 def workspace(tmp_path: Path, heartbeat: str = "[change]", extraction: FakeExtraction | None = None,
           notes: FakeConnector | None = None, clock: Clock | None = None, settings: str = "{}\n",
           run: AgentRun | None = None, line: str = "query: { from: facts, source: notes }") -> Cerebro:
-    """A workspace whose weekly report reads its evidence `line`, by default every note."""
+    """A workspace whose weekly report reads its evidence `line`, by default every note, at `clock` or `ON`."""
+    clock = clock or (lambda: ON)
     (tmp_path / "agents" / "reports").mkdir(parents=True, exist_ok=True)
     (tmp_path / "settings.yaml").write_text(settings)
     (tmp_path / "agents" / "reports" / "weekly.md").write_text(
@@ -489,7 +491,7 @@ def test_cerebro_today_moves_the_day_windows_the_writer_and_the_judge_read_and_n
 def test_extraction_is_held_to_its_own_cap_and_its_cost_is_kept(tmp_path: Path) -> None:
     (tmp_path / "agents").mkdir()
     (tmp_path / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 0.000000001\n")
-    cerebro = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(),
+    cerebro = Cerebro(tmp_path, clock=lambda: ON, store=desk(), extraction=FakeExtraction(),
                       connectors=[FakeConnector("notes", NOTES)])
     result = cerebro.run_once()
     rows = [row.data for row in cerebro.store.rows("spend")]
@@ -785,7 +787,7 @@ def test_a_fact_a_run_read_through_its_query_tool_may_be_cited_and_moves_its_dig
         held = facts.facts(source="notes")
         return {"Summary": f"{held[0].text} [^{held[0].id}]"} if held else {}
 
-    cerebro = Cerebro(tmp_path, store=desk(), extraction=facts, connectors=[FakeConnector("notes", NOTES[:1])],
+    cerebro = Cerebro(tmp_path, clock=lambda: ON, store=desk(), extraction=facts, connectors=[FakeConnector("notes", NOTES[:1])],
                       agent_run=ScriptedRun(write, calls=[("query", {"source": "facts"})]))
     first = cerebro.run_once()
     assert first.compiled == ["reports/weekly"] and first.warnings == []
@@ -972,12 +974,12 @@ def test_a_pass_leaves_the_sources_to_a_pass_in_another_process_that_lists_them(
 def test_a_source_named_kept_keeps_its_own_state_and_one_named_tell_is_refused(tmp_path: Path) -> None:
     import pytest
 
-    from cerebro.fakes import notes_app
+    from cerebro.fakes import items_app
     from cerebro.project import WorkspaceError
 
     (tmp_path / "settings.yaml").write_text("{}\n")
     kept = [Record(id=f"k{n}", source="kept", revision="1", body=f"Note {n}.") for n in range(2)]
-    cerebro = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), apps=[notes_app()],
+    cerebro = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), apps=[items_app()],
                       connectors=[FakeConnector("kept", kept)], agent_run=ScriptedRun(lambda prompt: {}))
     assert cerebro.run_once().failed == {} and cerebro.store.state("cursor:kept") is not None
     assert cerebro.run_once().failed == {}
@@ -1024,7 +1026,7 @@ def test_a_record_deleted_at_its_source_leaves_its_article_in_the_working_set_an
     part = Record(id="P1", source="parts", revision="1", at="2026-11-10T09:00:00Z", body="Alder ships in May.",
                   keys={"part_id": ["P1"]})
     source, runs = FakeConnector("parts", [part]), []
-    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), connectors=[source],
+    cerebro = Cerebro(tmp_path, clock=lambda: ON, store=MemoryStore(), extraction=FakeExtraction(), connectors=[source],
                       agent_run=ScriptedRun(lambda prompt: runs.append(prompt) or cited(prompt)))
     cerebro.store.create(Identity("things/alder", "things", "Alder", {"part_id": ["P1"]}))
     cerebro.run_once()
@@ -1213,7 +1215,7 @@ def test_under_serve_a_file_seen_first_is_read_at_once_and_a_change_waits_until_
 
 def test_a_kept_record_whose_extraction_failed_is_extracted_on_the_next_pass(tmp_path: Path) -> None:
     from cerebro.caller import Caller
-    from cerebro.fakes import notes_app
+    from cerebro.fakes import items_app
 
     (tmp_path / "settings.yaml").write_text("{}\n")
     tries: list[str] = []
@@ -1225,19 +1227,19 @@ def test_a_kept_record_whose_extraction_failed_is_extracted_on_the_next_pass(tmp
                 raise RuntimeError("the model was down")
             return super().extract(record)
 
-    cerebro = Cerebro(tmp_path, store=desk(), extraction=FailsOnce(), apps=[notes_app()],
+    cerebro = Cerebro(tmp_path, store=desk(), extraction=FailsOnce(), apps=[items_app()],
                       agent_run=ScriptedRun(lambda prompt: {}))
-    kept = cerebro.handle.keep(Caller("you", "person"), "note", "Harbor moved.", {"collection": "notes"})
+    kept = cerebro.handle.keep(Caller("you", "person"), "item", "Harbor moved.", {"collection": "items"})
     assert cerebro.run_once().failed
     second = cerebro.run_once()
     assert second.failed == {} and tries == [kept.id, kept.id] and second.extracted > 0
 
 
-def kept_notes(tmp_path: Path, extraction: FakeExtraction, clock: Clock | None = None) -> Cerebro:
-    from cerebro.fakes import notes_app
+def kept_items(tmp_path: Path, extraction: FakeExtraction, clock: Clock | None = None) -> Cerebro:
+    from cerebro.fakes import items_app
 
     (tmp_path / "settings.yaml").write_text("{}\n")
-    return Cerebro(tmp_path, store=desk(), extraction=extraction, apps=[notes_app()], clock=clock,
+    return Cerebro(tmp_path, store=desk(), extraction=extraction, apps=[items_app()], clock=clock,
                    agent_run=ScriptedRun(lambda prompt: {}))
 
 
@@ -1246,7 +1248,7 @@ def test_a_later_revision_of_a_retracted_kept_record_is_read_unless_a_caller_ret
         tmp_path: Path, taker: str) -> None:
     from cerebro.caller import Caller
 
-    you, app, sent = Caller("you", "person"), Caller("notes", "app"), []
+    you, app, sent = Caller("you", "person"), Caller("items", "app"), []
     takes = {"person": you, "app": app}[taker]
 
     class Reading(FakeExtraction):
@@ -1255,19 +1257,19 @@ def test_a_later_revision_of_a_retracted_kept_record_is_read_unless_a_caller_ret
             return super().extract(record)
 
     extraction, hands = Reading(), Hands(datetime(2026, 11, 20, 9, tzinfo=UTC))
-    cerebro = kept_notes(tmp_path, extraction, hands)
-    kept = cerebro.handle.keep(you, "note", "The east gate opens at nine.", {"collection": "notes"})
-    own = cerebro.handle.keep(app, "note", "The west gate opens at nine.", {"collection": "notes"})
+    cerebro = kept_items(tmp_path, extraction, hands)
+    kept = cerebro.handle.keep(you, "item", "The east gate opens at nine.", {"collection": "items"})
+    own = cerebro.handle.keep(app, "item", "The west gate opens at nine.", {"collection": "items"})
     assert kept.id in cerebro.retract(you, kept.id, "reworded").withdrew
     assert own.id in cerebro.retract(takes, own.id, "wrong").withdrew
     cerebro.run_once()
     hands.move(minutes=5)
-    cerebro.handle.keep(you, "note", "The east gate opens at ten.", {"collection": "notes"}, id=kept.id)
+    cerebro.handle.keep(you, "item", "The east gate opens at ten.", {"collection": "items"}, id=kept.id)
     assert kept.id in cerebro.retract(you, kept.id, "reworded again").withdrew  # before a pass reads that revision
     cerebro.run_once()
     hands.move(minutes=5)
-    cerebro.handle.keep(you, "note", "The east gate opens at noon.", {"collection": "notes"}, id=kept.id)
-    cerebro.handle.keep(app, "note", "The west gate opens at noon.", {"collection": "notes"}, id=own.id)
+    cerebro.handle.keep(you, "item", "The east gate opens at noon.", {"collection": "items"}, id=kept.id)
+    cerebro.handle.keep(app, "item", "The west gate opens at noon.", {"collection": "items"}, id=own.id)
     cerebro.run_once()
     assert sent == ["The east gate opens at noon.", *(["The west gate opens at noon."] if taker != "person" else [])]
     assert [f.text for f in extraction.facts(record=kept.id)] == ["The east gate opens at noon."]
@@ -1276,16 +1278,32 @@ def test_a_later_revision_of_a_retracted_kept_record_is_read_unless_a_caller_ret
 def test_a_callers_retract_after_an_apps_own_is_filed_and_holds_back_the_apps_later_saves(tmp_path: Path) -> None:
     from cerebro.caller import Caller
 
-    you, app, hands = Caller("you", "person"), Caller("notes", "app"), Hands(datetime(2026, 11, 20, 9, tzinfo=UTC))
-    cerebro = kept_notes(tmp_path, FakeExtraction(), hands)
-    kept = cerebro.handle.keep(app, "note", "The gate opens at nine.", {"collection": "notes"})
+    you, app, hands = Caller("you", "person"), Caller("items", "app"), Hands(datetime(2026, 11, 20, 9, tzinfo=UTC))
+    cerebro = kept_items(tmp_path, FakeExtraction(), hands)
+    kept = cerebro.handle.keep(app, "item", "The gate opens at nine.", {"collection": "items"})
     cerebro.run_once()
     cerebro.retract(app, kept.id, "its own")
     hands.move(seconds=5)
     assert kept.id in cerebro.retract(you, kept.id, "gone for good").withdrew
     hands.move(seconds=5)
-    cerebro.handle.keep(app, "note", "The gate opens at ten.", {"collection": "notes"}, id=kept.id)
+    cerebro.handle.keep(app, "item", "The gate opens at ten.", {"collection": "items"}, id=kept.id)
     assert cerebro.run_once().read == 0
+
+
+def test_an_app_takes_back_nothing_a_caller_kept_and_decides_no_proposal_that_waits_for_a_caller(tmp_path: Path) -> None:
+    from cerebro.caller import Caller
+    from cerebro.records import NotAllowed
+
+    you, app, extraction = Caller("you", "person"), Caller("items", "app"), FakeExtraction()
+    cerebro = kept_items(tmp_path, extraction)
+    kept = cerebro.handle.keep(you, "item", "The gate opens at nine.", {"collection": "items"})
+    own = cerebro.handle.keep(app, "item", "The gate opens at ten.", {"collection": "items"})
+    cerebro.run_once()
+    with pytest.raises(NotAllowed, match="only a caller, or the one that said it, can take it back"):
+        cerebro.handle.retract(app, kept.id, "wrong")
+    asked = cerebro.handle.tell(app, "take it back", target=own.id, as_="proposal", kind="record.retract").proposals
+    assert cerebro.handle.decide(app, accept=asked).answers == {asked[0]: "not yours to decide"}  # it waits for a caller
+    assert extraction.facts(record=kept.id) and extraction.facts(record=own.id)
 
 
 def test_a_retract_that_lands_while_a_pass_reads_its_kept_record_leaves_nothing_of_the_read(tmp_path: Path) -> None:
@@ -1300,12 +1318,12 @@ def test_a_retract_that_lands_while_a_pass_reads_its_kept_record_leaves_nothing_
             return super().extract(record)
 
     extraction = Racing(names=["Alder"])
-    cerebro = kept_notes(tmp_path, extraction)
+    cerebro = kept_items(tmp_path, extraction)
     cerebro.store.create(Identity("things/alder", "things", "Alder"))
-    kept = cerebro.handle.keep(you, "note", "Alder opens at eight.", {"collection": "notes"})
+    kept = cerebro.handle.keep(you, "item", "Alder opens at eight.", {"collection": "items"})
     passed = cerebro.run_once()
     assert (passed.read, passed.extracted, passed.retracted) == (0, 0, 1)
-    assert f"note/{kept.id}: record {kept.id} was retracted, so the facts read from it are withdrawn" in passed.notices
+    assert f"item/{kept.id}: record {kept.id} was retracted, so the facts read from it are withdrawn" in passed.notices
     assert extraction.facts(record=kept.id) == []
 
 
@@ -1324,8 +1342,8 @@ def test_a_pass_withdraws_what_an_earlier_pass_saved_of_a_retracted_record_and_s
             raise RuntimeError("the store is busy")  # and the pass stops before it checks for a retract
 
     extraction = Stopping()
-    cerebro = kept_notes(tmp_path, extraction)
-    kept = cerebro.handle.keep(you, "note", "The south gate opens at six.", {"collection": "notes"})
+    cerebro = kept_items(tmp_path, extraction)
+    kept = cerebro.handle.keep(you, "item", "The south gate opens at six.", {"collection": "items"})
     cerebro.run_once()
     assert cerebro.run_once().retracted == 1 and extraction.facts(record=kept.id) == []
 
@@ -1336,7 +1354,7 @@ def test_a_pass_finishes_a_retract_whose_take_back_stopped_partway(tmp_path: Pat
     from cerebro.caller import Caller
     from cerebro.errors import CerebroError
 
-    you, app, failing = Caller("you", "person"), Caller("notes", "app"), [1, 1]  # the take-back, then the first finish
+    you, app, failing = Caller("you", "person"), Caller("items", "app"), [1, 1]  # the take-back, then the first finish
 
     class Failing(FakeExtraction):
         def retract(self, fact_id: str) -> None:
@@ -1346,9 +1364,9 @@ def test_a_pass_finishes_a_retract_whose_take_back_stopped_partway(tmp_path: Pat
             super().retract(fact_id)
 
     extraction = Failing()
-    cerebro = kept_notes(tmp_path, extraction)
-    kept = cerebro.handle.keep(app if path == "decide" else you, "note", "The east gate opens at six.",
-                               {"collection": "notes"})
+    cerebro = kept_items(tmp_path, extraction)
+    kept = cerebro.handle.keep(app if path == "decide" else you, "item", "The east gate opens at six.",
+                               {"collection": "items"})
     cerebro.run_once()
     target = kept.id if kind == "record" else extraction.facts(record=kept.id)[0].id
     if path == "decide":
@@ -1364,7 +1382,7 @@ def test_a_pass_finishes_a_retract_whose_take_back_stopped_partway(tmp_path: Pat
     tried = cerebro.run_once()
     assert tried.failed == {f"retract of {target}": "OSError: the disk is full. The next pass tries again."}
     passed = cerebro.run_once()  # the record did not change, and its retract is finished all the same
-    notice = f"note/{kept.id}: record {kept.id} was retracted, so the facts read from it are withdrawn"
+    notice = f"item/{kept.id}: record {kept.id} was retracted, so the facts read from it are withdrawn"
     said = [notice] if kind == "record" else []  # a fact's retract names no record
     assert passed.retracted == 1 and [n for n in passed.notices if "retract" in n] == said
     assert extraction.facts(record=kept.id) == [] and not [n for n in cerebro.run_once().notices if "retract" in n]
@@ -1373,7 +1391,7 @@ def test_a_pass_finishes_a_retract_whose_take_back_stopped_partway(tmp_path: Pat
 def test_a_facts_layer_error_withdrawing_a_retracted_records_facts_fails_that_record_alone(tmp_path: Path) -> None:
     from cerebro.caller import Caller
 
-    you, app, busy = Caller("you", "person"), Caller("notes", "app"), []
+    you, app, busy = Caller("you", "person"), Caller("items", "app"), []
 
     class Busy(FakeExtraction):
         def facts(self, **filters: Any) -> list[Any]:
@@ -1383,15 +1401,15 @@ def test_a_facts_layer_error_withdrawing_a_retracted_records_facts_fails_that_re
             return super().facts(**filters)
 
     extraction = Busy()
-    cerebro = kept_notes(tmp_path, extraction)
-    held = cerebro.handle.keep(app, "note", "The west gate opens at nine.", {"collection": "notes"})
+    cerebro = kept_items(tmp_path, extraction)
+    held = cerebro.handle.keep(app, "item", "The west gate opens at nine.", {"collection": "items"})
     cerebro.run_once()
     cerebro.retract(you, held.id, "wrong")
-    cerebro.handle.keep(app, "note", "The west gate opens at ten.", {"collection": "notes"}, id=held.id)
-    other = cerebro.handle.keep(app, "note", "The east gate opens at eight.", {"collection": "notes"})
+    cerebro.handle.keep(app, "item", "The west gate opens at ten.", {"collection": "items"}, id=held.id)
+    other = cerebro.handle.keep(app, "item", "The east gate opens at eight.", {"collection": "items"})
     busy.append(held.id)
     passed = cerebro.run_once()
-    assert passed.failed == {f"note/{held.id}": "OSError: database is locked"} and extraction.facts(record=other.id)
+    assert passed.failed == {f"item/{held.id}": "OSError: database is locked"} and extraction.facts(record=other.id)
     assert cerebro.run_once().tried["cerebro:failed:kept"] == [held.id]
 
 
@@ -1408,8 +1426,8 @@ def test_a_retract_is_filed_before_its_take_back_reads_the_records_facts(tmp_pat
                 held.setdefault("seen", was_retracted(record, retracted_records(cerebro.store)))  # type: ignore[arg-type]
             return super().facts(**filters)
 
-    cerebro = kept_notes(tmp_path, Reading())
-    held["id"] = cerebro.handle.keep(you, "note", "The west gate opens at eight.", {"collection": "notes"}).id
+    cerebro = kept_items(tmp_path, Reading())
+    held["id"] = cerebro.handle.keep(you, "item", "The west gate opens at eight.", {"collection": "items"}).id
     cerebro.retract(you, held["id"], "wrong")
     assert held["seen"] is True
 
@@ -1423,13 +1441,13 @@ def test_a_revision_a_caller_keeps_while_a_retract_takes_back_the_last_one_keeps
         def facts(self, **filters: Any) -> list[Any]:
             if filters.get("record") == held.get("id") and held.pop("retracting", False):
                 hands.move(seconds=2)  # the take-back is slow: the maker keeps a new revision, and a pass reads it
-                cerebro.handle.keep(you, "note", "The north gate opens at ten.", {"collection": "notes"}, id=held["id"])
+                cerebro.handle.keep(you, "item", "The north gate opens at ten.", {"collection": "items"}, id=held["id"])
                 cerebro.run_once()
             return super().facts(**filters)
 
     extraction = Racing()
-    cerebro = kept_notes(tmp_path, extraction, hands)
-    kept = cerebro.handle.keep(you, "note", "The north gate opens at nine.", {"collection": "notes"})
+    cerebro = kept_items(tmp_path, extraction, hands)
+    kept = cerebro.handle.keep(you, "item", "The north gate opens at nine.", {"collection": "items"})
     cerebro.run_once()
     held.update(id=kept.id, retracting=True)
     cerebro.retract(you, kept.id, "wrong")
@@ -1441,7 +1459,7 @@ def test_a_retract_takes_back_what_an_apps_later_save_gave_though_a_pass_read_it
         tmp_path: Path, taker: str, monkeypatch: pytest.MonkeyPatch) -> None:
     from cerebro.caller import Caller
 
-    you, app, held = Caller("you", "person"), Caller("notes", "app"), {}
+    you, app, held = Caller("you", "person"), Caller("items", "app"), {}
 
     class Sweeping(FakeExtraction):
         def facts(self, **filters: Any) -> list[Any]:
@@ -1451,12 +1469,12 @@ def test_a_retract_takes_back_what_an_apps_later_save_gave_though_a_pass_read_it
 
     def saved_again() -> None:  # the app saves again, and a pass reads it, before the retract lands
         hands.move(seconds=2)
-        cerebro.handle.keep(app, "note", "The south gate opens at ten.", {"collection": "notes"}, id=kept.id)
+        cerebro.handle.keep(app, "item", "The south gate opens at ten.", {"collection": "items"}, id=kept.id)
         cerebro.run_once()
 
     extraction, hands = Sweeping(), Hands(datetime(2026, 11, 20, 9, tzinfo=UTC))
-    cerebro = kept_notes(tmp_path, extraction, hands)
-    kept = cerebro.handle.keep(app, "note", "The south gate opens at nine.", {"collection": "notes"})
+    cerebro = kept_items(tmp_path, extraction, hands)
+    kept = cerebro.handle.keep(app, "item", "The south gate opens at nine.", {"collection": "items"})
     asked = cerebro.tell(app, "take it back", target=kept.id, as_="proposal", kind="record.retract").proposals
     cerebro.run_once()
     if taker == "person":
@@ -1575,7 +1593,7 @@ def test_a_pass_hands_a_records_fields_to_the_facts_layer_as_its_source_gave_the
                   keys={"part_id": ["P1"]}, fields={"phase": "draft", "parent": "G9"}, extract="records")
     source = FakeConnector("parts", [part])
     facts = FakeExtraction()
-    cerebro = Cerebro(tmp_path, store=desk(), extraction=facts, connectors=[source],
+    cerebro = Cerebro(tmp_path, clock=lambda: ON, store=desk(), extraction=facts, connectors=[source],
                       agent_run=ScriptedRun(lambda prompt: {}))
     cerebro.store.create(Identity("things/alder", "things", "Alder", {"part_id": ["P1"]}))
     cerebro.store.create(Identity("groups/nine", "groups", "Group Nine", {"part_id": ["G9"]}))
@@ -1606,7 +1624,7 @@ def test_a_records_fields_that_fail_once_wait_with_its_text_and_come_in_on_a_lat
     part = Record(id="P1", source="parts", revision="1", at="2026-11-10T09:00:00Z", body="Alder moved along.",
                   keys={"part_id": ["P1"]}, fields={"phase": "draft"})
     facts = FailsOnce()
-    cerebro = Cerebro(tmp_path, store=desk(), extraction=facts, connectors=[FakeConnector("parts", [part])],
+    cerebro = Cerebro(tmp_path, clock=lambda: ON, store=desk(), extraction=facts, connectors=[FakeConnector("parts", [part])],
                       agent_run=ScriptedRun(lambda prompt: {}))
     cerebro.store.create(Identity("things/alder", "things", "Alder", {"part_id": ["P1"]}))
     first = cerebro.run_once()
@@ -1641,7 +1659,7 @@ def test_a_field_its_record_no_longer_gives_is_shown_retired_to_the_articles_wri
     part = Record(id="P1", source="parts", revision="1", at="2026-11-10T09:00:00Z", body=None,
                   keys={"part_id": ["P1"]}, fields={"phase": "draft", "owner": "Ada"}, extract="records")
     source = FakeConnector("parts", [part])
-    cerebro = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), connectors=[source],
+    cerebro = Cerebro(tmp_path, clock=lambda: ON, store=desk(), extraction=FakeExtraction(), connectors=[source],
                       agent_run=ScriptedRun(lambda prompt: {}))
     cerebro.store.create(Identity("things/alder", "things", "Alder", {"part_id": ["P1"]}))
     cerebro.run_once(agents=False)

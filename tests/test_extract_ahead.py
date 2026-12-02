@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ from cerebro.lookup import reads
 from cerebro.models import ModelSpec, TokenCount, cost, price_of
 from cerebro.runner import run_pass
 
+NOW = datetime(2026, 11, 30, 12, tzinfo=UTC)  # after every record, so no window leaves one out
 NAMES = ["Alder", "Birch", "Cedar", "Dogwood", "Elm", "Fir"]
 OPEN: list[FactoidExtraction] = []  # each handler a test made, closed after it
 
@@ -57,7 +59,7 @@ def _workspace(root: Path, n: int, width: int, extra: str = "") -> tuple[Cerebro
     connector = FakeConnector("notes", _records(n))
     handler = FactoidExtraction(root, ModelSpec("fireworks", "glm-5p3-flash", "low"),  # its own client, stood in for
                                 store=MemoryStore())
-    workspace = Cerebro(root, connectors=[connector], trusted=True, extraction=handler)
+    workspace = Cerebro(root, connectors=[connector], trusted=True, extraction=handler, clock=lambda: NOW)
     OPEN.append(handler)
     for k in range(n):
         workspace.store.create(Identity(f"things/thing-{k}", "things", f"Thing {k}", {"domain": [f"thing{k}.example"]}))
@@ -196,7 +198,8 @@ def _billed(root: Path, width: int, records: list[Record], extra: str = "",
     (root / "settings.yaml").write_text(f"compile: {{ concurrency: {width} }}\n{extra}")
     handler = FactoidExtraction(root, ModelSpec("fireworks", "glm-5p3-flash", "low"), store=MemoryStore())
     OPEN.append(handler)
-    with Cerebro(root, connectors=[FakeConnector("notes", records)], trusted=True, extraction=handler) as workspace:
+    with Cerebro(root, connectors=[FakeConnector("notes", records)], trusted=True, extraction=handler,
+                 clock=lambda: NOW) as workspace:
         desk(workspace.store)
         calls = slow_models.install(workspace, delay)
         run_pass(workspace, agents=False)

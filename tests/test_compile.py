@@ -531,7 +531,7 @@ def test_a_tool_the_file_names_reaches_the_run_bound_to_its_caller_and_the_works
             seen.extend(tools)
             return super().run(agent, evidence, tools, budget)
 
-    handle = Workspace(common["lookup"], store, ["note"], lambda: None)
+    handle = Workspace(common["lookup"], store, ["item"], lambda: None)
     run = Keeps(lambda p: {"Summary": "s"}, calls=[("whoami", {"note": "x"})])
     common |= {"agent_tools": {"whoami": whoami}, "workspace": handle}
     compiled = compile_article(agents["reports/weekly"], agent_run=run, **common)

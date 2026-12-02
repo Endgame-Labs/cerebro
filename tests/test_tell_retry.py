@@ -299,7 +299,7 @@ def test_a_proposal_tell_waits_for_no_extraction(tmp_path: Path) -> None:
 
 
 def test_an_apps_record_a_pass_was_cut_while_extracting_is_extracted_by_the_next_pass_once(tmp_path: Path) -> None:
-    from cerebro.fakes import notes_app
+    from cerebro.fakes import items_app
 
     class CutOnce(FakeExtraction):
         cut, calls = True, []
@@ -313,9 +313,9 @@ def test_an_apps_record_a_pass_was_cut_while_extracting_is_extracted_by_the_next
 
     layer = CutOnce()
     (tmp_path / "settings.yaml").write_text("{}\n")
-    workspace = Cerebro(tmp_path, store=MemoryStore(), extraction=layer, apps=[notes_app()], connectors=[],
+    workspace = Cerebro(tmp_path, store=MemoryStore(), extraction=layer, apps=[items_app()], connectors=[],
                     agent_run=ScriptedRun(lambda prompt: {}))
-    kept = workspace.handle.keep(YOU, "note", SAID, {"collection": "notes"})  # an app keeps, and only a pass extracts
+    kept = workspace.handle.keep(YOU, "item", SAID, {"collection": "items"})  # an app keeps, and only a pass extracts
     assert layer.calls == []
     with pytest.raises(KeyboardInterrupt):
         workspace.run_once(agents=False)
