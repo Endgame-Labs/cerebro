@@ -788,6 +788,20 @@ def test_the_lines_a_stop_of_serve_says_and_the_refusal_of_a_stopped_call_say_no
         assert not re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE), line
 
 
+def test_the_lines_a_long_read_says_as_it_reads_and_as_it_gives_way_to_compile_say_no_section_brain_or_page(
+        tmp_path: Path) -> None:
+    from test_runner import long_read
+
+    said: list[str] = []
+    cerebro, _ = long_read(tmp_path)
+    result = cerebro.run_once(scheduled=True, say=said.append)
+    seen = [*said, *result.notices]
+    for wording in ("extract   1 record read, 4 wait, 1 fact kept", "2 records wait for the next pass"):
+        assert any(wording in line for line in seen), (wording, seen)
+    assert not [line for line in seen if re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE)
+                or WORDS.search(line)], seen
+
+
 def test_the_lines_said_of_work_a_daily_cap_kept_from_starting_say_no_section_brain_or_page(
         tmp_path: Path, monkeypatch: Any) -> None:
     """Each of these lines a person sees, as it prints: an article's line when a part did not run for want of a

@@ -1135,6 +1135,20 @@ def test_what_an_articles_lines_reach_by_its_keys_is_read_first_then_the_rest_ea
     assert order == ["keyed-new", "keyed-old", "other-new", "other-old"]
 
 
+def test_a_records_unread_row_goes_as_its_facts_are_kept_not_at_the_end_of_the_pass(tmp_path: Path) -> None:
+    class Counted(FakeExtraction):
+        def extract(self, record: Record) -> Any:
+            left.append(len(list(cerebro.store.unread("notes"))))
+            return super().extract(record)
+
+    left: list[int] = []
+    cerebro = workspace(tmp_path, "[change]", Counted(), clock=Hands(datetime(2026, 11, 18, 9, tzinfo=UTC)))
+    cerebro.store.keep_unread("notes", [replace(record, body=None) for record in NOTES])  # an earlier pass left them
+    cerebro.store.set_state("cursor:notes", "3")  # and listed them: this pass lists nothing new
+    assert cerebro.run_once(agents=False).read == 3
+    assert left == [3, 2, 1]
+
+
 def test_under_serve_a_file_seen_first_is_read_at_once_and_a_change_waits_until_seen_unchanged_for_the_settle_time(
         tmp_path: Path) -> None:
     import os
