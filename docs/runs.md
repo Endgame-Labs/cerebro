@@ -30,9 +30,9 @@ It runs a pass every 30 seconds and checks each source every 15 minutes. A chang
 | Rebuild one article now, changed or not | `cerebro compile --article projects/atlas` |
 | See what the next pass would run, and run nothing | `cerebro compile --dry-run` |
 
-`serve --once` reads every source now and skips the 4-hour wait, so a note you just saved reaches its article in that pass.
+`serve --once` reads every source now and skips the 4-hour wait, so a note you just saved reaches its article in that pass. During a long read, the pass may leave it for the next one.
 
-On a terminal, `serve --once` shows each article as it is written, with its time so far. Off a terminal, or with `--plain`, it prints a `stage` line as each step starts and a `ran` line as each agent's run ends. While it reads, it prints a line each minute, as `extract   1200 records read, 4100 wait, 3050 facts kept`. To check on a long pass from another shell, run `cerebro status`: it shows when each agent's last run ended, which articles are not yet written, and how many records wait to be read, as `unread    4100 records wait to be read: 4100 from crm`.
+On a terminal, `serve --once` shows each article as it is written, with its time so far. Off a terminal, or with `--plain`, it prints a `stage` line as each step starts and a `ran` line as each agent's run ends. While it reads, it prints a line each minute, as `extract   1200 records read, 4100 wait, 3050 facts kept`. To check on a long pass from another shell, run `cerebro status`: it shows when each agent's last run ended, which articles are not yet written, and how many records wait to be read, as `unread    4100 records wait to be read: 4000 from crm, 100 from gong`.
 
 ## What a pass does
 
@@ -125,7 +125,7 @@ Compiled 15 articles. The next pass reads the rest: run cerebro serve.
 
 The next pass reads everything your sources and agents declare, and each writer runs again as its facts change. Leave `cerebro serve` running and the wiki fills in.
 
-On a large source, such as a CRM with tens of thousands of records, that read can take many hours. A pass reads for at most 15 minutes, the `sources:` time in [Change the schedule](#change-the-schedule), then writes what it read, and the next pass reads on. So your articles fill in while the read goes on. Such a pass says `notice    extraction paused for article compilation: 4100 records wait`.
+On a large source, such as a CRM with tens of thousands of records, that read can take many hours. A pass reads for about 15 minutes, the `sources:` time in [Change the schedule](#change-the-schedule), then writes what it read, and the next pass reads on. So your articles fill in while the read goes on. Such a pass says `notice    extraction paused for article compilation: 4100 records wait`.
 
 Your agent can list and decide what waits, as you can. Off a terminal, the whole list waits:
 

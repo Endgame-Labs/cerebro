@@ -796,14 +796,15 @@ def test_the_lines_a_long_read_and_status_after_it_say_as_it_reads_and_gives_way
 
     said: list[str] = []
     cerebro, _ = long_read(tmp_path)
-    result = cerebro.run_once(scheduled=True, say=said.append)
+    result = cerebro.run_once(scheduled=True, say=said.append, on=lambda event: said.append(event.text))
     monkeypatch.setattr(cli, "open_workspace", lambda root: cerebro)
     shown = CliRunner().invoke(main, ["status", "--workspace", str(tmp_path)]).output
     seen = [*said, *result.notices, *shown.splitlines()]
     for wording in ("extract   1 record read, 4 wait, 1 fact kept",
                     "extraction paused for article compilation: 2 records wait",
-                    "unread    2 records wait to be read: 2 from notes"):
+                    "3 of 5 records • 3 facts"):
         assert any(wording in line for line in seen), (wording, seen)
+    assert "unread    2 records wait to be read" in seen  # one source: not named again
     assert not [line for line in seen if re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE)
                 or WORDS.search(line)], seen
 

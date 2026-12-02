@@ -1612,9 +1612,10 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
                               f"{'waits' if n == 1 else 'wait'}")
     for name, listed in zip(names, sources, strict=True):
         _keep_extracted(workspace, listed, read[name], aged[name], failed[name])
-        waiting = result.unread[name] + len(failed[name])
-        result.step("distill", "end", name, mark="warning" if waiting else "done",
-                    text=f"{_n(counts[name][3], 'record')} • {_n(counts[name][4], 'fact')}",
+        waiting, read_ = result.unread[name] + len(failed[name]), counts[name][3]
+        records = f"{read_} of {_n(counts[name][1], 'record')}" if name in left else _n(read_, "record")
+        result.step("distill", "end", name, mark="warning" if waiting else "skipped" if name in left else "done",
+                    text=f"{records} • {_n(counts[name][4], 'fact')}",
                     why=f"{_n(waiting, 'record')} wait for another try" if waiting else "")
     return landed
 
