@@ -129,6 +129,9 @@ def test_a_first_run_that_wrote_nothing_leaves_its_article_read_as_run_not_pendi
     [article] = json.loads(read.output)["articles"]
     assert "pending" not in status and "pending" not in article and article["compiled_at"], (status, article)
     assert NOTE_RAN_LEAD in (weekly.root / "articles" / "reports" / "weekly.md").read_text()
+    found = CliRunner().invoke(main, ["tools", "query", "--json", '{"matching": "weekly"}', "--workspace",
+                                      str(weekly.root)])
+    assert json.loads(found.output)["items"] == [{"kind": "article", "id": "reports/weekly", "title": "Weekly"}]
 
 
 def test_what_a_run_by_hand_that_wrote_nothing_says_comes_masked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
