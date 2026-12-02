@@ -88,6 +88,16 @@ Each line under `evidence:` gathers one thing, in order. The agent cites what it
 | `- sql: { source: warehouse, query: "select kind, count(*) as total from things group by kind" }` | Rows from a [database source](sources.md#query-a-database) |
 | `- script: { run: scripts/usage.py }` | What a script in the workspace prints, in at most 60 seconds. Give it a `#!` first line and run `chmod +x` on it. |
 
+A script reads the article it gathers for as one JSON object on its standard input, such as `{"article": "things/mast", "title": "Mast", "keys": {"project": ["Mast"]}}`. So it can print just that article's evidence. It reads `{}` when it runs for no article, as a curator's line does.
+
+```python
+#!/usr/bin/env python3
+import json, sys
+
+article = json.load(sys.stdin)
+print(f"Usage for {article.get('title', 'the workspace')}: 4 seats.")
+```
+
 Cerebro reads a record into facts when its source reads it unasked, by the source's `ingest:`, or when a facts line of any agent file reaches it, a curator's too. A line reaches the records of its `source:` in its `window:` that hold what its `about:` names. Until then a record waits unread, as [Sources](sources.md) says. A curator finds other records with `fetch`, where its file says, and gives an article the keys of what it is about.
 
 An `articles` line can take these options, each on a line under it:

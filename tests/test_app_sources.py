@@ -504,8 +504,11 @@ def test_a_script_and_a_sql_line_are_masked_of_every_secret_the_store_holds_read
     db.commit()
     db.close()
     with open_workspace(root, secrets=FakeSecrets({"github": "ghp_unread_123456"})) as workspace:
-        workspace.script_start = lambda launch: Finished(0, b"token=ghp_unread_123456\n")
-        assert workspace.start_script(Launch(["x"], root, {})).stdout == b"token=[secret]\n"
+        given: list[Launch] = []
+        workspace.script_start = lambda launch: given.append(launch) or Finished(0, b"token=ghp_unread_123456\n")
+        assert workspace.start_script(Launch(["x"], root, {}, {"keys": {"k": ["ghp_unread_123456"]}})).stdout == \
+            b"token=[secret]\n"
+        assert given[0].stdin == {"keys": {"k": ["[secret]"]}}  # what it reads on its input too
         assert workspace.connectors["warehouse"].select("select note from t").rows == [["pasted [secret] here"]]
 
 
