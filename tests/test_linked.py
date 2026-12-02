@@ -10,6 +10,7 @@ import pytest
 
 from cerebro.article import Compilation, Identity, Property
 from cerebro.caller import Caller
+from cerebro.compile import agent_surface
 from cerebro.fakes import FakeExtraction, MemoryStore
 from cerebro.lookup import OperationError, StoreLookup
 from cerebro.mcp import render_read
@@ -117,6 +118,11 @@ def test_a_read_counts_what_links_to_an_article_by_collection_with_the_query_tha
     assert ("linked from 1 article of notes: query from: notes, linked: labs/optics\n"
             "linked from 2 articles of people: query from: people, linked: labs/optics") in text
     assert "linked from 1 article of labs: query from: labs, linked: people/ada" in text
+    # an agent's read gives each query in its own query tool's shape, which finds them as given
+    query, read_tool = agent_surface(StoreLookup(store, FakeExtraction()), Caller("labs/curator", "agent"))
+    asked = read_tool(["labs/optics"])["articles"][0]["linked_from"]
+    assert [[a["id"] for a in query(**each["query"])["items"]] for each in asked] == [
+        ["notes/bench"], ["people/ada", "people/bo"]]
 
 
 def test_a_read_counts_an_article_that_links_to_itself_or_to_one_merged_into_it_as_its_query_finds_it(
