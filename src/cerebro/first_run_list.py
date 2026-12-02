@@ -48,7 +48,7 @@ def _lines(g: Group) -> list[str]:
     when more than one proposal did."""
     out = _reason(g.lead.reason) if g.lead else []
     if g.why:
-        out += _reason(f"left unticked: {g.why}")
+        out += _reason(f"left unticked: {_one(g.why, NOTE_CAP)}")
     if g.lead and g.lead.agent != f"{g.collection}/curator":  # an ask: a yes leaves it to that curator
         out.append("its curator carries it out on its next run")
     if len(g.rows) > 1:
