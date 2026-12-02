@@ -1555,7 +1555,7 @@ SAID_EVERY = timedelta(minutes=1)  # how often a read under way says how far it 
 
 
 def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
-                 compiles: bool = False) -> list[tuple[Fact, Record]]:
+                 compiles: bool) -> list[tuple[Fact, Record]]:
     """Retract what each source removed, then read every source's records as one queue, newest first, each as `decide`
     says, and keep each source's cursor and what is left unread: a record nothing the pass reads reaches, one that
     waits for the extraction cap, and one whose read failed, which goes on `failed:<source>` too. With `compiles`, as
