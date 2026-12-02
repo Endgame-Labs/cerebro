@@ -70,7 +70,7 @@ from .evidence import DecisionKeepJudge, Evidence, Finished, Item, KeepScores, L
 from .facts import Extracted
 from .held import BUILDING
 from .models import PROVIDERS
-from .run import DECIDE_NOTE, NOTHING, _Room, hand_in, instructions, opening
+from .run import DECIDE_NOTE, LEFT_OUT, NOTHING, _Room, hand_in, instructions, opening
 from .runner import (
     COOLING,
     LeaseHeld,
@@ -423,7 +423,7 @@ def _show(workspace: Cerebro, agent: Agent, named: str) -> Shown:
 def _sent(workspace: Cerebro, reading: _Reading, agent: Agent, evidence: list[Evidence], tools: list[Callable[..., Any]],
           read: str, writes: bool = True) -> Shown:
     mask = workspace.mask_every()
-    names = [getattr(t, "__name__", "") for t in tools] + ([hand_in(agent), NOTHING] if writes else [])
+    names = [getattr(t, "__name__", "") for t in tools] + ([hand_in(agent), NOTHING] if writes else [LEFT_OUT])
     text = opening(agent, evidence, workspace.clock().astimezone(workspace.zone), workspace.root)
     told = instructions(agent, workspace.root)
     room = _Room(agent.budget.tokens_per_run, told + text, agent.budget.tool_calls, deciding=not writes)
