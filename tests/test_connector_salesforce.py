@@ -696,11 +696,12 @@ def test_a_task_logged_from_an_email_reads_as_what_its_sender_newly_wrote(org: F
                    "Head of Operations | Quillmoor\r\nM: +1 555 0100<tel:+15550100>\r\n\r\n"
                    "From: Jordan Lee <jordan@acme.example>\r\nSent: Monday, 2 February 2026 09:14\r\n"
                    "To: Sam Rivera <sam.rivera@quillmoor.example>\r\nSubject: Pilot\r\n\r\nCan you confirm the date?")
-    email, call = (org.add("Task", {"Subject": "Pilot", "TaskSubtype": kind, "AccountId": ACME,
-                                    "ActivityDate": "2026-10-10", "Description": description})
-                   for kind in ("Email", "Call"))
+    email, sent_to_a_list, call = (org.add("Task", {"Subject": "Pilot", "TaskSubtype": kind, "AccountId": ACME,
+                                                    "ActivityDate": "2026-10-10", "Description": description})
+                                   for kind in ("Email", "ListEmail", "Call"))
     connector = make(org)
-    assert connector.get(email).body.endswith("\n\nWe can start the pilot on 2 March with 40 seats.\n")
+    for id in (email, sent_to_a_list):
+        assert connector.get(id).body.endswith("\n\nWe can start the pilot on 2 March with 40 seats.\n")
     assert connector.get(call).body.endswith(f"\n\n{description}\n")
 
 

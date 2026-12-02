@@ -16,7 +16,8 @@ and won as booleans, its owner as an account's is, and its account by the accoun
 it, and its facts reach its account through its links, which name its id. Its owner is a field of the deal, never a link: a fact of the deal is not about its owner. Opportunities, tasks, events and emails are read for
 extraction: their body is their text as header lines and then their long text, an email's read as text when it is
 HTML and reduced to what its sender newly wrote, as `gmail_text.reduce` says. A task is a logged activity and its
-text opens `Logged activity: <subject>`. One logged from an email has its description read as an email's.
+text opens `Logged activity: <subject>`. One logged from an email, or from an email sent to a list, has its description
+read as an email's.
 
 Every request is a GET, and every query a SELECT. A refusal for the org's request limit stops the pass, with no
 retry, and every request after it is refused without asking until a pause has passed on the clock handed in. The
@@ -668,7 +669,7 @@ def record_text(object: str, row: dict[str, Any]) -> str:
                             ("With", "Who.Name"), ("Owner", "Owner.Name")):
             line(label, path)
         body = _text(row, "Description")
-        body = _email_text(body) if _text(row, "TaskSubtype") == "Email" else body
+        body = _email_text(body) if _text(row, "TaskSubtype") in ("Email", "ListEmail") else body
     elif object == EVENT:
         lines.append("Event: " + _flat(_text(row, "Subject")))
         for label, path in (("Account", "Account.Name"), ("Starts", "StartDateTime"), ("Ends", "EndDateTime"),
