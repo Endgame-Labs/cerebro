@@ -18,5 +18,5 @@ reads the seasonal notes.
 
 Leave out indoor house mechanical systems (those belong in `systems`),
 contractors (`contractors`), routine errands, and irrelevant referrals, and count
-what you left out, by reason, in your last line. Admit at most 10
+what you left out, by reason, when you end with left_out. Admit at most 10
 garden articles per run.

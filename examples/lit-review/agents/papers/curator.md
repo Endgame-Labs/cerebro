@@ -23,8 +23,8 @@ When a paper is read again, its later note is the same paper: one paper,
 one article.
 
 Leave out a paper the reading list marks dropped, or a note calls off topic,
-and a paper that sits on the list unread with no reading note yet. Say in
-your last line which you left out and why, so Ines can admit one by hand.
+and a paper that sits on the list unread with no reading note yet. Count what
+you left out, by reason, when you end with left_out, so Ines can see why and admit one by hand.
 
 Admit each with a one-line reason that names the note or the list row
 behind it.

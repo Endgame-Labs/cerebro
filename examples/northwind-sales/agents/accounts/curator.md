@@ -10,8 +10,8 @@ heartbeat: [change, daily]
 # Instructions
 
 Propose an account for each company we sell to or work with: one with a call, a deal or a shared channel to show for
-it. A CRM row alone, with no call, deal or channel, is no working relationship yet: leave it out, and say so in your
-last line. Northwind Labs, the workspace's own side, gets no account.
+it. A CRM row alone, with no call, deal or channel, is no working relationship yet: leave it out, and count it
+when you end with left_out. Northwind Labs, the workspace's own side, gets no account.
 
 Ask the local source and the crm source for header_values with word account: each row is a company as the notes'
 Account: lines or the CRM export name it. Admit each account by that name, such as Kettleby Freight, at a path in

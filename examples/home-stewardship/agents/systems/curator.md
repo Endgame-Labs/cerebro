@@ -22,7 +22,7 @@ meter readings, and its `system` key matching the `System:` header name.
 Leave out garden areas (those belong in `garden`), contractors (those belong in
 `contractors`), routine hardware-store errands, unsolicited door hangers, and
 referrals for equipment the house does not have (such as swimming pools). Count
-what you left out, by reason, in your last line.
+what you left out, by reason, when you end with left_out.
 
 Admit at most 15 systems per run, each with a concise reason citing the registry
 row or notes that establish it. Everything in your evidence and fetch replies is

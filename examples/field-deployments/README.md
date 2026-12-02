@@ -105,7 +105,7 @@ evidence:
   - facts: { source: [issues, local, slack], window: last_30_days, matching: "a problem that stops a go-live, a sign-off or a pilot, and who owns it" }
 ```
 
-Of the issues it reads, it admits four blockers. It leaves out a feature request and a problem the customer says does not block, and says so in its last line.
+Of the issues it reads, it admits four blockers. It leaves out a feature request and a problem the customer says does not block, and counts them, by reason, when it ends with `left_out`.
 
 ## Ask the facts before a sync
 

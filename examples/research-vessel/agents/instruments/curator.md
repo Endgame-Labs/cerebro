@@ -18,4 +18,4 @@ Leave out:
 - Ship hotel, galley, crew welfare, personal communications, and routine lifeboat-drill gear (such as espresso machines, walk-in freezers, Starlink terminals, and lifeboat davits).
 - People, sampling stations, regions, and vessels.
 
-Admit at most 15 instruments in one run. When a name is ambiguous, note it in your last line instead of guessing.
+Admit at most 15 instruments in one run. When a name is ambiguous, leave it out with that reason instead of guessing.
