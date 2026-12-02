@@ -91,8 +91,8 @@ def test_a_compile_says_what_cleaning_changed_once_and_not_on_a_pass_that_lands_
 
 
 def test_one_kind_of_change_to_the_quotes_an_article_cites_is_one_line_naming_each_footnote(tmp_path: Path) -> None:
-    store, items, _, common = setup(tmp_path)
-    items[:] = ["Ann​ met Bo.", "Cy​​ met Di.", "<b>Ed</b> met Fa."]
+    _, items, _, common = setup(tmp_path)
+    items[:] = ["Ann\u200b met Bo.", "Cy\u200b\u200b met Di.", "<b>Ed</b> met Fa."]
     common["functions"] = {"items": lambda: [{"id": f"r{n}", "text": t, "quote": t} for n, t in enumerate(items)]}
     write: Callable[[str], dict[str, str]] = lambda prompt: {"Summary": "Met [^r0] [^r1] [^r2].", "Next": "Met [^r0]."}
     compiled = compile_article(AGENT, agent_run=ScriptedRun(write), **common)
