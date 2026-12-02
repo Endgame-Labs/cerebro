@@ -54,6 +54,7 @@ from .store import (
     check_value,
     check_where,
     compares,
+    footnoted,
     made_unique,
     order_key,
     scrubbed,
@@ -63,7 +64,7 @@ from .window import utc_text
 from .workspace import Workspace
 
 __all__ = ["FakeChanges", "FakeConnector", "FakeDecider", "FakeExtraction", "FakeRewriter", "FakeSecrets", "MemoryIndex", "MemoryStore", "ScriptedRun",
-           "notes_app"]
+           "items_app"]
 
 
 class FakeConnector(Connector):
@@ -292,7 +293,7 @@ class MemoryStore(Store):
         self.history.append(("article", identity.id))
 
     def write_compilation(self, compilation: Compilation) -> list[str]:
-        compilation, changed, noted = self.landed(compilation)
+        compilation, changed, noted, quoted, _ = self.landed(compilation)
         self._known(compilation.article)
         compilations = self.compilations.setdefault(compilation.article, [])
         found = [n for n, s in enumerate(compilations) if s.heading == compilation.heading]
@@ -301,7 +302,7 @@ class MemoryStore(Store):
         else:
             compilations.append(deepcopy(compilation))
         self.history.append(("article", compilation.article))
-        return [*changed, *noted]
+        return [*changed, *footnoted(quoted), *noted]
 
     def delete_compilation(self, article: str, heading: str) -> None:
         compilations = self.compilations.get(article, [])
@@ -695,23 +696,23 @@ class ScriptedRun(AgentRun):
         return run
 
 
-def notes_app() -> App:
-    """Stands in for an `apps.App`: a small app shaped like Notes. A `note` tool keeps a note as a first-party record, and `notes` evidence reads
-    them back. Both reach the workspace through the `Workspace` handle."""
+def items_app() -> App:
+    """Stands in for an `apps.App`: a small app of one kind. An `item` tool keeps an item as a first-party record, and
+    `items` evidence reads them back. Both reach the workspace through the `Workspace` handle."""
 
     @mcp_tool
-    def note(text: str, caller: Caller, workspace: Workspace, collection: str = "notes") -> dict[str, str]:
-        """Write a note into a collection. A note is the record a session leaves for the next one."""
-        record = workspace.keep(caller, "note", text, {"collection": collection})
+    def item(text: str, caller: Caller, workspace: Workspace, collection: str = "items") -> dict[str, str]:
+        """Keep an item in a collection."""
+        record = workspace.keep(caller, "item", text, {"collection": collection})
         return {"id": record.id, "collection": collection}
 
-    @evidence("notes")
-    def notes(workspace: Workspace, collection: str = "notes") -> list[dict[str, str]]:
-        """The notes of one collection, oldest first."""
-        return [{"id": r.id, "text": r.body or "", "source": "note"} for r in workspace.records("note")
+    @evidence("items")
+    def items(workspace: Workspace, collection: str = "items") -> list[dict[str, str]]:
+        """The items of one collection, oldest first."""
+        return [{"id": r.id, "text": r.body or "", "source": "item"} for r in workspace.records("item")
                 if r.fields.get("collection") == collection]
 
-    return App(name="notes", kinds=["note"], functions=[note, notes])
+    return App(name="items", kinds=["item"], functions=[item, items])
 
 
 class FakeDecider(Decider):

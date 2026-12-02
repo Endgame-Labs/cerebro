@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 __all__ = [
     "DECISION_MAX_BYTES", "DEFAULTS", "EFFORTS", "ENTRY_KEYS", "JOBS", "PRICES", "PROVIDERS", "RETRIES",
     "RUNE_MAX_QUESTIONS", "SETTINGS_KEYS", "TRIES", "WAIT_MOST", "Answer", "Choice", "Decider", "Decision",
-    "DecisionError", "DecisionTooLarge", "HttpDecider", "ModelSettingsError", "ModelSpec", "Price", "Provider",
+    "DecisionError", "DecisionTooLarge", "DecisionUnread", "HttpDecider", "ModelSettingsError", "ModelSpec", "Price", "Provider",
     "Question", "Score", "TokenCount", "Tokens", "Tried", "YesNo", "advice_for", "cost", "price_of", "read_model",
     "read_models", "wire_id",
 ]
@@ -57,6 +57,11 @@ class ModelSettingsError(CerebroError, ValueError):
 
 class DecisionError(CerebroError, RuntimeError):
     """A decision call failed, or the decision model's answer does not fit its questions."""
+
+
+class DecisionUnread(DecisionError):
+    """A decision model's reply came back and could not be read as answers to its questions: asking again may get
+    one that can be."""
 
 
 class DecisionTooLarge(DecisionError):
@@ -445,7 +450,7 @@ def _probability(value: Any) -> bool:
 
 def _answer(name: str, question: Question, raw: Any) -> Answer:
     def bad(what: str) -> DecisionError:
-        return DecisionError(f"the decision model gave {what} for {name!r}: ask again, or report the reply")
+        return DecisionUnread(f"the decision model gave {what} for {name!r}: ask again, or report the reply")
 
     kind = question.wire()["type"]
     if not isinstance(raw, dict) or raw.get("type") != kind:
@@ -558,19 +563,27 @@ class HttpDecider(Decider):
         headers = {"Content-Type": "application/json", "Authorization": f"Bearer {key}"}
         headers = self.route.over(headers, self.call) if self.route is not None else headers
         reply = self._post(headers, data)
-        answers = reply.get("answers")
-        if not reply.get("model") or not isinstance(answers, dict):
-            raise DecisionError(f"{self.spec.model} gave a reply with no model or no answers: ask again, or report it")
-        out = {name: _answer(name, q, answers.get(q.key())) for name, q in questions.items()}
-        usage = reply.get("usage") or {}
-        if not isinstance(usage, dict):
-            raise DecisionError(f"{self.spec.model} gave usage that is not an object: ask again, or report it")
-        return Decision(out, str(reply["model"]), TokenCount(_tokens(self.spec.model, usage, "input_tokens"),
-                                                             _tokens(self.spec.model, usage, "output_tokens")))
+        used = _sent(data)  # what a reply that cannot be read is held to have cost, until its usage reads
+        try:
+            usage = reply.get("usage") or {}
+            if not isinstance(usage, dict):
+                raise DecisionUnread(f"{self.spec.model} gave usage that is not an object: ask again, or report it")
+            used = TokenCount(_tokens(self.spec.model, usage, "input_tokens"),
+                              _tokens(self.spec.model, usage, "output_tokens"))
+            answers = reply.get("answers")
+            if not reply.get("model") or not isinstance(answers, dict):
+                raise DecisionUnread(f"{self.spec.model} gave a reply with no model or no answers: ask again, or "
+                                     "report it")
+            out = {name: _answer(name, q, answers.get(q.key())) for name, q in questions.items()}
+        except DecisionUnread:
+            if (tried := TRIES.get()) is not None:
+                tried.spent(used)
+            raise
+        return Decision(out, str(reply["model"]), used)
 
     def _post(self, headers: dict[str, str], data: bytes) -> dict[str, Any]:
         tried = TRIES.get()
-        sent = TokenCount(input_tokens=(2 * len(data) + 4) // 5)  # what a try that failed read, as `run.tokens` holds it
+        sent = _sent(data)
         attempt = 0
         while True:
             last = attempt >= self.attempts - 1
@@ -608,10 +621,18 @@ class HttpDecider(Decider):
             try:
                 reply = json.loads(body)
             except ValueError:
-                raise DecisionError(f"{self.spec.model} gave a reply that is not JSON: ask again, or report it") from None
+                reply = None
             if not isinstance(reply, dict):
-                raise DecisionError(f"{self.spec.model} gave a reply that is not an object: ask again, or report it")
+                if tried is not None:
+                    tried.spent(sent)
+                raise DecisionUnread(f"{self.spec.model} gave a reply that is not a JSON object: ask again, or report "
+                                     "it")
             return reply
+
+
+def _sent(data: bytes) -> TokenCount:
+    """What a try whose reply gives no usage is held to have read of `data`, as `run.tokens` holds it."""
+    return TokenCount(input_tokens=(2 * len(data) + 4) // 5)
 
 
 def advice_for(status: int, key: str | None) -> str:
@@ -630,7 +651,7 @@ def _tokens(model: str, usage: Mapping[str, Any], key: str) -> int:
     value = usage.get(key) or 0
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or \
             not 0 <= value <= 1e12:
-        raise DecisionError(f"{model} gave usage {key} {str(value)[:20]!r}, which is no count of tokens: ask again, "
+        raise DecisionUnread(f"{model} gave usage {key} {str(value)[:20]!r}, which is no count of tokens: ask again, "
                             "or report it")
     return int(value)
 

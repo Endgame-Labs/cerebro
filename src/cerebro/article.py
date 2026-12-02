@@ -102,6 +102,21 @@ NOTE_WAITING = "No facts match its keys yet. `cerebro status` shows what's still
 CITED = re.compile(r"\[\^([^\]\s]+)\]")
 MARK = "[^unsupported]"  # what grounding writes after a sentence its facts do not fully back
 UNSUPPORTED = f"{MARK}: Not fully backed by the facts it cites."  # its one definition, at the end of an article
+# what grounding writes after a sentence it never scored, by why
+NO_MODEL, CAPPED, FAILED, TOO_LARGE, NO_ANSWER = ("[^unscored-no-model]", "[^unscored-cap]", "[^unscored-failed]",
+                                                  "[^unscored-too-long]", "[^unscored-no-answer]")
+RUN_AGAIN = "run `cerebro agents run <agent> <article>`"
+# how an article defines each of them, once, at its end, the agent and the article named where they are known
+UNSCORED = {
+    NO_MODEL: f"the decision model has no key, or settings.yaml names none. `cerebro status` says which: set the key "
+              f"with `cerebro secrets set`, or name a model under `models.decision`, then {RUN_AGAIN}.",
+    CAPPED: f"the daily compilation budget was spent. Once it resets at midnight, or once you raise "
+            f"`budget.compilation_daily_usd`, {RUN_AGAIN}.",
+    FAILED: "the decision model's call failed. `cerebro tools query --json '{\"from\": \"agent-runs\", \"target\": "
+            f"\"<article>\"}}'` shows why on its latest run. Fix that, then {RUN_AGAIN}.",
+    TOO_LARGE: f"with the facts it cites, it is more than the decision model reads at once. Ask for shorter sentences "
+               f"that each cite fewer facts in `agents/<agent>.md`, then {RUN_AGAIN}.",
+    NO_ANSWER: f"the decision model gave no score for it. To check it again, {RUN_AGAIN}."}
 NOT_FOUND = "not found"  # the footnote of a citation that names nothing the article's runs read
 RETRACTED = "retracted"  # ... and of one that names a fact that was retracted
 # the first line of every copy's body, under its front matter
@@ -277,11 +292,22 @@ def part_text(compilation: Compilation) -> str:
     return f"## {compilation.heading}\n\n{compilation.text.strip()}" if compilation.text.strip() else ""
 
 
+def defined(article: Article) -> list[str]:
+    """The definition of each mark grounding wrote in the article, each once: `UNSUPPORTED`, then each `UNSCORED` one
+    with the article and the agent of the first part it marks named."""
+    out = [UNSUPPORTED] if any(MARK in c.text for c in article.compilations) else []
+    for mark, why in UNSCORED.items():
+        if by := next((c.by for c in article.compilations if mark in c.text), ""):
+            named = why.replace("<agent>", by).replace("<article>", article.identity.id)
+            out.append(f"{mark}: Not checked against its facts: {named}")
+    return out
+
+
 def body(article: Article) -> str:
-    """The article's text: each part as `part_text` shows it, in order, and `UNSUPPORTED` once at the end when a part
-    holds `MARK`."""
+    """The article's text: each part as `part_text` shows it, in order, and once at the end the definition of each
+    mark grounding wrote in it."""
     text = "\n\n".join(text for compilation in article.compilations if (text := part_text(compilation)))
-    return f"{text}\n\n{UNSUPPORTED}" if MARK in text else text
+    return "\n\n".join([text, *defined(article)])
 
 
 def passages(article: Article) -> list[Compilation]:
@@ -362,8 +388,9 @@ def made_by_its_agent(identity: Identity) -> bool:
     return identity.admitted_by == Caller(identity.id, "agent")
 
 
-def _joined(names: list[str]) -> str:
-    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+def joined(items: list[str], conj: str = "and") -> str:
+    """`items` as a sentence lists them: `a`, `a and b`, `a, b and c`, with `conj` before the last."""
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} {conj} {items[-1]}"
 
 
 def _day(at: str, zone: tzinfo) -> str:
@@ -396,7 +423,7 @@ def empty_note(article: Article, facts: list[Fact] | None = None, zone: tzinfo =
 
     if current := [f for f in facts or [] if f.status in LIVE]:
         sources = list(dict.fromkeys(f.source for f in current if f.source))
-        line += f" {len(current)} fact{'s' if len(current) != 1 else ''}" + (f" from {_joined(sources)}" if sources else "")
+        line += f" {len(current)} fact{'s' if len(current) != 1 else ''}" + (f" from {joined(sources)}" if sources else "")
         day = _day(max(f.at for f in current), zone)
         line += f", the latest {day}." if day else "."
     elif article.identity.keys:
@@ -471,7 +498,7 @@ def markdown(article: Article, facts: list[Fact] | None = None, zone: tzinfo = U
              retracted: Callable[[list[str]], Collection[str]] | None = None, writer: str = "") -> str:
     """The article as a person reads it: front matter, `READ_ONLY`, the empty-article note while there is nothing else to read,
     each compilation under its heading, then a footnote per citation with its source and quote, one for each id cited
-    with no source that says `NOT_FOUND`, and `UNSUPPORTED` once when a part holds `MARK`. A footnote of an id
+    with no source that says `NOT_FOUND`, and the definitions `defined` gives. A footnote of an id
     `retracted` gives, asked of every cited id, says `RETRACTED` in place of the rest. `facts` are the facts linked to
     the article, which the note counts, and `writer` the agent whose run lands it, which the note names."""
     who = article.identity
@@ -497,7 +524,7 @@ def markdown(article: Article, facts: list[Fact] | None = None, zone: tzinfo = U
             lines += [f"## {compilation.heading}", ""] + ([text, ""] if text else [])
         notes |= {c.id: c for c in compilation.citations if c.id not in notes}
     written = "\n".join(c.text for c in article.compilations)
-    named = {label(c.id) for c in notes.values()} | {MARK[2:-1]}
+    named = {label(c.id) for c in notes.values()} | {mark[2:-1] for mark in (MARK, *UNSCORED)}
     unnamed = [found for found in dict.fromkeys(CITED.findall(written)) if found not in named]
     gone = retracted([*notes, *unnamed]) if retracted is not None and (notes or unnamed) else ()
     for citation in notes.values():
@@ -508,7 +535,7 @@ def markdown(article: Article, facts: list[Fact] | None = None, zone: tzinfo = U
         # each its own block: a renderer without footnotes reads lines together as one paragraph, where a backtick or
         # a bracket of one quote would pair with the next line's
     lines += [line for found in unnamed for line in (f"[^{found}]: {RETRACTED if found in gone else NOT_FOUND}", "")]
-    lines += [UNSUPPORTED, ""] if MARK in written else []
+    lines += [line for said in defined(article) for line in (said, "")]
     return "\n".join(lines).rstrip() + "\n"
 
 

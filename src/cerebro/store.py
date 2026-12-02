@@ -58,7 +58,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Self
 
-from .article import Article, Citation, Compilation, Identity, Property, stands
+from .article import Article, Citation, Compilation, Identity, Property, joined, stands
 from .caller import Caller
 from .connector import Record
 from .errors import CerebroError
@@ -265,6 +265,15 @@ def own_key(*parts: str) -> str:
 LANDINGS_KEPT = 64  # parts a store remembers landing, so a part landed again costs no second cleaning
 
 
+def footnoted(quoted: list[tuple[str, str]]) -> list[str]:
+    """One line for each change cleaning made to the quotes of footnotes, as `Store.landed` gives them with each
+    footnote's marker, naming every footnote it was made in: one shape in many quotes is one line."""
+    where: dict[str, dict[str, None]] = {}
+    for footnote, line in quoted:
+        where.setdefault(line, {})[footnote] = None
+    return [f"the footnote{'s' * (len(f) > 1)} of {joined(list(f))}: {line}" for line, f in where.items()]
+
+
 def _landing_key(compilation: Compilation) -> tuple[Any, ...]:
     """What landing a part reads, and so what a part landed before is found by."""
     return (compilation.heading, compilation.text, compilation.whole, tuple(map(astuple, compilation.citations)))
@@ -338,10 +347,13 @@ class Store:
 
         return masked(name, mask), replace(prop, value=_all_masked(prop.value, mask))
 
-    def landed(self, compilation: Compilation) -> tuple[Compilation, list[str], list[str]]:
-        """`compilation` as it is written, a line for each thing cleaning changed, and one for each thing it noted and
-        left as written: its text masked with `scrubbing`, then cleaned under its heading, its heading and each
-        citation's quote likewise on one line, as `clean.land` says. A citation's id and source, which name a record,
+    def landed(self, compilation: Compilation) -> tuple[Compilation, list[str], list[str], list[tuple[str, str]],
+                                                         list[str]]:
+        """`compilation` as it is written, a line for each thing cleaning changed, one for each thing it noted and
+        left as written, each change to a citation's quote with its footnote's marker, as `footnoted` reads them, and
+        the lines of those changes that dropped what could not show, as they are given:
+        its text masked with `scrubbing`, then cleaned under its heading, its heading and each citation's quote
+        likewise on one line, as `clean.land` says. A citation's id and source, which name a record,
         are left as they are: changed, they would name a record that does not exist. Landing a part already landed
         gives it back the same."""
         from .clean import label, land, land_heading, land_line
@@ -350,28 +362,29 @@ class Store:
         landing = getattr(self, "_landing", {})  # the parts last landed, by key, each with the mask it took
         if (done_before := landing.get(_landing_key(compilation))) is not None and done_before[0] is mask:
             before = done_before[1]
-            return replace(compilation, heading=before.heading, text=before.text, citations=before.citations), [], []
+            return replace(compilation, heading=before.heading, text=before.text, citations=before.citations), [], [], [], []
         cited = tuple(c.id for c in compilation.citations)
         done = land(compilation.text, mask, top=1 if compilation.whole else 2, cited=cited)
-        changed, noted = list(done.removed), list(done.noted)
+        changed, noted, dropped = list(done.removed), list(done.noted), list(done.dropped)
         heading = compilation.heading
         if not compilation.whole:
             title = land_heading(compilation.heading, mask)
             heading = title.text
             changed += [f"its heading: {line}" for line in title.removed]
+            dropped += [f"its heading: {line}" for line in title.dropped]
             noted += [f"its heading: {line}" for line in title.noted]
-        citations = []
+        citations, quoted = [], []
         for citation in compilation.citations:
             if citation.quote:
-                quote = land_line(citation.quote, mask)
-                changed += [f"the footnote of [^{label(citation.id)}]: {line}" for line in quote.removed]
-                noted += [f"the footnote of [^{label(citation.id)}]: {line}" for line in quote.noted]
+                quote = land_line(citation.quote, mask)  # on one line, it holds no link or block to note
+                quoted += [(f"[^{label(citation.id)}]", line) for line in quote.removed]
+                dropped += quote.dropped
                 citation = replace(citation, quote=quote.text)
             citations.append(citation)
         out = replace(compilation, heading=heading, text=done.text.rstrip("\n"), citations=citations)
         kept = list(landing.items())[-(LANDINGS_KEPT - 1):]  # the newest, leaving room for this one
         self._landing = {**dict(kept), _landing_key(out): (mask, out)}
-        return out, list(dict.fromkeys(changed)), list(dict.fromkeys(noted))
+        return out, list(dict.fromkeys(changed)), list(dict.fromkeys(noted)), quoted, dropped
 
     def write_compilation(self, compilation: Compilation) -> list[str]:
         """Write one part, replacing that heading's earlier text in its place, landed as `landed` says, and give
@@ -1110,7 +1123,7 @@ class SQLiteStore(Store):
             db.executemany("insert into keys values (?,?,?)", [(identity.id, key, str(v).lower()) for v in values])
 
     def write_compilation(self, compilation: Compilation) -> list[str]:
-        compilation, changed, noted = self.landed(compilation)
+        compilation, changed, noted, quoted, _ = self.landed(compilation)
         with self._tx() as db:
             self._collection(db, compilation.article)
             found = db.execute("select position from compilations where article_id = ? and heading = ?",
@@ -1121,7 +1134,7 @@ class SQLiteStore(Store):
                 compilation.article, compilation.heading, found[0] if found else last + 1,
                 json.dumps(asdict(compilation))))
             self._changed(db, "article", compilation.article)
-        return [*changed, *noted]
+        return [*changed, *footnoted(quoted), *noted]
 
     def delete_compilation(self, article: str, heading: str) -> None:
         with self._tx() as db:

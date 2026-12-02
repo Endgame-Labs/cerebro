@@ -42,6 +42,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
@@ -752,12 +753,13 @@ WORKSPACE_ENV = "CEREBRO_WORKSPACE"  # the one variable beside PATH a script get
 
 @dataclass
 class Launch:
-    """One script to start: the program and its arguments, the folder it runs in, its whole environment, and its
-    limits. A starter adds nothing to the environment."""
+    """One script to start: the program and its arguments, the folder it runs in, its whole environment, what it
+    reads on its standard input as one JSON object, and its limits. A starter adds nothing to the environment."""
 
     argv: list[str]
     cwd: Path
     env: dict[str, str]
+    stdin: dict[str, Any] = field(default_factory=dict)
     seconds: float = SCRIPT_SECONDS
     limit: int = SCRIPT_BYTES
 
@@ -882,8 +884,9 @@ def _kill_session(session: int) -> None:
 
 
 def start(launch: Launch) -> Finished:
-    """The real process starter: run `launch.argv` in `launch.cwd` with exactly `launch.env`, no stdin, in a session
-    of its own, stopped when it exits, runs past its time, or prints past its limit. Raises OSError if it can't start.
+    """The real process starter: run `launch.argv` in `launch.cwd` with exactly `launch.env`, `launch.stdin` on its
+    standard input, in a session of its own, stopped when it exits, runs past its time, or prints past its limit.
+    Raises OSError if it can't start.
 
     On Linux the script runs under the keeper, the subreaper of everything it starts: a child that starts its own
     session or group, or whose parent exited, is still the keeper's to find, and the keeper kills and reaps every
@@ -978,9 +981,12 @@ def _spawn(launch: Launch, keeper: bool) -> subprocess.Popen[bytes]:
     else:
         argv = launch.argv
     try:
-        proc = subprocess.Popen(argv, cwd=launch.cwd, env=launch.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, start_new_session=True,
-                                pass_fds=(told_w,) if keeper else ())
+        with tempfile.TemporaryFile() as given:  # a file, not a pipe: a script that never reads it never blocks on it
+            given.write(json.dumps(launch.stdin, ensure_ascii=False).encode())
+            given.seek(0)
+            proc = subprocess.Popen(argv, cwd=launch.cwd, env=launch.env, stdin=given, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, start_new_session=True,
+                                    pass_fds=(told_w,) if keeper else ())
     except OSError:
         if keeper:
             os.close(told_r)
@@ -1322,9 +1328,12 @@ class _Gatherer:
 
     def article_item(self, key: str, label: str, article: Article, parts: list[Any]) -> Item:
         """An article under `label` with `parts` of its text, and what the digest counts of it: neither a field a
-        writer of this run set last nor a part rendered in a writer's name."""
+        writer of this run set last, a part rendered in a writer's name, nor a mark grounding wrote."""
+        from .ground import unmarked  # grounding imports this module: its helper loads here
+
         text = _article_text(label, _front(article), parts)
-        counts = _article_text(label, self.others_front(article), [s for s in parts if s.by not in self.marks()])
+        counts = unmarked(_article_text(label, self.others_front(article), [s for s in parts
+                                                                            if s.by not in self.marks()]))
         return Item(key, text, _cited(article, parts), left=f"articles/{article.identity.id}.md",
                     counts=None if counts == text else counts)
 
@@ -1503,7 +1512,8 @@ class _Gatherer:
         if self.starter is None:
             raise NotBuilt(f"{self.name}: evidence {n}, script cannot run here: it starts its script through "
                            "the process starter the caller hands in, and gather was given none: pass starter")
-        launch = Launch([str(real)], base, {"PATH": os.environ.get("PATH") or os.defpath, WORKSPACE_ENV: str(base)})
+        launch = Launch([str(real)], base, {"PATH": os.environ.get("PATH") or os.defpath, WORKSPACE_ENV: str(base)},
+                        self.given(n, line))
         try:
             done = self.starter(launch)
         except OSError as error:
@@ -1533,6 +1543,16 @@ class _Gatherer:
         if not paragraphs:
             entry.notes.append("it printed nothing")
         return entry
+
+    def given(self, n: int, line: EvidenceLine) -> dict[str, Any]:
+        """What a script reads on its standard input: the article the run writes, by its path, title and keys, as
+        `{"article": "things/mast", "title": "Mast", "keys": {"project": ["Mast"]}}`, an empty one left out, or `{}`
+        when the run writes no article."""
+        if self.this is None:
+            return {}
+        found = self.this_article(n, line)
+        title, keys = (found.identity.title, found.identity.keys) if found is not None else ("", {})
+        return {"article": self.this, **({"title": title} if title else {}), **({"keys": keys} if keys else {})}
 
     # -- sql: what one read-only query of a database source gives
 

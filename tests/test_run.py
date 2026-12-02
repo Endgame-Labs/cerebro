@@ -513,7 +513,7 @@ def test_a_run_holds_each_token_once_so_many_turns_do_not_count_the_conversation
         """One short note."""
         return f"note {id}"
 
-    turns = [[("note", {"id": str(n)})] for n in range(8)] + [BOTH]
+    turns = [[("note", {"id": str(n)})] for n in range(12)] + [BOTH]
     seen: list[int] = []
     whole = PydanticRun(_talker(turns, seen)).run(AGENT, EVIDENCE, [note], Budget(tokens_per_run=10**9))
     sent = whole.usage.input_tokens + whole.usage.output_tokens  # the conversation, sent again on each turn

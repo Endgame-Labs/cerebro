@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import threading
+import types
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -222,7 +223,12 @@ def test_the_rerank_layer_has_its_own_cap_in_settings_and_stops_alone() -> None:
 
 # -- never slower than its bound, never a failure --------------------------------------------------------------------
 
-def test_a_slow_decision_gives_the_search_order_with_a_note() -> None:
+def test_a_slow_decision_gives_the_search_order_with_a_note(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Inline(threading.Thread):
+        def start(self) -> None:  # the decision ends before the search waits, so only the counter can time it out
+            self.run()
+
+    monkeypatch.setattr("cerebro.rerank.threading", types.SimpleNamespace(Thread=Inline, Lock=threading.Lock))
     ticks = Ticks()
 
     class Slow(ByWord):

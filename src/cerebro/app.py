@@ -661,11 +661,11 @@ class Cerebro:
         return masked_error(error, mask)
 
     def start_script(self, launch: Launch) -> Finished:
-        """Run a `script` evidence line's script, as `evidence.start` does, and mask in what it printed every value
-        the secrets store holds, read or not, so a script that reads a key from a file hands no model its value. A
-        test sets `script_start` to stand in for the process."""
-        done = self.script_start(launch)
+        """Run a `script` evidence line's script, as `evidence.start` does, and mask what it is given on its input
+        and what it printed of every value the secrets store holds, read or not, so a script that reads a key from a
+        file hands no model its value. A test sets `script_start` to stand in for the process."""
         mask = self.mask_every()
+        done = self.script_start(replace(launch, stdin=self.masked(launch.stdin)))
         room = 8 * getattr(self.mask, "longest", 0)  # a value's longest form, spelled out or wrapped
         held = getattr(getattr(self.mask, "_scrubber", None), "patterns", None)
         forms = [*(held or ())]

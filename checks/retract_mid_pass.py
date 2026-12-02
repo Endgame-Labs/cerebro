@@ -26,9 +26,9 @@ from typing import Any
 
 from cerebro import Cerebro
 from cerebro.caller import Caller
-from cerebro.fakes import FakeExtraction, ScriptedRun, notes_app
+from cerebro.fakes import FakeExtraction, ScriptedRun, items_app
 
-YOU, APP = Caller("you", "person"), Caller("notes", "app")
+YOU, APP = Caller("you", "person"), Caller("items", "app")
 HOLD = 3.0  # seconds the decide keeps its write open after the pass starts to save
 
 
@@ -77,7 +77,7 @@ class Shared(FakeExtraction):
 
 
 def workspace(root: Path) -> Cerebro:
-    return Cerebro(root / "workspace", extraction=Shared(root), apps=[notes_app()], trusted=True,
+    return Cerebro(root / "workspace", extraction=Shared(root), apps=[items_app()], trusted=True,
                    agent_run=ScriptedRun(lambda prompt: {}))
 
 
@@ -104,7 +104,7 @@ def main() -> int:
         (root / "workspace").mkdir()
         (root / "workspace" / "settings.yaml").write_text("{}\n")
         with workspace(root) as c:
-            kept = c.handle.keep(APP, "note", "The west gate opens at nine.", {"collection": "notes"})
+            kept = c.handle.keep(APP, "item", "The west gate opens at nine.", {"collection": "items"})
             asked = c.tell(APP, "take it back", target=kept.id, as_="proposal", kind="record.retract").proposals
         (root / "asked.json").write_text(json.dumps(asked))
         passing = subprocess.Popen([sys.executable, __file__, "pass", folder], text=True,

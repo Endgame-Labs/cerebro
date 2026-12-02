@@ -1,4 +1,4 @@
-"""The `App` suite against the notes app fake, and the rules for what may be a tool."""
+"""The `App` suite against the items app fake, and the rules for what may be a tool."""
 
 from __future__ import annotations
 
@@ -24,25 +24,25 @@ from cerebro.apps import (
     load_app,
     mcp_tool,
 )
-from cerebro.fakes import MemoryStore, notes_app
+from cerebro.fakes import MemoryStore, items_app
 from cerebro.lookup import StoreLookup
 from cerebro.workspace import Workspace
 
 
 @pytest.fixture
 def app() -> App:
-    return notes_app()
+    return items_app()
 
 
 @pytest.fixture
 def workspace() -> Workspace:
     store = MemoryStore()
-    return Workspace(StoreLookup(store, None, ["note"]), store, ["note"])
+    return Workspace(StoreLookup(store, None, ["item"]), store, ["item"])
 
 
 @pytest.fixture
 def keep_and_read() -> dict[str, Any]:
-    return {"tool": "note", "args": {"text": "The review moved."}, "kind": "note", "evidence": "notes",
+    return {"tool": "item", "args": {"text": "The review moved."}, "kind": "item", "evidence": "items",
             "evidence_args": {}, "text": "The review moved."}
 
 
@@ -184,11 +184,11 @@ def test_keep_with_an_id_revises_that_record_in_place_and_refuses_one_of_another
     from cerebro.workspace import Workspace
 
     store, you = MemoryStore(), Caller("you", "person")
-    workspace = Workspace(StoreLookup(store), store, ["note", "task"])
-    first = workspace.keep(you, "note", "Draft one.")
-    again = workspace.keep(you, "note", "Draft two.", id=first.id)
-    assert (again.id, again.revision) == (first.id, "2") and [r.body for r in workspace.records("note")] == ["Draft two."]
-    with pytest.raises(OperationError, match="is a record of note, not task"):
+    workspace = Workspace(StoreLookup(store), store, ["item", "task"])
+    first = workspace.keep(you, "item", "Draft one.")
+    again = workspace.keep(you, "item", "Draft two.", id=first.id)
+    assert (again.id, again.revision) == (first.id, "2") and [r.body for r in workspace.records("item")] == ["Draft two."]
+    with pytest.raises(OperationError, match="is a record of item, not task"):
         workspace.keep(you, "task", "Not a task.", id=first.id)
     with pytest.raises(OperationError, match="there is no record task_none"):
         workspace.keep(you, "task", "Lost.", id="task_none")
@@ -198,14 +198,14 @@ def test_a_kinds_text_reaches_a_context_agent_only_when_its_app_declares_it_for_
     from cerebro.caller import Caller
 
     store, you, agent = MemoryStore(), Caller("you", "person"), Caller("reports/weekly", "agent")
-    lookup = StoreLookup(store, None, ["note", "task"], agent_text=["task"])
-    workspace = Workspace(lookup, store, ["note", "task"])
-    workspace.keep(you, "note", "The note's words.", {"title": "Plan", "owner": "Ada"})
+    lookup = StoreLookup(store, None, ["item", "task"], agent_text=["task"])
+    workspace = Workspace(lookup, store, ["item", "task"])
+    workspace.keep(you, "item", "The item's words.", {"title": "Plan", "owner": "Ada"})
     workspace.keep(you, "task", "The task's words.", {"title": "Call"})
-    note, task = lookup.query(agent, "note"), lookup.query(agent, "task")
-    assert note.items[0].body is None and note.items[0].fields == {"title": "Plan"} and note.warnings
+    item, task = lookup.query(agent, "item"), lookup.query(agent, "task")
+    assert item.items[0].body is None and item.items[0].fields == {"title": "Plan"} and item.warnings
     assert task.items[0].body == "The task's words." and not task.warnings
-    assert lookup.query(you, "note").items[0].body == "The note's words."
+    assert lookup.query(you, "item").items[0].body == "The item's words."
     check_app(App(name="tasks", kinds=["task"], text_for_agents=["task"]))
-    with pytest.raises(AppError, match="gives agents the text of kind 'note', which it does not declare"):
-        check_app(App(name="tasks", kinds=["task"], text_for_agents=["note"]))
+    with pytest.raises(AppError, match="gives agents the text of kind 'item', which it does not declare"):
+        check_app(App(name="tasks", kinds=["task"], text_for_agents=["item"]))
