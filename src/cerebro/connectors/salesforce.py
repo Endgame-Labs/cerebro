@@ -70,6 +70,7 @@ from ..source import SourceError, SourceFile
 from .connecting import CliLogin, KeyRefused, KeyUnproven, Need
 from .gmail_text import html_to_text, reduce
 from .questions import Days, Text, Word, asked
+from .salesforce_id import id18
 
 __all__ = [
     "DEFAULT_OBJECTS",
@@ -80,7 +81,6 @@ __all__ = [
     "SalesforceConnector",
     "SalesforceError",
     "Unreachable",
-    "id18",
     "record_text",
     "website_domain",
 ]
@@ -190,8 +190,6 @@ DEAL = {"name": "Name", "stage": "StageName", "amount": "Amount", "currency": CU
         "account": "AccountId"}
 
 _FIELD = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*){0,4}$")
-_ID = re.compile(r"^[A-Za-z0-9]{15}([A-Za-z0-9]{3})?$")
-_SUFFIX = "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"
 _ADDRESS = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 # A closing tag, or an html or table tag: an email's body that holds one is HTML, as some tools log it, and its own
 # line breaks are only layout.
@@ -483,20 +481,6 @@ def sf_login(run: Callable[..., Any], org: str, mask: Callable[..., Any], name: 
 
 
 # -- small readings
-
-def id18(text: Any) -> str:
-    """The 18-character form of a Salesforce id, or "" for anything that is not one."""
-    text = str(text or "").strip()
-    if not _ID.match(text):
-        return ""
-    if len(text) == 18:
-        return text
-    suffix = ""
-    for chunk in range(3):
-        bits = sum(1 << i for i in range(5) if text[chunk * 5 + i].isupper())
-        suffix += _SUFFIX[bits]
-    return text + suffix
-
 
 def website_domain(site: str) -> str:
     """The domain a company registers for the website a record holds, lower case, or "" when the text names no

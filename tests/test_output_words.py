@@ -586,7 +586,7 @@ NOT_ENGINE = {
     **{f"connectors/{name}": "a connector's own file names its own service's things" for name in (
         "calendar.py", "calendar_ical.py", "calendar_rrule.py", "github.py", "github_render.py", "gmail.py",
         "gmail_imap.py", "gmail_text.py", "gong.py", "granola.py", "granola_parse.py", "linear.py", "salesforce.py",
-        "slack.py")},
+        "salesforce_id.py", "slack.py")},
 }
 # Stated departures: by file, each phrase the engine still spells, with why it stays. A phrase is taken out of a
 # line before the line is read, so a new sales word beside it still fails.

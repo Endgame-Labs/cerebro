@@ -27,10 +27,10 @@ from cerebro.connectors.salesforce import (
     Refused,
     RequestLimit,
     SalesforceConnector,
-    id18,
     record_text,
     website_domain,
 )
+from cerebro.connectors.salesforce_id import id18
 from cerebro.fakes import MemoryStore
 from cerebro.records import _slug
 from cerebro.source import SourceError, SourceFile, source_of

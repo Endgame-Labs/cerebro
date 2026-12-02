@@ -76,7 +76,7 @@ from ..secrets import SecretsError
 from ..source import SourceError, SourceFile
 from .connecting import Connecting, KeyRefused, KeyUnproven, Need, Profile, Prompt
 from .questions import LATEST, MOST_ENGAGED, Conversation, Days, Text, Word, asked, rows
-from .salesforce import id18
+from .salesforce_id import id18
 
 __all__ = ["GONG_API", "READS", "GongConnector", "GongCursorError", "GongKey", "GongKeyMissing", "GongKeyRefused",
            "GongRateLimited", "GongUnavailable", "Ours", "Throttle", "WriteRefused", "is_gong_api", "is_read",
