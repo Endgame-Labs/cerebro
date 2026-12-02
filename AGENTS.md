@@ -88,7 +88,7 @@ Tests guard these in what a person sees (`tests/test_workspace_words.py`, `tests
 
 ## How we work
 
-- **One change, one job.** A pull request has one subject and says which files it changes.
+- **Related changes may share a pull request.** It says what each change does and which files it changes.
 - **A bug's proof is a test that fails before the fix.** Write a script only where a test cannot reach, such as real models, timing or a real workspace. Keep it in `checks/` if it is worth keeping.
 - **A change to what a model is asked, or to what lands, is proven on real models before it lands.** The suite alone is not proof.
 - **A large change gets an adversarial review** by someone who did not build it.
