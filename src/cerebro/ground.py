@@ -43,7 +43,7 @@ from .connector import masked_first
 from .errors import CerebroError
 from .evidence import CITE
 from .facts import REPLACED, Fact, earlier_save, stated_on
-from .models import Answer, Decider, DecisionError, DecisionTooLarge, Score
+from .models import Answer, Decider, DecisionError, DecisionTooLarge, DecisionUnread, Score
 
 __all__ = ["CONTRACT", "FLOOR", "MARK", "SCALE", "UNSUPPORTED", "Editor", "Judge", "Verdict", "abbreviated",
            "bounded_quote", "citation_of", "counted", "fields_of", "own_sides", "quote_for", "quote_line", "quote_named",
@@ -604,7 +604,7 @@ def _value(answer: Answer) -> tuple[float, str]:
 
 class Judge:
     """The decision model as an editor asks it, one request a passage, split while a request is too large. A call
-    that fails is asked once more. Once a call is refused or fails again it asks nothing more, and each sentence after
+    whose reply cannot be read is asked once more. Once a call is refused or fails again it asks nothing more, and each sentence after
     it is unscored, saying why."""
 
     def __init__(self, decider: Decider | None, article: str = "", context: str = "", today: str = ""):
@@ -648,7 +648,7 @@ class Judge:
                                    TOO_LARGE)
                     return
                 except (BudgetSpent, DecisionError) as error:  # nothing more is asked once a call is refused or fails
-                    if again and isinstance(error, DecisionError):
+                    if again and isinstance(error, DecisionUnread):  # the transport tried the rest again
                         continue
                     self.decider = None
                     capped = isinstance(error, BudgetSpent) and error.layer  # Cerebro's own cap, never a host's

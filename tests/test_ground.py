@@ -14,7 +14,7 @@ from cerebro.budget import BudgetSpent, CallRefused
 from cerebro.facts import Fact, Quote
 from cerebro.fakes import FakeDecider
 from cerebro.ground import AGAIN, Editor, Judge, fields_of, split_sentences
-from cerebro.models import Decision, DecisionError, DecisionTooLarge, Question
+from cerebro.models import Decision, DecisionError, DecisionTooLarge, DecisionUnread, Question
 
 DATA = Path(__file__).parent / "data" / "ground"
 SENTENCES = json.loads((DATA / "sentences.json").read_text(encoding="utf-8"))
@@ -228,27 +228,30 @@ def test_a_line_citing_nothing_that_ends_in_a_colon_is_a_label_never_scored_nor_
 
 
 class Fails(FakeDecider):
-    """Fails its calls from the `first`, counted from 1, `times` calls in a row."""
+    """Fails its calls from the `first`, counted from 1, `times` calls in a row, with `error`."""
 
-    def __init__(self, first: int, times: int):
+    def __init__(self, first: int, times: int, error: type[DecisionError] = DecisionUnread):
         super().__init__()
-        self.calls, self.first, self.times = 0, first, times
+        self.calls, self.first, self.times, self.error = 0, first, times, error
 
     def decide(self, state: Any, questions: dict[str, Question]) -> Decision:
         self.calls += 1
         if self.first <= self.calls < self.first + self.times:
-            raise DecisionError("the decision model gave no answer for 's1': ask again, or report the reply")
+            raise self.error("the decision model gave no answer for 's1': ask again, or report the reply")
         return super().decide(state, questions)
 
 
-def test_a_call_that_fails_is_asked_once_more_and_one_that_fails_again_leaves_the_rest_of_the_run_marked() -> None:
+def test_a_reply_that_cannot_be_read_is_asked_once_more_and_any_other_failure_leaves_the_rest_of_the_run_marked(
+        ) -> None:
     text = "Alder signs [^f_1].\n\n## Next\n\nAlder renews [^f_1].\n\n## Last\n\nAlder pays [^f_1]."
+    failed = text.replace("renews [^f_1].", "renews [^f_1].[^unscored-failed]").replace(
+        "pays [^f_1].", "pays [^f_1].[^unscored-failed]")
     once = Fails(2, 1)
     assert editor(once).marked(text) == text and once.calls == 4
     twice = Fails(2, 2)
-    failed = editor(twice)
-    assert failed.marked(text) == text.replace("renews [^f_1].", "renews [^f_1].[^unscored-failed]").replace(
-        "pays [^f_1].", "pays [^f_1].[^unscored-failed]") and twice.calls == 3
+    assert editor(twice).marked(text) == failed and twice.calls == 3
+    refused = Fails(2, 1, DecisionError)  # a refused key or an outage, which the transport tried again already
+    assert editor(refused).marked(text) == failed and refused.calls == 2
 
 
 class Bounded(FakeDecider):

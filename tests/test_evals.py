@@ -479,7 +479,7 @@ def test_a_grounding_case_reads_its_facts_its_day_and_its_context_and_says_what_
     assert failed.unscored[0].checks[0].why == "the decision model gave no answer: ask again"
     assert (failed.unscored[0].id, failed.unscored[0].group, failed.unscored[0].label) == ("r01", "rows",
                                                                                          "truly-unsupported")
-    assert failed.calls == failed.unscored[0].calls == 2  # a call that failed is asked once more
+    assert failed.calls == failed.unscored[0].calls == 1
 
 
 @pytest.mark.parametrize(("question", "line"), [
