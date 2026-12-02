@@ -1394,8 +1394,8 @@ class _Early:
     """The model calls of each record's extraction that read the record alone, asked ahead of its turn, for up to
     `compile.concurrency` records from the one at its turn on, while the records are extracted one at a time, in order:
     what lands, and in what order, is decided at each record's turn. The answers wait in the facts layer's
-    call log, which the turn replays. Each record is got whole here, on the pass's own thread, and its turn reads the
-    record got here. Each call ahead is checked against the ledger before it starts, and once a cap is met none
+    call log, which the turn replays. A record with text is got whole here, on the pass's own thread, and its turn
+    reads the record got here; one read by its fields alone is asked as listed. Each call ahead is checked against the ledger before it starts, and once a cap is met none
     starts; what it billed is a row of the ledger, under its record, the moment it ends, so every spender sees it. A
     pass can so end over a cap by the calls under way when the cap was met, as a cap is a soft limit."""
 
@@ -1422,7 +1422,12 @@ class _Early:
             if key in self.tried:
                 continue
             self.tried.add(key)
-            if record.extract == "records" or decide(self.workspace, record, reach).act != TAKE:
+            act = decide(self.workspace, record, reach).act
+            if act == HOLD:
+                continue
+            hooks = _Hooks(self._check, self.workspace.ledger.billed(self.workspace.clock, self.model, record.id))
+            if act == NOTHING:  # its fields alone, as listed
+                self.started[key] = (record, self.pool.submit(self.handler.prepare_fields, record, hooks))
                 continue
             try:
                 whole = listed.connector.get(record.id)
@@ -1430,7 +1435,6 @@ class _Early:
                 continue
             if whole.extract == "records":
                 continue
-            hooks = _Hooks(self._check, self.workspace.ledger.billed(self.workspace.clock, self.model, record.id))
             self.started[key] = (whole, self.pool.submit(self.handler.prepare, whole, hooks))
 
     def _check(self, _: dict[str, Any]) -> None:
@@ -1605,11 +1609,11 @@ def _read_one(workspace: Cerebro, record: Record, listed: _Listed, upcoming: Col
     if _paused(workspace, "extraction", result, model=workspace.models["extraction"]):
         return WAITS
     _keep_ours(workspace, name, record)
+    early.ahead([(record, listed), *upcoming], reach)  # this record first, so the records are got in turn
     if decision.act == NOTHING:  # its text is read for nothing: its fields, as listed, still go
         done = _extract_fields(workspace, name, record, result, landed)
         result.read += done
     else:
-        early.ahead([(record, listed), *upcoming], reach)  # this record first, so the records are got in turn
         done = _extract(workspace, listed.connector, record.id, result, landed, early)
     return READ if done else WAITS if "extraction" in result.stopped else NOT_READ
 

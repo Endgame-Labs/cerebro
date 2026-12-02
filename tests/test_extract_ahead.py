@@ -248,13 +248,44 @@ def test_a_cap_met_part_way_ends_over_it_by_cents_at_most(tmp_path: Path) -> Non
     assert sum(u for _, u in beside[1]) - cap < 1.0  # over by the calls under way when the cap was met: never dollars
 
 
-def test_records_with_fields_keep_in_the_ledger_what_one_at_a_time_keeps(tmp_path: Path) -> None:
+def _fields_only(n: int) -> list[Record]:
+    """Records whose source extracts them into records, so their fields alone are read."""
+    return [replace(record, extract="records", fields={"owner": f"Lee {k}", "stage": "open", "seats": f"{10 + k}"})
+            for k, record in enumerate(_records(n))]
+
+
+def test_a_fields_only_records_calls_are_asked_ahead_of_its_turn_and_none_starts_once_the_cap_is_met(
+        tmp_path: Path) -> None:
+    from cerebro.reach import reach_of
+    from cerebro.runner import _Early, _Listed
+
+    asked = {}
+    for name, cap in (("free", ""), ("capped", "budget: { extraction_daily_usd: 0.01 }\n")):
+        workspace, connector = _workspace(tmp_path / name, 4, 4, cap)
+        with workspace:
+            calls = slow_models.install(workspace, 0.01)
+            if cap:
+                workspace.ledger.record("extraction", workspace.clock(), workspace.models["extraction"],
+                                        TokenCount(1_000_000, 0), "before")
+            early = _Early(workspace)
+            early.ahead([(record, _Listed(connector)) for record in _fields_only(4)], reach_of(workspace))
+            for _, ahead in early.started.values():
+                ahead.exception()
+            early.close()
+        asked[name] = calls["n"]
+    assert asked["free"] > 0 and asked["capped"] == 0
+
+
+@pytest.mark.parametrize("text", [True, False])
+def test_records_with_fields_keep_in_the_ledger_what_one_at_a_time_keeps(tmp_path: Path, text: bool) -> None:
     def fielded() -> list[Record]:  # a record's fields go to the facts layer at its turn, beside calls asked ahead
+        if not text:
+            return _fields_only(10)
         return [replace(record, fields={"owner": f"Lee {n}", "stage": "open"}) for n, record in enumerate(_records(10))]
 
     alone = _billed(tmp_path / "one", 1, fielded(), delay=0.02)
     beside = _billed(tmp_path / "eight", 8, fielded(), delay=0.02)
-    assert beside[0] == alone[0] and beside[2] == alone[2]
+    assert alone[0] and beside[0] == alone[0] and beside[2] == alone[2]
     total = {name: round(sum(u for _, u in rows), 9) for name, rows in (("alone", alone[1]), ("beside", beside[1]))}
     assert total["beside"] == total["alone"]
 
