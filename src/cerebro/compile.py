@@ -57,6 +57,7 @@ from .article import (
     Identity,
     Property,
     body,
+    holds_text_of,
     mirror,
     pieces,
     protected,
@@ -860,7 +861,7 @@ def _single(c: _Compile, agent: Agent, article: str, descriptions: Mapping[str, 
     if current is None and not fixed(agent):
         raise CompileError(f"{_name(agent)} writes articles/{article}.md, which does not exist: its collection's curator "
                            "admits it, so compile one of the articles targets lists")
-    owned = current is not None and any(s.by == agent.id and s.text for s in current.compilations)
+    owned = holds_text_of(current, [agent.id])
     status, why = due(agent, article, store, stamp_, clock(),
                       fresh=unmoved(store, agent, article, stamp_) and not c.taken_back,
                       scheduled=c.scheduled, by_hand=c.by_hand, hold=c.hold)

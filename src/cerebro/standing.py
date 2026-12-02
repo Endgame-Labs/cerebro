@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any
 
+from .article import holds_text_of
 from .budget import spent_words, stop_line
 from .clock import stamp
 from .compile import FAILED_WAIT, FAILED_WAIT_MOST
@@ -85,8 +86,8 @@ def grounding(workspace: Cerebro, runs: dict[str, list[dict[str, Any]]]) -> dict
                 latest[(agent, str(row["article"]))] = row.get("grounding") or {}
     out: dict[str, dict[str, int]] = {}
     for (agent, article), tally in latest.items():
-        if (now := workspace.store.article(article)) is None or all(s.by != agent for s in now.compilations):
-            continue  # its part is no longer on the article
+        if not holds_text_of(workspace.store.article(article), [agent]):
+            continue  # its text is no longer on the article
         for kind, n in tally.items():
             kept = out.setdefault(article, {})
             kept[kind] = kept.get(kind, 0) + int(n)

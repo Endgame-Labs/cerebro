@@ -56,6 +56,7 @@ __all__ = [
     "empty_note",
     "fence_open",
     "fields",
+    "holds_text_of",
     "markdown",
     "mirror",
     "part_text",
@@ -334,6 +335,12 @@ def written(article: Article) -> bool:
     """Whether a run has written the article, as its `compiled_at` records it. The fields its curator set when it
     admitted it do not count: they are no run's writing."""
     return bool(compiled_at(article))
+
+
+def holds_text_of(article: Article | None, writers: Collection[str]) -> bool:
+    """Whether a part one of `writers` wrote on `article` holds text: an empty part says only that its agent ran and
+    found nothing to write."""
+    return article is not None and any(s.by in writers and s.text for s in article.compilations)
 
 
 def pending(article: Article) -> bool:
