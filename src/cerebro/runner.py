@@ -931,6 +931,7 @@ class _Listed:
     back: list[str | None] = field(default_factory=list)  # the cursor a page that left a record out was listed from
     depth: list[str] = field(default_factory=list)  # the ranges it was listed to, kept with its cursor
     relisted: bool = False  # listed from the start, since its depth changed
+    due: bool = True  # listed this pass; one not due reads on what it left unread, but not what failed
 
 
 CHECKED = own_key("checked", "")  # + a source's name: when it was last checked, whether that check finished, when next
@@ -1000,8 +1001,8 @@ def _list(workspace: Cerebro, result: PassResult, scheduled: bool = False, only:
     keeps what it listed before the failure.
 
     `scheduled`, as under `serve`, checks a source only once its `refresh:` has passed since its last check,
-    and reads a file only once it has been left alone for `schedule.settle`. One not due is given unlisted, so the
-    pass reads on what it left unread. Otherwise every source is checked now,
+    and reads a file only once it has been left alone for `schedule.settle`. One not due whose last check finished
+    is given unlisted, with no request, so the pass reads on what it left unread. Otherwise every source is checked now,
     as `serve --once` does, or the one named `only`. A check that stopped on an error, a rate limit among them, is
     tried again after its window, never at the next pass."""
     out = []
@@ -1013,8 +1014,8 @@ def _list(workspace: Cerebro, result: PassResult, scheduled: bool = False, only:
             continue
         last = workspace.store.state(CHECKED + name) or {}
         if scheduled and last.get("next") and datetime.fromisoformat(last["next"]) > now:
-            if workspace.extraction is not None:  # not due: no request is made, and what it left unread is read on
-                out.append(_Listed(connector))
+            if workspace.extraction is not None and last.get("finished"):  # not listed: what it left unread is read on,
+                out.append(_Listed(connector, due=False))                  # and one whose check failed waits it out
             continue
         inner = getattr(connector, "inner", connector)
         if isinstance(inner, FilesConnector):
@@ -1489,6 +1490,8 @@ def queue_of(workspace: Cerebro, sources: list[_Listed], reach: Reach) -> tuple[
     now, streams, totals, aged = workspace.clock(), [], {}, {}
     for listed in sources:
         name, fresh = listed.connector.name, {record.id for record in listed.records} | set(listed.removed)
+        if not listed.due:  # what failed waits for the source's next check, so a refusal is not asked again sooner
+            fresh |= set(workspace.store.state(f"failed:{name}") or [])
         depth = getattr(listed.connector, "inner", listed.connector).depth
         start, aged[name], read = depth.reach(now)[0], set(), []  # whether each record read is read with its text
         since = None if start is None else (Span("depth", start, ONWARD),)  # read as reach reads a record's time

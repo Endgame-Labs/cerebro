@@ -1124,6 +1124,39 @@ def test_a_long_read_gives_way_to_compile_and_the_next_pass_under_serve_reads_on
 
 
 
+def test_under_serve_a_source_not_due_asks_again_for_no_record_that_failed_and_nothing_after_its_check_failed(
+        tmp_path: Path) -> None:
+    class Flaky(Counting):
+        def get(self, id: str) -> Record:
+            got.append(id)
+            if id == "bad":
+                raise RuntimeError("HTTP 503: try again later")
+            return super().get(id)
+
+        def list(self, since: str | None = None) -> Any:
+            if down:
+                raise RuntimeError("HTTP 429: too many requests")
+            return super().list(since)
+
+    got, down, hands = [], [], Hands(datetime(2026, 11, 18, 9, tzinfo=UTC))
+    notes = Flaky("notes", [*NOTES, replace(NOTES[0], id="bad")])
+    cerebro = workspace(tmp_path, "[change]", FakeExtraction(), notes, hands)
+    (tmp_path / "sources").mkdir()
+    (tmp_path / "sources" / "notes.yaml").write_text("kind: github\nrefresh: 1h\n")  # read for its refresh
+    cerebro.run_once(scheduled=True)
+    hands.move(seconds=30)
+    cerebro.run_once(scheduled=True)  # not due: what failed waits for its next check
+    assert got.count("bad") == 1
+    hands.move(hours=1)
+    down.append(True)
+    cerebro.run_once(scheduled=True)  # due, and its check fails: it waits out its window
+    notes.add(replace(NOTES[0], id="later"))
+    cerebro.store.keep_unread("notes", [replace(NOTES[0], id="later", body=None)])
+    hands.move(seconds=30)
+    cerebro.run_once(scheduled=True)
+    assert "later" not in got
+
+
 def test_a_record_left_unread_that_its_source_no_longer_holds_is_gone_not_failed(tmp_path: Path) -> None:
     cerebro = workspace(tmp_path, "[change]", FakeExtraction(), clock=Hands(datetime(2026, 11, 18, 9, tzinfo=UTC)))
     gone = Record(id="gone", source="notes", revision="1", at="2026-11-10T09:00:00Z", keys=WEEKLY)
