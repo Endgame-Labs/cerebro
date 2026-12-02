@@ -334,7 +334,7 @@ Atlas moves to spring [^fact_01m7p4qga4pxpjkgvf].[^unscored-cap]
 [^unscored-cap]: Not checked against its facts: the daily compilation budget was spent. Once it resets at midnight, or once you raise `budget.compilation_daily_usd`, run `cerebro agents run projects/article projects/atlas`.
 ```
 
-The other footnotes are `[^unscored-no-model]` when the decision model has no key or none is named, `[^unscored-failed]` when its call failed, `[^unscored-too-long]` when a sentence with its facts is more than the decision model reads at once, and `[^unscored-no-answer]` when it gave no score. Each says what to do. A heading, or a label such as `**Risks**` or `Status:` that cites nothing, is never scored or marked. The run says how many it left unscored.
+The other footnotes are `[^unscored-no-model]` when the decision model has no key or none is named, `[^unscored-failed]` when its call failed, `[^unscored-too-long]` when a sentence with its facts is more than the decision model reads at once, and `[^unscored-no-answer]` when it gave no score. Each says what to do. A heading, or a label such as `**Upkeep:**` or `Status:` that cites nothing, is never scored or marked. The run says how many it left unscored.
 
 ## Kinds of fact
 

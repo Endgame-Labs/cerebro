@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from cerebro.agent import Agent, Budget, EvidenceLine, load_agents
-from cerebro.article import Article, Citation, Identity
+from cerebro.article import UNSCORED, Article, Citation, Identity
 from cerebro.article import body as with_marks
 from cerebro.caller import Caller
 from cerebro.compile import DRAFTS, CompileError, CompileRefused, compile_article, targets
@@ -30,8 +30,12 @@ AGENT = Agent(id="reports/weekly", path=Path("agents/reports/weekly.md"), role="
 
 
 def body(article: Article) -> str:
-    """The article's text without grounding's marks, which a test that judges nothing reads past."""
-    return unmarked(with_marks(article)).strip()
+    """The article's text without the marks of a sentence left unscored, which a test that judges nothing reads
+    past."""
+    text = with_marks(article)
+    for mark in UNSCORED:
+        text = re.sub(rf"\n*{re.escape(mark)}: .*", "", text).replace(mark, "")
+    return text
 
 
 def setup(tmp_path: Path) -> tuple[MemoryStore, list[str], list[str], dict]:

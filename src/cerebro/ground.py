@@ -10,8 +10,8 @@ retracted fact or record as retracted.
 
 Every sentence a reader sees is scored: a table's row and a block of code each as one, and an HTML comment as prose,
 since it lands shown as written. A heading is context: the judge reads it with its passage, and it is neither
-scored nor marked. A label, a sentence that cites nothing and ends in a colon or is emphasis whole, as `**Risks**`
-or `Status:`, heads what follows: it is neither scored nor marked either. Code is what CommonMark reads as code: a
+scored nor marked. A label, a sentence that cites nothing and ends in a colon, as `**Upkeep:**` or `Status:`, heads
+what follows: it is neither scored nor marked either. Code is what CommonMark reads as code: a
 fence, in a list item or a quote too, an indented block and a code span. A mark never goes inside it: a block's
 goes on a line of its own after it, where what holds the block holds text, and a fence left open, which holds the
 rest of the text, gets none.
@@ -547,11 +547,8 @@ class _Passage:
 
 
 def _label(text: str) -> bool:
-    """Whether a sentence is a label: it cites nothing, and ends in a colon or is emphasis whole with no end mark."""
-    bare = text.strip()
-    inner = bare.strip("*_").strip()
-    return not CITE.search(bare) and (inner.endswith(":") or bare[:1] in "*_" and bare[-1:] in "*_"
-                                      and inner[-1:] not in ".!?")
+    """Whether a sentence is a label: it cites nothing, and ends in a colon, inside emphasis or outside it."""
+    return not CITE.search(text) and text.strip().strip("*_").strip().endswith(":")
 
 
 def _passages(text: str, first: str = "") -> list[_Passage]:

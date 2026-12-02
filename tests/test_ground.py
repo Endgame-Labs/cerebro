@@ -215,13 +215,16 @@ def test_a_sentence_left_unscored_lands_marked_with_why_and_the_article_defines_
     assert editor(FakeDecider()).marked(landed).rstrip() == f"{text} {text}"  # a mark a later score does not call for comes off
 
 
-def test_a_label_citing_nothing_is_context_never_scored_nor_marked_and_a_label_with_its_value_is_a_claim() -> None:
-    text = ("**Risks**\n\nStatus:\n\nTwo things changed this week:\n\n- **Owner:**\n- **Status:** open\n"
-            "- Alder signs [^f_1].")
-    quiet = editor(None)
-    assert quiet.marked(text) == text.replace("open", "open[^unscored-no-model]").replace(
-        "signs [^f_1].", "signs [^f_1].[^unscored-no-model]")
-    assert [line.split('"')[1] for line in quiet.scores] == ["**Status:** open", "Alder signs [^f_1]."]
+def test_a_line_citing_nothing_that_ends_in_a_colon_is_a_label_never_scored_nor_marked_and_any_other_is_a_claim(
+        ) -> None:
+    text = ("Status:\n\nTwo things changed this week:\n\n- **Owner:**\n- **Status:** open\n\n**Alder renews**\n\n"
+            "*Note: the deal fell through*")
+    claims = ["**Status:** open", "**Alder renews**", "*Note: the deal fell through*"]
+    weak = editor(Weak(""))
+    marked = weak.marked(text)
+    assert marked == text.replace("open", "open[^unsupported]").replace("renews**", "renews**[^unsupported]").replace(
+        "through*", "through*[^unsupported]")
+    assert [line.split('"')[1] for line in weak.scores] == claims
 
 
 class Fails(FakeDecider):
