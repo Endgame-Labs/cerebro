@@ -1555,7 +1555,7 @@ class _Gatherer:
         from .ground import bounded_quote  # grounding imports this module, so its helper loads at the call
 
         key = hashlib.sha256(source.folded(query).encode()).hexdigest()[:8]
-        query = " ".join(query.split())
+        query = " ".join(masked_first(query).split())  # a value the secrets store keeps never reaches the model
         entry = Evidence(f"Sql {name}, the rows of {query}", spelled=f"sql {name}: {query}")
         for i, row in enumerate(rows.rows, 1):
             cid, text = f"sql:{name}:{key}:{i}", row_text(rows.columns, row)

@@ -524,3 +524,18 @@ def test_a_file_under_any_cerebro_folder_is_refused_and_a_write_ahead_database_c
     with pytest.raises(DatabaseError, match="the database is in write-ahead mode"):
         wal.select("select x from t")
     assert sorted(p.name for p in root.iterdir()) == before
+
+
+def test_a_secret_typed_into_a_sql_line_reaches_the_model_masked(root: Path) -> None:
+    from cerebro.app import Cerebro
+    from cerebro.fakes import FakeExtraction, FakeSecrets, ScriptedRun
+
+    token = "tok-9f8e7d6c5b4a"
+    (root / "settings.yaml").write_text("timezone: UTC\n")
+    agent(root, f"evidence:\n  - sql: {{ source: warehouse, query: \"select region, '{token}' as t from deals\" }}\n"
+                "heartbeat: [manual]\n")
+    prompts: list[str] = []
+    with Cerebro(root, trusted=True, extraction=FakeExtraction(), secrets=FakeSecrets({"warehouse_token": token}),
+                 agent_run=ScriptedRun(lambda prompt: prompts.append(prompt) or "East leads.")) as workspace:
+        workspace.compile(workspace.agent("reports/pipeline"))
+    assert prompts and "select region" in prompts[0] and token not in "\n".join(prompts)

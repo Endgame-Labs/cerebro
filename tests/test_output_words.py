@@ -488,6 +488,38 @@ def test_a_composers_own_failed_run_a_run_whose_text_went_whole_and_a_curator_by
     assert not [line for line in lines if words.search(line) or WORDS.search(line)], lines
 
 
+def test_a_sql_rows_footnote_in_an_articles_copy_says_no_section_brain_or_page(tmp_path: Path) -> None:
+    import sqlite3
+
+    from cerebro.agent import load_agent
+    from cerebro.article import markdown
+    from cerebro.connectors.database import DatabaseConnector
+    from cerebro.evidence import gather
+    from cerebro.lookup import Lookup
+    from cerebro.source import load_sources
+
+    (tmp_path / "sources").mkdir()
+    (tmp_path / "sources" / "warehouse.yaml").write_text("kind: database\nurl: sqlite:warehouse.sqlite\n")
+    with sqlite3.connect(tmp_path / "warehouse.sqlite") as db:
+        db.execute("create table deals (region text)")
+        db.execute("insert into deals values ('North')")
+    (tmp_path / "agents" / "reports").mkdir(parents=True)
+    (tmp_path / "agents" / "reports" / "pipeline.md").write_text(
+        '---\nevidence:\n  - sql: { source: warehouse, query: "select region from deals" }\n---\n\nWrite it.\n')
+    writer = load_agent(tmp_path / "agents" / "reports" / "pipeline.md", tmp_path / "agents")
+    (source,) = load_sources(tmp_path, {"database": lambda found, at: DatabaseConnector(found, at)}).connectors
+    (entry,) = gather(writer, Lookup(), {}, root=tmp_path, sources={"warehouse": source})
+    store = MemoryStore()
+    store.create(Identity("reports/pipeline", "reports", "Pipeline"))
+    store.write_compilation(Compilation("reports/pipeline", "Deals", f"North sells [^{entry.citations[0].id}].",
+                                        by="reports/pipeline", citations=entry.citations))
+    words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
+    notes = [line for line in markdown(store.article("reports/pipeline")).splitlines()  # type: ignore[arg-type]
+             if line.startswith("[^sql:")]
+    assert len(notes) == 1 and "`sql:warehouse, agents/reports/pipeline.md evidence 1`" in notes[0], notes
+    assert not [line for line in notes if words.search(line) or WORDS.search(line)], notes
+
+
 def test_every_line_connects_lobby_its_lists_and_their_writes_spell_says_no_section_brain_or_page() -> None:
     """Every string the connect lobby's code spells, docstrings left out: its screens, the command's lines, the
     writer's refusals and each connector's offer and notes."""
