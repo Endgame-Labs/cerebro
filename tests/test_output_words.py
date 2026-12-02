@@ -1177,6 +1177,14 @@ def test_the_lines_reading_by_key_brings_say_no_section_brain_page_pin_or_bind(t
     assert refusals[-1].endswith("this_quarter or this_fiscal_year, or all")
     lines = [READ_ONLY, *PROTECTED.values(), *GONE.values(), *refusals, own_label('"Kim Vale"'), *github.notices]
     assert github.notices and "of this workspace's own side" in lines[-2]
+    from test_connector_salesforce import FakeOrg, seed
+    from test_connector_salesforce import make as salesforce
+
+    from cerebro.facts import GUIDANCE
+
+    short = salesforce(FakeOrg(seed()), admitted=["001A0000006VM9R"], holders=lambda id: ["accounts/acme"]).list()
+    assert short.notices
+    lines += [*short.notices, GUIDANCE.replace("PIN", "")]  # the one exception: a PIN there is a code, not a key
     barred = re.compile(r"\b(sections?|brains?|pages?|pin(s|ned)?|bind(s|ing)?|bound)\b", re.IGNORECASE)
     assert not [line for line in lines if barred.search(line)]
 
