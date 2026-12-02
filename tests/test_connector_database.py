@@ -102,9 +102,10 @@ def test_an_agent_file_with_a_sql_line_gathers_its_rows_as_cited_data_and_the_fi
             '{"region": "South", "sum(amount)": 3000}']
     assert entry.heading == f"Sql warehouse, the rows of {PIPELINE}"
     assert entry.lines == [f"- [^sql:warehouse:e3d5d721:{i}] {row}" for i, row in enumerate(rows, 1)]
-    # each row is its citation's quote, so the article's footnote shows the row a sentence rests on
+    # each row is its citation's quote, and its query names it, so the article's footnote shows the row a sentence
+    # rests on and the query a reader runs again to check it
     assert [(c.kind, c.id, c.source, c.quote) for c in entry.citations] == [
-        ("record", f"sql:warehouse:e3d5d721:{i}", "sql:warehouse", row) for i, row in enumerate(rows, 1)]
+        ("record", f"sql:warehouse:e3d5d721:{i}", f"sql:warehouse: {PIPELINE}", row) for i, row in enumerate(rows, 1)]
     assert "## Sql warehouse" in render([entry]) and writer.notice == ""
     (wide,) = gather(pipeline(root, "select hex(zeroblob(200)) as pad"), Lookup(), {}, root=root,
                      sources={"warehouse": warehouse(root)})
