@@ -400,8 +400,8 @@ class KeychainSecrets(Secrets):
         return removed
 
     def names(self) -> list[str]:
-        # The list alone, so naming the keys asks the keychain once: an item removed outside Cerebro stays named.
-        return self._index()
+        # An item removed outside Cerebro leaves its name in the list, so each name is checked against its item.
+        return [n for n in self._index() if self._read(n) is not None]
 
     def forget(self) -> list[str]:
         with _locked(self.folder):
