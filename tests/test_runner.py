@@ -1111,6 +1111,16 @@ def long_read(tmp_path: Path) -> tuple[Cerebro, Hands]:
     return cerebro, hands
 
 
+def test_a_long_reads_progress_line_is_said_off_a_terminal_and_never_onto_the_drawn_screen(tmp_path: Path) -> None:
+    said: dict[bool, list[str]] = {}
+    for drawn in (False, True):  # the drawn screen counts each source's records on its own rows
+        cerebro, _ = long_read(tmp_path / str(drawn))
+        said[drawn] = []
+        cerebro.run_once(scheduled=True, say=said[drawn].append, on=(lambda event: None) if drawn else None)
+    assert any(line.startswith("extract   ") for line in said[False])
+    assert not any(line.startswith("extract   ") for line in said[True])
+
+
 def test_a_long_read_gives_way_to_compile_and_the_next_pass_under_serve_reads_on_though_its_source_is_not_due(
         tmp_path: Path) -> None:
     cerebro, hands = long_read(tmp_path)
