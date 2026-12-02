@@ -885,7 +885,8 @@ def _kill_session(session: int) -> None:
 
 def start(launch: Launch) -> Finished:
     """The real process starter: run `launch.argv` in `launch.cwd` with exactly `launch.env`, `launch.stdin` on its
-    standard input, in a session of its own, stopped when it exits, runs past its time, or prints past its limit. Raises OSError if it can't start.
+    standard input, in a session of its own, stopped when it exits, runs past its time, or prints past its limit.
+    Raises OSError if it can't start.
 
     On Linux the script runs under the keeper, the subreaper of everything it starts: a child that starts its own
     session or group, or whose parent exited, is still the keeper's to find, and the keeper kills and reaps every

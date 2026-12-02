@@ -211,16 +211,16 @@ def utc(at: str, article: str, field: str) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
-def all_masked(value: Any, mask: Callable[[str], str]) -> Any:
+def _all_masked(value: Any, mask: Callable[[str], str]) -> Any:
     """`value` with each string in it, a map's keys too, masked as `clean.masked` says."""
     from .clean import masked
 
     if isinstance(value, str):
         return masked(value, mask)
     if isinstance(value, dict):
-        return {all_masked(k, mask): all_masked(v, mask) for k, v in value.items()}
+        return {_all_masked(k, mask): _all_masked(v, mask) for k, v in value.items()}
     if isinstance(value, list | tuple):
-        return [all_masked(v, mask) for v in value]
+        return [_all_masked(v, mask) for v in value]
     return value
 
 
@@ -335,7 +335,7 @@ class Store:
             return identity
         from .clean import masked
 
-        return replace(identity, title=masked(identity.title, mask), keys=all_masked(identity.keys, mask),
+        return replace(identity, title=masked(identity.title, mask), keys=_all_masked(identity.keys, mask),
                        aliases=[masked(alias, mask) for alias in identity.aliases])
 
     def valued(self, name: str, prop: Property) -> tuple[str, Property]:
@@ -345,7 +345,7 @@ class Store:
             return name, prop
         from .clean import masked
 
-        return masked(name, mask), replace(prop, value=all_masked(prop.value, mask))
+        return masked(name, mask), replace(prop, value=_all_masked(prop.value, mask))
 
     def landed(self, compilation: Compilation) -> tuple[Compilation, list[str], list[str], list[tuple[str, str]]]:
         """`compilation` as it is written, a line for each thing cleaning changed, one for each thing it noted and

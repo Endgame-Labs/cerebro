@@ -117,7 +117,7 @@ from .secrets import (
     sign_in_name,
 )
 from .source import SourceError, SourceFile, Sources, load_sources, read_source
-from .store import DEFAULT_PATH, SQLiteIndex, SQLiteStore, Store, all_masked, open_store, scrubbed
+from .store import DEFAULT_PATH, SQLiteIndex, SQLiteStore, Store, open_store, scrubbed
 from .tokens import Tokens
 from .workspace import Workspace
 
@@ -665,7 +665,7 @@ class Cerebro:
         and what it printed of every value the secrets store holds, read or not, so a script that reads a key from a
         file hands no model its value. A test sets `script_start` to stand in for the process."""
         mask = self.mask_every()
-        done = self.script_start(replace(launch, stdin=all_masked(launch.stdin, mask)))
+        done = self.script_start(replace(launch, stdin=self.masked(launch.stdin)))
         room = 8 * getattr(self.mask, "longest", 0)  # a value's longest form, spelled out or wrapped
         held = getattr(getattr(self.mask, "_scrubber", None), "patterns", None)
         forms = [*(held or ())]
