@@ -1158,9 +1158,12 @@ def status(root: Path | None, as_json: bool) -> None:
         click.echo("search    search.rerank is on, and with no decision model matching keeps its search order")
     shown = ["extraction", "compilation"] + (["evaluation"] if spent.get("evaluation") else []) + (
         ["rerank"] if rerank["on"] or spent.get("rerank") else [])  # evals when run, re-ranking when on
-    digits = spend_digits(spent["total"], [spent[layer] for layer in shown])
+    decided = spent["decisions"]  # each job's share that went to decision model calls, which count toward it
+    digits = max(spend_digits(spent["total"], [spent[layer] for layer in shown]),
+                 *(spend_digits(spent[layer], [decided[layer], spent[layer] - decided[layer]]) for layer in shown))
     layers = [f"{layer} {_money(spent[layer], digits)}" + (f" of {_money(caps[layer])}" if caps[layer] is not None
-                                                            else "") for layer in shown]
+                                                            else "")
+              + (f" (decisions {_money(decided[layer], digits)})" if decided[layer] else "") for layer in shown]
     _echo(f"spent     today {_money(spent['total'], digits)}: {', '.join(layers)}. Daily budgets reset at "
           f"{resets:%H:%M %Z}.")
     for name in data["missing_keys"]:

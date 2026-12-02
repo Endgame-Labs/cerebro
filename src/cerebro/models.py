@@ -99,6 +99,12 @@ def _is_rune(model: str) -> bool:
     return name == "rune" or name.startswith("rune-")
 
 
+def decides(provider: str, model: str) -> bool:
+    """Whether a model is a decision model: one of a provider that runs decisions alone, or Rune on Fireworks."""
+    return provider in PROVIDERS and PROVIDERS[provider].jobs == ("decision",) or provider == "fireworks" and \
+        _is_rune(model)
+
+
 def wire_id(provider: str, model: str) -> str:
     """The model id the provider's API takes. Fireworks serves its own models under `accounts/fireworks/models/`, so
     a short id such as `glm-5p3` gains that prefix. Rune is a Fireworks router, so `rune` and `rune-<suffix>` become

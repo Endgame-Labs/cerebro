@@ -55,7 +55,7 @@ from .clock import stamp
 from .connector import Record
 from .errors import CerebroError
 from .facts import Extracted, Extraction, ExtractionFailed, Fact, _Hooks, held_calls
-from .models import TRIES, Decider, Decision, ModelSpec, TokenCount, Tokens, cost, price_of
+from .models import TRIES, Decider, Decision, ModelSpec, TokenCount, Tokens, cost, decides, price_of
 from .store import Store, StoreBusy
 
 __all__ = [
@@ -497,7 +497,8 @@ class Ledger:
         self._lock = threading.Lock()
         self.recorded = 0  # the calls and runs this ledger kept the cost of: what its command paid for
         self._seq = 0  # the last row of the log read
-        self._sums: dict[tuple[Any, Any], float] = {}  # the dollars of the rows read, by day and layer
+        self._sums: dict[tuple[Any, Any, bool], float] = {}  # the dollars of the rows read, by day, layer and
+        # whether a decision model spent them
         self._runs: dict[Any, float] = {}  # and by run
         self._summed_in = zone  # the zone the sums count days in
 
@@ -510,7 +511,8 @@ class Ledger:
             for row in page:
                 usd, run = row.data.get("usd"), row.data.get("run")
                 if isinstance(usd, (int, float)) and not isinstance(usd, bool):
-                    key = (self.day(datetime.fromisoformat(row.data["at"])), row.data.get("layer"))
+                    key = (self.day(datetime.fromisoformat(row.data["at"])), row.data.get("layer"),
+                           decides(str(row.data.get("provider")), str(row.data.get("model"))))
                     self._sums[key] = self._sums.get(key, 0.0) + usd
                     self._runs[run] = self._runs.get(run, 0.0) + usd
             self._seq = page[-1].seq
@@ -525,12 +527,14 @@ class Ledger:
         midnight = datetime.combine(self.day(at) + timedelta(days=1), time(), self.zone)
         return midnight.astimezone(UTC).astimezone(self.zone)
 
-    def spent(self, at: datetime, layer: str | None = None) -> float:
-        """Dollars spent on the day of `at`, by one layer, or by every layer with no layer."""
+    def spent(self, at: datetime, layer: str | None = None, decisions: bool = False) -> float:
+        """Dollars spent on the day of `at`, by one layer, or by every layer with no layer; with `decisions`, only
+        what decision models spent of it."""
         day, name = self.day(at), None if layer is None else _layer(layer)
         with self._lock:
             self._read()
-            return sum(usd for (d, kind), usd in self._sums.items() if d == day and (name is None or kind == name))
+            return sum(usd for (d, kind, decided), usd in self._sums.items()
+                       if d == day and (name is None or kind == name) and (decided or not decisions))
 
     def spent_by_runs(self, runs: list[str]) -> float:
         """Dollars the ledger holds for these runs, by their ids, whatever the day."""
