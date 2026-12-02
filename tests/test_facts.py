@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +20,9 @@ from suites.extraction import MEMO, OTHER
 import cerebro
 from cerebro.clock import stamp, system_clock
 from cerebro.connector import Record
+from cerebro.errors import CerebroError
 from cerebro.facts import (
+    STATE,
     Extraction,
     ExtractionFailed,
     FactoidExtraction,
@@ -97,6 +101,25 @@ def on_factoid(root: Path, gateway: Gateway | None = None) -> tuple[FactoidExtra
                              gateway=gateway), models
 
 
+def refused_older_index(root: Path, monkeypatch: pytest.MonkeyPatch) -> CerebroError:
+    """What opening the facts layer at `root` raises when its search index, an older Factoid's, opens read-only."""
+    on_factoid(root)[0].close()
+    with sqlite3.connect(root / STATE / "index.db") as db:
+        db.execute("pragma user_version = 0")  # as a file from before its full text was numbered by row
+    real = sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect", lambda path, *a, **kw: real(f"file:{path}?mode=ro", *a, uri=True, **kw)
+                        if str(path).endswith("index.db") else real(path, *a, **kw))
+    with pytest.raises(CerebroError) as refused:
+        on_factoid(root)
+    return refused.value
+
+
+def test_an_older_index_that_cannot_be_written_is_refused_in_one_line_that_says_to_open_it_writable(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    said = str(refused_older_index(tmp_path, monkeypatch))
+    assert "\n" not in said and said.endswith("Open it once where it can be written."), said
+
+
 @pytest.fixture(params=["fake", "factoid"])
 def extraction(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Extraction]:
     if request.param == "fake":
@@ -155,7 +178,8 @@ def test_a_record_read_by_its_id_alone_is_found_by_each_source_a_pass_took_its_t
     note = Record(id="P1", source="notes", revision="1", at="2026-11-11T09:00:00Z", body="Vega ships the valve.",
                   keys={"part_id": ["P1"]})  # another source's record of the same id
     with Cerebro(tmp_path, store=store, extraction=handler, agent_run=ScriptedRun(lambda prompt: {}),
-                 connectors=[FakeConnector("crm", [part]), FakeConnector("notes", [note])]) as workspace:
+                 connectors=[FakeConnector("crm", [part]), FakeConnector("notes", [note])],
+                 clock=lambda: datetime(2026, 11, 12, tzinfo=UTC)) as workspace:  # a day after the records
         workspace.store.create(Identity("things/alder", "things", "Alder", {"part_id": ["P1"]}))
         workspace.run_once(agents=False)
     every = handler.app.list_facts

@@ -2,6 +2,17 @@
 
 What changed in each release, newest first.
 
+## 0.1.8 (unreleased)
+
+- **Each field of a record is embedded in its own request.** Cerebro now runs on Factoid 0.1.35, which embeds all of a record's new field facts in one request. On a stand-in of 20 records of 5 fields each, a read made 40 embedding requests in place of 100.
+- **The facts index slows down as it grows.** Factoid 0.1.35's index now filters before it ranks, and Factoid says its index stays fast as it grows. That is Factoid's measure, not yet one made in Cerebro.
+
+### Upgrading
+
+- 0.1.8 needs Factoid 0.1.35, which `uv tool install .` brings in.
+- The first time 0.1.8 opens a workspace an older Cerebro made, Factoid indexes the text of its facts again, once. It takes under a second at 100,000 facts.
+- If Cerebro can only read that index, a command stops with `Error: The search index <path> was written by an older Factoid, and its full text must be indexed again. Open it once where it can be written.` Run any command once where the workspace can be written, such as `cerebro status`.
+
 ## 0.1.7
 
 - **Articles wait for a big read to end before they refresh.** A pass now reads for about `schedule.sources`, 15 minutes by default, which also sets how often each source is checked. Then articles are written, and the next pass reads on from where it stopped. On a CRM with tens of thousands of records, your articles refresh within the first 15 minutes, not a day later. A first run's build still reads all it needs before it writes.

@@ -74,7 +74,8 @@ def test_the_calls_curator_sees_each_recent_call_with_its_start_and_attendees(tm
                                             "2026-11-10T00:00:00Z"))
     store.set_field(ARTICLE, "attendees", Property(["ann@acme.example", "me"], Caller("calls/article", "agent"),
                                                 "2026-11-11T00:00:00Z"))
-    evidence = gather(curator, StoreLookup(store, extraction), {}, now=datetime(2026, 11, 20, tzinfo=UTC),
-                      root=tmp_path, sources={})
+    now = datetime(2026, 11, 20, tzinfo=UTC)
+    evidence = gather(curator, StoreLookup(store, extraction, clock=lambda: now), {}, now=now, root=tmp_path,
+                      sources={})
     row = next(line for entry in evidence for line in entry.lines if ARTICLE in line)
     assert "2026-11-18T15:00:00Z" in row and "ann@acme.example" in row

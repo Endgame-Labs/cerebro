@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ from cerebro.lookup import reads
 from cerebro.models import ModelSpec, TokenCount, cost, price_of
 from cerebro.runner import run_pass
 
+NOW = datetime(2026, 11, 30, 12, tzinfo=UTC)  # after every record, so no window leaves one out
 NAMES = ["Alder", "Birch", "Cedar", "Dogwood", "Elm", "Fir"]
 OPEN: list[FactoidExtraction] = []  # each handler a test made, closed after it
 
@@ -57,7 +59,7 @@ def _workspace(root: Path, n: int, width: int, extra: str = "") -> tuple[Cerebro
     connector = FakeConnector("notes", _records(n))
     handler = FactoidExtraction(root, ModelSpec("fireworks", "glm-5p3-flash", "low"),  # its own client, stood in for
                                 store=MemoryStore())
-    workspace = Cerebro(root, connectors=[connector], trusted=True, extraction=handler)
+    workspace = Cerebro(root, connectors=[connector], trusted=True, extraction=handler, clock=lambda: NOW)
     OPEN.append(handler)
     for k in range(n):
         workspace.store.create(Identity(f"things/thing-{k}", "things", f"Thing {k}", {"domain": [f"thing{k}.example"]}))
@@ -196,7 +198,8 @@ def _billed(root: Path, width: int, records: list[Record], extra: str = "",
     (root / "settings.yaml").write_text(f"compile: {{ concurrency: {width} }}\n{extra}")
     handler = FactoidExtraction(root, ModelSpec("fireworks", "glm-5p3-flash", "low"), store=MemoryStore())
     OPEN.append(handler)
-    with Cerebro(root, connectors=[FakeConnector("notes", records)], trusted=True, extraction=handler) as workspace:
+    with Cerebro(root, connectors=[FakeConnector("notes", records)], trusted=True, extraction=handler,
+                 clock=lambda: NOW) as workspace:
         desk(workspace.store)
         calls = slow_models.install(workspace, delay)
         run_pass(workspace, agents=False)
@@ -312,6 +315,26 @@ def test_each_model_factoid_calls_is_kept_in_the_ledger_at_its_own_price(tmp_pat
     assert calls["most"] > 1  # calls were asked ahead of their records' turns
     assert set(priced) == {"fireworks/glm-5p3-flash", "typesafe/jev-1.13.0", "fireworks/qwen3-embedding-8b"}
     assert kept == priced
+
+
+def test_a_reply_factoid_refuses_fails_its_record_and_what_it_billed_is_kept(tmp_path: Path) -> None:
+    workspace, _ = _workspace(tmp_path / "ws", 1, 1)
+    with workspace:
+        slow_models.install(workspace, 0)
+        client = _factoid(workspace).app.client
+        inner = client._http._transport.handler
+
+        def short(request: httpx.Request) -> httpx.Response:  # one vector too few, billed a million tokens
+            data = inner(request).json()
+            if request.url.path.endswith("/embeddings") and len(data["data"]) > 1:
+                return httpx.Response(200, json={"data": data["data"][:-1], "usage": {"prompt_tokens": 1_000_000}})
+            return httpx.Response(200, json=data)
+
+        client._http = httpx.Client(transport=httpx.MockTransport(short))
+        result = run_pass(workspace, agents=False)
+        _, kept = _by_model(workspace)
+    assert "texts to embed" in result.failed["sources/notes/r000"]
+    assert kept["fireworks/qwen3-embedding-8b"] >= cost("fireworks", "qwen3-embedding-8b", TokenCount(1_000_000, 0))
 
 
 def test_the_daily_cap_is_met_at_what_the_models_really_cost(tmp_path: Path) -> None:

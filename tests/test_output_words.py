@@ -18,6 +18,7 @@ from click.testing import CliRunner
 from conftest import GTM
 from mcp import Client
 from test_archive_command import carry
+from test_facts import refused_older_index
 from test_workspace_words import commands
 
 from cerebro import Caller, Cerebro, prompts
@@ -1045,7 +1046,7 @@ def test_the_lines_a_failed_model_call_says_for_a_refused_key_and_any_other_stat
 
 def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_no_section_brain_or_page(
         tmp_path: Path) -> None:
-    from test_runner import kept_notes
+    from test_runner import kept_items
 
     from cerebro.article import Property
     from cerebro.connector import Record
@@ -1056,10 +1057,10 @@ def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     you, store = Caller("you", "person"), MemoryStore()
-    lookup = StoreLookup(store, FakeExtraction(), kinds=["note"])
-    store.keep(Record(id="note_1", source="note", revision="1", body="x", by=you))
-    retract(store, lookup.extraction, you, "note_1")
-    said = lookup.find(you, "Orion").warnings + lookup.query(you, "facts").warnings + lookup.query(you, "note").warnings
+    lookup = StoreLookup(store, FakeExtraction(), kinds=["item"])
+    store.keep(Record(id="item_1", source="item", revision="1", body="x", by=you))
+    retract(store, lookup.extraction, you, "item_1")
+    said = lookup.find(you, "Orion").warnings + lookup.query(you, "facts").warnings + lookup.query(you, "item").warnings
     store.create(Identity("things/a", "things", "A", status="archived"))
     store.append("proposals", {"id": "p_1", "kind": "admit"})
     for source, filters in (("facts", {"kind": "decision"}), ("facts", {"about": "things/none"}), ("proposals", {"kind": "merge"}), ("merges", {}),
@@ -1076,25 +1077,25 @@ def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_
             raise OSError("the disk is full")
 
     failing = Failing()
-    store.keep(Record(id="note_2", source="note", revision="1", body="The gate opens at five.", by=you))
-    failing.extract(store.record("note_2"))  # type: ignore[arg-type]
+    store.keep(Record(id="item_2", source="item", revision="1", body="The gate opens at five.", by=you))
+    failing.extract(store.record("item_2"))  # type: ignore[arg-type]
     try:
-        retract(store, failing, you, "note_2")
+        retract(store, failing, you, "item_2")
     except CerebroError as error:
         said.append(str(error))
     said += [f"{k}: {v}" for k, v in finish_retracts(store, failing, "2026-11-20T09:00:00Z")[1].items()]  # it fails
 
-    class Racing(FakeExtraction):  # a retract lands as a pass reads the note
+    class Racing(FakeExtraction):  # a retract lands as a pass reads the item
         def extract(self, record: Record) -> Any:
             if not raced:
                 raced.append(cerebro.retract(you, record.id, "wrong"))
             return super().extract(record)
 
     raced: list[Any] = []
-    cerebro = kept_notes(tmp_path, Racing())
-    cerebro.handle.keep(you, "note", "The gate opens at six.", {"collection": "notes"})
+    cerebro = kept_items(tmp_path, Racing())
+    cerebro.handle.keep(you, "item", "The gate opens at six.", {"collection": "items"})
     said += [line for line in cerebro.run_once().notices if "retracted" in line]
-    said += cerebro.query(you, "facts", {"source": ["note", "gong"]}).warnings  # a source the workspace lacks
+    said += cerebro.query(you, "facts", {"source": ["item", "gong"]}).warnings  # a source the workspace lacks
     said += lookup.query(you, "things", matching="pricing").warnings  # a search that found none of them
     assert len(said) == 18 and not [line for line in said if words.search(line) or WORDS.search(line)], said
 
@@ -1181,9 +1182,9 @@ def test_the_authority_lines_a_person_and_a_curator_read_say_no_section_brain_or
 
 
 def test_a_facts_status_an_earlier_save_a_later_saying_and_an_older_store_say_no_section_brain_or_page(
-        tmp_path: Path) -> None:
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """How a writer, the judge and an outside agent read a fact in each of Factoid's statuses, and the one line an
-    older Cerebro's store is refused with."""
+    older Cerebro's store, or an older Factoid's index opened read-only, is refused with."""
     import sqlite3
     from dataclasses import replace
 
@@ -1206,7 +1207,7 @@ def test_a_facts_status_an_earlier_save_a_later_saying_and_an_older_store_say_no
         db.execute("pragma user_version = 1")
     with pytest.raises(SchemaError) as refused:
         SQLiteStore(tmp_path / "old.sqlite")
-    lines.append(str(refused.value))
+    lines += [str(refused.value), str(refused_older_index(tmp_path / "index", monkeypatch))]
     assert not [line for line in lines if words.search(line) or WORDS.search(line)], lines
 
 

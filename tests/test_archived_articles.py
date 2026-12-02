@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 from test_archive_command import CURATOR, carry
-from test_runner import NOTES, cited
+from test_runner import NOTES, ON, cited
 from test_runner import WEEKLY as WEEKLY_KEY
 
 from cerebro import Cerebro, Record, cli
@@ -38,7 +38,8 @@ class Weekly:
             pass_first_run(workspace.store, "2026-11-01T09:00:00Z")  # past its first run: a pass reads all it declares
 
     def open(self) -> Cerebro:
-        return Cerebro(self.root, extraction=self.extraction, connectors=[self.notes], agent_run=self.run)
+        return Cerebro(self.root, extraction=self.extraction, connectors=[self.notes], agent_run=self.run,
+                       clock=lambda: ON)
 
     def pass_(self):  # type: ignore[no-untyped-def]
         with self.open() as workspace:
