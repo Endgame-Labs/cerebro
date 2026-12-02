@@ -511,11 +511,11 @@ def test_a_script_and_a_sql_line_are_masked_of_every_secret_the_store_holds_read
 
 def test_a_kept_record_is_masked_of_every_secret_the_store_holds_before_it_is_kept(tmp_path: Path) -> None:
     from cerebro.caller import Caller
-    from cerebro.fakes import notes_app
+    from cerebro.fakes import items_app
 
     with open_workspace(make_workspace(tmp_path), secrets=FakeSecrets({"github": "ghp_unread_123456"}),
-                    apps=[notes_app()]) as workspace:
-        kept = workspace.handle.keep(Caller("you", "person"), "note", "pasted ghp_unread_123456 here",
-                                 {"collection": "notes", "title": "ghp_unread_123456"})
+                    apps=[items_app()]) as workspace:
+        kept = workspace.handle.keep(Caller("you", "person"), "item", "pasted ghp_unread_123456 here",
+                                 {"collection": "items", "title": "ghp_unread_123456"})
         stored = workspace.store.record(kept.id)
     assert stored.body == "pasted [secret] here" and stored.fields["title"] == "[secret]"
