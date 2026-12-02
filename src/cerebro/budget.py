@@ -33,8 +33,9 @@ touch the ledger, so they keep working. A model with no known price is refused w
 would count $0; with no cap it runs and is kept at $0, marked unpriced. The time is always an argument: nothing here
 reads the clock.
 
-A caller may approve one run it names past the day's compilation cap, `overage`: its compilation calls start past that
-cap, are kept in the ledger as any call is, and stop at its agent's own budget. Nothing else is approved by it.
+A caller may approve one article's run past the day's compilation cap, `overage`: the model calls of each agent in it
+start past that cap, are kept in the ledger as any call is, and stop at that agent's own budget. A judge's call, a
+`Held` one, and every other layer stay held to their caps.
 """
 
 from __future__ import annotations
@@ -93,6 +94,7 @@ __all__ = [
     "stopping",
     "under",
     "waits_for",
+    "ways_past",
 ]
 
 LAYERS = ("extraction", "compilation", "evaluation", "rerank")
@@ -115,7 +117,12 @@ class BudgetError(CerebroError, ValueError):
 
 
 class BudgetSpent(CerebroError):
-    """A layer's spend for the day has reached its cap. Its calls wait for the next day."""
+    """A layer's spend for the day has reached its cap. Its calls wait for the next day. `layer` is the cap's, when the
+    ledger refused the call."""
+
+    def __init__(self, message: str = "", layer: str = ""):
+        super().__init__(message)
+        self.layer = layer
 
 
 class CallRefused(BudgetSpent):
@@ -387,13 +394,18 @@ def spent_words(layer: str) -> str:
     return f"the daily {layer} budget is spent"
 
 
-def waits_for(error: BaseException | None, layer: str, named: bool = False) -> str:
-    """Why work `error` refused waits: what a host refused, else the daily cap of `layer`, with the two ways past it
-    for a run a caller `named`."""
-    if isinstance(error, CallRefused):
-        return error.said
-    return spent_words(layer) + (f": raise budget.{layer}_daily_usd, or approve this run's overage with "
-                                 "--approve-overage" if named else "")
+def waits_for(error: BaseException | None, layer: str) -> str:
+    """Why work `error` refused waits: what a host refused, else the daily cap it met, or of `layer`."""
+    return error.said if isinstance(error, CallRefused) else spent_words(getattr(error, "layer", "") or layer)
+
+
+def ways_past(error: BaseException | None, command: str) -> str:
+    """For a run a person named that the daily compilation cap held, by `error`, the ways past it: raise the cap, or
+    approve one article's run with `command`, which names one article. Empty for any other refusal."""
+    if getattr(error, "layer", "") != "compilation":
+        return ""
+    return (f"{spent_words('compilation')}: raise budget.compilation_daily_usd, or approve one article's run past it "
+            f"with {command} --approve-overage")
 
 
 def stop_line(reached: Mapping[str, Any], zone: tzinfo) -> str:
@@ -536,7 +548,8 @@ class Ledger:
                                 "it while a daily cap is set: pick a priced model, or remove the cap")
         if (spent := self.spent(at, layer)) >= cap and not (layer == "compilation" and _OVERAGE.get()):
             raise BudgetSpent(f"{layer} spent ${spent:.2f} of its ${cap:g} cap on {day} ({self.zone}): its "
-                              f"model calls wait for {self.day_ends(at):%H:%M %Z}, or raise budget.{layer}_daily_usd")
+                              f"model calls wait for {self.day_ends(at):%H:%M %Z}, or raise budget.{layer}_daily_usd",
+                              layer)
 
     def reached(self, at: datetime) -> list[dict[str, Any]]:
         """Each cap the spend of `at`'s day reached: its setting, its layer, the cap, the sum at the call that reached
@@ -646,7 +659,8 @@ class Held(Decider):
         return out
 
     def again(self) -> None:
-        self.ledger.check(self.layer, self.clock(), self.model)
+        with overage(False):  # a judge's call is held to the cap: an approval is for the agent's own calls alone
+            self.ledger.check(self.layer, self.clock(), self.model)
 
     def spent(self, tokens: Tokens) -> None:
         usd = float(self.ledger.record(self.layer, self.clock(), self.model, tokens, self.run)["usd"])

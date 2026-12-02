@@ -792,7 +792,8 @@ def test_the_lines_said_of_work_a_daily_cap_kept_from_starting_say_no_section_br
         tmp_path: Path, monkeypatch: Any) -> None:
     """Each of these lines a person sees, as it prints: an article's line when a part did not run for want of a
     price, the `waiting` line and stop line of `agents run`, `status`'s line of what the day spent, `serve`'s line
-    when calls resume, and the refusals of `--approve-overage` for a curator and for compile with no article."""
+    when calls resume, the line of the ways past the cap, the refusals of `--approve-overage` for a curator, for
+    compile with no article, and for more than one article, and the note of an approved run past the cap."""
     from datetime import timedelta
 
     from test_pass_at_cap import DAY, PART, Logged, collection, composed, opener
@@ -818,6 +819,7 @@ def test_the_lines_said_of_work_a_daily_cap_kept_from_starting_say_no_section_br
     seen += waits.cli(monkeypatch, "compile", "--dry-run", "--approve-overage").output.splitlines()
     seen += waits.cli(monkeypatch, "agents", "run", "things/article", "--approve-overage").output.splitlines()
     seen += waits.cli(monkeypatch, "compile", "--article", "things", "--approve-overage").output.splitlines()
+    seen += waits.cli(monkeypatch, "compile", "--article", "things/b", "--approve-overage").output.splitlines()
     said: list[str] = []
     monkeypatch.setattr(cli, "_echo", lambda message="", **kw: said.append(str(message)))
     workspace = waits.open()
@@ -827,12 +829,12 @@ def test_the_lines_said_of_work_a_daily_cap_kept_from_starting_say_no_section_br
     printed(workspace.run_once(scheduled=True))
     seen += said
     for wording in ("UnpricedModel: fireworks model made-up-7 has no known price",
-                    ("waiting  things/b: the daily compilation budget is spent: raise budget.compilation_daily_usd, or "
-                     "approve this run's overage with --approve-overage"), "Daily budgets reset at",
-                    "so model calls resume", "--approve-overage approves a writer's run, and things/curator is a curator",
-                    "--approve-overage approves the run --article names",
-                    "--approve-overage approves one named article's run: give the article",
-                    "--approve-overage approves one named article's run: give one article"):
+                    "waiting  things/b: the daily compilation budget is spent", "Daily budgets reset at",
+                    "so model calls resume", "approve one article's run past it with cerebro agents run",
+                    "things/curator is a curator", "--approve-overage approves the run --article names",
+                    "--approve-overage approves one article's run: give one article, as cerebro agents run",
+                    "--approve-overage approves one article's run: give one article, as cerebro compile",
+                    "past the daily compilation budget the decision model is asked nothing"):
         assert any(wording in line for line in seen), (wording, seen)
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 

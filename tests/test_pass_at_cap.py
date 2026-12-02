@@ -422,7 +422,7 @@ def test_the_article_written_last_still_waits_at_the_cap_in_path_order(
     monkeypatch.setattr(space, "open", opener(space, Runs(space, cross_at=1)))
     lines = space.cli(monkeypatch, "agents", "run", "things/article").output.splitlines()
     assert "wrote    things/a  articles/things/a.md" in lines
-    assert f"waiting  things/c{NAMED}" in lines
+    assert "waiting  things/c: the daily compilation budget is spent" in lines
 
 
 def test_a_new_period_runs_every_article_whatever_waited_in_the_last(tmp_path: Path) -> None:
@@ -502,14 +502,11 @@ def test_agents_run_at_the_cap_lists_what_waits_and_exits_0_after_writing(
     lines = ran.output.splitlines()
     assert ran.exit_code == 0, ran.output
     assert "wrote    things/a  articles/things/a.md" in lines
-    assert f"waiting  things/b{NAMED}" in lines
-    assert f"waiting  things/c{NAMED}" in lines
-    assert lines[-1] == "Daily compilation budget: $60.00 of $50.00 spent at 10:00 UTC. 2 agent runs wait."
-    assert space.cli(monkeypatch, "status").output.splitlines()[0] == lines[-1]
-
-
-NAMED = (": the daily compilation budget is spent: raise budget.compilation_daily_usd, or approve this run's overage "
-         "with --approve-overage")  # why a run a caller named waits at the cap
+    assert "waiting  things/b: the daily compilation budget is spent" in lines
+    assert "waiting  things/c: the daily compilation budget is spent" in lines
+    stop = next(line for line in lines if line.startswith("Daily compilation budget:"))
+    assert stop == "Daily compilation budget: $60.00 of $50.00 spent at 10:00 UTC. 2 agent runs wait."
+    assert space.cli(monkeypatch, "status").output.splitlines()[0] == stop
 
 
 @pytest.mark.parametrize(("command", "whole"), [
@@ -517,46 +514,92 @@ NAMED = (": the daily compilation budget is spent: raise budget.compilation_dail
     (("compile", "--article", "things/a"), ("compile", "--article", "things"))])
 def test_a_named_run_past_the_spent_daily_budget_runs_only_with_approve_overage(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: tuple[str, ...], whole: tuple[str, ...]) -> None:
-    """Without the flag the run is refused, and its line names the flag. The flag approves one named article's run, so
-    a whole collection is refused. With it, the run starts past the cap, and `status` counts it waiting no more."""
+    """A pass at the cap leaves both articles waiting. Without the flag a named run waits too, and one line says the
+    ways past the cap with a command that works. The flag approves one article's run: a whole collection is refused.
+    Once things/a runs, things/b alone still waits, in `status` and for the pass once the cap lifts."""
     space = collection(tmp_path, ("a", "b"))
     run = Logged(space)
     monkeypatch.setattr(space, "open", opener(space, run))
     space.spent("2026-11-19T00:05:00Z", "compilation", 60.0)
+    space.cli(monkeypatch, "serve", "--once", "--plain")
     many = space.cli(monkeypatch, *whole, "--approve-overage")
-    assert many.exit_code == 2 and "--approve-overage approves one named article's run: give " in many.output, many.output
+    assert many.exit_code == 2 and "--approve-overage approves one article's run: give one article" in many.output
     refused = space.cli(monkeypatch, *command)
     assert refused.exit_code == 1 and run.day() == {}, refused.output
-    assert [line for line in refused.output.splitlines() if line.startswith("waiting  things/a")
-            and line.endswith(NAMED)], refused.output
+    assert refused.output.splitlines()[-1] == ("the daily compilation budget is spent: raise "
+                                               "budget.compilation_daily_usd, or approve one article's run past it "
+                                               f"with cerebro {' '.join(command)} --approve-overage")
+    if command[0] == "compile":  # the dry run shows the run the flag approves
+        dry = space.cli(monkeypatch, *command, "--dry-run", "--approve-overage")
+        assert dry.output.startswith("things/a  stale  things/article"), dry.output
     ran = space.cli(monkeypatch, *command, "--approve-overage")
     assert ran.exit_code == 0 and "wrote    things/a  articles/things/a.md" in ran.output.splitlines(), ran.output
-    assert run.day() == {"things/a": 1}
-    assert space.cli(monkeypatch, "status").output.splitlines()[0] == (
-        "Daily compilation budget: $60.00 of $50.00 spent at 00:05 UTC. Compilation calls resume at 00:00 UTC.")
+    assert space.cli(monkeypatch, "status").output.splitlines()[0].endswith(" 1 agent run waits.")
+    space.settings("budget: { compilation_daily_usd: 5000 }\ncompile: { concurrency: 1 }\n")
+    space.clock.at = DAY + timedelta(minutes=30)
+    opener(space, run)().run_once()
+    assert run.day() == {"things/a": 1, "things/b": 1}
 
 
 def test_a_pass_and_a_curator_never_take_approve_overage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A curator's run by hand refuses the flag, and a pass after a run it approved still waits at the cap."""
+    """A curator's run by hand refuses the flag and runs nothing, and a pass in the same process after a run the flag
+    approved still holds its daily curator and its writer at the cap."""
     space = collection(tmp_path, ("a", "b"))
     (space.root / "agents" / "things" / "curator.md").write_text(
-        "---\nheartbeat: [manual]\n---\n\nAdmit what the facts name.\n")
+        "---\nheartbeat: [daily]\n---\n\nAdmit what the facts name.\n")
     run = Logged(space)
     monkeypatch.setattr(space, "open", opener(space, run))
     space.spent("2026-11-19T00:05:00Z", "compilation", 60.0)
     curated = space.cli(monkeypatch, "agents", "run", "things/curator", "--approve-overage")
-    assert curated.exit_code == 1 and "--approve-overage approves a writer's run, and things/curator is a curator: " \
-        "run it without the flag, or raise budget.compilation_daily_usd" in curated.output, curated.output
+    assert curated.exit_code == 1 and "things/curator is a curator" in curated.output and not run.by, curated.output
     assert space.cli(monkeypatch, "compile", "--article", "things/a", "--approve-overage").exit_code == 0
     passed = space.cli(monkeypatch, "serve", "--once", "--plain")
-    assert run.day() == {"things/a": 1}, passed.output
-    assert "Daily compilation budget: $60.00 of $50.00 spent at 00:05 UTC. 2 agent runs wait." in passed.output
+    assert run.day() == {"things/a": 1} and "agent runs wait." in passed.output, passed.output
+
+
+def test_an_approved_run_asks_its_judges_nothing_past_the_cap_and_says_so(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The flag approves the writer's own model calls alone. The keep judge and grounding's judge are held to the cap:
+    neither is asked, the article lands with its sentences unscored, and the run's lines say why."""
+    from cerebro.fakes import FakeDecider
+
+    space = collection(tmp_path, ("a", "b"))
+    (space.root / "agents" / "things" / "article.md").write_text(ARTICLE.replace(
+        "source: things }\n", "source: things }\n  - articles: [things]\n    text_only: true\n"
+                              "    keep: \"what matters\"\n"))
+    judge = FakeDecider()
+    monkeypatch.setattr(space, "open", lambda folder=None: Cerebro(
+        space.root, store=space.store, extraction=space.extraction, connectors=[space.things], clock=space.clock,
+        secrets=FakeSecrets(KEYS | {"typesafe": "fake-key-2"}), agent_run=ScriptedRun(cited), decider=judge))
+    space.spent("2026-11-19T00:05:00Z", "compilation", 60.0)
+    ran = space.cli(monkeypatch, "agents", "run", "things/article", "things/a", "--approve-overage")
+    lines = ran.output.splitlines()
+    assert ran.exit_code == 0 and judge.asked == [] and "wrote    things/a  articles/things/a.md" in lines, ran.output
+    assert "grounding things/article on things/a: left 1 sentence unscored" in lines
+    assert [line for line in lines if line.startswith("note     past the daily compilation budget")], ran.output
+
+
+def test_an_approved_run_still_waits_at_the_extraction_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The flag approves the compilation cap alone: a run whose `matching:` line searches the facts waits at the
+    extraction cap, and its line names that cap and no flag."""
+    space = collection(tmp_path, ("a", "b"), settings="budget: { compilation_daily_usd: 50, extraction_daily_usd: 50 }"
+                                                     "\ncompile: { concurrency: 1 }\n")
+    (space.root / "agents" / "things" / "article.md").write_text(ARTICLE.replace(
+        "source: things }\n", "source: things }\n  - facts: { matching: \"thing\" }\n"))
+    run = Logged(space)
+    monkeypatch.setattr(space, "open", opener(space, run))
+    space.spent("2026-11-19T00:05:00Z", "compilation", 60.0)
+    space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
+    ran = space.cli(monkeypatch, "agents", "run", "things/article", "things/a", "--approve-overage")
+    assert "waiting  things/a: the daily extraction budget is spent" in ran.output.splitlines(), ran.output
+    assert "--approve-overage" not in ran.output and run.day() == {}, ran.output
 
 
 def test_an_approved_run_stops_at_its_agents_own_budget_and_status_shows_what_it_spent(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The run's one reply holds more than its budget of tokens: no second request starts, it fails for its own
-    budget, and `status` shows the day's spend past the cap."""
+    """A writer of a collection that holds one article runs on it alone, so the flag takes it with no article named.
+    The run's one reply holds more than its budget of tokens: no second request starts, it fails for its own budget,
+    and `status` shows the day's spend past the cap, on its first line too."""
     from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
     from pydantic_ai.models.function import AgentInfo, FunctionModel
     from pydantic_ai.usage import RequestUsage
@@ -573,10 +616,12 @@ def test_an_approved_run_stops_at_its_agents_own_budget_and_status_shows_what_it
     space = collection(tmp_path, ("a",))
     space.spent("2026-11-19T00:05:00Z", "compilation", 60.0)
     monkeypatch.setattr(space, "open", opener(space, PydanticRun(FunctionModel(spend))))  # type: ignore[arg-type]
-    ran = space.cli(monkeypatch, "agents", "run", "things/article", "things/a", "--approve-overage")
+    ran = space.cli(monkeypatch, "agents", "run", "things/article", "--approve-overage")
     assert len(asked) == 1 and "spent its own budget, not a daily cap" in ran.output, ran.output
-    spent = next(line for line in space.cli(monkeypatch, "status").output.splitlines() if line.startswith("spent"))
+    shown = space.cli(monkeypatch, "status").output.splitlines()
+    spent = next(line for line in shown if line.startswith("spent"))
     assert float(re.search(r"compilation \$([\d.]+) of \$50\.00", spent).group(1)) > 60, spent  # type: ignore[union-attr]
+    assert float(re.search(r"^Daily compilation budget: \$([\d.]+) of", shown[0]).group(1)) > 60, shown[0]  # type: ignore[union-attr]
 
 
 COMPOSER = "---\nsubagents: [risks, people]\n---\n\nA note on one thing.\n\n# Composing\n\nJoin the drafts.\n"
@@ -884,7 +929,9 @@ def test_a_run_by_hand_the_cap_cut_short_lands_nothing_and_finishes_in_its_perio
     run.cross_at = run.n + 1  # risks on things/a reaches the cap: the rest waits
     monkeypatch.setattr(space, "open", opener(space, run))
     ran = space.cli(monkeypatch, "agents", "run", "things/article")
-    assert ran.exit_code == 0 and f"waiting  things/a{NAMED}" in ran.output.splitlines()
+    lines = ran.output.splitlines()
+    assert ran.exit_code == 0 and "waiting  things/a: the daily compilation budget is spent" in lines
+    assert lines[-1].endswith("cerebro agents run things/article things/a --approve-overage"), ran.output
     assert "next pass" not in ran.output, ran.output
     if word == "manual":  # the flag approves one named article's run at a time
         for name in "ab":
@@ -1050,7 +1097,7 @@ def test_a_run_by_hand_that_left_a_part_unfinished_leaves_its_period_owed(
     ran = space.cli(monkeypatch, "agents", "run", "things/article")
     monkeypatch.setattr(compile_module, "run_agent", real)
     lines = ran.output.splitlines()
-    said = {"cap": f"waiting  things/b{NAMED}",
+    said = {"cap": "waiting  things/b: the daily compilation budget is spent",
             "failed": "failed   things/article on things/b: a subagent's run failed, so nothing of the article's run "
                       "lands: things/subagents/risks: run run_x failed: the provider broke"}[case]
     assert said in lines, ran.output
@@ -1074,9 +1121,9 @@ def test_a_run_by_hand_is_recorded_before_it_gives_back_its_lease(
     real = runner.ran_by_hand
     seen: list[list[str]] = []
 
-    def window(workspace: Any, agent: Any, began: Any) -> None:
+    def window(workspace: Any, agent: Any, began: Any, article: str) -> None:
         seen.append(opened().run_once(scheduled=True).compiled)  # another process's pass, in that moment
-        real(workspace, agent, began)
+        real(workspace, agent, began, article)
 
     monkeypatch.setattr(cli, "ran_by_hand", window)
     space.clock.at = DAY + timedelta(minutes=5)

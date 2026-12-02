@@ -2500,23 +2500,34 @@ def left_by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Any, 
             result.failed[key] = f"run {run.id} {run.status}{note}"
 
 
-def ran_by_hand(workspace: Cerebro, agent: Agent, began: datetime) -> None:
-    """Keep a person's whole run of a writer, every article of it written, as its period's run: its period is spent and
-    nothing is left pending, nor counted as waiting for a daily cap. A run by hand that failed or left work waiting
-    records nothing, so what its schedule owes stays owed."""
-    words = [word for word in agent.heartbeat if word in SCHEDULES]
-    _ran(workspace, agent, words[0] if words else None, None, False, began)
-    _keep_stop(workspace, PassResult(), runs=True, writer={agent.id, *agent.subagent_ids})
+def ran_by_hand(workspace: Cerebro, agent: Agent, began: datetime, article: str = "") -> None:
+    """Keep a person's run of a writer that left nothing unfinished, so none of the runs it finished counts as waiting
+    for a daily cap. Its whole run, with no `article`, is its period's run: its period is spent and nothing is left
+    pending. A run on one `article` of its collection takes that article alone off what its owed period runs, so the
+    period runs the rest, and is spent once none is left. A run by hand that failed or left work waiting records
+    nothing, so what its schedule owes stays owed."""
+    beat, zone = _beat(workspace, agent), zone_of(workspace.settings)
+    if not article:
+        _ran(workspace, agent, next((word for word in agent.heartbeat if word in SCHEDULES), None), None, False, began)
+    elif word := _wake(agent, beat, False, workspace.clock(), zone)[0]:  # its period is owed
+        owed = _left(workspace, agent, word)
+        rest = {id: how for id, how in (dict.fromkeys(targets(agent, workspace.lookup), "whole") if owed is None
+                                        else owed).items() if id != article}
+        beat.pending = {"period": stamp(_period(word, began.astimezone(zone))[0]), "articles": rest} if rest else None
+        beat.scheduled, beat.retried = (beat.scheduled, beat.retried) if rest else (stamp(began), None)
+        workspace.store.set_state(f"heartbeat:{agent.id}", asdict(beat))
+    _keep_stop(workspace, PassResult(), runs=True, writer={agent.id, *agent.subagent_ids}, article=article)
 
 
-def waits_by_hand(workspace: Cerebro, error: BaseException, runs: list[str]) -> tuple[str, list[str]]:
+def waits_by_hand(workspace: Cerebro, error: BaseException, runs: list[str], article: str = "") -> tuple[str, list[str]]:
     """For a run by hand that a daily cap stopped: why `runs`, the agent runs it did not start, wait, and the stop
-    lines, kept for `status` as a pass keeps them, its records left as they stand."""
+    lines, kept for `status` as a pass keeps them, its records left as they stand. A run on one `article` keeps the
+    other articles' waiting runs as they stand."""
     result = PassResult()
-    _paused(workspace, "compilation", result, error)
+    _paused(workspace, getattr(error, "layer", "") or "compilation", result, error)
     result.waiting_runs = runs
-    _keep_stop(workspace, result, runs=True, writer={run.split(" on ")[0] for run in runs})
-    return waits_for(error, "compilation", named=True), [*map(str, workspace.gateway.stopped.values()), *result.stops]
+    _keep_stop(workspace, result, runs=True, writer={run.split(" on ")[0] for run in runs}, article=article)
+    return waits_for(error, "compilation"), [*map(str, workspace.gateway.stopped.values()), *result.stops]
 
 
 # -- daily caps: what waits for one is no failure ------------------------------------------------------------------
@@ -2566,7 +2577,8 @@ def _waits(result: PassResult, kept: str, id: str) -> None:
     result.waiting.setdefault(kept, []).append(id)  # each record comes once in a pass
 
 
-def _keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: set[str] | None = None) -> None:
+def _keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: set[str] | None = None,
+               article: str = "") -> None:
     """Keep, for `status`, what waits for a daily cap, and give the pass its stop lines: for each cap whose refusal held
     work of this pass, at the crossing the first refusal met, the counts of what waits under it: every record on a retry
     list that waits for the cap, and with `runs`, the agent runs this pass did not start. Each cap holds one kind of
@@ -2575,7 +2587,8 @@ def _keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: se
     replaces the one kept, and `status` shows a count while its cap stands reached on that day. A record that waits
     is kept by id, and one whose last try truly failed before the cap stopped it is kept as such, so `status` names it
     as failed still. The agent runs that wait are kept by key too: a pass that ran agents takes its own, and a run by
-    hand of `writer`, the agents of one writer, takes its own for them and keeps every other writer's."""
+    hand of `writer`, the agents of one writer, takes its own for them, on its one `article` when it names one, and
+    keeps every other."""
     zone = workspace.ledger.zone
     layer_of = {"records": "extraction", "agent_runs": "compilation"}
     with workspace.store.exclusive():
@@ -2590,7 +2603,8 @@ def _keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: se
             waiting[key] = ids
             failed[key] = [id for id in ids if id in before and id not in hidden]  # failed before the cap held it
         old_runs = [str(key) for key in kept.get("runs") or []]
-        runs_waiting = ([key for key in old_runs if key.split(" on ")[0] not in writer] + result.waiting_runs
+        runs_waiting = ([key for key in old_runs if key.split(" on ")[0] not in writer
+                         or article and key.split(" on ")[-1] != article] + result.waiting_runs
                         if writer is not None else result.waiting_runs if runs else old_runs)
         counts = {"records": sum(len(ids) for ids in waiting.values()) + sum(unread.values()),
                   "agent_runs": len(runs_waiting)}

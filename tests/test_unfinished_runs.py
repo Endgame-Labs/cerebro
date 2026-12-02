@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_pass_at_cap import DAY, NAMED, Logged, Workspace, collection, composed, opener
+from test_pass_at_cap import DAY, Logged, Workspace, collection, composed, opener
 
 import cerebro.compile as compile_module
 from cerebro import cli
@@ -209,10 +209,11 @@ def test_agents_run_cut_by_the_cap_mid_run_waits_says_the_stop_and_exits_0(
     ran = space.cli(monkeypatch, "agents", "run", COMPOSER)
     lines = ran.output.splitlines()
     assert ran.exit_code == 0, ran.output
-    assert f"waiting  things/b{NAMED}" in lines
-    assert f"waiting  things/article on things/a{NAMED}" in lines
-    assert lines[-1] == "Daily compilation budget: $60.00 of $50.00 spent at 11:00 UTC. 3 agent runs wait."
-    assert space.cli(monkeypatch, "status").output.splitlines()[0] == lines[-1]
+    assert "waiting  things/b: the daily compilation budget is spent" in lines
+    assert "waiting  things/article on things/a: the daily compilation budget is spent" in lines
+    stop = next(line for line in lines if line.startswith("Daily compilation budget:"))
+    assert stop == "Daily compilation budget: $60.00 of $50.00 spent at 11:00 UTC. 3 agent runs wait."
+    assert space.cli(monkeypatch, "status").output.splitlines()[0] == stop
 
 
 @pytest.mark.parametrize("text", [False, True])
@@ -420,7 +421,7 @@ def test_compile_article_at_the_cap_between_parts_lands_nothing_and_says_its_art
     run.cross_at = run.n + 1  # risks runs and reaches the cap, so people does not start
     monkeypatch.setattr(space, "open", opener(space, run))
     ran = space.cli(monkeypatch, "compile", "--article", "things/a")
-    assert ran.output.splitlines()[0] == f"waiting  things/a  {COMPOSER}{NAMED}"
+    assert ran.output.splitlines()[0] == f"waiting  things/a  {COMPOSER}: the daily compilation budget is spent"
     assert space.store.article("things/a").compilations == before  # nothing of its run lands
 
 

@@ -40,7 +40,7 @@ from . import review as reviewing
 from . import trust as trusting
 from .agent import Agent, refusal_of, refused_ids
 from .app import Cerebro, PassResult
-from .budget import BudgetSpent, UnpricedModel, overage, spend_digits, waits_for
+from .budget import BudgetSpent, UnpricedModel, overage, spend_digits, waits_for, ways_past
 from .caller import KIND_WORDS, Caller
 from .compile import Compiled, fixed, keep_grounding, left_alone, made_safe, out_of_working_set, targets
 from .connector import one_line
@@ -67,6 +67,8 @@ __all__ = ["main", "open_workspace"]
 
 YOU = Caller("you", "person")
 INTERVAL = 30  # seconds between passes under serve, unless settings.yaml says serve: { interval }
+APPROVE = ("Approve one article's run past today's compilation budget. An article built from parts is one run, and "
+           "each agent in it still stops at its own budget.")
 JOIN = 8.0  # seconds from a stop's signal to the end of its wait for the pass under way: what is left of a supervisor's 10 ends it
 
 
@@ -1287,8 +1289,7 @@ def agents_new(id: str, root: Path | None) -> None:
 @click.option("--show-prompt", "show_prompt", is_flag=True,
               help="Print the prompt and evidence a run starts from, and call no model.")
 @click.option("--approve-overage", "approve_overage", is_flag=True,
-              help="Approve the run on the one article it names past today's compilation budget. It still stops at "
-                   "its own budget.")
+              help=APPROVE)
 @_refusing
 def agents_run(id: str, article: str | None, root: Path | None, show_prompt: bool, approve_overage: bool) -> None:
     """Run one agent now, as a pass's scheduled run does: a curator on its collection, a writer on each article it
@@ -1306,8 +1307,9 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
         if agent.role == "curator" and article:
             raise click.ClickException(f"{id} runs on its collection, not on one article: give no article")
         if agent.role == "curator" and approve_overage:
-            raise click.ClickException(f"--approve-overage approves a writer's run, and {id} is a curator: run it "
-                                       "without the flag, or raise budget.compilation_daily_usd")
+            raise click.ClickException(f"--approve-overage approves one article's run, and {id} is a curator, which "
+                                       "the daily compilation budget holds: it runs once the budget resets at "
+                                       "midnight, or raise budget.compilation_daily_usd")
         if agent.role == "curator":
             from . import first_run
 
@@ -1339,9 +1341,6 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
         lists = workspace.agent(agent.composers[0]) if agent.role == "subagent" and agent.composers else None
         only = agent.id if lists is not None else ""  # it runs alone, inside the run of the agent that lists it
         lists = lists or agent
-        if approve_overage and not article and not fixed(lists):
-            raise click.UsageError(f"--approve-overage approves one named article's run: give the article, as cerebro "
-                                   f"agents run {id} <article> --approve-overage")
         articles = sorted(targets(lists, workspace.lookup))
         if article:
             try:
@@ -1355,6 +1354,9 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
         if not articles:
             raise click.ClickException(f"{agent.target} holds no article yet for {id} to write: its curator admits "
                                        "them, or run cerebro agents run on that curator")
+        if approve_overage:
+            _one_article(len(articles), f"cerebro agents run {id} <article>")
+        one = articles[0] if article and not fixed(lists) else ""  # the one article of its collection it ran on
         with workspace.hold(lists), overage(approve_overage):
             workspace.ready_by_hand(lists, articles)
             from .app import MissingModelKey
@@ -1404,15 +1406,20 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
                     failed[article_id] = next(iter(new.values()))  # a part failed and the article stands: its line says it
             for told, why in left.failed.items():
                 _echo(f"failed   {told}: {why}")
+            _judges_held(workspace, approve_overage)
             if stopped is None and not only and not failed and not skipped and not left.waiting_runs:
-                ran_by_hand(workspace, lists, began)  # its whole job done, so a run by hand counts as its period's run
+                ran_by_hand(workspace, lists, began, one)  # its job done: what it ran waits no more
             if stopped is not None or left.waiting_runs:
-                why, stops = waits_by_hand(workspace, stopped or BudgetSpent(left.stopped["compilation"]),
-                                           [f"{lists.id} on {article_id}" for article_id in waiting] + left.waiting_runs)
+                error = stopped or BudgetSpent(left.stopped["compilation"], "compilation")
+                why, stops = waits_by_hand(workspace, error, [f"{lists.id} on {article_id}" for article_id in waiting]
+                                           + left.waiting_runs, one)
                 for told in [*waiting, *left.waiting_runs]:
                     _echo(f"waiting  {told}: {why}")
                 for line in stops:
                     _echo(line)
+                first = [*waiting, *left.waiting_runs][0].split(" on ")[-1]
+                if past := ways_past(error, f"cerebro agents run {id} {first}"):
+                    _echo(past)
             if len(articles) == 1 and failed.get(articles[0]):
                 raise click.ClickException(f"{lists.id}: {failed[articles[0]]}")
             if failed:
@@ -1755,8 +1762,7 @@ def archive(articles: tuple[str, ...], root: Path | None) -> None:
               help="Print what compile --article would do on the one named, or with no --article what the next pass, "
                    "serve --once, would run, and run and write nothing.")
 @click.option("--approve-overage", "approve_overage", is_flag=True,
-              help="Approve the run on the one article --article names past today's compilation budget. It still "
-                   "stops at its agent's own budget.")
+              help=APPROVE)
 @_refusing
 def compile(article: str | None, root: Path | None, dry_run: bool, approve_overage: bool) -> None:
     """Rebuild one article now, every part of it, whether or not what it reads moved, or each article of a collection.
@@ -1766,13 +1772,19 @@ def compile(article: str | None, root: Path | None, dry_run: bool, approve_overa
                                "collection's folder")
     if approve_overage and not article:
         raise click.UsageError("--approve-overage approves the run --article names: give --article")
+
+    def approved(picked: Any) -> None:
+        if approve_overage:
+            _one_article(sum(len(ids) for _, ids in picked.jobs),
+                         f"cerebro compile --article {str(article).removeprefix('articles/').strip('/')}/<name>")
+
     if dry_run:
         with open_workspace(root) as workspace, overage(approve_overage):
             if article and (why := _out_of_working_set(workspace, article)):
                 _echo(f"Nothing to run. {why}.")  # as compile --article says it
                 return
-            if approve_overage:
-                _one_article(preview.chosen(workspace, workspace.lookup, article or ""), article or "")
+            if article:
+                approved(preview.chosen(workspace, workspace.lookup, article))
             refused, report = _refused_files(workspace, lambda: preview.stale(workspace, article or ""), said=not article)
         for line in preview.stale_lines(report):
             _echo(line)
@@ -1785,8 +1797,7 @@ def compile(article: str | None, root: Path | None, dry_run: bool, approve_overa
             _echo(f"Nothing to run. {why}.")  # said before a key is asked for, since no model would run
             return
         refused, picked = _refused_files(workspace, lambda: preview.chosen(workspace, workspace.lookup, article))
-        if approve_overage:
-            _one_article(picked, article)
+        approved(picked)
         for agent, _ in picked.jobs:  # a missing key refuses the whole command in one line, before any run
             workspace.need_key(agent)
         counts = dict.fromkeys(("written", "ran", "fresh", "failed", "waiting", "alone"), 0)
@@ -1808,32 +1819,41 @@ def compile(article: str | None, root: Path | None, dry_run: bool, approve_overa
                         counts[_by_hand_failed(workspace, agent, article_id, error)] += 1
                         continue
                     except BudgetSpent as error:  # the cap refused its model call: it waits
-                        counts[_capped(workspace, agent, article_id, waits_for(error, "compilation", named=True),
-                                       preview.said(workspace, error), capped)] += 1
+                        counts[_capped(workspace, agent, article_id, error, preview.said(workspace, error), capped)] += 1
                         continue
                     except Exception as error:  # noqa: BLE001
                         counts[_by_hand_failed(workspace, agent, article_id, error)] += 1
                         continue
-                    counts[_by_hand(workspace, agent, article_id, compiled, capped)] += 1
+                    if (done := _by_hand(workspace, agent, article_id, compiled, capped)) == "written":
+                        ran_by_hand(workspace, agent, workspace.clock(), article_id)  # it waits no more
+                    counts[done] += 1
                     paid = paid or compiled.article is not None or any(run.id for run in compiled.runs)
+        _judges_held(workspace, approve_overage)
         for id in picked.archived:
             _echo(f"{id} is archived, left alone")
         if picked.collection:
             ran = f"{counts['ran']} ran and wrote nothing, " if counts["ran"] else ""
             waits = f", {counts['waiting']} waiting" if counts["waiting"] else ""
             _echo(f"{counts['written']} written, {ran}{counts['fresh']} fresh, {counts['failed']} failed{waits}.")
-        if capped:
-            _echo(capped[0])
+        for line in capped:
+            _echo(line)
         _failed_runs(counts["failed"], len(refused))
         if capped and not paid:  # nothing was done: the cap is the fix, and the command failed
             raise SystemExit(1)
 
 
-def _one_article(picked: Any, named: str) -> None:
-    """Refuse `--approve-overage` on a compile that names more than one article: it approves one run each time."""
-    if sum(len(articles) for _, articles in picked.jobs) > 1:
-        raise click.UsageError("--approve-overage approves one named article's run: give one article, as cerebro "
-                               f"compile --article {named.removeprefix('articles/').strip('/')}/<name> --approve-overage")
+def _judges_held(workspace: Cerebro, approved: bool) -> None:
+    """Say, once an approved run went past the daily compilation cap, what its decision model's checks did there."""
+    if approved and any(cap["layer"] == "compilation" for cap in workspace.ledger.reached(workspace.clock())):
+        _echo("note     past the daily compilation budget the decision model is asked nothing: grounding leaves the "
+              "run's sentences unscored, and a keep line loads its passages as if it had no keep")
+
+
+def _one_article(count: int, example: str) -> None:
+    """Refuse `--approve-overage` on a run of `count` articles past one: it approves one article's run each time."""
+    if count > 1:
+        raise click.UsageError(f"--approve-overage approves one article's run: give one article, as {example} "
+                               "--approve-overage")
 
 
 def _out_of_working_set(workspace: Cerebro, named: str) -> str:
@@ -1868,12 +1888,13 @@ def _failed_runs(failed: int, refused: int) -> None:
                                    "above")
 
 
-def _capped(workspace: Cerebro, agent: Agent, article: str, why: str, line: str, capped: list[str]) -> str:
-    """Print that a daily cap or a host's refusal stopped one run of `compile --article`, with `why`, keep the stop's
-    own `line` to say once after the runs, and count it waiting."""
-    _echo(f"waiting  {article}  {agent.id}: {why}")
+def _capped(workspace: Cerebro, agent: Agent, article: str, error: BaseException | None, line: str,
+            capped: list[str]) -> str:
+    """Print that a daily cap or a host's refusal, `error`, stopped one run of `compile --article`, keep the stop's
+    own `line` and the ways past the cap to say once after the runs, and count it waiting."""
+    _echo(f"waiting  {article}  {agent.id}: {waits_for(error, 'compilation')}")
     if not capped:
-        capped.append(line)
+        capped += [line, *filter(None, [ways_past(error, f"cerebro compile --article {article}")])]
     return "waiting"
 
 
@@ -1908,8 +1929,7 @@ def _by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Compiled,
     run = compiled.run
     if run is not None and run.status == "budget spent" and not run.id and not isinstance(
             refused := refusal(workspace, run.agent), UnpricedModel):  # a daily cap or a host refused it before it ran
-        return _capped(workspace, agent, article, waits_for(refused, "compilation", named=True),
-                       workspace.mask_every()(" ".join(run.note.split())), capped)
+        return _capped(workspace, agent, article, refused, workspace.mask_every()(" ".join(run.note.split())), capped)
     if run is not None and run.status == WROTE_NOTHING:
         key = agent.id if article == agent.id else f"{agent.id} on {article}"  # as agents run says it
         _echo(f"ran      {key}: wrote nothing: {run.note or 'it handed in nothing'}")
