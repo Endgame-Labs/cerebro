@@ -97,6 +97,14 @@ def test_a_codex_call_that_ran_a_tool_fails_whatever_it_replied(programs: dict[s
         ask(ModelSpec("codex", "gpt-6-luna", retries=0), "s", "p", run=ran, environ=programs)
 
 
+def test_a_claude_reply_that_is_no_json_object_fails_and_counts_what_it_read(programs: dict[str, str]) -> None:
+    told = Tries()
+    with pytest.raises(ProgramError, match="claude gave a reply that is not a JSON object"):
+        ask(ModelSpec("claude-code", "claude-haiku-5-5", retries=0), "s", "p", run=Program("[1, 2]"),
+            environ=programs, tried=told("decision"))
+    assert len(told.spent) == 1
+
+
 def test_a_failed_call_is_tried_again_and_only_a_plans_usage_limit_stops_its_provider_for_the_pass(
         programs: dict[str, str]) -> None:
     gateway = Gateway({}, lambda: __import__("datetime").datetime(2026, 12, 1, 15), __import__("datetime").UTC)
@@ -469,24 +477,49 @@ def test_a_plans_program_runs_four_calls_at_once_and_the_facts_layer_asks_no_mor
 
 
 @pytest.mark.usefixtures("loopback")
-def test_a_bridged_call_a_plan_refused_says_why_and_what_to_do(tmp_path: Path) -> None:
+def test_a_bridged_call_a_plan_refused_says_why_and_what_to_do_each_call_its_own(tmp_path: Path) -> None:
     from cerebro.connector import Record
     from cerebro.facts import ExtractionFailed, FactoidExtraction
     from cerebro.fakes import MemoryStore
 
     def write(system: str, prompt: str, most: int) -> tuple[str, TokenCount]:
-        raise NotSignedIn("/bin/claude is not signed in: run claude, then /login, once")
+        raise NotSignedIn(f"/bin/claude is not signed in for {'alder' if 'Alder' in prompt else 'birch'}")
 
     extraction = FactoidExtraction(tmp_path, CLAUDE, store=MemoryStore(), bridge=Bridge(write, FakeDecider(), Tries()),
                                    decision=CLAUDE)
+    said: dict[str, str] = {}
+
     try:
-        with pytest.raises(ExtractionFailed) as failed:
+        for name in ("alder", "birch"):
+            with pytest.raises(ExtractionFailed) as failed:
+                extraction.extract(Record(id=name, source="notes", revision="1", at="2026-11-16T08:00:00Z",
+                                          body=f"The {name.title()} launch moved to March."))
+            said[name] = str(failed.value)
+    finally:
+        extraction.close()
+    assert said == {name: f"record {name} of notes: /bin/claude is not signed in for {name}; the record is tried "
+                          "again next pass" for name in ("alder", "birch")}
+
+
+def test_a_bridged_call_past_the_cap_is_held_before_it_starts(tmp_path: Path) -> None:
+    from datetime import UTC, datetime
+
+    from cerebro.budget import BudgetSpent, Caps, Ledger
+    from cerebro.connector import Record
+    from cerebro.facts import FactoidExtraction
+    from cerebro.fakes import MemoryStore
+
+    asked: list[str] = []
+    extraction = FactoidExtraction(tmp_path, CLAUDE, store=MemoryStore(), decision=CLAUDE, bridge=Bridge(
+        lambda system, prompt, most: asked.append(prompt) or ('{"facts": []}', TokenCount(10, 1)), FakeDecider(), Tries()))
+    ledger = Ledger(MemoryStore(), Caps(extraction=0.0))
+    try:
+        with pytest.raises(BudgetSpent), ledger.held(CLAUDE, lambda: datetime(2026, 12, 1, tzinfo=UTC), "n1"):
             extraction.extract(Record(id="n1", source="notes", revision="1", at="2026-11-16T08:00:00Z",
                                       body="The launch moved to March."))
     finally:
         extraction.close()
-    assert str(failed.value) == ("record n1 of notes: /bin/claude is not signed in: run claude, then /login, once; the "
-                                 "record is tried again next pass")
+    assert asked == []
 
 
 class _Keychain:

@@ -1264,3 +1264,42 @@ def test_what_each_source_reads_the_preview_and_the_checks_ranges_say_no_section
                                                          {"floor": "2026-09-01", "evidence": "2025-11-30"})), *listed]
     barred = re.compile(r"\b(sections?|brains?|pages?|pin(s|ned)?|bind(s|ing)?|bound)\b", re.IGNORECASE)
     assert not [line for line in lines if barred.search(line)]
+
+
+def test_what_a_workspace_on_a_plan_says_of_its_program_keys_cost_and_limit_says_no_section_brain_or_page(
+        tmp_path: Path, monkeypatch: Any) -> None:
+    import datetime
+    import subprocess
+
+    from test_try_first import Workspace, note
+
+    from cerebro import subscription
+    from cerebro.budget import CallRefused
+    from cerebro.gateway import Gateway
+    from cerebro.models import ModelSpec
+
+    codex = tmp_path / "codex"
+    codex.write_text("#!/bin/sh\nexit 1\n")
+    codex.chmod(0o755)
+    monkeypatch.setenv("CEREBRO_CODEX", str(codex))
+    root = tmp_path / "wiki"
+    made = CliRunner().invoke(main, ["init", str(root), "--provider", "codex", "--timezone", "UTC"])
+    status = CliRunner().invoke(main, ["--workspace", str(root), "status"])
+    secrets = CliRunner().invoke(main, ["--workspace", str(root), "secrets", "set", "codex"], input="x\n")
+    lines = [line for line in made.output.splitlines() + status.output.splitlines() if line.startswith("plan")]
+    lines += [line for line in status.output.splitlines() if "not ready" in line] + secrets.output.splitlines()
+    gateway = Gateway({}, lambda: datetime.datetime(2026, 12, 1, 15, tzinfo=datetime.UTC), datetime.UTC)
+    limited = json.dumps({"type": "turn.failed", "error": {"message": "You've hit your usage limit. Try again later."}})
+    with pytest.raises(subscription.PlanLimited):
+        subscription.ask(ModelSpec("codex", "gpt-6-luna"), "s", "p", route=gateway.route("codex"),
+                         run=lambda argv, **_: subprocess.CompletedProcess(argv, 0, limited, ""))
+    with pytest.raises(CallRefused) as stopped:
+        gateway.check("codex")
+    lines.append(str(stopped.value))
+    for n, settings in enumerate(("{}\n", ("models:\n  extraction: { provider: claude-code, model: claude-haiku-5-5 }\n"
+                                         "  compilation: { provider: claude-code, model: claude-opus-5-5 }\n"))):
+        w = Workspace(tmp_path / f"try{n}", monkeypatch, note("n1", "The launch moved."), settings=settings)
+        lines += [line for line in w.run("compile", "--dry-run").output.splitlines() if line.startswith("estimate")]
+    assert len([line for line in lines if line.startswith("estimate")]) == 2 and len(lines) >= 7, lines
+    for line in lines:
+        assert not WORDS.search(line) and not re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE), line

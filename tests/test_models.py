@@ -383,6 +383,7 @@ def _replying(reply: Any) -> Any:
 
 @pytest.mark.parametrize(("reply", "said"), [
     ('{"answers": [{"id": "q1", "probabilities": [1]}]}', "no probability for each option of q1"),
+    ('{"answers": [{"id": "q1", "probabilities": [1e308, 1e308]}]}', "no probability for each option of q1"),
     ("not json", "not JSON"),
     ("[]", "no answers"),
     ("{}", "no answers"),

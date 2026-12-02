@@ -130,10 +130,13 @@ class JudgeDecider(Decider):
             [str(i) for i in range(len(question.levels))] if isinstance(question, Score) else ["yes", "no"]
         numbers = raw if isinstance(raw, list) and len(raw) == len(names) and all(
             isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0 for v in raw) else None
-        if numbers is None or not math.fsum(numbers):
+        try:
+            total = math.fsum(numbers) if numbers is not None else 0.0
+        except OverflowError:  # each number finite, and their sum past what a float holds
+            total = math.inf
+        if not total or not math.isfinite(total):
             raise DecisionUnread(f"{self.spec.model} gave no probability for each option of {id}: ask again, or "
                                 "report it")
-        total = math.fsum(numbers)
         shares = {name: float(v) / total for name, v in zip(names, numbers)}
         if isinstance(question, YesNo):
             return Answer(yes=shares["yes"])

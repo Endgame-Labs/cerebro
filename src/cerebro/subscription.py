@@ -286,6 +286,8 @@ def _claude(done: subprocess.CompletedProcess[str], structured: bool, env: Mappi
         out = json.loads(done.stdout)
     except ValueError:
         raise ProgramError(f"claude failed: {_said(done.stderr or done.stdout, env)}") from None
+    if not isinstance(out, dict):
+        raise ProgramError("claude gave a reply that is not a JSON object: ask again, or report it")
     if out.get("is_error") or out.get("subtype") not in ("success", None):
         said = _said(str(out.get("result") or out.get("subtype") or done.stderr), env)
         if out.get("api_error") == "usage_limit_reached":

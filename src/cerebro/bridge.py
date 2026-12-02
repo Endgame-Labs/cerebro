@@ -37,7 +37,7 @@ EMBEDDING = "local/hashed"  # the embedding model the bridge serves, as Factoid 
 DIMENSIONS = 512
 _WORD = re.compile(r"\w+", re.UNICODE)
 # Status the bridge answers a failure with: Factoid tries again on 5xx and 429, and fails the call on any other,
-# such as a refusal, which `Bridge.refused` says.
+# such as a refusal, which its line says.
 REFUSED, FAILED = 402, 502
 SECONDS = 150  # a call the bridge makes ends inside the facts layer's own wait of 180 seconds
 
@@ -73,6 +73,10 @@ def _question(wire: dict[str, Any]) -> Question:
     raise CerebroError(f"the facts layer asked a question of type {kind!r}, which the bridge does not take")
 
 
+class Refused(CerebroError):
+    """A call the bridge refused, such as one to a program that is not signed in: its line says why."""
+
+
 class NotServed(LookupError):
     """A path the bridge does not answer."""
 
@@ -81,12 +85,11 @@ class Bridge:
     """The bridge for one workspace: `write` asks its extraction model, and `decider` its decision model. `tried` gives
     what each try of a job's call is told to, `models.Tried`, which counts what the facts layer never sees: a try that
     failed, and each request of a judge. The facts layer checks the cap before each call it sends. It serves on a free
-    port of 127.0.0.1 from its first use until `close`. `token` is the bearer token each request must carry, and
-    `refused` the line of the last call it refused, which the facts layer says in place of the status it read."""
+    port of 127.0.0.1 from its first use until `close`. `token` is the bearer token each request must carry. A call it
+    refused is answered `REFUSED` with the line that says why, which the facts layer raises as `Refused`."""
 
     def __init__(self, write: Write | None, decider: Decider | None, tried: Callable[[str], Tried]):
         self.write, self.decider, self.tried = write, decider, tried
-        self.refused = ""
         self.token = secrets.token_urlsafe(24)
         self._server: ThreadingHTTPServer | None = None
         self._lock = threading.Lock()
@@ -198,7 +201,6 @@ def _handler(bridge: Bridge) -> type[BaseHTTPRequestHandler]:
                 from .subscription import NotSignedIn, PlanLimited, ProgramMissing
 
                 if isinstance(error, (CallRefused, BudgetSpent, PlanLimited, NotSignedIn, ProgramMissing)):
-                    bridge.refused = str(error)
                     self._send(REFUSED, {"error": {"message": str(error)}})
                 else:
                     self._send(FAILED, {"error": {"message": f"{type(error).__name__}: {error}"}})

@@ -52,7 +52,7 @@ from urllib.parse import quote, unquote
 
 import httpx
 
-from .bridge import EMBEDDING, REFUSED
+from .bridge import EMBEDDING, REFUSED, Refused
 from .clock import stamp, system_clock
 from .connector import Record
 from .errors import CerebroError
@@ -843,6 +843,8 @@ class _Bounded(httpx.BaseTransport):
             raise
         if self.gateway is not None:
             self.gateway.refused_at(str(request.url), response.status_code, "facts layer")
+        if inner is self.loopback and response.status_code == REFUSED:  # the bridge's line, raised in this call
+            raise Refused(str(json.loads(response.read())["error"]["message"]))
         if 300 <= response.status_code < 400:  # Factoid would read the redirect's body as the model's answer
             response.close()
             raise ModelUnreachable(f"the facts layer's model at {request.url.host} answered with a redirect (HTTP "
@@ -1124,14 +1126,13 @@ class FactoidExtraction(Extraction):
 
         def failed(error: Exception) -> str:
             said = f"record {record.id} of {record.source}: factoid failed: {error}"
+            if isinstance(error, Refused):
+                return f"record {record.id} of {record.source}: {error}; the record is tried again next pass"
             if _factoids_own(error):
                 # Factoid's error carries its status only in its words, ahead of the reply's: `<model>: HTTP <status>:`
                 http = re.match(r"([^/\s]+)/\S+: HTTP (\d{3}):", str(error))
                 if http is None:
                     return f"{said}: check the extraction model; the record is tried again next pass"
-                if int(http[2]) == REFUSED and self.bridge is not None and self.bridge.refused:
-                    return f"record {record.id} of {record.source}: {self.bridge.refused}; the record is tried again " \
-                           "next pass"
                 via = self.gateway is not None and self.gateway.route(http[1]).base_url
                 advice = advice_for(int(http[2]), None if via else "the extraction model and its key")
                 return f"{said}: {advice.removesuffix(', so try again later')}; the record is tried again next pass"

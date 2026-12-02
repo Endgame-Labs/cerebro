@@ -202,6 +202,7 @@ Claude Desktop starts Cerebro's MCP server itself. Its config file is `~/Library
 
 - **Use full paths.** An app opened from the Dock does not get the shell's `PATH`. Put the full path to `cerebro` in Claude Desktop's config, as `init` prints it. Cerebro looks for `claude` and `codex` on `PATH`, then where their installers put them, as [Workspace](https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/workspace.md#run-everything-on-one-provider) lists. If one is elsewhere, add `"env": {"CEREBRO_CLAUDE": "<full path to claude>"}` to the server's entry.
 - **Claude Code from npm needs `node`,** which an app opened from the Dock may not find, so `claude` does not start. Install Claude Code with its own installer, which needs no `node`, or add `node`'s folder to `PATH` in the server's `env`, such as `"PATH": "/opt/homebrew/bin:/usr/bin:/bin"`.
+- **Codex installs only from npm,** so `codex` needs `node` the same way. Add `node`'s folder to `PATH` in the server's `env`, as above.
 - **Sign in the `claude` program.** On `claude-code`, Cerebro runs the `claude` program, not Claude Desktop. Run `claude` in Terminal, then `/login`, with the account of the plan to spend. `cerebro status` prints a `plan` line until it is signed in.
 - **Keys.** A new workspace on a plan asks the Keychain nothing until it keeps a secret, such as a source's login. Set `CEREBRO_SECRETS_STORE=file` in the server's `env` to keep keys in a file only their user can read.
 
