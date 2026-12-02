@@ -84,9 +84,9 @@ Time zone [Europe/Berlin]:
 -- Model keys --
 
 [1mModel keys[0m
-[38;2;88;114;146mAdd keys for the following model providers to continue. Model selection can also be configured by[0m
-[38;2;88;114;146mediting settings.yaml in your workspace and running cerebro secrets to add the required provider[0m
-[38;2;88;114;146mcredentials.[0m
+[38;2;88;114;146mAdd keys for the following model providers to continue. Cerebro looks for keys in its secrets store[0m
+[38;2;88;114;146mand in this terminal's environment. Model selection can also be configured by editing settings.yaml[0m
+[38;2;88;114;146min your workspace and running cerebro secrets to add the required provider credentials.[0m
 
 [38;2;0;75;162m>[0m [1mFireworks[0m   [38;2;181;69;93m✗[0m [38;2;88;114;146mnot added[0m            [38;2;88;114;146mextraction[0m
   Typesafe    [38;2;4;120;87m✓[0m [38;2;88;114;146min the environment[0m   [38;2;88;114;146mextraction and decision[0m
@@ -102,9 +102,9 @@ Fireworks API key:
 -- Model keys --
 
 [1mModel keys[0m
-[38;2;88;114;146mAdd keys for the following model providers to continue. Model selection can also be configured by[0m
-[38;2;88;114;146mediting settings.yaml in your workspace and running cerebro secrets to add the required provider[0m
-[38;2;88;114;146mcredentials.[0m
+[38;2;88;114;146mAdd keys for the following model providers to continue. Cerebro looks for keys in its secrets store[0m
+[38;2;88;114;146mand in this terminal's environment. Model selection can also be configured by editing settings.yaml[0m
+[38;2;88;114;146min your workspace and running cerebro secrets to add the required provider credentials.[0m
 [38;2;88;114;146m[38;2;4;120;87m✓[0m[38;2;88;114;146m Fireworks connection verified, key added to secrets store[0m
 
 [38;2;0;75;162m>[0m [1mFireworks[0m   [38;2;4;120;87m✓[0m [38;2;88;114;146mconnected[0m            [38;2;88;114;146mextraction[0m
@@ -121,9 +121,9 @@ Anthropic API key:
 -- Model keys --
 
 [1mModel keys[0m
-[38;2;88;114;146mAdd keys for the following model providers to continue. Model selection can also be configured by[0m
-[38;2;88;114;146mediting settings.yaml in your workspace and running cerebro secrets to add the required provider[0m
-[38;2;88;114;146mcredentials.[0m
+[38;2;88;114;146mAdd keys for the following model providers to continue. Cerebro looks for keys in its secrets store[0m
+[38;2;88;114;146mand in this terminal's environment. Model selection can also be configured by editing settings.yaml[0m
+[38;2;88;114;146min your workspace and running cerebro secrets to add the required provider credentials.[0m
 [38;2;88;114;146m[38;2;181;69;93m✗[0m[38;2;88;114;146m Anthropic did not verify: Anthropic answered 401: the key was not accepted[0m
 
   Fireworks   [38;2;4;120;87m✓[0m [38;2;88;114;146mconnected[0m            [38;2;88;114;146mextraction[0m
@@ -140,9 +140,9 @@ Anthropic API key:
 -- Model keys --
 
 [1mModel keys[0m
-[38;2;88;114;146mAdd keys for the following model providers to continue. Model selection can also be configured by[0m
-[38;2;88;114;146mediting settings.yaml in your workspace and running cerebro secrets to add the required provider[0m
-[38;2;88;114;146mcredentials.[0m
+[38;2;88;114;146mAdd keys for the following model providers to continue. Cerebro looks for keys in its secrets store[0m
+[38;2;88;114;146mand in this terminal's environment. Model selection can also be configured by editing settings.yaml[0m
+[38;2;88;114;146min your workspace and running cerebro secrets to add the required provider credentials.[0m
 [38;2;88;114;146m[38;2;4;120;87m✓[0m[38;2;88;114;146m Anthropic connection verified, key added to secrets store[0m
 
   Fireworks   [38;2;4;120;87m✓[0m [38;2;88;114;146mconnected[0m            [38;2;88;114;146mextraction[0m

@@ -554,7 +554,7 @@ class MenuRow:
 class MenuList:
     """What a menu shows: `head` above the rows (a title, then an intro), the rows, and `end`, the title of an action
     row under them after a blank line, which Enter ends the menu on. `open` and `done` are what the legend says Enter
-    and Escape do."""
+    and Escape do. `again` gives the menu as it stands now, read at each key, for rows another command can change."""
 
     rows: Sequence[MenuRow]
     head: Sequence[str] = ()
@@ -562,6 +562,7 @@ class MenuList:
     open: str = "open"
     done: str = "done"
     end_takes: bool = False  # Enter on the end row gives its place, len(rows), apart from Escape
+    again: Callable[[], MenuList] | None = None
 
 
 MENU_DONE = -1
@@ -598,6 +599,9 @@ class Menu:
 
     def press(self, key: Key) -> tuple[bool, bool]:
         """Apply one key. It reports whether the menu is done, and whether Enter opened the cursor's row."""
+        if self.list.again is not None:
+            self.list = self.list.again()
+            self._settle()
         rows = self.list.rows
         last = len(rows) if self.list.end else len(rows) - 1
         if key is Key.UP:

@@ -267,11 +267,17 @@ class KeySession:
 
     def lobby(self, head: Sequence[str]) -> None:
         """The menu of providers, opened one at a time until Done or Escape, the cursor kept on the row opened and a
-        line under the intro that says how its key went."""
+        line under the intro that says how its key went. The rows are read again at each key, so a key kept by another
+        command while the menu waits shows."""
         status, cursor = "", 0
+        rows: list[KeyRow] = []
+
+        def now() -> Any:
+            rows[:] = self.read()
+            return menu(rows, head, status, self.mark, again=now)
+
         while True:
-            rows = self.read()
-            got = self.screen.menu(menu(rows, head, status, self.mark), cursor)
+            got = self.screen.menu(now(), cursor)
             if got is None:
                 return
             cursor = got
@@ -325,13 +331,13 @@ class KeySession:
 
 
 def menu(rows: Sequence[KeyRow], head: Sequence[str], status: str = "",
-         mark: Callable[[Mark], str] = lambda m: m.symbol(False)) -> Any:
+         mark: Callable[[Mark], str] = lambda m: m.symbol(False), again: Callable[[], Any] | None = None) -> Any:
     """The lobby's menu: each provider, its mark and where its key stands, and the jobs it serves; never a key. Enter
-    selects one, and Done, the last row, or Escape leaves."""
+    selects one, and Done, the last row, or Escape leaves. `again` gives it read afresh, at each key."""
     from .checklist import MenuList, MenuRow
 
     return MenuList(rows=[MenuRow(r.title, r.state, r.job_words(), mark=mark(r.mark())) for r in rows],
-                    head=[*head, *([status] if status else [])], end="Done", open="select")
+                    head=[*head, *([status] if status else [])], end="Done", open="select", again=again)
 
 
 def view(screen: Any, provider: str, stored: str, drawn: bool = False) -> None:
@@ -365,7 +371,8 @@ def stored_where(store: Any, system: str) -> str:
 def head(settings: str = "settings.yaml") -> list[str]:
     """The lines above the lobby's rows: its title, and an intro of one line, which the menu
     wraps at the terminal's width. `settings` is the file's name as drawn."""
-    intro = ("Add keys for the following model providers to continue. Model selection can also be configured by "
+    intro = ("Add keys for the following model providers to continue. Cerebro looks for keys in its secrets store "
+             "and in this terminal's environment. Model selection can also be configured by "
              f"editing {settings} in your workspace and running cerebro secrets to add the required provider "
              "credentials.")
     return ["Model keys", intro]
