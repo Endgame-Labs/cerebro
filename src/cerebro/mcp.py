@@ -86,7 +86,7 @@ from . import tokens as http_gate
 from .agent import FRONT, read_yaml
 from .api import Api, ArgumentsError, OperationRefused, beside
 from .apps import AppError, bind
-from .article import PENDING, Article, compiled_at, fields, pending
+from .article import PENDING, Article, compiled_at, fields, joined, pending
 from .budget import Stopped
 from .caller import LOCAL, Caller
 from .connector import Record, one_line
@@ -1273,19 +1273,16 @@ def _who(identity: dict[str, Any], role: Any, mask: Callable[[str], str]) -> str
         return ""
     roles = _texts(role, mask)
     said = f"The person you are helping is {name[0]}" + (f", {roles[0]}" if roles else "") + "."
-    facts = [f"they also go by {_joined(aliases, 'and')}"] if (aliases := _texts(identity.get("aliases"), mask)) else []
-    facts += [f"their email is {_joined(email, 'or')}"] if (email := _texts(identity.get("email"), mask)) else []
-    facts += [f"their {_texts(key, mask)[0]} is {_joined(kept, 'or')}" for key, value in identity.items()
+    facts = [f"they also go by {joined(aliases)}"] if (aliases := _texts(identity.get("aliases"), mask)) else []
+    facts += [f"their email is {joined(email, 'or')}"] if (email := _texts(identity.get("email"), mask)) else []
+    facts += [f"their {_texts(key, mask)[0]} is {joined(kept, 'or')}" for key, value in identity.items()
               if key not in ("name", "aliases", "email", "domains") and _texts(key, mask)
               and (kept := _texts(value, mask))]
     if facts:
-        joined = _joined(facts, "and")
-        said += f" {joined[:1].upper()}{joined[1:]}."
+        listed = joined(facts)
+        said += f" {listed[:1].upper()}{listed[1:]}."
     return said + " Where an article says me, as in owner: me, it means them."
 
-
-def _joined(items: list[str], conj: str) -> str:
-    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} {conj} {items[-1]}"
 
 
 def _collections(counts: Counts, mask: Callable[[str], str]) -> list[str]:

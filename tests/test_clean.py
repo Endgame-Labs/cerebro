@@ -174,8 +174,9 @@ def test_with_no_list_of_links_nothing_is_noted() -> None:
 def test_a_footnote_definition_the_text_writes_goes() -> None:
     out = cleaned('Acme shipped [^fact_1].\n\n[^fact_1]: local/a.md "a made-up quote"\n    and more of it\n\nNext.')
     assert out.text == "Acme shipped [^fact_1].\n\nNext.\n"
-    assert out.removed == [("removed the footnote [^fact_1] the text defines: each citation's footnote is written "
-                            "apart, from its evidence")]
+    assert out.removed == out.dropped == [  # the writer's words, which no reader sees now
+        ("removed the footnote [^fact_1] the text defines, \"local/a.md \"a made-up quote\" and more of it\": each "
+        "citation's footnote is written apart, from its evidence")]
 
 
 def test_a_footnote_definition_under_a_paragraph_goes_with_its_lazy_lines() -> None:
