@@ -229,6 +229,19 @@ def test_a_failed_try_counts_and_goes_again_up_to_the_agents_retries_then_its_jo
     assert (turn.usd > 0) == (done.usage.input_tokens > 0) == billed  # a call refused before it started is not
 
 
+def test_a_call_whose_caller_stops_waiting_is_tried_once_ends_by_then_and_counts(provider: Any) -> None:
+    from cerebro.models import DEADLINE
+
+    server, run = provider(["late", "steady"])  # its first piece comes after five gaps
+    token = DEADLINE.set(time.monotonic() + 3 * Provider.GAP)
+    try:
+        with metered(Meter(100.0, lambda: 0.0)) as turn:
+            done = run.run(AGENT, EVIDENCE, [], Budget())
+    finally:
+        DEADLINE.reset(token)
+    assert done.status == "failed" and server.asked == 1 and turn.usd > 0
+
+
 @pytest.mark.parametrize(("model", "effort", "thinking", "output"), [
     ("claude-opus-5-5", "high", {"type": "adaptive"}, {"effort": "high"}),
     ("claude-sonnet-5-5", "none", {"type": "between_tools"}, None),  # its least thinking, which `low` is not

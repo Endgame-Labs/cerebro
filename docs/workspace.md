@@ -83,8 +83,11 @@ With `claude-code` or `codex` you need no API key. Each model call runs the prog
   | `openai` `gpt-6-luna` | 82% | 97% |
 
 - **Daily caps** still count dollars. A call on a plan costs nothing, so it counts what the same tokens cost on that model's API. The caps then bound how much one day's passes do.
-- **A plan's limit** stops calls to that program for the rest of the pass, and the line says when the plan resets. A short rate limit is waited out and tried again.
-- **Search** on these providers, and on Anthropic, embeds on your machine, by the words a text shares. It costs nothing, and finds a fact reworded in other words less often.
+- **A plan's limit.** When Claude Code says your plan's limit is reached, Cerebro calls it no more for the rest of the pass, and the line says when the plan resets. Codex gives no such signal, so each call fails with its words until the limit resets. A call that fails for any other reason is tried again.
+- **Search** on these providers, and on Anthropic, embeds on your machine, by the words a text shares. It costs nothing, and it is weaker than an embedding model:
+  - Search finds a fact reworded in other words less often.
+  - When a record is read again, the model may word a fact a little differently. A fact keeps its id only when it reads close enough to the old one, and these embeddings see fewer rewordings as close, so more facts get a new id.
+  - The facts layer spots a fact said twice in other words less often, so it keeps both.
 - **Where Cerebro looks for the program:** your `PATH`, then `~/.local/bin`, `~/.claude/local` and `/opt/homebrew/bin`. Set `CEREBRO_CLAUDE` or `CEREBRO_CODEX` to its full path to choose one.
 
 `effort` sets how much a model thinks before it answers: `none`, `low`, `medium`, `high`, `xhigh` or `max`. Leave it out to keep the model's own default.

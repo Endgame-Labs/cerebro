@@ -63,6 +63,7 @@ from .facts import EMBED, Extraction, FactoidExtraction, bridged, kind_notices
 from .facts import STATE as FACTS_STATE
 from .gateway import NO_KEY, Gateway, read_providers
 from .ground import TALLY
+from .judge import JudgeDecider
 from .lookup import (
     ACTS,
     OPERATIONS,
@@ -76,17 +77,7 @@ from .lookup import (
     StoreLookup,
     TellResult,
 )
-from .models import (
-    PROVIDERS,
-    Decider,
-    HttpDecider,
-    JudgeDecider,
-    ModelSpec,
-    Question,
-    TokenCount,
-    YesNo,
-    read_model,
-)
+from .models import PROVIDERS, Decider, HttpDecider, ModelSpec, Question, TokenCount, YesNo, read_model
 from .models import Decision as Decided
 from .private import SIDE_FILES, tighten
 from .project import Project, WorkspaceError, agent_notices, fiscal_now, load, min_grounding, read_fiscal, read_ours
@@ -105,9 +96,9 @@ from .run import (
     Rewriter,
     Run,
     ids_kept,
-    judge,
     masked,
     masked_error,
+    rewriter,
 )
 from .runner import PassResult, Progress, run_pass
 from .search import Index
@@ -876,7 +867,7 @@ class Cerebro:
         """The decision model's client, built from settings and its key, or None with one notice that says why."""
         spec = self.models.get("decision")
         if spec is not None and not PROVIDERS[spec.provider].decision_url and self.model_key(spec)():
-            return self.judge(spec)
+            return JudgeDecider(spec, self.rewriter(spec, "decision"))
         if spec is not None and PROVIDERS[spec.provider].decision_url:
             key = self.model_key(spec)
             if key():
@@ -911,24 +902,16 @@ class Cerebro:
         def write(system: str, prompt: str, most: int) -> tuple[str, TokenCount]:
             return self.rewriter(spec, "extraction", most).rewrite(system, prompt)
 
-        def check() -> None:
-            for job in ("extraction", "decision"):
-                self.gateway.check(self.models[job].provider)
+        def tried(job: str) -> Held:  # what a bridged call's failed try spent, which the facts layer never sees
+            return Held(None, self.ledger, "extraction", self.models[job], self.clock, "")
 
-        return Bridge(write if spec.provider not in EMBED else None, self.decider, check)
+        return Bridge(write if spec.provider not in EMBED else None, self.decider, tried)
 
     def rewriter(self, spec: ModelSpec, what: str, max_tokens: int | None = None) -> Rewriter:
-        """A writing model asked one request on `spec`: through its program on a subscription, else its API."""
-        if PROVIDERS[spec.provider].program:
-            from .subscription import CliRewriter
-
-            return CliRewriter(spec, what=what, route=self.gateway.route(spec.provider), masks=self.mask_every)
-        return PydanticRewriter.from_spec(spec, key=self._compile_key, masks=self.mask_every, what=what,
-                                          gateway=self.gateway, quoted=self.mask_quoted, max_tokens=max_tokens)
-
-    def judge(self, spec: ModelSpec) -> JudgeDecider:
-        """`spec`, a general model, as the decision model, as `run.judge` makes it."""
-        return judge(spec, key=self._compile_key, masks=self.mask_every, gateway=self.gateway, quoted=self.mask_quoted)
+        """A writing model asked one request on `spec`, as `run.rewriter` makes it, masked and routed as this
+        workspace's calls are."""
+        return rewriter(spec, what=what, key=self._compile_key, masks=self.mask_every, gateway=self.gateway,
+                        quoted=self.mask_quoted, max_tokens=max_tokens)
 
     def _reranker(self, extraction: Extraction | None) -> DecisionReranker | None:
         """What re-ranks the best hits of `matching` on the decision model, when `search: { rerank: true }` asks for

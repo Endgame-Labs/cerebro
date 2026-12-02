@@ -9,7 +9,8 @@ call as they see any other.
 - `/chat/completions` asks the workspace's extraction model, through `write`.
 - `/systemone` asks the workspace's decision model, a `models.Decider`, Factoid's questions in one request.
 - `/embeddings` embeds on this machine, by hashing the words and word pieces of each text. It costs nothing and needs no
-  model. It finds the same words, not the same meaning in other words, so a reworded fact is matched less often.
+  model. It finds the same words, not the same meaning in other words: a reworded fact is matched less often, so it
+  loses its id when its record is read again, and a fact said twice in other words is kept twice more often.
 """
 
 from __future__ import annotations
@@ -21,13 +22,14 @@ import math
 import re
 import secrets
 import threading
+import time
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import urlsplit
 
 from .errors import CerebroError
-from .models import DEADLINE, Choice, Decider, Question, Score, TokenCount, YesNo
+from .models import DEADLINE, TRIES, Choice, Decider, Question, Score, TokenCount, Tried, YesNo
 
 __all__ = ["DIMENSIONS", "EMBEDDING", "Bridge", "embed"]
 
@@ -71,12 +73,13 @@ def _question(wire: dict[str, Any]) -> Question:
 
 
 class Bridge:
-    """The bridge for one workspace: `write` asks its extraction model, and `decider` its decision model, and `check`
-    refuses a call once the provider it goes to was stopped this pass. It serves on a free port of 127.0.0.1 from its
-    first use until `close`. `token` is the bearer token each request must carry."""
+    """The bridge for one workspace: `write` asks its extraction model, and `decider` its decision model. `tried` gives
+    what each try of a job's call is told to, `models.Tried`: it refuses a call past the cap or on a provider stopped
+    this pass, and counts a try that failed, which the facts layer never sees. It serves on a free port of 127.0.0.1
+    from its first use until `close`. `token` is the bearer token each request must carry."""
 
-    def __init__(self, write: Write | None, decider: Decider | None, check: Callable[[], None] = lambda: None):
-        self.write, self.decider, self.check = write, decider, check
+    def __init__(self, write: Write | None, decider: Decider | None, tried: Callable[[str], Tried]):
+        self.write, self.decider, self.tried = write, decider, tried
         self.token = secrets.token_urlsafe(24)
         self._server: ThreadingHTTPServer | None = None
         self._lock = threading.Lock()
@@ -104,15 +107,18 @@ class Bridge:
                 self._server = None
 
     def answer(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
-        """The reply to one request of Factoid's, by the endpoint its path ends in. A model call first asks `check`,
-        which refuses once its provider was stopped this pass, and is given up after `SECONDS`."""
-        if not path.endswith("/embeddings"):
-            self.check()
-        token = DEADLINE.set(SECONDS)
+        """The reply to one request of Factoid's, by the endpoint its path ends in. A model call is checked first, its
+        tries are told to its job's `tried`, and it ends by `SECONDS` from now."""
+        if path.endswith("/embeddings"):
+            return self._answer(path, body)
+        tried = self.tried("decision" if path.endswith("/systemone") else "extraction")
+        tried.again()
+        tokens = TRIES.set(tried), DEADLINE.set(time.monotonic() + SECONDS)
         try:
             return self._answer(path, body)
         finally:
-            DEADLINE.reset(token)
+            TRIES.reset(tokens[0])
+            DEADLINE.reset(tokens[1])
 
     def _answer(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         if path.endswith("/embeddings"):
@@ -127,7 +133,6 @@ class Bridge:
                 system += "\n\nReply with one JSON object and nothing else."
             most = int(body.get("max_completion_tokens") or body.get("max_tokens") or 4000)
             text, usage = self.write(system, prompt, most)
-            text = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", text) if body.get("response_format") else text
             return {"choices": [{"index": 0, "message": {"role": "assistant", "content": text},
                                  "finish_reason": "stop"}],
                     "usage": {"prompt_tokens": usage.input_tokens, "completion_tokens": usage.output_tokens,
@@ -175,7 +180,8 @@ def _handler(bridge: Bridge) -> type[BaseHTTPRequestHandler]:
             self.wfile.write(raw)
 
         def do_POST(self) -> None:
-            if not secrets.compare_digest(self.headers.get("Authorization", ""), f"Bearer {bridge.token}"):
+            given = self.headers.get("Authorization", "").encode()  # as bytes: a str of non-ASCII cannot be compared
+            if not secrets.compare_digest(given, f"Bearer {bridge.token}".encode()):
                 self._send(401, {"error": {"message": "no live token"}})
                 return
             try:

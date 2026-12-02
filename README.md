@@ -39,7 +39,10 @@ Cerebro is open source software that you customize and deploy yourself, on your 
 **You need**
 
 - Python 3.13 and [uv](https://docs.astral.sh/uv/)
-- One of these: a [Fireworks key](https://app.fireworks.ai/settings/users/api-keys) and a [Typesafe key](https://console.typesafe.ai/keys), the default; an Anthropic or OpenAI key; or a Claude or ChatGPT plan with Claude Code or Codex signed in, and no key at all. `cerebro init --provider` picks one, as [Workspace](docs/workspace.md#run-everything-on-one-provider) shows.
+- One of these, which `cerebro init --provider` picks, as [Workspace](docs/workspace.md#run-everything-on-one-provider) shows:
+  - a [Fireworks key](https://app.fireworks.ai/settings/users/api-keys) and a [Typesafe key](https://console.typesafe.ai/keys), the default
+  - an Anthropic or OpenAI key
+  - a Claude or ChatGPT plan, with Claude Code or Codex signed in, and no key at all
 
 **Install and set up**
 

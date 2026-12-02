@@ -46,7 +46,7 @@ from .compile import Compiled, fixed, keep_grounding, left_alone, made_safe, out
 from .connector import one_line
 from .errors import CerebroError
 from .forget import Outside, claims_file, left_behind, of_workspace, remove, there
-from .models import PROVIDERS, SETUPS
+from .models import PROVIDERS
 from .reach import reads_line
 from .run import WROTE_NOTHING
 from .runner import (
@@ -893,7 +893,8 @@ def _init_summary(done: Any, timezone: str | None) -> None:
               "placeholder from your email's domain.")
 @click.option("--preview-days", "preview_days", default=None, metavar="DAYS",
               help="How many days of data the first run previews. The default is 14.")
-@click.option("--provider", type=click.Choice(sorted(SETUPS)), default="fireworks",
+@click.option("--provider", default="fireworks",
+              type=click.Choice(sorted(["fireworks", *(name for name, p in PROVIDERS.items() if p.large)])),
               help="Run every job on one provider: an API key of anthropic, openai or fireworks (with typesafe), or "
                    "a Claude or ChatGPT plan through the claude-code or codex program, with no key. The default is "
                    "fireworks.")

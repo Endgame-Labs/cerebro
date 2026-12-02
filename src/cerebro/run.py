@@ -47,6 +47,7 @@ import dataclasses
 import functools
 import json
 import logging
+import math
 import re
 import threading
 import uuid
@@ -66,19 +67,7 @@ from .errors import ArgumentsRefused, CerebroError
 from .evidence import Evidence
 from .file import File
 from .gateway import STOP
-from .models import (
-    PROVIDERS,
-    RETRIES,
-    TRIES,
-    WAIT_MOST,
-    JudgeDecider,
-    ModelSpec,
-    TokenCount,
-    Tried,
-    cost,
-    json_reply,
-    wire_id,
-)
+from .models import DEADLINE, PROVIDERS, RETRIES, TRIES, WAIT_MOST, ModelSpec, TokenCount, Tried, cost, wire_id
 
 if TYPE_CHECKING:
     from pydantic_ai.messages import BinaryContent, ModelMessage, ModelResponse
@@ -233,7 +222,7 @@ def _provided(model: Any, key: Callable[[str], str] | None, route: Any, tries: T
     its tries held to `tries`. A model that is no id is as it is."""
     if not isinstance(model, str):
         return model
-    if PROVIDERS.get(model.partition(":")[0], PROVIDERS["openai"]).program:
+    if (provider := PROVIDERS.get(model.partition(":")[0])) is not None and provider.program:
         return _subscribed(model, route, tries)
     from pydantic_ai.models import infer_model
     from pydantic_ai.providers import infer_provider_class
@@ -281,7 +270,8 @@ def _subscribed(model: str, route: Any, tries: Tried | None) -> Any:
         settings = dict(info.model_settings or {})
         effort = str(settings.get("openai_reasoning_effort") or "")
         spec = ModelSpec(provider, name, effort, "compilation", int(settings.get("max_retries", RETRIES)))
-        tools = [*info.function_tools, *info.output_tools]
+        closed = settings.get("tool_choice") == "none"  # the run's room is closed: it may only hand in
+        tools = [*([] if closed else info.function_tools), *info.output_tools]
         shown_tools = "\n\n".join(f"## {t.name}\n\n{t.description or ''}\n\nArguments, as JSON Schema: "
                                    f"{json.dumps(t.parameters_json_schema)}" for t in tools)
         system = TURN_SYSTEM.format(instructions=info.instructions or "", tools=shown_tools,
@@ -373,7 +363,7 @@ def _streamed() -> type:
 
         async def request(self, messages: Any, model_settings: Any, model_request_parameters: Any) -> Any:
             settings = dict(model_settings or {})
-            retries = int(settings.pop("max_retries", RETRIES))
+            retries = int(settings.pop("max_retries", RETRIES)) if DEADLINE.get() is None else 0
             settings |= {"max_retries": 0, "timeout": FIRST_BYTE}
             attempt = 0
             while True:
@@ -392,13 +382,14 @@ def _streamed() -> type:
         async def _try(self, messages: Any, settings: Any, model_request_parameters: Any) -> Any:
             """One try, its reply read whole: a try that fails is held as spent, at what its stream counted, unless
             the provider refused it before its stream opened."""
-            stream, started = None, False
+            stream, started, end = None, False, DEADLINE.get() or math.inf  # anyio's clock is `time.monotonic`
             try:
                 with anyio.fail_after(FIRST_BYTE) as deadline:
+                    deadline.deadline = min(deadline.deadline, end)
                     async with self.wrapped.request_stream(messages, settings, model_request_parameters) as stream:
                         async for _ in stream:
                             started = True
-                            deadline.deadline = anyio.current_time() + STALL
+                            deadline.deadline = min(anyio.current_time() + STALL, end)
             except TimeoutError:
                 said = f"nothing new came for {STALL:g} seconds" if started else \
                     f"no reply came in {FIRST_BYTE:g} seconds"
@@ -1691,14 +1682,28 @@ class _Sent:
 
 class Rewriter:
     """The seam a writing model asked one request implements: it reads `system` and `request` and gives its reply's
-    text and what the call spent. A call that fails once its provider was asked raises `RewriteFailed`. Each try of it
-    is told to the caller's `models.TRIES`, as a decision's are."""
+    text and what the call spent, the text a JSON object held to `schema` when one is given. A call that fails once its
+    provider was asked raises `RewriteFailed`. Each try of it is told to the caller's `models.TRIES`, as a decision's
+    are."""
 
-    def rewrite(self, system: str, request: str) -> tuple[str, TokenCount]:
+    def rewrite(self, system: str, request: str, schema: dict[str, Any] | None = None) -> tuple[str, TokenCount]:
         raise NotImplementedError
 
 
 ASK_MAX_TOKENS = 4096  # a reply is short, but a model that reasons thinks from the same room
+
+
+def rewriter(spec: ModelSpec, *, what: str, key: Callable[[str], str] | None = None, masks: Masks | None = None,
+             gateway: Gateway | None = None, max_tokens: int | None = None,
+             quoted: Callable[[str], str] | None = None) -> Rewriter:
+    """A writing model asked one request on `spec`: through its program on a plan, else through its API."""
+    if PROVIDERS[spec.provider].program:
+        from .subscription import CliRewriter
+
+        route = gateway.route(spec.provider) if gateway is not None else None
+        return CliRewriter(spec, what=what, route=route, masks=masks)
+    return PydanticRewriter.from_spec(spec, what=what, key=key, masks=masks, gateway=gateway, max_tokens=max_tokens,
+                                      quoted=quoted)
 
 
 class PydanticRewriter(Rewriter):
@@ -1720,9 +1725,11 @@ class PydanticRewriter(Rewriter):
                   quoted: Callable[[str], str] | None = None) -> PydanticRewriter:
         return cls(spec.block(), what=what, key=key, masks=masks, gateway=gateway, max_tokens=max_tokens, quoted=quoted)
 
-    def rewrite(self, system: str, request: str) -> tuple[str, Any]:
+    def rewrite(self, system: str, request: str, schema: dict[str, Any] | None = None) -> tuple[str, Any]:
         from pydantic_ai.direct import model_request_sync
         from pydantic_ai.messages import ModelRequest, SystemPromptPart, TextPart, UserPromptPart
+        from pydantic_ai.models import ModelRequestParameters
+        from pydantic_ai.output import OutputObjectDefinition
 
         if self.masks is not None:
             mask = self.masks()
@@ -1734,13 +1741,17 @@ class PydanticRewriter(Rewriter):
         sent = {"extra_headers": route.sent(self.what)} if route is not None and route.headers else {}
         tried = TRIES.get()
         model = _provided(model, self.key, route, _Sent(tried, tokens(system + request)) if tried else None)
+        held = None if schema is None else ModelRequestParameters(  # the provider's own structured output
+            output_mode="native", output_object=OutputObjectDefinition(schema, name="reply", strict=True),
+            allow_text_output=False)
         from pydantic_ai.exceptions import UserError
 
         try:
             with _loop_closed_as_it_ends():
                 reply = model_request_sync(
                     model, [ModelRequest(parts=[SystemPromptPart(system), UserPromptPart(request)])],
-                    model_settings={**model_settings(block), **sent, "max_tokens": self.max_tokens})
+                    model_settings={**model_settings(block), **sent, "max_tokens": self.max_tokens},
+                    model_request_parameters=held)
         except (UserError, BudgetSpent):
             raise  # refused before a request was sent, such as for a missing key, or before a try at the cap
         except Exception as error:  # the provider was asked: each try that failed was told to `tried` as it failed
@@ -1752,27 +1763,3 @@ class PydanticRewriter(Rewriter):
         u = reply.usage
         return ("".join(p.content for p in reply.parts if isinstance(p, TextPart)),
                 TokenCount(u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens))
-
-
-def judge(spec: ModelSpec, *, key: Callable[[str], str] | None = None, masks: Masks | None = None,
-          gateway: Gateway | None = None, quoted: Callable[[str], str] | None = None) -> JudgeDecider:
-    """`spec`, a general model, as the decision model: on a subscription its program holds the reply to the judge's
-    schema, and through an API the JSON is read from the reply's text. Every value `masks` gives is masked from what is
-    sent."""
-    if PROVIDERS[spec.provider].program:
-        from .subscription import ask
-
-        route = gateway.route(spec.provider) if gateway is not None else None
-
-        def asked(system: str, request: str, schema: Any) -> tuple[Any, TokenCount]:
-            reply = ask(spec, system, masks()(request) if masks is not None else request, schema, route=route)
-            return reply.data, reply.usage
-
-        return JudgeDecider(spec, asked)
-    writer = PydanticRewriter.from_spec(spec, what="decision", key=key, masks=masks, gateway=gateway, quoted=quoted)
-
-    def written(system: str, request: str, schema: Any) -> tuple[Any, TokenCount]:
-        text, usage = writer.rewrite(system, request)
-        return json_reply(text), usage
-
-    return JudgeDecider(spec, written)

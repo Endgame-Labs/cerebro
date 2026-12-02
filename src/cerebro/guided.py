@@ -31,7 +31,7 @@ from . import mcp_clients, scaffold
 from .agent import FRONT, read_yaml
 from .errors import CerebroError
 from .held import PREVIEW_DAYS
-from .models import JOBS, PRICED_AS, PRICES, PROVIDERS, ModelSettingsError, ModelSpec, _is_rune, read_model, read_models
+from .models import JOBS, PRICES, PROVIDERS, ModelSettingsError, ModelSpec, _is_rune, read_model, read_models
 from .project import _identity_list
 from .shown import shown
 
@@ -412,11 +412,12 @@ def _dollars(v: float) -> str:
 
 def _price(spec: ModelSpec) -> str:
     """A model's list price per million tokens, such as `$1.40 in, $4.40 out per million tokens`."""
-    price = PRICES.get((PRICED_AS.get(spec.provider, spec.provider), spec.wire_id))
+    priced_as = PROVIDERS[spec.provider].priced_as
+    price = PRICES.get((priced_as or spec.provider, spec.wire_id))
     if price is None:
         return "no list price"
     out = _dollars(price.input) + " in" + (f", {_dollars(price.output)} out" if price.output else "")
-    return out + " per million tokens" + (", on your plan" if spec.provider in PRICED_AS else "")
+    return out + " per million tokens" + (", on your plan" if priced_as else "")
 
 
 def _named(spec: ModelSpec) -> str:
@@ -447,7 +448,7 @@ def _models_of(provider: str, job: str) -> list[ModelSpec]:
     are those of the API it is priced as."""
     out = []
     for p, model in PRICES:
-        if p != PRICED_AS.get(provider, provider):
+        if p != (PROVIDERS[provider].priced_as or provider):
             continue
         name = model.removeprefix(SHORT)
         if _is_rune(name) != (job == "decision") and provider == "fireworks":

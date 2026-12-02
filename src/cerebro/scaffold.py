@@ -37,7 +37,7 @@ from .agent import FRONT, ID, AgentFileError, load_agent, read_yaml
 from .budget import read_caps
 from .errors import CerebroError
 from .facts import facts_decision
-from .models import SETUPS, ModelSpec, read_models
+from .models import ModelSpec, read_models, setup
 from .private import FOLDER, make_folder, open_to_others
 from .project import check_settings, zone_of
 from .shown import shell_path
@@ -130,13 +130,13 @@ CAPPED = (("extraction", "fact extraction"), ("compilation", "article compilatio
 def settings_text(extraction_usd: float | None = DAILY_USD, compilation_usd: float | None = DAILY_USD,
                   timezone: str | None = None, workspace_id: str | None = None, provider: str = "fireworks") -> str:
     """The `settings.yaml` init writes: the workspace's id if given, the models by job of `provider`'s setup
-    (`models.SETUPS`), each job's daily budget given, and the time zone if given."""
+    (`models.setup`), each job's daily budget given, and the time zone if given."""
     lines = ["# The models by job, the daily budgets, and the time zone. AGENTS.md says what the rest of the folder is."]
     if workspace_id:
         lines.append(f"id: {workspace_id}   # opens this workspace's secrets store, as cerebro secrets set uses it; one id, one "
                      "folder")
     lines.append("models:")
-    for job, spec in SETUPS[provider].items():
+    for job, spec in setup(provider).items():
         effort = f", effort: {spec.effort}" if spec.effort else ""
         lines.append(f"  {job}: {{ provider: {spec.provider}, model: {spec.model}{effort} }}")
     given = [(layer, job, usd) for (layer, job), usd in zip(CAPPED, (extraction_usd, compilation_usd), strict=True)
@@ -546,7 +546,7 @@ def init(root: Path, *, template: str | None = None, extraction_usd: float | Non
     `name` and `email` are who you are, written to `profile.md` when either is given. The own domains go under
     `identity:` in `workspace.md`: those given, else the address's own domain, unless it is at a public mail service.
     `org` names the team or organization in `workspace.md`; with none, an address's domain gives a placeholder,
-    marked as one, and with no address the folder's name stands. `provider` picks the models, as `models.SETUPS`
+    marked as one, and with no address the folder's name stands. `provider` picks the models, as `models.setup`
     has them."""
     root = check_init(root, template=template)
     name, org, email = check_text("name", name), check_text("team or organization", org), check_email(email)

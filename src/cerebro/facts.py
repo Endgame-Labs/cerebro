@@ -59,7 +59,6 @@ from .errors import CerebroError
 from .models import DEFAULTS, PROVIDERS, ModelSpec, advice_for
 from .private import make_folder, owner_only
 from .search import Hit
-from .subscription import SLOTS
 
 if TYPE_CHECKING:
     from .bridge import Bridge
@@ -1018,9 +1017,9 @@ class FactoidExtraction(Extraction):
         self._origins: dict[str, tuple[str, str]] = {}  # each document's source and record, by its id
         model = model or DEFAULTS["extraction"]
         models = factoid_models(model, key, gateway, decision, bridge)
-        planned = any(PROVIDERS[s.provider].program for s in (model, decision) if s is not None)
-        # a plan's program runs few calls at once, and a call queued past Factoid's own wait is asked again
-        settings = type("WorkspaceSettings", (Settings,), {"models": models, "concurrency": SLOTS if planned else 16})
+        # a call queued past Factoid's own wait is asked again, so it runs no more at once than its providers do
+        at_once = min(PROVIDERS[s.provider].at_once for s in (model, decision) if s is not None)
+        settings = type("WorkspaceSettings", (Settings,), {"models": models, "concurrency": at_once})
         make_folder(self.data)
         with _lock, owner_only():  # making an app makes it Factoid's active one, and opens its three SQLite files
             self.app = Factoid(settings, documents=[], entities=[], facts=self.classes, root=self.root,

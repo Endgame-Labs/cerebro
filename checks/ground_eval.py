@@ -7,7 +7,7 @@ one way to run an eval. Run it again whenever the judge's wording or model chang
     uv run python checks/ground_eval.py --provider claude-code --model claude-haiku-5-5 --workers 4
     uv run python checks/ground_eval.py --provider openai --model gpt-6-luna --base-url https://gateway.example
 
-A provider with no decision API is asked as the judge a workspace would ask (`run.judge`). `--base-url` sends the
+A provider with no decision API is asked as the judge a workspace would ask (`judge.JudgeDecider`). `--base-url` sends the
 calls through a gateway that holds the key, as `providers:` in settings.yaml does, so no key need be set.
 
 Each case is one draft sentence, or a few, with the facts they cite, from `tests/data/ground/corpus.json`, labelled
@@ -37,8 +37,9 @@ from cerebro import evals
 from cerebro.budget import Caps, Ledger
 from cerebro.fakes import MemoryStore
 from cerebro.gateway import NO_KEY, Gateway, read_providers
+from cerebro.judge import JudgeDecider
 from cerebro.models import DEFAULTS, PROVIDERS, HttpDecider, ModelSpec
-from cerebro.run import judge
+from cerebro.run import rewriter
 
 CORPUS = Path(__file__).resolve().parents[1] / "tests" / "data" / "ground" / "corpus.json"
 
@@ -62,7 +63,7 @@ def main() -> int:
                                      else {}), lambda: datetime.now(UTC), UTC)
     key = lambda provider: os.environ.get(spec.variable, "") or NO_KEY
     decider = HttpDecider(spec, key=lambda: key(spec.provider), route=gateway.route(spec.provider)) \
-        if PROVIDERS[spec.provider].decision_url else judge(spec, key=key, gateway=gateway)
+        if PROVIDERS[spec.provider].decision_url else JudgeDecider(spec, rewriter(spec, what="decision", key=key, gateway=gateway))
     started = time.monotonic()
     report = evals.run(None, evals.load(CORPUS), decider=decider, model=spec,
                        ledger=Ledger(MemoryStore(), Caps(evaluation=None)), cap_usd=None, group=args.group,

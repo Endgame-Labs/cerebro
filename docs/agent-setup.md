@@ -143,7 +143,7 @@ cerebro admit projects/atlas --title Atlas --identity project=Atlas --workspace 
 
 This is the first step that calls a model and costs money, or spends their plan. It needs the keys or the sign-in from step 4. Without them it fails with `MissingModelKey` or a `plan` line, so do not run it. Run `cerebro compile --dry-run --workspace <folder>` and tell the person first:
 
-- Its `estimate` line: what writing the articles is guessed to cost. Turning the notes into facts adds a few cents for a few notes. On a plan, the line gives what the same work costs at API prices, and the plan's limits are what it spends.
+- Its `estimate` line: what writing the articles is guessed to cost. Turning the notes into facts is not in it, and its own cap bounds it. On a plan, the line gives what the same work costs at API prices, and the plan's limits are what it spends.
 - Every model call is checked against its daily cap before it starts. A day can end a few cents over, or more if they approve one article's run past the compilation cap with `--approve-overage`.
 
 Wait for their yes, then run:
@@ -198,29 +198,11 @@ Tell the person, in a few lines:
 
 ## On a Mac with Claude Desktop
 
-Claude Desktop starts Cerebro's MCP server itself, and that changes a few things. Say these to the person when Claude Desktop is their agent.
+Claude Desktop starts Cerebro's MCP server itself. Its config file is `~/Library/Application Support/Claude/claude_desktop_config.json`. Say these to the person when Claude Desktop is their agent.
 
 - **Use full paths.** An app opened from the Dock does not get the shell's `PATH`. Put the full path to `cerebro` in Claude Desktop's config, as `init` prints it. Cerebro looks for `claude` and `codex` on `PATH`, then in `~/.local/bin`, `~/.claude/local` and `/opt/homebrew/bin`. If one is elsewhere, add `"env": {"CEREBRO_CLAUDE": "<full path to claude>"}` to the server's entry.
-- **The config file** is `~/Library/Application Support/Claude/claude_desktop_config.json`. The path has a space, so quote it in the shell: `open -e "$HOME/Library/Application Support/Claude/claude_desktop_config.json"`. Keep every other entry in it.
-- **Sign in Claude Code itself.** Claude Desktop carries its own Claude Code, which Cerebro does not use. Install Claude Code, run `claude` in Terminal, then `/login` with the same account. Cerebro starts each `claude -p` with a clean environment, no MCP servers and no tools, so it never reaches the person's other servers or itself.
-- **Folders Desktop guards.** Reading `~/Documents`, `~/Desktop` or iCloud Drive from a server Claude Desktop started makes macOS ask, in Claude's name. Keep the workspace and its notes elsewhere, such as `~/wikis`, or say yes once.
-- **Long passes run in the background.** The server lives while Claude Desktop is open, and a tool call has a short time limit. Run passes with `cerebro serve` in Terminal, or always on with launchd: save the file below as `~/Library/LaunchAgents/com.cerebro.serve.plist`, with their paths, then run `launchctl load ~/Library/LaunchAgents/com.cerebro.serve.plist`.
-- **Keys.** On a plan no key is kept, so the Keychain is never asked. With an API key, macOS asks once for each program that reads it, and again after `uv` moves its Python. Set `CEREBRO_SECRETS_STORE=file` in the server's `env` to keep keys in a file only their user can read.
-
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>com.cerebro.serve</string>
-  <key>ProgramArguments</key><array>
-    <string>/Users/<you>/.local/bin/cerebro</string><string>serve</string>
-    <string>--workspace</string><string>/Users/<you>/wikis/team-wiki</string>
-  </array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>StandardErrorPath</key><string>/Users/<you>/wikis/team-wiki/serve.log</string>
-</dict></plist>
-```
+- **Sign in the `claude` program.** On `claude-code`, Cerebro runs the `claude` program, not Claude Desktop. Run `claude` in Terminal, then `/login`, with the account of the plan to spend. `cerebro status` prints a `plan` line until it is signed in.
+- **Keys.** On a plan no key is kept, so the Keychain is never asked. Set `CEREBRO_SECRETS_STORE=file` in the server's `env` to keep keys in a file only their user can read.
 
 When something fails, these docs say what to do:
 
