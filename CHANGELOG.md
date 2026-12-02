@@ -29,6 +29,7 @@ What changed in each release, newest first.
 - **Emails logged in Salesforce reach facts as raw HTML.** An email's body that Salesforce holds as HTML now reads as text before it is kept, the way Gmail's does, with its line breaks and a dash for each list item. Facts quote that text, so their quotes no longer carry tags. An email read before keeps its facts until it changes in Salesforce.
 - **A Salesforce email sent to a list keeps its signature and footer.** A task logged from a list email now reads as one logged from an email does, so only what its sender newly wrote reaches facts.
 - **An article keyed by a Salesforce id in its 15-character form reads nothing, and does not say why.** Records carry the 18-character form of their ids, since the short form tells two ids apart by letter case alone and keys match in any case. A pass now names each such article and the 18-character form to write in its place. A Gong call's Salesforce ids now carry the 18-character form too, so a call reaches an article keyed by its account.
+- **A workspace in a folder named `cerebro-wiki` registers as `cerebro-cerebro-wiki`.** The MCP server's name now gets `cerebro-` only when the folder's name does not already start with it, so `init` prints `cerebro-wiki`. The server now reports to its client the name it was registered under, and `forget` names it too.
 
 ### Upgrading
 

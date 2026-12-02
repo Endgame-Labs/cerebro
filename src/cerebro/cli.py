@@ -2369,7 +2369,7 @@ def _forget_workspace(root: Path, yes: bool) -> None:
             return
     for line in [] if out.empty() else remove(out):
         _echo(line)
-    name = scaffold.mcp_entry(real, "")["name"]
+    name = scaffold.server_name(real)
     _echo(f"left     the folder {real} and its files stay as they were", cap=None)
     _echo(f"left     an MCP client entry you added from the line init printed: run claude mcp remove --scope user "
           f"{name} for Claude Code, or delete {name} under mcpServers in Claude Desktop's or Cursor's config")

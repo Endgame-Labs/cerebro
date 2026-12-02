@@ -112,7 +112,7 @@ def test_an_untrusted_workspace_is_refused_and_described_without_the_word_brain(
 
 
 def test_every_mcp_tool_and_argument_description_and_the_server_say_no_brain(tmp_path: Path) -> None:
-    root = tmp_path / "desk"
+    root = tmp_path / "cerebro desk"
     root.mkdir()
     (root / "settings.yaml").write_text("{}\n")
     workspace = Cerebro(root)
