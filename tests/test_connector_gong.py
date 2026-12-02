@@ -621,7 +621,7 @@ def test_a_call_with_one_outside_domain_names_its_crm_account_on_the_row_and_one
         connector: GongConnector, server: StandIn) -> None:
     server.calls[INITECH_CALL["metaData"]["id"]] = INITECH_CALL
     rows = {r.id: r for r in connector.ask("calls_by_domain").records}
-    assert rows["initech.example"].keys == {"domain": ["initech.example"], "salesforce_id": ["001SAMPLE000IN1"]}
+    assert rows["initech.example"].keys == {"domain": ["initech.example"], "salesforce_id": ["001SAMPLE000IN1YPM"]}
     assert rows["initech.example"].fields == {"name": "Initech", "records": 1, "noun": "calls", "took_part": 0,
                                               "directions": "both", "first": "2026-11-10", "last": "2026-11-10"}
     assert rows["acme.example"].keys == {"domain": ["acme.example"]}  # its call has vandelay.example too
@@ -632,7 +632,16 @@ def test_a_call_with_one_outside_domain_names_its_crm_account_on_the_row_and_one
     unnamed["context"][1]["objects"][1]["fields"] = []
     server.calls[INITECH_CALL["metaData"]["id"]] = unnamed
     row = next(r for r in connector.ask("calls_by_domain").records if r.id == "initech.example")
-    assert row.keys["salesforce_id"] == ["001SAMPLE000IN1"] and "name" not in row.fields
+    assert row.keys["salesforce_id"] == ["001SAMPLE000IN1YPM"] and "name" not in row.fields
+
+
+def test_a_call_reaches_an_article_keyed_by_its_salesforce_accounts_eighteen_character_id(
+        connector: GongConnector) -> None:
+    from cerebro.article import Identity
+
+    store = MemoryStore()
+    store.create(Identity("accounts/acme", "accounts", "Acme Corp", {"salesforce_id": ["001SAMPLE000AC1YPM"]}))
+    assert reached(store, connector.get(ACME_CALL))
 
 
 def party(email: str = "", speaker: str = "", **more: str) -> dict[str, str]:

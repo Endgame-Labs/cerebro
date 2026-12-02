@@ -4,9 +4,9 @@ A record is one call. Its id is Gong's call id. Its revision is a hash of the ca
 when Gong changes the call and not when nothing did. Its time is the call's start as Gong writes it, with Gong's
 offset kept, since that offset gives the record's day. Its url is the call's page in Gong. Its keys are what an
 article reads its facts by: the call's own id, the addresses of its parties and the domains they are at, the
-Salesforce accounts Gong links it to, and the calendar event it was booked from. An address of yours, or one at
-your company's domains, is never a key, and a public mail service names no company, so it gives no domain. Its
-links are the CRM records Gong ties the call to.
+Salesforce accounts Gong links it to, each id in its 18-character form, and the calendar event it was booked from.
+An address of yours, or one at your company's domains, is never a key, and a public mail service names no company,
+so it gives no domain. Its links are the CRM records Gong ties the call to.
 
 A listing in full asks Gong for the calls that started as far back as the source's depth, 90 days by default,
 page by page, and gives only the calls whose revision moved since the cursor; the runner asks for one a day. A
@@ -76,6 +76,7 @@ from ..secrets import SecretsError
 from ..source import SourceError, SourceFile
 from .connecting import Connecting, KeyRefused, KeyUnproven, Need, Profile, Prompt
 from .questions import LATEST, MOST_ENGAGED, Conversation, Days, Text, Word, asked, rows
+from .salesforce import id18
 
 __all__ = ["GONG_API", "READS", "GongConnector", "GongCursorError", "GongKey", "GongKeyMissing", "GongKeyRefused",
            "GongRateLimited", "GongUnavailable", "Ours", "Throttle", "WriteRefused", "is_gong_api", "is_read",
@@ -672,6 +673,7 @@ class GongConnector(Connector):
             for item in context.get("objects") or []:
                 if not isinstance(item, dict) or not (object_id := _text(item.get("objectId"))):
                     continue
+                object_id = id18(object_id) or object_id  # the form a Salesforce record's own key carries
                 if object_id not in links:
                     links.append(object_id)
                 if item.get("objectType") == "Account":
@@ -852,7 +854,7 @@ class GongConnector(Connector):
                             outside=address_keys(emails, self.ours).get("domain", []),
                             how=["attended", "spoke"] if spoke else ["attended"] if attended else [],
                             sides=(ours, theirs) if told else None,
-                            party_keys={"salesforce_id": [crm[0][0]]} if len(crm) == 1 else {},
+                            party_keys={"salesforce_id": [id18(crm[0][0]) or crm[0][0]]} if len(crm) == 1 else {},
                             party_name=crm[0][1] if len(crm) == 1 else "")
 
     def ask(self, question: str, params: Mapping[str, Any] | None = None, *, limit: int = 25) -> Listing:
