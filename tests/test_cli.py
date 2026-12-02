@@ -43,7 +43,8 @@ def test_serve_once_prints_each_failure_and_exits_1_when_nothing_was_written(tmp
                for line in lines)  # no key for its model: refused in one line before any run starts
 
 
-def test_agents_run_and_compile_without_a_model_key_refuse_in_one_line_before_any_run(tmp_path: Path) -> None:
+def test_agents_run_and_compile_without_a_model_key_refuse_in_one_line_before_any_run(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "agents" / "reports").mkdir(parents=True)
     (tmp_path / "agents" / "reports" / "weekly.md").write_text(WEEKLY)
     (tmp_path / "settings.yaml").write_text("{}\n")
@@ -54,6 +55,16 @@ def test_agents_run_and_compile_without_a_model_key_refuse_in_one_line_before_an
         assert result.output.strip().splitlines() == [
             ("Error: agents/reports/weekly.md runs on fireworks glm-5p3, and no key for it is kept or set: run cerebro "
             "secrets set fireworks, or export FIREWORKS_API_KEY")]
+    # a part on a model of its own needs that model's key too, though its article's model has one
+    monkeypatch.setenv("FIREWORKS_API_KEY", "fw-stand-in")
+    (tmp_path / "agents" / "reports" / "subagents").mkdir()
+    (tmp_path / "agents" / "reports" / "subagents" / "risks.md").write_text(
+        "---\nmodel: { provider: openai, model: gpt-5.5 }\n---\n\nName the risks.\n\n# Output\n\n## Risks\n")
+    (tmp_path / "agents" / "reports" / "weekly.md").write_text(WEEKLY.replace("---\n\n", "subagents: [risks]\n---\n\n"))
+    result = CliRunner().invoke(main, ["agents", "run", "reports/weekly", "--workspace", str(tmp_path)])
+    assert result.exit_code == 1 and result.output.strip().splitlines() == [
+        ("Error: agents/reports/subagents/risks.md runs on openai gpt-5.5, and no key for it is kept or set: run "
+         "cerebro secrets set openai, or export OPENAI_API_KEY")], result.output
 
 
 def test_a_named_workspace_folder_must_hold_settings_and_is_never_looked_for_above(tmp_path: Path) -> None:

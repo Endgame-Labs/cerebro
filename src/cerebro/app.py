@@ -828,13 +828,15 @@ class Cerebro:
         return read_model(agent.model, f"agents/{agent.id}.md model") if agent.model else self.models["compilation"]
 
     def need_key(self, agent: Agent) -> None:
-        """Refuse a run of `agent` before it starts when the workspace runs its own model and holds no key for it."""
+        """Refuse a run of `agent` before it starts when the workspace runs its own model and holds no key for it or
+        for the model of one of its subagents."""
         if not self._own_run:
             return
-        spec = self.model_of(agent)
-        if not self.model_key(spec)():
-            raise MissingModelKey(f"agents/{agent.id}.md runs on {spec.provider} {spec.model}, and no key for it is "
-                                  f"kept or set: run cerebro secrets set {spec.key_name}, or export {spec.variable}")
+        for who in [agent, *(a for a in self.agents if a.id in agent.subagent_ids)]:
+            spec = self.model_of(who)
+            if not self.model_key(spec)():
+                raise MissingModelKey(f"agents/{who.id}.md runs on {spec.provider} {spec.model}, and no key for it is "
+                                      f"kept or set: run cerebro secrets set {spec.key_name}, or export {spec.variable}")
 
     def model_key(self, spec: ModelSpec) -> Callable[[], str]:
         """A function that reads a model's key when called: the secrets store first, under the provider's id, then
