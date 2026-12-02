@@ -97,6 +97,7 @@ from .run import (
     AgentRun,
     Run,
     Usage,
+    budget_key,
     masked,
     new_run_id,
 )
@@ -1180,7 +1181,7 @@ def _sub_failed(store: Store, composer: Agent, article: str, failed: list[tuple[
                     for sub, run in failed)
     at = stamp(clock())
     cut = all(run.status == "budget spent" for _, run in failed)  # no failure: what the budget cut waits or fails on
-    capped = cut and all("budget.compilation_daily_usd" in run.note for _, run in failed)  # the cap's own words
+    capped = cut and all(budget_key(run) == "budget.compilation_daily_usd" for _, run in failed)
     status, said = ("budget spent", SUB_CAPPED if capped else SUB_CUT) if cut else ("failed", SUB_FAILED)
     run = Run("", composer.id, article, status, note=f"{said}: {why}",
               started_at=min((r.started_at for _, r in failed if r.started_at), default=at), ended_at=at)

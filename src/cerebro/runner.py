@@ -148,7 +148,7 @@ from .records import (
     was_retracted,
 )
 from .rendered import descriptions
-from .run import WROTE_NOTHING, Run
+from .run import WROTE_NOTHING, Run, budget_key
 from .source import read_source, span
 from .store import Store, own_key, update_state
 from .window import Span, inside, utc_text
@@ -730,11 +730,6 @@ def failing(workspace: Cerebro, id: str) -> bool:
     agent = workspace.agent(id)
     kept = (workspace.store.state(WAITS + id) or {}).get(agent.target) if agent is not None else None
     return bool(kept) and not kept.get("stopped") and not kept.get("spent")
-
-
-def _budget_key(run: Run) -> str:
-    """The key of an agent file's `budget:` that a run which stopped at its budget ran into."""
-    return "budget.tool_calls" if "tool_calls" in run.note else "budget.tokens_per_run"
 
 
 # -- leases: one process runs an agent at a time -------------------------------------------------------------------
@@ -1345,7 +1340,7 @@ def _settle_curated(workspace: Cerebro, agent: Agent, curated: Any, why: str, re
     did = ", ".join(f"{kind.replace('carried', 'carried out')} {len(getattr(curated, kind))}" for kind in kinds)
     runs, said, stopped = ([curated.run] if curated.run is not None else []), did or "changed nothing", ""
     if not did and curated.run is not None and curated.run.status == "budget spent":  # a run that ran
-        stopped = _budget_key(curated.run)
+        stopped = budget_key(curated.run)
         said = (f"stopped at its budget for {agent.target} collection with nothing decided, after reading "
                 f"{curated.read} {'item' if curated.read == 1 else 'items'} of its evidence: raise {stopped} "
                 f"in agents/{agent.id}.md")
@@ -2327,7 +2322,7 @@ def _settle_ran(workspace: Cerebro, turn: _Turn, article: str, compiled: Any, re
     if run is not None:  # a stop at its budget with nothing landed waits, as a failed run does in compile, a part's too
         stopped = next((one for one in [run, *compiled.runs] if one.id and one.status == "budget spent"
                         and (not one.result or compiled.article is None)), None)  # one the day's cap refused has no id
-        _waited(workspace, agent, article, spent=_budget_key(stopped) if stopped is not None else "")
+        _waited(workspace, agent, article, spent=budget_key(stopped) if stopped is not None else "")
     result.runs += compiled.runs or ([run] if run is not None else [])
     if compiled.article is not None or shown is not None and shown.status == WROTE_NOTHING:
         turn.wrote.append(article)  # its clock moves; a failed run keeps it

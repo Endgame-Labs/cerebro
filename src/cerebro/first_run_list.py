@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from .checklist import Checklist
     from .output import Printer
 
-WRAP = 76  # a note or a line under the selection is broken at a word to fit 80 columns with the widget's indent
+WRAP = 76  # a note under the rows is broken at a word to fit 80 columns with the widget's indent
 REASON_WRAP = 68  # a reason under a row is broken at a word to fit 80 columns
 TITLE = "Working set proposal"
 

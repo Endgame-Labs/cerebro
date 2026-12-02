@@ -146,6 +146,14 @@ class Run:
     refused: list[str] = field(default_factory=list)
 
 
+def budget_key(run: Run) -> str:
+    """The setting a run that stopped at a budget ran into, as its note names it: the daily compilation budget, or
+    its agent file's `budget:` key."""
+    if "budget.compilation_daily_usd" in run.note:
+        return "budget.compilation_daily_usd"
+    return "budget.tool_calls" if "tool_calls" in run.note else "budget.tokens_per_run"
+
+
 class AgentRun:
     """The seam an agent loop implements."""
 
