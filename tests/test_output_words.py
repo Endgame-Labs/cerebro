@@ -618,7 +618,7 @@ NOT_ENGINE = {
     **{f"connectors/{name}": "a connector's own file names its own service's things" for name in (
         "calendar.py", "calendar_ical.py", "calendar_rrule.py", "github.py", "github_render.py", "gmail.py",
         "gmail_imap.py", "gmail_text.py", "gong.py", "granola.py", "granola_parse.py", "linear.py", "salesforce.py",
-        "slack.py")},
+        "salesforce_id.py", "slack.py")},
 }
 # Stated departures: by file, each phrase the engine still spells, with why it stays. A phrase is taken out of a
 # line before the line is read, so a new sales word beside it still fails.
@@ -1209,6 +1209,12 @@ def test_the_lines_reading_by_key_brings_say_no_section_brain_page_pin_or_bind(t
     assert refusals[-1].endswith("this_quarter or this_fiscal_year, or all")
     lines = [READ_ONLY, *PROTECTED.values(), *GONE.values(), *refusals, own_label('"Kim Vale"'), *github.notices]
     assert github.notices and "of this workspace's own side" in lines[-2]
+    from test_connector_salesforce import FakeOrg, seed
+    from test_connector_salesforce import make as salesforce
+
+    short = salesforce(FakeOrg(seed()), admitted=["001A0000006VM9R"], holders=lambda id: ["accounts/acme"]).list()
+    assert short.notices
+    lines += short.notices
     barred = re.compile(r"\b(sections?|brains?|pages?|pin(s|ned)?|bind(s|ing)?|bound)\b", re.IGNORECASE)
     assert not [line for line in lines if barred.search(line)]
 
