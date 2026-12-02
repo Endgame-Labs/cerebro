@@ -100,7 +100,7 @@ MAX_BODY = 64 << 20
 SOURCE_KEYS = ("org", "objects", "opportunities", "extract", "ingest", "default_window", "refresh")
 DEFAULT_WINDOW = ("last_90_days", "next_14_days")  # a task or an event may be set for the days ahead
 _CURSOR = "sf1."
-CURRENCY = "CurrencyIsoCode"  # an org with one currency has no such field, and names that currency nowhere
+CURRENCY = "CurrencyIsoCode"  # an org with one currency has no such field: its Organization row names the currency
 DEAL_SETTINGS = ("default_currency",)
 _GONE = "gone"
 
