@@ -17,10 +17,10 @@ from suites.agent_run import AGENT, EVIDENCE, Budget
 
 from cerebro import Cerebro, subscription
 from cerebro.bridge import Bridge, embed
-from cerebro.budget import CallRefused
+from cerebro.budget import CallRefused, Stopped
 from cerebro.fakes import FakeDecider
 from cerebro.gateway import Gateway
-from cerebro.models import DEADLINE, ModelSpec, TokenCount
+from cerebro.models import DEADLINE, TRIES, ModelSpec, TokenCount
 from cerebro.run import STOPPED, PydanticRun
 from cerebro.subscription import NotSignedIn, PlanLimited, ProgramError, ProgramMissing, Reply, ask, find
 
@@ -39,7 +39,7 @@ def programs(tmp_path: Path) -> dict[str, str]:
         (folder / name).write_text("#!/bin/sh\n")
         (folder / name).chmod(0o755)
     return {"PATH": str(folder), "HOME": str(tmp_path), "ANTHROPIC_API_KEY": "sk-ant-kept", "OPENAI_API_KEY": "sk-kept",
-            "CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "s-1", "LANG": "C.UTF-8"}
+            "CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "s-1", "LANG": "C.UTF-8", "CLAUDE_CODE_OAUTH_TOKEN": "t-1"}
 
 
 def program(tmp_path: Path, name: str, script: str) -> str:
@@ -63,7 +63,7 @@ class Program:
 
 
 def claude_said(result: Any, **rest: Any) -> str:
-    return json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": json.dumps(result),
+    return json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "Here it is.",
                        "structured_output": result, "usage": {"input_tokens": 5, "cache_read_input_tokens": 100,
                                                               "output_tokens": 7}, **rest})
 
@@ -71,18 +71,23 @@ def claude_said(result: Any, **rest: Any) -> str:
 def test_a_plans_call_carries_no_api_key_and_runs_no_tool_setting_or_server_of_its_program(
         programs: dict[str, str]) -> None:
     claude = Program(claude_said({"a": 1}))
-    reply = ask(CLAUDE, "the system", "the prompt", {"type": "object"}, run=claude, environ=programs)
+    reply = ask(ModelSpec("claude-code", "claude-haiku-5-5", "none"), "the system", "the prompt", {"type": "object"},
+                run=claude, environ=programs)
     assert reply == Reply(json.dumps({"a": 1}), {"a": 1}, TokenCount(105, 7, 100, 0))
     codex = Program('{"type":"item.completed","item":{"type":"agent_message","text":"{\\"a\\": 2}"}}\n'
                     '{"type":"turn.completed","usage":{"input_tokens":9,"cached_input_tokens":4,"output_tokens":3}}')
-    assert ask(CODEX, "s", "p", {"type": "object"}, run=codex, environ=programs).data == {"a": 2}
+    assert ask(ModelSpec("codex", "gpt-6-luna", "max"), "s", "p", {"type": "object"}, run=codex,
+               environ=programs).data == {"a": 2}
     (argv, kwargs), (cargv, ckwargs) = claude.calls[0], codex.calls[0]
     for env in (kwargs["env"], ckwargs["env"]):
         assert not {"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID"} & set(env)
         assert env["HOME"] == programs["HOME"]
+    assert kwargs["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == "t-1" and "CLAUDE_CODE_OAUTH_TOKEN" not in ckwargs["env"]
     assert argv[argv.index("--tools") + 1] == "" and "--strict-mcp-config" in argv
     assert argv[argv.index("--setting-sources") + 1] == "" and kwargs["input"] == "the prompt"
     assert "shell_tool" in cargv and "--ignore-user-config" in cargv and "mcp_servers={}" in cargv
+    assert argv[argv.index("--effort") + 1] == "none" and 'model_reasoning_effort="max"' in cargv  # as stated
+    assert "--json-schema" in argv and "--output-schema" in cargv
 
 
 def test_a_codex_call_that_ran_a_tool_fails_whatever_it_replied(programs: dict[str, str]) -> None:
@@ -114,6 +119,14 @@ def test_a_failed_call_is_tried_again_and_only_a_plans_usage_limit_stops_its_pro
         ask(CLAUDE, "s", "p", None, run=Program(spent), environ=programs, route=route, sleep=waited.append)
     with pytest.raises(CallRefused, match="resets 5pm"):
         gateway.check("claude-code")
+    said = "You've hit your usage limit. Upgrade to Pro or try again in 4 hours 12 minutes."
+    told = Tries()
+    limited = Program(json.dumps({"type": "turn.failed", "error": {"message": said}}))
+    with pytest.raises(PlanLimited, match="try again in 4 hours"):  # Codex says it in words alone
+        ask(CODEX, "s", "p", run=limited, environ=programs, route=gateway.route("codex"), tried=told("extraction"))
+    assert len(limited.calls) == 1 and told.spent == []  # refused, so not tried again and counted at nothing
+    with pytest.raises(CallRefused, match="Codex refused a call for the plan's limit"):
+        gateway.check("codex")
 
 
 def test_a_program_that_is_missing_or_signed_out_says_what_to_do_and_never_its_sign_in_token(
@@ -144,9 +157,12 @@ def test_status_says_when_a_plans_program_is_signed_in_with_an_api_key(
     status = CliRunner().invoke(main, ["--workspace", str(root), "status"])
     assert f"plan      {claude} is signed in with an API key, which bills by the token and not your plan: run claude, " \
         "then /login, once, and sign in with your plan" in status.output
+    assert "1 program the models run on is not ready: see the plan lines" in status.output
     monkeypatch.setenv("CEREBRO_CODEX", program(tmp_path, "codex", "echo 'Logged in using an API key - sk-***'\n"))
     with pytest.raises(NotSignedIn, match="signed in with an API key"):
         signed_in("codex")
+    monkeypatch.setenv("CEREBRO_CODEX", program(tmp_path, "codex", "echo 'Logged in using ChatGPT'\n"))
+    signed_in("codex")
 
 
 def test_a_compile_on_a_plan_runs_the_tools_its_program_names_then_lands_its_hand_in_and_no_text_forges_a_turn(
@@ -217,9 +233,29 @@ def test_a_stop_of_serve_ends_a_plans_call_under_way_and_counts_it(
     stop(store)
     worker.join(10)
     assert time.monotonic() - began < 5 and done and done[0].status == STOPPED
-    assert done[0].usage.input_tokens > 0
+    assert done[0].usage.input_tokens > 0 and done[0].usage.requests == 1  # counted once
     with pytest.raises(ProcessLookupError):
         os.kill(int((tmp_path / "pid").read_text()), 0)
+    (tmp_path / "pid").unlink()
+    store, tries, ended = MemoryStore(), Tries(), []  # a judge's call, told to its caller's `TRIES`
+
+    def judging() -> None:
+        with under(store):
+            token = TRIES.set(tries("decision"))
+            try:
+                ask(CLAUDE, "s", "a note " * 400)
+            except Stopped:
+                ended.append(True)
+            finally:
+                TRIES.reset(token)
+
+    worker = threading.Thread(target=judging)
+    worker.start()
+    while not (tmp_path / "pid").exists() and worker.is_alive():
+        time.sleep(0.05)
+    stop(store)
+    worker.join(10)
+    assert ended and len(tries.spent) == 1 and tries.spent[0][1] > 0
 
 
 def test_a_call_past_its_time_ends_every_process_its_program_started(
@@ -358,21 +394,99 @@ def test_the_facts_layer_reaches_the_bridge_directly_whatever_proxy_the_environm
         extraction.close()
 
 
-def test_init_on_one_provider_writes_its_models_and_refuses_a_provider_it_does_not_know(tmp_path: Path) -> None:
+def test_init_on_one_provider_writes_its_models_and_refuses_a_provider_it_does_not_know(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import yaml
     from click.testing import CliRunner
 
     from cerebro.cli import main
     from cerebro.models import read_models
 
+    codex = program(tmp_path, "codex", "echo 'Not logged in'\nexit 1\n")
+    monkeypatch.setenv("CEREBRO_CODEX", codex)
     made = CliRunner().invoke(main, ["init", str(tmp_path / "wiki"), "--provider", "codex", "--timezone", "UTC"])
     assert made.exit_code == 0, made.output
+    assert f"plan      {codex} is not signed in: run codex login, once. Use the sign-in of the plan you want Cerebro " \
+        "to spend" in made.output
     models = read_models(yaml.safe_load((tmp_path / "wiki" / "settings.yaml").read_text()))
     assert {job: (spec.provider, spec.model) for job, spec in models.items()} == {
         "extraction": ("codex", "gpt-6-luna"), "decision": ("codex", "gpt-6-luna"), "compilation": ("codex", "gpt-6-sol")}
     refused = CliRunner().invoke(main, ["init", str(tmp_path / "other"), "--provider", "gemini", "--timezone", "UTC"])
     assert refused.exit_code == 2 and "'gemini' is not one of" in refused.output
     assert not (tmp_path / "other").exists()
+
+
+def test_a_plan_takes_no_key_and_secrets_says_so(tmp_path: Path) -> None:
+    from click.testing import CliRunner
+
+    from cerebro.cli import main
+    from cerebro.guided import NO_KEYS
+
+    root = tmp_path / "wiki"
+    assert CliRunner().invoke(main, ["init", str(root), "--provider", "codex", "--timezone", "UTC"]).exit_code == 0
+    alone = CliRunner().invoke(main, ["--workspace", str(root), "secrets"])
+    assert alone.exit_code == 0 and alone.output.splitlines() == [NO_KEYS]
+    kept = CliRunner().invoke(main, ["--workspace", str(root), "secrets", "set", "codex"], input="sk-made-up\n")
+    assert kept.exit_code == 1 and "codex runs on your ChatGPT plan, through the codex program, and takes no key, so " \
+        "nothing was stored: run codex login, once" in kept.output
+
+
+def test_a_plans_name_is_no_key_under_providers_in_settings(tmp_path: Path) -> None:
+    from cerebro.project import WorkspaceError, check_settings
+
+    with pytest.raises(WorkspaceError, match="claude-code"):
+        check_settings({"providers": {"claude-code": {"base_url": "http://gateway.example"}}})
+
+
+def test_a_plans_program_runs_four_calls_at_once_and_the_facts_layer_asks_no_more(
+        tmp_path: Path, programs: dict[str, str]) -> None:
+    from cerebro.facts import FactoidExtraction
+    from cerebro.fakes import MemoryStore
+
+    under_way, most, lock = [0], [0], threading.Lock()
+
+    def slow(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        with lock:
+            under_way[0] += 1
+            most[0] = max(most[0], under_way[0])
+        time.sleep(0.2)
+        with lock:
+            under_way[0] -= 1
+        return subprocess.CompletedProcess(argv, 0, claude_said({"a": 1}), "")
+
+    calls = [threading.Thread(target=ask, args=(CLAUDE, "s", "p", {}), kwargs={"run": slow, "environ": programs})
+             for _ in range(6)]
+    for call in calls:
+        call.start()
+    for call in calls:
+        call.join(10)
+    extraction = FactoidExtraction(tmp_path, CLAUDE, store=MemoryStore(), bridge=Bridge(None, FakeDecider(), Tries()),
+                                   decision=CLAUDE)
+    try:
+        assert most[0] == extraction.app.settings.concurrency == 4
+    finally:
+        extraction.close()
+
+
+@pytest.mark.usefixtures("loopback")
+def test_a_bridged_call_a_plan_refused_says_why_and_what_to_do(tmp_path: Path) -> None:
+    from cerebro.connector import Record
+    from cerebro.facts import ExtractionFailed, FactoidExtraction
+    from cerebro.fakes import MemoryStore
+
+    def write(system: str, prompt: str, most: int) -> tuple[str, TokenCount]:
+        raise NotSignedIn("/bin/claude is not signed in: run claude, then /login, once")
+
+    extraction = FactoidExtraction(tmp_path, CLAUDE, store=MemoryStore(), bridge=Bridge(write, FakeDecider(), Tries()),
+                                   decision=CLAUDE)
+    try:
+        with pytest.raises(ExtractionFailed) as failed:
+            extraction.extract(Record(id="n1", source="notes", revision="1", at="2026-11-16T08:00:00Z",
+                                      body="The launch moved to March."))
+    finally:
+        extraction.close()
+    assert str(failed.value) == ("record n1 of notes: /bin/claude is not signed in: run claude, then /login, once; the "
+                                 "record is tried again next pass")
 
 
 class _Keychain:
@@ -419,6 +533,11 @@ def test_a_workspace_on_a_plan_keeps_no_key_so_it_never_touches_the_keychain_or_
     with Cerebro(root) as workspace:
         assert workspace.secrets.get("NOTES_TOKEN") == "tok-0123456789"
         assert workspace.mask_every()("tok-0123456789") != "tok-0123456789"
+    from cerebro.secrets import FOLDERS, secrets_dir
+
+    (secrets_dir() / FOLDERS).unlink()  # the claims lost: what the keychain holds is read as before
+    with Cerebro(root) as workspace:
+        assert workspace.secrets.get("NOTES_TOKEN") == "tok-0123456789"
     with monkeypatch.context() as file_store:  # the file store, likewise, is said only once it keeps something
         file_store.setenv("CEREBRO_SECRETS_STORE", "file")
         with Cerebro(root) as workspace:

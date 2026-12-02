@@ -7,8 +7,8 @@ one is usable, else a plain-text file only the owner can read, `<config>/cerebro
 and its folder 0700, where `<config>` is `$XDG_CONFIG_HOME` when that is an absolute path and `~/.config` otherwise.
 `CEREBRO_SECRETS_STORE=file` forces the file. Nothing is ever written inside a workspace's folder.
 
-A new workspace's keychain is not touched until a secret is kept: its first claim leaves a mark, `.empty-<id>`, that
-says the keychain holds nothing of it, and the first secret kept there takes the mark away. So a workspace that keeps
+A new workspace's keychain is not touched until a secret is kept: init leaves a mark, `.empty-<id>`, that says the
+keychain holds nothing of it, and the first secret kept there takes the mark away. So a workspace that keeps
 no key, as one on a Claude or ChatGPT plan, never asks for the keychain, and on a Mac never prompts for it.
 
 The rule: a secret's value never leaves this module but through `get`. No error, `repr`, listing or location holds
@@ -504,13 +504,19 @@ def _claim(folder: Path, workspace_id: str, root: Path) -> None:
             return
         if isinstance(other, str) and _holds_id(Path(other), workspace_id):
             raise SecretsError(_clash(workspace_id, other, root))
-        if other is None and not (folder / f"{workspace_id}.json").exists():  # a new workspace: nothing kept yet
-            _empty(folder, workspace_id).touch(mode=FILE_MODE)
         held[workspace_id] = str(root)
         fd, temp = tempfile.mkstemp(prefix=_TEMP_PREFIX + FOLDERS + "-", dir=folder)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(held, f, indent=2, sort_keys=True)
         os.replace(temp, path)
+
+
+def mark_new(workspace_id: str) -> None:
+    """Note that the new workspace `workspace_id` keeps nothing yet, so its keychain is not read until it keeps a
+    secret. Only init marks one: a workspace whose claim was lost is read as before."""
+    folder = secrets_dir()
+    with _locked(folder):
+        _empty(folder, _check_id(workspace_id)).touch(mode=FILE_MODE)
 
 
 def claims() -> dict[str, str]:

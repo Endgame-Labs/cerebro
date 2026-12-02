@@ -224,7 +224,7 @@ def test_compile_dry_run_on_a_plan_estimates_at_the_apis_list_prices(tmp_path: P
         ("extraction", "claude-haiku-5-5"), ("compilation", "claude-opus-5-5")))
     w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."), settings=plan)
     dry = w.run("compile", "--dry-run", "--article", "things/beta")
-    assert dry.output.splitlines()[1] == ("estimate  compilation of 1 run on your Claude Code plan, about $0.04 at the "
+    assert dry.output.splitlines()[1] == ("estimate  compilation of 1 run on your Claude plan, about $0.04 at the "
                                           "API's list prices, a guess until a run has spent"), dry.output
 
 

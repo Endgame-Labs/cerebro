@@ -2,7 +2,7 @@
 
 Go from nothing to a cited article your agent can read, in about ten minutes. You install Cerebro, make a workspace, drop in one note, write one agent, and run it.
 
-You need Python 3.13, [uv](https://docs.astral.sh/uv/), and two model keys: one from Fireworks and one from Typesafe. To run on one Anthropic or OpenAI key, or on your Claude or ChatGPT plan with no key, add `--provider` to `init` in step 2, as [Workspace](workspace.md#run-everything-on-one-provider) shows, and skip step 3 on a plan.
+You need Python 3.13, [uv](https://docs.astral.sh/uv/), and two model keys: one from Fireworks and one from Typesafe. To run on one Anthropic or OpenAI key, or on your Claude or ChatGPT plan with no key, add `--provider` to `init` in step 2, as [Workspace](workspace.md#run-everything-on-one-provider) shows. In step 3, set that provider's key alone, such as `cerebro secrets set anthropic`, or skip the step on a plan.
 
 ## 1. Install
 

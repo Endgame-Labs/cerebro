@@ -916,7 +916,7 @@ def estimate_line(workspace: Cerebro, report: Stale) -> str:
     for agent in runs:
         model = workspace.model_of(agent)
         priced = priced + run_estimate(workspace.store, agent.id, model, first_run._own_budget(agent))
-        plans += [PROVIDERS[model.provider].label] if PROVIDERS[model.provider].program else []
+        plans += [PROVIDERS[model.provider].plan] if PROVIDERS[model.provider].program else []
     counted = f"{len(runs)} run" + ("" if len(runs) == 1 else "s")
     if priced.unpriced:
         return f"estimate  compilation of {counted}: not known, since {priced.unpriced[0]} has no list price"

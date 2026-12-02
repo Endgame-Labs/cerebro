@@ -391,8 +391,8 @@ def _streamed() -> type:
                             started = True
                             deadline.deadline = min(anyio.current_time() + STALL, end)
             except TimeoutError:
-                said = f"nothing new came for {STALL:g} seconds" if started else \
-                    f"no reply came in {FIRST_BYTE:g} seconds"
+                said = "its caller stopped waiting" if anyio.current_time() >= end else \
+                    f"nothing new came for {STALL:g} seconds" if started else f"no reply came in {FIRST_BYTE:g} seconds"
                 failure: ModelAPIError = ModelTimeoutError(self.model_name, said)
             except ModelAPIError as error:
                 failure = error

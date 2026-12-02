@@ -121,6 +121,7 @@ from .secrets import (
 )
 from .source import SourceError, SourceFile, Sources, load_sources, read_source
 from .store import DEFAULT_PATH, SQLiteIndex, SQLiteStore, Store, open_store, scrubbed
+from .subscription import unready
 from .tokens import Tokens
 from .workspace import Workspace
 
@@ -837,10 +838,10 @@ class Cerebro:
     def model_key(self, spec: ModelSpec) -> Callable[[], str]:
         """A function that reads a model's key when called: the secrets store first, under the provider's id, then
         the provider's environment variable. Each value read is masked from then on. A provider whose calls go to
-        a `base_url` of settings reads `NO_KEY`, and its own key is never sent there, as does a subscription's, which
-        has none."""
+        a `base_url` of settings reads `NO_KEY`, and its own key is never sent there, as does one with no key's
+        variable, a plan's, which takes no key."""
         known = PROVIDERS.get(spec.provider)
-        if self.gateway.route(spec.provider).base_url or known is not None and known.program:
+        if self.gateway.route(spec.provider).base_url or known is not None and not known.variable:
             return lambda: NO_KEY
         return model_key(self.secrets, spec, seen=self.mask.add)
 
@@ -880,18 +881,6 @@ class Cerebro:
                    "not set") if spec is not None else "settings.yaml names no decision model"
         self.notices.append(f"{why}, so grounding scores no sentence: set the key, or name a decision model")
         return None
-
-    def _plans(self) -> list[str]:
-        """What stops a subscription's program the models run on, one line each: not found, or not signed in."""
-        from .subscription import ProgramError, signed_in
-
-        out = []
-        for provider in dict.fromkeys(spec.provider for spec in self.models.values() if PROVIDERS[spec.provider].program):
-            try:
-                signed_in(provider)
-            except ProgramError as error:
-                out.append(str(error))
-        return out
 
     def _bridge(self) -> Bridge | None:
         """The bridge the facts layer's models need, when they need one: see `facts.factoid_models`."""
@@ -1282,7 +1271,7 @@ class Cerebro:
             "notices": list(self.notices),
             "missing_keys": missing_keys(needed, lambda spec: self.model_key(spec)()),
             "missing_logins": self._missing_logins(),
-            "plans": self._plans(),
+            "plans": unready(self.models.values()),
             "kinds": self.class_notices(),
             "checks": self.checks(),
             "reads": {name: reads_of(self, c) for name, c in sorted(self.connectors.items()) if not c.lists_nothing},

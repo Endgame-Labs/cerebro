@@ -46,7 +46,7 @@ from .compile import Compiled, fixed, keep_grounding, left_alone, made_safe, out
 from .connector import one_line
 from .errors import CerebroError
 from .forget import Outside, claims_file, left_behind, of_workspace, remove, there
-from .models import PROVIDERS
+from .models import PROVIDERS, ModelSpec
 from .reach import reads_line
 from .run import WROTE_NOTHING
 from .runner import (
@@ -896,8 +896,8 @@ def _init_summary(done: Any, timezone: str | None) -> None:
 @click.option("--provider", default="fireworks",
               type=click.Choice(sorted(["fireworks", *(name for name, p in PROVIDERS.items() if p.large)])),
               help="Run every job on one provider: an API key of anthropic, openai or fireworks (with typesafe), or "
-                   "a Claude or ChatGPT plan through the claude-code or codex program, with no key. The default is "
-                   "fireworks.")
+                   "a Claude or ChatGPT plan, as claude-code or codex, through the claude or codex program, with no "
+                   "key. The default is fireworks.")
 @click.option("--plain", is_flag=True, help="Ask on plain lines, one question at a time: no walk is drawn.")
 @_refusing
 def init(folder: Path | None, root: Path | None, template: str | None, extraction_usd: float | None,
@@ -970,6 +970,11 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
         _labelled(f"check     {line}")
     for name in done.missing_keys:
         _labelled(_key_line(name))
+    if PROVIDERS[provider].program:
+        from .subscription import unready
+
+        for line in unready([ModelSpec(provider, "")]):
+            _labelled(f"plan      {line}")
     entry = done.mcp
     command = " ".join(shell_path(word) for word in [entry["command"], *entry["args"]])
     _echo("mcp       add the workspace to an MCP client. For Claude Code:")
@@ -2205,11 +2210,14 @@ def _keys_alone(ctx: click.Context, root: Path, plain: bool) -> None:
     from . import guided, keys
     from .output import Printer
 
+    with open_workspace(root) as workspace:
+        kept = workspace.secrets.names() if workspace.secrets is not None else []
+        models = dict(workspace.models)
+    rows = keys.key_rows(models, kept, os.environ)
+    if not rows:
+        _echo(guided.NO_KEYS)
+        return
     if not _asking():
-        with open_workspace(root) as workspace:
-            kept = workspace.secrets.names() if workspace.secrets is not None else []
-            models = dict(workspace.models)
-        rows = keys.key_rows(models, kept, os.environ)
         for line in keys.table(rows):
             _echo(line)
         names = ", ".join(r.provider for r in rows)
@@ -2258,6 +2266,10 @@ def secrets_set(name: str, root: Path | None) -> None:
     _name_given(name)
     # A provider's key is kept under its id, so Fireworks typed by hand lands where the jobs look.
     name = next((provider for provider in PROVIDERS if provider.casefold() == name.casefold()), name)
+    if name in PROVIDERS and PROVIDERS[name].program:
+        raise click.ClickException(f"{name} runs on your {PROVIDERS[name].plan} plan, through the "
+                                   f"{PROVIDERS[name].program} program, and takes no key, so nothing was stored: "
+                                   f"{PROVIDERS[name].login}")
     with open_workspace(root) as workspace:
         if workspace.secrets is None:
             raise click.ClickException("settings.yaml has no id, so no secrets store is open: add a line such as id: "

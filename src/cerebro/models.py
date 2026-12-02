@@ -103,8 +103,9 @@ class Provider:
     """A provider: its name, the URL of its decision API if it has one, the environment variable that may hold its
     key, the jobs it can run, and the page where a person makes its key. Its key is kept in the secrets store under
     its name. `small` and `large` are the models a workspace on this provider alone runs, `small` judging where there
-    is no decision API. A provider with a `program` runs each call through that program, signed in on a plan, with no
-    key and no such page: `login` says how to sign it in, and its calls are priced as `priced_as` prices the same
+    is no decision API. A provider with a `program` runs each call through that program, signed in on the person's
+    `plan`, with no key and no such page: `login` says how to sign it in, `places` are where its installers put it,
+    `kept` is what of the environment it reads of its own, and its calls are priced as `priced_as` prices the same
     model (see `subscription`). `at_once` is how many of its calls run at once."""
 
     name: str
@@ -116,7 +117,10 @@ class Provider:
     small: str = ""
     large: str = ""
     program: str = ""
+    plan: str = ""
     login: str = ""
+    places: tuple[str, ...] = ()
+    kept: tuple[str, ...] = ()
     priced_as: str = ""
     at_once: int = 16
 
@@ -133,10 +137,13 @@ PROVIDERS: dict[str, Provider] = {
                          "https://api.typesafe.ai/v1/systemone"),
     # a plan's program: more calls at once only meet the plan's rate limit sooner
     "claude-code": Provider("claude-code", "Claude Code", "", JOBS, "", small="claude-haiku-5-5",
-                            large="claude-opus-5-5", program="claude", login="run claude, then /login, once",
-                            priced_as="anthropic", at_once=4),
+                            large="claude-opus-5-5", program="claude", plan="Claude",
+                            login="run claude, then /login, once",
+                            places=("~/.local/bin", "~/.claude/local", "/opt/homebrew/bin", "/usr/local/bin"),
+                            kept=("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"), priced_as="anthropic", at_once=4),
     "codex": Provider("codex", "Codex", "", JOBS, "", small="gpt-6-luna", large="gpt-6-sol", program="codex",
-                      login="run codex login, once", priced_as="openai", at_once=4),
+                      plan="ChatGPT", login="run codex login, once", places=("/opt/homebrew/bin", "/usr/local/bin"),
+                      kept=("CODEX_HOME",), priced_as="openai", at_once=4),
 }
 
 
@@ -485,7 +492,8 @@ class Decider:
 
 class Tried(Protocol):
     """What a caller that holds model calls to a cap is told of each try: `again` before each try after the first,
-    which raises to stop it, and `spent` with what a try that failed is held to have spent."""
+    which raises to stop it, and `spent` with what a try that failed is held to have spent, or what one request of
+    several spent as it returns (see `judge.JudgeDecider`)."""
 
     def again(self) -> None: ...
 

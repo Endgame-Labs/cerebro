@@ -25,7 +25,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -39,19 +39,18 @@ if TYPE_CHECKING:
     from .gateway import Route
 
 __all__ = ["CALL_SECONDS", "CliRewriter", "NotSignedIn", "PlanLimited", "ProgramError", "ProgramMissing", "ask",
-           "environment", "find", "signed_in"]
+           "environment", "find", "signed_in", "unready"]
 
 CALL_SECONDS = 900  # a call is given up after this long: a long reply on a busy plan takes minutes
 BLOCKED = False  # set by `run.block_model_requests`, as tests need: no call starts a program
-# where the installers put each program, for a process started with the short PATH an app opened from the Dock gets
-PLACES = ("~/.local/bin", "~/.claude/local", "/opt/homebrew/bin", "/usr/local/bin", "~/.npm-global/bin",
-          "~/.bun/bin", "~/.volta/bin", "/usr/bin")
-# what a call's environment keeps: no API key, so the program uses its own sign-in, and nothing of a session above it
-KEPT = ("HOME", "USER", "LOGNAME", "LANG", "TZ", "TMPDIR", "SHELL", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN",
-        "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY",
-        "https_proxy", "http_proxy", "no_proxy", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS")
+# what a call's environment keeps, with its program's own `kept`: no API key, so the program uses its own sign-in,
+# and nothing of a session above it
+KEPT = ("HOME", "USER", "LOGNAME", "LANG", "TZ", "TMPDIR", "SHELL", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+        "XDG_CACHE_HOME", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy",
+        "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS")
 SIGN_IN = "CLAUDE_CODE_OAUTH_TOKEN"  # the one secret a call's environment keeps: masked in what a failure says
 TOOLLESS = ("agent_message", "reasoning", "error")  # the items a Codex call may hold: no tool ran
+CODEX_LIMIT = "You've hit your usage limit"  # Codex names its plan's limit only in these words, and gives no code
 
 
 class ProgramError(CerebroError, RuntimeError):
@@ -67,12 +66,17 @@ class NotSignedIn(ProgramError):
 
 
 class PlanLimited(ProgramError):
-    """The plan's usage limit is reached: no call succeeds until it resets."""
+    """The plan's usage limit is reached: no call succeeds until it resets. `said` is the program's own words."""
+
+    def __init__(self, said: str, label: str = "Claude Code"):
+        super().__init__(f"{label} said: {said}")
+        self.said = said
 
 
 def find(provider: str, environ: Mapping[str, str] | None = None) -> str:
     """The full path of a provider's program: the one `CEREBRO_<PROGRAM>` names, such as `CEREBRO_CLAUDE`, else the
-    first on PATH or in `PLACES`."""
+    first on PATH or in the provider's `places`, for a process started with the short PATH an app opened from the Dock
+    gets."""
     environ = os.environ if environ is None else environ
     command = PROVIDERS[provider].program
     named = f"CEREBRO_{command.upper()}"
@@ -83,18 +87,21 @@ def find(provider: str, environ: Mapping[str, str] | None = None) -> str:
             raise ProgramMissing(f"{named} is {given}, which is not a program: give the full path to {command}, or "
                                  "unset it")
         return str(path)
-    places = [*environ.get("PATH", "").split(os.pathsep), *(os.path.expanduser(p) for p in PLACES)]
+    own = PROVIDERS[provider].places
+    places = [*environ.get("PATH", "").split(os.pathsep), *(os.path.expanduser(p) for p in own)]
     found = shutil.which(command, path=os.pathsep.join(p for p in places if p))
     if found is None:
         raise ProgramMissing(f"{PROVIDERS[provider].label} runs on the {command} program, and none is on PATH or in "
-                             f"{', '.join(PLACES[:3])}: install it, or set {named} to its full path")
+                             f"{', '.join(own)}: install it, or set {named} to its full path")
     return found
 
 
-def environment(program: str, environ: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The environment a call runs in: `KEPT` and the locale, and a PATH that starts at the program's own folder."""
+def environment(provider: str, program: str, environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The environment a call runs in: `KEPT`, the provider's own `kept`, the locale, and a PATH that starts at the
+    program's own folder."""
     environ = os.environ if environ is None else environ
-    out = {k: v for k, v in environ.items() if k in KEPT or k.startswith("LC_")}
+    kept = (*KEPT, *PROVIDERS[provider].kept)
+    out = {k: v for k, v in environ.items() if k in kept or k.startswith("LC_")}
     node = shutil.which("node", path=environ.get("PATH", ""))  # an npm or bun install's `#!/usr/bin/env node`
     folders = [Path(program).parent, Path(os.path.realpath(program)).parent, *([Path(node).parent] if node else [])]
     out["PATH"] = os.pathsep.join(dict.fromkeys([*map(str, folders), "/usr/bin", "/bin", "/usr/sbin", "/sbin"]))
@@ -107,8 +114,8 @@ def signed_in(provider: str, environ: Mapping[str, str] | None = None) -> None:
     program = find(provider, environ)
     argv = [program, "auth", "status"] if provider == "claude-code" else [program, "login", "status"]
     try:
-        done = subprocess.run(argv, check=False, capture_output=True, text=True, env=environment(program, environ),
-                              timeout=60, stdin=subprocess.DEVNULL)
+        done = subprocess.run(argv, check=False, capture_output=True, text=True,
+                              env=environment(provider, program, environ), timeout=60, stdin=subprocess.DEVNULL)
     except (subprocess.SubprocessError, OSError) as error:
         raise ProgramError(f"{program} did not say whether it is signed in ({type(error).__name__}): run "
                            f"{program} --version in a terminal to check it starts") from None
@@ -117,16 +124,29 @@ def signed_in(provider: str, environ: Mapping[str, str] | None = None) -> None:
         try:
             said = json.loads(done.stdout)
         except ValueError:
-            raise ProgramError(f"{program} auth status did not say whether it is signed in: update Claude Code, "
-                               "then run cerebro status again") from None
+            raise ProgramError(f"{program} auth status did not say whether it is signed in "
+                               f"({_said(done.stderr or done.stdout, {})}): run {program} auth status in a terminal to "
+                               "see why") from None
         ok, by_key = bool(said.get("loggedIn")), said.get("authMethod") == "api_key"
-    else:  # Codex says how it is signed in only in words
-        ok, by_key = done.returncode == 0, "api key" in (done.stdout + done.stderr).lower()
+    else:  # Codex says how it is signed in only in words, such as `Logged in using an API key - sk-...`
+        ok, by_key = done.returncode == 0, "logged in using an api key" in done.stdout.lower()
     if not ok:
         raise NotSignedIn(f"{program} is not signed in: {login}. Use the sign-in of the plan you want Cerebro to spend")
     if by_key:
         raise NotSignedIn(f"{program} is signed in with an API key, which bills by the token and not your plan: "
                           f"{login}, and sign in with your plan")
+
+
+def unready(models: Iterable[ModelSpec]) -> list[str]:
+    """What keeps the plans' programs the models run on from taking calls, one line each: not found, not signed in,
+    or signed in by API key."""
+    out = []
+    for provider in dict.fromkeys(spec.provider for spec in models if PROVIDERS[spec.provider].program):
+        try:
+            signed_in(provider)
+        except ProgramError as error:
+            out.append(str(error))
+    return out
 
 
 @dataclass(frozen=True)
@@ -148,14 +168,16 @@ def ask(spec: ModelSpec, system: str, prompt: str, schema: Mapping[str, Any] | N
     `schema` when given. A failed try is tried again up to the spec's retries, each told to `tried`, or to the
     caller's `models.TRIES`. Under a `models.DEADLINE`, a call is tried once and ends by then, its wait for a slot
     counted, else it ends after `CALL_SECONDS`. A plan's usage limit stops `route`'s provider for the pass and raises
-    `PlanLimited`. A stop of serve ends the program and raises `budget.Stopped`, its try the caller's to count."""
+    `PlanLimited`, its try counted at nothing, as a refused call is. A stop of serve ends the program and raises
+    `budget.Stopped`, its try told to the caller's `models.TRIES`: an agent run counts its own."""
     run = run or _run
     if BLOCKED and run is _run:
         raise ProgramError("model calls are blocked in this process")
     end = DEADLINE.get()
     retries = spec.retries if end is None else 0  # its caller stops waiting then: no try runs on behind it
     program = find(spec.provider, environ)
-    env, tried = environment(program, environ), tried or TRIES.get()
+    env, tried = environment(spec.provider, program, environ), tried or TRIES.get()
+    waited = "before its caller stopped waiting" if end is not None else f"in {CALL_SECONDS} seconds"
     attempt = 0
     while True:
         if attempt and tried is not None:
@@ -163,20 +185,25 @@ def ask(spec: ModelSpec, system: str, prompt: str, schema: Mapping[str, Any] | N
         started = time.monotonic()
         until = started + CALL_SECONDS if end is None else end
         if not _slots[spec.provider].acquire(timeout=max(0.0, until - started)):
-            raise ProgramError(f"{spec.provider} had no free slot in {until - started:.0f} seconds: "
-                               f"{PROVIDERS[spec.provider].at_once} calls were under way")
+            raise ProgramError(f"{spec.provider} had no free slot {waited}: {PROVIDERS[spec.provider].at_once} calls "
+                               "were under way")
         try:
             with tempfile.TemporaryDirectory(prefix="cerebro-call-") as folder:
                 argv, given = _argv(spec, program, system, prompt, schema, Path(folder))
                 done = run(argv, input=given, cwd=folder, timeout=max(1.0, until - time.monotonic()), env=env)
             return (_claude if spec.provider == "claude-code" else _codex)(done, schema is not None, env)
         except subprocess.TimeoutExpired:
-            failure = ProgramError(f"{spec.provider} {spec.model} gave no reply in {until - started:.0f} seconds")
+            failure = ProgramError(f"{spec.provider} {spec.model} gave no reply {waited}")
         except OSError as error:
             raise ProgramError(f"{program} did not start ({error.strerror or error})") from None
+        except Stopped:
+            if (outer := TRIES.get()) is not None:
+                outer.spent(TokenCount(input_tokens=(len(system) + len(prompt)) // 4))
+            raise
         except PlanLimited as error:
             if route is not None:
-                route.stop(spec.provider, program, str(error), "wait for the plan's limit to reset, or switch models "
+                route.stop(spec.provider, program, f"{PROVIDERS[spec.provider].label} refused a call for the plan's "
+                           f"limit", f"it said \"{error.said}\", so wait for the plan's limit to reset, or switch models "
                            "in settings.yaml")
             raise
         except NotSignedIn:
@@ -228,7 +255,7 @@ def _argv(spec: ModelSpec, program: str, system: str, prompt: str, schema: Mappi
                 "--setting-sources", "", "--no-session-persistence", "--system-prompt-file", str(folder / "system.md")]
         (folder / "system.md").write_text(system, encoding="utf-8")
         if spec.effort:
-            argv += ["--effort", "low" if spec.effort == "none" else spec.effort]
+            argv += ["--effort", spec.effort]
         if schema is not None:
             argv += ["--json-schema", json.dumps(schema)]
         return argv, prompt
@@ -239,8 +266,7 @@ def _argv(spec: ModelSpec, program: str, system: str, prompt: str, schema: Mappi
     for feature in ("shell_tool", "apps", "plugins", "skill_search", "tool_suggest", "sleep_tool"):
         argv += ["--disable", feature]
     if spec.effort:
-        effort = {"none": "minimal", "max": "xhigh"}.get(spec.effort, spec.effort)
-        argv += ["-c", f"model_reasoning_effort={json.dumps(effort)}"]
+        argv += ["-c", f"model_reasoning_effort={json.dumps(spec.effort)}"]
     if schema is not None:
         (folder / "schema.json").write_text(json.dumps(schema), encoding="utf-8")
         argv += ["--output-schema", str(folder / "schema.json")]
@@ -260,12 +286,10 @@ def _claude(done: subprocess.CompletedProcess[str], structured: bool, env: Mappi
         out = json.loads(done.stdout)
     except ValueError:
         raise ProgramError(f"claude failed: {_said(done.stderr or done.stdout, env)}") from None
-    if not isinstance(out, dict):
-        raise ProgramError(f"claude failed: {_said(done.stdout, env)}")
     if out.get("is_error") or out.get("subtype") not in ("success", None):
         said = _said(str(out.get("result") or out.get("subtype") or done.stderr), env)
         if out.get("api_error") == "usage_limit_reached":
-            raise PlanLimited(f"Claude Code said: {said}")
+            raise PlanLimited(said)
         if out.get("api_error") in ("no_credential", "token_revoked") or out.get("api_error_status") == 401:
             raise NotSignedIn(f"claude is not signed in ({said}): {PROVIDERS['claude-code'].login}")
         raise ProgramError(f"claude failed: {said}")
@@ -303,7 +327,8 @@ def _codex(done: subprocess.CompletedProcess[str], structured: bool, env: Mappin
         elif kind == "error":  # a reconnect it recovers from says so too: only a turn with no reply failed
             errors.append(str(event.get("message") or ""))
     if not text:
-        raise ProgramError(f"codex failed: {_said(errors[-1] if errors else done.stderr, env)}")
+        said = _said(errors[-1] if errors else done.stderr, env)
+        raise PlanLimited(said, "Codex") if said.startswith(CODEX_LIMIT) else ProgramError(f"codex failed: {said}")
     if not structured:
         return Reply(text, None, usage)
     try:

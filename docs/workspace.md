@@ -71,24 +71,24 @@ cerebro init team-wiki --provider anthropic --timezone UTC
 | `claude-code` | A Claude plan, with Claude Code signed in | the same Claude models, through `claude -p` |
 | `codex` | A ChatGPT plan, with Codex signed in | the same OpenAI models, through `codex exec` |
 
-With `claude-code` or `codex` you need no API key. Each model call runs the program on your own plan, so it spends your plan's limits, which your own chats and coding share. Sign the program in once, in a terminal: run `claude` then `/login`, or `codex login`. `cerebro status` prints a `plan` line when the program is missing or not signed in.
+With `claude-code` or `codex` you need no API key. Each model call runs the program on your own plan, so it spends your plan's limits, which your own chats and coding share. Install the program, then sign it in once, in a terminal:
 
-- **The decision model** is the small model on these providers, asked every question about a text in one request. Leave `decision` out of `models:` and the compilation provider's small model decides. Measured on Cerebro's labelled grounding cases, a small model keeps fewer good sentences than Typesafe's Jev and marks more weak ones:
+| Plan | Install | Sign in |
+|---|---|---|
+| Claude, as `claude-code` | `curl -fsSL https://claude.ai/install.sh \| bash`, or `npm install -g @anthropic-ai/claude-code` | `claude`, then `/login` |
+| ChatGPT, as `codex` | `npm install -g @openai/codex` | `codex login` |
 
-  | Decision model | Good sentences kept | Weak sentences marked |
-  |---|---|---|
-  | `typesafe` `jev-1.13.0` | 96% | 87% |
-  | `fireworks` `rune` | 85% | 93% |
-  | `claude-code` `claude-haiku-5-5` | 87% | 99% |
-  | `openai` `gpt-6-luna` | 82% | 97% |
+`cerebro status` prints a `plan` line, and ends with a warning, while the program is missing, not signed in, or signed in with an API key, which bills by the token and not your plan.
+
+- **The decision model** is the small model on these providers, asked every question about a text in one request. Leave `decision` out of `models:` and the compilation provider's small model decides.
 
 - **Daily caps** still count dollars. A call on a plan costs nothing, so it counts what the same tokens cost on that model's API. The caps then bound how much one day's passes do.
-- **A plan's limit.** When Claude Code says your plan's limit is reached, Cerebro calls it no more for the rest of the pass, and the line says when the plan resets. Codex gives no such signal, so each call fails with its words until the limit resets. A call that fails for any other reason is tried again.
+- **A plan's limit.** When the program says your plan's limit is reached, Cerebro calls it no more for the rest of the pass, and the line quotes what the program said, which may say when the limit resets. A call that fails for any other reason is tried again.
 - **Search** on these providers, and on Anthropic, embeds on your machine, by the words a text shares. It costs nothing, and it is weaker than an embedding model:
   - Search finds a fact reworded in other words less often.
   - When a record is read again, the model may word a fact a little differently. A fact keeps its id only when it reads close enough to the old one, and these embeddings see fewer rewordings as close, so more facts get a new id.
   - The facts layer spots a fact said twice in other words less often, so it keeps both.
-- **Where Cerebro looks for the program:** your `PATH`, then `~/.local/bin`, `~/.claude/local` and `/opt/homebrew/bin`. Set `CEREBRO_CLAUDE` or `CEREBRO_CODEX` to its full path to choose one.
+- **Where Cerebro looks for the program:** your `PATH`, then where its installers put it. For `claude`, that is `~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin` and `/usr/local/bin`. For `codex`, it is `/opt/homebrew/bin` and `/usr/local/bin`. Set `CEREBRO_CLAUDE` or `CEREBRO_CODEX` to its full path to choose one.
 
 `effort` sets how much a model thinks before it answers: `none`, `low`, `medium`, `high`, `xhigh` or `max`. Leave it out to keep the model's own default.
 

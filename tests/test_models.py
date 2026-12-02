@@ -366,20 +366,62 @@ def test_the_judge_asks_many_questions_by_short_ids_in_few_requests_and_reads_ea
     assert decision.answers["term"].score == pytest.approx(1.6)
 
 
-def test_the_judge_refuses_a_reply_without_a_probability_for_each_option_or_a_call_that_failed() -> None:
+def _replying(reply: Any) -> Any:
     from cerebro.run import RewriteFailed
+    from cerebro.subscription import PlanLimited
 
-    judge = JudgeDecider(ModelSpec("openai", "gpt-6-luna"), Judged(lambda asked: {"answers": [
-        {"id": "q1", "probabilities": [1]}]}))
-    with pytest.raises(DecisionError, match="no probability for each option"):
-        judge.decide("a note", {"said": YesNo("Is it said?")})
-
-    class Failing:
+    class Replying:
         def rewrite(self, system: str, request: str, schema: Any = None) -> tuple[str, TokenCount]:
-            raise RewriteFailed("the decision call failed: no reply")
+            if reply == "limit":
+                raise PlanLimited("You've hit your limit · resets 5pm")
+            if reply == "failed":
+                raise RewriteFailed("the decision call failed: no reply")
+            return reply, TokenCount(10, 2)
 
-    with pytest.raises(DecisionError, match="did not judge: the decision call failed"):
-        JudgeDecider(ModelSpec("openai", "gpt-6-luna"), Failing()).decide("a note", {"said": YesNo("Is it said?")})
+    return Replying()
+
+
+@pytest.mark.parametrize(("reply", "said"), [
+    ('{"answers": [{"id": "q1", "probabilities": [1]}]}', "no probability for each option of q1"),
+    ("not json", "not JSON"),
+    ("[]", "no answers"),
+    ("{}", "no answers"),
+    ('{"answers": 3}', "no answers"),
+    ("failed", "did not judge: the decision call failed"),
+    ("limit", "did not judge: Claude Code said: You've hit your limit"),
+])
+def test_the_judge_refuses_a_reply_it_cannot_read_or_a_call_that_failed_as_the_decision_api_does(
+        reply: str, said: str) -> None:
+    with pytest.raises(DecisionError, match=said):
+        JudgeDecider(ModelSpec("openai", "gpt-6-luna"), _replying(reply)).decide("a note", {"said": YesNo("Is it?")})
+
+
+def test_under_a_cap_each_judge_request_is_checked_before_it_starts_and_counted_as_it_returns() -> None:
+    from cerebro.models import TRIES
+
+    told: list[Any] = []
+
+    class Told:
+        def again(self) -> None:
+            told.append("checked")
+
+        def spent(self, tokens: TokenCount) -> None:
+            told.append(tokens.input_tokens)
+
+    questions: dict[str, Any] = {f"k{n}": YesNo(f"Is {n} said?") for n in range(JUDGE_QUESTIONS + 1)}
+    answered = Judged(lambda asked: {"answers": [{"id": q["id"], "probabilities": [1, 0]} for q in asked]})
+    second_fails = Judged(lambda asked: {"answers": []} if len(asked) == 1 else {"answers": [
+        {"id": q["id"], "probabilities": [1, 0]} for q in asked]})
+    token = TRIES.set(Told())
+    try:
+        decision = JudgeDecider(ModelSpec("openai", "gpt-6-luna"), answered).decide("a note", questions)
+        assert told == [10, "checked", 10] and decision.usage == TokenCount()  # nothing left to count again
+        told.clear()
+        with pytest.raises(DecisionError, match="no probability"):
+            JudgeDecider(ModelSpec("openai", "gpt-6-luna"), second_fails).decide("a note", questions)
+        assert told == [10, "checked", 10]  # what each request spent stands, though the decision failed
+    finally:
+        TRIES.reset(token)
 
 
 def test_a_judge_through_an_api_holds_its_reply_to_the_schema_with_the_providers_structured_output(

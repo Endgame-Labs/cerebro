@@ -72,11 +72,11 @@ cerebro init <folder> --provider <provider> --timezone <zone> --extraction-daily
 
 `<provider>` is their answer to question 2: `claude-code`, `codex`, `anthropic`, `openai` or `fireworks`. With these options, and `</dev/null` so it reads no terminal, `init` asks nothing. Save its output now. The `claude mcp add` line and the JSON block under it are what step 8 needs, and Cerebro does not print them again. `init` refuses a folder that is already a workspace, but not a folder that holds other files, so check first that `<folder>` is new or empty.
 
-**Check:** `cerebro status --workspace <folder>` prints `workspace`, `agents` and `sources   local` lines. Until step 4 it also prints a `key ... is not set` line for each key, or a `plan` line if their program is not signed in, may print `notice` lines, and ends `[!] Done with warnings`. That is expected. `init` trusts the folder it makes, so `cerebro trust` is not needed.
+**Check:** `cerebro status --workspace <folder>` prints `workspace`, `agents` and `sources   local` lines. Until step 4 it also prints a `key ... is not set` line for each key, may print `notice` lines, and ends `[!] Done with warnings`. On a plan it prints a `plan` line in place of the key lines while the program is missing or not signed in, and ends the same way. That is expected. `init` trusts the folder it makes, so `cerebro trust` is not needed.
 
 ## 4. The person adds the model keys
 
-**On a plan, with `claude-code` or `codex`,** there is no key. The program must be signed in on this machine, once. If `cerebro status --workspace <folder>` prints a `plan` line, hand them the command it names for their own terminal: `claude`, then `/login`, or `codex login`. Use the sign-in of the plan they want Cerebro to spend. Then go to step 5.
+**On a plan, with `claude-code` or `codex`,** there is no key. The program must be installed and signed in on this machine, once. [Workspace](https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/workspace.md#run-everything-on-one-provider) says how to install each. If `cerebro status --workspace <folder>` prints a `plan` line, hand them the command it names for their own terminal: `claude`, then `/login`, or `codex login`. Use the sign-in of the plan they want Cerebro to spend. Then go to step 5.
 
 **If the person wants to mix providers,** change the `extraction` or `compilation` line under `models:` in `<folder>/settings.yaml` first. Keep each line's shape. For facts from OpenAI and articles from Anthropic:
 
@@ -141,9 +141,9 @@ cerebro admit projects/atlas --title Atlas --identity project=Atlas --workspace 
 
 ## 7. Run it once
 
-This is the first step that calls a model and costs money, or spends their plan. It needs the keys or the sign-in from step 4. Without them it fails with `MissingModelKey` or a `plan` line, so do not run it. Run `cerebro compile --dry-run --workspace <folder>` and tell the person first:
+This is the first step that calls a model and costs money, or spends their plan. It needs the keys or the sign-in from step 4. Without them it fails with `MissingModelKey`, `ProgramMissing` or `NotSignedIn`, so do not run it. Run `cerebro compile --dry-run --workspace <folder>` and tell the person first:
 
-- Its `estimate` line: what writing the articles is guessed to cost. Turning the notes into facts is not in it, and its own cap bounds it. On a plan, the line gives what the same work costs at API prices, and the plan's limits are what it spends.
+- Its `estimate` line, when there is one: what writing the articles is guessed to cost. It shows none when nothing is stale yet, as on a template's first run, whose list is decided first. Turning the notes into facts is not in it, and its own cap bounds it. On a plan, the line gives what the same work costs at API prices, and the plan's limits are what it spends.
 - Every model call is checked against its daily cap before it starts. A day can end a few cents over, or more if they approve one article's run past the compilation cap with `--approve-overage`.
 
 Wait for their yes, then run:
@@ -200,9 +200,10 @@ Tell the person, in a few lines:
 
 Claude Desktop starts Cerebro's MCP server itself. Its config file is `~/Library/Application Support/Claude/claude_desktop_config.json`. Say these to the person when Claude Desktop is their agent.
 
-- **Use full paths.** An app opened from the Dock does not get the shell's `PATH`. Put the full path to `cerebro` in Claude Desktop's config, as `init` prints it. Cerebro looks for `claude` and `codex` on `PATH`, then in `~/.local/bin`, `~/.claude/local` and `/opt/homebrew/bin`. If one is elsewhere, add `"env": {"CEREBRO_CLAUDE": "<full path to claude>"}` to the server's entry.
+- **Use full paths.** An app opened from the Dock does not get the shell's `PATH`. Put the full path to `cerebro` in Claude Desktop's config, as `init` prints it. Cerebro looks for `claude` and `codex` on `PATH`, then where their installers put them, as [Workspace](https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/workspace.md#run-everything-on-one-provider) lists. If one is elsewhere, add `"env": {"CEREBRO_CLAUDE": "<full path to claude>"}` to the server's entry.
+- **Claude Code from npm needs `node`,** which an app opened from the Dock may not find, so `claude` does not start. Install Claude Code with its own installer, which needs no `node`, or add `node`'s folder to `PATH` in the server's `env`, such as `"PATH": "/opt/homebrew/bin:/usr/bin:/bin"`.
 - **Sign in the `claude` program.** On `claude-code`, Cerebro runs the `claude` program, not Claude Desktop. Run `claude` in Terminal, then `/login`, with the account of the plan to spend. `cerebro status` prints a `plan` line until it is signed in.
-- **Keys.** On a plan no key is kept, so the Keychain is never asked. Set `CEREBRO_SECRETS_STORE=file` in the server's `env` to keep keys in a file only their user can read.
+- **Keys.** A new workspace on a plan asks the Keychain nothing until it keeps a secret, such as a source's login. Set `CEREBRO_SECRETS_STORE=file` in the server's `env` to keep keys in a file only their user can read.
 
 When something fails, these docs say what to do:
 

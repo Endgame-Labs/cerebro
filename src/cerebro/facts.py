@@ -52,7 +52,7 @@ from urllib.parse import quote, unquote
 
 import httpx
 
-from .bridge import EMBEDDING
+from .bridge import EMBEDDING, REFUSED
 from .clock import stamp, system_clock
 from .connector import Record
 from .errors import CerebroError
@@ -817,11 +817,12 @@ class _Bounded(httpx.BaseTransport):
     """Factoid's HTTP transport, held to `tries` tries in a row, its extraction model's retries and one: past them, it
     raises an error Factoid does not try again, so a pass always ends. Counted per thread. Once a host of `gateway`
     refused a call for its key or for payment due, no call is sent, as Factoid would try another call of the record.
-    An error's body is masked whole by `mask` before Factoid cuts it into its error, which no mask could then find."""
+    An error's body is masked whole by `mask` before Factoid cuts it into its error, which no mask could then find. A
+    call to 127.0.0.1 goes by `loopback` when given, past any proxy."""
 
     def __init__(self, inner: httpx.BaseTransport, tries: int, gateway: Gateway | None = None,
-                 mask: Callable[[str], str] | None = None):
-        self.inner, self.tries, self.gateway, self.mask = inner, tries, gateway, mask
+                 mask: Callable[[str], str] | None = None, loopback: httpx.BaseTransport | None = None):
+        self.inner, self.tries, self.gateway, self.mask, self.loopback = inner, tries, gateway, mask, loopback
         self._local = threading.local()
 
     def _failed(self, why: str) -> None:
@@ -834,8 +835,9 @@ class _Bounded(httpx.BaseTransport):
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         if self.gateway is not None:
             self.gateway.check(url=str(request.url))
+        inner = self.loopback if self.loopback is not None and request.url.host == "127.0.0.1" else self.inner
         try:
-            response = self.inner.handle_request(request)
+            response = inner.handle_request(request)
         except httpx.TransportError as error:
             self._failed(type(error).__name__)
             raise
@@ -1032,14 +1034,11 @@ class FactoidExtraction(Extraction):
         if client is None and isinstance(http, httpx.Client):  # its own client, which a test has not stood in for
             # Factoid tries a failing call 12 times, for minutes
             tries = model.retries + 1
-            http._transport = _Bounded(http._transport, tries, gateway, mask)
-            http._mounts = {pattern: _Bounded(mounted, tries, gateway, mask) if mounted is not None else None
+            # the bridge's token and the records it carries never go by way of a proxy
+            loopback = httpx.HTTPTransport() if bridge is not None else None
+            http._transport = _Bounded(http._transport, tries, gateway, mask, loopback)
+            http._mounts = {pattern: _Bounded(mounted, tries, gateway, mask, loopback) if mounted is not None else None
                             for pattern, mounted in http._mounts.items()}  # a proxy's
-            if bridge is not None:  # the bridge's token and the records it carries never go by way of a proxy
-                from httpx._utils import URLPattern
-
-                direct = _Bounded(httpx.HTTPTransport(), tries, gateway, mask)
-                http._mounts = dict(sorted({**http._mounts, URLPattern("http://127.0.0.1"): direct}.items()))
             self.app.client.meter = _attributing(self.app.client.meter, self._lock_ahead)
             self.app.client._post = self._checked(self.app.client._post)
 
@@ -1121,6 +1120,9 @@ class FactoidExtraction(Extraction):
                 http = re.match(r"([^/\s]+)/\S+: HTTP (\d{3}):", str(error))
                 if http is None:
                     return f"{said}: check the extraction model; the record is tried again next pass"
+                if int(http[2]) == REFUSED and self.bridge is not None and self.bridge.refused:
+                    return f"record {record.id} of {record.source}: {self.bridge.refused}; the record is tried again " \
+                           "next pass"
                 via = self.gateway is not None and self.gateway.route(http[1]).base_url
                 advice = advice_for(int(http[2]), None if via else "the extraction model and its key")
                 return f"{said}: {advice.removesuffix(', so try again later')}; the record is tried again next pass"

@@ -36,7 +36,8 @@ __all__ = ["DIMENSIONS", "EMBEDDING", "Bridge", "embed"]
 EMBEDDING = "local/hashed"  # the embedding model the bridge serves, as Factoid names it
 DIMENSIONS = 512
 _WORD = re.compile(r"\w+", re.UNICODE)
-# Status the bridge answers a failure with: Factoid tries again on 5xx and 429, and fails the call on any other.
+# Status the bridge answers a failure with: Factoid tries again on 5xx and 429, and fails the call on any other,
+# such as a refusal, which `Bridge.refused` says.
 REFUSED, FAILED = 402, 502
 SECONDS = 150  # a call the bridge makes ends inside the facts layer's own wait of 180 seconds
 
@@ -72,14 +73,20 @@ def _question(wire: dict[str, Any]) -> Question:
     raise CerebroError(f"the facts layer asked a question of type {kind!r}, which the bridge does not take")
 
 
+class NotServed(LookupError):
+    """A path the bridge does not answer."""
+
+
 class Bridge:
     """The bridge for one workspace: `write` asks its extraction model, and `decider` its decision model. `tried` gives
-    what each try of a job's call is told to, `models.Tried`: it refuses a call past the cap or on a provider stopped
-    this pass, and counts a try that failed, which the facts layer never sees. It serves on a free port of 127.0.0.1
-    from its first use until `close`. `token` is the bearer token each request must carry."""
+    what each try of a job's call is told to, `models.Tried`, which counts what the facts layer never sees: a try that
+    failed, and each request of a judge. The facts layer checks the cap before each call it sends. It serves on a free
+    port of 127.0.0.1 from its first use until `close`. `token` is the bearer token each request must carry, and
+    `refused` the line of the last call it refused, which the facts layer says in place of the status it read."""
 
     def __init__(self, write: Write | None, decider: Decider | None, tried: Callable[[str], Tried]):
         self.write, self.decider, self.tried = write, decider, tried
+        self.refused = ""
         self.token = secrets.token_urlsafe(24)
         self._server: ThreadingHTTPServer | None = None
         self._lock = threading.Lock()
@@ -107,12 +114,9 @@ class Bridge:
                 self._server = None
 
     def answer(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
-        """The reply to one request of Factoid's, by the endpoint its path ends in. A model call is checked first, its
-        tries are told to its job's `tried`, and it ends by `SECONDS` from now."""
-        if path.endswith("/embeddings"):
-            return self._answer(path, body)
+        """The reply to one request of Factoid's, by the endpoint its path ends in: its tries are told to its job's
+        `tried`, and it ends by `SECONDS` from now."""
         tried = self.tried("decision" if path.endswith("/systemone") else "extraction")
-        tried.again()
         tokens = TRIES.set(tried), DEADLINE.set(time.monotonic() + SECONDS)
         try:
             return self._answer(path, body)
@@ -150,7 +154,7 @@ class Bridge:
             return {"model": decision.model, "answers": answers,
                     "usage": {"input_tokens": decision.usage.input_tokens,
                               "output_tokens": decision.usage.output_tokens}}
-        raise LookupError(path)
+        raise NotServed(path)
 
 
 class _Route:
@@ -187,14 +191,16 @@ def _handler(bridge: Bridge) -> type[BaseHTTPRequestHandler]:
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
                 self._send(200, bridge.answer(self.path, body))
-            except LookupError:
+            except NotServed:
                 self._send(404, {"error": {"message": f"the bridge does not answer {self.path}"}})
             except Exception as error:  # noqa: BLE001 - the facts layer reads the status and the line, and says them
                 from .budget import BudgetSpent, CallRefused
                 from .subscription import NotSignedIn, PlanLimited, ProgramMissing
 
-                stops = (CallRefused, BudgetSpent, PlanLimited, NotSignedIn, ProgramMissing)
-                self._send(REFUSED if isinstance(error, stops) else FAILED,
-                           {"error": {"message": f"{type(error).__name__}: {error}"}})
+                if isinstance(error, (CallRefused, BudgetSpent, PlanLimited, NotSignedIn, ProgramMissing)):
+                    bridge.refused = str(error)
+                    self._send(REFUSED, {"error": {"message": str(error)}})
+                else:
+                    self._send(FAILED, {"error": {"message": f"{type(error).__name__}: {error}"}})
 
     return Handler

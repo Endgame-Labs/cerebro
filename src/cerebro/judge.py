@@ -15,6 +15,7 @@ from typing import Any
 
 from .models import (
     DEADLINE,
+    TRIES,
     Answer,
     Choice,
     Decider,
@@ -24,6 +25,7 @@ from .models import (
     Question,
     Score,
     TokenCount,
+    Tried,
     YesNo,
 )
 from .run import RewriteFailed, Rewriter
@@ -62,7 +64,9 @@ def _options(question: Question) -> list[str]:
 class JudgeDecider(Decider):
     """`spec`, a general model, as the decision model, asked through `rewriter`: every question about one `state` in
     one request, `JUDGE_QUESTIONS` at most, each by a short id, with a probability for each option. A choice is its
-    likeliest option, and a score is the expected level."""
+    likeliest option, and a score is the expected level. Under a caller's `models.TRIES`, each request after the first
+    is checked before it starts, and each is told what it spent as it returns, so the decision's own usage is what is
+    left to count: nothing."""
 
     def __init__(self, spec: ModelSpec, rewriter: Rewriter, seconds: float | None = None):
         self.spec, self.rewriter, self.seconds = spec, rewriter, seconds
@@ -82,17 +86,21 @@ class JudgeDecider(Decider):
                 DEADLINE.reset(token)
         keyed = {q.key(): q for q in questions.values()}
         found: dict[str, Answer] = {}
-        spent = TokenCount()
+        spent, tried = TokenCount(), TRIES.get()
         keys = list(keyed)
         for start in range(0, len(keys), JUDGE_QUESTIONS):
-            answers, usage = self._asked(state, {key: keyed[key] for key in keys[start:start + JUDGE_QUESTIONS]})
+            if start and tried is not None:
+                tried.again()
+            answers, usage = self._asked(state, {key: keyed[key] for key in keys[start:start + JUDGE_QUESTIONS]}, tried)
             found |= answers
             spent = TokenCount(spent.input_tokens + usage.input_tokens, spent.output_tokens + usage.output_tokens,
                                spent.cache_read_tokens + usage.cache_read_tokens,
                                spent.cache_write_tokens + usage.cache_write_tokens)
-        return Decision({name: found[q.key()] for name, q in questions.items()}, self.spec.model, spent)
+        return Decision({name: found[q.key()] for name, q in questions.items()}, self.spec.model,
+                        TokenCount() if tried is not None else spent)
 
-    def _asked(self, state: Any, part: Mapping[str, Question]) -> tuple[dict[str, Answer], TokenCount]:
+    def _asked(self, state: Any, part: Mapping[str, Question],
+               tried: Tried | None) -> tuple[dict[str, Answer], TokenCount]:
         short = {f"q{n}": key for n, key in enumerate(part, 1)}  # a model copies `q7` back, and miscopies a hash
         request = json.dumps({"state": state, "questions": [
             {"id": id, "question": part[key].instructions, "options": _options(part[key])} for id, key in short.items()]},
@@ -101,9 +109,17 @@ class JudgeDecider(Decider):
 
         try:
             text, usage = self.rewriter.rewrite(JUDGE_SYSTEM, request, JUDGE_SCHEMA)
-            rows = json.loads(text)["answers"]  # held to the schema, but a reply cut at its length is no JSON
-        except (RewriteFailed, ProgramError, UserError, ValueError) as error:
+        except (RewriteFailed, ProgramError, UserError) as error:
             raise DecisionError(f"{self.spec.model} did not judge: {error}") from error
+        if tried is not None:
+            tried.spent(usage)
+        try:
+            data = json.loads(text)
+        except ValueError:  # held to the schema, but a reply cut at its length is no JSON
+            raise DecisionError(f"{self.spec.model} gave a reply that is not JSON: ask again, or report it") from None
+        rows = data.get("answers") if isinstance(data, dict) else None
+        if not isinstance(rows, list):
+            raise DecisionError(f"{self.spec.model} gave a reply with no answers: ask again, or report it")
         got = {short.get(str(r.get("id"))): r.get("probabilities") for r in rows if isinstance(r, dict)}
         return {key: self._answer(id, part[key], got.get(key)) for id, key in short.items()}, usage
 

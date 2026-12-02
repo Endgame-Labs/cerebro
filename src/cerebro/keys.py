@@ -93,7 +93,7 @@ def key_rows(models: Mapping[str, ModelSpec], kept: Iterable[str], environ: Mapp
     held = set(kept)
     grouped: dict[str, list[tuple[str, ModelSpec]]] = {}
     for job, spec in pairs:
-        if spec.provider in PROVIDERS and not PROVIDERS[spec.provider].program:  # a subscription has no key
+        if spec.provider in PROVIDERS and PROVIDERS[spec.provider].variable:  # a plan's takes no key
             grouped.setdefault(spec.provider, []).append((job, spec))
     return [KeyRow(provider, tuple(jobs), CONNECTED if provider in held else IN_ENVIRONMENT
                    if environ.get(PROVIDERS[provider].variable, "").strip() else NOT_ADDED)

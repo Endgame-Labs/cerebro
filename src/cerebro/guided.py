@@ -31,7 +31,7 @@ from . import mcp_clients, scaffold
 from .agent import FRONT, read_yaml
 from .errors import CerebroError
 from .held import PREVIEW_DAYS
-from .models import JOBS, PRICES, PROVIDERS, ModelSettingsError, ModelSpec, _is_rune, read_model, read_models
+from .models import JOBS, PRICES, PROVIDERS, ModelSettingsError, ModelSpec, _is_rune, price_of, read_model, read_models
 from .project import _identity_list
 from .shown import shown
 
@@ -413,7 +413,7 @@ def _dollars(v: float) -> str:
 def _price(spec: ModelSpec) -> str:
     """A model's list price per million tokens, such as `$1.40 in, $4.40 out per million tokens`."""
     priced_as = PROVIDERS[spec.provider].priced_as
-    price = PRICES.get((priced_as or spec.provider, spec.wire_id))
+    price = price_of(spec.provider, spec.model)
     if price is None:
         return "no list price"
     out = _dollars(price.input) + " in" + (f", {_dollars(price.output)} out" if price.output else "")
@@ -529,6 +529,7 @@ READY = ("Ready to compile an initial set of articles",
          ("Preview your workspace setup by compiling a small set of articles from a limited read of configured data "
           "sources."))
 PREVIEW = "How many days of data to preview?"
+NO_KEYS = "keys      none needed: the models run on your plan, through its program"  # a plan's program signs in
 
 
 # -- the walk
@@ -795,7 +796,12 @@ class Walk:
 
         session = self._key_session()
         if not session.read():  # a plan's program signs in on its own: there is no key to keep
-            self.screen.say("keys      none needed: the models run on your plan, through its program")
+            from .subscription import unready
+
+            self.screen.say(NO_KEYS)
+            for line in unready(self._specs().values()):
+                self.screen.say(f"plan      {line}")
+                self.checks.append(line)
             return
         stopped = False
         if self._asking():

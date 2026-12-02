@@ -40,6 +40,7 @@ from .facts import facts_decision
 from .models import ModelSpec, read_models, setup
 from .private import FOLDER, make_folder, open_to_others
 from .project import check_settings, zone_of
+from .secrets import mark_new
 from .shown import shell_path
 from .source import EXTRACTS, SourceError, read_source
 from .trust import acting, trust
@@ -506,7 +507,7 @@ def missing_keys(models: Mapping[str, ModelSpec], held: Mapping[str, str] | Call
     environment, or a function that reads a model's key as the app does: the secrets store, then the environment."""
     read = held if callable(held) else (lambda spec: held.get(spec.variable, ""))
     return list(dict.fromkeys(spec.variable for spec in models.values()
-                              if spec.variable and not read(spec).strip()))  # a subscription's has none
+                              if spec.variable and not read(spec).strip()))  # a plan's takes no key
 
 
 def server_name(root: Path) -> str:
@@ -553,7 +554,8 @@ def init(root: Path, *, template: str | None = None, extraction_usd: float | Non
     if (name or email) and os.path.lexists(root / "profile.md"):
         raise ScaffoldError(f"profile.md is already in {root}, and init never overwrites a file: move it aside, or init "
                             "another folder")
-    settings = _settings(extraction_usd, compilation_usd, timezone, workspace_id(root), provider)
+    made_id = workspace_id(root)
+    settings = _settings(extraction_usd, compilation_usd, timezone, made_id, provider)
     guessed, guess_domain = org_guess(email)
     own = own_domains(domains) or ([guess_domain] if guess_domain else [])
     named = _scalar(org) if org else _scalar(guessed) + PLACEHOLDER if guessed else ""
@@ -606,6 +608,7 @@ def init(root: Path, *, template: str | None = None, extraction_usd: float | Non
                             "written, then run init again") from None
     if not done.held:
         trust(root)  # init trusts only what it made: a folder that held anything that acts waits for cerebro trust
+    mark_new(made_id)
     settings_map, _ = read_yaml(settings)
     models = read_models(settings_map)
     needed = {**models, "facts": facts_decision(models)}  # a new workspace extracts through Factoid
