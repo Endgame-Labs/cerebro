@@ -788,15 +788,21 @@ def test_the_lines_a_stop_of_serve_says_and_the_refusal_of_a_stopped_call_say_no
         assert not re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE), line
 
 
-def test_the_lines_a_long_read_says_as_it_reads_and_as_it_gives_way_to_compile_say_no_section_brain_or_page(
-        tmp_path: Path) -> None:
+def test_the_lines_a_long_read_and_status_after_it_say_as_it_reads_and_gives_way_say_no_section_brain_or_page(
+        tmp_path: Path, monkeypatch: Any) -> None:
     from test_runner import long_read
+
+    from cerebro import cli
 
     said: list[str] = []
     cerebro, _ = long_read(tmp_path)
     result = cerebro.run_once(scheduled=True, say=said.append)
-    seen = [*said, *result.notices]
-    for wording in ("extract   1 record read, 4 wait, 1 fact kept", "2 records wait for the next pass"):
+    monkeypatch.setattr(cli, "open_workspace", lambda root: cerebro)
+    shown = CliRunner().invoke(main, ["status", "--workspace", str(tmp_path)]).output
+    seen = [*said, *result.notices, *shown.splitlines()]
+    for wording in ("extract   1 record read, 4 wait, 1 fact kept",
+                    "extraction paused for article compilation: 2 records wait",
+                    "unread    2 records wait to be read: 2 from notes"):
         assert any(wording in line for line in seen), (wording, seen)
     assert not [line for line in seen if re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE)
                 or WORDS.search(line)], seen

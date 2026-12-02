@@ -1104,6 +1104,10 @@ def status(root: Path | None, as_json: bool) -> None:
             _echo(f"dropped   {_count(dropped['candidates'], 'candidate fact')} from "
                   f"{_count(dropped['records'], 'record')} did not pass the facts layer's checks, so "
                   f"{'it was' if dropped['candidates'] == 1 else 'they were'} not kept" + (f": {why}" if why else ""))
+    if unread := data["unread"]:
+        n = sum(unread.values())
+        _echo(f"unread    {_count(n, 'record')} {'waits' if n == 1 else 'wait'} to be read: "
+              + ", ".join(f"{count} from {source}" for source, count in unread.items()))
     if waiting := data["tells_waiting_ids"]:  # every id is named, not only a count
         _echo(f"underived {_count(len(waiting), 'tell')} whose facts have not derived yet: {', '.join(waiting)}. The "
               "next pass tries again.", cap=None)

@@ -1111,10 +1111,10 @@ def test_a_long_read_gives_way_to_compile_and_the_next_pass_under_serve_reads_on
         tmp_path: Path) -> None:
     cerebro, hands = long_read(tmp_path)
     first = cerebro.run_once(scheduled=True)  # it reads for schedule.sources, 15 minutes, then compiles
-    assert (first.read, first.compiled) == (3, ["reports/weekly"])
+    assert (first.read, first.compiled) == (3, ["reports/weekly"]) and cerebro.status()["unread"] == {"notes": 2}
     hands.move(seconds=30)
     second = cerebro.run_once(scheduled=True)
-    assert second.read == 2 and list(cerebro.store.unread("notes")) == []
+    assert second.read == 2 and list(cerebro.store.unread("notes")) == [] and cerebro.status()["unread"] == {}
 
 
 def test_what_an_articles_lines_reach_by_its_keys_is_read_first_then_the_rest_each_the_newest_first(

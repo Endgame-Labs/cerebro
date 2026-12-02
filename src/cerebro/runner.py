@@ -1594,8 +1594,8 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
     for name in left:  # due on the next pass, whatever its refresh, so that pass reads on
         update_state(workspace.store, CHECKED + name, lambda kept: {**(kept or {}), "next": stamp(workspace.clock())})
     if n := sum(left.values()):
-        result.notices.append(f"extraction paused so articles refresh first: {_n(n, 'record')} "
-                              f"{'waits' if n == 1 else 'wait'} for the next pass")
+        result.notices.append(f"extraction paused for article compilation: {_n(n, 'record')} "
+                              f"{'waits' if n == 1 else 'wait'}")
     for name, listed in zip(names, sources, strict=True):
         _keep_extracted(workspace, listed, read[name], aged[name], failed[name])
         waiting = result.unread[name] + len(failed[name])

@@ -79,7 +79,7 @@ from .models import PROVIDERS, Decider, HttpDecider, ModelSpec, Question, YesNo,
 from .models import Decision as Decided
 from .private import SIDE_FILES, tighten
 from .project import Project, WorkspaceError, agent_notices, fiscal_now, load, min_grounding, read_fiscal, read_ours
-from .reach import depth_of, reads_of
+from .reach import depth_of, reach_of, reads_of
 from .records import SLUG_MOST, TOLD, Proposal, Review, proposals, review, told_waiting
 from .rendered import descriptions
 from .reply import outside
@@ -1222,12 +1222,16 @@ class Cerebro:
         articles = {c: n - waiting[c] for c, n in counted.items() if n - waiting[c]}  # the written: pending is apart
         needed = {**self.models, **{f"facts {n}": spec for n, spec in enumerate(self._needs())}}
         last = {row.data.get("agent"): row.data for row in self.store.latest("agent-runs", key="agent")}
+        reach = reach_of(self)
+        unread = {name: n for name in sorted(self.connectors)  # those a pass reads, not those nothing reaches
+                  if (n := sum(1 for record in self.store.unread(name) if reach.reads(record)))}
         return {
             "root": str(self.root),
             "agents": len(self.agents),
             "sources": sorted(self.connectors),
             "facts_layer": self.extraction is not None,
             "facts": self._facts_status(),
+            "unread": unread,
             "last_runs": {a.id: {k: last[a.id].get(k)
                                  for k in ("status", "target", "ended_at", "model", "tool_calls", "note")}
                           for a in self.agents if a.id in last},
