@@ -40,7 +40,7 @@ cd ~/src/cerebro && uv tool install .
 
 If `~/src/cerebro` already exists, ask the person before you touch it.
 
-**Check:** `cerebro version` prints `cerebro` and a version number, such as `cerebro 0.1.6`.
+**Check:** `cerebro version` prints `cerebro` and a version number, such as `cerebro 0.1.7`.
 
 If the command is not found, `uv` printed a warning that names the folder it installed into, such as `~/.local/bin`. Use the full path, such as `~/.local/bin/cerebro`, in every command from here on, and show the person the warning. `uv tool update-shell` fixes it for good, but it edits their shell profile, so run it only with their yes.
 

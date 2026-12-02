@@ -2,7 +2,7 @@
 
 What changed in each release, newest first.
 
-## 0.1.7 (unreleased)
+## 0.1.7
 
 - **Articles wait for a big read to end before they refresh.** A pass now reads for about `schedule.sources`, 15 minutes by default, which also sets how often each source is checked. Then articles are written, and the next pass reads on from where it stopped. On a CRM with tens of thousands of records, your articles refresh within the first 15 minutes, not a day later. A first run's build still reads all it needs before it writes.
 - **A curator runs on every pass while new evidence keeps arriving.** Under `cerebro serve`, a curator that new evidence alone wakes now waits `schedule.articles`, 4 hours by default, after its last run that did not fail, as a writer does. Its first run, an edit to its file, `workspace.md` or a prompt, and a proposal you accept for its collection still run it at once.
@@ -20,7 +20,7 @@ What changed in each release, newest first.
 - **An `articles` line takes `summary:`, which nothing uses.** It is gone, and an agent file that still sets it is refused as naming two kinds. `text_only: true` loads each article's frontmatter and text, and `keep:` beside it loads only the passages you name.
 - **Archiving an article does not run the writers that read it.** A writer that reads an article, such as through `articles: [this.linked]`, now runs again when that article is archived, as it does when the article is merged. It reads the archived article with `"status": "archived"` in its frontmatter, so it can judge what to keep.
 - **An article whose writer found nothing to write stays pending.** A run that ends with nothing to write now marks its article as run, so `status` no longer lists it as not yet written, a `read` gives when it ran and no `pending` mark, and its copy in `articles/` says **Agents found nothing to write yet.**, with the `cerebro agents run <agent> <article> --show-prompt` command that shows what it read. An article no agent has run on says **Not written yet.**, and one whose keys match no fact yet says so and points to `cerebro status`. New evidence still runs it at once, as for an article never written.
-- **A call the provider refused counts as spend.** When the provider refuses a call for your key, your credit or your spend limit before its reply starts, the call now costs nothing in `status` and under your caps. Before, Cerebro counted it at its own estimate of what the call sent. A try that fails for any other reason still counts.
+- **A call the provider refused counts as spend.** When the provider refuses a call outright for your key, your credit or your spend limit, the call now costs nothing in `status` and under your caps. Before, Cerebro counted it at its own estimate of what the call sent. A call refused once the provider's answer has begun counts what it read, and a try that fails for any other reason still counts.
 - **The first run proposes, and ticks, the workspace's own people.** A files source's `files` rows now name the people at your own addresses or domains under `of_this_workspaces_own_side`, as a query's facts do, and the gtm people curator counts that mark. The step that arranges the first run's list now sees which items are of the workspace's own side, and leaves one unticked in a collection of outside parties or of the people at them. Elsewhere, your own projects, services and people stay ticked like the rest.
 - **An item the first run's list leaves unticked shows no reason.** The model that arranges the list now says why it leaves an item unticked, and the list shows its words under the item in place of the curator's reason, as `named once, in one record`. So you can tell a weak proposal from one the model doubted. On the screen, the collection and other tags after a name are muted.
 - **The gtm first run proposes an account whose only tie is who owns it.** The gtm accounts curator now proposes an account you own, or your reports own, only on the engagement any account needs, or an open deal. Who owns it, a date of last activity or the owner's address is not enough, so such an account no longer lands on the list and builds an empty article.
@@ -35,6 +35,8 @@ What changed in each release, newest first.
 ### Upgrading
 
 - If an agent file's `articles` line sets `summary:`, replace it with `text_only: true`, and add `keep:` to load only the passages you need.
+- In a gtm workspace, copy `accounts/curator.md` and `people/curator.md` from `<clone>/src/cerebro/templates/gtm/agents/` over the files of the same name in your workspace's `agents/`, so the first run's own people and owned accounts work as above. `<clone>` is the clone you installed 0.1.7 from. This replaces any edit you made to them.
+- If an article's `salesforce_id` holds a 15-character id, write its 18-character form in its place. A pass names each one.
 
 ## 0.1.6
 
