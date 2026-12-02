@@ -1856,3 +1856,17 @@ def test_a_record_an_article_a_curator_admits_mid_pass_has_a_key_of_is_read_befo
         "title": "Kim Vale", "identity": {"email": ["kim@vale.example"]}}})]
     result = cerebro.run_once()
     assert "people/kim-vale" in result.compiled and "Kim Vale sends the plan." in written[-1], (result.skipped, result.warnings, result.notices, result.failed)
+
+
+def test_a_sources_note_is_a_pass_notice_and_its_warning_stays_a_warning(tmp_path: Path) -> None:
+    from cerebro.connector import Listing
+    from cerebro.fakes import FakeConnector, FakeExtraction
+
+    class Noting(FakeConnector):
+        def list(self, since: str | None = None) -> Listing:
+            return replace(super().list(since), notices=["fix this"], notes=["know this"])
+
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    with Cerebro(tmp_path, extraction=FakeExtraction(), connectors=[Noting("crm", [])], trusted=True) as workspace:
+        result = workspace.run_once()
+    assert ("sources/crm: know this" in result.notices, result.warnings) == (True, ["sources/crm: fix this"])

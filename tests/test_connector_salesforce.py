@@ -523,12 +523,12 @@ def test_each_pass_asks_the_cli_for_its_login_once_and_again_only_when_the_org_r
 def test_an_org_without_email_message_reads_the_rest_and_says_so_once(org: FakeOrg) -> None:
     org.no_email = True
     connector = make(org)
-    ids = {r.id for r in every_page(connector).records}
+    listed = every_page(connector)
+    ids = {r.id for r in listed.records}
     assert sf_id("00U", 1) in ids and sf_id("02s", 1) not in ids
-    assert [n for n in connector.notices if "EmailMessage" in n] == [
-        "this org has no EmailMessage object, so emails are not read"]
+    assert listed.notices == ["this org has no EmailMessage object, so emails are not read"]
     org.queries.clear()
-    connector.list()
+    assert every_page(connector, listed.cursor).notices == []  # the next pass of the same serve says it no more
     assert not any("FROM EmailMessage" in q for q in org.queries)
 
 
@@ -965,19 +965,21 @@ def test_an_opportunities_setting_that_does_not_read_is_refused_with_one_line(or
         make(org, source=salesforce_source(opportunities="USD"))
 
 
-def test_an_org_with_one_currency_is_asked_again_without_it_and_says_so_on_its_first_pass_alone(org: FakeOrg) -> None:
+def test_an_org_with_one_currency_is_asked_again_without_it_and_its_first_pass_alone_notes_so(org: FakeOrg) -> None:
     org.refuse = lambda soql: ((400, "INVALID_FIELD", "No such column 'CurrencyIsoCode' on entity 'Opportunity'.")
                                if "CurrencyIsoCode" in soql else None)
     euro = salesforce_source(opportunities={"default_currency": "EUR"})
-    listed = every_page(make(org, source=euro))
+    serving = make(org, source=euro)
+    listed = every_page(serving)
     assert {r.fields["currency"] for r in listed.records if r.id.startswith("006")} == {"EUR"}
-    assert [n for n in listed.notices if "one currency" in n] == [(
-        "this org has one currency, so every deal is labelled EUR, as opportunities.default_currency says: set it "
-        "there if the org uses another")]
+    assert (listed.notes, listed.notices) == (["this org has one currency, so every deal is labelled EUR: if it uses "
+                                               "another, set opportunities.default_currency in sources/crm.yaml"], [])
+    assert every_page(serving, listed.cursor).notes == []  # the next pass of the same serve
     org.queries.clear()
-    later = make(org, source=euro)  # the next pass, which lists from the cursor the first left
-    assert every_page(later, listed.cursor).notices == [] and later.get(RENEWAL).fields["currency"] == "EUR"
-    assert org.queries and not any("CurrencyIsoCode" in q for q in org.queries)
+    later = make(org, source=euro)  # the next pass of another process, which lists from the cursor the first left
+    assert every_page(later, listed.cursor).notes == [] and later.get(RENEWAL).fields["currency"] == "EUR"
+    assert any("CurrencyIsoCode" in q for q in org.queries)  # asked again, as an org may take on more currencies
+    assert later.ask("opportunities_i_own").notices[-1].startswith("salesforce source crm: this org has one currency")
 
 
 def test_any_other_refusal_of_a_deal_query_is_not_taken_for_one_currency(org: FakeOrg) -> None:

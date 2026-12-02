@@ -1258,7 +1258,7 @@ def test_the_lines_reading_by_key_brings_say_no_section_brain_page_pin_or_bind(t
     org.refuse = lambda soql: (400, "INVALID_FIELD", "No such column 'CurrencyIsoCode'") if "CurrencyIsoCode" in soql \
         else None  # an org of one currency
     short = salesforce(org, admitted=["001A0000006VM9R"], holders=lambda id: ["accounts/acme"]).list()
-    lines += short.notices + every_page(salesforce(org)).notices
+    lines += short.notices + every_page(salesforce(org)).notes
     assert short.notices and "one currency" in lines[-1]
     barred = re.compile(r"\b(sections?|brains?|pages?|pin(s|ned)?|bind(s|ing)?|bound)\b", re.IGNORECASE)
     assert not [line for line in lines if barred.search(line)]

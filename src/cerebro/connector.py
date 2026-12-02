@@ -87,6 +87,7 @@ class Listing:
     more: bool = False
     notices: list[str] = field(default_factory=list)
     again: bool = False
+    notes: list[str] = field(default_factory=list)  # lines worth knowing that need nothing done: notices, not warnings
 
 
 def gone(ids: Iterable[str], exists: Callable[[str], bool]) -> list[str]:
