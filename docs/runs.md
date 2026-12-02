@@ -174,6 +174,14 @@ budget:
 
 Every model call is checked against its job's cap before it starts, each turn of an agent's run included. Past a cap, that job stops until midnight and the others go on. Each cap resets at midnight in the workspace's time zone, the `timezone` in `settings.yaml`, or UTC when it names none. A day can end past a cap by the model calls already under way when it is reached.
 
+To write one article now once the compilation cap is spent, approve that run's overage:
+
+```sh
+cerebro compile --article projects/atlas --approve-overage
+```
+
+`cerebro agents run` takes the flag too. The run still stops at its agent's own `budget:`, and what it spends counts toward the day. A pass never takes it.
+
 `find`, `read` and `query` keep working past every cap, except a search of the facts. That search costs a few tokens, counted as extraction. Past the extraction cap, `query` with `matching` and no `from` searches articles alone. A `query` with `from: facts` and `matching`, or a `read` with `matching`, is refused until midnight.
 
 `cerebro status` shows the day so far:
