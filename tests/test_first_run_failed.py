@@ -160,8 +160,9 @@ def test_a_curator_stopped_by_a_bad_call_says_the_command_to_try_again_and_that_
     class BadCall(Script):
         def run(self, agent, evidence, tools, budget):  # type: ignore[no-untyped-def]
             done = super().run(agent, evidence, tools, budget)
-            bad = agent.id == "parts/curator" and self.ran.count(agent.id) == 1
-            return replace(done, status="failed", note="stopped after a bad call to admit") if bad else done
+            tries = self.ran.count(agent.id) if agent.id == "parts/curator" else 0
+            return replace(done, status="failed", note="stopped after a bad call to admit") if tries == 1 else \
+                replace(done, status="refused", note="the provider refused the call") if tries == 2 else done
 
     root = lay_out_workspace(tmp_path)
     script = BadCall({"things/curator": [by_record("T1")], "parts/curator": []})
@@ -170,6 +171,8 @@ def test_a_curator_stopped_by_a_bad_call_says_the_command_to_try_again_and_that_
         run(workspace, choose=None, say=lambda line: None)
         assert told in lines(LocalApproval(workspace).pile())
     monkeypatch.setattr(cli, "open_workspace", lambda root: open_it(root, script))
-    assert CliRunner().invoke(main, ["agents", "run", "parts/curator", "--workspace", str(root)]).exit_code == 0
-    with open_it(root, script) as workspace:
-        assert not any("parts: the curator" in line for line in lines(LocalApproval(workspace).pile()))
+    for exit_code, kept in ((1, True), (0, False)):  # a run refused keeps the line, and one that is done clears it
+        assert CliRunner().invoke(main, ["agents", "run", "parts/curator", "--workspace", str(root)]).exit_code == \
+            exit_code
+        with open_it(root, script) as workspace:
+            assert (told in lines(LocalApproval(workspace).pile())) is kept

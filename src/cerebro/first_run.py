@@ -1284,7 +1284,7 @@ class by_hand:
     def __init__(self, workspace: Cerebro, agent: Agent, say: Callable[[str], None] | None = None):
         self.workspace, self.agent = workspace, agent
         self.say = say or (lambda line: None)
-        self.runs: list[str] = []
+        self.runs: list[Run] = []
 
     def __enter__(self) -> Callable[[Any], None]:
         session = begin(self.workspace) or _state(self.workspace)
@@ -1305,7 +1305,7 @@ class by_hand:
         session = _state(self.workspace)
         if session is not None and session.get("status") != "done" and self.runs:
             session["runs"] = [*session.get("runs", []), *(run.id for run in self.runs)]
-            if (listed := (session.get("lists") or {}).get(self.agent.id)) and self.runs[-1].status != "failed":
+            if (listed := (session.get("lists") or {}).get(self.agent.id)) and self.runs[-1].status == "done":
                 listed.update(state="proposed", note="")  # the list no longer says it did not finish
             _save(self.workspace, session)
 
