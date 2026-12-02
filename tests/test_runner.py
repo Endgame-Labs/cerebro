@@ -19,6 +19,7 @@ from cerebro.lookup import reads
 from cerebro.records import _slug, proposals
 from cerebro.run import WROTE_NOTHING, AgentRun
 
+ON = datetime(2026, 11, 18, 9, tzinfo=UTC)  # a day after the notes, so no window leaves one out
 WEEKLY = {"desk": ["weekly"]}  # the key the weekly report has, so a pass reads every note that carries it
 NOTES = [Record(id=f"n{n}", source="notes", revision="1", at="2026-11-10T09:00:00Z", body=f"Note {n}.", keys=WEEKLY)
          for n in range(3)]
@@ -27,7 +28,8 @@ NOTES = [Record(id=f"n{n}", source="notes", revision="1", at="2026-11-10T09:00:0
 def workspace(tmp_path: Path, heartbeat: str = "[change]", extraction: FakeExtraction | None = None,
           notes: FakeConnector | None = None, clock: Clock | None = None, settings: str = "{}\n",
           run: AgentRun | None = None, line: str = "query: { from: facts, source: notes }") -> Cerebro:
-    """A workspace whose weekly report reads its evidence `line`, by default every note."""
+    """A workspace whose weekly report reads its evidence `line`, by default every note, at `clock` or `ON`."""
+    clock = clock or (lambda: ON)
     (tmp_path / "agents" / "reports").mkdir(parents=True, exist_ok=True)
     (tmp_path / "settings.yaml").write_text(settings)
     (tmp_path / "agents" / "reports" / "weekly.md").write_text(
@@ -489,7 +491,7 @@ def test_cerebro_today_moves_the_day_windows_the_writer_and_the_judge_read_and_n
 def test_extraction_is_held_to_its_own_cap_and_its_cost_is_kept(tmp_path: Path) -> None:
     (tmp_path / "agents").mkdir()
     (tmp_path / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 0.000000001\n")
-    cerebro = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(),
+    cerebro = Cerebro(tmp_path, clock=lambda: ON, store=desk(), extraction=FakeExtraction(),
                       connectors=[FakeConnector("notes", NOTES)])
     result = cerebro.run_once()
     rows = [row.data for row in cerebro.store.rows("spend")]
@@ -785,7 +787,7 @@ def test_a_fact_a_run_read_through_its_query_tool_may_be_cited_and_moves_its_dig
         held = facts.facts(source="notes")
         return {"Summary": f"{held[0].text} [^{held[0].id}]"} if held else {}
 
-    cerebro = Cerebro(tmp_path, store=desk(), extraction=facts, connectors=[FakeConnector("notes", NOTES[:1])],
+    cerebro = Cerebro(tmp_path, clock=lambda: ON, store=desk(), extraction=facts, connectors=[FakeConnector("notes", NOTES[:1])],
                       agent_run=ScriptedRun(write, calls=[("query", {"source": "facts"})]))
     first = cerebro.run_once()
     assert first.compiled == ["reports/weekly"] and first.warnings == []
@@ -1024,7 +1026,7 @@ def test_a_record_deleted_at_its_source_leaves_its_article_in_the_working_set_an
     part = Record(id="P1", source="parts", revision="1", at="2026-11-10T09:00:00Z", body="Alder ships in May.",
                   keys={"part_id": ["P1"]})
     source, runs = FakeConnector("parts", [part]), []
-    cerebro = Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), connectors=[source],
+    cerebro = Cerebro(tmp_path, clock=lambda: ON, store=MemoryStore(), extraction=FakeExtraction(), connectors=[source],
                       agent_run=ScriptedRun(lambda prompt: runs.append(prompt) or cited(prompt)))
     cerebro.store.create(Identity("things/alder", "things", "Alder", {"part_id": ["P1"]}))
     cerebro.run_once()
@@ -1575,7 +1577,7 @@ def test_a_pass_hands_a_records_fields_to_the_facts_layer_as_its_source_gave_the
                   keys={"part_id": ["P1"]}, fields={"phase": "draft", "parent": "G9"}, extract="records")
     source = FakeConnector("parts", [part])
     facts = FakeExtraction()
-    cerebro = Cerebro(tmp_path, store=desk(), extraction=facts, connectors=[source],
+    cerebro = Cerebro(tmp_path, clock=lambda: ON, store=desk(), extraction=facts, connectors=[source],
                       agent_run=ScriptedRun(lambda prompt: {}))
     cerebro.store.create(Identity("things/alder", "things", "Alder", {"part_id": ["P1"]}))
     cerebro.store.create(Identity("groups/nine", "groups", "Group Nine", {"part_id": ["G9"]}))
@@ -1606,7 +1608,7 @@ def test_a_records_fields_that_fail_once_wait_with_its_text_and_come_in_on_a_lat
     part = Record(id="P1", source="parts", revision="1", at="2026-11-10T09:00:00Z", body="Alder moved along.",
                   keys={"part_id": ["P1"]}, fields={"phase": "draft"})
     facts = FailsOnce()
-    cerebro = Cerebro(tmp_path, store=desk(), extraction=facts, connectors=[FakeConnector("parts", [part])],
+    cerebro = Cerebro(tmp_path, clock=lambda: ON, store=desk(), extraction=facts, connectors=[FakeConnector("parts", [part])],
                       agent_run=ScriptedRun(lambda prompt: {}))
     cerebro.store.create(Identity("things/alder", "things", "Alder", {"part_id": ["P1"]}))
     first = cerebro.run_once()
@@ -1641,7 +1643,7 @@ def test_a_field_its_record_no_longer_gives_is_shown_retired_to_the_articles_wri
     part = Record(id="P1", source="parts", revision="1", at="2026-11-10T09:00:00Z", body=None,
                   keys={"part_id": ["P1"]}, fields={"phase": "draft", "owner": "Ada"}, extract="records")
     source = FakeConnector("parts", [part])
-    cerebro = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), connectors=[source],
+    cerebro = Cerebro(tmp_path, clock=lambda: ON, store=desk(), extraction=FakeExtraction(), connectors=[source],
                       agent_run=ScriptedRun(lambda prompt: {}))
     cerebro.store.create(Identity("things/alder", "things", "Alder", {"part_id": ["P1"]}))
     cerebro.run_once(agents=False)

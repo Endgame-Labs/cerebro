@@ -8,6 +8,7 @@ import re
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -155,7 +156,8 @@ def test_a_record_read_by_its_id_alone_is_found_by_each_source_a_pass_took_its_t
     note = Record(id="P1", source="notes", revision="1", at="2026-11-11T09:00:00Z", body="Vega ships the valve.",
                   keys={"part_id": ["P1"]})  # another source's record of the same id
     with Cerebro(tmp_path, store=store, extraction=handler, agent_run=ScriptedRun(lambda prompt: {}),
-                 connectors=[FakeConnector("crm", [part]), FakeConnector("notes", [note])]) as workspace:
+                 connectors=[FakeConnector("crm", [part]), FakeConnector("notes", [note])],
+                 clock=lambda: datetime(2026, 11, 12, tzinfo=UTC)) as workspace:  # a day after the records
         workspace.store.create(Identity("things/alder", "things", "Alder", {"part_id": ["P1"]}))
         workspace.run_once(agents=False)
     every = handler.app.list_facts
