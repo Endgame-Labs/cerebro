@@ -439,8 +439,10 @@ GUIDANCE = (
     "what it stands for, and keep who said it. A sentence that "
     "states two claims, such as who someone is and what they did, or an event and what it leads to, gives a fact "
     "for each, and each keeps who said it.\n"
-    "- Leave out every password, passcode, PIN or other code that lets someone in, such as a meeting's dial-in "
-    "passcode, and any link that carries one: no fact states one."
+    "- Leave out every password, passcode, PIN, API key or other code that lets someone in, such as a meeting's "
+    "passcode, and any link that carries one: no fact states one. A meeting's id, a dial-in number with no passcode "
+    "in it, a rule about passwords, and that a code or a link was given are not such codes, and the rest of a "
+    "sentence that holds one still gives its facts."
 )
 #: The rule the extractor is told right after the record's details, outside the block that holds them, since it reads
 #: them. It is there because a reader sees each fact alone, so a fact must name what it is about, and a record's
@@ -448,11 +450,13 @@ GUIDANCE = (
 NAMING = ("Name what the record is about in every fact about it, as the details above name it, so the fact reads on "
           "its own; do not leave it implied by \"we\", \"they\", \"our\" or \"the team\". The record's title names "
           "the record itself: leave it out of the facts.")
-#: The rule a repair is told, after Factoid's own. It is there because a repair that rewords a fact can fill in what
-#: an open reference means, and a guess there gives the fact the wrong subject.
+#: The rules a repair is told, after Factoid's own. The first is there because a repair that rewords a fact can fill
+#: in what an open reference means, and a guess there gives the fact the wrong subject. The second is there because a
+#: repair reads the passage, not `GUIDANCE`, and can put back a code the extractor left out.
 REPAIR_GUIDANCE = (
     'Keep a reference the text leaves open as worded, such as "its" when the text does not say which thing it '
-    "means. Never guess what it refers to."
+    "means. Never guess what it refers to. Never add a password, passcode, PIN, API key or other secret that lets "
+    "someone in, nor a link that carries one, even where the text gives it."
 )
 
 
