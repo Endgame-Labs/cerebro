@@ -6,15 +6,22 @@ The store is the file store under the test's own folder, and every token is synt
 from __future__ import annotations
 
 import inspect
+import socket
+import ssl
+import threading
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import httpx
 import httpx2
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 from gmail_standin import StandIn as MailStandIn
 from mcp.server.mcpserver import MCPServer
 from suites.connector import every_page
@@ -23,6 +30,7 @@ from test_connector_mcp_source import Served
 from test_connector_slack import WORLD as SLACK_WORLD
 from test_connector_slack import StandIn as SlackStandIn
 from test_mcp_oauth import (
+    _REAL,
     AuthStandIn,
     Browser,
     Clock,
@@ -31,6 +39,8 @@ from test_mcp_oauth import (
 
 from cerebro import Cerebro
 from cerebro.connect import ConnectError, LoginRefused, NotATerminal, connect, need
+from cerebro.connector import tls
+from cerebro.connectors.gmail import UNCHECKED
 from cerebro.connectors.granola import GranolaConnector
 from cerebro.connectors.linear import READ_TOOLS as LINEAR_TOOLS
 from cerebro.connectors.linear import LinearConnector
@@ -232,6 +242,75 @@ def test_a_refused_gmail_login_keeps_nothing(tmp_path: Path, store: FileSecrets)
             connect(workspace, "mail", given="ada@quillmoor.example:abcd efgh ijkl mnop")
     assert "abcdefghijklmnop" not in str(refused.value) and store.names() == []
     assert str(refused.value).endswith(", so nothing was kept")
+
+
+class ForgedGmail:
+    """A TLS server on loopback that answers for imap.gmail.com with a certificate it signed itself, for `named`,
+    greets as IMAP would, and keeps each line a client sends."""
+
+    def __init__(self, folder: Path, named: str) -> None:
+        key = ec.generate_private_key(ec.SECP256R1())
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, named)])
+        now = datetime.now(UTC)
+        cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+                .serial_number(x509.random_serial_number()).not_valid_before(now - timedelta(days=1))
+                .not_valid_after(now + timedelta(days=1))
+                .add_extension(x509.SubjectAlternativeName([x509.DNSName(named)]), critical=False)
+                .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+                .sign(key, hashes.SHA256()))
+        self.cert = folder / f"{named}.pem"
+        self.cert.write_bytes(cert.public_bytes(serialization.Encoding.PEM) + key.private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+        self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.tls.load_cert_chain(self.cert)
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.listener.settimeout(5)
+        self.port = self.listener.getsockname()[1]
+        self.received: list[bytes] = []
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self) -> None:
+        while True:
+            try:
+                plain, _ = self.listener.accept()
+                with self.tls.wrap_socket(plain, server_side=True) as conn, conn.makefile("rwb") as lines:
+                    lines.write(b"* OK [CAPABILITY IMAP4rev1] ready\r\n")
+                    lines.flush()
+                    for line in lines:
+                        self.received.append(line)
+                        lines.write(line.split(b" ")[0] + b" NO [AUTHENTICATIONFAILED] no\r\n")
+                        lines.flush()
+            except ssl.SSLError:
+                continue  # the client refused the handshake
+            except OSError:
+                return
+
+
+@pytest.mark.usefixtures("loopback_only")
+@pytest.mark.parametrize("named", ["imap.gmail.com", "elsewhere.example"])
+def test_a_gmail_connection_to_a_server_whose_certificate_does_not_hold_for_gmail_sends_no_login(
+        tmp_path: Path, store: FileSecrets, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest,
+        named: str) -> None:
+    forged = ForgedGmail(tmp_path, named)
+    request.addfinalizer(forged.listener.close)
+    if named != "imap.gmail.com":
+        monkeypatch.setenv("SSL_CERT_FILE", str(forged.cert))  # trusted, so only its name is wrong
+        tls.cache_clear()  # the context is read once a process: read it with this authority, and drop it after
+        request.addfinalizer(tls.cache_clear)
+
+    def to_forged(address: tuple[str, int], *args: Any, **kwargs: Any) -> socket.socket:
+        assert address == ("imap.gmail.com", 993)
+        return _REAL["create_connection"](("127.0.0.1", forged.port), *args, **kwargs)
+
+    monkeypatch.setattr(socket, "create_connection", to_forged)
+    login = "ada@quillmoor.example:abcd efgh ijkl mnop"
+    with open_workspace(tmp_path, store, {"mail": "kind: gmail\n"}) as workspace:
+        with pytest.raises(ConnectError) as refused:
+            connect(workspace, "mail", given=login)
+        assert UNCHECKED in str(refused.value)
+        store.set("mail", login)
+        assert UNCHECKED in workspace.run_once().failed["sources/mail"]
+    assert forged.received == []
 
 
 # -- a browser sign-in, and Linear read with it

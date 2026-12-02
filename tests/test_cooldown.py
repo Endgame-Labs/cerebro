@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -94,6 +95,56 @@ def test_with_no_setting_new_evidence_waits_four_hours_after_a_writers_last_run(
     assert cerebro.run_once(scheduled=True).compiled == ["things/first"]
 
 
+CURATOR = "---\nevidence:\n  - query: { from: facts, source: notes }\n---\n\nKeep the things.\n"
+
+
+def test_under_serve_a_curator_that_new_evidence_alone_wakes_waits_four_hours_and_an_edited_workspace_md_does_not(
+        tmp_path: Path) -> None:
+    (tmp_path / "agents" / "things").mkdir(parents=True)
+    (tmp_path / "agents" / "things" / "curator.md").write_text(CURATOR)
+    cerebro, _, _ = started(tmp_path, run=lambda prompt: {} if "Keep the things" in prompt else cited(prompt))
+    held = cerebro.run_once(scheduled=True)
+    assert held.skipped["things/curator"] == "cooling down: new evidence waits until 2026-11-17 13:00, cooldown 4h"
+    (tmp_path / "workspace.md").write_text("We make garden tools.\n")
+    assert "things/curator" in [run.agent for run in cerebro.run_once(scheduled=True).runs]
+
+
+def test_under_serve_a_curator_cooling_down_runs_at_once_on_a_proposal_a_caller_accepted_for_its_collection(
+        tmp_path: Path) -> None:
+    (tmp_path / "agents" / "things").mkdir(parents=True)
+    (tmp_path / "agents" / "things" / "curator.md").write_text(CURATOR)
+    cerebro, _, hands = started(tmp_path, run=lambda prompt: {} if "Keep the things" in prompt else cited(prompt))
+    assert "things/curator" in cerebro.run_once(scheduled=True).skipped  # cooling down
+    at = stamp(hands())
+    propose(cerebro.store, Proposal(id="p_second", kind="article.admit", target="things/second", by=YOU, at=at,
+                                    payload={"frontmatter": {"title": "Second"}}, status="accepted", decided_by=YOU,
+                                    decided_at=at))
+    hands.move(minutes=1)
+    assert "things/curator" in [run.agent for run in cerebro.run_once(scheduled=True).runs]
+
+
+def test_under_serve_a_curator_whose_run_failed_tries_again_after_its_short_wait_not_its_cooldown(
+        tmp_path: Path) -> None:
+    class FailsOnce(ScriptedRun):  # the curator's first run comes back failed, as a server error's does
+        def run(self, agent: Any, evidence: Any, tools: Any, budget: Any) -> Any:
+            done = super().run(agent, evidence, tools, budget)
+            if agent.role == "curator" and not failed:
+                failed.append(agent.id)
+                done.status, done.note = "failed", "the model went away"
+            return done
+
+    failed: list[str] = []
+    hands = Hands(datetime(2026, 11, 17, 9, tzinfo=UTC))
+    (tmp_path / "agents" / "things").mkdir(parents=True)
+    (tmp_path / "agents" / "things" / "curator.md").write_text(CURATOR)
+    cerebro, notes = workspace(tmp_path, hands)
+    cerebro.agent_run = FailsOnce(lambda prompt: {} if "Keep the things" in prompt else cited(prompt), clock=hands)
+    assert "things/curator" in cerebro.run_once(scheduled=True).failed
+    notes.add(replace(note("n1", "A later note."), at="2026-11-17T09:00:30Z"))
+    hands.move(minutes=1)
+    assert "things/curator" in [run.agent for run in cerebro.run_once(scheduled=True).runs]
+
+
 def test_a_read_says_the_article_is_behind_its_facts_while_its_writer_cools_down(tmp_path: Path) -> None:
     cerebro, _, _ = started(tmp_path)
     assert cerebro.run_once(scheduled=True).compiled == []
@@ -133,6 +184,15 @@ def test_an_articles_first_build_runs_at_once_and_starts_no_new_wait_for_the_oth
     assert cerebro.run_once(scheduled=True).compiled == ["things/second"]  # things/first still waits
     hands.move(hours=3)  # four hours after the agent's last run that was not a first build
     assert cerebro.run_once(scheduled=True).compiled == ["things/first"]
+
+
+def test_an_article_whose_first_build_wrote_nothing_runs_at_once_on_new_evidence(tmp_path: Path) -> None:
+    hands = Hands(datetime(2026, 11, 17, 9, tzinfo=UTC))
+    cerebro, notes = workspace(tmp_path, hands, run=lambda prompt: "")
+    assert cerebro.run_once(scheduled=True).ran
+    notes.add(replace(note("n1", "A later note."), at="2026-11-17T10:00:00Z"))
+    hands.move(hours=1)
+    assert cerebro.run_once(scheduled=True).ran  # it holds no text yet, so its build is still its first
 
 
 def test_a_persons_instruction_runs_at_once(tmp_path: Path) -> None:

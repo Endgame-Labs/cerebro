@@ -57,6 +57,7 @@ from .article import (
     Identity,
     Property,
     body,
+    holds_text_of,
     mirror,
     pieces,
     protected,
@@ -70,7 +71,6 @@ from .errors import CerebroError
 from .evidence import (
     CITE,
     GATHER,
-    SUMMARY_NOTE,
     DecisionKeepJudge,
     Evidence,
     Item,
@@ -97,6 +97,7 @@ from .run import (
     AgentRun,
     Run,
     Usage,
+    budget_key,
     masked,
     new_run_id,
 )
@@ -711,23 +712,25 @@ def _workspace(root: Path) -> str:
     return text.strip()
 
 
-def _finish(store: Store, article_id: str, root: Path, compiled: Compiled, grounding: _Grounding) -> Compiled:
+def _finish(store: Store, article_id: str, root: Path, compiled: Compiled, grounding: _Grounding,
+            writer: str) -> Compiled:
     article = store.article(article_id)
     if article is None:
         raise StoreError(f"article {article_id} was written and does not read back: check the store")
     compiled.article = article
-    compiled.warning = _copy(store, article_id, article, root, grounding)
+    compiled.warning = _copy(store, article_id, article, root, grounding, writer)
     return compiled
 
 
-def _copy(store: Store, article_id: str, article: Article | None, root: Path, grounding: _Grounding) -> str:
-    """Write `article_id`'s copy in `articles/`, or remember that it did not write, for the next pass to try again, and
-    say so."""
+def _copy(store: Store, article_id: str, article: Article | None, root: Path, grounding: _Grounding,
+          writer: str) -> str:
+    """Write `article_id`'s copy in `articles/`, whose run `writer` lands, or remember that it did not write, for the
+    next pass to try again, and say so."""
     if article is None:
         return ""
     try:
         mirror(article, root, facts=grounding.linked(), zone=grounding.zone,
-               retracted=partial(retracted_of, grounding.lookup))
+               retracted=partial(retracted_of, grounding.lookup), writer=writer)
     except OSError as error:
         unmirrored(store, article_id, True)
         return (f"{article_id} is stored, and its copy articles/{article_id}.md was not written ({error.strerror or error}): fix "
@@ -860,7 +863,7 @@ def _single(c: _Compile, agent: Agent, article: str, descriptions: Mapping[str, 
     if current is None and not fixed(agent):
         raise CompileError(f"{_name(agent)} writes articles/{article}.md, which does not exist: its collection's curator "
                            "admits it, so compile one of the articles targets lists")
-    owned = current is not None and any(s.by == agent.id for s in current.compilations)
+    owned = holds_text_of(current, [agent.id])
     status, why = due(agent, article, store, stamp_, clock(),
                       fresh=unmoved(store, agent, article, stamp_) and not c.taken_back,
                       scheduled=c.scheduled, by_hand=c.by_hand, hold=c.hold)
@@ -898,7 +901,8 @@ def _lands(run: Run, stands: bool) -> bool:
 def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], owned: bool, drew: bool,
            others: list[Agent] | None) -> Compiled:
     """Run the agent and land what stands of what it handed in, as one part written whole. When nothing does, the
-    article stays as it was, less each line whose every cited fact was withdrawn."""
+    article stays as it was, less each line whose every cited fact was withdrawn, and once a run that ended leaves it
+    no part of the agent's, it holds an empty one, so it reads as run and found empty, not as one no agent wrote."""
     store, clock, grounding = c.store, c.clock, c.grounding
     writes = _Writes(article, store, agent.id)
     seen: list[Fact | Article] = []
@@ -922,17 +926,27 @@ def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], ow
 
     lands = _lands(run, bool(text))  # land what it handed in
     if not lands or not text:
+        found = store.article(article)
+        if ended and (why := out_of_working_set(article, found.identity if found is not None else None)):
+            return Compiled(run, found, skipped=True, waiting=why, left_alone=why, runs=[run])  # nothing lands
         read()  # what it set lands, whatever its text
         notes: list[str] = []
         if ended:  # and a retraction still tells
             gone = _withdrawn(grounding, store, article, [agent.id])
             dropped += gone
+            after_ = store.article(article)
+            mine = after_ is not None and any(s.by == agent.id for s in after_.compilations)
             if owned:
-                after_ = store.article(article)
-                notes.append(KEPT if after_ is not None and any(s.by == agent.id for s in after_.compilations)
-                             else NONE_LEFT)
-        if drew or ended and (gone or writes.sets or c.taken_back):  # what changed it or its footnotes: the copy follows
-            _copy(store, article, store.article(article), c.root, grounding)
+                notes.append(KEPT if mine else NONE_LEFT)
+            if after_ is not None and not mine:
+                try:
+                    _land(store, article, [_Part(agent.id, agent.id, "", {}, run.started_at, run.ended_at, whole=True)],
+                          stamp_, [agent.id], lambda: None)
+                except _LeftAlone as left:
+                    return Compiled(run, store.article(article), skipped=True, waiting=str(left), left_alone=str(left),
+                                    runs=[run])
+        if drew or ended and (gone or writes.sets or c.taken_back or not mine):  # what changed it: the copy follows
+            _copy(store, article, store.article(article), c.root, grounding, agent.id)
         return Compiled(run, None, dropped=dropped, runs=[run], notes=notes)
     if fixed(agent):
         birth(store, agent, article, run.started_at)
@@ -954,10 +968,10 @@ def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], ow
         return Compiled(run, store.article(article), skipped=True, waiting=str(left), left_alone=str(left), runs=[run])
     _scored(store, run, editor)
     short = [] if run.status == "done" else [f"its run {run.status} ({run.note})"]
-    short += [line for line in run.note.split("; ") if line.startswith((SUMMARY_NOTE, FAILED_AFTER))] \
+    short += [line for line in run.note.split("; ") if line.startswith(FAILED_AFTER)] \
         if run.status == "done" else []
     return _finish(store, article, c.root, Compiled(run, None, dropped=dropped, runs=[run], notes=[*short, *noted],
-                                                    cleaned=again), grounding)
+                                                    cleaned=again), grounding, agent.id)
 
 
 FAILED_WAIT = 30  # seconds after a first failed run, one pass under serve's default: each failure on the same
@@ -1147,6 +1161,8 @@ def _scored(store: Store, run: Run, editor: Editor) -> None:
 # A subagent's run that failed fails the article's whole run, and nothing of it lands.
 SUB_FAILED = "a subagent's run failed, so nothing of the article's run lands"
 SUB_CUT = "a subagent's run stopped at its budget before it handed in text, so nothing of the article's run lands"
+SUB_CAPPED = ("the daily compilation budget stopped a subagent's run before it handed in text, so nothing of the "
+              "article's run lands")
 # What a composed article holds when none of its subagents' content stood, nor anything its agent handed in.
 NONE_STAND = "nothing of its subagents' content stood, so the article holds none of their text now"
 
@@ -1165,7 +1181,8 @@ def _sub_failed(store: Store, composer: Agent, article: str, failed: list[tuple[
                     for sub, run in failed)
     at = stamp(clock())
     cut = all(run.status == "budget spent" for _, run in failed)  # no failure: what the budget cut waits or fails on
-    status, said = ("budget spent", SUB_CUT) if cut else ("failed", SUB_FAILED)
+    capped = cut and all(budget_key(run) == "budget.compilation_daily_usd" for _, run in failed)
+    status, said = ("budget spent", SUB_CAPPED if capped else SUB_CUT) if cut else ("failed", SUB_FAILED)
     run = Run("", composer.id, article, status, note=f"{said}: {why}",
               started_at=min((r.started_at for _, r in failed if r.started_at), default=at), ended_at=at)
     _no_model_row(store, composer, article, status, at, run.note[:300])
@@ -1434,9 +1451,8 @@ class _Composing:
         self.compiled = Compiled(None, None, runs=list(self.ran.values()))
         self.failed = [n for n, run in self.ran.items() if run.status not in ("done", WROTE_NOTHING)
                        and not (run.status == "budget spent" and run.result)]
-        self.compiled.notes += [line if line.startswith(SUMMARY_NOTE) else f"{subs[n].id}: {line}"
-                                for n, run in self.ran.items() if n not in self.failed
-                                for line in run.note.split("; ") if line.startswith((SUMMARY_NOTE, FAILED_AFTER))]
+        self.compiled.notes += [f"{subs[n].id}: {line}" for n, run in self.ran.items() if n not in self.failed
+                                for line in run.note.split("; ") if line.startswith(FAILED_AFTER)]
         for n, run in self.ran.items():
             if run.id:  # one refused or stopped before it started read nothing
                 self.returned(n, run, seen[n], editors[n])
@@ -1624,7 +1640,7 @@ class _Composing:
         else:
             compiled.notes.append(NONE_STAND)
         if gone or self.writes.sets or any(w.sets for w in self.sub_writes.values()) or c.taken_back:
-            _copy(store, article, store.article(article), c.root, c.grounding)
+            _copy(store, article, store.article(article), c.root, c.grounding, self.composer.id)
         return compiled
 
     def land(self) -> Compiled:
@@ -1642,7 +1658,8 @@ class _Composing:
                 return Compiled(None, current, skipped=True)
             if self.leave:  # no text of this run lands: what stood, less each line whose every cited fact was withdrawn
                 compiled.dropped += _withdrawn(c.grounding, store, article, self.writers)
-            return compiled if not self.leave else _finish(store, article, c.root, compiled, c.grounding)
+            return compiled if not self.leave else _finish(store, article, c.root, compiled, c.grounding,
+                                                           self.composer.id)
         if fixed(self.composer) and plan:
             birth(store, self.composer, article, min((p.started for p in plan if p.started), default=stamp(c.clock())))
         def after() -> None:
@@ -1672,7 +1689,7 @@ class _Composing:
             _scored(store, own, self.editor)
         if stood := [p.by for p in plan if p.by not in self.stood]:  # a part its writer left as it was, not text new
             compiled.dropped += _withdrawn(c.grounding, store, article, stood)  # to this run, which the editor scored
-        return _finish(store, article, c.root, compiled, c.grounding)
+        return _finish(store, article, c.root, compiled, c.grounding, self.composer.id)
 
 
 def _cut(text: str, scrub: Callable[[str], str] | None, most: int) -> str:
@@ -1719,8 +1736,6 @@ def run_agent(agent: Agent, evidence: list[Evidence], tools: list[Callable[..., 
         except BaseException as stopped:  # an interrupt: the turns it made before it count
             run, interrupted = getattr(stopped, "partial_run", None), True
             raise
-        if said := [note for entry in evidence for note in entry.notes if note.startswith(SUMMARY_NOTE)]:
-            run.note = "; ".join([run.note, *said] if run.note else said)
         return run
     finally:
         spent = run.usage if run else Usage()

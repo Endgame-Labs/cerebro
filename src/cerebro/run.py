@@ -146,6 +146,14 @@ class Run:
     refused: list[str] = field(default_factory=list)
 
 
+def budget_key(run: Run) -> str:
+    """The setting a run that stopped at a budget ran into, as its note names it: the daily compilation budget, or
+    its agent file's `budget:` key."""
+    if "budget.compilation_daily_usd" in run.note:
+        return "budget.compilation_daily_usd"
+    return "budget.tool_calls" if "tool_calls" in run.note else "budget.tokens_per_run"
+
+
 class AgentRun:
     """The seam an agent loop implements."""
 
@@ -245,6 +253,7 @@ def _streamed() -> type:
         ModelUnavailableError,
     )
     from pydantic_ai.models.wrapper import WrapperModel
+    from pydantic_ai.usage import RequestUsage
 
     passing = (ModelConnectionError, ModelRateLimitError, ModelServerError, ModelUnavailableError)
 
@@ -272,7 +281,8 @@ def _streamed() -> type:
                     attempt += 1
 
         async def _try(self, messages: Any, settings: Any, model_request_parameters: Any) -> Any:
-            """One try, its reply read whole: a try that fails is held as spent, at what its stream counted."""
+            """One try, its reply read whole: a try that fails is held as spent, at what its stream counted, unless
+            the provider refused it before its stream opened."""
             stream, started = None, False
             try:
                 with anyio.fail_after(FIRST_BYTE) as deadline:
@@ -291,11 +301,19 @@ def _streamed() -> type:
                 if reply.finish_reason == "content_filter" or (reply.provider_details or {}).get("finish_reason"):
                     return reply
                 failure = ModelConnectionError(self.model_name, "the reply stopped before it ended")
-            if self.tries is not None:
-                self.tries.spent(stream.usage if stream is not None else None)
+            if self.tries is not None:  # None: refused before its stream opened, which the provider bills nothing
+                refused = _refused(failure) and stream is None
+                self.tries.spent(None if refused else stream.usage if stream is not None else RequestUsage())
             raise failure
 
     return Streamed
+
+
+def _refused(error: BaseException) -> bool:
+    """Whether the provider refused a call, for its key, for payment due or for a spend limit: no try again helps."""
+    from pydantic_ai.exceptions import ModelQuotaExceededError
+
+    return getattr(error, "status_code", None) in STOP or isinstance(error, ModelQuotaExceededError)
 
 
 _MODELS = "pydantic_ai.models"
@@ -441,6 +459,9 @@ DECIDED_EMPTY = "it ended with an empty reply"  # a curator's, which hands in no
 FAILED_AFTER = "it failed after its first hand-in"  # then why, in brackets, and what of it lands
 OUTPUT_RETRIES = "Exceeded maximum output retries"  # the library's words, and the gate's, for hand-ins asked for again
 MALFORMED = "its hand-in was malformed, also after the turn that asked for it again"  # those words, plain
+TOOL_RETRIES = re.compile(r"Tool '(.+?)' exceeded max retries")  # the library's words, for a tool's calls refused
+BAD_CALL = "stopped after a bad call to "  # then the tool: those words, plain
+REQUESTS = "stopped after {} requests without finishing"  # the request limit's words, plain
 REFUSED_CALL = "the provider refused the call, for its key, for payment due or for a spend limit"
 
 
@@ -1225,7 +1246,8 @@ def _held_to() -> list[MeterTurn | Spending]:
 class _Tries:
     """A run's tries of its requests to a provider, as `models.Tried` is told of them: each try again is checked
     against what the run is held to before it starts, and each try that failed is held as spent, at what its stream
-    counted, or with no count, at what the run holds, as the provider bills what it read."""
+    counted, or with no count of what it read, at what the run holds, as the provider bills what it read, and one
+    refused before its stream opened at nothing."""
 
     def __init__(self, held: list[MeterTurn | Spending], name: str, room: _Room):
         self.held, self.name, self.room = held, name, room
@@ -1238,8 +1260,8 @@ class _Tries:
     def spent(self, tokens: Any) -> None:
         from pydantic_ai.usage import RequestUsage
 
-        usage = tokens or RequestUsage()
-        self.failed.append(usage if usage.input_tokens else replace(usage, input_tokens=self.room.held))
+        usage = RequestUsage() if tokens is None else tokens
+        self.failed.append(usage if usage.input_tokens or tokens is None else replace(usage, input_tokens=self.room.held))
         provider, _, wire = self.name.partition(":")
         for held in self.held:
             held.add(cost(provider, wire, self.failed[-1]), self.failed[-1])
@@ -1441,7 +1463,7 @@ class PydanticRun(AgentRun):
                                          max_retries=again),
                               ToolOutput(nothing, name=NOTHING, description=said[NOTHING]), TextOutput(spoke)]
         provided = _provided(model, self.key, route, tries)
-        loop = pydantic_ai.Agent(provided, instructions=told, retries={"output": again},
+        loop = pydantic_ai.Agent(provided, instructions=told, retries={"tools": 3, "output": again},
                                  output_type=outputs if writes else str, end_strategy="exhaustive",
                                  capabilities=[_guarded(room, takes, asked, self.masks, name)],
                                  tools=[_bounded(tool, room, self.masks) for tool in tools])
@@ -1477,6 +1499,9 @@ class PydanticRun(AgentRun):
             except RoundCut as error:  # its meter's cap was reached: stopped, keeping what it spent
                 result.status, result.note = "cut", str(error)
             except (UsageLimitExceeded, _OverBudget, BudgetSpent) as error:  # its own budget, or the day's cap
+                looped = isinstance(error, UsageLimitExceeded) and limits.request_limit is not None and sum(
+                    isinstance(m, ModelResponse) for m in messages) >= limits.request_limit
+                why = REQUESTS.format(limits.request_limit) if looped else str(error)
                 answer = next((m for m in reversed(messages) if isinstance(m, ModelResponse)), None)
                 plain = isinstance(error, (_OverBudget, BudgetSpent)) and writes and answer is not None \
                     and not _calls(answer) \
@@ -1484,15 +1509,17 @@ class PydanticRun(AgentRun):
                 if plain:  # the budget stopped the ask to hand in, after a reply in plain text
                     takes.ended(result, self._mask())
                 if not plain or result.status == "failed":  # with nothing to land, the budget is why
-                    takes.spent(result, str(error))
+                    takes.spent(result, why)
                 elif result.status == WROTE_NOTHING and takes.agent.role == "subagent":  # its part stands
-                    result.note = str(error) + takes.kept(result)
+                    result.note = why + takes.kept(result)
+                if looped and not writes:  # a curator that kept asking did not finish
+                    result.status = "failed"
             except Exception as error:  # noqa: BLE001 - any model or loop error ends the run, and what it spent counts
                 self._failed(result, error)
                 spent = isinstance(error, ModelQuotaExceededError)
                 if route is not None and isinstance(status := getattr(error, "status_code", None), int):
                     route.refused(status, AGENT_CALL, getattr(provided, "base_url", None) or "", spent)
-                if getattr(error, "status_code", None) in STOP or spent:
+                if _refused(error):
                     result.status = "refused"  # a refused key, or payment or a spend limit due: no retry helps
             except BaseException as error:  # an interrupt: what the turns made spent counts, then it goes on up
                 result.status, result.note = "stopped", f"stopped by {type(error).__name__}"
@@ -1507,6 +1534,8 @@ class PydanticRun(AgentRun):
             result.usage.input_tokens += room.held
         if result.status == "failed" and OUTPUT_RETRIES in result.note:  # the library's words, in plain ones
             result.note = MALFORMED
+        elif result.status == "failed" and (bad := TOOL_RETRIES.search(result.note)):
+            result.note = BAD_CALL + bad[1]
         if result.status not in ("done", WROTE_NOTHING, "budget spent") and takes.held is not None:
             if result.status in ("failed", "refused"):  # why it failed stays
                 why = f"{REFUSED_CALL}: {result.note}" if result.status == "refused" else result.note
@@ -1534,7 +1563,8 @@ class RewriteFailed(CerebroError):
 
 @dataclass(frozen=True)
 class _Sent:
-    """A caller's `Tried` for one request: a try that failed with no count of what it read is held at `tokens`."""
+    """A caller's `Tried` for one request: a try that failed with no count of what it read is held at `tokens`, and
+    one refused before its stream opened at nothing."""
 
     tried: Tried
     tokens: int
@@ -1543,7 +1573,8 @@ class _Sent:
         self.tried.again()
 
     def spent(self, usage: Any) -> None:
-        self.tried.spent(usage if usage is not None and usage.input_tokens else TokenCount(input_tokens=self.tokens))
+        self.tried.spent(TokenCount() if usage is None else usage if usage.input_tokens else
+                         replace(usage, input_tokens=self.tokens))
 
 
 class Rewriter:

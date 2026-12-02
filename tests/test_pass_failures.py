@@ -125,6 +125,38 @@ def test_a_curator_that_stops_at_its_budget_says_so_counts_as_a_run_and_waits_fo
     assert stand.asked == ["things/curator", "things/curator"]
 
 
+def test_a_curator_the_daily_cap_stopped_with_nothing_decided_waits_for_the_cap_and_runs_once_it_resets(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    now = [datetime(2026, 11, 19, 22, tzinfo=UTC)]
+    note = ("compilation spent $1.20 of its $1 cap on 2026-11-19 (UTC): its model calls wait for 00:00 UTC, or raise "
+            "budget.compilation_daily_usd, and it handed in nothing before then, so nothing lands")
+
+    class Capped(Stand):  # the run crosses the day's cap under way
+        def run(self, agent: Any, evidence: Any, tools: Any, budget: Any) -> Run:
+            opened.store.append("spend", {"at": now[0].isoformat(), "layer": "compilation", "usd": 1.2,
+                                          "provider": "fireworks", "model": "glm-5p3", "run": ""})
+            return super().run(agent, evidence, tools, budget)
+
+    stand = Capped({"things/curator": "budget spent"}, note)
+    root = curators(tmp_path, monkeypatch, stand, "things")
+    (root / "settings.yaml").write_text("timezone: UTC\nbudget: { compilation_daily_usd: 1 }\n")
+    def opener(where: Path) -> Cerebro:
+        nonlocal opened
+        opened = Cerebro(where, trusted=True, extraction=FakeExtraction(), agent_run=stand, clock=lambda: now[0])
+        return opened
+
+    opened: Cerebro
+    monkeypatch.setattr(cli, "open_workspace", opener)
+    done = serve_once(root)
+    assert "ran       things/curator: waits for the daily cap" in done.output, done.output
+    assert "agents/things/curator.md" not in done.output, done.output
+    now[0] += timedelta(hours=3)  # past midnight, the cap holds no more
+    again = serve_once(root)
+    assert stand.asked == ["things/curator", "things/curator"], again.output
+
+
 def test_a_curator_that_stopped_at_its_budget_stays_fresh_after_a_run_by_hand_until_its_inputs_move(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     stand = Stand({"things/curator": "budget spent"})

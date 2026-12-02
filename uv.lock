@@ -59,7 +59,7 @@ wheels = [
 
 [[package]]
 name = "cerebro"
-version = "0.1.6"
+version = "0.1.7"
 source = { editable = "." }
 dependencies = [
     { name = "click" },
@@ -81,6 +81,7 @@ postgres = [
 [package.dev-dependencies]
 dev = [
     { name = "cmarkgfm" },
+    { name = "cryptography" },
     { name = "mutmut" },
     { name = "pytest" },
     { name = "pytest-timeout" },
@@ -106,6 +107,7 @@ provides-extras = ["postgres"]
 [package.metadata.requires-dev]
 dev = [
     { name = "cmarkgfm", specifier = "==2025.10.22" },
+    { name = "cryptography", specifier = "==50.0.2" },
     { name = "mutmut", specifier = "==3.8.1" },
     { name = "pytest", specifier = "==9.2.0" },
     { name = "pytest-timeout", specifier = "==2.4.0" },

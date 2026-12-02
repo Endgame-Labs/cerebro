@@ -39,7 +39,8 @@ USAGE = {"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150}
 class Provider(ThreadingHTTPServer):
     """Answers each request with the next of `script`, and the last once it runs out: a status, `steady` (the hand-in
     in pieces, `GAP` seconds apart, or whole after all of them when the request asks for no stream), `stall`, `late`
-    (steady after a wait of five gaps for its first piece), or `cut` (every piece, then closed with no finish)."""
+    (steady after a wait of five gaps for its first piece), `cut` (every piece, then closed with no finish), `spent`
+    (a piece, then the refusal of a spent credit), or `opened` (what it read, then that refusal, before any piece)."""
 
     GAP, PIECES = 0.15, 6
 
@@ -70,6 +71,11 @@ class _Answer(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
             time.sleep(5 * self.server.GAP if step == "late" else 0)
+            if step == "opened":  # what it read counted as the stream opens, then the refusal, before any event
+                self._line({"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m", "choices": [],
+                            "usage": {**USAGE, "completion_tokens": 0}})
+                return self._line({"error": {"message": "scripted", "type": "insufficient_quota",
+                                             "code": "insufficient_quota"}})
             size = -(-len(ARGS) // self.server.PIECES)
             pieces = [ARGS[i:i + size] for i in range(0, len(ARGS), size)]
             self._event({"role": "assistant", "tool_calls": [{**CALL, "function": {"name": "write_article",
@@ -78,6 +84,9 @@ class _Answer(BaseHTTPRequestHandler):
                 if step == "stall" and n:
                     time.sleep(10 * self.server.GAP)
                     return
+                if step == "spent" and n:
+                    return self._line({"error": {"message": "scripted", "type": "insufficient_quota",
+                                                 "code": "insufficient_quota"}})
                 time.sleep(self.server.GAP)
                 self._event({"tool_calls": [{"index": 0, "function": {"arguments": piece}}]})
             if step == "cut":
@@ -199,21 +208,25 @@ def test_each_try_again_of_a_model_call_is_checked_against_the_spending_cap_befo
     assert server.asked == 1
 
 
-@pytest.mark.parametrize(("job", "own", "script", "asked", "status"), [
-    ({}, None, [429, 408, 503], 4, "failed"),
-    ({"retries": 1}, {}, [503], 2, "failed"),
-    ({"retries": 1}, {"retries": 0}, [429], 1, "failed"),
-    ({}, None, ["cut", "steady"], 2, "done"),
-    ({}, None, [401], 1, "refused"),
-    ({"claude": True}, None, ["spend"], 1, "refused"),
+@pytest.mark.parametrize(("job", "own", "script", "asked", "status", "billed"), [
+    ({}, None, [429, 408, 503], 4, "failed", True),
+    ({"retries": 1}, {}, [503], 2, "failed", True),
+    ({"retries": 1}, {"retries": 0}, [429], 1, "failed", True),
+    ({}, None, ["cut", "steady"], 2, "done", True),
+    ({}, None, [401], 1, "refused", False),
+    ({"claude": True}, None, ["spend"], 1, "refused", False),
+    ({}, None, ["spent"], 1, "refused", True),  # refused once its reply started: what it read is billed
+    ({}, None, ["opened"], 1, "refused", True),  # refused once its stream opened, before any event: likewise
 ])
-def test_a_failed_try_is_tried_again_up_to_the_agents_retries_then_its_jobs_unless_its_key_or_spend_is_refused(
+def test_a_failed_try_counts_and_goes_again_up_to_the_agents_retries_then_its_jobs_unless_its_key_or_spend_is_refused(
         provider: Any, job: dict[str, int], own: dict[str, int] | None, script: list[Any], asked: int,
-        status: str) -> None:
+        status: str, billed: bool) -> None:
     server, run = provider(script, **job)
     agent = AGENT if own is None else replace(AGENT, model={"provider": "fireworks", "model": "glm-5p3", **own})
-    done = run.run(agent, EVIDENCE, [], Budget())
+    with metered(Meter(100.0, lambda: 0.0)) as turn:
+        done = run.run(agent, EVIDENCE, [], Budget())
     assert done.status == status and server.asked == done.usage.requests == asked
+    assert (turn.usd > 0) == (done.usage.input_tokens > 0) == billed  # a call refused before it started is not
 
 
 @pytest.mark.parametrize(("model", "effort", "thinking", "output"), [

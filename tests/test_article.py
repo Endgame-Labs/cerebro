@@ -68,14 +68,24 @@ def test_front_matter_indents_each_lists_items_under_its_key_and_keeps_a_risky_t
 
 def test_an_empty_article_carries_the_note_by_its_state_until_a_part_holds_text() -> None:
     article = Article(Identity("projects/apollo", "projects", "Apollo", admitted_by=Caller("crm", "source")))
-    assert "_No agent writes this article yet._\n\nIdentity from crm. No facts yet.\n" in markdown(article)
+    assert "\n\n**Not written yet.**\n\nAdded by crm.\n" in markdown(article, writer="projects/article")
+    assert "\n\nAdded by you.\n" in markdown(Article(Identity("projects/apollo", "projects", "Apollo")))
+    article.properties["source"] = Property("hubspot", YOU, "2026-10-01T09:00:00Z")
+    article.identity.keys = {"project": ["Apollo"]}
+    assert ("**Not written yet.**\n\nAdded from hubspot. No facts match its keys yet. `cerebro status` shows what's "
+            "still waiting to be read.\n") in markdown(article)
+    del article.properties["source"]
     facts = [fact(1, "notes", "2026-10-06T09:00:00Z"), fact(2, "calls", "2026-10-07T23:30:00Z"),
              fact(3, "notes", "2026-09-01T09:00:00Z")]
     article.compilations = [Compilation("projects/apollo", "Overview", "", "projects/subagents/overview")]
-    assert ("_Its agents have run and found nothing to write yet._\n\nIdentity from crm. 3 facts from notes and "
-            "calls, the last Oct 7, 2026. Reads serve them now.\n\n## Overview\n") in markdown(article, facts)
+    assert ("**Agents found nothing to write yet.**\n\nAdded by crm. 3 facts from notes and calls, the latest Oct 7, "
+            "2026. To see what it read, run `cerebro agents run projects/article projects/apollo --show-prompt`.\n\n"
+            "## Overview\n") in markdown(article, facts, writer="projects/article")
+    article.identity.keys = {}
+    assert ("**Agents found nothing to write yet.**\n\nAdded by crm. To see what it read, run `cerebro agents run "
+            "projects/article projects/apollo --show-prompt`.\n") in markdown(article, writer="projects/article")
     article.compilations[0].text = "It moved."
-    assert "_" not in markdown(article, facts)
+    assert "**" not in markdown(article, facts, writer="projects/article")
 
 
 def test_a_copy_whose_path_would_leave_the_mirror_folder_is_not_written(tmp_path: Path) -> None:

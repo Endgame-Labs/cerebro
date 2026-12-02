@@ -9,6 +9,7 @@ connector is the copy of record and is asked again when a record is needed.
 
 from __future__ import annotations
 
+import functools
 import ipaddress
 import json
 import math
@@ -21,6 +22,7 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Any, ClassVar
 
+import httpx
 import yaml
 
 from .caller import Caller
@@ -36,7 +38,7 @@ if TYPE_CHECKING:
 __all__ = ["MAX_RETRY_WAIT", "PUBLIC_MAIL", "Ask", "Choice", "Connector", "CursorError", "Listing", "Offer", "Ours",
            "QuestionError", "Record", "RecordNotFound", "address_keys", "clip_line", "event_key", "gone", "guard", "holds",
            "is_public_mail", "masked_first", "masking", "one_line", "outside_domain", "own_people", "registrable", "retry_after",
-           "split_login", "with_list"]
+           "split_login", "tls", "with_list"]
 
 
 @dataclass
@@ -110,6 +112,13 @@ def guard(text: str, own: re.Pattern[str]) -> str:
     """Text a source holds, such as an issue's body, with each line that could pass for one the connector writes
     itself, as `own` matches it, marked with a leading backslash, so a forged comment never reads as a real one."""
     return "\n".join("\\" + line if own.match(line.lstrip()) else line for line in text.split("\n"))
+
+
+@functools.cache
+def tls() -> Any:
+    """The one TLS context every connection to a source checks certificates with, read from certifi or `SSL_CERT_FILE`
+    once: loading them takes longer than most requests."""
+    return httpx.create_ssl_context()
 
 
 MAX_RETRY_WAIT = 600.0  # seconds: a source that asks for longer is asked again after ten minutes

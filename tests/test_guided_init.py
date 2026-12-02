@@ -505,7 +505,7 @@ def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the
     chosen = read_models(yaml.safe_load((root / "settings.yaml").read_text()))["compilation"]
     assert chosen.provider == "fireworks" and chosen.job == "compilation"
     assert proofs.calls == [("fireworks", "extraction", "glm-5p3-flash"), ("typesafe", "extraction", "jev-1.13.0")]
-    assert "Make a key in the API keys settings of the Fireworks console and paste it below." in screen.said
+    assert "Get a key at https://app.fireworks.ai/settings/users/api-keys and paste it here." in screen.said
     assert "keys      2 of 2 model keys set" in screen.said
     from cerebro.app import Cerebro
 
@@ -883,6 +883,11 @@ def test_an_international_domain_is_taken_only_in_its_ascii_form() -> None:
 
 @pytest.mark.parametrize(("folder", "name"), [("-foo", "cerebro-foo"), ("a--b", "cerebro-a-b"), ("my wiki!", "cerebro-my-wiki")])
 def test_an_entrys_name_folds_every_run_of_hyphens(tmp_path: Path, folder: str, name: str) -> None:
+    assert scaffold.mcp_entry(tmp_path / folder, "cerebro")["name"] == name
+
+
+@pytest.mark.parametrize(("folder", "name"), [("cerebro-wiki", "cerebro-wiki"), ("cerebro", "cerebro"), ("cerebrowiki", "cerebro-cerebrowiki")])
+def test_an_entrys_name_does_not_repeat_the_prefix(tmp_path: Path, folder: str, name: str) -> None:
     assert scaffold.mcp_entry(tmp_path / folder, "cerebro")["name"] == name
 
 

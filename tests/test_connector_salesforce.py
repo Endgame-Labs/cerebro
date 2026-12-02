@@ -27,10 +27,10 @@ from cerebro.connectors.salesforce import (
     Refused,
     RequestLimit,
     SalesforceConnector,
-    id18,
     record_text,
     website_domain,
 )
+from cerebro.connectors.salesforce_id import id18
 from cerebro.fakes import MemoryStore
 from cerebro.records import _slug
 from cerebro.source import SourceError, SourceFile, source_of
@@ -611,8 +611,42 @@ def test_an_emails_text_is_what_its_sender_newly_wrote() -> None:
                     "Hi Jordan,\n\nWe can start the pilot on 2 March with 40 seats.\n")
 
 
+def test_an_email_logged_as_html_reads_as_its_text() -> None:
+    body = ("<div>Hi Jordan,</div><div><br></div><div>We can start the pilot on 2 March with:</div>"
+            "<ul><li>40 seats</li><li>two teams</li></ul><div>Best,<br>Sam</div>")
+    want = "\nHi Jordan,\n\nWe can start the pilot on 2 March with:\n- 40 seats\n- two teams\n"
+    assert record_text("Task", {"TaskSubtype": "Email", "Description": body}).endswith(want)
+    assert record_text("EmailMessage", {"TextBody": body}).endswith(want)
+
+
+@pytest.mark.parametrize(("body", "want"), [
+    ("<table><tr><td>Seats</td><td>40</td></tr></table><span>We start on 2 March.</span>",
+     "Seats 40\nWe start on 2 March."),
+    ("Each line ends in a <br> tag, and a block opens with <div.\nWe start on 2 March.",
+     "Each line ends in a <br> tag, and a block opens with <div.\nWe start on 2 March."),
+    ("Please bold <b>Seats</b> in the order form.\nWe start on 2 March.\n\nOn Mon, Jane <j@acme.example> wrote:\n> Hi",
+     "Please bold <b>Seats</b> in the order form.\nWe start on 2 March."),
+    ("<p>Hi Jordan,<br>We start on 2 March.<br>Best,<br>Sam", "Hi Jordan,\nWe start on 2 March.")])
+def test_an_emails_body_reads_as_html_only_when_it_is_html(body: str, want: str) -> None:
+    assert record_text("EmailMessage", {"TextBody": body}) == f"\n{want}\n"
+
+
 def test_an_id_of_fifteen_characters_finds_its_record(connector: SalesforceConnector) -> None:
     assert connector.get("001000000000001").id == ACME
+
+
+def test_an_articles_fifteen_character_id_is_named_with_its_own_eighteen_character_form(tmp_path: Path,
+                                                                                         org: FakeOrg) -> None:
+    from cerebro.article import Identity
+
+    held = [("accounts/upper", "001A0000006VM9R", "001A0000006VM9RIAW"),  # two ids that differ only in case
+            ("accounts/lower", "001a0000006vm9r", "001a0000006vm9rAAA")]
+    with _waiting(tmp_path, org, 0) as workspace:
+        for who, id, _ in held:
+            workspace.store.create(Identity(who, "accounts", who, {"salesforce_id": [id]}))
+        notices = workspace.connectors["crm"].list().notices
+    assert notices[-2:] == [f"salesforce source crm: {who} holds salesforce_id {id}, a 15-character id no record "
+                            f"carries: write {full} in its place" for who, id, full in held]
 
 
 # -- what a pass lists, in what order, within what window, and how its cursor moves
@@ -688,11 +722,12 @@ def test_a_task_logged_from_an_email_reads_as_what_its_sender_newly_wrote(org: F
                    "Head of Operations | Quillmoor\r\nM: +1 555 0100<tel:+15550100>\r\n\r\n"
                    "From: Jordan Lee <jordan@acme.example>\r\nSent: Monday, 2 February 2026 09:14\r\n"
                    "To: Sam Rivera <sam.rivera@quillmoor.example>\r\nSubject: Pilot\r\n\r\nCan you confirm the date?")
-    email, call = (org.add("Task", {"Subject": "Pilot", "TaskSubtype": kind, "AccountId": ACME,
-                                    "ActivityDate": "2026-10-10", "Description": description})
-                   for kind in ("Email", "Call"))
+    email, sent_to_a_list, call = (org.add("Task", {"Subject": "Pilot", "TaskSubtype": kind, "AccountId": ACME,
+                                                    "ActivityDate": "2026-10-10", "Description": description})
+                                   for kind in ("Email", "ListEmail", "Call"))
     connector = make(org)
-    assert connector.get(email).body.endswith("\n\nWe can start the pilot on 2 March with 40 seats.\n")
+    for id in (email, sent_to_a_list):
+        assert connector.get(id).body.endswith("\n\nWe can start the pilot on 2 March with 40 seats.\n")
     assert connector.get(call).body.endswith(f"\n\n{description}\n")
 
 

@@ -951,26 +951,6 @@ def test_an_agent_whose_evidence_lines_hold_nothing_is_run_told_so_and_settled_u
     assert compile_article(AGENT, agent_run=run, **common).article is not None and len(prompts) == 2
 
 
-def test_a_summary_whose_heading_no_part_carries_loads_the_first_part_and_says_so_where_a_person_sees_it(
-        tmp_path: Path) -> None:
-    from cerebro.article import Compilation
-
-    agents = workspace(tmp_path, {"calls/article.md": "---\nevidence:\n  - articles: [things/alder]\n    summary: Overview"
-                                                  "\n---\n\nWrite the call.\n"})
-    store, _, _, common = setup(tmp_path)
-    store.create(Identity("calls/kickoff", "calls", "Kickoff"))
-    store.create(Identity("things/alder", "things", "Alder"))
-    store.write_compilation(Compilation("things/alder", "things/article", "Alder renews.\n\n## Verdict\n\nIt holds.",
-                                "things/article", whole=True))
-    seen: list[str] = []
-    compiled = compile_article(agents["calls/article"], agent_run=ScriptedRun(lambda p: seen.append(p) or "x [^r0]."),
-                               this="calls/kickoff", **common)
-    said = "summary: articles/things/alder.md has no part headed Overview, so its first part loaded in its place"
-    assert "Alder renews." in seen[0] and "It holds." not in seen[0]
-    assert said in compiled.notes and said in compiled.run.note and compiled.run.status == "done"
-    assert {r.data.get("note") for r in store.rows("agent-runs")} == {said}
-
-
 def _with_material(tmp_path: Path) -> tuple[dict[str, Any], MemoryStore, dict[str, Any], ByAgent]:
     """A composed brief whose subagents returned words the article it hands in never holds, so any place they show
     up is a leak of the material."""

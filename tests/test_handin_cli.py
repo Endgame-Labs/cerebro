@@ -4,6 +4,7 @@ run's merge gives a run that ran again its second pass's outcome; a pass in whic
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -110,6 +111,7 @@ def test_a_run_by_hand_that_wrote_nothing_once_its_evidence_moved_says_what_of_i
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     w = Workspace(tmp_path / "w", monkeypatch)
     assert w.cli("agents", "run", "reports/weekly").exit_code == 0
+    assert "reports/weekly" in json.loads(w.cli("status", "--json").output)["grounding"]
     w.notes.add(Record(id="n9", source="notes", revision="1", at="2026-11-12T09:00:00Z",
                                body="A crane moved to the east quay.", keys=KEYS))
     with w.open() as opened:
@@ -123,6 +125,7 @@ def test_a_run_by_hand_that_wrote_nothing_once_its_evidence_moved_says_what_of_i
     assert lines[0].startswith("ran      reports/weekly: wrote nothing: "), lines
     assert "The yard holds a note." not in (w.root / "articles" / "reports" / "weekly.md").read_text()
     assert any(line.startswith("warning  reports/weekly: ") and "its earlier text" in line for line in lines), lines
+    assert "reports/weekly" not in json.loads(w.cli("status", "--json").output)["grounding"]  # none of its text stands
 
 
 def test_a_run_by_hand_prints_what_grounding_dropped_and_its_notes_as_a_pass_does(

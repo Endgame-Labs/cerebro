@@ -89,6 +89,8 @@ A source that fails never stops the pass. The other sources and agents go on.
 | `database` | A SQLite file or a Postgres database, for agents to query | None for SQLite, a connection string for Postgres |
 | `mcp` | Any MCP server, through tools you name | Optional: a token or a browser sign-in |
 
+On a network that inspects TLS, such as a company proxy, set `SSL_CERT_FILE` to its certificate authority, or Gmail sync stops.
+
 A source is one file, `sources/<name>.yaml`. The file's name is the source's name. To stop reading a source, delete its file.
 
 ## Common settings

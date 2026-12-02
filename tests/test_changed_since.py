@@ -38,9 +38,10 @@ def listed(cerebro: Cerebro) -> list[str]:
     seen: list[str] = []
     real = runner_module._extract_all
 
-    def spy(workspace: Cerebro, sources: list, result: runner_module.PassResult) -> list:  # type: ignore[type-arg]
+    def spy(workspace: Cerebro, sources: list, result: runner_module.PassResult,  # type: ignore[type-arg]
+            **given: object) -> list:  # type: ignore[type-arg]
         seen.extend(r.id for s in sources for r in s.records)
-        return real(workspace, sources, result)
+        return real(workspace, sources, result, **given)
 
     runner_module._extract_all = spy  # type: ignore[assignment]
     try:
@@ -90,7 +91,7 @@ def test_a_stop_between_listing_and_take_in_lists_the_same_records_on_the_next_p
     source = changes()
     cerebro = workspace(tmp_path, source)
 
-    def stop(*_: object) -> None:
+    def stop(*_: object, **__: object) -> None:
         raise KeyboardInterrupt  # the process stops after the listing, before anything is taken in
 
     with monkeypatch.context() as patched:

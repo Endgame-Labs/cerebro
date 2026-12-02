@@ -14,10 +14,10 @@ read as `me` for the login itself, else the user's email. An opportunity is a de
 fields are the deal's properties, a date as YYYY-MM-DD, an amount and a probability as numbers, whether it is closed
 and won as booleans, its owner as an account's is, and its account by the account's id. Its account is no key of
 it, and its facts reach its account through its links, which name its id. Its owner is a field of the deal, never a link: a fact of the deal is not about its owner. Opportunities, tasks, events and emails are read for
-extraction: their body is their text as header lines and then their long text, an email's reduced to what its
-sender newly wrote, as `gmail_text.reduce` says. A task is a logged activity and its
-text opens `Logged activity: <subject>`. One logged from an email has its description reduced to what its sender
-newly wrote.
+extraction: their body is their text as header lines and then their long text, an email's read as text when it is
+HTML and reduced to what its sender newly wrote, as `gmail_text.reduce` says. A task is a logged activity and its
+text opens `Logged activity: <subject>`. One logged from an email, or from an email sent to a list, has its description
+read as an email's.
 
 Every request is a GET, and every query a SELECT. A refusal for the org's request limit stops the pass, with no
 retry, and every request after it is refused without asking until a pause has passed on the clock handed in. The
@@ -68,8 +68,9 @@ from ..connector import CursorError as SharedCursorError
 from ..errors import CerebroError
 from ..source import SourceError, SourceFile
 from .connecting import CliLogin, KeyRefused, KeyUnproven, Need
-from .gmail_text import reduce
+from .gmail_text import html_to_text, reduce
 from .questions import Days, Text, Word, asked
+from .salesforce_id import id18
 
 __all__ = [
     "DEFAULT_OBJECTS",
@@ -80,7 +81,6 @@ __all__ = [
     "SalesforceConnector",
     "SalesforceError",
     "Unreachable",
-    "id18",
     "record_text",
     "website_domain",
 ]
@@ -190,9 +190,11 @@ DEAL = {"name": "Name", "stage": "StageName", "amount": "Amount", "currency": CU
         "account": "AccountId"}
 
 _FIELD = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*){0,4}$")
-_ID = re.compile(r"^[A-Za-z0-9]{15}([A-Za-z0-9]{3})?$")
-_SUFFIX = "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"
 _ADDRESS = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+# An email's body is HTML, as some tools log it, when it holds a tag and none of its line breaks falls between two
+# words: a body that breaks its own lines is text, whatever tag it mentions.
+_HTML = re.compile(r"</[a-z][a-z0-9]*\s*>|<(br|p|div|li|html|body|table)[\s/>]", re.IGNORECASE)
+_TEXT_BREAK = re.compile(r"[^>\s][ \t\r]*\n\s*[^<\s]")
 _LABEL = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
 _TOP = re.compile(r"^([a-z]+|xn--[a-z0-9-]*[a-z0-9])$")
 _SECOND_LEVEL = {"ac", "co", "com", "edu", "gov", "ltd", "net", "org", "plc"}
@@ -481,20 +483,6 @@ def sf_login(run: Callable[..., Any], org: str, mask: Callable[..., Any], name: 
 
 # -- small readings
 
-def id18(text: Any) -> str:
-    """The 18-character form of a Salesforce id, or "" for anything that is not one."""
-    text = str(text or "").strip()
-    if not _ID.match(text):
-        return ""
-    if len(text) == 18:
-        return text
-    suffix = ""
-    for chunk in range(3):
-        bits = sum(1 << i for i in range(5) if text[chunk * 5 + i].isupper())
-        suffix += _SUFFIX[bits]
-    return text + suffix
-
-
 def website_domain(site: str) -> str:
     """The domain a company registers for the website a record holds, lower case, or "" when the text names no
     company's host: a bare word, an IP address, a suffix alone such as co.uk, or a public mail service."""
@@ -666,7 +654,7 @@ def record_text(object: str, row: dict[str, Any]) -> str:
                             ("With", "Who.Name"), ("Owner", "Owner.Name")):
             line(label, path)
         body = _text(row, "Description")
-        body = reduce(body) if _text(row, "TaskSubtype") == "Email" else body
+        body = _email_text(body) if _text(row, "TaskSubtype") in ("Email", "ListEmail") else body
     elif object == EVENT:
         lines.append("Event: " + _flat(_text(row, "Subject")))
         for label, path in (("Account", "Account.Name"), ("Starts", "StartDateTime"), ("Ends", "EndDateTime"),
@@ -679,9 +667,15 @@ def record_text(object: str, row: dict[str, Any]) -> str:
             lines.append("From: " + sender)
         for label, path in (("To", "ToAddress"), ("Cc", "CcAddress"), ("Date", "MessageDate"), ("Subject", "Subject")):
             line(label, path)
-        body = reduce(_text(row, "TextBody"))
+        body = _email_text(_text(row, "TextBody"))
     text = "".join(f"{entry}\n" for entry in lines)
     return text + (f"\n{body}\n" if body else "")
+
+
+def _email_text(body: str) -> str:
+    """An email's body as what its sender newly wrote, as `gmail_text.reduce` says, read as text first when it is
+    HTML."""
+    return reduce(html_to_text(body) if _HTML.search(body) and not _TEXT_BREAK.search(body) else body)
 
 
 def _record_at(object: str, row: dict[str, Any]) -> str:
@@ -933,18 +927,22 @@ class SalesforceConnector(Connector):
 
     @classmethod
     def build(cls, source: SourceFile, root: Path, app: Any) -> SalesforceConnector:
-        """The ids it reads are the `salesforce_id`s of the working set and of its lines, as `reach.keyed` gives them.
-        The records waiting are those the store keeps unread for it, newest first, as a pass gets them."""
+        """The ids it reads are the `salesforce_id`s of the working set and of its lines, as `reach.keyed` gives them,
+        and the articles that hold one are those whose `salesforce_id` holds it in its own case. The records waiting
+        are those the store keeps unread for it, newest first, as a pass gets them."""
         from ..reach import keyed, wide
 
         org = str(source.settings.get("org") or "")
         return cls(source, http=app.http, login=lambda: sf_login(app.sf_run or run_sf, org, app.mask.add, source.name),
                    admitted=lambda: keyed(app, source.name, "salesforce_id"), wide=lambda: wide(app, source.name),
+                   holders=lambda id: [a.identity.id for a in map(app.store.article, app.store.keyed(id))
+                                       if a is not None and id in a.identity.keys.get("salesforce_id", [])],
                    waiting=lambda: ((record.at, record.id) for record in app.store.unread(source.name)),
                    now=app.clock, ours=app.ours, zone=app.zone)
 
     def __init__(self, source: SourceFile, *, http: httpx.Client, login: Callable[[], tuple[str, str]],
                  admitted: Callable[[], Iterable[str]] | None = None, wide: Callable[[], bool] | None = None,
+                 holders: Callable[[str], Iterable[str]] | None = None,
                  waiting: Callable[[], Iterable[tuple[str, str]]] | None = None,
                  now: Callable[[], datetime] | None = None,
                  page_size: int = PAGE_SIZE, ours: Ours = NOBODY, zone: tzinfo = UTC):
@@ -957,6 +955,7 @@ class SalesforceConnector(Connector):
         self.http = http
         self.login = login
         self.admitted = admitted or (list)
+        self.holders = holders or (lambda id: ())  # the articles whose salesforce_id is `id`
         self.wide = wide or (lambda: False)
         self.waiting = waiting or (list)  # the time and id of each record an earlier pass left unread
         self.ours = ours  # your addresses and your company's domains, which an email's keys never hold
@@ -1358,7 +1357,8 @@ class SalesforceConnector(Connector):
         if state.began is None:  # a pass begins: it reads the login the CLI holds now
             self._kept = None
         session = self._session()
-        scope = sorted(_unique(id18(a) for a in self.admitted()))
+        handed = {str(a).strip() for a in self.admitted()}
+        scope = sorted(_unique(id18(a) for a in handed))
         state.began = state.began or _stamp(self.now())
         held = self._held is not None and self._held[0] == (state.began, tuple(scope))
         if not held:  # a pass reads the org once, and its later pages list from what it read
@@ -1400,7 +1400,11 @@ class SalesforceConnector(Connector):
             record = copy.deepcopy(f.record)  # the pass keeps its read, so a caller's change never reaches it
             record.body = None  # a listing carries no body, and the text is not kept
             records.append(record)
-        return Listing(records, self._cursor(state), sorted(removed), more, list(self.notices))
+        # A key matches in any letter case, and two 15-character ids may differ in case alone, so records carry the
+        # 18-character form alone, and an article's key in the short form reaches none.
+        short = [self._say(f"{who} holds salesforce_id {a}, a 15-character id no record carries: write {id18(a)} in "
+                           "its place") for a in sorted(handed) if len(a) == 15 and id18(a) for who in self.holders(a)]
+        return Listing(records, self._cursor(state), sorted(removed), more, [*self.notices, *short])
 
     # -- a curator's questions
     questions = QUESTIONS

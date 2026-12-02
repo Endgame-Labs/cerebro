@@ -40,7 +40,7 @@ from .budget import Held, Ledger, Metered
 from .caller import Caller
 from .clock import Clock, pinned, system_clock
 from .compile import Compiled, _workspace, compile_article, fixed
-from .connector import Ask, Connector, Listing, Offer, Ours, Record, RecordNotFound, masking, one_line
+from .connector import Ask, Connector, Listing, Offer, Ours, Record, RecordNotFound, masking, one_line, tls
 from .connectors import CONNECTORS
 from .connectors.mcp_oauth import LiveToken, is_login
 from .connectors.mcp_source import McpSource
@@ -79,7 +79,7 @@ from .models import PROVIDERS, Decider, HttpDecider, ModelSpec, Question, YesNo,
 from .models import Decision as Decided
 from .private import SIDE_FILES, tighten
 from .project import Project, WorkspaceError, agent_notices, fiscal_now, load, min_grounding, read_fiscal, read_ours
-from .reach import depth_of, reads_of
+from .reach import depth_of, reach_of, reads_of
 from .records import SLUG_MOST, TOLD, Proposal, Review, proposals, review, told_waiting
 from .rendered import descriptions
 from .reply import outside
@@ -356,14 +356,6 @@ def _refuse_duplicates(agents: list[Agent]) -> None:
                 raise WorkspaceError(f"{seen[key].path} and {agent.path} both {'have the id' if key[0] == 'id' else key[0]}"
                                  f" {key[1]}: rename or remove one of them")
             seen[key] = agent
-
-
-# -- what a connector is built with ------------------------------------------------------------------------------------
-@functools.cache
-def _tls() -> Any:
-    """The one TLS context every workspace in this process sends with, read from the system's or the environment's
-    certificates once: loading them takes longer than most requests."""
-    return httpx.create_ssl_context()
 
 
 # -- the arguments an outside agent sends an operation -----------------------------------------------------------------
@@ -828,13 +820,15 @@ class Cerebro:
         return read_model(agent.model, f"agents/{agent.id}.md model") if agent.model else self.models["compilation"]
 
     def need_key(self, agent: Agent) -> None:
-        """Refuse a run of `agent` before it starts when the workspace runs its own model and holds no key for it."""
+        """Refuse a run of `agent` before it starts when the workspace runs its own model and holds no key for it or
+        for the model of one of its subagents."""
         if not self._own_run:
             return
-        spec = self.model_of(agent)
-        if not self.model_key(spec)():
-            raise MissingModelKey(f"agents/{agent.id}.md runs on {spec.provider} {spec.model}, and no key for it is "
-                                  f"kept or set: run cerebro secrets set {spec.key_name}, or export {spec.variable}")
+        for who in [agent, *(a for a in self.agents if a.id in agent.subagent_ids)]:
+            spec = self.model_of(who)
+            if not self.model_key(spec)():
+                raise MissingModelKey(f"agents/{who.id}.md runs on {spec.provider} {spec.model}, and no key for it is "
+                                      f"kept or set: run cerebro secrets set {spec.key_name}, or export {spec.variable}")
 
     def model_key(self, spec: ModelSpec) -> Callable[[], str]:
         """A function that reads a model's key when called: the secrets store first, under the provider's id, then
@@ -961,7 +955,7 @@ class Cerebro:
     def http(self) -> httpx.Client:
         """The one HTTP client every connector's requests go through, opened when first asked for."""
         if self._http is None:
-            self._http = httpx.Client(timeout=30.0, follow_redirects=False, verify=_tls())
+            self._http = httpx.Client(timeout=30.0, follow_redirects=False, verify=tls())
             self._own_http = True
         return self._http
 
@@ -1222,12 +1216,16 @@ class Cerebro:
         articles = {c: n - waiting[c] for c, n in counted.items() if n - waiting[c]}  # the written: pending is apart
         needed = {**self.models, **{f"facts {n}": spec for n, spec in enumerate(self._needs())}}
         last = {row.data.get("agent"): row.data for row in self.store.latest("agent-runs", key="agent")}
+        reach = reach_of(self)
+        unread = {name: n for name in sorted(self.connectors)  # those a pass reads, not those nothing reaches
+                  if (n := sum(1 for record in self.store.unread(name) if reach.reads(record)))}
         return {
             "root": str(self.root),
             "agents": len(self.agents),
             "sources": sorted(self.connectors),
             "facts_layer": self.extraction is not None,
             "facts": self._facts_status(),
+            "unread": unread,
             "last_runs": {a.id: {k: last[a.id].get(k)
                                  for k in ("status", "target", "ended_at", "model", "tool_calls", "note")}
                           for a in self.agents if a.id in last},

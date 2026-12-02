@@ -1085,6 +1085,102 @@ def test_under_serve_a_source_is_checked_on_its_refresh_and_a_quiet_pass_costs_n
     assert cerebro.checks()["notes"]["next"] == "2026-11-18T10:15:30Z"
 
 
+class Slow(FakeExtraction):
+    """A facts layer that takes six minutes of `hands` to read each record."""
+
+    def __init__(self, hands: Hands):
+        super().__init__()
+        self.hands = hands
+
+    def extract(self, record: Record) -> Any:
+        self.hands.move(minutes=6)
+        return super().extract(record)
+
+
+def long_read(tmp_path: Path) -> tuple[Cerebro, Hands]:
+    """A workspace whose five notes its report reads take half an hour to read, beside one nothing reaches, and whose
+    source is checked once an hour."""
+    hands = Hands(datetime(2026, 11, 18, 9, tzinfo=UTC))
+    held = replace(NOTES[0], id="held", body="A note no line reaches.", keys={})
+    notes = Counting("notes", [*(replace(NOTES[0], id=f"n{n}", body=f"Note {n}.") for n in range(5)), held],
+                     ingest=("none",))
+    cerebro = workspace(tmp_path, "[change]", Slow(hands), notes, hands,
+                        line="query: { from: facts, source: notes, about: this }")
+    (tmp_path / "sources").mkdir()
+    (tmp_path / "sources" / "notes.yaml").write_text("kind: github\nrefresh: 1h\n")  # read for its refresh
+    return cerebro, hands
+
+
+def test_a_long_reads_progress_line_is_said_off_a_terminal_and_never_onto_the_drawn_screen(tmp_path: Path) -> None:
+    said: dict[bool, list[str]] = {}
+    for drawn in (False, True):  # the drawn screen counts each source's records on its own rows
+        cerebro, _ = long_read(tmp_path / str(drawn))
+        said[drawn] = []
+        cerebro.run_once(scheduled=True, say=said[drawn].append, on=(lambda event: None) if drawn else None)
+    assert any(line.startswith("extract   ") for line in said[False])
+    assert not any(line.startswith("extract   ") for line in said[True])
+
+
+def test_a_long_read_gives_way_to_compile_and_the_next_pass_under_serve_reads_on_though_its_source_is_not_due(
+        tmp_path: Path) -> None:
+    cerebro, hands = long_read(tmp_path)
+    first = cerebro.run_once(scheduled=True)  # it reads for schedule.sources, 15 minutes, then compiles
+    assert (first.read, first.compiled) == (3, ["reports/weekly"]) and cerebro.status()["unread"] == {"notes": 2}
+    hands.move(seconds=30)
+    second = cerebro.run_once(scheduled=True)  # within its hour: not listed again
+    assert second.read == 2 and cerebro.status()["unread"] == {}  # the row nothing reaches is not counted
+    assert [record.id for record in cerebro.store.unread("notes")] == ["held"]
+    assert cerebro.connectors["notes"].inner.asked == 1
+
+
+
+def test_under_serve_a_source_not_due_asks_again_for_no_record_that_failed_and_nothing_after_its_check_failed(
+        tmp_path: Path) -> None:
+    class Flaky(Counting):
+        def get(self, id: str) -> Record:
+            got.append(id)
+            if id == "bad":
+                raise RuntimeError("HTTP 503: try again later")
+            return super().get(id)
+
+        def list(self, since: str | None = None) -> Any:
+            if down:
+                raise RuntimeError("HTTP 429: too many requests")
+            return super().list(since)
+
+    got, down, hands = [], [], Hands(datetime(2026, 11, 18, 9, tzinfo=UTC))
+    notes = Flaky("notes", [*NOTES, replace(NOTES[0], id="bad")])
+    cerebro = workspace(tmp_path, "[change]", FakeExtraction(), notes, hands)
+    (tmp_path / "sources").mkdir()
+    (tmp_path / "sources" / "notes.yaml").write_text("kind: github\nrefresh: 1h\n")  # read for its refresh
+    cerebro.run_once(scheduled=True)
+    hands.move(seconds=30)
+    cerebro.run_once(scheduled=True)  # not due: what failed waits for its next check
+    assert got.count("bad") == 1
+    hands.move(hours=1)
+    down.append(True)
+    cerebro.run_once(scheduled=True)  # due, and its check fails: it waits out its window
+    notes.add(replace(NOTES[0], id="later"))
+    cerebro.store.keep_unread("notes", [replace(NOTES[0], id="later", body=None)])
+    hands.move(seconds=30)
+    cerebro.run_once(scheduled=True)
+    assert "later" not in got
+
+
+def test_a_records_unread_row_goes_as_its_facts_are_kept_not_at_the_end_of_the_pass(tmp_path: Path) -> None:
+    class Counted(FakeExtraction):
+        def extract(self, record: Record) -> Any:
+            left.append(len(list(cerebro.store.unread("notes"))))
+            return super().extract(record)
+
+    left: list[int] = []
+    cerebro = workspace(tmp_path, "[change]", Counted(), clock=Hands(datetime(2026, 11, 18, 9, tzinfo=UTC)))
+    cerebro.store.keep_unread("notes", [replace(record, body=None) for record in NOTES])  # an earlier pass left them
+    cerebro.store.set_state("cursor:notes", "3")  # and listed them: this pass lists nothing new
+    assert cerebro.run_once(agents=False).read == 3
+    assert left == [3, 2, 1]
+
+
 def test_under_serve_a_file_seen_first_is_read_at_once_and_a_change_waits_until_seen_unchanged_for_the_settle_time(
         tmp_path: Path) -> None:
     import os

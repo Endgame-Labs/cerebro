@@ -40,7 +40,7 @@ cd ~/src/cerebro && uv tool install .
 
 If `~/src/cerebro` already exists, ask the person before you touch it.
 
-**Check:** `cerebro version` prints `cerebro` and a version number, such as `cerebro 0.1.6`.
+**Check:** `cerebro version` prints `cerebro` and a version number, such as `cerebro 0.1.7`.
 
 If the command is not found, `uv` printed a warning that names the folder it installed into, such as `~/.local/bin`. Use the full path, such as `~/.local/bin/cerebro`, in every command from here on, and show the person the warning. `uv tool update-shell` fixes it for good, but it edits their shell profile, so run it only with their yes.
 
@@ -131,7 +131,7 @@ cerebro admit projects/atlas --title Atlas --identity project=Atlas --workspace 
 
 This is the first step that calls a model and costs money. It needs the keys from step 4. Without them it fails with `MissingModelKey`, so do not run it. Tell the person first:
 
-- Every model call is checked against its daily cap before it starts. A day can end a few cents over.
+- Every model call is checked against its daily cap before it starts. A day can end a few cents over, or more if they approve one article's run past the compilation cap with `--approve-overage`.
 - What a run costs depends on how much it reads, so no one can say ahead of time. The two caps are the limit.
 
 Wait for their yes, then run:

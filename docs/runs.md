@@ -30,9 +30,9 @@ It runs a pass every 30 seconds and checks each source every 15 minutes. A chang
 | Rebuild one article now, changed or not | `cerebro compile --article projects/atlas` |
 | See what the next pass would run, and run nothing | `cerebro compile --dry-run` |
 
-`serve --once` reads every source now and skips the 4-hour wait, so a note you just saved reaches its article in that pass.
+`serve --once` reads every source now and skips the 4-hour wait, so a note you just saved reaches its article in that pass. During a long read, the pass may leave it for the next one.
 
-On a terminal, `serve --once` shows each article as it is written, with its time so far. Off a terminal, or with `--plain`, it prints a `stage` line as each step starts and a `ran` line as each agent's run ends. To check on a long pass from another shell, run `cerebro status`: it shows when each agent's last run ended, and which articles are not yet written.
+On a terminal, `serve --once` shows each article as it is written, with its time so far. Off a terminal, or with `--plain`, it prints a `stage` line as each step starts and a `ran` line as each agent's run ends. While it reads, it prints a line each minute, as `extract   1200 records read, 4100 wait, 3050 facts kept`. To check on a long pass from another shell, run `cerebro status`: it shows when each agent's last run ended, which articles are not yet written, and how many records wait to be read, as `unread    4100 records wait to be read: 4000 from crm, 100 from gong`.
 
 ## What a pass does
 
@@ -93,14 +93,14 @@ by agents/projects/curator.md, agents/notes/curator.md
               a meeting note about Atlas
 [ ] Not grouped (1)
     [ ] Borealis  projects
-          named once
+          too little behind it to tell what it is
 
 3 of 4 selected
 ```
 
 Each line is one article. What an article links to sits under it, by collection. Proposals of the same thing under two names are one line.
 
-One model call arranges the tree and says what to tick. When the checks refuse one of its joins, those lines stay apart, and a line says why. When it cannot arrange the tree at all, you see the order the curators filed them, with nothing ticked, and a line that says why.
+One model call arranges the tree and says what to tick. Under a line it leaves unticked, it says why, in place of the curator's reason. When the checks refuse one of its joins, those lines stay apart, and a line says why. When it cannot arrange the tree at all, you see the order the curators filed them, with nothing ticked, and a line that says why.
 
 If a curator fails, the run ends with a line that says so, and that curator runs again on a later pass. A curator with nothing to read yet, such as one that reads only facts, proposes nothing at first.
 
@@ -108,7 +108,7 @@ A curator that proposed nothing proposes again when its [heartbeat](agents.md#wh
 
 Tick a line, and everything under it is ticked too. Untick it, and everything under it goes. A line you tick again on its own lands on its own, even when what it sits under stays unticked.
 
-Change what is ticked, then approve, or quit to keep nothing. What you leave unticked waits for you. `--yes` takes what the tree ticks.
+Change what is ticked, then approve, or quit to keep nothing. What you leave unticked waits for you. `cerebro serve --once --yes` takes what the tree ticks.
 
 Cerebro then reads two things for each article you approved, or admitted yourself, and nothing else:
 
@@ -125,7 +125,7 @@ Compiled 15 articles. The next pass reads the rest: run cerebro serve.
 
 The next pass reads everything your sources and agents declare, and each writer runs again as its facts change. Leave `cerebro serve` running and the wiki fills in.
 
-On a large source, such as a CRM with tens of thousands of records, that next pass can take many hours, and your articles update when it ends.
+On a large source, such as a CRM with tens of thousands of records, that read can take many hours. After about 15 minutes, the `sources:` time in [Change the schedule](#change-the-schedule), a pass stops reading so articles are written, and the next pass reads on. So your articles fill in while the read goes on. Such a pass says `notice    extraction paused for article compilation: 4100 records wait`.
 
 Your agent can list and decide what waits, as you can. Off a terminal, the whole list waits:
 
@@ -149,8 +149,8 @@ These go in `settings.yaml`. The values shown are the defaults:
 
 ```yaml
 schedule:
-  sources: 15m    # how often each source is checked
-  articles: 4h    # how long new evidence waits after an article is written
+  sources: 15m    # how often each source is checked, and how long a read runs before articles are written
+  articles: 4h    # how long new evidence waits after an article is written, or a curator runs
   settle: 2m      # how long a changed file must sit still before it is read
 serve:
   interval: 30    # seconds between passes
@@ -173,6 +173,14 @@ budget:
 ```
 
 Every model call is checked against its job's cap before it starts, each turn of an agent's run included. Past a cap, that job stops until midnight and the others go on. Each cap resets at midnight in the workspace's time zone, the `timezone` in `settings.yaml`, or UTC when it names none. A day can end past a cap by the model calls already under way when it is reached.
+
+To write one article now once the compilation cap is spent, approve its run past the cap:
+
+```sh
+cerebro compile --article projects/atlas --approve-overage
+```
+
+`cerebro agents run <id> <article>` takes the flag too. It approves one article's run each time. An article built from parts is one run, and each agent in it still stops at its own `budget:`. The decision model's checks stay held to the cap, so past it the run's sentences land unscored, and an `articles` line with `keep:` loads every passage. What it spends counts toward the day, and a pass never takes the flag.
 
 `find`, `read` and `query` keep working past every cap, except a search of the facts. That search costs a few tokens, counted as extraction. Past the extraction cap, `query` with `matching` and no `from` searches articles alone. A `query` with `from: facts` and `matching`, or a `read` with `matching`, is refused until midnight.
 

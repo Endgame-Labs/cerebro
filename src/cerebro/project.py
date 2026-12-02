@@ -356,10 +356,10 @@ def _number(settings: dict[str, Any], block_name: str, key: str, *, whole: bool,
 
 @dataclass(frozen=True)
 class Schedule:
-    """The clocks of `serve`. `sources` is how often a source is checked, which its
-    file's `refresh:` overrides, and `settle` how long a file is left alone before the files source reads it.
-    `articles` is the cooldown of every writer: after an agent's run, new evidence waits that long before it runs
-    again, 0 for none, which an agent's own `heartbeat: { cooldown: }` overrides. It is
+    """The clocks of `serve`. `sources` is how often each source is checked, which a source file's `refresh:`
+    overrides, and how long a read runs before articles are written. `settle` is how long a file is left alone before
+    the files source reads it. `articles` is the cooldown of every writer and curator: after an agent's run, new evidence waits that long
+    before it runs again, 0 for none, which a writer's own `heartbeat: { cooldown: }` overrides. It is
     counted from each agent's last run on each article."""
 
     sources: timedelta = timedelta(minutes=15)

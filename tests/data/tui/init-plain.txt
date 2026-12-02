@@ -84,9 +84,9 @@ Model selection
 -- Model keys --
 
 Model keys
-Add keys for the following model providers to continue. Model selection can also be configured by
-editing settings.yaml in your workspace and running cerebro secrets to add the required provider
-credentials.
+Add keys for the following model providers to continue. Cerebro looks for keys in its secrets store
+and in this terminal's environment. Model selection can also be configured by editing settings.yaml
+in your workspace and running cerebro secrets to add the required provider credentials.
 
 > Fireworks   [x]  not added            extraction
   Typesafe    [ok] in the environment   extraction and decision
@@ -102,9 +102,9 @@ Fireworks API key:
 -- Model keys --
 
 Model keys
-Add keys for the following model providers to continue. Model selection can also be configured by
-editing settings.yaml in your workspace and running cerebro secrets to add the required provider
-credentials.
+Add keys for the following model providers to continue. Cerebro looks for keys in its secrets store
+and in this terminal's environment. Model selection can also be configured by editing settings.yaml
+in your workspace and running cerebro secrets to add the required provider credentials.
 [ok] Fireworks connection verified, key added to secrets store
 
 > Fireworks   [ok] connected            extraction
@@ -121,9 +121,9 @@ Anthropic API key:
 -- Model keys --
 
 Model keys
-Add keys for the following model providers to continue. Model selection can also be configured by
-editing settings.yaml in your workspace and running cerebro secrets to add the required provider
-credentials.
+Add keys for the following model providers to continue. Cerebro looks for keys in its secrets store
+and in this terminal's environment. Model selection can also be configured by editing settings.yaml
+in your workspace and running cerebro secrets to add the required provider credentials.
 [x] Anthropic did not verify: Anthropic answered 401: the key was not accepted
 
   Fireworks   [ok] connected            extraction
@@ -140,9 +140,9 @@ Anthropic API key:
 -- Model keys --
 
 Model keys
-Add keys for the following model providers to continue. Model selection can also be configured by
-editing settings.yaml in your workspace and running cerebro secrets to add the required provider
-credentials.
+Add keys for the following model providers to continue. Cerebro looks for keys in its secrets store
+and in this terminal's environment. Model selection can also be configured by editing settings.yaml
+in your workspace and running cerebro secrets to add the required provider credentials.
 [ok] Anthropic connection verified, key added to secrets store
 
   Fireworks   [ok] connected            extraction

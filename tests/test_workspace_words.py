@@ -112,7 +112,7 @@ def test_an_untrusted_workspace_is_refused_and_described_without_the_word_brain(
 
 
 def test_every_mcp_tool_and_argument_description_and_the_server_say_no_brain(tmp_path: Path) -> None:
-    root = tmp_path / "desk"
+    root = tmp_path / "cerebro desk"
     root.mkdir()
     (root / "settings.yaml").write_text("{}\n")
     workspace = Cerebro(root)
@@ -274,7 +274,8 @@ def test_the_first_runs_lines_list_and_waiting_line_never_say_brain_or_page(tmp_
     said = [run("serve", "--once", "--workspace", str(root)), run("review", "--json", "--workspace", str(root))]
     said.append(CliRunner().invoke(main, ["serve", "--once", "--plain", "--workspace", str(root)], input="q\n"))
     said.append(run("serve", "--once", "--yes", "--workspace", str(root)))
-    assert [result.exit_code for result in said] == [2, 0, 0, 0], [result.output for result in said]
+    said.append(run("serve", "--yes", "--workspace", str(root)))  # refused without --once
+    assert [result.exit_code for result in said] == [2, 0, 0, 0, 1], [result.output for result in said]
     assert "Working set proposal" in said[2].output and "wrote     things/alder-works" in said[3].output
     for result in said:
         assert not words.search(result.output), result.output
@@ -305,7 +306,7 @@ def test_the_first_runs_checkbox_screen_never_says_brain_page_or_section(tmp_pat
 
 
 def test_every_line_the_first_run_and_its_meter_spell_and_a_declined_runs_lines_never_say_brain_page_or_section(
-        tmp_path: Path) -> None:
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     """What the first run, its list and the meter that cuts a round spell, outside docstrings, and what a run whose
     list was declined whole says, its next line too, with each curator's own line under its collection, and the line of a writer run that had nothing to cite."""
     import ast
@@ -313,7 +314,8 @@ def test_every_line_the_first_run_and_its_meter_spell_and_a_declined_runs_lines_
     from test_first_run import ADMITS, Script, lay_out_workspace, open_it
 
     from cerebro.compile import KEPT, KEPT_LAST, NONE_LEFT
-    from cerebro.first_run import Listed, Pile, Row, lines, run
+    from cerebro.first_run import PLAIN, Listed, Pile, Row, lines, run
+    from cerebro.run import REFUSED_CALL
     from cerebro.tree import Group
 
     words = re.compile(r"\b(brain|pages?|sections?)\b", re.IGNORECASE)
@@ -333,10 +335,18 @@ def test_every_line_the_first_run_and_its_meter_spell_and_a_declined_runs_lines_
     assert out is not None and out.next
     bound = Row("p_1", "things/curator", "things", "Alder Works", "Named twice.")
     pile = Pile([Listed("things/curator", "things", [bound], said="Left out 1: 1 named once."),
-                 Listed("parts/curator", "parts", [], said="Found nothing to weigh, so nothing was admitted.")],
-                groups=[Group([bound])])
-    text = "\n".join([*out.lines, out.next, KEPT, NONE_LEFT, KEPT_LAST, *lines(pile), *lines(Pile(pile.lists, late=True))])
-    assert "Left out 1: 1 named once." in text and "parts: " not in text
+                 Listed("parts/curator", "parts", [], said="Found nothing to weigh, so nothing was admitted."),
+                 *(Listed("bits/curator", "bits", [], state="failed", note=f"discovery for bits collection did not finish: "
+                          f"{why}") for why in ("after a bad call to admit", "after 50 requests without finishing",
+                                                f"because {REFUSED_CALL}", *(why.format("status_code: 503")
+                                                                             for why in PLAIN.values())))],
+                groups=[Group([bound], why="named once, in one record")])
+    from cerebro import cli, first_run_list
+
+    monkeypatch.setattr(first_run_list, "draw", lambda pile: None)
+    cli._checklist(pile)  # the curators' lines, printed once the drawn list closes
+    text = "\n".join([*out.lines, out.next, KEPT, NONE_LEFT, KEPT_LAST, *lines(pile), *lines(Pile(pile.lists, late=True)),
+                      capsys.readouterr().out])
     assert not words.search(text), words.findall(text)
 
 
@@ -402,11 +412,15 @@ def test_what_the_first_runs_list_shows_says_selected_and_never_pick(tmp_path: P
     assert not pick.search(text), pick.findall(text)
 
 
-def test_the_pending_mark_and_status_block_call_it_an_article_and_never_a_brain_or_page() -> None:
-    from cerebro.article import PENDING
+def test_the_pending_mark_the_empty_note_and_status_block_call_it_an_article_and_never_a_brain_or_page() -> None:
+    from cerebro.article import PENDING, Article, Compilation, Identity, empty_note
 
     words = re.compile(r"\b(brain|pages?|sections?)\b", re.IGNORECASE)
     assert PENDING == "pending: article admitted but not yet written" and not words.search(PENDING)
+    keyed = Article(Identity("things/a", "things", "A", keys={"part": ["P1"]}))
+    ran = Article(Identity("things/b", "things", "B"), [Compilation("things/b", "things/article", "", "things/article")])
+    noted = [*empty_note(keyed), *empty_note(ran, writer="things/article")]
+    assert len(noted) == 4 and not [line for line in noted if words.search(line)], noted
     source = (Path(__file__).resolve().parents[1] / "src" / "cerebro" / "cli.py").read_text(encoding="utf-8")
     block = source[source.index('if waits := data["pending"]'):source.index('if data["requests"]["total"]')]
     assert "not yet written:" in block and not words.search(block)

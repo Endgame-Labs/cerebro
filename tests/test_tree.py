@@ -40,6 +40,24 @@ def test_a_reply_is_taken_as_given_and_only_one_that_is_not_the_json_asked_for_o
         assert checked(reply if isinstance(reply, str) else json.dumps(reply), found) == (None, why)
 
 
+def test_an_item_the_model_leaves_unticked_shows_why_in_place_of_its_proposals_reason() -> None:
+    from dataclasses import replace
+
+    from cerebro.first_run import lines
+
+    filed = [replace(row, reason=f"named in note {n}") for n, row in enumerate(rows(), 1)]
+    reply = {"same": [], "tick": ["n1"], "order": ["n1", "n3"],
+             "unticked": {"n1": "ticked all the same", "n3": "named once, in one record", "n4": "far " * 200}}
+    groups, _ = checked(json.dumps(reply), items(filed))
+    shown = [line.strip() for line in lines(Pile([Listed("things/curator", "things", filed)],
+                                                  groups=tree(groups, {}, {})))]
+    assert "named once, in one record" in shown and "named in note 3" not in shown
+    assert "named in note 1" in shown and "ticked all the same" not in shown  # a ticked item keeps its own
+    assert "named in note 2" in shown  # and so does one the model gave no reason for
+    text = " ".join(shown)
+    assert "… (" in text and text.count("far") < 100  # a long reason is cut, saying how long
+
+
 @pytest.mark.parametrize(("same", "order", "tick", "groups", "line"), [
     ([["n4", "n2"]], ["n6", "n4", "n1", "n3"], ["n4", "n1"],
      [("p_5 p_6", False), ("p_2", True), ("p_4", False), ("p_1", True), ("p_3", False)],
@@ -139,3 +157,19 @@ def test_a_row_ticked_on_its_own_stays_alone_and_unticking_a_row_unticks_what_si
     model._set([of.index(cedar)], True)
     model._set([of.index(cedar)], False)
     assert not any(model.checked)
+
+
+def test_the_collections_under_an_article_sit_right_under_it_and_a_blank_line_opens_the_next_article() -> None:
+    from cerebro.checklist import Model
+    from cerebro.first_run_list import checklist
+
+    rows = [Row("p_1", "things/curator", "things", "Cedar", path="things/cedar"),
+            Row("p_2", "things/curator", "things", "Birch", path="things/birch"),
+            Row("p_3", "parts/curator", "parts", "Beam", path="parts/beam", linked=["things/cedar"]),
+            Row("p_4", "parts/curator", "bits", "Peg", path="bits/peg", linked=["things/cedar"]),
+            Row("p_5", "parts/curator", "parts", "Post", path="parts/post", linked=["things/birch"])]
+    pile = Pile([Listed("things/curator", "things", rows)], groups=tree([plain([row])[0] for row in rows], {}, {}))
+    drawn = [line.strip() for line in Model(checklist(pile)[0]).render(80, 40, cursor=False)]
+    start = next(i for i, line in enumerate(drawn) if "Cedar" in line)
+    assert [line.split("  ")[0] for line in drawn[start:start + 5]] == [
+        "[ ] Cedar", "[ ] ▸ Bits (1)", "[ ] ▸ Parts (1)", "", "[ ] Birch"]

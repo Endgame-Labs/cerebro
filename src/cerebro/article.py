@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 __all__ = [
     "NOTE_LEAD",
     "NOTE_RAN_LEAD",
+    "NOTE_WAITING",
     "PENDING",
     "PROTECTED",
     "Article",
@@ -56,6 +57,7 @@ __all__ = [
     "empty_note",
     "fence_open",
     "fields",
+    "holds_text_of",
     "markdown",
     "mirror",
     "part_text",
@@ -94,8 +96,9 @@ LOOKALIKES = str.maketrans({
     "Ν": "n", "ο": "o", "Ο": "o", "ρ": "p", "Ρ": "p", "τ": "t", "Τ": "t", "υ": "u", "Υ": "y", "χ": "x", "Χ": "x",
 })
 
-NOTE_LEAD = "_No agent writes this article yet._"
-NOTE_RAN_LEAD = "_Its agents have run and found nothing to write yet._"
+NOTE_LEAD = "**Not written yet.**"
+NOTE_RAN_LEAD = "**Agents found nothing to write yet.**"
+NOTE_WAITING = "No facts match its keys yet. `cerebro status` shows what's still waiting to be read."
 CITED = re.compile(r"\[\^([^\]\s]+)\]")
 MARK = "[^unsupported]"  # what grounding writes after a sentence its facts do not fully back
 UNSUPPORTED = f"{MARK}: Not fully backed by the facts it cites."  # its one definition, at the end of an article
@@ -336,6 +339,12 @@ def written(article: Article) -> bool:
     return bool(compiled_at(article))
 
 
+def holds_text_of(article: Article | None, writers: Collection[str]) -> bool:
+    """Whether a part one of `writers` wrote on `article` holds text: an empty part says only that its agent ran and
+    found nothing to write."""
+    return article is not None and any(s.by in writers and s.text for s in article.compilations)
+
+
 def pending(article: Article) -> bool:
     """Whether the article is in the working set and no run has written it yet. It is shown to a person or an outside
     agent all the same, marked with `PENDING`, so no reader takes it for one written."""
@@ -367,31 +376,34 @@ def _day(at: str, zone: tzinfo) -> str:
     return f"{moment:%b} {moment.day}, {moment.year}"
 
 
-def empty_note(article: Article, facts: list[Fact] | None = None, zone: tzinfo = UTC) -> list[str]:
+def empty_note(article: Article, facts: list[Fact] | None = None, zone: tzinfo = UTC, writer: str = "") -> list[str]:
     """The note an article carries while its body holds nothing a reader sees, as its lines, or none once it does.
 
     The lead says whether its agents have run: an article with headings and nothing under them has. The second line
-    says where its identity came from, the `source` it names, else who admitted it, else you, and how many of the
-    facts linked to it stand, from which sources, and the day of the newest, in `zone`.
+    says where it came from, the `source` it names, else who admitted it, else you; then how many of the facts linked
+    to it stand, from which sources, and the day of the newest, in `zone`, or that none matches its keys yet; and,
+    once its agents have run, the command that shows what `writer`, the agent whose run lands it, read.
     """
     if body(article):
         return []
     lead = NOTE_RAN_LEAD if article.compilations else NOTE_LEAD
     named = article.properties.get("source")
     admitted = article.identity.admitted_by
-    source = str(named.value) if named is not None else admitted.name if admitted is not None else "you"
+    # a claim's value, shown as written and never as markup
+    line = f"Added from {inert(str(named.value))}." if named is not None else \
+        f"Added by {inert(admitted.name) if admitted is not None else 'you'}."
     from .facts import LIVE  # the facts layer reads this module
 
-    current = [f for f in facts or [] if f.status in LIVE]
-    source = inert(source)  # a claim's value, shown as written and never as markup
-    if not current:
-        return [lead, f"Identity from {source}. No facts yet."]
-    sources = list(dict.fromkeys(f.source for f in current if f.source))
-    line = f"Identity from {source}. {len(current)} fact{'s' if len(current) != 1 else ''}"
-    line += f" from {_joined(sources)}" if sources else ""
-    day = _day(max(f.at for f in current), zone)
-    line += f", the last {day}" if day else ""
-    return [lead, line + ". Reads serve them now."]
+    if current := [f for f in facts or [] if f.status in LIVE]:
+        sources = list(dict.fromkeys(f.source for f in current if f.source))
+        line += f" {len(current)} fact{'s' if len(current) != 1 else ''}" + (f" from {_joined(sources)}" if sources else "")
+        day = _day(max(f.at for f in current), zone)
+        line += f", the latest {day}." if day else "."
+    elif article.identity.keys:
+        return [lead, f"{line} {NOTE_WAITING}"]
+    if article.compilations and writer:
+        line += f" To see what it read, run `cerebro agents run {writer} {article.identity.id} --show-prompt`."
+    return [lead, line]
 
 
 class _Indented(yaml.SafeDumper):
@@ -456,12 +468,12 @@ def front_matter(front: dict[str, Any]) -> str:
 
 
 def markdown(article: Article, facts: list[Fact] | None = None, zone: tzinfo = UTC,
-             retracted: Callable[[list[str]], Collection[str]] | None = None) -> str:
+             retracted: Callable[[list[str]], Collection[str]] | None = None, writer: str = "") -> str:
     """The article as a person reads it: front matter, `READ_ONLY`, the empty-article note while there is nothing else to read,
     each compilation under its heading, then a footnote per citation with its source and quote, one for each id cited
     with no source that says `NOT_FOUND`, and `UNSUPPORTED` once when a part holds `MARK`. A footnote of an id
     `retracted` gives, asked of every cited id, says `RETRACTED` in place of the rest. `facts` are the facts linked to
-    the article, which the note counts."""
+    the article, which the note counts, and `writer` the agent whose run lands it, which the note names."""
     who = article.identity
     front: dict[str, Any] = {"id": who.id, "title": who.title}
     if who.status != "active":
@@ -474,7 +486,7 @@ def markdown(article: Article, facts: list[Fact] | None = None, zone: tzinfo = U
     if at := compiled_at(article):
         front["compiled_at"] = at
     lines = ["---", front_matter(front), "---", "", READ_ONLY, ""]
-    for line in empty_note(article, facts, zone):
+    for line in empty_note(article, facts, zone, writer):
         lines += [line, ""]
     notes: dict[str, Citation] = {}
     for compilation in article.compilations:
@@ -501,7 +513,7 @@ def markdown(article: Article, facts: list[Fact] | None = None, zone: tzinfo = U
 
 
 def mirror(article: Article, root: Path, facts: list[Fact] | None = None, zone: tzinfo = UTC,
-           retracted: Callable[[list[str]], Collection[str]] | None = None) -> Path:
+           retracted: Callable[[list[str]], Collection[str]] | None = None, writer: str = "") -> Path:
     """Write the article's copy under `root/articles/`, as `markdown` lays it out, read-only, and return its path. An
     article archived or merged away has no copy: one it had is made writable and removed.
 
@@ -524,7 +536,7 @@ def mirror(article: Article, root: Path, facts: list[Fact] | None = None, zone: 
     make_folder(path.parent)
     partial = path.with_name(f".{path.name}.partial")
     try:
-        write_file(partial, markdown(article, facts, zone, retracted))
+        write_file(partial, markdown(article, facts, zone, retracted, writer))
         os.chmod(partial, stat.S_IREAD)
         if not POSIX and path.exists():
             os.chmod(path, stat.S_IREAD | stat.S_IWRITE)

@@ -32,6 +32,10 @@ layers carry on. A call that began finishes and counts, so a day can pass a cap 
 touch the ledger, so they keep working. A model with no known price is refused while its layer has a cap, since it
 would count $0; with no cap it runs and is kept at $0, marked unpriced. The time is always an argument: nothing here
 reads the clock.
+
+A caller may approve one article's run past the day's compilation cap, `overage`: the model calls of each agent in it
+start past that cap, are kept in the ledger as any call is, and stop at that agent's own budget. A judge's call, a
+`Held` one, and every other layer stay held to their caps.
 """
 
 from __future__ import annotations
@@ -64,6 +68,7 @@ __all__ = [
     "RERANK_DAILY_USD",
     "SETTINGS_KEYS",
     "SPENDING",
+    "Approval",
     "BudgetError",
     "BudgetSpent",
     "CallRefused",
@@ -78,8 +83,10 @@ __all__ = [
     "Spending",
     "Stopped",
     "UnpricedModel",
+    "approve_line",
     "cancelling",
     "first_run_cap",
+    "overage",
     "read_caps",
     "run_estimate",
     "spend_digits",
@@ -111,7 +118,12 @@ class BudgetError(CerebroError, ValueError):
 
 
 class BudgetSpent(CerebroError):
-    """A layer's spend for the day has reached its cap. Its calls wait for the next day."""
+    """A layer's spend for the day has reached its cap. Its calls wait for the next day. `layer` is the cap's, when the
+    ledger refused the call."""
+
+    def __init__(self, message: str = "", layer: str = ""):
+        super().__init__(message)
+        self.layer = layer
 
 
 class CallRefused(BudgetSpent):
@@ -217,6 +229,25 @@ class Spending:
 
 
 SPENDING: ContextVar[Spending | None] = ContextVar("cerebro_spending", default=None)  # the agent run's, if any
+class Approval:
+    """A caller's approval of one article's run past the day's compilation cap, and whether the cap held a decision
+    model's check of it, a `Held` call, there."""
+
+    judged = False
+
+
+_OVERAGE: ContextVar[Approval | None] = ContextVar("cerebro_overage", default=None)
+
+
+@contextmanager
+def overage(approved: bool) -> Iterator[Approval | None]:
+    """Run the block as a run a caller named and, when `approved`, approved past the day's compilation cap."""
+    approval = Approval() if approved else None
+    token = _OVERAGE.set(approval)
+    try:
+        yield approval
+    finally:
+        _OVERAGE.reset(token)
 
 
 class Stopped(BaseException):
@@ -373,8 +404,16 @@ def spent_words(layer: str) -> str:
 
 
 def waits_for(error: BaseException | None, layer: str) -> str:
-    """Why work `error` refused waits: what a host refused, else the daily cap of `layer`."""
-    return error.said if isinstance(error, CallRefused) else spent_words(layer)
+    """Why work `error` refused waits: what a host refused, else the daily cap it met, or of `layer`."""
+    return error.said if isinstance(error, CallRefused) else spent_words(getattr(error, "layer", "") or layer)
+
+
+def approve_line(error: BaseException | None, command: str) -> str:
+    """For a run a person named that the daily compilation cap held, by `error`, the command that approves one
+    article's run past it: `command`, which names one article, with the flag. Empty for any other refusal."""
+    if getattr(error, "layer", "") != "compilation":
+        return ""
+    return f"approve one article's run past the budget: {command} --approve-overage"
 
 
 def stop_line(reached: Mapping[str, Any], zone: tzinfo) -> str:
@@ -500,8 +539,9 @@ class Ledger:
             return sum(self._runs.get(run, 0.0) for run in dict.fromkeys(runs) if run)
 
     def check(self, layer: str, at: datetime, model: ModelSpec | None = None) -> None:
-        """Refuse a call `layer` would start at `at`: `BudgetSpent` past a cap, `UnpricedModel` for a model with no
-        known price while a cap is set, `CallRefused` once the host `model`'s calls go to refused one. With no cap, nothing is refused but a call inside an agent's run on a
+        """Refuse a call `layer` would start at `at`: `BudgetSpent` past a cap, but not a compilation call under an
+        approved `overage`, `UnpricedModel` for a model with no known price while a cap is set, `CallRefused` once the
+        host `model`'s calls go to refused one. With no cap, nothing is refused but a call inside an agent's run on a
         workspace whose serve is stopping, `Stopped`. A call outside a run, such as a request's own, is not: a request
         has the stop's wait to answer."""
         if _UNDER.get() is not None and stopping(self.store):
@@ -514,9 +554,10 @@ class Ledger:
         if model is not None and price_of(model.provider, model.model) is None:
             raise UnpricedModel(f"{model.provider} model {model.model} has no known price, so {layer} does not run "
                                 "it while a daily cap is set: pick a priced model, or remove the cap")
-        if (spent := self.spent(at, layer)) >= cap:
+        if (spent := self.spent(at, layer)) >= cap and not (layer == "compilation" and _OVERAGE.get() is not None):
             raise BudgetSpent(f"{layer} spent ${spent:.2f} of its ${cap:g} cap on {day} ({self.zone}): its "
-                              f"model calls wait for {self.day_ends(at):%H:%M %Z}, or raise budget.{layer}_daily_usd")
+                              f"model calls wait for {self.day_ends(at):%H:%M %Z}, or raise budget.{layer}_daily_usd",
+                              layer)
 
     def reached(self, at: datetime) -> list[dict[str, Any]]:
         """Each cap the spend of `at`'s day reached: its setting, its layer, the cap, the sum at the call that reached
@@ -626,7 +667,14 @@ class Held(Decider):
         return out
 
     def again(self) -> None:
-        self.ledger.check(self.layer, self.clock(), self.model)
+        approval = _OVERAGE.get()
+        with overage(False):  # a judge's call is held to the cap: an approval is for the agent's own calls alone
+            try:
+                self.ledger.check(self.layer, self.clock(), self.model)
+            except BudgetSpent as error:
+                if approval is not None and error.layer == "compilation":
+                    approval.judged = True
+                raise
 
     def spent(self, tokens: Tokens) -> None:
         usd = float(self.ledger.record(self.layer, self.clock(), self.model, tokens, self.run)["usd"])

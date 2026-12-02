@@ -236,3 +236,23 @@ def test_the_live_checks_print_a_line_for_each_run_that_took_one_of_these_paths(
     assert paths(taken).endswith("took its reply as its text")
     plain = PydanticRun.scripted(lambda p: {"Summary": "Done [^f_1]."}).run(AGENT, EVIDENCE, [], Budget())
     assert paths(plain) == ""
+
+
+def test_a_curator_is_told_of_a_bad_call_three_times_and_a_fourth_in_a_row_ends_its_run_naming_the_tool() -> None:
+    admitted: list[str] = []
+    bad = {"name": "T0", "reason": ["not", "a", "line"]}
+    turns = [[("admit", bad)]] * 3 + [[("admit", {"name": "T0", "reason": "Named."})]]
+    run = PydanticRun(_model(turns, "Left out 0.")).run(CURATOR, EVIDENCE, _curator_tools(admitted, 10), Budget())
+    assert run.status == "done" and admitted == ["T0"], run.note
+    run = PydanticRun(_model([[("admit", bad)]] * 4, "Left out 0.")).run(CURATOR, EVIDENCE, _curator_tools([], 10),
+                                                                         Budget())
+    assert (run.status, run.note) == ("failed", "stopped after a bad call to admit")
+
+
+def test_a_curator_that_reaches_the_request_limit_fails_saying_how_many_requests_it_made() -> None:
+    from pydantic_ai.usage import UsageLimits
+
+    turns = [[("read", {"id": f"r{i}"})] for i in range(UsageLimits().request_limit + 5)]
+    run = PydanticRun(_model(turns, "Left out 0.")).run(CURATOR, EVIDENCE, _curator_tools([], 10),
+                                                        Budget(tool_calls=1000))
+    assert (run.status, run.note) == ("failed", f"stopped after {UsageLimits().request_limit} requests without finishing")

@@ -488,6 +488,38 @@ def test_a_composers_own_failed_run_a_run_whose_text_went_whole_and_a_curator_by
     assert not [line for line in lines if words.search(line) or WORDS.search(line)], lines
 
 
+def test_a_sql_rows_footnote_in_an_articles_copy_says_no_section_brain_or_page(tmp_path: Path) -> None:
+    import sqlite3
+
+    from cerebro.agent import load_agent
+    from cerebro.article import markdown
+    from cerebro.connectors.database import DatabaseConnector
+    from cerebro.evidence import gather
+    from cerebro.lookup import Lookup
+    from cerebro.source import load_sources
+
+    (tmp_path / "sources").mkdir()
+    (tmp_path / "sources" / "warehouse.yaml").write_text("kind: database\nurl: sqlite:warehouse.sqlite\n")
+    with sqlite3.connect(tmp_path / "warehouse.sqlite") as db:
+        db.execute("create table deals (region text)")
+        db.execute("insert into deals values ('North')")
+    (tmp_path / "agents" / "reports").mkdir(parents=True)
+    (tmp_path / "agents" / "reports" / "pipeline.md").write_text(
+        '---\nevidence:\n  - sql: { source: warehouse, query: "select region from deals" }\n---\n\nWrite it.\n')
+    writer = load_agent(tmp_path / "agents" / "reports" / "pipeline.md", tmp_path / "agents")
+    (source,) = load_sources(tmp_path, {"database": lambda found, at: DatabaseConnector(found, at)}).connectors
+    (entry,) = gather(writer, Lookup(), {}, root=tmp_path, sources={"warehouse": source})
+    store = MemoryStore()
+    store.create(Identity("reports/pipeline", "reports", "Pipeline"))
+    store.write_compilation(Compilation("reports/pipeline", "Deals", f"North sells [^{entry.citations[0].id}].",
+                                        by="reports/pipeline", citations=entry.citations))
+    words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
+    notes = [line for line in markdown(store.article("reports/pipeline")).splitlines()  # type: ignore[arg-type]
+             if line.startswith("[^sql:")]
+    assert len(notes) == 1 and "`sql:warehouse, agents/reports/pipeline.md evidence 1`" in notes[0], notes
+    assert not [line for line in notes if words.search(line) or WORDS.search(line)], notes
+
+
 def test_every_line_connects_lobby_its_lists_and_their_writes_spell_says_no_section_brain_or_page() -> None:
     """Every string the connect lobby's code spells, docstrings left out: its screens, the command's lines, the
     writer's refusals and each connector's offer and notes."""
@@ -509,6 +541,7 @@ def test_every_line_connects_lobby_its_lists_and_their_writes_spell_says_no_sect
                                   "_nothing", "_read", "connect", "_Check", "_take_back", "_set_profile",
                                   "_profile_list"},
              src / "connectors" / "gong.py": {"find_you", "_users", "prove", "prove_key"},
+             src / "connectors" / "gmail.py": {"UNCHECKED"},
              src / "connectors" / "mcp_oauth.py": {"authorize"},
              src / "connector.py": {"with_list", "_block", "_item", "_comment_of"},
              src / "connectors" / "slack.py": {"offer", "_choice", "_grouped", "_grouping_request", "_grouping",
@@ -586,7 +619,7 @@ NOT_ENGINE = {
     **{f"connectors/{name}": "a connector's own file names its own service's things" for name in (
         "calendar.py", "calendar_ical.py", "calendar_rrule.py", "github.py", "github_render.py", "gmail.py",
         "gmail_imap.py", "gmail_text.py", "gong.py", "granola.py", "granola_parse.py", "linear.py", "salesforce.py",
-        "slack.py")},
+        "salesforce_id.py", "slack.py")},
 }
 # Stated departures: by file, each phrase the engine still spells, with why it stays. A phrase is taken out of a
 # line before the line is read, so a new sales word beside it still fails.
@@ -788,11 +821,34 @@ def test_the_lines_a_stop_of_serve_says_and_the_refusal_of_a_stopped_call_say_no
         assert not re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE), line
 
 
+def test_the_lines_a_long_read_and_status_after_it_say_as_it_reads_and_gives_way_say_no_section_brain_or_page(
+        tmp_path: Path, monkeypatch: Any) -> None:
+    from test_runner import long_read
+
+    from cerebro import cli
+
+    said: list[str] = []
+    long_read(tmp_path / "drawn")[0].run_once(scheduled=True, on=lambda event: said.append(event.text))
+    cerebro, _ = long_read(tmp_path)
+    result = cerebro.run_once(scheduled=True, say=said.append)
+    monkeypatch.setattr(cli, "open_workspace", lambda root: cerebro)
+    shown = CliRunner().invoke(main, ["status", "--workspace", str(tmp_path)]).output
+    seen = [*said, *result.notices, *shown.splitlines()]
+    for wording in ("extract   1 record read, 4 wait, 1 fact kept",
+                    "extraction paused for article compilation: 2 records wait",
+                    "3 of 5 records • 3 facts"):
+        assert any(wording in line for line in seen), (wording, seen)
+    assert "unread    2 records wait to be read" in seen  # one source: not named again
+    assert not [line for line in seen if re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE)
+                or WORDS.search(line)], seen
+
+
 def test_the_lines_said_of_work_a_daily_cap_kept_from_starting_say_no_section_brain_or_page(
         tmp_path: Path, monkeypatch: Any) -> None:
     """Each of these lines a person sees, as it prints: an article's line when a part did not run for want of a
-    price, the `waiting` line and stop line of `agents run`, `status`'s line of what the day spent, and `serve`'s line
-    when calls resume."""
+    price, the `waiting` line and stop line of `agents run`, `status`'s line of what the day spent, `serve`'s line
+    when calls resume, the line of the ways past the cap, the refusals of `--approve-overage` for a curator, for
+    compile with no article, and for more than one article, and the note of an approved run past the cap."""
     from datetime import timedelta
 
     from test_pass_at_cap import DAY, PART, Logged, collection, composed, opener
@@ -813,6 +869,12 @@ def test_the_lines_said_of_work_a_daily_cap_kept_from_starting_say_no_section_br
     monkeypatch.setattr(waits, "open", opener(waits, Logged(waits, cross_at=1)))
     seen += waits.cli(monkeypatch, "agents", "run", "things/article").output.splitlines()
     seen += waits.cli(monkeypatch, "status").output.splitlines()
+    (waits.root / "agents" / "things" / "curator.md").write_text("---\nheartbeat: [manual]\n---\n\nAdmit things.\n")
+    seen += waits.cli(monkeypatch, "agents", "run", "things/curator", "--approve-overage").output.splitlines()
+    seen += waits.cli(monkeypatch, "compile", "--dry-run", "--approve-overage").output.splitlines()
+    seen += waits.cli(monkeypatch, "agents", "run", "things/article", "--approve-overage").output.splitlines()
+    seen += waits.cli(monkeypatch, "compile", "--article", "things", "--approve-overage").output.splitlines()
+    seen.append(cli.JUDGED)  # an approved run whose judges the cap held ends with it
     said: list[str] = []
     monkeypatch.setattr(cli, "_echo", lambda message="", **kw: said.append(str(message)))
     workspace = waits.open()
@@ -823,7 +885,11 @@ def test_the_lines_said_of_work_a_daily_cap_kept_from_starting_say_no_section_br
     seen += said
     for wording in ("UnpricedModel: fireworks model made-up-7 has no known price",
                     "waiting  things/b: the daily compilation budget is spent", "Daily budgets reset at",
-                    "so model calls resume"):
+                    "so model calls resume", "approve one article's run past the budget: cerebro agents run",
+                    "things/curator is a curator", "--approve-overage approves the run --article names",
+                    "--approve-overage approves one article's run: give one article, as cerebro agents run",
+                    "--approve-overage approves one article's run: give one article, as cerebro compile",
+                    "grounding leaves this run's sentences unscored, and an articles line with keep: loads every passage"):
         assert any(wording in line for line in seen), (wording, seen)
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 
@@ -1166,6 +1232,12 @@ def test_the_lines_reading_by_key_brings_say_no_section_brain_page_pin_or_bind(t
     assert refusals[-1].endswith("this_quarter or this_fiscal_year, or all")
     lines = [READ_ONLY, *PROTECTED.values(), *GONE.values(), *refusals, own_label('"Kim Vale"'), *github.notices]
     assert github.notices and "of this workspace's own side" in lines[-2]
+    from test_connector_salesforce import FakeOrg, seed
+    from test_connector_salesforce import make as salesforce
+
+    short = salesforce(FakeOrg(seed()), admitted=["001A0000006VM9R"], holders=lambda id: ["accounts/acme"]).list()
+    assert short.notices
+    lines += short.notices
     barred = re.compile(r"\b(sections?|brains?|pages?|pin(s|ned)?|bind(s|ing)?|bound)\b", re.IGNORECASE)
     assert not [line for line in lines if barred.search(line)]
 

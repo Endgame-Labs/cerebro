@@ -63,7 +63,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import rendered
 from .agent import Agent, cooldown_seconds, refused_ids
-from .article import Article, fields, mirror
+from .article import Article, fields, holds_text_of, mirror
 from .budget import (
     LAYERS,
     BudgetError,
@@ -148,7 +148,7 @@ from .records import (
     was_retracted,
 )
 from .rendered import descriptions
-from .run import WROTE_NOTHING, Run
+from .run import WROTE_NOTHING, Run, budget_key
 from .source import read_source, span
 from .store import Store, own_key, update_state
 from .window import Span, inside, utc_text
@@ -268,7 +268,8 @@ def _sources_held(workspace: Cerebro, result: PassResult) -> str:
 def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = None,
              agents: bool = True, say: Callable[[str], None] | None = None, curators: bool = True,
              on: Callable[[Progress], None] | None = None, articles: Collection[str] | None = None) -> PassResult:
-    """One pass over `workspace`: list, curate, extract, compile, each agent only when it is due. `scheduled`, as
+    """One pass over `workspace`: list, curate, extract, compile, each agent only when it is due, and an extract that
+    runs past `schedule.sources` gives way to compile, as `_extract_all` says. `scheduled`, as
     under `serve`, checks only the sources whose refresh: has passed; otherwise every source is checked now,
     or the one named `only`. With `agents` false, as `distill` runs it, no agent runs. With `curators` false, as the
     first run builds what a person approved, no curator runs and the writers do. With `articles`, only those are
@@ -288,7 +289,7 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
         for listed in sources:  # who each listing names as the workspace's own, kept before any curator weighs a name
             keep_own(workspace.store, listed.connector.name, listed.records, workspace.ours, listed.removed)
         if agents and curators:
-            _curate(workspace, result)
+            _curate(workspace, result, served=scheduled)
         if not until:
             result.tell("stage     extract: reading what the sources listed into facts")
             if workspace.extraction is not None:
@@ -296,7 +297,7 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
             if workspace.lookup.extraction is not None:  # tells and app records first, then the sources' one queue
                 _retry_told(workspace, result)
             _extract_kept(workspace, result)
-            _extract_all(workspace, sources, result)
+            _extract_all(workspace, sources, result, compiles=agents)
     if workspace.extraction is not None:
         result.notices += workspace.class_notices()
     if agents:
@@ -563,12 +564,13 @@ def due_articles(workspace: Cerebro, agent: Agent, word: str | None, articles: l
 
 
 def cooldown(workspace: Cerebro, agent: Agent, cadence: bool = True) -> tuple[int, str]:
-    """How long new evidence waits after `agent` runs on an article, in seconds and as written: its own heartbeat's
-    `cooldown:`, else for a writer the workspace's `schedule.articles`, 4h when left out. A curator has none: its file
-    may not set one. Without `cadence`, as a pass by hand counts it, only an agent's own cooldown holds."""
+    """How long new evidence waits after `agent` runs on an article, or a curator on its collection, in seconds and as
+    written: its own heartbeat's `cooldown:`, which a curator's file may not set, else the workspace's
+    `schedule.articles`, 4h when left out. Without `cadence`, as a pass by hand counts it, only an agent's own cooldown
+    holds."""
     if agent.cooldown is not None:
         return cooldown_seconds(agent.cooldown) or 0, agent.cooldown
-    if agent.role == "curator" or not cadence:
+    if not cadence:
         return 0, ""
     block = workspace.settings.get("schedule")
     said = block.get("articles") if isinstance(block, dict) else None
@@ -610,8 +612,9 @@ def _at_once(workspace: Cerebro, agent: Agent, article_id: str, mark: dict[str, 
     `mark`: the article's first build, a change to the agent's file or a subagent's, a change to `workspace.md` or an
     ejected prompt, an instruction on the article that another than the agent decided, or a fact its text cites that
     was retracted, or that stood at that run and no longer stands. Each counts once, against the run that took it in,
-    since that run moves the mark: a fact retracted while the run was under way stood at none, and still counts."""
-    if not written(workspace, agent, article_id):
+    since that run moves the mark: a fact retracted while the run was under way stood at none, and still counts. A
+    curator, on its collection, writes nothing there: its mark alone says it ran."""
+    if agent.role != "curator" and not written(workspace, agent, article_id):
         return "its first build"
     if mark.get("file") != _file_stamp(workspace, agent):
         return "its agent file changed"
@@ -727,11 +730,6 @@ def failing(workspace: Cerebro, id: str) -> bool:
     agent = workspace.agent(id)
     kept = (workspace.store.state(WAITS + id) or {}).get(agent.target) if agent is not None else None
     return bool(kept) and not kept.get("stopped") and not kept.get("spent")
-
-
-def _budget_key(run: Run) -> str:
-    """The key of an agent file's `budget:` that a run which stopped at its budget ran into."""
-    return "budget.tool_calls" if "tool_calls" in run.note else "budget.tokens_per_run"
 
 
 # -- leases: one process runs an agent at a time -------------------------------------------------------------------
@@ -928,6 +926,7 @@ class _Listed:
     back: list[str | None] = field(default_factory=list)  # the cursor a page that left a record out was listed from
     depth: list[str] = field(default_factory=list)  # the ranges it was listed to, kept with its cursor
     relisted: bool = False  # listed from the start, since its depth changed
+    due: bool = True  # listed this pass; one not due reads on what it left unread, but not what failed
 
 
 CHECKED = own_key("checked", "")  # + a source's name: when it was last checked, whether that check finished, when next
@@ -997,7 +996,8 @@ def _list(workspace: Cerebro, result: PassResult, scheduled: bool = False, only:
     keeps what it listed before the failure.
 
     `scheduled`, as under `serve`, checks a source only once its `refresh:` has passed since its last check,
-    and reads a file only once it has been left alone for `schedule.settle`. Otherwise every source is checked now,
+    and reads a file only once it has been left alone for `schedule.settle`. One not due whose last check finished
+    is given unlisted, with no request, so the pass reads on what it left unread. Otherwise every source is checked now,
     as `serve --once` does, or the one named `only`. A check that stopped on an error, a rate limit among them, is
     tried again after its window, never at the next pass."""
     out = []
@@ -1009,7 +1009,9 @@ def _list(workspace: Cerebro, result: PassResult, scheduled: bool = False, only:
             continue
         last = workspace.store.state(CHECKED + name) or {}
         if scheduled and last.get("next") and datetime.fromisoformat(last["next"]) > now:
-            continue  # not due: no request is made
+            if workspace.extraction is not None and last.get("finished"):  # not listed: what it left unread is read on,
+                out.append(_Listed(connector, due=False))                  # and one whose check failed waits it out
+            continue
         inner = getattr(connector, "inner", connector)
         if isinstance(inner, FilesConnector):
             inner.settle = settle if scheduled else None
@@ -1199,9 +1201,10 @@ def first_list_line(agent: str, waiting: int) -> str:
             f"review --accept-from agents/{agent}.md, or run cerebro serve --once at a terminal")
 
 
-def curators_due(workspace: Cerebro, result: PassResult) -> list[tuple[Agent, str | None]]:
+def curators_due(workspace: Cerebro, result: PassResult, served: bool = False) -> list[tuple[Agent, str | None]]:
     """The curators a pass runs now, in order, each with the schedule word it runs for, or None for a change; why
-    each other one waits goes on `result.skipped`. It takes each due one's lease, so `compile --dry-run` calls it on a
+    each other one waits goes on `result.skipped`. `served`, a pass under `serve`, holds one that new evidence alone
+    wakes to its cooldown, as a writer is held. It takes each due one's lease, so `compile --dry-run` calls it on a
     store apart."""
     curators = curator_order([agent for agent in workspace.agents if agent.role == "curator"])
     listed = {agent.id: ids for agent in curators if (ids := first_list(workspace, agent.id))}
@@ -1219,15 +1222,19 @@ def curators_due(workspace: Cerebro, result: PassResult) -> list[tuple[Agent, st
     now, zone = workspace.clock(), zone_of(workspace.settings)
     for agent in curators:  # a scheduled run does not wait, as a writer's does not
         word, _, held = _wake(agent, _beat(workspace, agent), bool(_older(workspace, agent)), now, zone)
-        if agent.id not in listed and word is None and not held and (why := waits_after(workspace, agent, agent.target)):
+        if agent.id in listed or word is not None or held:
+            continue
+        # new evidence alone waits out its cooldown, as a writer's does, and a caller's yes runs it at once
+        if why := waits_after(workspace, agent, agent.target) or (
+                "" if agent.id in woken else _hold(workspace, agent, agent.target, served)()):
             listed[agent.id] = []
             result.skipped[agent.id] = why
     return _due(workspace, [agent for agent in curators if agent.id not in listed], result, woken)
 
 
-def _curate(workspace: Cerebro, result: PassResult) -> None:
+def _curate(workspace: Cerebro, result: PassResult, served: bool) -> None:
     _going(workspace)
-    due = curators_due(workspace, result)
+    due = curators_due(workspace, result, served)
     if due:
         result.tell(f"stage     curate: {len(due)} curator{'' if len(due) == 1 else 's'} due, one at a time")
         result.step("agents", "open", total=len(due))
@@ -1277,10 +1284,14 @@ def _curate_due(workspace: Cerebro, due: list[tuple[Agent, str | None]], result:
         # a run the runtime gave back as failed, a server error, a timeout or a dropped connection, fails as a raise does
         why = f"{type(error).__name__}: {error}" if error is not None else (run.note or "its run failed") if (
             broke and run is not None) else ""
-        if error is not None and _paused(workspace, "compilation", result, error):
+        capped = run is not None and run.status == "budget spent" and budget_key(run) == "budget.compilation_daily_usd" \
+            and not any(getattr(curated, kind) for kind in DECIDED)  # the day's cap stopped it with nothing decided
+        if (error is not None or capped) and _paused(workspace, "compilation", result, error):
             why = "waits for the daily cap"
             result.waiting_runs.append(agent.id)
-            result.held[agent.id] = str(error)  # no failure: a first run reads it here as a curator that did not finish
+            result.runs += [run] if run is not None else []
+            # no failure: a first run reads it here as a curator that did not finish
+            result.held[agent.id] = str(error) if error is not None else run.note  # type: ignore[union-attr]
             result.tell(f"ran       {agent.id}: {why}, for the next pass")
             result.step("agents", "end", agent.id, mark="skipped", text=why)
             continue  # its heartbeat stands, so it is due again on the next pass
@@ -1291,8 +1302,12 @@ def _curate_due(workspace: Cerebro, due: list[tuple[Agent, str | None]], result:
             _again(workspace, agent, curated)
         if word is None and spends and not why and curated is not None and curated.run is not None:
             word = next((w for w in agent.heartbeat if w in SCHEDULES), None)
-        # a run that did not fail, or a skip that found nothing moved since the last, read its files as they are
-        _ran(workspace, agent, word, curated.run if curated else None, bool(why), began, None if why else [agent.target])
+        # a run that did not fail moves its mark, from which its cooldown counts; a skip that found nothing moved since
+        # the last read its files as they are, and keeps the mark's time
+        run = curated.run if curated else None
+        _ran(workspace, agent, word, run, bool(why), began, [agent.target] if run is not None and not why else None)
+        if run is None and not why:
+            _read_on(workspace, agent, [agent.target])
 
 
 def _again(workspace: Cerebro, agent: Agent, curated: Any) -> None:
@@ -1303,6 +1318,9 @@ def _again(workspace: Cerebro, agent: Agent, curated: Any) -> None:
     beat = _beat(workspace, agent)
     if beat.again != again:
         workspace.store.set_state(f"heartbeat:{agent.id}", asdict(replace(beat, again=again)))
+
+
+DECIDED = ("admitted", "archived", "merged", "split", "edited", "carried", "proposed")  # what a curator's run decides
 
 
 def _settle_curated(workspace: Cerebro, agent: Agent, curated: Any, why: str, result: PassResult) -> str:
@@ -1324,12 +1342,11 @@ def _settle_curated(workspace: Cerebro, agent: Agent, curated: Any, why: str, re
         result.skipped[agent.id] = "nothing it reads has moved since its last run"
         result.due.pop(agent.id, None)
         return ""
-    kinds = [kind for kind in ("admitted", "archived", "merged", "split", "edited", "carried", "proposed")
-             if getattr(curated, kind)]
+    kinds = [kind for kind in DECIDED if getattr(curated, kind)]
     did = ", ".join(f"{kind.replace('carried', 'carried out')} {len(getattr(curated, kind))}" for kind in kinds)
     runs, said, stopped = ([curated.run] if curated.run is not None else []), did or "changed nothing", ""
     if not did and curated.run is not None and curated.run.status == "budget spent":  # a run that ran
-        stopped = _budget_key(curated.run)
+        stopped = budget_key(curated.run)
         said = (f"stopped at its budget for {agent.target} collection with nothing decided, after reading "
                 f"{curated.read} {'item' if curated.read == 1 else 'items'} of its evidence: raise {stopped} "
                 f"in agents/{agent.id}.md")
@@ -1474,6 +1491,8 @@ def queue_of(workspace: Cerebro, sources: list[_Listed], reach: Reach) -> tuple[
     now, streams, totals, aged = workspace.clock(), [], {}, {}
     for listed in sources:
         name, fresh = listed.connector.name, {record.id for record in listed.records} | set(listed.removed)
+        if not listed.due:  # what failed waits for the source's next check, so a refusal is not asked again sooner
+            fresh |= set(workspace.store.state(f"failed:{name}") or [])
         depth = getattr(listed.connector, "inner", listed.connector).depth
         start, aged[name], read = depth.reach(now)[0], set(), []  # whether each record read is read with its text
         since = None if start is None else (Span("depth", start, ONWARD),)  # read as reach reads a record's time
@@ -1529,10 +1548,17 @@ def _newest(pair: tuple[Record, _Listed]) -> str:
     return utc_text(pair[0].at)
 
 
-def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult) -> list[tuple[Fact, Record]]:
+SAID_EVERY = timedelta(minutes=1)  # how often a read under way says how far it is, as a plain line
+
+
+def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
+                 compiles: bool) -> list[tuple[Fact, Record]]:
     """Retract what each source removed, then read every source's records as one queue, newest first, each as `decide`
     says, and keep each source's cursor and what is left unread: a record nothing the pass reads reaches, one that
-    waits for the extraction cap, and one whose read failed, which goes on `failed:<source>` too."""
+    waits for the extraction cap, and one whose read failed, which goes on `failed:<source>` too. With `compiles`, as
+    in a pass that compiles next, the read gives way to compile once it has run for `schedule.sources`, so articles
+    refresh while a long read goes on: the rest waits unread, and the next pass reads on, its source due or not. A
+    first run's build reads all its preview reaches before it compiles."""
     reach, landed = reach_of(workspace), []
     if reach.owned:
         _unlisted_own(workspace, sources, reach, result)
@@ -1549,8 +1575,12 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult)
     result.unread |= dict.fromkeys(names, 0)
     early = _Early(workspace)  # what is asked ahead is let go however the turns end
     upcoming = deque(islice(queue, early.lead + 1))
+    ends = workspace.clock() + read_schedule(workspace.settings).sources if compiles and reach.preview is None else None
+    gave_way, said = False, workspace.clock()
     try:
         while upcoming:
+            if gave_way := ends is not None and workspace.clock() >= ends:
+                break
             record, listed = upcoming.popleft()
             upcoming.extend(islice(queue, early.lead + 1 - len(upcoming)))
             name, before = listed.connector.name, (result.read, result.extracted)
@@ -1562,17 +1592,28 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult)
                 count[0] += 1
             ended = _read_one(workspace, record, listed, upcoming, reach, early, result, landed)
             early.done(name, record.id)
-            read[name] |= {record.id} if ended == READ else set()
+            if ended == READ:  # its row goes as its facts are kept, so sources check counts down as the read goes on
+                read[name].add(record.id)
+                workspace.store.keep_unread(name, [], [record.id])
             failed[name] += [record.id] if ended == NOT_READ else []
             result.unread[name] += ended == WAITS
             count[3], count[4] = count[3] + result.read - before[0], count[4] + result.extracted - before[1]
+            if result.on is None and (now := workspace.clock()) >= said + SAID_EVERY:  # off a drawn screen, whose
+                # rows count each source's records already, how far the read is
+                said, (done, total, _, kept, facts) = now, map(sum, zip(*counts.values(), strict=True))
+                result.tell(f"extract   {_n(kept, 'record')} read, {total - done} wait, {_n(facts, 'fact')} kept")
     finally:
         early.close()
+    left = {name: count[1] - count[0] for name, count in counts.items() if gave_way and count[1] > count[0]}
+    if n := sum(left.values()):
+        result.notices.append(f"extraction paused for article compilation: {_n(n, 'record')} "
+                              f"{'waits' if n == 1 else 'wait'}")
     for name, listed in zip(names, sources, strict=True):
         _keep_extracted(workspace, listed, read[name], aged[name], failed[name])
-        waiting = result.unread[name] + len(failed[name])
-        result.step("distill", "end", name, mark="warning" if waiting else "done",
-                    text=f"{_n(counts[name][3], 'record')} • {_n(counts[name][4], 'fact')}",
+        waiting, read_ = result.unread[name] + len(failed[name]), counts[name][3]
+        records = f"{read_} of {_n(counts[name][1], 'record')}" if name in left else _n(read_, "record")
+        result.step("distill", "end", name, mark="warning" if waiting else "skipped" if name in left else "done",
+                    text=f"{records} • {_n(counts[name][4], 'fact')}",
                     why=f"{_n(waiting, 'record')} wait for another try" if waiting else "")
     return landed
 
@@ -2287,7 +2328,7 @@ def _settle_ran(workspace: Cerebro, turn: _Turn, article: str, compiled: Any, re
     if run is not None:  # a stop at its budget with nothing landed waits, as a failed run does in compile, a part's too
         stopped = next((one for one in [run, *compiled.runs] if one.id and one.status == "budget spent"
                         and (not one.result or compiled.article is None)), None)  # one the day's cap refused has no id
-        _waited(workspace, agent, article, spent=_budget_key(stopped) if stopped is not None else "")
+        _waited(workspace, agent, article, spent=budget_key(stopped) if stopped is not None else "")
     result.runs += compiled.runs or ([run] if run is not None else [])
     if compiled.article is not None or shown is not None and shown.status == WROTE_NOTHING:
         turn.wrote.append(article)  # its clock moves; a failed run keeps it
@@ -2419,9 +2460,8 @@ def _n(n: int, noun: str) -> str:
 
 
 def written(workspace: Cerebro, agent: Agent, article_id: str) -> bool:
-    """Whether a run of `agent`, or of a subagent it lists, ever landed a part on `article_id`."""
-    article = workspace.store.article(article_id)
-    return article is not None and any(compilation.by in (agent.id, *agent.subagent_ids) for compilation in article.compilations)
+    """Whether a run of `agent`, or of a subagent it lists, landed text on `article_id` that it holds now."""
+    return holds_text_of(workspace.store.article(article_id), (agent.id, *agent.subagent_ids))
 
 
 def unmoved(workspace: Cerebro, agent: Agent, articles: list[str]) -> str:
@@ -2454,9 +2494,11 @@ def _copy(workspace: Cerebro, article_id: str, result: PassResult) -> None:
     if article is None:
         unmirrored(workspace.store, article_id, False)
         return
+    writer = workspace.writer_of(article_id)
     try:
         mirror(article, workspace.root, facts=workspace.lookup.read(Caller("compile", "agent"), [article_id]).facts,
-               zone=workspace.zone, retracted=partial(retracted_of, workspace.lookup))
+               zone=workspace.zone, retracted=partial(retracted_of, workspace.lookup),
+               writer=writer.id if writer is not None else "")
     except OSError as error:
         unmirrored(workspace.store, article_id, True)
         line = (f"{article_id} is stored, and its copy articles/{article_id}.md was not written ({error.strerror or error}): "
@@ -2500,21 +2542,33 @@ def left_by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Any, 
             result.failed[key] = f"run {run.id} {run.status}{note}"
 
 
-def ran_by_hand(workspace: Cerebro, agent: Agent, began: datetime) -> None:
-    """Keep a person's whole run of a writer, every article of it written, as its period's run: its period is spent and
-    nothing is left pending. A run by hand that failed or left work waiting records nothing, so what its schedule owes
-    stays owed."""
-    words = [word for word in agent.heartbeat if word in SCHEDULES]
-    _ran(workspace, agent, words[0] if words else None, None, False, began)
+def ran_by_hand(workspace: Cerebro, agent: Agent, began: datetime, article: str = "") -> None:
+    """Keep a person's run of a writer that left nothing unfinished, so none of the runs it finished counts as waiting
+    for a daily cap. Its whole run, with no `article`, is its period's run: its period is spent and nothing is left
+    pending. A run on one `article` of its collection takes that article alone off what its owed period runs, so the
+    period runs the rest, and is spent once none is left. A run by hand that failed or left work waiting records
+    nothing, so what its schedule owes stays owed."""
+    beat, zone = _beat(workspace, agent), zone_of(workspace.settings)
+    if not article:
+        _ran(workspace, agent, next((word for word in agent.heartbeat if word in SCHEDULES), None), None, False, began)
+    elif word := _wake(agent, beat, False, workspace.clock(), zone)[0]:  # its period is owed
+        owed = _left(workspace, agent, word)
+        rest = {id: how for id, how in (dict.fromkeys(targets(agent, workspace.lookup), "whole") if owed is None
+                                        else owed).items() if id != article}
+        beat.pending = {"period": stamp(_period(word, began.astimezone(zone))[0]), "articles": rest} if rest else None
+        beat.scheduled, beat.retried = (beat.scheduled, beat.retried) if rest else (stamp(began), None)
+        workspace.store.set_state(f"heartbeat:{agent.id}", asdict(beat))
+    _keep_stop(workspace, PassResult(), runs=True, writer={agent.id, *agent.subagent_ids}, article=article)
 
 
-def waits_by_hand(workspace: Cerebro, error: BaseException, runs: list[str]) -> tuple[str, list[str]]:
+def waits_by_hand(workspace: Cerebro, error: BaseException, runs: list[str], article: str = "") -> tuple[str, list[str]]:
     """For a run by hand that a daily cap stopped: why `runs`, the agent runs it did not start, wait, and the stop
-    lines, kept for `status` as a pass keeps them, its records left as they stand."""
+    lines, kept for `status` as a pass keeps them, its records left as they stand. A run on one `article` keeps the
+    other articles' waiting runs as they stand."""
     result = PassResult()
-    _paused(workspace, "compilation", result, error)
+    _paused(workspace, getattr(error, "layer", "") or "compilation", result, error)
     result.waiting_runs = runs
-    _keep_stop(workspace, result, runs=True, writer={run.split(" on ")[0] for run in runs})
+    _keep_stop(workspace, result, runs=True, writer={run.split(" on ")[0] for run in runs}, article=article)
     return waits_for(error, "compilation"), [*map(str, workspace.gateway.stopped.values()), *result.stops]
 
 
@@ -2565,7 +2619,8 @@ def _waits(result: PassResult, kept: str, id: str) -> None:
     result.waiting.setdefault(kept, []).append(id)  # each record comes once in a pass
 
 
-def _keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: set[str] | None = None) -> None:
+def _keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: set[str] | None = None,
+               article: str = "") -> None:
     """Keep, for `status`, what waits for a daily cap, and give the pass its stop lines: for each cap whose refusal held
     work of this pass, at the crossing the first refusal met, the counts of what waits under it: every record on a retry
     list that waits for the cap, and with `runs`, the agent runs this pass did not start. Each cap holds one kind of
@@ -2574,7 +2629,8 @@ def _keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: se
     replaces the one kept, and `status` shows a count while its cap stands reached on that day. A record that waits
     is kept by id, and one whose last try truly failed before the cap stopped it is kept as such, so `status` names it
     as failed still. The agent runs that wait are kept by key too: a pass that ran agents takes its own, and a run by
-    hand of `writer`, the agents of one writer, takes its own for them and keeps every other writer's."""
+    hand of `writer`, the agents of one writer, takes its own for them, on its one `article` when it names one, and
+    keeps every other."""
     zone = workspace.ledger.zone
     layer_of = {"records": "extraction", "agent_runs": "compilation"}
     with workspace.store.exclusive():
@@ -2589,7 +2645,8 @@ def _keep_stop(workspace: Cerebro, result: PassResult, *, runs: bool, writer: se
             waiting[key] = ids
             failed[key] = [id for id in ids if id in before and id not in hidden]  # failed before the cap held it
         old_runs = [str(key) for key in kept.get("runs") or []]
-        runs_waiting = ([key for key in old_runs if key.split(" on ")[0] not in writer] + result.waiting_runs
+        runs_waiting = ([key for key in old_runs if key.split(" on ")[0] not in writer
+                         or article and key.split(" on ")[-1] != article] + result.waiting_runs
                         if writer is not None else result.waiting_runs if runs else old_runs)
         counts = {"records": sum(len(ids) for ids in waiting.values()) + sum(unread.values()),
                   "agent_runs": len(runs_waiting)}

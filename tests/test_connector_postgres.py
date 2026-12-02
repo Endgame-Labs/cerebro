@@ -221,7 +221,8 @@ def test_an_agent_file_with_a_sql_line_reads_postgres_through_one_read_only_tran
                            '- [^sql:warehouse:2705d7ff:2] {"region": "North", "sum": 3000}',
                            '- [^sql:warehouse:2705d7ff:3] {"region": "South", "sum": 3000}']
     assert [(c.kind, c.id, c.source) for c in entry.citations] == [
-        ("record", f"sql:warehouse:2705d7ff:{i}", "sql:warehouse") for i in (1, 2, 3)]
+        ("record", f"sql:warehouse:2705d7ff:{i}", "sql:warehouse, agents/reports/pipeline.md evidence 1")
+        for i in (1, 2, 3)]
     assert server.dsns == [DSN]  # read from the store as the query ran
     connection = read_only(server, opened(PIPELINE))
     assert connection.fetched and all(n <= 50 for n in connection.fetched)

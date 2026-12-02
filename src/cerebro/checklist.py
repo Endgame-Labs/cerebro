@@ -79,8 +79,6 @@ PLAIN_ROWS = 5
 """How many rows of a longer group the plain list prints."""
 DETAIL_INDENT = "      "
 """Sets a row's detail under its label."""
-AFTER_INDENT = "  "
-"""Sets the lines after the selection line in from the margin."""
 LEGEND_GAP = "   "
 
 
@@ -114,6 +112,7 @@ class Key(Enum):
 class Row:
     """One row: its label, whether it starts checked, and its detail, a line under it the cursor never rests on.
     `more` are lines under the detail, and `more_off`, when set, the lines shown in their place while it is unchecked.
+    `tag` is what the label draws on after two spaces, shown muted.
     """
 
     label: str
@@ -121,6 +120,7 @@ class Row:
     detail: str = ""
     more: Sequence[str] = ()
     more_off: Sequence[str] = ()
+    tag: str = ""
 
     def under(self) -> bool:
         return bool(self.detail or self.more)
@@ -146,7 +146,7 @@ class Group:
 class Checklist:
     """What a checklist shows: `head` above the rows (the first line a title), the rows under their groups, `note`
     pinned under the rows, then the selection line with `counts(checked)` after it (the estimate text it is given),
-    `after` under it, and the keys. `verb` is the action Enter takes, `esc` what the legend says Escape does. `fold`
+    and the keys. `verb` is the action Enter takes, `esc` what the legend says Escape does. `fold`
     makes headers rows the cursor rests on, each with a box, and a group of more than FOLD_OVER rows starts closed.
     `toggled`, when set, is told the rows a key just set and every row's check, and returns every row's check from
     then on, so a row that sits under another can follow it. `reject`, when set, is told the row `r` is pressed on, and
@@ -157,7 +157,6 @@ class Checklist:
     head: Sequence[str] = ()
     note: Sequence[str] = ()
     counts: Callable[[list[bool]], str] | None = None
-    after: Sequence[str] = ()
     verb: str = "Approve"
     esc: str = "Cancel and quit"
     fold: bool = True
@@ -246,7 +245,7 @@ class Model:
         lst = self.list
         self.lines = []
         for gi, g in enumerate(lst.groups):
-            if gi > 0:
+            if gi > 0 and (lst.opens_heading(gi) or not (lst.fold and g.heading)):  # one heading's groups sit together
                 self.lines.append(_Line(_TEXT))
             depth = 1 if lst.fold and g.heading else 0
             if lst.opens_heading(gi):
@@ -383,7 +382,6 @@ class Model:
             out += [*lst.note, ""]
         tail = lst.counts(list(self.checked)) if lst.counts else ""
         out.append(_selection_line(self.checked) + draw("muted", tail))
-        out += [AFTER_INDENT + draw("muted", a) for a in lst.after]
         if draw.on:
             out.append("")
         keys = draw.key_help("↑↓", "move") + LEGEND_GAP + draw.key_help("space", "toggle") + LEGEND_GAP
@@ -480,14 +478,15 @@ class Model:
         elif n > 0:
             box = draw("muted", "[") + draw("checked", "-") + draw("muted", "]")
         if ln.kind == _ROW:
-            label = lst.rows[ln.at].label
-            return mark + pad + box + " " + (draw("strong", label) if on else label)
+            row = lst.rows[ln.at]
+            return mark + pad + box + " " + (draw("strong", row.label) if on else row.label) + (
+                "  " + draw("muted", row.tag) if row.tag else "")
         if ln.kind == _GROUP:
             fold, tail = "▾ ", ""
             if not self.open[ln.at]:
                 fold, tail = "▸ ", "  " + draw("muted", count_of(n, len(rows)))
             return mark + pad + box + " " + fold + self._header(ln.text, draw) + tail
-        return mark + pad + box + " " + draw("title", ln.text) + "  " + draw("muted", count_of(n, len(rows)))
+        return mark + pad + box + " " + self._header(ln.text, draw) + "  " + draw("muted", count_of(n, len(rows)))
 
     @staticmethod
     def _header(text: str, draw: _Draw) -> str:
@@ -519,7 +518,7 @@ def write_plain(checklist: Checklist) -> str:
             out.append(g.header + tail)
         for i in rows[:cut_at]:
             row = lst.rows[i]
-            out.append(f"  {'[x]' if checked[i] else '[ ]'} {row.label}")
+            out.append(f"  {'[x]' if checked[i] else '[ ]'} {row.label}" + (f"  {row.tag}" if row.tag else ""))
             if row.detail:
                 out.append(DETAIL_INDENT + row.detail)
             out += [DETAIL_INDENT + row.more_line(k, checked[i]) for k in range(len(row.more))]
@@ -529,7 +528,6 @@ def write_plain(checklist: Checklist) -> str:
         out += ["", *lst.note]
     tail = lst.counts(checked) if lst.counts else ""
     out += ["", _selection_line(checked) + tail]
-    out += [AFTER_INDENT + a for a in lst.after]
     return "\n".join(out) + "\n"
 
 

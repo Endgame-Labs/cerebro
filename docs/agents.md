@@ -150,7 +150,7 @@ After you save an agent's file, the next pass runs the agent on it at once, unle
 
 An agent woken only by `hourly`, `daily` or `weekly` runs at once on each article it last wrote from the old file. If that run fails, a later pass tries the article again. An article added after its run in a period waits for the next one.
 
-After an agent writes an article, new evidence waits four hours before it rewrites it, so a busy afternoon gives one rewrite, not twenty. An agent can set its own wait:
+After an agent writes an article, new evidence waits four hours before it rewrites it, so a busy afternoon gives one rewrite, not twenty. Under `cerebro serve`, a curator that new evidence alone wakes waits four hours after its last run that did not fail too. Its first run, an edit to its file, `workspace.md` or a prompt, and a proposal you accept for its collection run it at once. A writer can set its own wait:
 
 ```yaml
 heartbeat: { on: [change], cooldown: 30m }
@@ -278,7 +278,7 @@ compiled_at: '2026-11-20T16:56:28Z'
 ---
 ```
 
-So `query { "from": "projects", "launch_date": "2026-12-09" }` finds it.
+So an agent's `query { "source": "projects", "filters": { "launch_date": "2026-12-09" } }` finds it.
 
 **A field follows the facts.** An agent sets a field from the facts it's given, so when a new fact moves the date, its next run sets the new one. A source's own fields reach agents the same way, as facts such as "The phase of Atlas is beta."
 
@@ -294,10 +294,10 @@ Every other field is the agent's to set and rewrite.
 
 To relate an article to others, list their ids in its `linked` field. Only an act sets it: a curator gives it as it admits, as in `"frontmatter": { "linked": ["people/sam-reyes"] }`, or gives the whole new list with `edit`, as in `edit { "article": "projects/atlas", "frontmatter": { "linked": ["people/sam-reyes", "people/ana-ortiz"] }, "reason": "Ana joined the project" }`. Only `linked` links: a field such as `owner` that holds an id is just a field.
 
-The link is kept once, on the article that links. To find what links to an article, query a collection with `linked`:
+The link is kept once, on the article that links. To find what links to an article, an agent queries a collection with `linked`:
 
 ```text
-query { "from": "people", "linked": "projects/atlas" }
+query { "source": "people", "filters": { "linked": "projects/atlas" } }
 ```
 
 In an agent file, `linked: this` finds what links to the article being written, and `articles: [this.linked]` loads the articles it links to. `read` counts what links to an article, by collection. An archived article is no longer counted or found, and nothing is edited. A link to an article that was merged leads to the one it was merged into.
@@ -324,7 +324,7 @@ The floor is 0.6. Set `min_grounding` in an agent's frontmatter to change it for
 min_grounding: 0.8   # this agent's sentences are marked under 0.8
 ```
 
-The run counts what it marked, as `grounding projects/atlas: marked 1 sentence not fully backed`. Each sentence's score and why stay on its run's row of the `agent-runs` log, up to 16,000 characters a run, and a last line counts the rest. `query { "from": "agent-runs", "run": "run_4f2a9c1e7b3d" }` reads them. With no decision model, no sentence is scored or marked, and the run says how many it left unscored.
+The run counts what it marked, as `grounding projects/atlas: marked 1 sentence not fully backed`. Each sentence's score and why stay on its run's row of the `agent-runs` log, up to 16,000 characters a run, and a last line counts the rest. `cerebro tools query --json '{"from": "agent-runs", "run": "run_4f2a9c1e7b3d"}'` reads them. With no decision model, no sentence is scored or marked, and the run says how many it left unscored.
 
 ## Kinds of fact
 
