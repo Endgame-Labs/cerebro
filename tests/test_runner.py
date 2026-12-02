@@ -1290,6 +1290,22 @@ def test_a_callers_retract_after_an_apps_own_is_filed_and_holds_back_the_apps_la
     assert cerebro.run_once().read == 0
 
 
+def test_an_app_takes_back_nothing_a_caller_kept_and_decides_no_proposal_that_waits_for_a_caller(tmp_path: Path) -> None:
+    from cerebro.caller import Caller
+    from cerebro.records import NotAllowed
+
+    you, app, extraction = Caller("you", "person"), Caller("items", "app"), FakeExtraction()
+    cerebro = kept_items(tmp_path, extraction)
+    kept = cerebro.handle.keep(you, "item", "The gate opens at nine.", {"collection": "items"})
+    own = cerebro.handle.keep(app, "item", "The gate opens at ten.", {"collection": "items"})
+    cerebro.run_once()
+    with pytest.raises(NotAllowed, match="only a caller, or the one that said it, can take it back"):
+        cerebro.handle.retract(app, kept.id, "wrong")
+    asked = cerebro.handle.tell(app, "take it back", target=own.id, as_="proposal", kind="record.retract").proposals
+    assert cerebro.handle.decide(app, accept=asked).answers == {asked[0]: "not yours to decide"}  # it waits for a caller
+    assert extraction.facts(record=kept.id) and extraction.facts(record=own.id)
+
+
 def test_a_retract_that_lands_while_a_pass_reads_its_kept_record_leaves_nothing_of_the_read(tmp_path: Path) -> None:
     from cerebro.caller import Caller
 

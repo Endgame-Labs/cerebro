@@ -1,7 +1,8 @@
 """One gtm first run with `--yes` on real models, over a made-up Salesforce stand-in org, and what it built. Not part of
-the test suite: it calls real models, and holds each job to a cap of its own, `CAP` dollars a day.
+the test suite: it calls real models, and spends at most `--max-usd`, $1.20 unless given: a sixth on extraction and
+the rest on compilation, where the first run's discovery counts too, held to half of it.
 
-    FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_org_first_run.py
+    FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_org_first_run.py [--max-usd 1.2]
 
 To measure a change to the first run before and after, run it once on each tree, on the same day:
 
@@ -10,7 +11,7 @@ To measure a change to the first run before and after, run it once on each tree,
 The org is invented: four accounts, eight open deals the login owns, half last changed before the first run's
 preview, and calls and emails logged on those older deals, all before the preview too. The org stands in for the
 Salesforce API through the connector's own test fake, with `sources/salesforce.yaml` as docs/templates/gtm.md gives it.
-It prints the first run's lines, then each approved article with whether anything was written for it and, for each
+It prints the first run's lines, what the build's pass stopped for, then each approved article with whether anything was written for it and, for each
 record of its own, whether it was read, is held unread, or was never listed. Then the records read, those older than the
 preview that no approved article names and what reading them cost, the older records still held unread, and what it
 spent. It fails only when the run ends with nothing approved or a source failed. It never prints a key.
@@ -18,6 +19,7 @@ spent. It fails only when the run ends with nothing approved or a source failed.
 
 from __future__ import annotations
 
+import argparse
 import logging
 import os
 import re
@@ -40,38 +42,37 @@ from cerebro.first_run import run
 from cerebro.held import PREVIEW_DAYS
 from cerebro.records import proposals
 
-CAP = 0.6  # dollars a day for extraction, for compilation, and for what the first run's curators spend discovering
 DOCS = Path(__file__).resolve().parents[1] / "docs" / "templates" / "gtm.md"
 NOW = datetime.now(UTC)
-ACCOUNTS = [("Larkfield Mills", "larkfield.example", "Manufacturing"), ("Quarry Lane Foods", "quarrylane.example", "Food"),
-            ("Brambleton Freight", "brambleton.example", "Logistics"), ("Silverpine Clinics", "silverpine.example", "Healthcare")]
+ACCOUNTS = [("Zorvane Mills", "zorvane.example", "Manufacturing"), ("Quelbrook Foods", "quelbrook.example", "Food"),
+            ("Tarnwick Freight", "tarnwick.example", "Logistics"), ("Vossenhal Clinics", "vossenhal.example", "Healthcare")]
 # account, name, stage, amount, close in days, changed days ago, next step, description
 DEALS = [
-    (0, "Larkfield Mills renewal", "Negotiation/Review", 84000, 25, 40, "Send the three-year terms",
-     "Larkfield Mills wants a three-year renewal with a 6 percent cap on price rises. Their CFO Mara Voss signs."),
-    (0, "Larkfield Mills expansion", "Proposal/Price Quote", 36000, 60, 5, "Price the second plant",
-     "Larkfield Mills plans to add its Dover plant, about 140 more seats, in the second quarter."),
-    (1, "Quarry Lane Foods pilot", "Value Proposition", 18000, 35, 25, "Agree the pilot success criteria",
-     "Quarry Lane Foods runs an eight-week pilot in its Fresno kitchen. Success means cutting waste logging time by half."),
-    (1, "Quarry Lane Foods platform", "Qualification", 120000, 80, 3, "Book the security review",
-     "Quarry Lane Foods would roll out to all 22 kitchens if the pilot succeeds. IT wants SSO first."),
-    (2, "Brambleton Freight renewal", "Perception Analysis", 52000, 40, 60, "Confirm the new budget owner",
-     "Brambleton Freight's renewal moved to a new budget owner after a reorganisation in September."),
-    (2, "Brambleton Freight add-on", "Proposal/Price Quote", 14500, 30, 8, "Send the route analytics quote",
-     "Brambleton Freight asked for the route analytics add-on for its 40 dispatchers."),
-    (3, "Silverpine Clinics pilot", "Id. Decision Makers", 22000, 45, 30, "Meet the clinical lead",
-     "Silverpine Clinics wants a pilot at two clinics. Dr. Ines Halloran must approve any patient-facing change."),
-    (3, "Silverpine Clinics rollout", "Needs Analysis", 95000, 75, 2, "Map the twelve clinic sites",
-     "Silverpine Clinics would roll out to twelve clinics in the spring if the pilot works."),
+    (0, "Zorvane Mills renewal", "Negotiation/Review", 84000, 25, 40, "Send the three-year terms",
+     "Zorvane Mills wants a three-year renewal with a 6 percent cap on price rises. Their CFO Petra Quillane signs."),
+    (0, "Zorvane Mills expansion", "Proposal/Price Quote", 36000, 60, 5, "Price the second plant",
+     "Zorvane Mills plans to add its Dover plant, about 140 more seats, in the second quarter."),
+    (1, "Quelbrook Foods pilot", "Value Proposition", 18000, 35, 25, "Agree the pilot success criteria",
+     "Quelbrook Foods runs an eight-week pilot in its Fresno kitchen. Success means cutting waste logging time by half."),
+    (1, "Quelbrook Foods platform", "Qualification", 120000, 80, 3, "Book the security review",
+     "Quelbrook Foods would roll out to all 22 kitchens if the pilot succeeds. IT wants SSO first."),
+    (2, "Tarnwick Freight renewal", "Perception Analysis", 52000, 40, 60, "Confirm the new budget owner",
+     "Tarnwick Freight's renewal moved to a new budget owner after a reorganisation in September."),
+    (2, "Tarnwick Freight add-on", "Proposal/Price Quote", 14500, 30, 8, "Send the route analytics quote",
+     "Tarnwick Freight asked for the route analytics add-on for its 40 dispatchers."),
+    (3, "Vossenhal Clinics pilot", "Id. Decision Makers", 22000, 45, 30, "Meet the clinical lead",
+     "Vossenhal Clinics wants a pilot at two clinics. Dr. Ysolde Marrick must approve any patient-facing change."),
+    (3, "Vossenhal Clinics rollout", "Needs Analysis", 95000, 75, 2, "Map the twelve clinic sites",
+     "Vossenhal Clinics would roll out to twelve clinics in the spring if the pilot works."),
 ]
-CONTACTS = [("Mara Voss", "mara@larkfield.example", "CFO"), ("Tom Achebe", "tom@quarrylane.example", "Head of Kitchens"),
-            ("Lucia Brandt", "lucia@brambleton.example", "VP Operations"),
-            ("Ines Halloran", "ines@silverpine.example", "Clinical Lead")]
+CONTACTS = [("Petra Quillane", "petra@zorvane.example", "CFO"), ("Ivo Brendarik", "ivo@quelbrook.example", "Head of Kitchens"),
+            ("Selka Thornquist", "selka@tarnwick.example", "VP Operations"),
+            ("Ysolde Marrick", "ysolde@vossenhal.example", "Clinical Lead")]
 # deal, contact, subject, days ago, what was said: each on an older deal, before the preview
-CALLS = [(0, 0, "Renewal terms call", 38, "Mara Voss said a 6 percent cap on price rises is the most the board accepts."),
-         (2, 1, "Pilot kickoff", 24, "Tom Achebe said the Fresno kitchen starts the pilot on the first Monday of next month."),
-         (4, 2, "Budget owner intro", 55, "Lucia Brandt now owns the renewal budget and wants a usage report first."),
-         (6, 3, "Clinical lead meeting", 28, "Ines Halloran asked for the data retention policy before the pilot.")]
+CALLS = [(0, 0, "Renewal terms call", 38, "Petra Quillane said a 6 percent cap on price rises is the most the board accepts."),
+         (2, 1, "Pilot kickoff", 24, "Ivo Brendarik said the Fresno kitchen starts the pilot on the first Monday of next month."),
+         (4, 2, "Budget owner intro", 55, "Selka Thornquist now owns the renewal budget and wants a usage report first."),
+         (6, 3, "Clinical lead meeting", 28, "Ysolde Marrick asked for the data retention policy before the pilot.")]
 EMAILS = [(0, 0, "Re: three-year terms", 33, "We can sign in December if the cap stays at 6 percent."),
           (4, 2, "Usage report", 50, "Please send last quarter's usage by dispatcher before we talk numbers.")]
 
@@ -90,7 +91,7 @@ def org_rows() -> dict[str, list[dict[str, Any]]]:
     deals = [sf_id("006", n + 1) for n in range(len(DEALS))]
     contacts = [sf_id("003", n + 1) for n in range(len(CONTACTS))]
     rows: dict[str, list[dict[str, Any]]] = {
-        "User": [{"Id": ME, "Name": "Dana Reyes", "Email": "dana@ourco.example", "Username": "dana@ourco.example",
+        "User": [{"Id": ME, "Name": "Odile Varnock", "Email": "odile@ourco.example", "Username": "odile@ourco.example",
                   "Title": "Account Executive", "SystemModstamp": ago(300)}],
         "Account": [{"Id": id, "Name": name, "OwnerId": ME, "Industry": industry, "Website": f"https://www.{domain}/",
                      "LastActivityDate": day(-3), "LastModifiedDate": ago(50), "SystemModstamp": ago(50)}
@@ -109,7 +110,7 @@ def org_rows() -> dict[str, list[dict[str, Any]]]:
                   "Description": text, "CreatedDate": ago(days), "SystemModstamp": ago(days)}
                  for n, (d, c, subject, days, text) in enumerate(CALLS)],
         "EmailMessage": [{"Id": sf_id("02s", n + 1), "Subject": subject, "FromName": CONTACTS[c][0],
-                          "FromAddress": CONTACTS[c][1], "ToAddress": "dana@ourco.example", "MessageDate": ago(days),
+                          "FromAddress": CONTACTS[c][1], "ToAddress": "odile@ourco.example", "MessageDate": ago(days),
                           "TextBody": text, "RelatedToId": deals[d], "SystemModstamp": ago(days)}
                          for n, (d, c, subject, days, text) in enumerate(EMAILS)],
         "Event": [],
@@ -157,6 +158,10 @@ def report(workspace: Cerebro, out: Any, at: dict[str, str]) -> list[str]:
         print(f"skipped   {key}: {why}")
     for line in ran_lines(result, "") if result is not None else []:
         print(line)
+    for key, why in (result.stopped.items() if result is not None else []):
+        print(f"stopped   {key}: {why}")
+    for line in out.ending if out is not None else []:
+        print(f"ending    {line}")
     named, empty = set(), []
     for id in approved:
         found = store.article(id)
@@ -183,7 +188,10 @@ def report(workspace: Cerebro, out: Any, at: dict[str, str]) -> list[str]:
             *(f"{key} failed: {why}" for key, why in failed.items() if key.startswith("sources/"))]
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--max-usd", type=float, default=1.2)
+    usd = parser.parse_args(argv).max_usd
     if not os.environ.get("FIREWORKS_API_KEY") or not os.environ.get("TYPESAFE_API_KEY"):
         print("skip: set FIREWORKS_API_KEY and TYPESAFE_API_KEY")
         return 0
@@ -191,13 +199,14 @@ def main() -> int:
     rows = org_rows()
     with tempfile.TemporaryDirectory() as folder:
         os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")  # its own, never the person's config folder
-        os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
+        os.environ["CEREBRO_SECRETS_STORE"] = "file"
         root = Path(folder) / "workspace"
-        scaffold.init(root, template="gtm", extraction_usd=CAP, compilation_usd=CAP, domains=["ourco.example"],
-                      environ=os.environ)
+        compilation = round(usd * 5 / 6, 2)
+        scaffold.init(root, template="gtm", extraction_usd=round(usd - compilation, 2), compilation_usd=compilation,
+                      domains=["ourco.example"], environ=os.environ)
         settings = root / "settings.yaml"
-        settings.write_text(settings.read_text(encoding="utf-8").replace("budget:\n", f"budget:\n  first_run_usd: {CAP}\n"),
-                            encoding="utf-8")
+        held = f"budget:\n  first_run_usd: {round(compilation / 2, 2)}\n"  # discovery, charged to compilation too
+        settings.write_text(settings.read_text(encoding="utf-8").replace("budget:\n", held), encoding="utf-8")
         (root / "sources" / "salesforce.yaml").write_text(source_file(), encoding="utf-8")
         with Cerebro(root, trusted=True) as workspace:
             workspace.sf_run = refuse_sf

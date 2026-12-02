@@ -172,7 +172,11 @@ budget:
   first_run_usd: 10          # what a first run may spend proposing articles
 ```
 
-Every model call is checked against its job's cap before it starts, each turn of an agent's run included. Past a cap, that job stops until midnight and the others go on. Each cap resets at midnight in the workspace's time zone, the `timezone` in `settings.yaml`, or UTC when it names none. A day can end past a cap by the model calls already under way when it is reached. On a large model that can be dollars. `cerebro status` shows the overrun, as `Daily compilation budget: $52.40 of $50.00 spent at 16:05 PST.`
+Every model call is checked against its job's cap before it starts, each turn of an agent's run included. Past a cap, that job stops until midnight and the others go on. Each cap resets at midnight in the workspace's time zone, the `timezone` in `settings.yaml`, or UTC when it names none. A day can end past a cap by the model calls already under way when it is reached. On a large model that can be dollars. `cerebro status` shows the overrun:
+
+```text
+Daily compilation budget: $52.40 of $50.00 spent at 16:05 PST. Compilation calls resume at 00:00 PST.
+```
 
 To write one article now once the compilation cap is spent, approve its run past the cap:
 
