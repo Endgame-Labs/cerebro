@@ -366,6 +366,20 @@ class Reason(TypedDict):  # its name and fields reach the model, in left_out's s
     count: int
 
 
+def left_out_of(args: dict[str, Any]) -> list[tuple[int, str]] | None:
+    """What a left_out call counts, each count with its reason, or None when it does not read: a list of reasons,
+    each with a count of 0 or more."""
+    from pydantic import TypeAdapter, ValidationError
+
+    try:
+        reasons = TypeAdapter(list[Reason]).validate_python(args.get("reasons"))
+    except ValidationError:
+        return None
+    if any(r["count"] < 0 for r in reasons):
+        return None
+    return [(r["count"], " ".join(r["reason"].split()).rstrip(".")) for r in reasons]
+
+
 def instructions(agent: Agent, root: Path | None = None) -> str:
     """What the model is told before the agent's own words: the run's rules, then the headings its `# Output` names,
     as guidance, and those its `rendered:` hands to code, to leave out, or for a subagent the heading the wiki puts its
@@ -470,6 +484,7 @@ DECIDED_EMPTY = "it ended with an empty reply"  # a curator's, which hands in no
 FAILED_AFTER = "it failed after its first hand-in"  # then why, in brackets, and what of it lands
 OUTPUT_RETRIES = "Exceeded maximum output retries"  # the library's words, and the gate's, for hand-ins asked for again
 MALFORMED = "its hand-in was malformed, also after the turn that asked for it again"  # those words, plain
+UNCOUNTED = "its count of what it left out did not read, also after the turn that asked for it again"  # a curator's
 TOOL_RETRIES = re.compile(r"Tool '(.+?)' exceeded max retries")  # the library's words, for a tool's calls refused
 BAD_CALL = "stopped after a bad call to "  # then the tool: those words, plain
 REQUESTS = "stopped after {} requests without finishing"  # the request limit's words, plain
@@ -599,7 +614,8 @@ class _Candidates:
             run.note = TOOK_REPLY
 
     def finished(self, run: Run, output: Any, mask: Callable[[str], str] | None) -> None:
-        """Land what a run that ended on its own gives: a hand-in, a decline, or a curator's last line."""
+        """Land what a run that ended on its own gives: a hand-in, a decline, or a curator's count of what it left
+        out, which lands nothing."""
         if isinstance(output, Result):  # one under none of the listed headings gives way to an
             # earlier candidate with the mark
             if not self.carries(output.text) and (got := self.latest()) is not None:
@@ -1468,7 +1484,9 @@ class PydanticRun(AgentRun):
         def spoke(text: str) -> Result:
             raise ModelRetry(unwritten(agent, self.root))
 
-        def left_out(reasons: list[Reason]) -> list[Reason]:  # read from the transcript, as the model gave it
+        def left_out(reasons: list[Reason]) -> list[Reason]:  # read from the transcript, as `left_out_of` reads it
+            if left_out_of({"reasons": reasons}) is None:
+                raise ModelRetry("Each count is a whole number, 0 or more.")
             return reasons
 
         said = _told(agent)
@@ -1547,7 +1565,9 @@ class PydanticRun(AgentRun):
         if result.status == STOPPED and asked.asking > 0:  # no count came back: what it read is held as spent
             result.usage.requests += asked.asking
             result.usage.input_tokens += room.held
-        if result.status == "failed" and OUTPUT_RETRIES in result.note:  # the library's words, in plain ones
+        if result.status == "failed" and OUTPUT_RETRIES in result.note and not writes:  # a count that never read
+            result.status, result.note = "done", UNCOUNTED
+        elif result.status == "failed" and OUTPUT_RETRIES in result.note:  # the library's words, in plain ones
             result.note = MALFORMED
         elif result.status == "failed" and (bad := TOOL_RETRIES.search(result.note)):
             result.note = BAD_CALL + bad[1]

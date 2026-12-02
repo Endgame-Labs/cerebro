@@ -85,7 +85,7 @@ from .reach import reach_of
 from .records import ACCEPTED, WAITING, NotAllowed, Proposal, proposals, propose, stated
 from .records import _slug as record_slug
 from .review import held_lines
-from .run import LEFT_OUT, REFUSED_CALL, Reason, Run
+from .run import LEFT_OUT, REFUSED_CALL, Run, left_out_of
 from .runner import PassResult, Progress, first_list, run_curators, run_pass
 from .shown import shown
 from .tree import Group, Row, arrange, plain, tree
@@ -533,16 +533,10 @@ def left_out_line(run: Run | None) -> str:
     """What a curator run left out, as it counted it by reason when it ended, such as "Left out 3: 2 named once, 1
     already in the wiki.", with every domain and address taken out: none when it left out nothing, or ended without
     counting."""
-    from pydantic import TypeAdapter, ValidationError
-
-    reasons: list[Reason] = []
-    for entry in run.transcript if run is not None else []:
-        if entry.role == "call" and entry.tool == LEFT_OUT:
-            try:  # the call that ended the run is its last that reads; one that did not was refused, and asked again
-                reasons = TypeAdapter(list[Reason]).validate_python(entry.args.get("reasons"))
-            except ValidationError:
-                continue
-    counted = [(r["count"], " ".join(r["reason"].split()).rstrip(".")) for r in reasons]
+    calls = (entry.args for entry in (run.transcript if run is not None else [])
+             if entry.role == "call" and entry.tool == LEFT_OUT)
+    # the first that reads ended the run; one before it that did not was refused, and asked for again
+    counted = next((got for args in calls if (got := left_out_of(args)) is not None), [])
     if not (total := sum(n for n, _ in counted)):
         return ""
     return without_domains(f"Left out {total}: " + ", ".join(f"{n} {why}" for n, why in counted if n) + ".")

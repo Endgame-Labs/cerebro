@@ -539,8 +539,9 @@ def test_the_line_counts_what_the_run_ended_with_by_reason_and_is_none_when_it_l
     assert left_out_line(ran(Entry("call", tool="admit"), said)) == ""  # text is not read
     assert left_out_line(ran(left_out(("named once", 0)), said)) == ""  # nothing left out: no line
     refused = Entry("call", tool=LEFT_OUT, args={"reasons": [{"reason": "named once"}]})  # asked again
-    assert left_out_line(ran(refused, left_out(("named once", 2), ("already in the wiki", 1), ("a vendor", 0)))) == \
-        "Left out 3: 2 named once, 1 already in the wiki."
+    below = left_out(("named once", -3), ("a vendor", 5))  # a count below 0 does not read either
+    assert left_out_line(ran(refused, below, left_out(("named once", 2), ("already in the wiki", 1), ("a vendor", 0)),
+                             left_out(("a later call", 4)))) == "Left out 3: 2 named once, 1 already in the wiki."
 
 
 def test_a_failed_or_cut_run_keeps_no_own_line() -> None:
