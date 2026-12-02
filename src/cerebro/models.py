@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from .gateway import Route
 
 __all__ = [
-    "DECISION_MAX_BYTES", "DEFAULTS", "EFFORTS", "ENTRY_KEYS", "JOBS", "PRICES", "PROVIDERS", "RETRIES",
+    "DECISION_MAX_BYTES", "DEFAULTS", "EFFORTS", "ENTRY_KEYS", "INCLUDED", "JOBS", "PRICES", "PROVIDERS", "RETRIES",
     "RUNE_MAX_QUESTIONS", "SETTINGS_KEYS", "TRIES", "WAIT_MOST", "Answer", "Choice", "Decider", "Decision",
     "DecisionError", "DecisionTooLarge", "DecisionUnread", "HttpDecider", "ModelSettingsError", "ModelSpec", "Price",
     "Provider", "Question", "Score", "TokenCount", "Tokens", "Tried", "YesNo", "advice_for", "cost", "price_of",
@@ -119,6 +119,9 @@ PROVIDERS: dict[str, Provider] = {
                       plan="ChatGPT", login="run codex login, once", places=("/opt/homebrew/bin", "/usr/local/bin"),
                       kept=("CODEX_HOME",), priced_as="openai", at_once=4),
 }
+
+
+INCLUDED = "included in plan"  # what a plan's dollars say beside them: the plan pays, and the caps still count them
 
 
 def _is_rune(model: str) -> bool:
@@ -224,8 +227,7 @@ def read_model(entry: Any, where: str, job: str = "compilation") -> ModelSpec:
 
 def read_models(settings: Mapping[str, Any]) -> dict[str, ModelSpec]:
     """The model of each job, from the `models:` block of settings. With no block, every job takes `DEFAULTS`, the
-    models `init` writes. A block must name extraction and compilation. With no decision model named, the `small` model
-    of the compilation model's provider judges, where that provider has one."""
+    models `init` writes. A block must name all three jobs."""
     block = settings.get("models")
     if block is None:
         return dict(DEFAULTS)
@@ -237,13 +239,12 @@ def read_models(settings: Mapping[str, Any]) -> dict[str, ModelSpec]:
             raise ModelSettingsError(f"settings.yaml models.{key} is not a job: use extraction, decision or "
                                      "compilation")
     named = block["compilation"].get("provider") if isinstance(block.get("compilation"), dict) else None
-    judge = PROVIDERS[named].small if named in PROVIDERS else ""
-    if "decision" not in block and judge:
-        block = {**block, "decision": {"provider": block["compilation"]["provider"], "model": judge}}
     for job in JOBS:
         if job not in block:
+            small = PROVIDERS[named].small if job == "decision" and named in PROVIDERS else ""
+            provider, model = (named, small) if small else (DEFAULTS[job].provider, DEFAULTS[job].model)
             raise ModelSettingsError(f"settings.yaml models.{job} is missing: write {job}: "
-                                     f"{{ provider: {DEFAULTS[job].provider}, model: {DEFAULTS[job].model} }}")
+                                     f"{{ provider: {provider}, model: {model} }}")
     return {job: read_model(block[job], f"settings.yaml models.{job}", job) for job in JOBS}
 
 

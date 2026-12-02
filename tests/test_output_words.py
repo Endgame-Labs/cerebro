@@ -381,7 +381,7 @@ def test_the_lines_a_pass_and_a_run_by_hand_end_with_for_a_run_that_wrote_nothin
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     cli._print(PassResult(compiled=["things/first"], ran={"things/article on things/second": HANDED_NOTHING},
-                          cleaned={"things/first": (5, 2)}))
+                          lost={"things/first": 2}))
     run = Run(id="r1", agent="things/article", target="things", status=WROTE_NOTHING, transcript=[],
               usage=Usage(model="scripted"), note=HANDED_NOTHING)
     cli._print_compiled("things/article", "things/second", Compiled(run=run, article=None, runs=[run]))
@@ -1320,10 +1320,12 @@ def test_what_a_workspace_on_a_plan_says_of_its_program_keys_cost_and_limit_says
         gateway.check("codex")
     lines.append(str(stopped.value))
     for n, settings in enumerate(("{}\n", ("models:\n  extraction: { provider: claude-code, model: claude-haiku-5-5 }\n"
+                                         "  decision: { provider: claude-code, model: claude-haiku-5-5 }\n"
                                          "  compilation: { provider: claude-code, model: claude-opus-5-5 }\n"))):
         w = Workspace(tmp_path / f"try{n}", monkeypatch, note("n1", "The launch moved."), settings=settings)
         lines += [line for line in w.run("compile", "--dry-run").output.splitlines() if line.startswith("estimate")]
-    assert len([line for line in lines if line.startswith("estimate")]) == 2 and len(lines) >= 7, lines
+        lines += [line for line in w.run("status").output.splitlines() if line.startswith("spent")]
+    assert len([line for line in lines if "(included in plan)" in line]) == 2 and len(lines) >= 9, lines
     for line in lines:
         assert not WORDS.search(line) and not re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE), line
 
@@ -1346,5 +1348,5 @@ def test_a_passs_last_line_and_the_first_runs_left_out_block_say_no_section_brai
     monkeypatch.setattr(first_run_list, "draw", lambda p: None)
     cli._checklist(pile)
     said = [printer.err.getvalue(), capsys.readouterr().out]
-    assert "Check: things/b failed (and 1 more warning above)" in said[0] and "What the curators left out:" in said[1]
+    assert "Check: things/b failed (and 1 more above)" in said[0] and "What the curators left out:" in said[1]
     assert not [line for line in said if re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE)], said

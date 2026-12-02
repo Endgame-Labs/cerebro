@@ -866,21 +866,16 @@ class Cerebro:
 
     def _decider(self) -> Decider | None:
         """The decision model's client, built from settings and its key, or None with one notice that says why."""
-        spec = self.models.get("decision")
-        if spec is not None and not PROVIDERS[spec.provider].decision_url and self.model_key(spec)():
-            return JudgeDecider(spec, self.rewriter(spec, "decision"))
-        if spec is not None and PROVIDERS[spec.provider].decision_url:
-            key = self.model_key(spec)
-            if key():
-                return HttpDecider(spec, key=key, route=self.gateway.route(spec.provider),
-                                   mask=self.mask_quoted)
-            why = (f"models.decision has no key: {spec.key_name} is not in the secrets store and {spec.variable} is "
-                   "not set")
-        else:
-            why = (f"models.decision has no key: {spec.key_name} is not in the secrets store and {spec.variable} is "
-                   "not set") if spec is not None else "settings.yaml names no decision model"
-        self.notices.append(f"{why}, so grounding scores no sentence: set the key, or name a decision model")
-        return None
+        spec = self.models["decision"]
+        key = self.model_key(spec)
+        if not key():
+            self.notices.append(f"models.decision has no key: {spec.key_name} is not in the secrets store and "
+                                f"{spec.variable} is not set, so grounding scores no sentence: set the key, or name a "
+                                "decision model")
+            return None
+        if PROVIDERS[spec.provider].decision_url:
+            return HttpDecider(spec, key=key, route=self.gateway.route(spec.provider), mask=self.mask_quoted)
+        return JudgeDecider(spec, self.rewriter(spec, "decision"))
 
     def _bridge(self) -> Bridge | None:
         """The bridge the facts layer's models need, when they need one: see `facts.factoid_models`."""

@@ -584,7 +584,7 @@ def test_on_a_plan_the_walk_asks_for_no_key_says_what_its_program_lacks_and_pric
                                "you want Cerebro to spend")]
     head, rows = screen.menus[2]
     assert screen.asked == [] and head[0] == "Extraction model"
-    assert ("gpt-6-luna", "$0.10 in, $0.50 out per million tokens, on your plan") in [row[:2] for row in rows]
+    assert ("gpt-6-luna", "$0.10 in, $0.50 out per million tokens (included in plan)") in [row[:2] for row in rows]
 
 
 def test_a_key_that_does_not_verify_is_not_kept_and_says_why(tmp_path: Path) -> None:

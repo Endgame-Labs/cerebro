@@ -31,7 +31,18 @@ from . import mcp_clients, scaffold
 from .agent import FRONT, read_yaml
 from .errors import CerebroError
 from .held import PREVIEW_DAYS
-from .models import JOBS, PRICES, PROVIDERS, ModelSettingsError, ModelSpec, _is_rune, price_of, read_model, read_models
+from .models import (
+    INCLUDED,
+    JOBS,
+    PRICES,
+    PROVIDERS,
+    ModelSettingsError,
+    ModelSpec,
+    _is_rune,
+    price_of,
+    read_model,
+    read_models,
+)
 from .project import _identity_list
 from .shown import shown
 
@@ -417,7 +428,7 @@ def _price(spec: ModelSpec) -> str:
     if price is None:
         return "no list price"
     out = _dollars(price.input) + " in" + (f", {_dollars(price.output)} out" if price.output else "")
-    return out + " per million tokens" + (", on your plan" if priced_as else "")
+    return out + " per million tokens" + (f" ({INCLUDED})" if priced_as else "")
 
 
 def _named(spec: ModelSpec) -> str:

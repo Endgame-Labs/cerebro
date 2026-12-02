@@ -85,8 +85,8 @@ from .compile import (
     FAILED_WAIT_MOST,
     UNMIRRORED,
     UNREAD_YET,
-    as_written,
     birth,
+    could_not_show,
     drop_material,
     fixed,
     keep_grounding,
@@ -130,7 +130,7 @@ from .held import (
 )
 from .identity import follow, in_working_set, redirects
 from .lookup import OperationError
-from .models import ModelSpec, cost
+from .models import INCLUDED, PROVIDERS, ModelSpec, cost
 from .private import make_file, make_folder
 from .project import checked_settings, read_ours, read_schedule, zone_of
 from .reach import ONWARD, Reach, reach_of
@@ -224,7 +224,7 @@ class PassResult:
     crossed: dict[str, dict[str, Any]] = field(default_factory=dict)  # by layer, the crossing its first refusal met
     tried: dict[str, list[str]] = field(default_factory=dict)  # each retry list the pass tried, as it began
     grounding: dict[str, dict[str, int]] = field(default_factory=dict)  # what grounding did, by the run's key and kind
-    cleaned: dict[str, tuple[int, int]] = field(default_factory=dict)  # what landing changed and dropped, by run
+    lost: dict[str, int] = field(default_factory=dict)  # how many spots landing dropped, by run, where it dropped any
     taken_back: dict[str, list[str]] = field(default_factory=dict)  # by writer, its articles citing what a caller took back
     token: str = field(default_factory=lambda: uuid.uuid4().hex, repr=False)  # whose leases this pass holds
     say: Callable[[str], None] | None = field(default=None, repr=False, compare=False)  # a line as each step happens
@@ -2262,8 +2262,8 @@ def _compile_one(workspace: Cerebro, result: PassResult, agent: Agent, word: str
         and _paused(workspace, "compilation", result)  # cut at the daily cap: it waits, as a run the cap refused does
     result.step("compile", "end", article, **({"mark": "skipped", "text": "waits for the daily cap"} if cut else
                                               _compiled_step(agent, compiled)))
-    # what grounding did and what landing made safe, as counts, under the article's row
-    safe = as_written(len(compiled.cleaned), compiled.lost) if compiled.cleaned else ""
+    # what grounding did and what landing dropped, as counts, under the article's row
+    safe = could_not_show(compiled.lost) if compiled.lost else ""
     if said := ", ".join(n for n in (counted(compiled.grounding), safe) if n):
         result.step("compile", "note", article, text=said)
     return compiled
@@ -2339,8 +2339,8 @@ def _settle_ran(workspace: Cerebro, turn: _Turn, article: str, compiled: Any, re
     keep_grounding(workspace.store, run, None, compiled.cleaned)
     if compiled.grounding:
         result.grounding[key] = compiled.grounding
-    if compiled.cleaned:
-        result.cleaned[key] = (len(compiled.cleaned), compiled.lost)
+    if compiled.lost:
+        result.lost[key] = compiled.lost
     result.warnings += [f"{key}: {note}" for note in compiled.notes]
     if compiled.warning:
         result.warnings.append(compiled.warning)
@@ -2386,17 +2386,20 @@ def refusal(workspace: Cerebro, who: str) -> BudgetSpent | None:
 
 def _usd(workspace: Cerebro, runs: list[Run], checks: float = 0.0) -> str:
     """What the runs cost on their agents' models, as a line says it, and once grounding's `checks` of their text
-    cost anything, what the writing and the checks each cost, at places where the two add up to the whole."""
-    total = 0.0
+    cost anything, what the writing and the checks each cost, at places where the two add up to the whole. Runs whose
+    models are all on a plan say so."""
+    total, plan = 0.0, bool(runs)
     for run in runs:
         agent = workspace.agent(run.agent) if hasattr(workspace, "agent") else None
-        if agent is not None:
-            spec = workspace.model_of(agent)
+        spec = workspace.model_of(agent) if agent is not None else None
+        if spec is not None:
             total += cost(spec.provider, spec.model, run.usage)
+        plan = plan and spec is not None and bool(PROVIDERS[spec.provider].program)
     if not checks:
-        return f"${total:.4f}"
+        return f"${total:.4f}" + (f" ({INCLUDED})" if plan else "")
     digits = spend_digits(total + checks, [total, checks], least=4)
-    return f"${total + checks:.{digits}f} (writing ${total:.{digits}f}, checks ${checks:.{digits}f})"
+    return (f"${total + checks:.{digits}f} (writing ${total:.{digits}f}, checks ${checks:.{digits}f}"
+            + (f", {INCLUDED})" if plan else ")"))
 
 
 def _shown(compiled: Any) -> Run | None:

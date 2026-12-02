@@ -117,7 +117,14 @@ def refused_older_index(root: Path, monkeypatch: pytest.MonkeyPatch) -> CerebroE
 def test_an_older_index_that_cannot_be_written_is_refused_in_one_line_that_says_to_open_it_writable(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     said = str(refused_older_index(tmp_path, monkeypatch))
-    assert "\n" not in said and said.endswith("Open it once where it can be written."), said
+    assert said == (f"after the upgrade, this workspace's search index must be rebuilt once, and {tmp_path / STATE} "
+                    "can't be written here: run any cerebro command where it can be, such as cerebro status"), said
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise PermissionError("not yours")
+
+    monkeypatch.setattr(sqlite3, "connect", refuse)
+    with pytest.raises(CerebroError, match="^not yours$"):  # any other refusal keeps its own words
+        on_factoid(tmp_path / "other")
 
 
 @pytest.fixture(params=["fake", "factoid"])

@@ -218,14 +218,20 @@ def test_compile_dry_run_says_what_is_stale_and_writes_nothing(tmp_path: Path, m
         "Nothing stale: 3 agent runs fresh, 1 not due. Nothing was run or written.", UNREAD_SOURCES]
 
 
-def test_compile_dry_run_on_a_plan_estimates_at_the_apis_list_prices(tmp_path: Path,
-                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
-    plan = "models:\n" + "".join(f"  {job}: {{ provider: claude-code, model: {model} }}\n" for job, model in (
-        ("extraction", "claude-haiku-5-5"), ("compilation", "claude-opus-5-5")))
+def test_a_plans_dollars_are_priced_at_the_apis_list_prices_and_said_to_be_included_in_it(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    plan = "models:\n" + "".join(f"  {job}: {{ provider: {on}, model: {model} }}\n" for job, on, model in (
+        ("extraction", "fireworks", "glm-5p3-flash"), ("decision", "typesafe", "jev-1.13.0"),
+        ("compilation", "claude-code", "claude-opus-5-5")))
     w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."), settings=plan)
     dry = w.run("compile", "--dry-run", "--article", "things/beta")
-    assert dry.output.splitlines()[1] == ("estimate  compilation of 1 run on your Claude plan, about $0.04 at the "
-                                          "API's list prices, a guess until a run has spent"), dry.output
+    assert dry.output.splitlines()[1] == ("estimate  compilation of 1 run about $0.04 (included in plan), a guess "
+                                          "until a run has spent"), dry.output
+    w.model = Records(w.hands, tmp_path)
+    ran = w.run("serve", "--once", "--plain").output
+    assert "ran       things/article on things/beta: wrote articles/things/beta.md, $0.0000 (included in plan)" in ran
+    spent = next(line for line in w.run("status").output.splitlines() if line.startswith("spent"))
+    assert re.search(r": extraction \$[\d.]+, compilation \$[\d.]+ \(included in plan\)\. Daily", spent), spent
 
 
 def test_compile_dry_run_heeds_an_agents_cooldown_unless_the_article_is_named(tmp_path: Path,

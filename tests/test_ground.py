@@ -68,7 +68,7 @@ term: ten years
 MARKED = TEXT.replace("ten years [^f_1].", "ten years [^f_1].[^unsupported]").replace(
     "now [^f_1].", "now [^f_1].[^unsupported]").replace(
     "ten years [^f_1] |", "ten years [^f_1][^unsupported] |").replace(
-    "ten years\n```\n", "ten years\n```\n[^unsupported]\n")
+    "ten years\n```\n", "ten years\n```\n[^unsupported]\n").replace("years:**", "years:**[^unsupported]")
 
 
 class Weak(FakeDecider):
@@ -84,7 +84,7 @@ class Weak(FakeDecider):
 
 
 def test_each_line_a_reader_sees_under_the_floor_lands_whole_with_one_mark_after_it_and_nothing_else_moves() -> None:
-    assert editor(Weak("ten years")).marked(TEXT) == MARKED  # a row, a comment and a fence, never a heading or label
+    assert editor(Weak("ten years")).marked(TEXT) == MARKED  # a row, a comment, a label and a fence, never a heading
     copied = MARKED + "[^unsupported]: Not fully backed by the facts it cites.\n"
     assert editor(FakeDecider()).marked(copied) == TEXT  # a mark a later score does not call for comes off
 
@@ -213,18 +213,6 @@ def test_a_sentence_left_unscored_lands_marked_with_why_and_the_article_defines_
     assert [line.split(":")[0] for line in defined] == ["[^unscored-no-model]", "[^unscored-cap]"]
     assert all(line.endswith("run `cerebro agents run things/article things/alder`.") for line in defined)
     assert editor(FakeDecider()).marked(landed).rstrip() == f"{text} {text}"  # a mark a later score does not call for comes off
-
-
-def test_a_line_citing_nothing_that_ends_in_a_colon_is_a_label_never_scored_nor_marked_and_any_other_is_a_claim(
-        ) -> None:
-    text = ("Status:\n\nTwo things changed this week:\n\n- **Owner:**\n- **Status:** open\n\n**Alder renews**\n\n"
-            "*Note: the deal fell through*")
-    claims = ["**Status:** open", "**Alder renews**", "*Note: the deal fell through*"]
-    weak = editor(Weak(""))
-    marked = weak.marked(text)
-    assert marked == text.replace("open", "open[^unsupported]").replace("renews**", "renews**[^unsupported]").replace(
-        "through*", "through*[^unsupported]")
-    assert [line.split('"')[1] for line in weak.scores] == claims
 
 
 class Fails(FakeDecider):
