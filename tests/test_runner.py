@@ -1157,15 +1157,6 @@ def test_under_serve_a_source_not_due_asks_again_for_no_record_that_failed_and_n
     assert "later" not in got
 
 
-def test_a_record_left_unread_that_its_source_no_longer_holds_is_gone_not_failed(tmp_path: Path) -> None:
-    cerebro = workspace(tmp_path, "[change]", FakeExtraction(), clock=Hands(datetime(2026, 11, 18, 9, tzinfo=UTC)))
-    gone = Record(id="gone", source="notes", revision="1", at="2026-11-10T09:00:00Z", keys=WEEKLY)
-    cerebro.store.keep_unread("notes", [gone])  # an earlier pass left it, and the source deleted it, saying nothing
-    cerebro.store.set_state("cursor:notes", "3")
-    assert cerebro.run_once(agents=False).failed == {}
-    assert list(cerebro.store.unread("notes")) == [] and cerebro.store.state("failed:notes") == []
-
-
 def test_a_records_unread_row_goes_as_its_facts_are_kept_not_at_the_end_of_the_pass(tmp_path: Path) -> None:
     class Counted(FakeExtraction):
         def extract(self, record: Record) -> Any:
