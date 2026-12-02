@@ -58,7 +58,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Self
 
-from .article import Article, Citation, Compilation, Identity, Property, stands
+from .article import Article, Citation, Compilation, Identity, Property, _joined, stands
 from .caller import Caller
 from .connector import Record
 from .errors import CerebroError
@@ -370,8 +370,7 @@ class Store:
                 citation = replace(citation, quote=quote.text)
             citations.append(citation)
         for lines, by in zip((changed, noted), said):
-            lines += [(f"the footnote of {where[0]}: " if len(where) == 1 else
-                       f"the footnotes of {', '.join(where[:-1])} and {where[-1]}: ") + line for line, where in by.items()]
+            lines += [f"the footnote{'s' * (len(where) > 1)} of {_joined(where)}: {line}" for line, where in by.items()]
         out = replace(compilation, heading=heading, text=done.text.rstrip("\n"), citations=citations)
         kept = list(landing.items())[-(LANDINGS_KEPT - 1):]  # the newest, leaving room for this one
         self._landing = {**dict(kept), _landing_key(out): (mask, out)}
