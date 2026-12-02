@@ -1597,7 +1597,8 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
             failed[name] += [record.id] if ended == NOT_READ else []
             result.unread[name] += ended == WAITS
             count[3], count[4] = count[3] + result.read - before[0], count[4] + result.extracted - before[1]
-            if (now := workspace.clock()) >= said + SAID_EVERY:  # off a terminal, how far the read is
+            if result.on is None and (now := workspace.clock()) >= said + SAID_EVERY:  # off a drawn screen, whose
+                # rows count each source's records already, how far the read is
                 said, (done, total, _, kept, facts) = now, map(sum, zip(*counts.values(), strict=True))
                 result.tell(f"extract   {_n(kept, 'record')} read, {total - done} wait, {_n(facts, 'fact')} kept")
     finally:

@@ -828,8 +828,9 @@ def test_the_lines_a_long_read_and_status_after_it_say_as_it_reads_and_gives_way
     from cerebro import cli
 
     said: list[str] = []
+    long_read(tmp_path / "drawn")[0].run_once(scheduled=True, on=lambda event: said.append(event.text))
     cerebro, _ = long_read(tmp_path)
-    result = cerebro.run_once(scheduled=True, say=said.append, on=lambda event: said.append(event.text))
+    result = cerebro.run_once(scheduled=True, say=said.append)
     monkeypatch.setattr(cli, "open_workspace", lambda root: cerebro)
     shown = CliRunner().invoke(main, ["status", "--workspace", str(tmp_path)]).output
     seen = [*said, *result.notices, *shown.splitlines()]
