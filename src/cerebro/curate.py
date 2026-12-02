@@ -68,7 +68,7 @@ from .records import (
     proposals,
     propose,
 )
-from .run import WROTE_NOTHING, AgentRun, Run
+from .run import WROTE_NOTHING, AgentRun, Run, budget_key
 from .store import Store, scrubbed
 from .workspace import Workspace
 
@@ -1280,7 +1280,7 @@ def run_curator(agent: Agent, *, lookup: Lookup, store: Store, agent_run: AgentR
     done.run = run_agent(agent, evidence, tools, agent_run=agent_run, store=store, ledger=ledger, model=model,
                          clock=clock)
     # a run that ended, normally or spent or cut, is fresh until an input moves: what it decided landed as it decided,
-    # and an empty verdict is no failure
-    if done.run.status in ("done", WROTE_NOTHING, "budget spent"):
+    # and an empty verdict is no failure; one the day's cap stopped reads again once the cap lets it
+    if done.run.status in ("done", WROTE_NOTHING, "budget spent") and budget_key(done.run) != "budget.compilation_daily_usd":
         store.set_state(f"curated:{agent.id}", read)
     return done

@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from .checklist import Checklist
     from .output import Printer
 
-WRAP = 76  # a note or a line under the selection is broken at a word to fit 80 columns with the widget's indent
+WRAP = 76  # a note under the rows is broken at a word to fit 80 columns with the widget's indent
 REASON_WRAP = 68  # a reason under a row is broken at a word to fit 80 columns
 TITLE = "Working set proposal"
 
@@ -74,8 +74,12 @@ def _top_line(top: Group) -> str:
 
 def _state(listed: Listed) -> str:
     """What a curator's part says of itself, or "" for one that proposed rows."""
+    if listed.state == "failed":
+        why = listed.note.removeprefix(f"discovery for {listed.collection} collection did not finish: ")
+        return (f"{_one(listed.collection, NAME_CAP)}: the curator stopped {_one(why, NOTE_CAP)}: run cerebro "
+                f"agents run {_one(listed.agent, NAME_CAP)} to try again")
     count = len(listed.rows)
-    state = {"failed": "did not finish", "budget": "budget reached"}.get(listed.state, "")
+    state = {"budget": "budget reached"}.get(listed.state, "")
     if not state and count and not listed.note:
         return ""
     state = state or (f"{count} proposed" if count else "proposed nothing")
@@ -152,7 +156,6 @@ def checklist(pile: Pile, reject: Callable[[int], None] | None = None) -> tuple[
     agents = [f"agents/{_one(listed.agent, NAME_CAP)}.md" for listed in pile.lists if listed.rows]
     return Checklist(rows=rows, groups=heads, head=[TITLE, "by " + ", ".join(agents)],
                      note=[line for text in notes(pile) for line in textwrap.wrap(text, WRAP)],
-                     after=[line for text in said_lines(pile) for line in textwrap.wrap(text, WRAP)],
                      verb="Approve", toggled=toggled, reject=reject), of
 
 

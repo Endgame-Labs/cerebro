@@ -175,8 +175,8 @@ def test_a_failed_run_beside_a_list_that_goes_on_is_a_line_to_check_and_runs_aga
     with open_it(root, script) as workspace:
         out = run(workspace, choose=Choices.starter, say=said.append)
         assert out is not None and not out.failed and out.result is not None
-        assert any(line.startswith("Discovery for parts collection did not finish: ") and "ModelHTTPError" in line
-                   for line in out.lines)
+        assert "Discovery for parts collection did not finish: because the provider answered status_code: 503, the " \
+            "model is overloaded" in out.lines
         assert any(line.startswith("failed    parts/curator") for line in said)
         assert script.ran.count("parts/curator") == 1  # not asked again inside the first run
     script.down, script.calls["parts/curator"] = False, [("admit", {"article": "parts/alder-gear",

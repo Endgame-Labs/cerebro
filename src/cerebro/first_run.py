@@ -85,7 +85,7 @@ from .reach import reach_of
 from .records import ACCEPTED, WAITING, NotAllowed, Proposal, proposals, propose, stated
 from .records import _slug as record_slug
 from .review import held_lines
-from .run import Run
+from .run import REFUSED_CALL, Run
 from .runner import PassResult, Progress, first_list, run_curators, run_pass
 from .shown import shown
 from .tree import Group, Row, arrange, plain, tree
@@ -935,12 +935,46 @@ def _turn(workspace: Cerebro, agent: Agent, meter: Meter, ended: list[str]) -> _
     return _Turn(agent, before, result, capped=turn.cut, stops=stops)
 
 
+# What the library's errors mean, in the words a person reads after "the curator stopped", with the error's own words
+# in place of {}
+PLAIN = {"ModelConnectionError": "because the connection to the provider broke",
+         "RunTimedOut": "because the model gave no answer in time",
+         "ContentFilterError": "because the provider's content filter stopped the reply",
+         "ModelRateLimitError": "because the provider's rate limit held its calls",
+         "ModelUnavailableError": "because the provider was unavailable",
+         "ModelServerError": "because the provider had a server error",
+         "ModelOverloadedError": "because the provider was overloaded",
+         "ModelAuthenticationError": "because the provider refused the key",
+         "ModelQuotaExceededError": "because the provider's credit or spend limit ran out",
+         "ModelNotFoundError": "because the provider has no such model",
+         "ModelContextWindowExceededError": "because what it read was too long for the model",
+         "ModelRequestRejectedError": "because the provider turned the request down",
+         "ModelTimeoutError": "because the provider gave no answer in time",
+         "ModelRequestTimeout": "because the provider gave no answer in time",
+         "ModelAPIError": "because the provider failed",
+         "ModelHTTPError": "because the provider answered {}",
+         "UnexpectedModelBehavior": "because the model's reply could not be read"}
+
+
+FAILURE_CAP = 200  # characters of why a curator stopped, as its line shows it
+
+
 def _failure(result: PassResult, agent: str) -> str:
-    """Why a curator's run in `result` failed, or "": what it raised, or the note of a run the runtime gave back as
-    failed, as it gives back a server error, a timeout or a dropped connection. A curator's run
-    error is its failure however it is reported."""
-    return result.failed.get(agent) or next(
-        (run.note or "its run failed" for run in result.runs if run.agent == agent and run.status == "failed"), "")
+    """Why a curator's run in `result` stopped, in plain words that follow "stopped", or "": what it raised, or the
+    note of a run the runtime gave back as failed or refused, as it gives back a server error, a timeout or a dropped
+    connection. A curator's run error is its failure however it is reported."""
+    run = next((run for run in result.runs if run.agent == agent and run.status in ("failed", "refused")), None)
+    why = result.failed.get(agent) or (run.note or "its run failed" if run is not None else "")
+    if not why or run is not None and run.status == "refused":
+        return f"because {REFUSED_CALL}" if why else ""
+    kind, _, said = why.partition(": ")
+    if why.startswith("stopped "):  # the run's own plain words
+        out = why.removeprefix("stopped ")
+    elif kind.isidentifier() and kind[:1].isupper() and said:  # a raised error's type, then its words
+        out = PLAIN.get(kind, "because {}").format(said)
+    else:
+        out = f"because {why}"
+    return _show(out, FAILURE_CAP)
 
 
 def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Callable[[str], None],
@@ -1232,7 +1266,7 @@ def waiting_line(pile: Pile, chosen: bool = False) -> str:
     flags = " ".join(f"--accept-from agents/{agent}.md" for agent in agents)
     return (f"the first run's list: {_n(pile.waiting(), 'admit proposal')} awaiting review, and nothing is written or "
             f"compiled until they are decided: decide with cerebro review {flags}"
-            + ("" if chosen else ", or run cerebro serve --once at a terminal, or with --yes"))
+            + ("" if chosen else ", or run cerebro serve --once at a terminal, or run cerebro serve --once --yes"))
 
 
 def rest_lines(workspace: Cerebro, rest: list[str], more: bool = True) -> list[str]:
@@ -1284,7 +1318,7 @@ class by_hand:
     def __init__(self, workspace: Cerebro, agent: Agent, say: Callable[[str], None] | None = None):
         self.workspace, self.agent = workspace, agent
         self.say = say or (lambda line: None)
-        self.runs: list[str] = []
+        self.runs: list[Run] = []
 
     def __enter__(self) -> Callable[[Any], None]:
         session = begin(self.workspace) or _state(self.workspace)
@@ -1299,12 +1333,14 @@ class by_hand:
         if session is not None and self.agent.id in (session.get("cut") or []):
             session["cut"] = [id for id in session["cut"] if id != self.agent.id]
             _save(self.workspace, session)
-        return lambda run: self.runs.append(run.id) if run is not None and run.id else None
+        return lambda run: self.runs.append(run) if run is not None and run.id else None
 
     def __exit__(self, *_: object) -> None:
         session = _state(self.workspace)
         if session is not None and session.get("status") != "done" and self.runs:
-            session["runs"] = [*session.get("runs", []), *self.runs]
+            session["runs"] = [*session.get("runs", []), *(run.id for run in self.runs)]
+            if (listed := (session.get("lists") or {}).get(self.agent.id)) and self.runs[-1].status == "done":
+                listed.update(state="proposed", note="")  # the list no longer says it did not finish
             _save(self.workspace, session)
 
 

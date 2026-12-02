@@ -148,7 +148,7 @@ from .records import (
     was_retracted,
 )
 from .rendered import descriptions
-from .run import WROTE_NOTHING, Run
+from .run import WROTE_NOTHING, Run, budget_key
 from .source import read_source, span
 from .store import Store, own_key, update_state
 from .window import Span, inside, utc_text
@@ -732,11 +732,6 @@ def failing(workspace: Cerebro, id: str) -> bool:
     return bool(kept) and not kept.get("stopped") and not kept.get("spent")
 
 
-def _budget_key(run: Run) -> str:
-    """The key of an agent file's `budget:` that a run which stopped at its budget ran into."""
-    return "budget.tool_calls" if "tool_calls" in run.note else "budget.tokens_per_run"
-
-
 # -- leases: one process runs an agent at a time -------------------------------------------------------------------
 
 
@@ -1289,10 +1284,14 @@ def _curate_due(workspace: Cerebro, due: list[tuple[Agent, str | None]], result:
         # a run the runtime gave back as failed, a server error, a timeout or a dropped connection, fails as a raise does
         why = f"{type(error).__name__}: {error}" if error is not None else (run.note or "its run failed") if (
             broke and run is not None) else ""
-        if error is not None and _paused(workspace, "compilation", result, error):
+        capped = run is not None and run.status == "budget spent" and budget_key(run) == "budget.compilation_daily_usd" \
+            and not any(getattr(curated, kind) for kind in DECIDED)  # the day's cap stopped it with nothing decided
+        if (error is not None or capped) and _paused(workspace, "compilation", result, error):
             why = "waits for the daily cap"
             result.waiting_runs.append(agent.id)
-            result.held[agent.id] = str(error)  # no failure: a first run reads it here as a curator that did not finish
+            result.runs += [run] if run is not None else []
+            # no failure: a first run reads it here as a curator that did not finish
+            result.held[agent.id] = str(error) if error is not None else run.note  # type: ignore[union-attr]
             result.tell(f"ran       {agent.id}: {why}, for the next pass")
             result.step("agents", "end", agent.id, mark="skipped", text=why)
             continue  # its heartbeat stands, so it is due again on the next pass
@@ -1321,6 +1320,9 @@ def _again(workspace: Cerebro, agent: Agent, curated: Any) -> None:
         workspace.store.set_state(f"heartbeat:{agent.id}", asdict(replace(beat, again=again)))
 
 
+DECIDED = ("admitted", "archived", "merged", "split", "edited", "carried", "proposed")  # what a curator's run decides
+
+
 def _settle_curated(workspace: Cerebro, agent: Agent, curated: Any, why: str, result: PassResult) -> str:
     """Say how a curator's run ended and keep it on `result`: failed for `why`, as it raised and left no `curated` or
     its run ended in an error, skipped, or what it decided and cost. Gives the budget key of a run that stopped at its
@@ -1340,12 +1342,11 @@ def _settle_curated(workspace: Cerebro, agent: Agent, curated: Any, why: str, re
         result.skipped[agent.id] = "nothing it reads has moved since its last run"
         result.due.pop(agent.id, None)
         return ""
-    kinds = [kind for kind in ("admitted", "archived", "merged", "split", "edited", "carried", "proposed")
-             if getattr(curated, kind)]
+    kinds = [kind for kind in DECIDED if getattr(curated, kind)]
     did = ", ".join(f"{kind.replace('carried', 'carried out')} {len(getattr(curated, kind))}" for kind in kinds)
     runs, said, stopped = ([curated.run] if curated.run is not None else []), did or "changed nothing", ""
     if not did and curated.run is not None and curated.run.status == "budget spent":  # a run that ran
-        stopped = _budget_key(curated.run)
+        stopped = budget_key(curated.run)
         said = (f"stopped at its budget for {agent.target} collection with nothing decided, after reading "
                 f"{curated.read} {'item' if curated.read == 1 else 'items'} of its evidence: raise {stopped} "
                 f"in agents/{agent.id}.md")
@@ -2327,7 +2328,7 @@ def _settle_ran(workspace: Cerebro, turn: _Turn, article: str, compiled: Any, re
     if run is not None:  # a stop at its budget with nothing landed waits, as a failed run does in compile, a part's too
         stopped = next((one for one in [run, *compiled.runs] if one.id and one.status == "budget spent"
                         and (not one.result or compiled.article is None)), None)  # one the day's cap refused has no id
-        _waited(workspace, agent, article, spent=_budget_key(stopped) if stopped is not None else "")
+        _waited(workspace, agent, article, spent=budget_key(stopped) if stopped is not None else "")
     result.runs += compiled.runs or ([run] if run is not None else [])
     if compiled.article is not None or shown is not None and shown.status == WROTE_NOTHING:
         turn.wrote.append(article)  # its clock moves; a failed run keeps it

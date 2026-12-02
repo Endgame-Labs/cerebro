@@ -3557,16 +3557,21 @@ def _checklist(pile: Any) -> Any:
     """The checkbox list, at a terminal that takes raw keys: the choices once Enter is pressed, or None for Escape.
     Where the terminal refuses raw keys, or NO_COLOR asks for plain text, or the list holds no row, the plain list
     and its accept line stand in. The widget and Textual load here, only when a list is drawn."""
-    from .first_run import lines
+    from .first_run import lines, said_lines
 
     if pile.rows():
         from .checklist import NoRawKeys
         from .first_run_list import draw
 
         try:
-            return draw(pile)
+            got = draw(pile)
         except NoRawKeys:
             pass
+        else:
+            if said := said_lines(pile):
+                for line in ["What the curators left out:", *(f"  {line}" for line in said)]:
+                    _echo(line)
+            return got
     for line in lines(pile):
         _echo(line)
     return _accept_line(pile)
@@ -3722,7 +3727,7 @@ def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[
 @main.command()
 @_root_option
 @click.option("--once", is_flag=True, help="Run one pass, then exit.")
-@click.option("--yes", is_flag=True, help="On a first run, approve what its list ticks, and ask "
+@click.option("--yes", is_flag=True, help="With --once, on a first run, approve what its list ticks, and ask "
               "nothing: the rest wait for cerebro review.")
 @click.option("--plain", is_flag=True, help="Print plain lines with no redraw: a pass's progress as a line per step, "
               "and a first run's list as plain lines that ask to accept or quit.")
@@ -3755,6 +3760,8 @@ def serve(root: Path | None, once: bool, port: int | None, host: str | None, all
                 _echo(f"workspace {workspace.root}", cap=None)
             _serve_once(workspace, yes, plain, under_init)
         return
+    if yes:
+        raise click.ClickException("--yes acts on the first run's list only with --once: run cerebro serve --once --yes")
     early = _settings_first(root)
     taken = [_port_first(early, host, port, allowed, origins)] if early is not None else []
     try:

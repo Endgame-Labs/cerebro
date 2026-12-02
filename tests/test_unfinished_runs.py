@@ -438,3 +438,28 @@ def test_one_article_by_hand_whose_run_spent_its_own_budget_says_it_as_a_pass_do
             f"{{ tokens_per_run, tool_calls }} in agents/{who}.md sets it: the run holds 41000 tokens, its budget of "
             "40000, and it handed in nothing before then, so nothing lands")
     assert ran.exit_code == 1 and ran.output.splitlines() == [said], ran.output
+
+
+def test_an_article_whose_parts_the_daily_cap_stopped_names_the_cap_not_their_own_budget(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+
+    class Capped(Logged):  # both parts start, then the cap is crossed under them, and each says so as a run does
+        both = threading.Barrier(2)
+
+        def run(self, agent: Any, evidence: Any, tools: Any, budget: Any) -> Any:
+            if agent.target != "things/a" or agent.id not in (RISKS, PEOPLE):
+                return super().run(agent, evidence, tools, budget)
+            if self.both.wait(timeout=10) == 0:
+                self.space.spent(self.space.clock.at.isoformat().replace("+00:00", "Z"), "compilation", 60.0)
+            self.both.wait(timeout=10)
+            return Run("run_cap", agent.id, agent.target, "budget spent", note=(
+                "compilation spent $60.00 of its $50 cap on 2026-11-19 (UTC): its model calls wait for 00:00 UTC, or "
+                "raise budget.compilation_daily_usd, and it handed in nothing before then, so nothing lands"))
+
+    space = composed(tmp_path)
+    space.clock.at = DAY + timedelta(hours=1)
+    monkeypatch.setattr(space, "open", opener(space, Capped(space)))
+    space.cli(monkeypatch, "agents", "run", COMPOSER)
+    [line] = [line for line in space.cli(monkeypatch, "status").output.splitlines() if line.startswith(f"ran       {COMPOSER}:")]
+    assert "the daily compilation budget stopped a subagent's run before it handed in text" in line, line

@@ -157,3 +157,19 @@ def test_a_row_ticked_on_its_own_stays_alone_and_unticking_a_row_unticks_what_si
     model._set([of.index(cedar)], True)
     model._set([of.index(cedar)], False)
     assert not any(model.checked)
+
+
+def test_the_collections_under_an_article_sit_right_under_it_and_a_blank_line_opens_the_next_article() -> None:
+    from cerebro.checklist import Model
+    from cerebro.first_run_list import checklist
+
+    rows = [Row("p_1", "things/curator", "things", "Cedar", path="things/cedar"),
+            Row("p_2", "things/curator", "things", "Birch", path="things/birch"),
+            Row("p_3", "parts/curator", "parts", "Beam", path="parts/beam", linked=["things/cedar"]),
+            Row("p_4", "parts/curator", "bits", "Peg", path="bits/peg", linked=["things/cedar"]),
+            Row("p_5", "parts/curator", "parts", "Post", path="parts/post", linked=["things/birch"])]
+    pile = Pile([Listed("things/curator", "things", rows)], groups=tree([plain([row])[0] for row in rows], {}, {}))
+    drawn = [line.strip() for line in Model(checklist(pile)[0]).render(80, 40, cursor=False)]
+    start = next(i for i, line in enumerate(drawn) if "Cedar" in line)
+    assert [line.split("  ")[0] for line in drawn[start:start + 5]] == [
+        "[ ] Cedar", "[ ] ▸ Bits (1)", "[ ] ▸ Parts (1)", "", "[ ] Birch"]

@@ -146,6 +146,14 @@ class Run:
     refused: list[str] = field(default_factory=list)
 
 
+def budget_key(run: Run) -> str:
+    """The setting a run that stopped at a budget ran into, as its note names it: the daily compilation budget, or
+    its agent file's `budget:` key."""
+    if "budget.compilation_daily_usd" in run.note:
+        return "budget.compilation_daily_usd"
+    return "budget.tool_calls" if "tool_calls" in run.note else "budget.tokens_per_run"
+
+
 class AgentRun:
     """The seam an agent loop implements."""
 
@@ -451,6 +459,9 @@ DECIDED_EMPTY = "it ended with an empty reply"  # a curator's, which hands in no
 FAILED_AFTER = "it failed after its first hand-in"  # then why, in brackets, and what of it lands
 OUTPUT_RETRIES = "Exceeded maximum output retries"  # the library's words, and the gate's, for hand-ins asked for again
 MALFORMED = "its hand-in was malformed, also after the turn that asked for it again"  # those words, plain
+TOOL_RETRIES = re.compile(r"Tool '([^']+)' exceeded max retries")  # the library's words, for a tool's calls refused
+BAD_CALL = "stopped after a bad call to "  # then the tool: those words, plain
+REQUESTS = "stopped after {} requests without finishing"  # the request limit's words, plain
 REFUSED_CALL = "the provider refused the call, for its key, for payment due or for a spend limit"
 
 
@@ -1452,7 +1463,7 @@ class PydanticRun(AgentRun):
                                          max_retries=again),
                               ToolOutput(nothing, name=NOTHING, description=said[NOTHING]), TextOutput(spoke)]
         provided = _provided(model, self.key, route, tries)
-        loop = pydantic_ai.Agent(provided, instructions=told, retries={"output": again},
+        loop = pydantic_ai.Agent(provided, instructions=told, retries={"tools": 3, "output": again},
                                  output_type=outputs if writes else str, end_strategy="exhaustive",
                                  capabilities=[_guarded(room, takes, asked, self.masks, name)],
                                  tools=[_bounded(tool, room, self.masks) for tool in tools])
@@ -1488,6 +1499,9 @@ class PydanticRun(AgentRun):
             except RoundCut as error:  # its meter's cap was reached: stopped, keeping what it spent
                 result.status, result.note = "cut", str(error)
             except (UsageLimitExceeded, _OverBudget, BudgetSpent) as error:  # its own budget, or the day's cap
+                looped = isinstance(error, UsageLimitExceeded) and limits.request_limit is not None and sum(
+                    isinstance(m, ModelResponse) for m in messages) >= limits.request_limit
+                why = REQUESTS.format(limits.request_limit) if looped else str(error)
                 answer = next((m for m in reversed(messages) if isinstance(m, ModelResponse)), None)
                 plain = isinstance(error, (_OverBudget, BudgetSpent)) and writes and answer is not None \
                     and not _calls(answer) \
@@ -1495,9 +1509,11 @@ class PydanticRun(AgentRun):
                 if plain:  # the budget stopped the ask to hand in, after a reply in plain text
                     takes.ended(result, self._mask())
                 if not plain or result.status == "failed":  # with nothing to land, the budget is why
-                    takes.spent(result, str(error))
+                    takes.spent(result, why)
                 elif result.status == WROTE_NOTHING and takes.agent.role == "subagent":  # its part stands
-                    result.note = str(error) + takes.kept(result)
+                    result.note = why + takes.kept(result)
+                if looped and not writes:  # a curator that kept asking did not finish
+                    result.status = "failed"
             except Exception as error:  # noqa: BLE001 - any model or loop error ends the run, and what it spent counts
                 self._failed(result, error)
                 spent = isinstance(error, ModelQuotaExceededError)
@@ -1518,6 +1534,8 @@ class PydanticRun(AgentRun):
             result.usage.input_tokens += room.held
         if result.status == "failed" and OUTPUT_RETRIES in result.note:  # the library's words, in plain ones
             result.note = MALFORMED
+        elif result.status == "failed" and (bad := TOOL_RETRIES.search(result.note)):
+            result.note = BAD_CALL + bad[1]
         if result.status not in ("done", WROTE_NOTHING, "budget spent") and takes.held is not None:
             if result.status in ("failed", "refused"):  # why it failed stays
                 why = f"{REFUSED_CALL}: {result.note}" if result.status == "refused" else result.note

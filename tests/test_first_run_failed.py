@@ -89,7 +89,25 @@ def test_some_curators_failed_and_some_proposed_the_list_goes_on_and_each_failur
         out = run(workspace, choose=Choices.starter, say=lambda line: None)
         assert out is not None and not out.failed and out.result is not None
         assert workspace.store.state(KEY)["status"] == "done" and workspace.store.article("things/alder-works") is not None
-        assert "Discovery for parts collection did not finish: RuntimeError: the provider is down" in out.lines
+        assert "Discovery for parts collection did not finish: because the provider is down" in out.lines
+        assert "parts: the curator stopped because the provider is down: run cerebro agents run parts/curator to try " \
+            "again" in lines(out.pile)
+
+
+@pytest.mark.parametrize(("raised", "said"), [
+    ("overloaded", "parts: the curator stopped because the provider was overloaded: run cerebro agents run parts/curator"),
+    ("long", "parts: the curator stopped because word word")])
+def test_a_curator_that_failed_on_the_list_says_why_in_plain_words_cut_short(tmp_path: Path, raised: str,
+                                                                             said: str) -> None:
+    from pydantic_ai.exceptions import ModelOverloadedError
+
+    why = ModelOverloadedError("glm", "{\"type\": \"overloaded_error\"}") if raised == "overloaded" else \
+        RuntimeError("word " * 200)
+    script = Failing({"parts/curator"}, why, {"things/curator": [by_record("T1")]})
+    with open_it(lay_out_workspace(tmp_path), script) as workspace:
+        out = run(workspace, choose=None, say=lambda line: None)
+    [line] = [line for line in lines(out.pile) if line.startswith("parts: ")]
+    assert line.startswith(said) and "overloaded_error" not in line and len(line) < 320, line
 
 
 def test_a_failure_or_an_articles_title_kept_before_its_value_was_saved_as_a_secret_is_masked_on_the_list(
@@ -104,8 +122,8 @@ def test_a_failure_or_an_articles_title_kept_before_its_value_was_saved_as_a_sec
         workspace.store.create(Identity("things/thing-x", "things", f"Thing {VALUE}"))
         secrets.set("vault", VALUE)  # never read here
         out = run(workspace, choose=Choices.starter, say=lambda line: None)
-    assert out is not None and "Discovery for parts collection did not finish: RuntimeError: the provider said " \
-        "[secret]" in out.lines
+    assert out is not None and "Discovery for parts collection did not finish: because the provider said [secret]" \
+        in out.lines
     assert not any(VALUE in line for line in [*lines(out.pile), *out.lines])
 
 
@@ -145,3 +163,34 @@ def test_serve_once_with_a_failure_that_names_no_command_ends_naming_serve_once(
     done = CliRunner().invoke(main, ["serve", "--once", "--yes", "--workspace", str(root)])
     assert done.exit_code == 1, done.output
     assert done.output.splitlines()[-1].endswith("Failed. Run: cerebro serve --once")
+
+
+def test_a_curator_stopped_by_a_bad_call_says_the_command_to_try_again_and_that_command_clears_the_line(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from dataclasses import replace
+
+    from click.testing import CliRunner
+
+    from cerebro import cli
+    from cerebro.cli import main
+    from cerebro.first_run import LocalApproval
+
+    class BadCall(Script):
+        def run(self, agent, evidence, tools, budget):  # type: ignore[no-untyped-def]
+            done = super().run(agent, evidence, tools, budget)
+            tries = self.ran.count(agent.id) if agent.id == "parts/curator" else 0
+            return replace(done, status="failed", note="stopped after a bad call to admit") if tries == 1 else \
+                replace(done, status="refused", note="the provider refused the call") if tries == 2 else done
+
+    root = lay_out_workspace(tmp_path)
+    script = BadCall({"things/curator": [by_record("T1")], "parts/curator": []})
+    told = "parts: the curator stopped after a bad call to admit: run cerebro agents run parts/curator to try again"
+    with open_it(root, script) as workspace:
+        run(workspace, choose=None, say=lambda line: None)
+        assert told in lines(LocalApproval(workspace).pile())
+    monkeypatch.setattr(cli, "open_workspace", lambda root: open_it(root, script))
+    for exit_code, kept in ((1, True), (0, False)):  # a run refused keeps the line, and one that is done clears it
+        assert CliRunner().invoke(main, ["agents", "run", "parts/curator", "--workspace", str(root)]).exit_code == \
+            exit_code
+        with open_it(root, script) as workspace:
+            assert (told in lines(LocalApproval(workspace).pile())) is kept
