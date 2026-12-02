@@ -30,7 +30,7 @@ from .models import PROVIDERS, advice_for
 from .secrets import SecretsError, check_name
 from .shown import shown
 
-__all__ = ["NO_KEY", "SETTINGS_KEYS", "STOP", "Gateway", "ProvidersError", "Route", "calls_go_to", "read_providers",
+__all__ = ["HOSTED", "NO_KEY", "SETTINGS_KEYS", "STOP", "Gateway", "ProvidersError", "Route", "calls_go_to", "read_providers",
            "route_lines"]
 
 NO_KEY = "unused"  # the key sent through a gateway that holds the provider's key itself
@@ -40,8 +40,9 @@ EXAMPLE = "http://gateway.example.internal:8769"
 PLACES = ("call", "agent", "run")
 TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")  # a header name, as HTTP spells one
 LINE = re.compile(r"[\t\x20-\x7e]*")  # a header's value as every HTTP client sends it: one line of ASCII
+HOSTED = [name for name, p in PROVIDERS.items() if not p.program]  # a subscription's calls go to its program, not a host
 SETTINGS_KEYS = {"providers": {"base_url": None, "headers": None,
-                               **{name: {"base_url": None, "headers": None} for name in PROVIDERS}}}
+                               **{name: {"base_url": None, "headers": None} for name in HOSTED}}}
 
 
 class ProvidersError(CerebroError, ValueError):
@@ -174,7 +175,7 @@ def calls_go_to(settings: Mapping[str, Any]) -> dict[str, list[str]]:
     if not isinstance(block, dict):
         return {}
     out: dict[str, list[str]] = {}
-    for name in PROVIDERS:
+    for name in HOSTED:
         own = block.get(name)
         url = own.get("base_url") if isinstance(own, dict) and own.get("base_url") is not None else block.get("base_url")
         if url is not None:
@@ -200,7 +201,7 @@ def read_providers(settings: Mapping[str, Any]) -> dict[str, Route]:
     base = _base(block.get("base_url"), "providers.base_url")
     shared = _headers(block.get("headers"), "providers.headers")
     routes = {}
-    for name in PROVIDERS:
+    for name in HOSTED:
         own = block.get(name)
         if own is not None and not isinstance(own, dict):
             raise ProvidersError(f"settings.yaml providers.{name} is not a map: write base_url or headers under it")

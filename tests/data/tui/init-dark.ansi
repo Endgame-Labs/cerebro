@@ -38,6 +38,8 @@ Time zone [Europe/Berlin]:
 [38;2;57;154;255m>[0m [1mfireworks[0m
   openai
   anthropic
+  claude-code
+  codex
 
   Done
 
