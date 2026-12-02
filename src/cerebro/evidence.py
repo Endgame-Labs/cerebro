@@ -376,7 +376,7 @@ def _item(thing: Any) -> Item:
 def _front(article: Article) -> dict[str, Any]:
     """An article's fields as a run reads them, but those every compile moves: the system's value of each protected
     field, never a writer's value of it, as `article.fields` gives them, and its status once it is out of the working
-    set, as its copy shows it, so an archive moves the digest of each run that reads it, as a merge does."""
+    set, as a `read` gives it, so an archive moves the digest of each run that reads it, as a merge does."""
     front = {name: prop.value for name, prop in fields(article).items() if name not in UNSTAMPED}
     return front if article.identity.status == "active" else {"status": article.identity.status, **front}
 
