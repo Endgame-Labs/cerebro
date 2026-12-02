@@ -817,6 +817,7 @@ def test_the_lines_said_of_work_a_daily_cap_kept_from_starting_say_no_section_br
     seen += waits.cli(monkeypatch, "agents", "run", "things/curator", "--approve-overage").output.splitlines()
     seen += waits.cli(monkeypatch, "compile", "--dry-run", "--approve-overage").output.splitlines()
     seen += waits.cli(monkeypatch, "agents", "run", "things/article", "--approve-overage").output.splitlines()
+    seen += waits.cli(monkeypatch, "compile", "--article", "things", "--approve-overage").output.splitlines()
     said: list[str] = []
     monkeypatch.setattr(cli, "_echo", lambda message="", **kw: said.append(str(message)))
     workspace = waits.open()
@@ -830,7 +831,8 @@ def test_the_lines_said_of_work_a_daily_cap_kept_from_starting_say_no_section_br
                      "approve this run's overage with --approve-overage"), "Daily budgets reset at",
                     "so model calls resume", "--approve-overage approves a writer's run, and things/curator is a curator",
                     "--approve-overage approves the run --article names",
-                    "--approve-overage approves one named article's run: give the article"):
+                    "--approve-overage approves one named article's run: give the article",
+                    "--approve-overage approves one named article's run: give one article"):
         assert any(wording in line for line in seen), (wording, seen)
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 

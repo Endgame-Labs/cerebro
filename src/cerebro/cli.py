@@ -1755,8 +1755,8 @@ def archive(articles: tuple[str, ...], root: Path | None) -> None:
               help="Print what compile --article would do on the one named, or with no --article what the next pass, "
                    "serve --once, would run, and run and write nothing.")
 @click.option("--approve-overage", "approve_overage", is_flag=True,
-              help="Approve the run --article names past today's compilation budget. Each agent still stops at its "
-                   "own budget.")
+              help="Approve the run on the one article --article names past today's compilation budget. It still "
+                   "stops at its agent's own budget.")
 @_refusing
 def compile(article: str | None, root: Path | None, dry_run: bool, approve_overage: bool) -> None:
     """Rebuild one article now, every part of it, whether or not what it reads moved, or each article of a collection.
@@ -1771,6 +1771,8 @@ def compile(article: str | None, root: Path | None, dry_run: bool, approve_overa
             if article and (why := _out_of_working_set(workspace, article)):
                 _echo(f"Nothing to run. {why}.")  # as compile --article says it
                 return
+            if approve_overage:
+                _one_article(preview.chosen(workspace, workspace.lookup, article or ""), article or "")
             refused, report = _refused_files(workspace, lambda: preview.stale(workspace, article or ""), said=not article)
         for line in preview.stale_lines(report):
             _echo(line)
@@ -1783,6 +1785,8 @@ def compile(article: str | None, root: Path | None, dry_run: bool, approve_overa
             _echo(f"Nothing to run. {why}.")  # said before a key is asked for, since no model would run
             return
         refused, picked = _refused_files(workspace, lambda: preview.chosen(workspace, workspace.lookup, article))
+        if approve_overage:
+            _one_article(picked, article)
         for agent, _ in picked.jobs:  # a missing key refuses the whole command in one line, before any run
             workspace.need_key(agent)
         counts = dict.fromkeys(("written", "ran", "fresh", "failed", "waiting", "alone"), 0)
@@ -1823,6 +1827,13 @@ def compile(article: str | None, root: Path | None, dry_run: bool, approve_overa
         _failed_runs(counts["failed"], len(refused))
         if capped and not paid:  # nothing was done: the cap is the fix, and the command failed
             raise SystemExit(1)
+
+
+def _one_article(picked: Any, named: str) -> None:
+    """Refuse `--approve-overage` on a compile that names more than one article: it approves one run each time."""
+    if sum(len(articles) for _, articles in picked.jobs) > 1:
+        raise click.UsageError("--approve-overage approves one named article's run: give one article, as cerebro "
+                               f"compile --article {named.removeprefix('articles/').strip('/')}/<name> --approve-overage")
 
 
 def _out_of_working_set(workspace: Cerebro, named: str) -> str:

@@ -512,16 +512,19 @@ NAMED = (": the daily compilation budget is spent: raise budget.compilation_dail
          "with --approve-overage")  # why a run a caller named waits at the cap
 
 
-@pytest.mark.parametrize("command", [("agents", "run", "things/article", "things/a"),
-                                     ("compile", "--article", "things/a")])
+@pytest.mark.parametrize(("command", "whole"), [
+    (("agents", "run", "things/article", "things/a"), ("agents", "run", "things/article")),
+    (("compile", "--article", "things/a"), ("compile", "--article", "things"))])
 def test_a_named_run_past_the_spent_daily_budget_runs_only_with_approve_overage(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: tuple[str, ...]) -> None:
-    """Without the flag the run is refused, and its line names the flag. With it, the run starts past the cap, and
-    `status` counts it waiting no more."""
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: tuple[str, ...], whole: tuple[str, ...]) -> None:
+    """Without the flag the run is refused, and its line names the flag. The flag approves one named article's run, so
+    a whole collection is refused. With it, the run starts past the cap, and `status` counts it waiting no more."""
     space = collection(tmp_path, ("a", "b"))
     run = Logged(space)
     monkeypatch.setattr(space, "open", opener(space, run))
     space.spent("2026-11-19T00:05:00Z", "compilation", 60.0)
+    many = space.cli(monkeypatch, *whole, "--approve-overage")
+    assert many.exit_code == 2 and "--approve-overage approves one named article's run: give " in many.output, many.output
     refused = space.cli(monkeypatch, *command)
     assert refused.exit_code == 1 and run.day() == {}, refused.output
     assert [line for line in refused.output.splitlines() if line.startswith("waiting  things/a")
@@ -884,9 +887,6 @@ def test_a_run_by_hand_the_cap_cut_short_lands_nothing_and_finishes_in_its_perio
     assert ran.exit_code == 0 and f"waiting  things/a{NAMED}" in ran.output.splitlines()
     assert "next pass" not in ran.output, ran.output
     if word == "manual":  # the flag approves one named article's run at a time
-        whole = space.cli(monkeypatch, "agents", "run", "things/article", "--approve-overage")
-        assert whole.exit_code == 2 and "--approve-overage approves one named article's run: give the article, as " \
-            "cerebro agents run things/article <article> --approve-overage" in whole.output, whole.output
         for name in "ab":
             assert space.cli(monkeypatch, "agents", "run", "things/article", f"things/{name}", "--approve-overage"
                              ).exit_code == 0
