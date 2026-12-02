@@ -348,9 +348,9 @@ class Session:
             pass
 
 
-def gmail_login(address: str, password: str, *, connect: Callable[..., Any] = imaplib.IMAP4_SSL) -> Callable[[], Any]:
-    """A function that opens a logged-in session to Gmail's IMAP over TLS for one login. The caller owns the login:
-    this module reads no password from anywhere. A refused login raises `GmailError` without the password."""
+def gmail_login(address: str, password: str, *, connect: Callable[[str], Any]) -> Callable[[], Any]:
+    """A function that opens a logged-in session to Gmail's IMAP for one login, over the connection `connect` opens to
+    a host. The caller owns the login: this module reads no password from anywhere. A refused login raises `GmailError` without the password."""
 
     def open_session() -> Any:
         imap = connect(GMAIL_HOST)

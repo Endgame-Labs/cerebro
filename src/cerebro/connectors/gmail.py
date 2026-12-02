@@ -34,6 +34,7 @@ import binascii
 import hashlib
 import imaplib
 import json
+import ssl
 import zlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
@@ -142,7 +143,8 @@ CONNECTING = Connecting(
 
 
 def _imap_open(host: str) -> imaplib.IMAP4_SSL:
-    return imaplib.IMAP4_SSL(host, timeout=IMAP_TIMEOUT)
+    # imaplib checks no certificate and no host name unless it is handed a context that does
+    return imaplib.IMAP4_SSL(host, ssl_context=ssl.create_default_context(), timeout=IMAP_TIMEOUT)
 
 
 class GmailConnector(Connector):
