@@ -342,6 +342,7 @@ def test_a_runs_own_lines_on_its_hand_in_and_its_room_say_no_section_brain_or_pa
         REFUSED_CALL,
         SPENT_NOTHING,
         TOOK_REPLY,
+        UNCOUNTED,
         WRITES,
         WROTE_NOTHING,
         _Room,
@@ -357,7 +358,7 @@ def test_a_runs_own_lines_on_its_hand_in_and_its_room_say_no_section_brain_or_pa
     step = _compiled_step(SimpleNamespace(id="things/article"), ran)["text"]
     told = _compiled_line(SimpleNamespace(), "things/article", ran)
     lines = [WRITES, TOOK_REPLY, HANDED_NOTHING, SPENT_NOTHING, CUT_NOTHING, CUT_LATER, DECIDED_CUT, REFUSED_CALL, step,
-             told, DECIDE_NOTE, floor, NO_ROOM, NO_CALLS, NO_ROOM_DECIDING, NO_CALLS_DECIDING, *tools,
+             told, DECIDE_NOTE, floor, NO_ROOM, NO_CALLS, NO_ROOM_DECIDING, NO_CALLS_DECIDING, UNCOUNTED, *tools,
              *_told(SimpleNamespace(role="curator")).values()]  # type: ignore[arg-type]
     assert all(tools) and not [line for line in lines if words.search(line) or WORDS.search(line)]
     assert "admit or reject" in floor and "(writing $" in told

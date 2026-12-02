@@ -777,8 +777,8 @@ def _mapping(source: SourceFile) -> dict[str, _ObjectMap]:
     return found
 
 
-def _deal_settings(source: SourceFile) -> str:
-    """The currency of a deal whose record names none."""
+def _deal_settings(source: SourceFile) -> str | None:
+    """The currency `opportunities.default_currency` sets for a deal whose record and org name none, or None."""
     label = f"sources/{source.name}.yaml opportunities"
     raw = source.settings.get("opportunities")
     raw = {} if raw is None else raw
@@ -788,7 +788,9 @@ def _deal_settings(source: SourceFile) -> str:
         if key not in DEAL_SETTINGS:
             raise SourceError(f"{label}.{key} is not a key it reads: delete it, or fix its spelling "
                               f"(default_currency)")
-    currency = str(raw.get("default_currency") or "USD").strip()
+    if not raw.get("default_currency"):
+        return None
+    currency = str(raw["default_currency"]).strip()
     if not re.fullmatch(r"[A-Z]{3}", currency):
         raise SourceError(f"{label}.default_currency {one_line(currency, 40)!r} is not a currency code: write three "
                           f"capital letters, such as USD")
@@ -964,10 +966,11 @@ class SalesforceConnector(Connector):
         self.page_size = max(1, page_size)
         self.notices: list[str] = []  # each handed out once: a pass names its source, and an answer names it with `_say`
         self.objects = _mapping(source)
-        self.currency = _deal_settings(source)
+        self.set_currency = _deal_settings(source)
+        self.currency = self.set_currency or "USD"  # the label of a deal that names no currency, this pass
         self.depth = replace(source.depth(), zone=zone)
         self.no_email = False
-        self.one_currency = False  # the org refused CurrencyIsoCode once, so it has one currency
+        self.one_currency = False  # the org refused CurrencyIsoCode this pass, so it has one currency
         self._limited: tuple[datetime, str] | None = None
         self._asked_org, self._asked_user = self.org, ""  # whose login the org was last asked with
         self._versions: dict[str, str] = {}
@@ -1138,13 +1141,15 @@ class SalesforceConnector(Connector):
                 self.currency = self._org_currency(session)
 
     def _org_currency(self, session: _Session) -> str:
-        """The one currency an org names, or `opportunities.default_currency` when it refuses to say, said once."""
+        """The one currency an org names, or `opportunities.default_currency` when it refuses to say, which is said
+        while that key is unset."""
         try:
             rows = self._query(session, "SELECT DefaultCurrencyIsoCode FROM Organization")
         except Refused as refused:
-            self.notices.append(f"the org refused to name its currency ({refused.code or refused.status}), so every "
-                                f"deal is labelled {self.currency}: if it uses another, set "
-                                f"opportunities.default_currency in sources/{self.name}.yaml")
+            if self.set_currency is None:
+                self.notices.append(f"the org refused to name its currency ({refused.code or refused.status}), so every "
+                                    f"deal is labelled {self.currency}: if it uses another, set "
+                                    f"opportunities.default_currency in sources/{self.name}.yaml")
             return self.currency
         return next((code for row in rows if (code := _text(row, "DefaultCurrencyIsoCode"))), self.currency)
 
@@ -1370,8 +1375,9 @@ class SalesforceConnector(Connector):
     def list(self, since: str | None = None) -> Listing:
         self._read = {}  # a row read ahead serves the pass that read it alone
         state = self._state(since)
-        if state.began is None:  # a pass begins: it reads the login the CLI holds now
+        if state.began is None:  # a pass begins: it reads the login the CLI holds now, and asks the org's currency
             self._kept = None
+            self.one_currency, self.currency = False, self.set_currency or "USD"
         session = self._session()
         handed = {str(a).strip() for a in self.admitted()}
         scope = sorted(_unique(id18(a) for a in handed))

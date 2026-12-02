@@ -973,25 +973,27 @@ def test_an_org_with_one_currency_labels_each_deal_with_the_currency_it_names_an
     org.refuse = lambda soql: ((400, "INVALID_FIELD", "No such column 'CurrencyIsoCode' on entity 'Opportunity'.")
                                if "CurrencyIsoCode" in soql and "Organization" not in soql else None)
     org.rows["Organization"][0]["DefaultCurrencyIsoCode"] = "EUR"
-    listed = every_page(make(org))  # no default_currency set: it would say USD
-    assert {r.fields["currency"] for r in listed.records if r.id.startswith("006")} == {"EUR"}
-    assert listed.notices == []
-    org.queries.clear()
-    later = make(org)  # the next pass of another process
-    assert every_page(later, listed.cursor).notices == [] and later.get(RENEWAL).fields["currency"] == "EUR"
-    assert any("CurrencyIsoCode" in q for q in org.queries)  # asked again, as an org may take on more currencies
-
-
-def test_an_org_that_refuses_to_name_its_currency_labels_deals_with_the_setting_and_says_so_once(
-        org: FakeOrg) -> None:
-    org.refuse = lambda soql: ((400, "INVALID_FIELD", "No such column 'CurrencyIsoCode' on entity 'Opportunity'.")
-                               if "CurrencyIsoCode" in soql else None)
-    serving = make(org, source=salesforce_source(opportunities={"default_currency": "EUR"}))
+    serving = make(org)  # no default_currency set: it would say USD
     listed = every_page(serving)
     assert {r.fields["currency"] for r in listed.records if r.id.startswith("006")} == {"EUR"}
-    assert listed.notices == [("the org refused to name its currency (INVALID_FIELD), so every deal is labelled EUR: "
-                               "if it uses another, set opportunities.default_currency in sources/crm.yaml")]
-    assert every_page(serving, listed.cursor).notices == []  # the next pass of the same serve
+    assert listed.notices == []
+    org.rows["Organization"][0]["DefaultCurrencyIsoCode"] = "GBP"  # the org changes its currency
+    again = every_page(serving, listed.cursor)  # the next pass of the same serve asks again
+    assert {r.fields["currency"] for r in again.records if r.id.startswith("006")} == {"GBP"}
+    org.refuse = lambda soql: None  # the org takes on more currencies: each deal names its own
+    third = every_page(serving, again.cursor)
+    assert {r.fields["currency"] for r in third.records if r.id.startswith("006")} == {"USD"} and not third.notices
+
+
+def test_an_org_that_refuses_to_name_its_currency_says_so_until_default_currency_is_set(org: FakeOrg) -> None:
+    org.refuse = lambda soql: ((400, "INVALID_FIELD", "No such column 'CurrencyIsoCode' on entity 'Opportunity'.")
+                               if "CurrencyIsoCode" in soql else None)
+    unset = every_page(make(org))
+    assert {r.fields["currency"] for r in unset.records if r.id.startswith("006")} == {"USD"}
+    assert unset.notices == [("the org refused to name its currency (INVALID_FIELD), so every deal is labelled USD: "
+                              "if it uses another, set opportunities.default_currency in sources/crm.yaml")]
+    named = every_page(make(org, source=salesforce_source(opportunities={"default_currency": "EUR"})))
+    assert {r.fields["currency"] for r in named.records if r.id.startswith("006")} == {"EUR"} and not named.notices
 
 
 def test_any_other_refusal_of_a_deal_query_is_not_taken_for_one_currency(org: FakeOrg) -> None:
