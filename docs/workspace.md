@@ -63,6 +63,8 @@ Pick one provider when you make the workspace, and every job runs on it:
 cerebro init team-wiki --provider anthropic --timezone UTC
 ```
 
+Pick it before the first read. Once a workspace holds facts, keep its extraction on the provider it has, or move it only among `anthropic`, `claude-code` and `codex`, which embed alike. Any other move makes every new record fail with `factoid failed: all input arrays must have the same shape`, so for that, make a new workspace with `cerebro init --provider` and connect its sources there.
+
 | `--provider` | What you need | Models `init` writes |
 |---|---|---|
 | `fireworks` (the default) | A Fireworks key and a Typesafe key | `glm-5p3-flash`, `jev-1.13.0`, `glm-5p3` |
