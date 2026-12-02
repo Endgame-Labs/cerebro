@@ -39,7 +39,7 @@ if TYPE_CHECKING:
     from .gateway import Route
 
 __all__ = ["CALL_SECONDS", "CliRewriter", "NotSignedIn", "PlanLimited", "ProgramError", "ProgramMissing", "ask",
-           "environment", "find", "override", "signed_in"]
+           "environment", "find", "signed_in"]
 
 CALL_SECONDS = 900  # a call is given up after this long: a long reply on a busy plan takes minutes
 BLOCKED = False  # set by `run.block_model_requests`, as tests need: no call starts a program
@@ -70,15 +70,12 @@ class PlanLimited(ProgramError):
     """The plan's usage limit is reached: no call succeeds until it resets."""
 
 
-def override(provider: str) -> str:
-    """The environment variable that names a provider's program by its full path, such as `CEREBRO_CLAUDE`."""
-    return f"CEREBRO_{PROVIDERS[provider].program.upper()}"
-
-
 def find(provider: str, environ: Mapping[str, str] | None = None) -> str:
-    """The full path of a provider's program: its `override` variable's, else the first on PATH or in `PLACES`."""
+    """The full path of a provider's program: the one `CEREBRO_<PROGRAM>` names, such as `CEREBRO_CLAUDE`, else the
+    first on PATH or in `PLACES`."""
     environ = os.environ if environ is None else environ
-    command, named = PROVIDERS[provider].program, override(provider)
+    command = PROVIDERS[provider].program
+    named = f"CEREBRO_{command.upper()}"
     given = environ.get(named, "").strip()
     if given:
         path = Path(given).expanduser()

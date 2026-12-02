@@ -225,16 +225,18 @@ def test_a_stop_of_serve_ends_a_plans_call_under_way_and_counts_it(
 def test_a_call_past_its_time_ends_every_process_its_program_started(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(subscription, "BLOCKED", False)
-    started = program(tmp_path, "codex", 'cat >/dev/null\n(sleep 1; echo late > "$HOME/late") &\nsleep 30\n')
+    started = program(tmp_path, "codex", 'cat >/dev/null\nsleep 30 &\necho $! > "$HOME/pid"\nwait\n')
     token = DEADLINE.set(time.monotonic() + 0.3)
-    began = time.monotonic()
     try:
         with pytest.raises(ProgramError, match="gave no reply"):
             ask(CODEX, "s", "p", environ={"HOME": str(tmp_path), "CEREBRO_CODEX": started})
     finally:
         DEADLINE.reset(token)
-    time.sleep(max(0.0, began + 1.6 - time.monotonic()))
-    assert not (tmp_path / "late").exists()
+    stat = Path(f"/proc/{(tmp_path / 'pid').read_text().strip()}/stat")
+    deadline = time.monotonic() + 5
+    while stat.exists() and stat.read_text().rsplit(")", 1)[1].split()[0] != "Z" and time.monotonic() < deadline:
+        time.sleep(0.05)  # the kill lands as the call ends: an ended process is gone, or a zombie no one reaped
+    assert not stat.exists() or stat.read_text().rsplit(")", 1)[1].split()[0] == "Z"
 
 
 def test_a_judges_requests_share_one_time_bound(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
