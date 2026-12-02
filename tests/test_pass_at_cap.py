@@ -590,6 +590,7 @@ def test_an_approved_run_asks_its_judges_nothing_past_the_cap_and_says_so(
     lines = ran.output.splitlines()
     assert ran.exit_code == 0 and judge.asked == [] and "wrote    things/a  articles/things/a.md" in lines, ran.output
     assert "grounding things/article on things/a: left 1 sentence unscored" in lines
+    assert "[^unscored-cap]: Not checked" in (space.root / "articles" / "things" / "a.md").read_text()
     assert [line for line in lines if line.startswith("note     past the daily compilation budget")], ran.output
 
 

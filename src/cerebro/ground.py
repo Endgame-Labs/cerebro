@@ -20,7 +20,8 @@ in brackets outside code that no line leads, while it can still revise. `marked`
 passage scored once keeps its scores, by its heading and its text, as does one `seed` hands back with the scores it
 was given, so neither is asked about again; each reader marks them by its own floor. One with a sentence unscored,
 or an id not found, is asked about once a run, and again in a later run or once the run finds more of its ids. With
-no decision model, past the cap, or once a call fails, a sentence is unscored, and `scores` says why.
+no decision model, past the cap, once a call fails twice, too large for one request or with no answer, a sentence is
+unscored: it lands with the `UNSCORED` mark of why, and `scores` says why too.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 from typing import Any
 
-from .article import MARK, UNSUPPORTED, Citation, atx
+from .article import MARK, UNSCORED, UNSUPPORTED, Citation, atx
 from .budget import BudgetSpent
 from .clean import PARSER, inert
 from .connector import masked_first
@@ -47,8 +48,10 @@ __all__ = ["CONTRACT", "FLOOR", "MARK", "SCALE", "UNSUPPORTED", "Editor", "Judge
            "split_sentences", "stated_on", "tallied", "unmarked"]
 
 FLOOR = 0.6  # `min_grounding` when neither the agent file nor settings.yaml sets one
-MARK_LINE = re.compile(rf"[ \t>]*{re.escape(MARK)}(?::.*)?[ \t]*\r?\n?")  # a block's mark, or a copy of its definition
-SPAN_OR_MARK = re.compile(r"(`+).*?(?<!`)\1(?!`)|" + re.escape(MARK))
+NO_MODEL, CAPPED, FAILED, TOO_LARGE, NO_ANSWER = UNSCORED  # the mark of each reason a sentence goes unscored
+MARKS = "|".join(re.escape(mark) for mark in (MARK, *UNSCORED))
+MARK_LINE = re.compile(rf"[ \t>]*(?:{MARKS})(?::.*)?[ \t]*\r?\n?")  # a block's mark, or a copy of its definition
+SPAN_OR_MARK = re.compile(r"(`+).*?(?<!`)\1(?!`)|" + MARKS)
 NUMBERED = re.compile(r"(?<!\\)\[(\d+)\](?![(\[])")  # a number in brackets, as [1], that no link holds
 LEADS = re.compile(r"[ >]*(?:(?:[-+*]|\d+[.)])[ \t]+)?\[(\d+)\]")  # a line it defines: `[1]: url`, or `- [1] a.md`
 # The judge's levels, lowest first, each with its value and what it means.
@@ -572,13 +575,14 @@ def _passages(text: str, first: str = "") -> list[_Passage]:
 
 @dataclass(frozen=True)
 class Verdict:
-    """One sentence as grounding read it: its words, its score from 0 to 1 or None when unscored, why, and whether it
-    lands marked as not fully backed."""
+    """One sentence as grounding read it: its words, its score from 0 to 1 or None when unscored, why, whether it
+    lands marked as not fully backed, and the mark it lands with, or "" for none."""
 
     sentence: str
     score: float | None
     reason: str
     weak: bool = False
+    mark: str = ""
 
 
 def _value(answer: Answer) -> tuple[float, str]:
@@ -594,20 +598,22 @@ def _value(answer: Answer) -> tuple[float, str]:
 
 
 class Judge:
-    """The decision model as an editor asks it, one request a passage, split while a request is too large. Once a
-    call is refused at the cap or fails it asks nothing more, and each sentence after it is unscored, saying why."""
+    """The decision model as an editor asks it, one request a passage, split while a request is too large. A call
+    that fails is asked once more. Once a call is refused or fails again it asks nothing more, and each sentence after
+    it is unscored, saying why."""
 
     def __init__(self, decider: Decider | None, article: str = "", context: str = "", today: str = ""):
         self.decider, self.article, self.context, self.today = decider, article, context, today
-        self.unscored = "unscored: no decision model is set"  # why a unit is unscored
+        self.unscored = (None, "unscored: no decision model is set", NO_MODEL)  # what an unscored unit gets
 
-    def score(self, heading: str, units: list[_Unit], found: Mapping[str, dict[str, Any]]) -> list[tuple[float | None, str]]:
-        """Each unit's score and reason, in order."""
-        out: list[tuple[float | None, str]] = [(None, self.unscored)] * len(units)
+    def score(self, heading: str, units: list[_Unit],
+              found: Mapping[str, dict[str, Any]]) -> list[tuple[float | None, str, str]]:
+        """Each unit's score, reason, and the mark of why it is unscored or "" when scored, in order."""
+        out: list[tuple[float | None, str, str]] = [self.unscored] * len(units)
 
         def send(lo: int, hi: int) -> None:
             if self.decider is None:
-                out[lo:hi] = [(None, self.unscored)] * (hi - lo)
+                out[lo:hi] = [self.unscored] * (hi - lo)
                 return
             cited = sorted({id for u in units[lo:hi] for id in u.cited})
             state: dict[str, Any] = {
@@ -624,23 +630,30 @@ class Judge:
             if self.today:
                 state["today"] = self.today
             questions = {f"s{n + 1}": Score.of(QUESTION.format(id=f"s{n + 1}"), LEVELS) for n in range(lo, hi)}
-            try:
-                decision = self.decider.decide(state, questions)
-            except DecisionTooLarge:
-                if hi - lo > 1:
-                    send(lo, (lo + hi) // 2)
-                    send((lo + hi) // 2, hi)
-                else:
-                    out[lo] = (None, "unscored: with its facts it is more than the judge reads in one request")
-                return
-            except (BudgetSpent, DecisionError) as error:  # nothing more is asked once a call is refused or fails
-                self.decider = None
-                self.unscored = f"unscored: {error}"
-                out[lo:hi] = [(None, self.unscored)] * (hi - lo)
-                return
+            for again in (True, False):
+                try:
+                    decision = self.decider.decide(state, questions)
+                    break
+                except DecisionTooLarge:
+                    if hi - lo > 1:
+                        send(lo, (lo + hi) // 2)
+                        send((lo + hi) // 2, hi)
+                    else:
+                        out[lo] = (None, "unscored: with its facts it is more than the judge reads in one request",
+                                   TOO_LARGE)
+                    return
+                except (BudgetSpent, DecisionError) as error:  # nothing more is asked once a call is refused or fails
+                    if again and isinstance(error, DecisionError):
+                        continue
+                    self.decider = None
+                    # a cap's refusal names its layer, and a host's refusal or a failed call none
+                    self.unscored = (None, f"unscored: {error}", CAPPED if getattr(error, "layer", "") else FAILED)
+                    out[lo:hi] = [self.unscored] * (hi - lo)
+                    return
             for n in range(lo, hi):
                 answer = decision.answers.get(f"s{n + 1}")
-                out[n] = _value(answer) if answer is not None else (None, "unscored: the judge gave no answer")
+                out[n] = (*_value(answer), "") if answer is not None else (
+                    None, "unscored: the judge gave no answer", NO_ANSWER)
 
         if units:
             send(0, len(units))
@@ -694,30 +707,34 @@ class Editor:
             found = self.found(ids) if ids else {}
             if (kept := self.asked.get(asked := (*key, tuple(sorted(found))))) is None:
                 kept = []
-                for unit, (score, reason) in zip(passage.units, self.judge.score(passage.heading, passage.units, found)):
+                for unit, (score, reason, mark) in zip(passage.units,
+                                                       self.judge.score(passage.heading, passage.units, found)):
                     for why, named in (("not found in what was read", [id for id in unit.cited if id not in found]),
                                        ("retracted", [id for id in unit.cited if id in found and found[id] is None])):
                         if reason and named:
                             reason += f"; it cites {', '.join(f'[^{id}]' for id in named)}, {why}"
-                    kept.append(Verdict(unit.shown, score, reason))
+                    kept.append(Verdict(unit.shown, score, reason, mark=mark))
                 self.asked[asked] = kept
             if set(ids) <= set(found) and all(v.score is not None for v in kept):  # else a later run asks again
                 self.known[key] = kept
-        return [Verdict(u.shown, v.score, v.reason, v.score is not None and v.score < self.floor and u.end is not None)
-                for u, v in zip(passage.units, kept)]
+        out = []
+        for u, v in zip(passage.units, kept):
+            weak = v.score is not None and v.score < self.floor and u.end is not None
+            out.append(Verdict(u.shown, v.score, v.reason, weak, MARK if weak else v.mark))
+        return out
 
     def judged(self, text: str) -> list[Verdict]:
         """The verdict on each sentence of `text`, in order."""
         return [v for passage in _passages(unmarked(text), self.heading) for v in self.verdicts(passage)]
 
     def marked(self, text: str) -> str:
-        """`text` as it lands: its earlier marks taken off, and `MARK` after each sentence under the floor, each
-        sentence's score and why kept in `scores`."""
+        """`text` as it lands: its earlier marks taken off, `MARK` after each sentence under the floor and the
+        `UNSCORED` mark of why after each one unscored, each sentence's score and why kept in `scores`."""
         plain, out, at = unmarked(text), [], 0
         for passage in _passages(plain, self.heading):
             for unit, verdict in zip(passage.units, self.verdicts(passage)):
-                if verdict.weak and unit.end is not None:
-                    out += [plain[at:unit.end], unit.mark]
+                if verdict.mark and unit.end is not None:
+                    out += [plain[at:unit.end], unit.mark.replace(MARK, verdict.mark)]
                     at = unit.end
                 said, why = (f"{verdict.score:.2f}", verdict.reason) if verdict.score is not None else \
                     verdict.reason.split(": ", 1)

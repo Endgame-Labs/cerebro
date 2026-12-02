@@ -324,7 +324,17 @@ The floor is 0.6. Set `min_grounding` in an agent's frontmatter to change it for
 min_grounding: 0.8   # this agent's sentences are marked under 0.8
 ```
 
-The run counts what it marked, as `grounding projects/atlas: marked 1 sentence not fully backed`. Each sentence's score and why stay on its run's row of the `agent-runs` log, up to 16,000 characters a run, and a last line counts the rest. `cerebro tools query --json '{"from": "agent-runs", "run": "run_4f2a9c1e7b3d"}'` reads them. With no decision model, no sentence is scored or marked, and the run says how many it left unscored.
+The run counts what it marked, as `grounding projects/atlas: marked 1 sentence not fully backed`. Each sentence's score and why stay on its run's row of the `agent-runs` log, up to 16,000 characters a run, and a last line counts the rest. `cerebro tools query --json '{"from": "agent-runs", "run": "run_4f2a9c1e7b3d"}'` reads them.
+
+A sentence grounding could not score lands with a footnote that says why and what to do. Past the daily compilation budget, for example:
+
+```text
+Atlas moves to spring [^fact_01m7p4qga4pxpjkgvf].[^unscored-cap]
+
+[^unscored-cap]: Not checked against its facts: the daily compilation budget was spent. Once it resets at midnight, or once you raise `budget.compilation_daily_usd`, run `cerebro agents run <agent> <article>`.
+```
+
+The other footnotes are `[^unscored-no-model]` when no decision model is set, `[^unscored-failed]` when the decision model's call failed twice or was refused, `[^unscored-too-long]` when a sentence with its facts is more than the decision model reads at once, and `[^unscored-no-answer]` when it gave no score. The run says how many it left unscored.
 
 ## Kinds of fact
 

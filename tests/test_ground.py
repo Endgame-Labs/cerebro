@@ -9,11 +9,12 @@ from typing import Any
 
 import pytest
 
+from cerebro.article import Article, Compilation, Identity, body
 from cerebro.budget import BudgetSpent
 from cerebro.facts import Fact, Quote
 from cerebro.fakes import FakeDecider
 from cerebro.ground import AGAIN, Editor, Judge, fields_of, split_sentences
-from cerebro.models import Decision, DecisionTooLarge, Question
+from cerebro.models import Decision, DecisionError, DecisionTooLarge, Question
 
 DATA = Path(__file__).parent / "data" / "ground"
 SENTENCES = json.loads((DATA / "sentences.json").read_text(encoding="utf-8"))
@@ -175,16 +176,57 @@ def test_a_passage_scored_once_or_seeded_with_its_scores_is_not_asked_again_and_
 
 class Spent(FakeDecider):
     def decide(self, state: Any, questions: dict[str, Question]) -> Decision:
-        raise BudgetSpent("compilation spent its cap")
+        raise BudgetSpent("compilation spent its cap", "compilation")
 
 
-def test_with_no_decision_model_or_past_the_cap_a_sentence_is_unscored_says_why_and_lands_unmarked() -> None:
-    quiet, spent = editor(None), editor(Spent())
+class Silent(FakeDecider):
+    """Answers every question but the first."""
+
+    def decide(self, state: Any, questions: dict[str, Question]) -> Decision:
+        decided = super().decide(state, questions)
+        decided.answers.pop("s1")
+        return decided
+
+
+def test_a_sentence_left_unscored_lands_marked_with_why_and_the_article_defines_each_mark_once() -> None:
     text = "Alder signs for ten years [^f_1].\n\n## Next\n\nAlder renews in March [^f_1]."
-    assert quiet.marked(text) == spent.marked(text) == text
+    quiet, spent, silent = editor(None), editor(Spent()), editor(Silent())
+    assert quiet.marked(text) == text.replace("[^f_1].", "[^f_1].[^unscored-no-model]")
+    assert spent.marked(text) == text.replace("[^f_1].", "[^f_1].[^unscored-cap]")
+    assert silent.marked(text) == text.replace("[^f_1].", "[^f_1].[^unscored-no-answer]")
     assert quiet.tally == {"unscored": 2} and all(line.endswith("no decision model is set") for line in quiet.scores)
     assert [line.split('"')[0] for line in spent.scores] == ["(before the first heading): unscored ", "Next: unscored "]
     assert spent.scores[0].endswith("compilation spent its cap") and spent.tally["unscored"] == 2
+    landed = body(Article(Identity("things/alder", "things", "Alder"), [
+        Compilation("things/alder", "things/article", quiet.marked(text) + " " + spent.marked(text), "things/article",
+                    whole=True)]))
+    defined = [line for line in landed.splitlines() if line.startswith("[^")]
+    assert [line.split(":")[0] for line in defined] == ["[^unscored-no-model]", "[^unscored-cap]"]
+    assert editor(FakeDecider()).marked(landed).rstrip() == f"{text} {text}"  # a mark a later score does not call for comes off
+
+
+class Fails(FakeDecider):
+    """Fails its calls from the `first`, counted from 1, `times` calls in a row."""
+
+    def __init__(self, first: int, times: int):
+        super().__init__()
+        self.calls, self.first, self.times = 0, first, times
+
+    def decide(self, state: Any, questions: dict[str, Question]) -> Decision:
+        self.calls += 1
+        if self.first <= self.calls < self.first + self.times:
+            raise DecisionError("the decision model gave no answer for 's1': ask again, or report the reply")
+        return super().decide(state, questions)
+
+
+def test_a_call_that_fails_is_asked_once_more_and_one_that_fails_again_leaves_the_rest_of_the_run_marked() -> None:
+    text = "Alder signs [^f_1].\n\n## Next\n\nAlder renews [^f_1].\n\n## Last\n\nAlder pays [^f_1]."
+    once = Fails(2, 1)
+    assert editor(once).marked(text) == text and once.calls == 4
+    twice = Fails(2, 2)
+    failed = editor(twice)
+    assert failed.marked(text) == text.replace("renews [^f_1].", "renews [^f_1].[^unscored-failed]").replace(
+        "pays [^f_1].", "pays [^f_1].[^unscored-failed]") and twice.calls == 3
 
 
 class Bounded(FakeDecider):
@@ -200,7 +242,7 @@ def test_a_request_too_large_is_split_and_a_lone_sentence_too_large_is_unscored(
     decider = Bounded({"s1": 0})
     weak = editor(decider)
     marked = weak.marked("Alder signs [^f_1]. A long one [^f_1]. Alder renews [^f_1].")
-    assert marked == "Alder signs [^f_1].[^unsupported] A long one [^f_1]. Alder renews [^f_1]."
+    assert marked == "Alder signs [^f_1].[^unsupported] A long one [^f_1].[^unscored-too-long] Alder renews [^f_1]."
     assert decider.asked[-1][0]["before"] == ["Alder signs.", "A long one."]  # a piece is read after what came before
     assert "unscored" in weak.scores[1] and "more than the judge reads" in weak.scores[1]
 
