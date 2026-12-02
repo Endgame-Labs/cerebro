@@ -207,29 +207,6 @@ def test_the_lobby_opens_a_provider_proves_its_key_keeps_it_and_comes_back_with_
                                 "fireworks")]
 
 
-def test_a_key_kept_elsewhere_while_the_lobby_waits_shows_at_the_next_key_pressed(tmp_path: Path) -> None:
-    """`cerebro secrets set` in another terminal, while the lobby's menu waits: the next key pressed in the menu reads
-    the store again, so its row says connected."""
-    from cerebro.checklist import Key, Menu
-
-    root = made(tmp_path)
-    states: list[str] = []
-
-    class Waiting(Script):
-        def menu(self, menu: Any, cursor: int = 0) -> int | None:
-            shown = Menu(menu, cursor)
-            states.append(shown.list.rows[0].state)
-            with Cerebro(root) as workspace:
-                assert workspace.secrets is not None
-                workspace.secrets.set("fireworks", STAND_IN)
-            shown.press(Key.DOWN)
-            states.append(shown.list.rows[0].state)
-            return None
-
-    cli._key_session(root, Waiting([])).lobby(keys.head())
-    assert states == ["not added", "connected"]
-
-
 def test_at_a_terminal_that_draws_secrets_alone_shows_the_lobby_and_ends_with_how_many_keys_are_set(
         tmp_path: Path) -> None:
     root = made(tmp_path)

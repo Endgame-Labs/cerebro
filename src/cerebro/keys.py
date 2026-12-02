@@ -267,17 +267,12 @@ class KeySession:
 
     def lobby(self, head: Sequence[str]) -> None:
         """The menu of providers, opened one at a time until Done or Escape, the cursor kept on the row opened and a
-        line under the intro that says how its key went. The rows are read again at each key, so a key kept by another
-        command while the menu waits shows."""
+        line under the intro that says how its key went. The rows are read again each time the person comes back to
+        the menu, so a key kept by another command shows then."""
         status, cursor = "", 0
-        rows: list[KeyRow] = []
-
-        def now() -> Any:
-            rows[:] = self.read()
-            return menu(rows, head, status, self.mark, again=now)
-
         while True:
-            got = self.screen.menu(now(), cursor)
+            rows = self.read()
+            got = self.screen.menu(menu(rows, head, status, self.mark), cursor)
             if got is None:
                 return
             cursor = got
@@ -331,13 +326,13 @@ class KeySession:
 
 
 def menu(rows: Sequence[KeyRow], head: Sequence[str], status: str = "",
-         mark: Callable[[Mark], str] = lambda m: m.symbol(False), again: Callable[[], Any] | None = None) -> Any:
+         mark: Callable[[Mark], str] = lambda m: m.symbol(False)) -> Any:
     """The lobby's menu: each provider, its mark and where its key stands, and the jobs it serves; never a key. Enter
-    selects one, and Done, the last row, or Escape leaves. `again` gives it read afresh, at each key."""
+    selects one, and Done, the last row, or Escape leaves."""
     from .checklist import MenuList, MenuRow
 
     return MenuList(rows=[MenuRow(r.title, r.state, r.job_words(), mark=mark(r.mark())) for r in rows],
-                    head=[*head, *([status] if status else [])], end="Done", open="select", again=again)
+                    head=[*head, *([status] if status else [])], end="Done", open="select")
 
 
 def view(screen: Any, provider: str, stored: str, drawn: bool = False) -> None:

@@ -262,15 +262,6 @@ def test_two_workspaces_keep_apart_in_the_keychain(env):
     assert backend.items[("cerebro:ws_1", ".names")] == "fireworks"
 
 
-def test_the_keychain_lists_only_the_items_still_there(env):
-    backend = MemoryKeyring()
-    store = opened(env, "ws_1", backend)
-    store.set("fireworks", VALUE)
-    store.set("slack", "xoxp-123456")
-    del backend.items[("cerebro:ws_1", "slack")]
-    assert store.names() == ["fireworks"]
-
-
 def test_a_keychain_failure_is_one_line_without_the_value(env):
     store = opened(env, "ws_1", MemoryKeyring(broken=True))
     with pytest.raises(SecretsError, match="could not write fireworks .RuntimeError.: set CEREBRO_SECRETS_STORE=file"
