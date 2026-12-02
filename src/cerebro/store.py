@@ -266,16 +266,12 @@ LANDINGS_KEPT = 64  # parts a store remembers landing, so a part landed again co
 
 
 def footnoted(quoted: list[tuple[str, str]]) -> list[str]:
-    """One line for each kind of change cleaning made to the quotes of footnotes, as `Store.landed` gives them with
-    each footnote's marker: its kind is its reason, the words after its last colon, which ends each line `clean`
-    writes, so one shape in many quotes, or the same change made a different number of times, is one line."""
-    kinds: dict[str, tuple[dict[str, None], dict[str, None]]] = {}
-    for where, line in quoted:
-        what, _, why = line.rpartition(": ")
-        footnotes, whats = kinds.setdefault(why, ({}, {}))
-        footnotes[where] = whats[what] = None
-    return [f"the footnote{'s' * (len(where) > 1)} of {joined(list(where))}: {'; '.join(what)}: {why}"
-            for why, (where, what) in kinds.items()]
+    """One line for each change cleaning made to the quotes of footnotes, as `Store.landed` gives them with each
+    footnote's marker, naming every footnote it was made in: one shape in many quotes is one line."""
+    where: dict[str, dict[str, None]] = {}
+    for footnote, line in quoted:
+        where.setdefault(line, {})[footnote] = None
+    return [f"the footnote{'s' * (len(f) > 1)} of {joined(list(f))}: {line}" for line, f in where.items()]
 
 
 def _landing_key(compilation: Compilation) -> tuple[Any, ...]:

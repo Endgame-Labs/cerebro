@@ -90,14 +90,16 @@ def test_a_compile_says_what_cleaning_changed_once_and_not_on_a_pass_that_lands_
     assert not again.skipped and not any("escaped" in line for line in again.cleaned)
 
 
-def test_one_kind_of_change_to_the_quotes_an_article_cites_is_one_line_naming_each_footnote(tmp_path: Path) -> None:
-    _, items, _, common = setup(tmp_path)
-    items[:] = ["Ann\u200b met Bo.", "Cy\u200b\u200b met Di.", "<b>Ed</b> met Fa."]
-    common["functions"] = {"items": lambda: [{"id": f"r{n}", "text": t, "quote": t} for n, t in enumerate(items)]}
-    write: Callable[[str], dict[str, str]] = lambda prompt: {"Summary": "Met [^r0] [^r1] [^r2].", "Next": "Met [^r0]."}
-    compiled = compile_article(AGENT, agent_run=ScriptedRun(write), **common)
-    assert [line.split(": ", 1)[0] for line in compiled.cleaned] == ["the footnotes of [^r0] and [^r1]",
-                                                                     "the footnote of [^r2]"]
+def test_one_change_to_the_quotes_two_parts_cite_is_said_once_for_the_article_naming_each_footnote(
+        store: Store) -> None:
+    from cerebro.compile import _land, _Part
+
+    quote = "Ann <ann@x.example<mailto:ann@x.example>>"
+    cited = {f"f_{n}": Citation("record", f"f_{n}", "issues/1", quote) for n in (1, 2)}
+    parts = [_Part(heading, "x", "Alder shipped [^f_1] [^f_2].", cited, "2026-11-01T00:00:00Z", "2026-11-01T00:00:00Z")
+             for heading in ("One", "Two")]
+    changed, _ = _land(store, "things/alder", parts, "d", [], lambda: None)
+    assert [line.split(": ", 1)[0] for line in changed] == ["the footnotes of [^f_1] and [^f_2]"]
 
 
 def test_a_quote_cleaned_on_a_pass_whose_part_text_is_the_same_is_still_said(tmp_path: Path) -> None:
