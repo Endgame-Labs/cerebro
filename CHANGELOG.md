@@ -4,7 +4,7 @@ What changed in each release, newest first.
 
 ## 0.1.7 (unreleased)
 
-- **Articles wait for a big read to end before they refresh.** A pass now reads its sources for about `schedule.sources`, 15 minutes by default, then writes what it read, and the next pass reads on from where it stopped, even when its source is not due to be checked. On a CRM with tens of thousands of records, your articles refresh within the first 15 minutes, not a day later. A first run's build still reads all it needs before it writes.
+- **Articles wait for a big read to end before they refresh.** `schedule.sources`, 15 minutes by default, is now serve's beat: each source is checked on it, and a long read stops on it so articles get written, and the next pass reads on from where it stopped, even when its source is not due to be checked. On a CRM with tens of thousands of records, your articles refresh within the first 15 minutes, not a day later. A first run's build still reads all it needs before it writes.
 - **A curator runs on every pass while new evidence keeps arriving.** Under `cerebro serve`, a curator that new evidence alone wakes now waits `schedule.articles`, 4 hours by default, after its last run, as a writer does. Its first run, a change to its file, and a proposal you accept for its collection still run it at once.
 - **A long read prints nothing off a terminal.** With `--plain`, or off a terminal, a pass now prints a line each minute while it reads, as `extract   1200 records read, 4100 wait, 3050 facts kept`.
 - **`cerebro sources check` does not count down during a read.** Each record now leaves the unread list as soon as its facts are kept, not when the pass ends.

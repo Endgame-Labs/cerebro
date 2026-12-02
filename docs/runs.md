@@ -125,7 +125,7 @@ Compiled 15 articles. The next pass reads the rest: run cerebro serve.
 
 The next pass reads everything your sources and agents declare, and each writer runs again as its facts change. Leave `cerebro serve` running and the wiki fills in.
 
-On a large source, such as a CRM with tens of thousands of records, that read can take many hours. A pass reads for about 15 minutes, the `sources:` time in [Change the schedule](#change-the-schedule), then writes what it read, and the next pass reads on. So your articles fill in while the read goes on. Such a pass says `notice    extraction paused for article compilation: 4100 records wait`.
+On a large source, such as a CRM with tens of thousands of records, that read can take many hours. On serve's beat, the `sources:` time in [Change the schedule](#change-the-schedule), about 15 minutes, a long read stops so articles get written, and the next pass reads on. So your articles fill in while the read goes on. Such a pass says `notice    extraction paused for article compilation: 4100 records wait`.
 
 Your agent can list and decide what waits, as you can. Off a terminal, the whole list waits:
 
@@ -149,7 +149,7 @@ These go in `settings.yaml`. The values shown are the defaults:
 
 ```yaml
 schedule:
-  sources: 15m    # how often each source is checked, and how long a pass reads before it writes
+  sources: 15m    # serve's beat: each source is checked, and a long read stops so articles get written
   articles: 4h    # how long new evidence waits after an article is written, or a curator runs
   settle: 2m      # how long a changed file must sit still before it is read
 serve:
