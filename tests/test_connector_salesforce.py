@@ -623,6 +623,15 @@ def test_an_id_of_fifteen_characters_finds_its_record(connector: SalesforceConne
     assert connector.get("001000000000001").id == ACME
 
 
+def test_an_articles_fifteen_character_id_is_named_with_its_own_eighteen_character_form(org: FakeOrg) -> None:
+    ids = ["001A0000006VM9R", "001a0000006vm9r"]  # two ids that differ only in case: never one record
+    notices = make(org, admitted=ids).list().notices
+    assert notices == [f"salesforce source crm: an article's salesforce_id {id} is an id's 15-character form, which "
+                       f"no record carries, so it reads nothing: write its 18-character form, {id18(id)}"
+                       for id in ids]
+    assert id18(ids[0]) != id18(ids[1])
+
+
 # -- what a pass lists, in what order, within what window, and how its cursor moves
 
 def _seen(cursor: str) -> dict[str, list[str]]:

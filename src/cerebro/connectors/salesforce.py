@@ -1367,7 +1367,8 @@ class SalesforceConnector(Connector):
         if state.began is None:  # a pass begins: it reads the login the CLI holds now
             self._kept = None
         session = self._session()
-        scope = sorted(_unique(id18(a) for a in self.admitted()))
+        handed = sorted({str(a).strip() for a in self.admitted()})
+        scope = sorted(_unique(id18(a) for a in handed))
         state.began = state.began or _stamp(self.now())
         held = self._held is not None and self._held[0] == (state.began, tuple(scope))
         if not held:  # a pass reads the org once, and its later pages list from what it read
@@ -1409,7 +1410,12 @@ class SalesforceConnector(Connector):
             record = copy.deepcopy(f.record)  # the pass keeps its read, so a caller's change never reaches it
             record.body = None  # a listing carries no body, and the text is not kept
             records.append(record)
-        return Listing(records, self._cursor(state), sorted(removed), more, list(self.notices))
+        # A key matches in any letter case, and two 15-character ids may differ in case alone, so records carry the
+        # 18-character form alone, and an article's key in the short form reaches none.
+        short = [self._say(f"an article's salesforce_id {a} is an id's 15-character form, which no record "
+                           f"carries, so it reads nothing: write its 18-character form, {id18(a)}")
+                 for a in handed if len(a) == 15 and id18(a)]
+        return Listing(records, self._cursor(state), sorted(removed), more, [*self.notices, *short])
 
     # -- a curator's questions
     questions = QUESTIONS
