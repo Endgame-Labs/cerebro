@@ -12,7 +12,7 @@ import textwrap
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from .first_run import CLOSED_OVER, NAME_CAP, NOTE_CAP, SHOWN_ROWS, Choices, Group, Listed, Pile, said_by
+from .first_run import CLOSED_OVER, NAME_CAP, NOTE_CAP, SHOWN_ROWS, Choices, Group, Listed, Pile, said_lines
 from .shown import shown
 
 if TYPE_CHECKING:
@@ -147,7 +147,7 @@ def checklist(pile: Pile, reject: Callable[[int], None] | None = None) -> tuple[
     agents = [f"agents/{_one(listed.agent, NAME_CAP)}.md" for listed in pile.lists if listed.rows]
     return Checklist(rows=rows, groups=heads, head=[TITLE, "by " + ", ".join(agents)],
                      note=[line for text in notes(pile) for line in textwrap.wrap(text, WRAP)],
-                     after=[_one(line, None) for line in said_by(pile).values()], verb="Approve",
+                     after=said_lines(pile), verb="Approve",
                      toggled=toggled, reject=reject), of
 
 
@@ -219,5 +219,5 @@ def plain(pile: Pile) -> list[str]:
     if said := notes(pile):
         out += ["", *said]
     out += ["", selected(_every(pile), on)]
-    out += [f"  {line}" for line in said_by(pile).values()]
+    out += [f"  {line}" for line in said_lines(pile)]
     return out
