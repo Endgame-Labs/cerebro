@@ -372,9 +372,10 @@ def test_a_context_agents_tools_give_a_notes_facts_and_never_its_text_and_the_ar
         listed = said[0]
         assert listed["count"] == 1 and listed["items"][0]["fields"] == {
             "name": name, "title": "Ship day", "collection": "notes/projects/ship"}
-        assert "body" not in listed["items"][0] and "query from: facts, record:" in listed["warnings"][0]
+        asked = "query " + json.dumps({"source": "facts", "filters": {"record": record}})  # its own query's shape
+        assert "body" not in listed["items"][0] and asked.split(record)[0] in listed["warnings"][0]
         assert said[1]["count"] == 1 and said[2]["count"] == 0  # a filter on a field keeps it, and none reads the text
-        assert any(f"query from: facts, record: {record}" in w for w in said[4]["warnings"])
+        assert any(asked in w for w in said[4]["warnings"])
         assert [f["text"] for f in said[7]["items"]] == ["We ship on Monday."]
         agent = Caller("projects/standing", "agent")
         with pytest.raises(OperationError, match="matching searches a collection's articles or facts"):

@@ -489,13 +489,18 @@ def identity(record: Record) -> Record:
                   fields={k: record.fields[k] for k in IDENTIFIES if k in record.fields})
 
 
+def agent_query(source: str, **filters: Any) -> dict[str, Any]:
+    """A query as an agent's own query tool takes it: the source, and its filters apart."""
+    return {"source": source, "filters": filters}
+
+
 def _facts_of(record: Record, mask: Callable[[str], str] | None) -> str:
     """The line an agent's read of an app's record gives in place of its text, each name masked by `mask` before it
     is cut: a record kept before a secret was saved holds it in the clear."""
     named = "".join(f", {k} {shown_quoted(scrubbed(str(record.fields[k]), mask)[:200])}" for k in IDENTIFIES
                     if record.fields.get(k))
     return (f"{record.id} is a {record.source} record{named}, kept {record.at}: its text is not for agents, and its "
-            f"facts are reached with query from: facts, record: {record.id}")
+            f"facts are reached with query {json.dumps(agent_query('facts', record=record.id))}")
 
 
 class StoreLookup(Lookup):
@@ -1008,7 +1013,7 @@ class StoreLookup(Lookup):
             result.warnings.append(_no_order(f"line of {source}", order_by, held))
         if bare:
             result.warnings.append(f"{source} records come to an agent without their text: each one's facts are "
-                                   f"reached with query from: facts, record: <its id>")
+                                   f"reached with query {json.dumps(agent_query('facts', record='<its id>'))}")
         if not items and not every:
             result.warnings.append(f"{source} has no lines yet")
         elif not items and not gone:  # no line names a where predicate, so none may blame a filter for what it kept out
@@ -1143,7 +1148,8 @@ class StoreLookup(Lookup):
         for article in result.articles:
             id, counts = article.identity.id, Counter(w.collection for w in self.pointing(article.identity.id, moved))
             if counts:
-                result.linked_from[id] = [{"count": n, "query": {"from": c, LINKED: id}}
+                result.linked_from[id] = [{"count": n, "query": agent_query(c, **{LINKED: id})
+                                           if caller.kind == "agent" else {"from": c, LINKED: id}}
                                           for c, n in sorted(counts.items())]
         return result
 

@@ -364,9 +364,9 @@ def test_init_model_keys_is_a_lobby_its_intro_one_line_with_its_done_row_and_leg
     lines = plain(Menu(keys.menu(rows, keys.head())).render(100, 30))
     assert lines[:4] == [
         "Model keys",
-        "Add keys for the following model providers to continue. Model selection can also be configured by",
-        "editing settings.yaml in your workspace and running cerebro secrets to add the required provider",
-        "credentials."]
+        "Add keys for the following model providers to continue. Cerebro looks for keys in its secrets store",
+        "and in this terminal's environment. Model selection can also be configured by editing settings.yaml",
+        "in your workspace and running cerebro secrets to add the required provider credentials."]
     assert lines[-4:] == ["", "  Done", "", "↑↓ move   ⏎ select   esc done"]
 
 

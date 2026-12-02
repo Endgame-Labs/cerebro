@@ -5,6 +5,18 @@ What changed in each release, newest first.
 ## 0.1.7 (unreleased)
 
 - **Once the day's compilation budget is spent, an article you ask for waits until midnight.** `cerebro agents run` and `cerebro compile --article` now take `--approve-overage`, which approves one named article's run past the day's budget, and each agent in it still stops at its own budget. Its spend counts as usual, and `status` shows the day's spend past the cap. Without the flag, a run the budget holds ends with the command that approves it, so you can finish a run the budget cut short, which no pass does for a `manual` agent.
+- **The keys screen does not say where to make a key.** Each provider's view in `init` and `cerebro secrets` now links where you make its key, as `Get a key at https://platform.openai.com/api-keys and paste it here.`, for Fireworks, Typesafe, OpenAI and Anthropic. The workspace docs list the four links too.
+- **The keys screen does not say where it looks for a key.** The keys screen in `init` and `cerebro secrets` now says it looks in its secrets store and in this terminal's environment, which a variable exported in another terminal never reaches. A key you keep with `cerebro secrets set` in another terminal shows once you come back from a provider's view.
+- **An article built from parts starts without the key of a part's own model.** Before it runs, Cerebro now checks the key of each subagent's model as well as its article's, and refuses in one line that names the part, as `agents/reports/subagents/risks.md runs on openai gpt-5.5, and no key for it is kept or set`. Before, the part failed once the run was under way.
+- **A pass does not say how many facts it withdrew.** When a source removes a record, the pass's facts line now counts the facts it withdrew, as `facts     2 facts withdrawn`, and a terminal's table counts them as `Facts withdrawn`. A pass that withdraws none says nothing more.
+- **A SQL footnote does not say which query gave its row.** A footnote on a row a `sql` line read now names the agent file and the evidence line that hold its query, as `sql:warehouse, agents/reports/pipeline.md evidence 1`, so you can run it again to check a figure. Before, it named only `sql:warehouse`.
+- **A secret typed into a `sql` line's query reaches the model.** The query an agent's evidence shows is now masked of every value the secrets store keeps before a model reads it, and a footnote's source is masked as its part lands.
+- **An agent that follows Cerebro's own hint to query finds nothing.** What an agent's `read` and `query` hand it to ask next, such as the query that lists what links to an article, or how to reach an app record's facts, is now in its own query tool's shape, as `query {"source": "facts", "filters": {"record": "n1"}}`. Before, it was in the shape MCP takes, `from: facts, record: n1`, which the agent's tool read as a filter and matched nothing. A caller over MCP or the JSON API still gets its own shape, and `docs/agents.md` shows an agent's.
+- **An `articles` line takes `summary:`, which nothing uses.** It is gone, and an agent file that still sets it is refused as naming two kinds. `text_only: true` loads each article's frontmatter and text, and `keep:` beside it loads only the passages you name.
+
+### Upgrading
+
+- If an agent file's `articles` line sets `summary:`, replace it with `text_only: true`, and add `keep:` to load only the passages you need.
 
 ## 0.1.6
 

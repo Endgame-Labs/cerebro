@@ -505,7 +505,7 @@ def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the
     chosen = read_models(yaml.safe_load((root / "settings.yaml").read_text()))["compilation"]
     assert chosen.provider == "fireworks" and chosen.job == "compilation"
     assert proofs.calls == [("fireworks", "extraction", "glm-5p3-flash"), ("typesafe", "extraction", "jev-1.13.0")]
-    assert "Make a key in the API keys settings of the Fireworks console and paste it below." in screen.said
+    assert "Get a key at https://app.fireworks.ai/settings/users/api-keys and paste it here." in screen.said
     assert "keys      2 of 2 model keys set" in screen.said
     from cerebro.app import Cerebro
 

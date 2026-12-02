@@ -70,7 +70,6 @@ from .errors import CerebroError
 from .evidence import (
     CITE,
     GATHER,
-    SUMMARY_NOTE,
     DecisionKeepJudge,
     Evidence,
     Item,
@@ -954,7 +953,7 @@ def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], ow
         return Compiled(run, store.article(article), skipped=True, waiting=str(left), left_alone=str(left), runs=[run])
     _scored(store, run, editor)
     short = [] if run.status == "done" else [f"its run {run.status} ({run.note})"]
-    short += [line for line in run.note.split("; ") if line.startswith((SUMMARY_NOTE, FAILED_AFTER))] \
+    short += [line for line in run.note.split("; ") if line.startswith(FAILED_AFTER)] \
         if run.status == "done" else []
     return _finish(store, article, c.root, Compiled(run, None, dropped=dropped, runs=[run], notes=[*short, *noted],
                                                     cleaned=again), grounding)
@@ -1434,9 +1433,8 @@ class _Composing:
         self.compiled = Compiled(None, None, runs=list(self.ran.values()))
         self.failed = [n for n, run in self.ran.items() if run.status not in ("done", WROTE_NOTHING)
                        and not (run.status == "budget spent" and run.result)]
-        self.compiled.notes += [line if line.startswith(SUMMARY_NOTE) else f"{subs[n].id}: {line}"
-                                for n, run in self.ran.items() if n not in self.failed
-                                for line in run.note.split("; ") if line.startswith((SUMMARY_NOTE, FAILED_AFTER))]
+        self.compiled.notes += [f"{subs[n].id}: {line}" for n, run in self.ran.items() if n not in self.failed
+                                for line in run.note.split("; ") if line.startswith(FAILED_AFTER)]
         for n, run in self.ran.items():
             if run.id:  # one refused or stopped before it started read nothing
                 self.returned(n, run, seen[n], editors[n])
@@ -1719,8 +1717,6 @@ def run_agent(agent: Agent, evidence: list[Evidence], tools: list[Callable[..., 
         except BaseException as stopped:  # an interrupt: the turns it made before it count
             run, interrupted = getattr(stopped, "partial_run", None), True
             raise
-        if said := [note for entry in evidence for note in entry.notes if note.startswith(SUMMARY_NOTE)]:
-            run.note = "; ".join([run.note, *said] if run.note else said)
         return run
     finally:
         spent = run.usage if run else Usage()

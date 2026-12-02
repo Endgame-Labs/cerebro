@@ -14,8 +14,8 @@ from cerebro.agent import AgentFileError, Authority, Budget, Render, cooldown_se
 
 FIELDS = {  # each front matter key, and what the record must hold of it
     "evidence": lambda a, v: [line.kind for line in a.evidence] == [next(k for k in e if k not in (
-        "keep", "top", "summary", "text_only")) for e in v] and all(
-        line.options == {k: e[k] for k in e if k in ("keep", "top", "summary", "text_only")}
+        "keep", "top", "text_only")) for e in v] and all(
+        line.options == {k: e[k] for k in e if k in ("keep", "top", "text_only")}
         for line, e in zip(a.evidence, v)),
     "heartbeat": lambda a, v: a.heartbeat == (v[True] if isinstance(v, dict) else v) and a.cooldown == (
         v.get("cooldown") if isinstance(v, dict) else None),

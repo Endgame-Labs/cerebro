@@ -348,6 +348,29 @@ TWO = [("admit", {"article": "things/alder", "frontmatter": {"title": "Alder", "
                   "reason": "a maker"})]
 
 
+def test_a_callers_keep_holds_against_a_curators_archive_with_nothing_new_whether_or_not_the_article_was_active(
+        tmp_path: Path) -> None:
+    from cerebro.curate import close_moot
+
+    agent = things(tmp_path, admit=True, archive=True)
+    for active in (True, False):
+        store = MemoryStore()
+        curate(store, agent, [TWO[0]], tmp_path, at=hour(0))
+        if not active:
+            curate(store, agent, [ARCHIVE], tmp_path, at=hour(1))
+        assert store.article("things/alder").identity.status == ("active" if active else "archived")
+        asked = told(store, "article.admit", "things/alder", "keep Alder", hour(2))
+        assert close_moot(store, {"things"}) == []  # a pass leaves the keep standing
+        kept = refusal(f"a caller admitted things/alder in {asked}: keep Alder: an archive of it is not done until a "
+                       "new fact or record about it arrives")
+        if active:  # before its curator carries it out
+            assert said(curate(store, agent, [ARCHIVE], tmp_path, at=hour(3))) == [kept]
+        curate(store, agent, [("admit", {"article": "things/alder", "frontmatter": {"title": "Alder"},
+                                          "reason": "asked", "proposals": [asked]})], tmp_path, at=hour(4))
+        assert said(curate(store, agent, [ARCHIVE], tmp_path, at=hour(5))) == [kept]  # and after
+        assert store.article("things/alder").identity.status == "active"
+
+
 def test_a_curator_does_not_undo_what_a_caller_decided_until_something_new_arrives(tmp_path: Path) -> None:
     agent, other = things(tmp_path, admit=True, archive=True, merge=True, split=True), Caller("laptop", "person")
     lift = "until a new fact or record about it arrives"

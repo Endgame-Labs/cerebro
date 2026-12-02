@@ -33,7 +33,6 @@ __all__ = ["CONNECTED", "IN_ENVIRONMENT", "LOBBY_JOBS", "NOT_ADDED", "PROOF", "K
 LOBBY_JOBS = ("extraction", "compilation", "decision")  # the order the lobby lists providers in
 CONNECTED, IN_ENVIRONMENT, NOT_ADDED = "connected", "in the environment", "not added"
 PROOF = "key_proof"  # what a key's proof call is recorded under in the day's spend
-KEYS_PLACE = "API keys settings"  # where a console makes keys, as a person reads it
 ESC = "\x1b"  # the Escape key, as a hidden line reads it
 
 
@@ -197,7 +196,7 @@ class KeySession:
         """The provider's view: where its key is made and where it is kept, then the key at a hidden prompt, proven
         on the first job the models, read again once it is typed, give the provider, and kept. The line that says how
         it went, or "" when nothing was typed. `drawn`, in the lobby, styles the view:
-        the provider's name as a region heading, the two lines as notes with the keys place in the accent, and a blank
+        the provider's name as a region heading, the two lines as notes with the key's page in the accent, and a blank
         line before the prompt; on plain lines it is the three lines as they are. `say`, on plain lines,
         says the line once it is made, so a key kept is said before anything a Ctrl-C held while it was kept does."""
         from .output import Mark
@@ -208,7 +207,7 @@ class KeySession:
             return line
 
         title = row.title
-        view(self.screen, title, self.stored, drawn)
+        view(self.screen, row.provider, self.stored, drawn)
         while True:
             line = self.screen.text(label or f"{title} API key", hidden=True)
             if line is None:  # input that ends goes back with nothing stored or proven
@@ -268,7 +267,8 @@ class KeySession:
 
     def lobby(self, head: Sequence[str]) -> None:
         """The menu of providers, opened one at a time until Done or Escape, the cursor kept on the row opened and a
-        line under the intro that says how its key went."""
+        line under the intro that says how its key went. The rows are read again each time the person comes back to
+        the menu, so a key kept by another command shows then."""
         status, cursor = "", 0
         while True:
             rows = self.read()
@@ -335,14 +335,15 @@ def menu(rows: Sequence[KeyRow], head: Sequence[str], status: str = "",
                     head=[*head, *([status] if status else [])], end="Done", open="select")
 
 
-def view(screen: Any, title: str, stored: str, drawn: bool = False) -> None:
-    """A provider's view before its prompt: its name, where its key is made and where it is kept. Drawn, on a screen
-    that styles: the name as a region heading, the two lines as notes with the keys place
-    in the accent, and a blank line; else the three lines as they are."""
-    place = f"Make a key in the {KEYS_PLACE} of the {title} console and paste it below."
+def view(screen: Any, provider: str, stored: str, drawn: bool = False) -> None:
+    """A provider's view before its prompt: its name, the page where its key is made and where it is kept. Drawn, on
+    a screen that styles: the name as a region heading, the two lines as notes with the page in the accent, and a
+    blank line; else the three lines as they are."""
+    title, page = PROVIDERS[provider].label, PROVIDERS[provider].keys_url
+    place = f"Get a key at {page} and paste it here."
     if drawn and hasattr(screen, "note"):
         screen.heading(title)
-        screen.note(place, accent=KEYS_PLACE)
+        screen.note(place, accent=page)
         screen.note(stored)
         screen.note("")
         return
@@ -365,7 +366,8 @@ def stored_where(store: Any, system: str) -> str:
 def head(settings: str = "settings.yaml") -> list[str]:
     """The lines above the lobby's rows: its title, and an intro of one line, which the menu
     wraps at the terminal's width. `settings` is the file's name as drawn."""
-    intro = ("Add keys for the following model providers to continue. Model selection can also be configured by "
+    intro = ("Add keys for the following model providers to continue. Cerebro looks for keys in its secrets store "
+             "and in this terminal's environment. Model selection can also be configured by "
              f"editing {settings} in your workspace and running cerebro secrets to add the required provider "
              "credentials.")
     return ["Model keys", intro]
