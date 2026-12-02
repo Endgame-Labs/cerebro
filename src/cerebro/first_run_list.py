@@ -35,11 +35,17 @@ def _reason(text: str) -> list[str]:
     return textwrap.wrap(one, REASON_WRAP, break_long_words=True, break_on_hyphens=False) if one else []
 
 
-def _label(g: Group) -> str:
-    """A group's name, with the other names its rows go by."""
+def _named(g: Group) -> tuple[str, str]:
+    """A group's name, and its tag: the other names its rows go by, and that it is of the workspace's own side."""
     names = list(dict.fromkeys(_one(row.name, NAME_CAP) for row in g.rows)) or [_one(g.name, NAME_CAP)]
-    return names[0] + (f"  same as {', '.join(names[1:])}" if len(names) > 1 else "") + (
-        "  of the workspace's own side" if any(row.own for row in g.rows) else "")
+    return names[0], "  ".join([*([f"same as {', '.join(names[1:])}"] if len(names) > 1 else []),
+                                *(["of the workspace's own side"] if any(row.own for row in g.rows) else [])])
+
+
+def _label(g: Group) -> str:
+    """A group's name with its tag, as one line of text."""
+    name, tag = _named(g)
+    return f"{name}  {tag}" if tag else name
 
 
 def _lines(g: Group) -> list[str]:
@@ -112,7 +118,8 @@ def checklist(pile: Pile, reject: Callable[[int], None] | None = None) -> tuple[
 
     def add(g: Group) -> int:
         first, *rest = _lines(g) or [""]
-        rows.append(Line(_label(g), checked=g.tick, detail=first, more=rest))
+        name, tag = _named(g)
+        rows.append(Line(name, checked=g.tick, detail=first, more=rest, tag=tag))
         of.append(g)
         return len(rows) - 1
 

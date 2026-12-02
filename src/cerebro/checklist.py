@@ -114,7 +114,7 @@ class Key(Enum):
 class Row:
     """One row: its label, whether it starts checked, and its detail, a line under it the cursor never rests on.
     `more` are lines under the detail, and `more_off`, when set, the lines shown in their place while it is unchecked.
-    A label holds the row's name, then what it draws on after two spaces, shown muted, as a header's does.
+    `tag` is what the label draws on after two spaces, shown muted.
     """
 
     label: str
@@ -122,6 +122,7 @@ class Row:
     detail: str = ""
     more: Sequence[str] = ()
     more_off: Sequence[str] = ()
+    tag: str = ""
 
     def under(self) -> bool:
         return bool(self.detail or self.more)
@@ -481,9 +482,9 @@ class Model:
         elif n > 0:
             box = draw("muted", "[") + draw("checked", "-") + draw("muted", "]")
         if ln.kind == _ROW:
-            name, sep, rest = lst.rows[ln.at].label.partition("  ")
-            return mark + pad + box + " " + (draw("strong", name) if on else name) + (
-                "  " + draw("muted", rest) if sep else "")
+            row = lst.rows[ln.at]
+            return mark + pad + box + " " + (draw("strong", row.label) if on else row.label) + (
+                "  " + draw("muted", row.tag) if row.tag else "")
         if ln.kind == _GROUP:
             fold, tail = "▾ ", ""
             if not self.open[ln.at]:
@@ -521,7 +522,7 @@ def write_plain(checklist: Checklist) -> str:
             out.append(g.header + tail)
         for i in rows[:cut_at]:
             row = lst.rows[i]
-            out.append(f"  {'[x]' if checked[i] else '[ ]'} {row.label}")
+            out.append(f"  {'[x]' if checked[i] else '[ ]'} {row.label}" + (f"  {row.tag}" if row.tag else ""))
             if row.detail:
                 out.append(DETAIL_INDENT + row.detail)
             out += [DETAIL_INDENT + row.more_line(k, checked[i]) for k in range(len(row.more))]
