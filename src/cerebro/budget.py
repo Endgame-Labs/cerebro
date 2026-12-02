@@ -32,6 +32,9 @@ layers carry on. A call that began finishes and counts, so a day can pass a cap 
 touch the ledger, so they keep working. A model with no known price is refused while its layer has a cap, since it
 would count $0; with no cap it runs and is kept at $0, marked unpriced. The time is always an argument: nothing here
 reads the clock.
+
+A caller may approve one run it names past the day's compilation cap, `overage`: its compilation calls start past that
+cap, are kept in the ledger as any call is, and stop at its agent's own budget. Nothing else is approved by it.
 """
 
 from __future__ import annotations
@@ -80,6 +83,7 @@ __all__ = [
     "UnpricedModel",
     "cancelling",
     "first_run_cap",
+    "overage",
     "read_caps",
     "run_estimate",
     "spend_digits",
@@ -217,6 +221,17 @@ class Spending:
 
 
 SPENDING: ContextVar[Spending | None] = ContextVar("cerebro_spending", default=None)  # the agent run's, if any
+_OVERAGE: ContextVar[bool] = ContextVar("cerebro_overage", default=False)
+
+
+@contextmanager
+def overage(approved: bool) -> Iterator[None]:
+    """Run the block as a run a caller named and, when `approved`, approved past the day's compilation cap."""
+    token = _OVERAGE.set(approved)
+    try:
+        yield
+    finally:
+        _OVERAGE.reset(token)
 
 
 class Stopped(BaseException):
@@ -372,9 +387,13 @@ def spent_words(layer: str) -> str:
     return f"the daily {layer} budget is spent"
 
 
-def waits_for(error: BaseException | None, layer: str) -> str:
-    """Why work `error` refused waits: what a host refused, else the daily cap of `layer`."""
-    return error.said if isinstance(error, CallRefused) else spent_words(layer)
+def waits_for(error: BaseException | None, layer: str, named: bool = False) -> str:
+    """Why work `error` refused waits: what a host refused, else the daily cap of `layer`, with the two ways past it
+    for a run a caller `named`."""
+    if isinstance(error, CallRefused):
+        return error.said
+    return spent_words(layer) + (f": raise budget.{layer}_daily_usd, or approve this run's overage with "
+                                 "--approve-overage" if named else "")
 
 
 def stop_line(reached: Mapping[str, Any], zone: tzinfo) -> str:
@@ -500,7 +519,8 @@ class Ledger:
             return sum(self._runs.get(run, 0.0) for run in dict.fromkeys(runs) if run)
 
     def check(self, layer: str, at: datetime, model: ModelSpec | None = None) -> None:
-        """Refuse a call `layer` would start at `at`: `BudgetSpent` past a cap, `UnpricedModel` for a model with no
+        """Refuse a call `layer` would start at `at`: `BudgetSpent` past a cap, but a compilation call of a run under
+        an approved `overage`, `UnpricedModel` for a model with no
         known price while a cap is set, `CallRefused` once the host `model`'s calls go to refused one. With no cap, nothing is refused but a call inside an agent's run on a
         workspace whose serve is stopping, `Stopped`. A call outside a run, such as a request's own, is not: a request
         has the stop's wait to answer."""
@@ -514,7 +534,7 @@ class Ledger:
         if model is not None and price_of(model.provider, model.model) is None:
             raise UnpricedModel(f"{model.provider} model {model.model} has no known price, so {layer} does not run "
                                 "it while a daily cap is set: pick a priced model, or remove the cap")
-        if (spent := self.spent(at, layer)) >= cap:
+        if (spent := self.spent(at, layer)) >= cap and not (layer == "compilation" and _OVERAGE.get()):
             raise BudgetSpent(f"{layer} spent ${spent:.2f} of its ${cap:g} cap on {day} ({self.zone}): its "
                               f"model calls wait for {self.day_ends(at):%H:%M %Z}, or raise budget.{layer}_daily_usd")
 

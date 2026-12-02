@@ -40,7 +40,7 @@ from . import review as reviewing
 from . import trust as trusting
 from .agent import Agent, refusal_of, refused_ids
 from .app import Cerebro, PassResult
-from .budget import BudgetSpent, UnpricedModel, spend_digits, waits_for
+from .budget import BudgetSpent, UnpricedModel, overage, spend_digits, waits_for
 from .caller import KIND_WORDS, Caller
 from .compile import Compiled, keep_grounding, left_alone, made_safe, out_of_working_set, targets
 from .connector import one_line
@@ -1286,8 +1286,10 @@ def agents_new(id: str, root: Path | None) -> None:
 @_root_option
 @click.option("--show-prompt", "show_prompt", is_flag=True,
               help="Print the prompt and evidence a run starts from, and call no model.")
+@click.option("--approve-overage", "approve_overage", is_flag=True,
+              help="Approve this writer's run past today's compilation budget. It still stops at its own budget.")
 @_refusing
-def agents_run(id: str, article: str | None, root: Path | None, show_prompt: bool) -> None:
+def agents_run(id: str, article: str | None, root: Path | None, show_prompt: bool, approve_overage: bool) -> None:
     """Run one agent now, as a pass's scheduled run does: a curator on its collection, a writer on each article it
     writes, or on the one ARTICLE names."""
     with open_workspace(root) as workspace:
@@ -1302,6 +1304,9 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
             return
         if agent.role == "curator" and article:
             raise click.ClickException(f"{id} runs on its collection, not on one article: give no article")
+        if agent.role == "curator" and approve_overage:
+            raise click.ClickException(f"--approve-overage approves a writer's run, and {id} is a curator: run it "
+                                       "without the flag, or raise budget.compilation_daily_usd")
         if agent.role == "curator":
             from . import first_run
 
@@ -1346,7 +1351,7 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
         if not articles:
             raise click.ClickException(f"{agent.target} holds no article yet for {id} to write: its curator admits "
                                        "them, or run cerebro agents run on that curator")
-        with workspace.hold(lists):
+        with workspace.hold(lists), overage(approve_overage):
             workspace.ready_by_hand(lists, articles)
             from .app import MissingModelKey
 
@@ -1745,15 +1750,20 @@ def archive(articles: tuple[str, ...], root: Path | None) -> None:
 @click.option("--dry-run", "dry_run", is_flag=True,
               help="Print what compile --article would do on the one named, or with no --article what the next pass, "
                    "serve --once, would run, and run and write nothing.")
+@click.option("--approve-overage", "approve_overage", is_flag=True,
+              help="Approve the run --article names past today's compilation budget. Each agent still stops at its "
+                   "own budget.")
 @_refusing
-def compile(article: str | None, root: Path | None, dry_run: bool) -> None:
+def compile(article: str | None, root: Path | None, dry_run: bool, approve_overage: bool) -> None:
     """Rebuild one article now, every part of it, whether or not what it reads moved, or each article of a collection.
     The article is named by its id or its path under articles/, a collection by its folder."""
     if article is not None and not article:
         raise click.UsageError("Invalid value for '--article': give an article's id, its path under articles/, or a "
                                "collection's folder")
+    if approve_overage and not article:
+        raise click.UsageError("--approve-overage approves the run --article names: give --article")
     if dry_run:
-        with open_workspace(root) as workspace:
+        with open_workspace(root) as workspace, overage(approve_overage):
             if article and (why := _out_of_working_set(workspace, article)):
                 _echo(f"Nothing to run. {why}.")  # as compile --article says it
                 return
@@ -1764,7 +1774,7 @@ def compile(article: str | None, root: Path | None, dry_run: bool) -> None:
         return
     if not article:
         raise click.UsageError("Missing option '--article'.")
-    with open_workspace(root) as workspace:
+    with open_workspace(root) as workspace, overage(approve_overage):
         if why := _out_of_working_set(workspace, article):
             _echo(f"Nothing to run. {why}.")  # said before a key is asked for, since no model would run
             return
@@ -1790,7 +1800,7 @@ def compile(article: str | None, root: Path | None, dry_run: bool) -> None:
                         counts[_by_hand_failed(workspace, agent, article_id, error)] += 1
                         continue
                     except BudgetSpent as error:  # the cap refused its model call: it waits
-                        counts[_capped(workspace, agent, article_id, waits_for(error, "compilation"),
+                        counts[_capped(workspace, agent, article_id, waits_for(error, "compilation", named=True),
                                        preview.said(workspace, error), capped)] += 1
                         continue
                     except Exception as error:  # noqa: BLE001
@@ -1883,7 +1893,7 @@ def _by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Compiled,
     run = compiled.run
     if run is not None and run.status == "budget spent" and not run.id and not isinstance(
             refused := refusal(workspace, run.agent), UnpricedModel):  # a daily cap or a host refused it before it ran
-        return _capped(workspace, agent, article, waits_for(refused, "compilation"),
+        return _capped(workspace, agent, article, waits_for(refused, "compilation", named=True),
                        workspace.mask_every()(" ".join(run.note.split())), capped)
     if run is not None and run.status == WROTE_NOTHING:
         key = agent.id if article == agent.id else f"{agent.id} on {article}"  # as agents run says it

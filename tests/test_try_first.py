@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 from click.testing import CliRunner, Result
+from test_pass_at_cap import NAMED
 
 from cerebro import Cerebro, Record, cli
 from cerebro.agent import Agent, Budget
@@ -1495,8 +1496,8 @@ def test_a_run_the_spending_cap_stops_waits_in_both_dry_runs_and_compile(tmp_pat
     dry, real = w.run("compile", "--dry-run", "--article", "things"), w.run("compile", "--article", "things")
     assert dry.exit_code == 0 and real.exit_code == 1, (dry.output, real.output)  # nothing paid for: exit 1
     lines = real.output.splitlines()
-    assert lines[:2] == ["waiting  things/alpha  things/article: the daily compilation budget is spent",
-                         "waiting  things/beta  things/article: the daily compilation budget is spent"], lines
+    assert lines[:2] == [f"waiting  things/alpha  things/article{NAMED}",
+                         f"waiting  things/beta  things/article{NAMED}"], lines
     assert lines[2] == "0 written, 0 fresh, 0 failed, 2 waiting." and "spent $5.00" in lines[3], lines
     assert dry_rows(dry.output)[("things/alpha", "things/article")] == "waiting"
 
@@ -1520,8 +1521,7 @@ def test_a_composer_whose_own_run_the_cap_refuses_waits_in_both(tmp_path: Path,
     dry = w.run("compile", "--dry-run", "--article", "things/alpha")
     real = w.run("compile", "--article", "things/alpha")
     assert set(dry_rows(dry.output).values()) == {"waiting"}, dry.output
-    assert real.output.splitlines()[0] == "waiting  things/alpha  things/article: the daily compilation budget is spent", \
-        real.output
+    assert real.output.splitlines()[0] == f"waiting  things/alpha  things/article{NAMED}", real.output
     assert "failed" not in real.output and real.exit_code == 1, real.output
 
 

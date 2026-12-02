@@ -2502,10 +2502,11 @@ def left_by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Any, 
 
 def ran_by_hand(workspace: Cerebro, agent: Agent, began: datetime) -> None:
     """Keep a person's whole run of a writer, every article of it written, as its period's run: its period is spent and
-    nothing is left pending. A run by hand that failed or left work waiting records nothing, so what its schedule owes
-    stays owed."""
+    nothing is left pending, nor counted as waiting for a daily cap. A run by hand that failed or left work waiting
+    records nothing, so what its schedule owes stays owed."""
     words = [word for word in agent.heartbeat if word in SCHEDULES]
     _ran(workspace, agent, words[0] if words else None, None, False, began)
+    _keep_stop(workspace, PassResult(), runs=True, writer={agent.id, *agent.subagent_ids})
 
 
 def waits_by_hand(workspace: Cerebro, error: BaseException, runs: list[str]) -> tuple[str, list[str]]:
@@ -2515,7 +2516,7 @@ def waits_by_hand(workspace: Cerebro, error: BaseException, runs: list[str]) -> 
     _paused(workspace, "compilation", result, error)
     result.waiting_runs = runs
     _keep_stop(workspace, result, runs=True, writer={run.split(" on ")[0] for run in runs})
-    return waits_for(error, "compilation"), [*map(str, workspace.gateway.stopped.values()), *result.stops]
+    return waits_for(error, "compilation", named=True), [*map(str, workspace.gateway.stopped.values()), *result.stops]
 
 
 # -- daily caps: what waits for one is no failure ------------------------------------------------------------------
