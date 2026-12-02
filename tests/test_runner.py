@@ -1085,6 +1085,39 @@ def test_under_serve_a_source_is_checked_on_its_refresh_and_a_quiet_pass_costs_n
     assert cerebro.checks()["notes"]["next"] == "2026-11-18T10:15:30Z"
 
 
+class Slow(FakeExtraction):
+    """A facts layer that takes six minutes of `hands` to read each record."""
+
+    def __init__(self, hands: Hands):
+        super().__init__()
+        self.hands = hands
+
+    def extract(self, record: Record) -> Any:
+        self.hands.move(minutes=6)
+        return super().extract(record)
+
+
+def long_read(tmp_path: Path) -> tuple[Cerebro, Hands]:
+    """A workspace whose five notes take half an hour to read, and whose source is checked once an hour."""
+    hands = Hands(datetime(2026, 11, 18, 9, tzinfo=UTC))
+    notes = FakeConnector("notes", [replace(NOTES[0], id=f"n{n}", body=f"Note {n}.") for n in range(5)])
+    cerebro = workspace(tmp_path, "[change]", Slow(hands), notes, hands)
+    (tmp_path / "sources").mkdir()
+    (tmp_path / "sources" / "notes.yaml").write_text("kind: github\nrefresh: 1h\n")  # read for its refresh
+    return cerebro, hands
+
+
+def test_a_long_read_gives_way_to_compile_and_the_next_pass_under_serve_reads_on_though_its_source_is_not_due(
+        tmp_path: Path) -> None:
+    cerebro, hands = long_read(tmp_path)
+    first = cerebro.run_once(scheduled=True)  # it reads for schedule.sources, 15 minutes, then compiles
+    assert (first.read, first.compiled) == (3, ["reports/weekly"])
+    hands.move(seconds=30)
+    second = cerebro.run_once(scheduled=True)
+    assert second.read == 2 and list(cerebro.store.unread("notes")) == []
+
+
+
 def test_under_serve_a_file_seen_first_is_read_at_once_and_a_change_waits_until_seen_unchanged_for_the_settle_time(
         tmp_path: Path) -> None:
     import os

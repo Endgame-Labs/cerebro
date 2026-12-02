@@ -268,7 +268,8 @@ def _sources_held(workspace: Cerebro, result: PassResult) -> str:
 def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = None,
              agents: bool = True, say: Callable[[str], None] | None = None, curators: bool = True,
              on: Callable[[Progress], None] | None = None, articles: Collection[str] | None = None) -> PassResult:
-    """One pass over `workspace`: list, curate, extract, compile, each agent only when it is due. `scheduled`, as
+    """One pass over `workspace`: list, curate, extract, compile, each agent only when it is due, and an extract that
+    runs past `schedule.sources` gives way to compile, as `_extract_all` says. `scheduled`, as
     under `serve`, checks only the sources whose refresh: has passed; otherwise every source is checked now,
     or the one named `only`. With `agents` false, as `distill` runs it, no agent runs. With `curators` false, as the
     first run builds what a person approved, no curator runs and the writers do. With `articles`, only those are
@@ -296,7 +297,7 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
             if workspace.lookup.extraction is not None:  # tells and app records first, then the sources' one queue
                 _retry_told(workspace, result)
             _extract_kept(workspace, result)
-            _extract_all(workspace, sources, result)
+            _extract_all(workspace, sources, result, compiles=agents)
     if workspace.extraction is not None:
         result.notices += workspace.class_notices()
     if agents:
@@ -1529,10 +1530,14 @@ def _newest(pair: tuple[Record, _Listed]) -> str:
     return utc_text(pair[0].at)
 
 
-def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult) -> list[tuple[Fact, Record]]:
+def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
+                 compiles: bool = False) -> list[tuple[Fact, Record]]:
     """Retract what each source removed, then read every source's records as one queue, newest first, each as `decide`
     says, and keep each source's cursor and what is left unread: a record nothing the pass reads reaches, one that
-    waits for the extraction cap, and one whose read failed, which goes on `failed:<source>` too."""
+    waits for the extraction cap, and one whose read failed, which goes on `failed:<source>` too. With `compiles`, as
+    in a pass that compiles next, the read gives way to compile once it has run for `schedule.sources`, so articles
+    refresh while a long read goes on: the rest waits unread, and each source it left records of is due on the next
+    pass, which reads on. A first run's build reads all its preview reaches before it compiles."""
     reach, landed = reach_of(workspace), []
     if reach.owned:
         _unlisted_own(workspace, sources, reach, result)
@@ -1549,8 +1554,12 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult)
     result.unread |= dict.fromkeys(names, 0)
     early = _Early(workspace)  # what is asked ahead is let go however the turns end
     upcoming = deque(islice(queue, early.lead + 1))
+    ends = workspace.clock() + read_schedule(workspace.settings).sources if compiles and reach.preview is None else None
+    gave_way = False
     try:
         while upcoming:
+            if gave_way := ends is not None and workspace.clock() >= ends:
+                break
             record, listed = upcoming.popleft()
             upcoming.extend(islice(queue, early.lead + 1 - len(upcoming)))
             name, before = listed.connector.name, (result.read, result.extracted)
@@ -1568,6 +1577,12 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult)
             count[3], count[4] = count[3] + result.read - before[0], count[4] + result.extracted - before[1]
     finally:
         early.close()
+    left = {name: count[1] - count[0] for name, count in counts.items() if gave_way and count[1] > count[0]}
+    for name in left:  # due on the next pass, whatever its refresh, so that pass reads on
+        update_state(workspace.store, CHECKED + name, lambda kept: {**(kept or {}), "next": stamp(workspace.clock())})
+    if n := sum(left.values()):
+        result.notices.append(f"extraction paused so articles refresh first: {_n(n, 'record')} "
+                              f"{'waits' if n == 1 else 'wait'} for the next pass")
     for name, listed in zip(names, sources, strict=True):
         _keep_extracted(workspace, listed, read[name], aged[name], failed[name])
         waiting = result.unread[name] + len(failed[name])
