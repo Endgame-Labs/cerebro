@@ -4,14 +4,14 @@ What changed in each release, newest first.
 
 ## 0.1.8 (unreleased)
 
-- **A record's fields reach facts one embedding request each.** Cerebro now runs on Factoid 0.1.35, which embeds all of a record's new field facts in one request. So a source read by its fields alone, such as a CRM, reads faster. On a stand-in of 20 records of 5 fields each, the read made 40 embedding requests in place of 100, and took 13 seconds in place of 25, with the same facts.
-- **The facts index slows down as it grows.** Factoid 0.1.35's index now filters before it ranks, and a save costs the same however many facts it holds, so a large workspace stays quick to read and search.
+- **Each field of a record is embedded in its own request.** Cerebro now runs on Factoid 0.1.35, which embeds all of a record's new field facts in one request. On a stand-in of 20 records of 5 fields each, a read made 40 embedding requests in place of 100.
+- **The facts index slows down as it grows.** Factoid 0.1.35's index now filters before it ranks, and Factoid says its index stays fast as it grows. That is Factoid's measure, not yet one made in Cerebro.
 
 ### Upgrading
 
 - 0.1.8 needs Factoid 0.1.35, which `uv tool install .` brings in.
-- The first time 0.1.8 opens a workspace an older Cerebro made, Factoid indexes the text of its facts again, once. It takes about a second at 100,000 facts.
-- If Cerebro can only read that index, it stops with `The search index <path> was written by an older Factoid, and its full text must be indexed again. Open it once where it can be written.` Run any command once where the workspace can be written, such as `cerebro status`.
+- The first time 0.1.8 opens a workspace an older Cerebro made, Factoid indexes the text of its facts again, once. It takes under a second at 100,000 facts.
+- If Cerebro can only read that index, a command stops with `Error: The search index <path> was written by an older Factoid, and its full text must be indexed again. Open it once where it can be written.` Run any command once where the workspace can be written, such as `cerebro status`.
 
 ## 0.1.7
 

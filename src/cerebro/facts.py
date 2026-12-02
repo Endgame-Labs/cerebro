@@ -981,8 +981,11 @@ class FactoidExtraction(Extraction):
         settings = type("WorkspaceSettings", (Settings,), {"models": models, "concurrency": 16})
         make_folder(self.data)
         with _lock, owner_only():  # making an app makes it Factoid's active one, and opens its three SQLite files
-            self.app = Factoid(settings, documents=[], entities=[], facts=self.classes, root=self.root,
-                               data_dir=self.data)
+            try:
+                self.app = Factoid(settings, documents=[], entities=[], facts=self.classes, root=self.root,
+                                   data_dir=self.data)
+            except PermissionError as error:  # such as an index an older Factoid wrote, opened read-only
+                raise CerebroError(str(error)) from None
             if client is not None:
                 self.app.client = client
         self._lock_ahead = threading.RLock()
@@ -1009,12 +1012,18 @@ class FactoidExtraction(Extraction):
             if hooks is not None and hooks.hold is not None:
                 hooks.hold(body)  # checked against the cap before it starts
             billed = (0, 0)
+
+            def kept(data: dict[str, Any]) -> None:
+                """Factoid runs this on each reply it metered, a replayed one never, before its own check."""
+                nonlocal billed
+                billed = _billed(data)
+                if check is not None:
+                    check(data)
+
             try:
                 key = CallLog.key(cache_kind or workload, model.name, body)
                 with self._alone(key):  # an identical request under way is waited for, then replayed
-                    data, hit = post(workload, model, url_path, body, cache_kind, check)
-                billed = (0, 0) if hit else _billed(data)
-                return data, hit
+                    return post(workload, model, url_path, body, cache_kind, kept)
             finally:
                 if hooks is not None and hooks.settle is not None:
                     hooks.settle(model.name, *billed)  # what it billed is kept the moment it ends
