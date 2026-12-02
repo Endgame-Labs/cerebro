@@ -341,10 +341,10 @@ class Store:
     def landed(self, compilation: Compilation) -> tuple[Compilation, list[str], list[str]]:
         """`compilation` as it is written, a line for each thing cleaning changed, and one for each thing it noted and
         left as written: its text masked with `scrubbing`, then cleaned under its heading, its heading and each
-        citation's quote likewise on one line, as `clean.land` says. A citation's source is masked and never cleaned,
-        and its id is left as it is: changed, it would name a record that does not exist. Landing a part already
-        landed gives it back the same."""
-        from .clean import label, land, land_heading, land_line, masked
+        citation's quote likewise on one line, as `clean.land` says. A citation's id and source, which name a record,
+        are left as they are: changed, they would name a record that does not exist. Landing a part already landed
+        gives it back the same."""
+        from .clean import label, land, land_heading, land_line
 
         mask = self.scrubbing()
         landing = getattr(self, "_landing", {})  # the parts last landed, by key, each with the mask it took
@@ -367,7 +367,7 @@ class Store:
                 changed += [f"the footnote of [^{label(citation.id)}]: {line}" for line in quote.removed]
                 noted += [f"the footnote of [^{label(citation.id)}]: {line}" for line in quote.noted]
                 citation = replace(citation, quote=quote.text)
-            citations.append(replace(citation, source=masked(citation.source, mask)))
+            citations.append(citation)
         out = replace(compilation, heading=heading, text=done.text.rstrip("\n"), citations=citations)
         kept = list(landing.items())[-(LANDINGS_KEPT - 1):]  # the newest, leaving room for this one
         self._landing = {**dict(kept), _landing_key(out): (mask, out)}
