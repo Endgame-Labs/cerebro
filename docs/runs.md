@@ -94,7 +94,7 @@ by agents/projects/curator.md, agents/notes/curator.md
 [ ] Not grouped (1)
     [ ] Borealis  projects
           named once
-          left unticked: Named once, in one record
+          left unticked: Too little behind it to tell what it is
 
 3 of 4 selected
 ```
