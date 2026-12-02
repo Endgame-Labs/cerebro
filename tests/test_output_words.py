@@ -345,6 +345,7 @@ def test_a_runs_own_lines_on_its_hand_in_and_its_room_say_no_section_brain_or_pa
         WRITES,
         WROTE_NOTHING,
         _Room,
+        _told,
     )
     from cerebro.runner import _compiled_line, _compiled_step
 
@@ -356,7 +357,8 @@ def test_a_runs_own_lines_on_its_hand_in_and_its_room_say_no_section_brain_or_pa
     step = _compiled_step(SimpleNamespace(id="things/article"), ran)["text"]
     told = _compiled_line(SimpleNamespace(), "things/article", ran)
     lines = [WRITES, TOOK_REPLY, HANDED_NOTHING, SPENT_NOTHING, CUT_NOTHING, CUT_LATER, DECIDED_CUT, REFUSED_CALL, step,
-             told, DECIDE_NOTE, floor, NO_ROOM, NO_CALLS, NO_ROOM_DECIDING, NO_CALLS_DECIDING, *tools]
+             told, DECIDE_NOTE, floor, NO_ROOM, NO_CALLS, NO_ROOM_DECIDING, NO_CALLS_DECIDING, *tools,
+             *_told(SimpleNamespace(role="curator")).values()]  # type: ignore[arg-type]
     assert all(tools) and not [line for line in lines if words.search(line) or WORDS.search(line)]
     assert "admit or reject" in floor and "(writing $" in told
     assert not [line for line in (DECIDE_NOTE, floor, NO_ROOM_DECIDING, NO_CALLS_DECIDING) if "hand in" in line.lower()]

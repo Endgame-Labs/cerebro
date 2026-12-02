@@ -3572,7 +3572,7 @@ def _checklist(pile: Any) -> Any:
             pass
         else:
             if said := said_lines(pile):
-                for line in ["What the curators left out:", *(f"  {line}" for line in said)]:
+                for line in ["", "What the curators left out:", *(f"  {line}" for line in said)]:
                     _echo(line)
             return got
     for line in lines(pile):
@@ -3714,11 +3714,10 @@ def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[
     agents = workspace.agents if workspace is not None else ()
     fails = _pass_fails(out.result, agents, admitted=sum(len(applied.accepted) for applied in out.applied))
     if screen is not None:  # what waits is said once: named by the last line, or above a last line that says it failed
-        for line in waiting:
-            if fails:
-                out.result.warnings.insert(0, line)
-            else:
-                screen.p.check(line)
+        if fails:
+            out.result.warnings[:0] = waiting
+        for line in [] if fails else waiting:
+            screen.p.check(line)
         _print_end(screen, _masked(out.result, root), fails, said=screen.lines_said, ending=out.ending)
     else:
         _print(_masked(out.result, root))

@@ -55,7 +55,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, tzinfo
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict
 
 from . import prompts
 from .agent import Agent, Budget
@@ -357,7 +357,13 @@ class _Blocking:
 # -- what the model is told
 
 WRITE, RETURN, NOTHING = "write_article", "return_content", "nothing_to_write"
-HAND_INS = (WRITE, RETURN, NOTHING)  # the model's own tools for handing in, which no agent file or app tool may name
+LEFT_OUT = "left_out"  # how a curator ends its run: what it left out, counted by reason
+HAND_INS = (WRITE, RETURN, NOTHING, LEFT_OUT)  # the model's own tools for ending a run, which no file or app tool may name
+
+
+class Reason(TypedDict):  # its name and fields reach the model, in left_out's schema
+    reason: str
+    count: int
 
 
 def instructions(agent: Agent, root: Path | None = None) -> str:
@@ -431,6 +437,11 @@ ENDS = " The run ends once it lands, so hand it in last, in the same reply as an
 
 def _told(agent: Agent) -> dict[str, str]:
     """What each hand-in tool says it does, to the model, by name, for the agent's role."""
+    if agent.role == "curator":
+        return {LEFT_OUT: "End your run with this, once, when you are done: what you left out, counted by reason, as "
+                          '[{"reason": "named once", "count": 2}]. Each reason is a few plain words in a neutral '
+                          "voice. Give [] when you left out nothing. The run ends once it lands, so call it last, in "
+                          "the same reply as any act."}
     cite = " Cite evidence by its id, copied exactly as the evidence gives it, as [^fact_01m7p4qga4pxpjkgvf]."
     if agent.role == "subagent":
         return {RETURN: "Hand in your content, once, when you are done: the text that goes under your heading, which "
@@ -784,8 +795,8 @@ class _Room:
         with_ = "your decision tools" if not names else names[0] if len(names) == 1 else \
             ", ".join(names[:-1]) + " or " + names[-1]
         return (f"Your budget is nearly spent: {calls} tool call{'' if calls == 1 else 's'} and {left} tokens are "
-                f"left. {FLOOR_HEAD}: make each decision your evidence supports with {with_}, or reply with your "
-                "last line if it supports none. Any other tool call is refused from here.")
+                f"left. {FLOOR_HEAD}: make each decision your evidence supports with {with_}, then end with "
+                f"{LEFT_OUT}. Any other tool call is refused from here.")
 
     def hold(self, n: int) -> None:
         with self.lock:
@@ -834,13 +845,13 @@ class _Room:
 NO_ROOM = ("not run: this run has no room left for another tool reply, only the room it keeps to write. Hand in "
            "your text now from what you have read.")
 NO_CALLS = "not run: this run has made every tool call its budget allows. Hand in your text now from what you have read."
-DECIDE_LEFT = ("Make each decision your evidence supports now, with its tool, or reply with your last line if it "
-               "supports none.")  # what a curator out of room or calls is told, since it hands in no text
+# what a curator out of room or calls is told, since it hands in no text
+DECIDE_LEFT = f"Make each decision your evidence supports now, with its tool, then end with {LEFT_OUT}."
 NO_ROOM_DECIDING = f"not run: this run has no room left for another tool reply. {DECIDE_LEFT}"
 NO_CALLS_DECIDING = f"not run: this run has made every tool call its budget allows. {DECIDE_LEFT}"
 DECIDE_NOTE = ("This run's room is short. Decide now from what you have, with your tools: make each decision your "
-               "evidence supports with its tool, or reply with your last line if it supports none. A decision named "
-               "only in a reply is not kept.")  # told a curator once, ahead of a turn, while it still has its tools
+               f"evidence supports with its tool, then end with {LEFT_OUT}. A decision named only in a reply is not "
+               "kept.")  # told a curator once, ahead of a turn, while it still has its tools
 
 
 def _said(result: Any, line: str) -> Any:
@@ -1457,14 +1468,18 @@ class PydanticRun(AgentRun):
         def spoke(text: str) -> Result:
             raise ModelRetry(unwritten(agent, self.root))
 
+        def left_out(reasons: list[Reason]) -> list[Reason]:  # read from the transcript, as the model gave it
+            return reasons
+
         said = _told(agent)
         again = 1 + (takes.review is not None)  # the editor's word takes a retry: `_guarded` holds the rest to one
         outputs: list[Any] = [ToolOutput(takes.handed, name=hand_in(agent), description=said[hand_in(agent)],
                                          max_retries=again),
-                              ToolOutput(nothing, name=NOTHING, description=said[NOTHING]), TextOutput(spoke)]
+                              ToolOutput(nothing, name=NOTHING, description=said[NOTHING]), TextOutput(spoke)] \
+            if writes else [ToolOutput(left_out, name=LEFT_OUT, description=said[LEFT_OUT]), str]
         provided = _provided(model, self.key, route, tries)
         loop = pydantic_ai.Agent(provided, instructions=told, retries={"tools": 3, "output": again},
-                                 output_type=outputs if writes else str, end_strategy="exhaustive",
+                                 output_type=outputs, end_strategy="exhaustive",
                                  capabilities=[_guarded(room, takes, asked, self.masks, name)],
                                  tools=[_bounded(tool, room, self.masks) for tool in tools])
         files = [_binary(file) for entry in evidence for file in entry.files]

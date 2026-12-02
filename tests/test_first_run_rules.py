@@ -11,8 +11,14 @@ from test_first_run import Script, carried, every_curator_weighs, review_rest, s
 from test_first_run_structure import by_record, lay_out_workspace, loose_and_its_holder, open_it
 
 from cerebro.first_run import KEY, Choices, run
+from cerebro.run import LEFT_OUT, Entry
 
 MEMBERS = "---\nevidence:\n  - facts: { about: members/* }\nheartbeat: [daily]\n---\n\nKeep the members.\n"
+
+
+def left_out(*counted: tuple[str, int]) -> Entry:
+    """A curator's run ending on left_out, with each reason and its count."""
+    return Entry("call", tool=LEFT_OUT, args={"reasons": [{"reason": why, "count": n} for why, n in counted]})
 
 
 # -- a curator with nothing to weigh, and no source that answers questions, is left out with no model call
@@ -108,12 +114,11 @@ def test_a_first_run_that_proposes_nothing_says_what_comes_next_unlabelled_and_e
     from test_first_run_structure import RECORDS, thing
 
     from cerebro import cli
-    from cerebro.run import Entry
 
-    class Says(Script):  # each curator's run ends with its own line
+    class Says(Script):  # each curator's run ends counting what it left out
         def run(self, agent, evidence, tools, budget):  # type: ignore[no-untyped-def]
             done = super().run(agent, evidence, tools, budget)
-            return replace(done, transcript=[*done.transcript, Entry("model", f"Left out 1: {agent.target} named once.")])
+            return replace(done, transcript=[*done.transcript, left_out((f"{agent.target} named once", 1))])
 
     root = lay_out_workspace(tmp_path)
     script = Says({"things/curator": [], "parts/curator": []})
@@ -125,7 +130,7 @@ def test_a_first_run_that_proposes_nothing_says_what_comes_next_unlabelled_and_e
     printed = [*said, *capsys.readouterr().out.splitlines()]  # as --plain says it
     assert ("Nothing to propose yet. The next pass reads your sources, and your curators propose from them: run "
             "cerebro serve, then cerebro review.") in printed  # no warning: it says what comes next
-    assert [sum(f"Left out 1: {of} named once." in line for line in printed) for of in ("things", "parts")] == [1, 1]
+    assert [sum(f"Left out 1: 1 {of} named once." in line for line in printed) for of in ("things", "parts")] == [1, 1]
     assert not any(line.startswith(("Built", "Nothing approved")) for line in printed)  # nothing was built
     assert out is not None and not any("older record" in line for line in out.result.notices)  # no article to rewrite
 
@@ -156,8 +161,8 @@ def test_the_curators_of_a_round_are_asked_side_by_side_and_land_in_the_order_of
         "parts/curator.md", "things/curator.md"]
 
 
-# -- under the selection count, the curator's own last line, which counts what it left out by reason, in its
-#    words, with every domain and address taken out; it takes the place of a count the code would make
+# -- under the selection count, what each curator left out, counted by reason in its words, with every domain and
+#    address taken out
 
 
 def test_a_left_out_line_names_no_domain_and_is_otherwise_the_curators_own() -> None:
@@ -188,16 +193,15 @@ def test_a_left_out_line_names_no_domain_and_is_otherwise_the_curators_own() -> 
         assert without_domains(given) == want, given
 
 
-def test_under_its_collection_is_each_curators_own_last_line_and_no_count_the_code_made(tmp_path: Path) -> None:
+def test_under_its_collection_is_what_each_curator_left_out_by_reason_with_no_address(tmp_path: Path) -> None:
     from cerebro.first_run import LocalApproval, lines
-    from cerebro.run import Entry
 
     class Says(Script):
         def run(self, agent, evidence, tools, budget):  # type: ignore[no-untyped-def]
             done = super().run(agent, evidence, tools, budget)
             if agent.id == "things/curator":
-                done.transcript.append(Entry("model", "Proposed 1.\n\nLeft out 2:  1 cold pitch (oneway.example),\t"
-                                                      "1 machine-sent invite (noreply@initech.example)\n\n"))
+                done.transcript.append(left_out(("cold pitch (oneway.example)", 1),
+                                                ("machine-sent\tinvite (noreply@initech.example).", 1)))
             return done
 
     script = Says({"things/curator": [by_record("T1"), by_record("T2")], "parts/curator": []})
@@ -205,7 +209,7 @@ def test_under_its_collection_is_each_curators_own_last_line_and_no_count_the_co
         run(workspace, choose=None, say=lambda line: None)
         pile = LocalApproval(workspace).pile()
     said = lines(pile)
-    own = said.index("  things: Left out 2: 1 cold pitch, 1 machine-sent invite")
+    own = said.index("  things: Left out 2: 1 cold pitch, 1 machine-sent invite.")
     assert any(" selected" in line for line in said[:own])  # under the selection line, as the curator's own line
 
 
@@ -524,23 +528,24 @@ def test_a_paused_budget_stops_the_round_which_does_not_count_and_its_curators_a
 # -- the curator's own line, as the list takes it
 
 
-def test_the_own_line_is_the_last_turns_text_only_and_none_when_that_turn_said_nothing() -> None:
+def test_the_line_counts_what_the_run_ended_with_by_reason_and_is_none_when_it_left_out_nothing() -> None:
     from cerebro.first_run import left_out_line
-    from cerebro.run import Entry, Run
+    from cerebro.run import Run
 
     def ran(*entries: Entry) -> Run:
         return Run(id="r", agent="things/curator", target="things", status="done", transcript=list(entries))
 
-    remark = Entry("model", "Looking at the held list first.")
-    assert left_out_line(ran(Entry("user", "x"), remark, Entry("call", tool="admit"), Entry("tool", "ok"),
-                             Entry("call", tool="admit"))) == ""  # its last turn only called a tool
-    assert left_out_line(ran(Entry("user", "x"), remark, Entry("call", tool="admit"), Entry("tool", "ok"),
-                             Entry("model", "Admitted 2.\nLeft out 1: 1 named once."))) == "Left out 1: 1 named once."
+    said = Entry("model", "Admitted 2.\nLeft out 1: 1 named once.")
+    assert left_out_line(ran(Entry("call", tool="admit"), said)) == ""  # text is not read
+    assert left_out_line(ran(left_out(("named once", 0)), said)) == ""  # nothing left out: no line
+    refused = Entry("call", tool=LEFT_OUT, args={"reasons": [{"reason": "named once"}]})  # asked again
+    assert left_out_line(ran(refused, left_out(("named once", 2), ("already in the wiki", 1), ("a vendor", 0)))) == \
+        "Left out 3: 2 named once, 1 already in the wiki."
 
 
 def test_a_failed_or_cut_run_keeps_no_own_line() -> None:
     from cerebro.first_run import _keep_said
-    from cerebro.run import Entry, Run
+    from cerebro.run import Run
     from cerebro.runner import PassResult
 
     class Masking:
@@ -550,7 +555,7 @@ def test_a_failed_or_cut_run_keeps_no_own_line() -> None:
     for status, kept in (("done", "Left out 1: 1 named once."), ("failed", ""), ("cut", ""), ("budget spent", "")):
         result = PassResult()
         result.runs.append(Run(id="r", agent="things/curator", target="things", status=status,
-                               transcript=[Entry("model", "Left out 1: 1 named once.")]))
+                               transcript=[left_out(("named once", 1))]))
         state: dict[str, str] = {}
         _keep_said(Masking(), state, "things/curator", result)  # type: ignore[arg-type]
         assert state.get("said", "") == kept, status
@@ -577,8 +582,8 @@ def test_each_own_line_names_its_collections_once_is_cut_to_its_cap_and_prints_u
         80, 24)))
     assert cli._checklist(pile) is None
     assert drawn and not any("Left out" in line for line in drawn)  # the screen shows only what a person chooses
-    assert capsys.readouterr().out.splitlines() == ["What the curators left out:", *(line for line in shown
-                                                                                       if "Left out" in line)]
+    assert capsys.readouterr().out.splitlines() == ["", "What the curators left out:", *(
+        line for line in shown if "Left out" in line)]
 
 
 def test_a_late_list_never_repeats_a_line_said_at_discovery(tmp_path: Path) -> None:
