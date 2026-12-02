@@ -11,7 +11,7 @@ What changed in each release, newest first.
 - **A pass does not say how many facts it withdrew.** When a source removes a record, the pass's facts line now counts the facts it withdrew, as `facts     2 facts withdrawn`, and a terminal's table counts them as `Facts withdrawn`. A pass that withdraws none says nothing more.
 - **A SQL footnote does not say which query gave its row.** A footnote on a row a `sql` line read now names the query after its source, as `` `sql:warehouse: select region, sum(amount) from deals group by region` ``, so you can run it again to check a figure. Before, it named only `sql:warehouse`.
 - **An agent that follows Cerebro's own hint to query finds nothing.** What an agent's `read` and `query` hand it to ask next, such as the query that lists what links to an article, or how to reach an app record's facts, is now in its own query tool's shape, as `query {"source": "facts", "filters": {"record": "n1"}}`. Before, it was in the shape MCP takes, `from: facts, record: n1`, which the agent's tool read as a filter and matched nothing. A caller over MCP or the JSON API still gets its own shape, and `docs/agents.md` shows an agent's.
-- **An `articles` line takes `summary:`, which nothing uses.** It is gone. An agent file that still sets it is refused with a line that says to write `text_only: true` to load each article's frontmatter and text, and `keep:` beside it to load only the passages you name.
+- **An `articles` line takes `summary:`, which nothing uses.** It is gone, and an agent file that still sets it is refused as naming two kinds. `text_only: true` loads each article's frontmatter and text, and `keep:` beside it loads only the passages you name.
 
 ### Upgrading
 

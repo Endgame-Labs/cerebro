@@ -495,10 +495,6 @@ def _evidence(file: _File, value: Any, curates: bool) -> list[EvidenceLine]:
     lines = []
     for n, entry in enumerate(value, 1):
         file.at = ("evidence", n - 1)
-        if isinstance(entry, dict) and "articles" in entry and "summary" in entry:
-            raise file.fail(f"evidence {n}, articles: summary is gone: write text_only: true to load each article's "
-                            "frontmatter and text, and keep: \"...\" beside it to load only the passages you name",
-                            "evidence", n - 1, "summary")
         kinds = [key for key in entry if key not in EVIDENCE_OPTIONS] if isinstance(entry, dict) else []
         if len(kinds) > 1:
             raise file.fail(f"evidence {n} names {len(kinds)} kinds, {' and '.join(map(str, kinds))}: give each entry "

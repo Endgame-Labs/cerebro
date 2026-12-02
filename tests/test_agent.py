@@ -309,8 +309,6 @@ BAD = [  # (path under agents/, text, a pattern the refusal must hold: $ when no
     ("reports/bad.md", "---\nevidence:\n  - articles: [../secrets]\n---\nbody", "outside"),
     ("reports/bad.md", "---\nevidence:\n  - query: { from: notes }\n    top: 5\n---\nbody", "top"),
     ("reports/bad.md", "---\nevidence:\n  - articles: [notes]\n    keep: open\n---\nbody", "text_only"),
-    ("reports/bad.md", "---\nevidence:\n  - articles: [notes]\n    summary: Overview\n---\nbody",
-     "summary is gone: .*text_only: true.*keep"),
     ("reports/bad.md", "---\nevidence:\n  - left: { from: notes, owner: this }\n---\nbody", "owner"),
     ("reports/curator.md", "---\nevidence:\n  - left: { from: notes }\n---\nbody", "no article"),
 ]
