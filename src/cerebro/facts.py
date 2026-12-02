@@ -1002,7 +1002,7 @@ class FactoidExtraction(Extraction):
         ahead of a record's turn, and to send a request only once no identical one is under way."""
 
         def checked(workload: str, model: Any, url_path: str, body: dict[str, Any],
-                    cache_kind: str | None = None) -> Any:
+                    cache_kind: str | None = None, check: Callable[[dict[str, Any]], None] | None = None) -> Any:
             from factoid.models import CallLog
 
             hooks = _PREPARING.get()
@@ -1012,7 +1012,7 @@ class FactoidExtraction(Extraction):
             try:
                 key = CallLog.key(cache_kind or workload, model.name, body)
                 with self._alone(key):  # an identical request under way is waited for, then replayed
-                    data, hit = post(workload, model, url_path, body, cache_kind)
+                    data, hit = post(workload, model, url_path, body, cache_kind, check)
                 billed = (0, 0) if hit else _billed(data)
                 return data, hit
             finally:

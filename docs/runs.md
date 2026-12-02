@@ -127,6 +127,8 @@ The next pass reads everything your sources and agents declare, and each writer 
 
 On a large source, such as a CRM with tens of thousands of records, that read can take many hours. After about 15 minutes, the `sources:` time in [Change the schedule](#change-the-schedule), a pass stops reading so articles are written, and the next pass reads on. So your articles fill in while the read goes on. Such a pass says `notice    extraction paused for article compilation: 4100 records wait`.
 
+Cerebro reads records into facts one at a time, in order, because it checks each record's facts against the facts kept before it. On the default models, a note of about 170 words takes about 6 seconds, so plan on roughly 10 notes a minute, or about 8 hours for 5,000. `compile.concurrency` in `settings.yaml` starts the next few records' first model calls early, but raising it does not make this read faster.
+
 Your agent can list and decide what waits, as you can. Off a terminal, the whole list waits:
 
 ```text
