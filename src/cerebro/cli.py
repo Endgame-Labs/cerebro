@@ -3929,7 +3929,7 @@ def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = fr
         p.line(f"held: {len(result.held)} agent run{'' if len(result.held) == 1 else 's'} · cerebro status")
     for line in result.stops:
         p.line(_wrap(line, 0, width))
-    # a warning no row threads is said on stderr, once, so the last line only counts them
+    # a warning no row threads is said on stderr, once, so the last line names the first by its path alone
     for line in warnings:
         if line not in threaded and line not in said:
             p.err_line("cerebro: warning: " + _wrap(line, 18, width))
@@ -3937,7 +3937,9 @@ def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = fr
         line = f"{key}: {why}"
         if line not in threaded and key not in shown:
             p.err_line("cerebro: " + _wrap(line, 9, width))
-    p.said_above(len(warnings) + len(result.failed))
+    if named := [f"{key} failed" for key in result.failed] + [line.partition(": ")[0] for line in warnings]:
+        p.check(named[0])
+        p.said_above(len(named) - 1)
     if ending:
         for line in ending:
             p.line(_wrap(line, 0, width))

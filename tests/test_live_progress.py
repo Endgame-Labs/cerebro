@@ -126,13 +126,13 @@ def test_on_a_pseudo_terminal_a_pass_draws_one_region_in_place_and_leaves_it_who
     assert "  ✓ notes  articles/things/notes.md  " in last and "  ✓ review  articles/things/review.md  " in last
     assert "  ✗ writer  articles/parts/writer.md  " in last
     assert "    parts/writer: TimeoutError: the stand-in model gave no answer\n" in last
-    # then the end: a table of what the pass did, and the last line, which counts what to check; what the region
+    # then the end: a table of what the pass did, and the last line, which names what to check by its path; what the region
     # showed, as the listing, what was written and the writer's failure, is not said again
     assert last.index("0 in flight") < last.index("Sources checked   1") < last.index("Articles written  2")
     assert "listed    " not in last and "wrote     " not in last and "Done: " not in last
     flat = " ".join(last.split())  # lines broken at a space past the width read as one
     assert flat.count("the stand-in model gave no answer") == 1  # under its row alone
-    assert flat.endswith("Done with warnings. Check: the warning above")
+    assert flat.endswith("Done with warnings. Check: parts/writer failed")
     assert not re.search(r"[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]", last)  # nothing in flight once it ends
 
 
@@ -275,7 +275,7 @@ def test_a_pass_hands_its_events_in_order_each_masked_and_draws_nothing_itself(
 
 
 def test_a_writer_given_no_heading_that_hands_in_nothing_shows_one_failure_line_with_no_heading_clause(
-        tmp_path: Path) -> None:
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     from pydantic_ai.messages import ModelResponse, TextPart
     from pydantic_ai.models.function import FunctionModel
 
@@ -291,7 +291,11 @@ def test_a_writer_given_no_heading_that_hands_in_nothing_shows_one_failure_line_
     with Cerebro(tmp_path, extraction=FakeExtraction(), connectors=[notes], agent_run=PydanticRun(said),
                  trusted=True) as workspace:
         events: list[Progress] = []
-        result = workspace.run_once(on=events.append)
+        told: list[str] = []
+        result = workspace.run_once(on=events.append, say=told.append)
+    cli._print(result)  # off a terminal: the lines said as it ran, then the summary
+    plain = [line for line in [*told, *capsys.readouterr().out.splitlines()] if "handed in nothing" in line]
+    assert len(plain) == 1 and plain[0].startswith("failed    digests/weekly: run run_"), plain
     screen = LiveProgress(printer(width=200), now=lambda: 1.0, ticking=False)
     for event in events:
         screen(event)

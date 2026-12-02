@@ -2438,7 +2438,7 @@ def _compiled_line(workspace: Cerebro, key: str, compiled: Any) -> str:
     if run is not None and run.status == WROTE_NOTHING:  # its status is what the line says already: why, once
         return (f"ran       {key}: wrote nothing: {run.note or 'it handed in nothing'}, "
                 f"{_usd(workspace, runs, compiled.checks)}")
-    said = "no run" if run is None else run.status + (f": {run.note}" if run.note else "")
+    said = "no run" if run is None else run.status  # why it ended so is said once, by the pass's failed line
     return f"ran       {key}: {said}, {_usd(workspace, runs, compiled.checks)}"
 
 
