@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import asdict, is_dataclass
 from typing import Any
 
-from .article import Article, body, compiled_at, fields, passages, pending, written
+from .article import Article, body, compiled_at, fields, passages, pending
 from .connector import Record
 from .facts import REPLACED, Fact
 from .ground import quote_named
@@ -89,7 +89,7 @@ def _item(item: Any, stale: dict[str, str], own: dict[str, str] | None = None) -
     if isinstance(item, Found):
         if item.kind == ARTICLE:
             assert isinstance(item.item, Article)
-            if not written(item.item):  # no run wrote it, so no passage: its title is never passed off as one
+            if not body(item.item):  # no text, so no passage: its title is never passed off as one
                 return {"kind": ARTICLE, "id": item.id, "title": item.title,
                         "pending": True if pending(item.item) else None,
                         "facts": [_fact(f, stale) for f in item.folded]}

@@ -192,3 +192,22 @@ def test_a_list_keeps_what_links_to_any_of_its_ids_a_merged_one_too_and_an_empty
     assert [a.identity.id for a in lookup.query(YOU, "people", {"lab": ["optics", "x"]}).items] == ["people/bo"]
     assert [a.identity.id for a in lookup.query(YOU, "labs", {"id": ["labs/optics", "labs/lonely"]}).items] == [
         "labs/lonely", "labs/optics"]
+
+
+def test_a_writer_whose_article_links_to_one_is_woken_when_that_one_is_archived(tmp_path: Path) -> None:
+    from cerebro import Cerebro
+    from cerebro.fakes import ScriptedRun
+
+    (tmp_path / "agents" / "briefs").mkdir(parents=True)
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    (tmp_path / "agents" / "briefs" / "article.md").write_text(
+        "---\nevidence:\n  - articles: [this.linked]\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n")
+    with Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(),
+                 agent_run=ScriptedRun(lambda prompt: {"Summary": "It reads its lab."})) as workspace:
+        make(workspace.store, "labs/optics")
+        workspace.store.write_compilation(Compilation("labs/optics", "Overview", "It holds a bench.", by="labs/article"))
+        make(workspace.store, "briefs/optics", linked=["labs/optics"])
+        assert workspace.run_once().compiled == ["briefs/optics"]
+        assert workspace.run_once().compiled == []  # nothing it reads moved
+        workspace.act(YOU, "archive", {"article": "labs/optics", "reason": "Asked."})
+        assert workspace.run_once().compiled == ["briefs/optics"]

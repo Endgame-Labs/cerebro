@@ -63,7 +63,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import rendered
 from .agent import Agent, cooldown_seconds, refused_ids
-from .article import Article, fields, mirror
+from .article import Article, fields, holds_text_of, mirror
 from .budget import (
     LAYERS,
     BudgetError,
@@ -2419,9 +2419,8 @@ def _n(n: int, noun: str) -> str:
 
 
 def written(workspace: Cerebro, agent: Agent, article_id: str) -> bool:
-    """Whether a run of `agent`, or of a subagent it lists, ever landed a part on `article_id`."""
-    article = workspace.store.article(article_id)
-    return article is not None and any(compilation.by in (agent.id, *agent.subagent_ids) for compilation in article.compilations)
+    """Whether a run of `agent`, or of a subagent it lists, landed text on `article_id` that it holds now."""
+    return holds_text_of(workspace.store.article(article_id), (agent.id, *agent.subagent_ids))
 
 
 def unmoved(workspace: Cerebro, agent: Agent, articles: list[str]) -> str:

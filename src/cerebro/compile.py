@@ -57,6 +57,7 @@ from .article import (
     Identity,
     Property,
     body,
+    holds_text_of,
     mirror,
     pieces,
     protected,
@@ -859,7 +860,7 @@ def _single(c: _Compile, agent: Agent, article: str, descriptions: Mapping[str, 
     if current is None and not fixed(agent):
         raise CompileError(f"{_name(agent)} writes articles/{article}.md, which does not exist: its collection's curator "
                            "admits it, so compile one of the articles targets lists")
-    owned = current is not None and any(s.by == agent.id for s in current.compilations)
+    owned = holds_text_of(current, [agent.id])
     status, why = due(agent, article, store, stamp_, clock(),
                       fresh=unmoved(store, agent, article, stamp_) and not c.taken_back,
                       scheduled=c.scheduled, by_hand=c.by_hand, hold=c.hold)
@@ -897,7 +898,8 @@ def _lands(run: Run, stands: bool) -> bool:
 def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], owned: bool, drew: bool,
            others: list[Agent] | None) -> Compiled:
     """Run the agent and land what stands of what it handed in, as one part written whole. When nothing does, the
-    article stays as it was, less each line whose every cited fact was withdrawn."""
+    article stays as it was, less each line whose every cited fact was withdrawn, and once a run that ended leaves it
+    no part of the agent's, it holds an empty one, so it reads as run and found empty, not as one no agent wrote."""
     store, clock, grounding = c.store, c.clock, c.grounding
     writes = _Writes(article, store, agent.id)
     seen: list[Fact | Article] = []
@@ -921,16 +923,26 @@ def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], ow
 
     lands = _lands(run, bool(text))  # land what it handed in
     if not lands or not text:
+        found = store.article(article)
+        if ended and (why := out_of_working_set(article, found.identity if found is not None else None)):
+            return Compiled(run, found, skipped=True, waiting=why, left_alone=why, runs=[run])  # nothing lands
         read()  # what it set lands, whatever its text
         notes: list[str] = []
         if ended:  # and a retraction still tells
             gone = _withdrawn(grounding, store, article, [agent.id])
             dropped += gone
+            after_ = store.article(article)
+            mine = after_ is not None and any(s.by == agent.id for s in after_.compilations)
             if owned:
-                after_ = store.article(article)
-                notes.append(KEPT if after_ is not None and any(s.by == agent.id for s in after_.compilations)
-                             else NONE_LEFT)
-        if drew or ended and (gone or writes.sets or c.taken_back):  # what changed it or its footnotes: the copy follows
+                notes.append(KEPT if mine else NONE_LEFT)
+            if after_ is not None and not mine:
+                try:
+                    _land(store, article, [_Part(agent.id, agent.id, "", {}, run.started_at, run.ended_at, whole=True)],
+                          stamp_, [agent.id], lambda: None)
+                except _LeftAlone as left:
+                    return Compiled(run, store.article(article), skipped=True, waiting=str(left), left_alone=str(left),
+                                    runs=[run])
+        if drew or ended and (gone or writes.sets or c.taken_back or not mine):  # what changed it: the copy follows
             _copy(store, article, store.article(article), c.root, grounding)
         return Compiled(run, None, dropped=dropped, runs=[run], notes=notes)
     if fixed(agent):

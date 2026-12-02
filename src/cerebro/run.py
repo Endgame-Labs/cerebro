@@ -245,6 +245,7 @@ def _streamed() -> type:
         ModelUnavailableError,
     )
     from pydantic_ai.models.wrapper import WrapperModel
+    from pydantic_ai.usage import RequestUsage
 
     passing = (ModelConnectionError, ModelRateLimitError, ModelServerError, ModelUnavailableError)
 
@@ -272,7 +273,8 @@ def _streamed() -> type:
                     attempt += 1
 
         async def _try(self, messages: Any, settings: Any, model_request_parameters: Any) -> Any:
-            """One try, its reply read whole: a try that fails is held as spent, at what its stream counted."""
+            """One try, its reply read whole: a try that fails is held as spent, at what its stream counted, unless
+            the provider refused it before its stream opened."""
             stream, started = None, False
             try:
                 with anyio.fail_after(FIRST_BYTE) as deadline:
@@ -291,11 +293,19 @@ def _streamed() -> type:
                 if reply.finish_reason == "content_filter" or (reply.provider_details or {}).get("finish_reason"):
                     return reply
                 failure = ModelConnectionError(self.model_name, "the reply stopped before it ended")
-            if self.tries is not None:
-                self.tries.spent(stream.usage if stream is not None else None)
+            if self.tries is not None:  # None: refused before its stream opened, which the provider bills nothing
+                refused = _refused(failure) and stream is None
+                self.tries.spent(None if refused else stream.usage if stream is not None else RequestUsage())
             raise failure
 
     return Streamed
+
+
+def _refused(error: BaseException) -> bool:
+    """Whether the provider refused a call, for its key, for payment due or for a spend limit: no try again helps."""
+    from pydantic_ai.exceptions import ModelQuotaExceededError
+
+    return getattr(error, "status_code", None) in STOP or isinstance(error, ModelQuotaExceededError)
 
 
 _MODELS = "pydantic_ai.models"
@@ -1225,7 +1235,8 @@ def _held_to() -> list[MeterTurn | Spending]:
 class _Tries:
     """A run's tries of its requests to a provider, as `models.Tried` is told of them: each try again is checked
     against what the run is held to before it starts, and each try that failed is held as spent, at what its stream
-    counted, or with no count, at what the run holds, as the provider bills what it read."""
+    counted, or with no count of what it read, at what the run holds, as the provider bills what it read, and one
+    refused before its stream opened at nothing."""
 
     def __init__(self, held: list[MeterTurn | Spending], name: str, room: _Room):
         self.held, self.name, self.room = held, name, room
@@ -1238,8 +1249,8 @@ class _Tries:
     def spent(self, tokens: Any) -> None:
         from pydantic_ai.usage import RequestUsage
 
-        usage = tokens or RequestUsage()
-        self.failed.append(usage if usage.input_tokens else replace(usage, input_tokens=self.room.held))
+        usage = RequestUsage() if tokens is None else tokens
+        self.failed.append(usage if usage.input_tokens or tokens is None else replace(usage, input_tokens=self.room.held))
         provider, _, wire = self.name.partition(":")
         for held in self.held:
             held.add(cost(provider, wire, self.failed[-1]), self.failed[-1])
@@ -1492,7 +1503,7 @@ class PydanticRun(AgentRun):
                 spent = isinstance(error, ModelQuotaExceededError)
                 if route is not None and isinstance(status := getattr(error, "status_code", None), int):
                     route.refused(status, AGENT_CALL, getattr(provided, "base_url", None) or "", spent)
-                if getattr(error, "status_code", None) in STOP or spent:
+                if _refused(error):
                     result.status = "refused"  # a refused key, or payment or a spend limit due: no retry helps
             except BaseException as error:  # an interrupt: what the turns made spent counts, then it goes on up
                 result.status, result.note = "stopped", f"stopped by {type(error).__name__}"
@@ -1534,7 +1545,8 @@ class RewriteFailed(CerebroError):
 
 @dataclass(frozen=True)
 class _Sent:
-    """A caller's `Tried` for one request: a try that failed with no count of what it read is held at `tokens`."""
+    """A caller's `Tried` for one request: a try that failed with no count of what it read is held at `tokens`, and
+    one refused before its stream opened at nothing."""
 
     tried: Tried
     tokens: int
@@ -1543,7 +1555,8 @@ class _Sent:
         self.tried.again()
 
     def spent(self, usage: Any) -> None:
-        self.tried.spent(usage if usage is not None and usage.input_tokens else TokenCount(input_tokens=self.tokens))
+        self.tried.spent(TokenCount() if usage is None else usage if usage.input_tokens else
+                         replace(usage, input_tokens=self.tokens))
 
 
 class Rewriter:
