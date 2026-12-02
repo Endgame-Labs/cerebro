@@ -85,12 +85,12 @@ from .compile import (
     FAILED_WAIT_MOST,
     UNMIRRORED,
     UNREAD_YET,
+    as_written,
     birth,
     drop_material,
     fixed,
     keep_grounding,
     left_alone,
-    made_safe,
     retracted_of,
     targets,
     unmirrored,
@@ -224,7 +224,7 @@ class PassResult:
     crossed: dict[str, dict[str, Any]] = field(default_factory=dict)  # by layer, the crossing its first refusal met
     tried: dict[str, list[str]] = field(default_factory=dict)  # each retry list the pass tried, as it began
     grounding: dict[str, dict[str, int]] = field(default_factory=dict)  # what grounding did, by the run's key and kind
-    cleaned: dict[str, int] = field(default_factory=dict)  # the things landing made safe, by the run's key
+    cleaned: dict[str, tuple[int, int]] = field(default_factory=dict)  # what landing changed and dropped, by run
     taken_back: dict[str, list[str]] = field(default_factory=dict)  # by writer, its articles citing what a caller took back
     token: str = field(default_factory=lambda: uuid.uuid4().hex, repr=False)  # whose leases this pass holds
     say: Callable[[str], None] | None = field(default=None, repr=False, compare=False)  # a line as each step happens
@@ -2262,7 +2262,7 @@ def _compile_one(workspace: Cerebro, result: PassResult, agent: Agent, word: str
     result.step("compile", "end", article, **({"mark": "skipped", "text": "waits for the daily cap"} if cut else
                                               _compiled_step(agent, compiled)))
     # what grounding did and what landing made safe, as counts, under the article's row
-    safe = made_safe(len(compiled.cleaned)) if compiled.cleaned else ""
+    safe = as_written(len(compiled.cleaned), compiled.lost) if compiled.cleaned else ""
     if said := ", ".join(n for n in (counted(compiled.grounding), safe) if n):
         result.step("compile", "note", article, text=said)
     return compiled
@@ -2339,7 +2339,7 @@ def _settle_ran(workspace: Cerebro, turn: _Turn, article: str, compiled: Any, re
     if compiled.grounding:
         result.grounding[key] = compiled.grounding
     if compiled.cleaned:
-        result.cleaned[key] = len(compiled.cleaned)
+        result.cleaned[key] = (len(compiled.cleaned), compiled.lost)
     result.warnings += [f"{key}: {note}" for note in compiled.notes]
     if compiled.warning:
         result.warnings.append(compiled.warning)

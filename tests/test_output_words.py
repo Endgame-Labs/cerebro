@@ -378,7 +378,7 @@ def test_the_lines_a_pass_and_a_run_by_hand_end_with_for_a_run_that_wrote_nothin
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     cli._print(PassResult(compiled=["things/first"], ran={"things/article on things/second": HANDED_NOTHING},
-                          cleaned={"things/first": 2}))
+                          cleaned={"things/first": (5, 2)}))
     run = Run(id="r1", agent="things/article", target="things", status=WROTE_NOTHING, transcript=[],
               usage=Usage(model="scripted"), note=HANDED_NOTHING)
     cli._print_compiled("things/article", "things/second", Compiled(run=run, article=None, runs=[run]))
