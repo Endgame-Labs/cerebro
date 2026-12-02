@@ -303,8 +303,8 @@ def test_a_run_that_lands_nothing_takes_out_a_part_left_with_only_its_heading_an
     told = w.cli("agents", "run", "reports/weekly")
     lines = told.output.splitlines()
     assert told.exit_code == 0, told.output
-    assert not any(by == "reports/weekly" for _, by, _, _ in w.stored("reports/weekly")), \
-        w.stored("reports/weekly")  # no part of a bare heading stays
+    assert [text for _, by, text, _ in w.stored("reports/weekly") if by == "reports/weekly"] == [""], \
+        w.stored("reports/weekly")  # no part of a bare heading stays: an empty one says its agent ran
     assert "## Summary" not in (w.article("reports/weekly") or "")
     assert not any("so the article keeps what it held" in line for line in lines), lines
     assert any("so the article holds none of its text now" in line for line in lines), lines

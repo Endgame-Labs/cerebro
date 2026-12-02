@@ -2419,9 +2419,11 @@ def _n(n: int, noun: str) -> str:
 
 
 def written(workspace: Cerebro, agent: Agent, article_id: str) -> bool:
-    """Whether a run of `agent`, or of a subagent it lists, ever landed a part on `article_id`."""
+    """Whether a run of `agent`, or of a subagent it lists, ever landed text on `article_id`: an empty part only says
+    one ran and found nothing to write."""
     article = workspace.store.article(article_id)
-    return article is not None and any(compilation.by in (agent.id, *agent.subagent_ids) for compilation in article.compilations)
+    return article is not None and any(compilation.by in (agent.id, *agent.subagent_ids) and compilation.text
+                                       for compilation in article.compilations)
 
 
 def unmoved(workspace: Cerebro, agent: Agent, articles: list[str]) -> str:

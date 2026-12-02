@@ -135,6 +135,15 @@ def test_an_articles_first_build_runs_at_once_and_starts_no_new_wait_for_the_oth
     assert cerebro.run_once(scheduled=True).compiled == ["things/first"]
 
 
+def test_an_article_whose_first_build_wrote_nothing_runs_at_once_on_new_evidence(tmp_path: Path) -> None:
+    hands = Hands(datetime(2026, 11, 17, 9, tzinfo=UTC))
+    cerebro, notes = workspace(tmp_path, hands, run=lambda prompt: "")
+    assert cerebro.run_once(scheduled=True).ran
+    notes.add(replace(note("n1", "A later note."), at="2026-11-17T10:00:00Z"))
+    hands.move(hours=1)
+    assert cerebro.run_once(scheduled=True).ran  # it holds no text yet, so its build is still its first
+
+
 def test_a_persons_instruction_runs_at_once(tmp_path: Path) -> None:
     cerebro, _, hands = started(tmp_path)
     instruct(cerebro, hands, "things/first")
