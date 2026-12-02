@@ -317,6 +317,26 @@ def test_each_model_factoid_calls_is_kept_in_the_ledger_at_its_own_price(tmp_pat
     assert kept == priced
 
 
+def test_a_reply_factoid_refuses_fails_its_record_and_what_it_billed_is_kept(tmp_path: Path) -> None:
+    workspace, _ = _workspace(tmp_path / "ws", 1, 1)
+    with workspace:
+        slow_models.install(workspace, 0)
+        client = _factoid(workspace).app.client
+        inner = client._http._transport.handler
+
+        def short(request: httpx.Request) -> httpx.Response:  # one vector too few, billed a million tokens
+            data = inner(request).json()
+            if request.url.path.endswith("/embeddings") and len(data["data"]) > 1:
+                return httpx.Response(200, json={"data": data["data"][:-1], "usage": {"prompt_tokens": 1_000_000}})
+            return httpx.Response(200, json=data)
+
+        client._http = httpx.Client(transport=httpx.MockTransport(short))
+        result = run_pass(workspace, agents=False)
+        _, kept = _by_model(workspace)
+    assert "texts to embed" in result.failed["sources/notes/r000"]
+    assert kept["fireworks/qwen3-embedding-8b"] >= cost("fireworks", "qwen3-embedding-8b", TokenCount(1_000_000, 0))
+
+
 def test_the_daily_cap_is_met_at_what_the_models_really_cost(tmp_path: Path) -> None:
     def run(name: str, extra: str = "") -> tuple[int, dict[str, float], dict[str, float], list[Any]]:
         workspace, _ = _workspace(tmp_path / name, 12, 1, extra)

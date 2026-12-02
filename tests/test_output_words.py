@@ -18,6 +18,7 @@ from click.testing import CliRunner
 from conftest import GTM
 from mcp import Client
 from test_archive_command import carry
+from test_facts import refused_older_index
 from test_workspace_words import commands
 
 from cerebro import Caller, Cerebro, prompts
@@ -1181,9 +1182,9 @@ def test_the_authority_lines_a_person_and_a_curator_read_say_no_section_brain_or
 
 
 def test_a_facts_status_an_earlier_save_a_later_saying_and_an_older_store_say_no_section_brain_or_page(
-        tmp_path: Path) -> None:
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """How a writer, the judge and an outside agent read a fact in each of Factoid's statuses, and the one line an
-    older Cerebro's store is refused with."""
+    older Cerebro's store, or an older Factoid's index opened read-only, is refused with."""
     import sqlite3
     from dataclasses import replace
 
@@ -1206,7 +1207,7 @@ def test_a_facts_status_an_earlier_save_a_later_saying_and_an_older_store_say_no
         db.execute("pragma user_version = 1")
     with pytest.raises(SchemaError) as refused:
         SQLiteStore(tmp_path / "old.sqlite")
-    lines.append(str(refused.value))
+    lines += [str(refused.value), str(refused_older_index(tmp_path / "index", monkeypatch))]
     assert not [line for line in lines if words.search(line) or WORDS.search(line)], lines
 
 
