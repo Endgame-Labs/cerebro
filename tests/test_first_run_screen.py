@@ -371,13 +371,14 @@ def test_a_pass_ends_on_a_terminal_with_a_table_and_says_only_what_its_region_di
     screen(Progress("compile", "open", total=1))
     screen(Progress("compile", "end", "parts/gamma", mark="done", text="articles/parts/gamma.md"))
     screen(Progress("build", "end"))
-    result = PassResult(listed={"notes": 3}, read=3, extracted=7, compiled=["parts/gamma"],
+    result = PassResult(listed={"notes": 3}, read=3, extracted=7, retracted=2, compiled=["parts/gamma"],
                         warnings=["parts/writer on parts/gamma: Summary: dropped one: it cites nothing",
                                   "things/other: a warning of no row"])
     cli._print_end(screen, result, fails=False)
     shown = screen_of(out.getvalue())
     assert "    Summary: dropped one: it cites nothing" in shown
-    for row in ("Sources checked   1", "Records landed    3", "Facts appended    7", "Articles written  1"):
+    for row in ("Sources checked   1", "Records landed    3", "Facts appended    7", "Facts withdrawn   2",
+                "Articles written  1"):
         assert row in shown, row
     assert "Agents run" not in shown  # a count of none is left out
     # each said once, under its row or on stderr, and the first named again by the last line
