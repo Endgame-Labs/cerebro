@@ -216,6 +216,7 @@ def test_a_workspace_on_a_plan_keeps_no_key_so_it_never_touches_the_keychain_or_
 
     keychain = _Keychain()
     monkeypatch.setattr("cerebro.secrets._default_backend", lambda: keychain)
+    monkeypatch.delenv("CEREBRO_SECRETS_STORE", raising=False)  # the keychain, whatever an earlier test left set
     root = tmp_path / "wiki"
     made = CliRunner().invoke(main, ["init", str(root), "--provider", "claude-code", "--timezone", "UTC"])
     assert made.exit_code == 0, made.output
@@ -225,6 +226,7 @@ def test_a_workspace_on_a_plan_keeps_no_key_so_it_never_touches_the_keychain_or_
         workspace.mask_every()("nothing here")
         assert workspace.secrets.names() == [] and keychain.calls == []
         workspace.secrets.set("NOTES_TOKEN", "tok-0123456789")  # a source's login: now the keychain holds one
+    assert keychain.calls[-1] == "set .names"
     with Cerebro(root) as workspace:
         assert workspace.secrets.get("NOTES_TOKEN") == "tok-0123456789"
         assert workspace.mask_every()("tok-0123456789") != "tok-0123456789"
