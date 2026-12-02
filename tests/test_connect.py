@@ -39,6 +39,7 @@ from test_mcp_oauth import (
 
 from cerebro import Cerebro
 from cerebro.connect import ConnectError, LoginRefused, NotATerminal, connect, need
+from cerebro.connector import tls
 from cerebro.connectors.granola import GranolaConnector
 from cerebro.connectors.linear import READ_TOOLS as LINEAR_TOOLS
 from cerebro.connectors.linear import LinearConnector
@@ -287,10 +288,14 @@ class ForgedGmail:
 @pytest.mark.usefixtures("loopback_only")
 @pytest.mark.parametrize("named", ["imap.gmail.com", "elsewhere.example"])
 def test_a_gmail_connection_to_a_server_whose_certificate_does_not_hold_for_gmail_sends_no_login(
-        tmp_path: Path, store: FileSecrets, monkeypatch: pytest.MonkeyPatch, named: str) -> None:
+        tmp_path: Path, store: FileSecrets, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest,
+        named: str) -> None:
     forged = ForgedGmail(tmp_path, named)
+    request.addfinalizer(forged.listener.close)
     if named != "imap.gmail.com":
         monkeypatch.setenv("SSL_CERT_FILE", str(forged.cert))  # trusted, so only its name is wrong
+        tls.cache_clear()  # the context is read once a process: read it with this authority, and drop it after
+        request.addfinalizer(tls.cache_clear)
 
     def to_forged(address: tuple[str, int], *args: Any, **kwargs: Any) -> socket.socket:
         assert address == ("imap.gmail.com", 993)

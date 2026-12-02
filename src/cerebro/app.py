@@ -40,7 +40,7 @@ from .budget import Held, Ledger, Metered
 from .caller import Caller
 from .clock import Clock, pinned, system_clock
 from .compile import Compiled, _workspace, compile_article, fixed
-from .connector import Ask, Connector, Listing, Offer, Ours, Record, RecordNotFound, masking, one_line
+from .connector import Ask, Connector, Listing, Offer, Ours, Record, RecordNotFound, masking, one_line, tls
 from .connectors import CONNECTORS
 from .connectors.mcp_oauth import LiveToken, is_login
 from .connectors.mcp_source import McpSource
@@ -356,14 +356,6 @@ def _refuse_duplicates(agents: list[Agent]) -> None:
                 raise WorkspaceError(f"{seen[key].path} and {agent.path} both {'have the id' if key[0] == 'id' else key[0]}"
                                  f" {key[1]}: rename or remove one of them")
             seen[key] = agent
-
-
-# -- what a connector is built with ------------------------------------------------------------------------------------
-@functools.cache
-def _tls() -> Any:
-    """The one TLS context every workspace in this process sends with, read from the system's or the environment's
-    certificates once: loading them takes longer than most requests."""
-    return httpx.create_ssl_context()
 
 
 # -- the arguments an outside agent sends an operation -----------------------------------------------------------------
@@ -963,7 +955,7 @@ class Cerebro:
     def http(self) -> httpx.Client:
         """The one HTTP client every connector's requests go through, opened when first asked for."""
         if self._http is None:
-            self._http = httpx.Client(timeout=30.0, follow_redirects=False, verify=_tls())
+            self._http = httpx.Client(timeout=30.0, follow_redirects=False, verify=tls())
             self._own_http = True
         return self._http
 
