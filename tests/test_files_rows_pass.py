@@ -31,7 +31,7 @@ def make_workspace(root: Path) -> Cerebro:
 
 def one_pass(workspace: Cerebro) -> PassResult:
     result = PassResult()
-    _extract_all(workspace, _list(workspace, result, only="rows"), result)
+    _extract_all(workspace, _list(workspace, result, only="rows"), result, compiles=False)
     return result
 
 

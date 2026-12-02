@@ -29,7 +29,7 @@ def one_pass(root: Path, store: MemoryStore, extraction: FakeExtraction) -> tupl
     workspace = Cerebro(root, store=store, extraction=extraction, trusted=True)
     result = PassResult(refused=list(workspace.refused))
     _forget_gone(workspace)
-    _extract_all(workspace, _list(workspace, result), result)
+    _extract_all(workspace, _list(workspace, result), result, compiles=False)
     return workspace, result
 
 

@@ -664,6 +664,26 @@ def test_a_build_whose_reads_the_cap_held_back_reads_them_next_and_a_persons_run
         assert {f.record for f in workspace.extraction.facts()} == {"001K"}
 
 
+def test_a_build_reads_all_its_preview_reaches_before_it_compiles_however_long_the_read(tmp_path: Path) -> None:
+    clock = [NOW]
+
+    class Slow(FakeExtraction):  # two records take longer than schedule.sources, at which a pass gives way
+        def extract(self, record: Record) -> Any:
+            clock[0] += timedelta(minutes=10)
+            return super().extract(record)
+
+    records = [account(f"00{n}A", "Alder Works", "alder.example", at=f"2026-11-1{n}T09:00:00Z") for n in range(3)]
+    script = Script({"things/curator": [ADMITS[0]]})
+    with Cerebro(lay_out_workspace(tmp_path), agent_run=script, extraction=Slow(), clock=lambda: clock[0],
+                 connectors=[FakeConnector("crm", records)]) as workspace:
+        script.store = workspace.store
+        LocalApproval(workspace).apply(Choices([[row.id] for row in run(workspace, choose=None).pile.rows()]))
+        built = run(workspace, choose=None)
+        assert built is not None and built.result is not None
+        assert (built.result.read, built.result.compiled) == (3, ["things/alder-works"])
+        assert not in_first_run(workspace)
+
+
 NOWHERE = ("admit", {"article": "things/nowhere", "reason": "Named in a thread.", "frontmatter": {  # no record names it
     "title": "Nowhere", "identity": {"domain": ["nowhere.example"]}, "instructions": "Lead with the renewal."}})
 
