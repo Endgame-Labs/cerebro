@@ -94,6 +94,22 @@ def test_some_curators_failed_and_some_proposed_the_list_goes_on_and_each_failur
             "again" in lines(out.pile)
 
 
+@pytest.mark.parametrize(("raised", "said"), [
+    ("overloaded", "parts: the curator stopped because the provider was overloaded: run cerebro agents run parts/curator"),
+    ("long", "parts: the curator stopped because word word")])
+def test_a_curator_that_failed_on_the_list_says_why_in_plain_words_cut_short(tmp_path: Path, raised: str,
+                                                                             said: str) -> None:
+    from pydantic_ai.exceptions import ModelOverloadedError
+
+    why = ModelOverloadedError("glm", "{\"type\": \"overloaded_error\"}") if raised == "overloaded" else \
+        RuntimeError("word " * 200)
+    script = Failing({"parts/curator"}, why, {"things/curator": [by_record("T1")]})
+    with open_it(lay_out_workspace(tmp_path), script) as workspace:
+        out = run(workspace, choose=None, say=lambda line: None)
+    [line] = [line for line in lines(out.pile) if line.startswith("parts: ")]
+    assert line.startswith(said) and "overloaded_error" not in line and len(line) < 320, line
+
+
 def test_a_failure_or_an_articles_title_kept_before_its_value_was_saved_as_a_secret_is_masked_on_the_list(
         tmp_path: Path) -> None:
     from cerebro.article import Identity

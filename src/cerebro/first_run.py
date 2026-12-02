@@ -943,8 +943,20 @@ PLAIN = {"ModelConnectionError": "because the connection to the provider broke",
          "ModelRateLimitError": "because the provider's rate limit held its calls",
          "ModelUnavailableError": "because the provider was unavailable",
          "ModelServerError": "because the provider had a server error",
+         "ModelOverloadedError": "because the provider was overloaded",
+         "ModelAuthenticationError": "because the provider refused the key",
+         "ModelQuotaExceededError": "because the provider's credit or spend limit ran out",
+         "ModelNotFoundError": "because the provider has no such model",
+         "ModelContextWindowExceededError": "because what it read was too long for the model",
+         "ModelRequestRejectedError": "because the provider turned the request down",
+         "ModelTimeoutError": "because the provider gave no answer in time",
+         "ModelRequestTimeout": "because the provider gave no answer in time",
+         "ModelAPIError": "because the provider failed",
          "ModelHTTPError": "because the provider answered {}",
          "UnexpectedModelBehavior": "because the model's reply could not be read"}
+
+
+FAILURE_CAP = 200  # characters of why a curator stopped, as its line shows it
 
 
 def _failure(result: PassResult, agent: str) -> str:
@@ -955,12 +967,14 @@ def _failure(result: PassResult, agent: str) -> str:
     why = result.failed.get(agent) or (run.note or "its run failed" if run is not None else "")
     if not why or run is not None and run.status == "refused":
         return f"because {REFUSED_CALL}" if why else ""
-    if why.startswith("stopped "):  # the run's own plain words
-        return why.removeprefix("stopped ")
     kind, _, said = why.partition(": ")
-    if kind.isidentifier() and kind[:1].isupper() and said:  # a raised error's type, then its words
-        return PLAIN.get(kind, "because {}").format(said)
-    return f"because {why}"
+    if why.startswith("stopped "):  # the run's own plain words
+        out = why.removeprefix("stopped ")
+    elif kind.isidentifier() and kind[:1].isupper() and said:  # a raised error's type, then its words
+        out = PLAIN.get(kind, "because {}").format(said)
+    else:
+        out = f"because {why}"
+    return _show(out, FAILURE_CAP)
 
 
 def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Callable[[str], None],
