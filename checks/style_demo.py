@@ -73,7 +73,6 @@ def made_up_list() -> Checklist:
         ],
         head=["Sample list", "by a made-up helper"],
         counts=lambda checked: f" · about ${0.45 * sum(checked):.2f} to write the checked articles",
-        after=["Left out 1: one vendor"],
     )
 
 

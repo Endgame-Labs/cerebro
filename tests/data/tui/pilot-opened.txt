@@ -20,10 +20,10 @@ by a made-up helper
       [x] Harbor Row 5
       [x] Harbor Row 6
       [x] Harbor Row 7
-  … 6 more
+      [x] Harbor Row 8
+  … 5 more
 
 14 of 16 selected · about $14.00 to write the checked rows
-  Left out 1: one vendor
 
 ↑↓ move   space toggle   →← open or close   a all or none
 ⏎ Approve selected   esc Cancel and quit

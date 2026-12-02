@@ -3557,16 +3557,21 @@ def _checklist(pile: Any) -> Any:
     """The checkbox list, at a terminal that takes raw keys: the choices once Enter is pressed, or None for Escape.
     Where the terminal refuses raw keys, or NO_COLOR asks for plain text, or the list holds no row, the plain list
     and its accept line stand in. The widget and Textual load here, only when a list is drawn."""
-    from .first_run import lines
+    from .first_run import lines, said_lines
 
     if pile.rows():
         from .checklist import NoRawKeys
         from .first_run_list import draw
 
         try:
-            return draw(pile)
+            got = draw(pile)
         except NoRawKeys:
             pass
+        else:
+            if said := said_lines(pile):
+                for line in ["What the curators left out:", *(f"  {line}" for line in said)]:
+                    _echo(line)
+            return got
     for line in lines(pile):
         _echo(line)
     return _accept_line(pile)

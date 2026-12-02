@@ -152,7 +152,6 @@ def checklist(pile: Pile, reject: Callable[[int], None] | None = None) -> tuple[
     agents = [f"agents/{_one(listed.agent, NAME_CAP)}.md" for listed in pile.lists if listed.rows]
     return Checklist(rows=rows, groups=heads, head=[TITLE, "by " + ", ".join(agents)],
                      note=[line for text in notes(pile) for line in textwrap.wrap(text, WRAP)],
-                     after=[line for text in said_lines(pile) for line in textwrap.wrap(text, WRAP)],
                      verb="Approve", toggled=toggled, reject=reject), of
 
 

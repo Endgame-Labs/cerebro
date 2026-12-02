@@ -79,8 +79,6 @@ PLAIN_ROWS = 5
 """How many rows of a longer group the plain list prints."""
 DETAIL_INDENT = "      "
 """Sets a row's detail under its label."""
-AFTER_INDENT = "  "
-"""Sets the lines after the selection line in from the margin."""
 LEGEND_GAP = "   "
 
 
@@ -148,7 +146,7 @@ class Group:
 class Checklist:
     """What a checklist shows: `head` above the rows (the first line a title), the rows under their groups, `note`
     pinned under the rows, then the selection line with `counts(checked)` after it (the estimate text it is given),
-    `after` under it, and the keys. `verb` is the action Enter takes, `esc` what the legend says Escape does. `fold`
+    and the keys. `verb` is the action Enter takes, `esc` what the legend says Escape does. `fold`
     makes headers rows the cursor rests on, each with a box, and a group of more than FOLD_OVER rows starts closed.
     `toggled`, when set, is told the rows a key just set and every row's check, and returns every row's check from
     then on, so a row that sits under another can follow it. `reject`, when set, is told the row `r` is pressed on, and
@@ -159,7 +157,6 @@ class Checklist:
     head: Sequence[str] = ()
     note: Sequence[str] = ()
     counts: Callable[[list[bool]], str] | None = None
-    after: Sequence[str] = ()
     verb: str = "Approve"
     esc: str = "Cancel and quit"
     fold: bool = True
@@ -385,7 +382,6 @@ class Model:
             out += [*lst.note, ""]
         tail = lst.counts(list(self.checked)) if lst.counts else ""
         out.append(_selection_line(self.checked) + draw("muted", tail))
-        out += [AFTER_INDENT + draw("muted", a) for a in lst.after]
         if draw.on:
             out.append("")
         keys = draw.key_help("↑↓", "move") + LEGEND_GAP + draw.key_help("space", "toggle") + LEGEND_GAP
@@ -532,7 +528,6 @@ def write_plain(checklist: Checklist) -> str:
         out += ["", *lst.note]
     tail = lst.counts(checked) if lst.counts else ""
     out += ["", _selection_line(checked) + tail]
-    out += [AFTER_INDENT + a for a in lst.after]
     return "\n".join(out) + "\n"
 
 
