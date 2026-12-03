@@ -41,6 +41,7 @@ def test_serve_once_prints_each_failure_and_exits_1_when_nothing_was_written(tmp
     assert any("agents/reports/broken.md" in line for line in lines)
     assert any(line.startswith("failed") and "reports/weekly" in line and "run cerebro secrets set fireworks" in line
                for line in lines)  # no key for its model: refused in one line before any run starts
+    assert "ran       reports/weekly: failed" in lines  # and said once
 
 
 def test_agents_run_and_compile_without_a_model_key_refuse_in_one_line_before_any_run(
