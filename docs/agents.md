@@ -50,6 +50,8 @@ cerebro agents run projects/atlas --show-prompt
 cerebro agents run projects/atlas
 ```
 
+It makes no search by meaning, so a line with `matching` shows the newest facts in place of the best matches. A note at the top of what it prints says so.
+
 ## Where the file goes sets its job
 
 The folder under `agents/` is the collection. The file's name says what the agent does:

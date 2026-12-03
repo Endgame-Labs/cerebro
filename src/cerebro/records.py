@@ -594,8 +594,8 @@ def finish_retracts(store: Store, extraction: Extraction, at: str) -> tuple[dict
             continue
         try:
             kept = store.record(row.target)  # None for a fact's retract
-            standing = {f.id for f in (extraction.facts(source=kept.source, record=row.target, latest=False)
-                                       if kept is not None else [])} | {row.target}
+            standing = {f.id for f in extraction.facts(source=kept.source, record=row.target, latest=False)} \
+                if kept is not None else {row.target}
             withdrew, _ = _take_back(store, extraction, row)
         except NothingStands:
             withdrew = []
@@ -1552,9 +1552,8 @@ def _decided(store: Store, extraction: Extraction | None, caller: Caller, entrie
         id = decision.id
         row, was = _proposal(store, id), start.get(id)
         if was is not None and was.status == WAITING and row is not None and row.status != WAITING:
-            result.answers[id], result.notes[id] = "failed", (
-                f"{id} was not decided: an earlier decision of this decide leaves it {row.status}: "
-                f"{row.decision_reason}")
+            result.answers[id], result.notes[id] = "already decided", (
+                f"{id} is already {row.status}, by an earlier decision of this decide: {row.decision_reason}")
             continue
         if fault := _fault(store, caller, id, row, root, yes):
             result.answers[id], result.notes[id] = fault
@@ -1567,7 +1566,11 @@ def _decided(store: Store, extraction: Extraction | None, caller: Caller, entrie
         except _NotApplied as error:
             if held is not None:  # what it would have withdrawn from the facts layer goes with it
                 del extraction.withdrawn[held[0]:], extraction.rows[held[1]:]  # type: ignore[union-attr]
-            result.answers[id], result.notes[id] = "failed", f"{id} was not decided: {error}"
+            now = store.article(follow(row.target, redirects(store)))  # type: ignore[union-attr]
+            result.answers[id], result.notes[id] = (  # an admit of an article in the working set fails on that alone
+                ("already decided", f"{id} admits {now.identity.id}, which is in the working set already")
+                if row.kind == "article.admit" and now is not None and now.identity.status == "active"  # type: ignore[union-attr]
+                else ("failed", f"{id} was not decided: {error}"))
             continue
         if decision.reason.strip():
             note += " Your reason is on the row, for the proposer to read on its next run."

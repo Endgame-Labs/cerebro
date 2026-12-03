@@ -815,7 +815,7 @@ def test_generated_lines_decide_as_their_ids_decided_one_by_one_would(
     assert tally["all"] > 20 and tally["some"] > 20, tally
 
 
-def test_a_proposal_an_earlier_one_of_the_line_withdraws_is_refused_as_failed_and_says_why(workspace: Workspace) -> None:
+def test_a_proposal_an_earlier_one_of_the_line_withdraws_is_already_decided_and_says_why(workspace: Workspace) -> None:
     from cerebro.connector import Record as Kept
 
     saved = Kept(id="r_item00000001", source="items", revision="1", at="2026-11-18T09:00:00Z",
@@ -830,10 +830,25 @@ def test_a_proposal_an_earlier_one_of_the_line_withdraws_is_refused_as_failed_an
                    payload={"frontmatter": {"title": "Lumen"}}, cites=["r_item00000001"], reason="the item"))
     said = workspace.run("review", "--accept", "p_rr0000000001,p_cites0000001", "--json")
     assert said.exit_code == 1 and json.loads(said.output)["answers"] == {"p_rr0000000001": "decided",
-                                                                         "p_cites0000001": "failed"}
+                                                                         "p_cites0000001": "already decided"}
     assert json.loads(said.output)["notes"]["p_cites0000001"] == (
-        "p_cites0000001 was not decided: an earlier decision of this decide leaves it withdrawn: its record "
-        "r_item00000001 was retracted")
+        "p_cites0000001 is already withdrawn, by an earlier decision of this decide: its record r_item00000001 was "
+        "retracted")
+
+
+def test_accepting_every_proposal_of_one_article_admits_it_once_and_fails_none(workspace: Workspace) -> None:
+    by, at, front = Caller("projects/curator", "agent"), "2026-11-19T09:00:0{}Z", {"frontmatter": {"title": "Lumen"}}
+    filed(workspace, Proposal("p_lumen0000001", "article.admit", "projects/lumen", by, at.format(1), payload=front,
+                              reason="named in a call"),
+          Proposal("p_lumen0000002", "article.admit", "projects/lumen", by, at.format(2), payload=front,
+                   reason="named in a note"),
+          Proposal("p_lumen0000003", "article.admit", "projects/lumen", by, at.format(3), payload=front,
+                   cites=["p_lumen0000002"], reason="the same as the note's"))
+    said = workspace.run("review", "--accept", "p_lumen0000003,p_lumen0000002,p_lumen0000001")
+    assert said.output.splitlines()[1:] == [
+        "p_lumen0000002 is already accepted, nothing to do",
+        ("refused  p_lumen0000001 admits projects/lumen, which is in the working set already, so it stands as it "
+         "was: cerebro review --json lists what is awaiting review")], said.output
 
 
 def test_a_store_that_runs_out_of_room_as_the_line_lands_names_that_as_the_cause(workspace: Workspace) -> None:

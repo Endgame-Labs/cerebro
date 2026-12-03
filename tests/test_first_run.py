@@ -211,8 +211,8 @@ def test_a_first_run_lists_the_sources_and_proposes_and_reads_writes_and_compile
         rows = proposals(workspace.store)
         assert [p.status for p in rows] == ["waiting", "waiting"] and {p.target for p in rows} == {
             "things/alder-works", "things/birch-yard"}  # the curator's authority admits, and still they wait
-        assert out.lines == [("the first run's list: 2 admit proposals awaiting review, and nothing is written or "
-                             "compiled until they are decided: decide with cerebro review --accept-from "
+        assert out.lines == [("the first run's list: 2 admit proposals for 2 articles awaiting review, and nothing is "
+                             "written or compiled until they are decided: decide with cerebro review --accept-from "
                              "agents/things/curator.md, or run cerebro serve --once at a terminal, or run cerebro "
                              "serve --once --approve-suggested")]
         again = run(workspace, choose=None)  # the pile comes back with no model call
@@ -322,7 +322,7 @@ def test_off_a_terminal_nothing_is_approved_and_the_pass_says_how_many_wait_and_
     monkeypatch.setattr(cli, "open_workspace", lambda root: open_it(root, script))
     waits = CliRunner().invoke(main, ["serve", "--once", "--workspace", str(root)])
     assert waits.exit_code == 2, waits.output
-    assert waits.output.splitlines()[-1].startswith("waiting   the first run's list: 2 admit proposals awaiting review")
+    assert waits.output.splitlines()[-1].startswith("waiting   the first run's list: 2 admit proposals for 2 articles awaiting review")
     assert "    [ ] Alder Works  things" in waits.output.splitlines()  # shown, undecided, and arranged by no model
     with open_it(root, script) as workspace:
         assert articles(workspace) == [] and writer_runs(workspace) == []
@@ -333,7 +333,8 @@ def test_off_a_terminal_nothing_is_approved_and_the_pass_says_how_many_wait_and_
 def test_a_list_approved_with_nothing_picked_writes_nothing_rejects_nothing_and_waits(tmp_path: Path) -> None:
     """The first run's list only approves, so a list approved with nothing
     selected decides nothing, and the whole list waits for a person, in cerebro review or the next run's list."""
-    with open_it(lay_out_workspace(tmp_path), Script({"things/curator": list(ADMITS)}, spend=2000)) as workspace:
+    again = ("admit", {**ADMITS[0][1], "reason": "Named again in a call."})  # a second proposal of one article
+    with open_it(lay_out_workspace(tmp_path), Script({"things/curator": [*ADMITS, again]}, spend=2000)) as workspace:
         out = run(workspace, choose=lambda pile: settled(pile, set()))
         assert out is not None and out.result is None and out.waits
         assert articles(workspace) == [] and writer_runs(workspace) == []
@@ -341,7 +342,7 @@ def test_a_list_approved_with_nothing_picked_writes_nothing_rejects_nothing_and_
         curators = {row.data["run"] for row in workspace.store.rows("agent-runs")}
         assert {row.data["run"] for row in workspace.store.rows("spend")
                 if row.data["layer"] == "compilation"} <= curators  # no agent ran but discovery's
-        assert out.lines[0].startswith("the first run's list: 2 admit proposals awaiting review")
+        assert out.lines[0].startswith("the first run's list: 3 admit proposals for 2 articles awaiting review")
         assert admit_form(workspace).startswith("cerebro admit ") and admit_form(workspace).endswith("/<slug> --title \"<name>\"")
 
 
@@ -1141,7 +1142,7 @@ def test_a_long_lived_serve_off_a_terminal_holds_the_list_says_so_once_and_goes_
         assert count == 3 and all(p.compiled == [] for p in passes) and articles(workspace) == []  # no exit, no spin
         said = [w for p in passes for w in p.warnings if w.startswith("the first run's list")]
         assert len(said) == 1 and said[0] == passes[0].warnings[-1]  # said once, on the pass that found it so
-        assert said[0].startswith("the first run's list: 2 admit proposals awaiting review")
+        assert said[0].startswith("the first run's list: 2 admit proposals for 2 articles awaiting review")
         assert "cerebro review --accept-from agents/things/curator.md" in said[0]
         assert "A client with a person token can decide them over MCP or the JSON API with decide." in said[0]
         assert passes[1].listed == {"crm": 1}  # the source was checked again, and what it listed is kept unread
@@ -1149,7 +1150,7 @@ def test_a_long_lived_serve_off_a_terminal_holds_the_list_says_so_once_and_goes_
         first, *rest = proposals(workspace.store, "waiting")
         workspace.decide(YOU, reject=[first.id])  # part of it decided: what the line says changes, so it is said again
         run_forever(workspace, interval=30, stop=lambda: len(passes) >= 4, sleep=sleep, on_pass=passes.append)
-        assert passes[3].warnings[-1].startswith("the first run's list: 1 admit proposal awaiting review")
+        assert passes[3].warnings[-1].startswith("the first run's list: 1 admit proposal for 1 article awaiting review")
         workspace.decide(YOU, accept=[p.id for p in rest])  # as a person's token would over the API
         run_forever(workspace, interval=30, stop=lambda: len(passes) >= 5, sleep=sleep, on_pass=passes.append)
         assert passes[4].compiled == [rest[0].target] and articles(workspace) == [rest[0].target]

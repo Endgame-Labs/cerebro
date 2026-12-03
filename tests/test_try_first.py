@@ -365,7 +365,8 @@ def test_show_prompt_makes_no_search_by_meaning_and_says_so(tmp_path: Path, monk
     before = w.snapshot()
     searched = w.run("agents", "run", "reports/weekly", "--show-prompt")
     assert searched.exit_code == 0, searched.output
-    assert "note     a search by meaning on facts was not made, since it embeds its words with a model" in searched.output
+    said = searched.output.index("note     a search by meaning on facts was not made, since it embeds its words")
+    assert said < searched.output.index("=== system")  # read before the evidence it is about
     assert w.run("compile", "--dry-run", "--article", "reports/weekly").exit_code == 0
     assert w.snapshot() == before  # nor is the search index of the store built
 

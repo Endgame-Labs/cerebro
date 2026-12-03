@@ -16,8 +16,8 @@ or missed on its own:
 
 A question's score is the share of its checks that passed. A check that could not be judged, with no decision model,
 past the cap, or on a failed call, counts for nothing either way and says why. The total is the mean over the cases
-that scored. The report says, for each case, its score, what it read, what it spent and how long it took, and for
-each miss what was found instead.
+that scored, beside how many of them passed every check. The report says, for each case, its score, what it read,
+what it spent and how long it took, and for each miss what was found instead.
 
 Every decision call goes through the ledger under a layer of its own, `evaluation`, held to its own cap in dollars a
 day. The report names the layer. Nothing here reads the time: the clock and the timer are handed in, as are the
@@ -150,11 +150,12 @@ class Scored:
 
 @dataclass
 class Group:
-    """The cases of one group, or of all: how many scored, and their mean score. For grounding, also how many
-    supported cases scored at or above the floor, and how many unsupported ones under it."""
+    """The cases of one group, or of all: how many scored, their mean score, and how many passed every check. For
+    grounding, also how many supported cases scored at or above the floor, and how many unsupported ones under it."""
 
     scored: int = 0
     score: float | None = None
+    passed: int = 0
     supported: int = 0
     held: int = 0
     unsupported: int = 0
@@ -580,7 +581,7 @@ def _groups(suite: Suite, scored: list[Scored]) -> dict[str, Group]:
     out: dict[str, Group] = {}
     for name in names:
         rows = [s for s in scored if (name == "all" or s.group == name) and s.score is not None]
-        group = Group(len(rows), _mean([s.score for s in rows]))  # type: ignore[misc]
+        group = Group(len(rows), _mean([s.score for s in rows]), sum(s.score == 1 for s in rows))  # type: ignore[misc]
         if suite.kind == "ground":
             good = [s for s in rows if s.label == SUPPORTED]
             bad = [s for s in rows if s.label != SUPPORTED]
@@ -659,14 +660,15 @@ def _score(value: float | None) -> str:
 
 def lines(report: Report) -> list[str]:
     """The report as lines a surface prints: the totals, each group, each miss and why, and what it cost."""
+    every = report.groups["all"]
     out = [(f"{report.suite}: {report.kind}, {len(report.scored)} cases, judge {report.judge}, "
-            f"score {_score(report.score)}")]
+            f"score {_score(report.score)}, {every.passed} of {every.scored} passed every check")]
     for name, g in report.groups.items():
         if report.kind == "ground":
             out.append(f"{name}: supported at or above {FLOOR:g} {_rate(g.held, g.supported)}, unsupported under it "
                        f"{_rate(g.marked, g.unsupported)}")
         elif name != "all":
-            out.append(f"{name}: score {_score(g.score)} over {g.scored}")
+            out.append(f"{name}: score {_score(g.score)}, {g.passed} of {g.scored} passed every check")
     for case in report.scored:
         for check in case.misses:
             out.append(f"miss {case.id} {check.name}: {check.why}")
