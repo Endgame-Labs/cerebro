@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import slow_models
 from click.testing import CliRunner, Result
 from conftest import keyed
 from test_thin_path import WEEKLY
@@ -24,6 +25,7 @@ from cerebro import Cerebro, cli, scaffold
 from cerebro.agent import Agent, Budget
 from cerebro.cli import main
 from cerebro.evidence import Evidence
+from cerebro.facts import FactoidExtraction
 from cerebro.fakes import FakeExtraction, FakeSecrets, ScriptedRun
 from cerebro.run import AgentRun, Run
 from cerebro.shown import shown
@@ -199,6 +201,25 @@ def test_serve_once_with_every_agent_file_refused_says_the_refusals_and_not_to_w
     passed = run("serve", "--once", "--workspace", str(workspace))
     assert "refused   agents/reports/weekly.md: tool qurey" in passed.output, passed.output
     assert "write one" not in passed.output
+
+
+def test_distill_with_no_decision_key_makes_no_model_call_and_names_the_key(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict[str, int]] = []
+
+    def opened(root: Path | None) -> Cerebro:
+        workspace = Cerebro(root)
+        calls.append(slow_models.install(workspace, 0))  # Factoid as it ships, its models stood in for at HTTP
+        return workspace
+
+    workspace = tmp_path / "workspace"
+    assert run("init", str(workspace), "--extraction-daily-usd", "5").exit_code == 0
+    (workspace / "local" / "kickoff.md").write_text(NOTE)
+    monkeypatch.setattr("cerebro.app.FactoidExtraction", FactoidExtraction)
+    monkeypatch.setattr(cli, "open_workspace", opened)
+    monkeypatch.setenv("FIREWORKS_API_KEY", "fw-test-key")  # the extraction model's key, and none for the decision's
+    distilled = run("distill", "--workspace", str(workspace))
+    assert "run cerebro secrets set typesafe" in distilled.output and calls[0]["n"] == 0, distilled.output
 
 
 def test_init_says_a_key_set_blank_in_the_environment_is_not_set(tmp_path: Path,

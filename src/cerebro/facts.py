@@ -957,10 +957,22 @@ def _spending(app: Any, work: Callable[[], Any], failed: Callable[[Exception], s
                          output_tokens=sum(taken for _, taken in models.values()), models=models)
 
     try:
+        _keys_held(app)
         done = work()
     except Exception as error:
         raise ExtractionFailed(failed(error), spent()) from error
     return done, spent()
+
+
+def _keys_held(app: Any) -> None:
+    """Raise Factoid's client's own refusal for the first of its models with no key, before a record's first call:
+    the client checks a model's key only at that model's call, after the calls ahead of it are paid for. A client a
+    test stands in for checks none."""
+    from factoid.models import ModelClient, ModelError
+
+    for model in app.client.models.values() if isinstance(app.client, ModelClient) else []:
+        if not model.ready():
+            raise ModelError(f"{model.name}: {model.provider.missing_key()}")
 
 
 def _factoids_own(error: Exception) -> bool:
@@ -1229,6 +1241,7 @@ class FactoidExtraction(Extraction):
                 return
         held, preparing = runtime._current.set(app), _PREPARING.set(hooks or _Hooks())  # this app's calls
         try:
+            _keys_held(app)
             passages = run_step(document, "segment")
             chunks = run_step(document, "chunk", passages)
             step = "situate" if callable(type(document).situate) else "situate_chunk"
