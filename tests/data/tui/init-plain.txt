@@ -17,14 +17,27 @@ Daily budget in dollars for fact extraction [25.0]:
 Daily budget in dollars for article compilation [25.0]: 
 Time zone [Europe/Berlin]: 
 
+-- Which AI account will Cerebro use? --
+
+Which AI account will Cerebro use?
+
+> Fireworks and Typesafe keys (the default)
+  An Anthropic key
+  An OpenAI key
+  A Claude subscription
+  A ChatGPT subscription
+  Choose for each job
+
+↑↓ move   ⏎ select   esc done
+
 -- Model selection --
 
 Model selection
 Choose providers and models for the following processes.
 
-> Extraction    [ok] fireworks glm-5p3-flash   extracts facts from source records
+> Extraction         fireworks glm-5p3-flash   extracts facts from source records
   Decision      [ok] typesafe jev-1.13.0       classifies, decides, and evaluates
-  Compilation   [ok] fireworks glm-5p3         compiles facts into articles
+  Compilation        fireworks glm-5p3         compiles facts into articles
 
   Done
 
@@ -73,9 +86,9 @@ The compilation model compiles facts into articles.
 Model selection
 Choose providers and models for the following processes.
 
-  Extraction    [ok] fireworks glm-5p3-flash       extracts facts from source records
+  Extraction         fireworks glm-5p3-flash       extracts facts from source records
   Decision      [ok] typesafe jev-1.13.0           classifies, decides, and evaluates
-> Compilation   [ok] anthropic claude-sonnet-5-5   compiles facts into articles
+> Compilation        anthropic claude-sonnet-5-5   compiles facts into articles
 
   Done
 

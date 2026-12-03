@@ -17,14 +17,27 @@ Daily budget in dollars for fact extraction [25.0]:
 Daily budget in dollars for article compilation [25.0]: 
 Time zone [Europe/Berlin]: 
 
+-- Which AI account will Cerebro use? --
+
+[1mWhich AI account will Cerebro use?[0m
+
+[38;2;0;75;162m>[0m [1mFireworks and Typesafe keys (the default)[0m
+  An Anthropic key
+  An OpenAI key
+  A Claude subscription
+  A ChatGPT subscription
+  Choose for each job
+
+[38;2;0;75;162m↑↓[0m[38;2;88;114;146m move[0m   [38;2;0;75;162m⏎[0m[38;2;88;114;146m select[0m   [38;2;0;75;162mesc[0m[38;2;88;114;146m done[0m
+
 -- Model selection --
 
 [1mModel selection[0m
 [38;2;88;114;146mChoose providers and models for the following processes.[0m
 
-[38;2;0;75;162m>[0m [1mExtraction[0m    [38;2;4;120;87m✓[0m [38;2;88;114;146mfireworks glm-5p3-flash[0m   [38;2;88;114;146mextracts facts from source records[0m
+[38;2;0;75;162m>[0m [1mExtraction[0m      [38;2;88;114;146mfireworks glm-5p3-flash[0m   [38;2;88;114;146mextracts facts from source records[0m
   Decision      [38;2;4;120;87m✓[0m [38;2;88;114;146mtypesafe jev-1.13.0[0m       [38;2;88;114;146mclassifies, decides, and evaluates[0m
-  Compilation   [38;2;4;120;87m✓[0m [38;2;88;114;146mfireworks glm-5p3[0m         [38;2;88;114;146mcompiles facts into articles[0m
+  Compilation     [38;2;88;114;146mfireworks glm-5p3[0m         [38;2;88;114;146mcompiles facts into articles[0m
 
   Done
 
@@ -73,9 +86,9 @@ Time zone [Europe/Berlin]:
 [1mModel selection[0m
 [38;2;88;114;146mChoose providers and models for the following processes.[0m
 
-  Extraction    [38;2;4;120;87m✓[0m [38;2;88;114;146mfireworks glm-5p3-flash[0m       [38;2;88;114;146mextracts facts from source records[0m
+  Extraction      [38;2;88;114;146mfireworks glm-5p3-flash[0m       [38;2;88;114;146mextracts facts from source records[0m
   Decision      [38;2;4;120;87m✓[0m [38;2;88;114;146mtypesafe jev-1.13.0[0m           [38;2;88;114;146mclassifies, decides, and evaluates[0m
-[38;2;0;75;162m>[0m [1mCompilation[0m   [38;2;4;120;87m✓[0m [38;2;88;114;146manthropic claude-sonnet-5-5[0m   [38;2;88;114;146mcompiles facts into articles[0m
+[38;2;0;75;162m>[0m [1mCompilation[0m     [38;2;88;114;146manthropic claude-sonnet-5-5[0m   [38;2;88;114;146mcompiles facts into articles[0m
 
   Done
 

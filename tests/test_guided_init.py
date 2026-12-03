@@ -446,13 +446,16 @@ class Script:
 
     def __init__(self, answers: list[Any]) -> None:
         self.answers, self.menus, self.said, self.asked, self.read_lines = list(answers), [], [], [], []
+        self.opened: list[tuple[Any, int]] = []  # each menu as given, and the row its cursor opened on
 
     def _next(self) -> Any:
         return self.answers.pop(0) if self.answers else None
 
     def menu(self, menu: Any, cursor: int = 0) -> int | None:
         self.menus.append((list(menu.head), [(r.title, r.state, r.reason) for r in menu.rows]))
-        return self._next()
+        self.opened.append((menu, cursor))
+        answer = self._next()
+        return cursor if answer is ENTER else answer
 
     def text(self, prompt: str, default: str = "", hidden: bool = False, source: str = "") -> str | None:
         self.asked.append((prompt, default, hidden))
@@ -464,6 +467,10 @@ class Script:
 
     def say(self, line: str) -> None:
         self.said.append(line)
+
+
+ENTER = object()  # Enter on the row the cursor opened on
+EACH = len(guided.SETUPS)  # the one step's row to choose for each job
 
 
 def walk(root: Path, home: Path, answers: list[Any], claude: Claude | None = None,
@@ -488,7 +495,7 @@ def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the
     claude_file = home / ".claude.json"
     answers = [
         "Rowan@Quillmoor.example",                         # you: only the email profile.md lacks
-        2, 0, 0, None,                                     # models: compilation, the first provider, its first model
+        EACH, 2, 0, 0, None,                               # models: each job; compilation, the first provider, its first model
         0, "stand-in-fireworks-key", 1, "stand-in-typesafe-key", None,  # keys: each proven, then kept; Done
         0, 0, 1, 1, None, None,                            # clients: Claude Desktop written; Claude Code shown
         "7",                                               # the first run's preview days
@@ -540,6 +547,70 @@ def test_escape_or_input_that_ends_at_any_step_writes_nothing_and_the_first_run_
     assert (root / "settings.yaml").read_bytes() == files["settings.yaml"]
 
 
+@pytest.mark.parametrize("provider", list(guided.SETUPS))
+def test_the_walks_one_step_for_every_job_writes_the_models_init_provider_writes(tmp_path: Path, provider: str) -> None:
+    def models(root: Path) -> list[str]:
+        lines = (root / "settings.yaml").read_text().splitlines()
+        return lines[lines.index("models:"):lines.index("models:") + 4]
+
+    other = "fireworks" if provider == "anthropic" else "anthropic"
+    root, home = scaffold.init(tmp_path / "wiki", timezone="UTC", provider=other).root, tmp_path / "home"
+    w, screen, _ = walk(root, home, [list(guided.SETUPS).index(provider)])
+    w.models()
+    assert screen.menus[0][0][0] == "Which AI account will Cerebro use?" and len(screen.menus) == 1
+    assert models(root) == models(scaffold.init(tmp_path / "given", timezone="UTC", provider=provider).root)
+
+
+def test_each_jobs_model_list_opens_on_the_jobs_own_model_and_takes_its_effort(tmp_path: Path) -> None:
+    root, home = new(tmp_path), tmp_path / "home"
+    anthropic = guided.providers_menu("extraction")[1].index("anthropic")
+    w, screen, _ = walk(root, home, [EACH, 0, anthropic, ENTER, 2, anthropic, ENTER, None])
+    w.models()
+    lists = [(menu, at) for menu, at in screen.opened if menu.head[0].endswith(" model")]
+    assert [menu.rows[at].title for menu, at in lists] == ["claude-haiku-5-5", "claude-opus-5-5"]
+    chosen = read_models(yaml.safe_load((root / "settings.yaml").read_text()))
+    assert (chosen["extraction"], chosen["compilation"]) == (ModelSpec("anthropic", "claude-haiku-5-5", "", "extraction"),
+                                                             ModelSpec("anthropic", "claude-opus-5-5", "high", "compilation"))
+
+
+def test_the_decision_providers_list_typesafe_and_open_on_it(tmp_path: Path) -> None:
+    root, home = new(tmp_path), tmp_path / "home"
+    w, screen, _ = walk(root, home, [EACH, 1, ENTER, ENTER, None])
+    w.models()
+    menu, at = screen.opened[2]
+    assert menu.head[0] == "Decision model provider" and menu.rows[at].title == "typesafe"
+    assert read_models(yaml.safe_load((root / "settings.yaml").read_text()))["decision"].provider == "typesafe"
+
+
+def test_a_model_row_is_marked_only_once_its_provider_can_take_calls(tmp_path: Path,
+                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    claude = tmp_path / "claude"
+    claude.write_text("#!/bin/sh\necho '{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}'\n")
+    claude.chmod(0o755)
+    monkeypatch.setenv("CEREBRO_CLAUDE", str(claude))
+    root, home = new(tmp_path), tmp_path / "home"
+    w, screen, _ = walk(root, home, [EACH, None, list(guided.SETUPS).index("claude-code"), EACH, None])
+    w.environ = {"FIREWORKS_API_KEY": "set"}
+    w.models()
+    w.models()
+    w.models()
+    first, plan = (menu for menu, _ in screen.opened if menu.head[0] == "Model selection")
+    assert [bool(row.mark) for row in first.rows] == [True, False, True]  # no Typesafe key yet
+    assert all(row.mark for row in plan.rows)
+
+
+def test_the_clients_step_runs_the_claude_a_plans_calls_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    claude = tmp_path / "bin" / "claude"
+    claude.parent.mkdir()
+    claude.write_text(f"#!/bin/sh\necho \"$@\" > {tmp_path / 'ran'}\n")
+    claude.chmod(0o755)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv("CEREBRO_CLAUDE", str(claude))
+    run = cli._claude()
+    assert run is not None and run(["claude", "mcp", "get", "cerebro-wiki"])[0] == 0
+    assert (tmp_path / "ran").read_text() == "mcp get cerebro-wiki\n"
+
+
 def test_with_its_keys_kept_and_nothing_to_read_the_first_run_says_so_and_waits(tmp_path: Path) -> None:
     root, home = new(tmp_path), tmp_path / "home"
     w, screen, ran = walk(root, home, [])
@@ -576,13 +647,13 @@ def test_on_a_plan_the_walk_asks_for_no_key_says_what_its_program_lacks_and_pric
     codex.chmod(0o755)
     monkeypatch.setenv("CEREBRO_CODEX", str(codex))
     root, home = scaffold.init(tmp_path / "wiki", timezone="UTC", provider="codex").root, tmp_path / "home"
-    w, screen, _ = walk(root, home, [0, 4, None, None, None])  # extraction, codex, then back out
+    w, screen, _ = walk(root, home, [EACH, 0, 4, None, None, None])  # each job: extraction, codex, then back out
     w.keys()
     w.models()
     assert screen.said[:2] == ["keys      none needed: the models run on your plan, through its program",
                                (f"plan      {codex} is not signed in: run codex login, once. Use the sign-in of the plan "
                                "you want Cerebro to spend")]
-    head, rows = screen.menus[2]
+    head, rows = screen.menus[3]
     assert screen.asked == [] and head[0] == "Extraction model"
     assert ("gpt-6-luna", "$0.10 in, $0.50 out per million tokens (included in plan)") in [row[:2] for row in rows]
 

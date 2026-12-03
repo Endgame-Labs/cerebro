@@ -58,7 +58,8 @@ ANSWERS = [
     row("blank"),                                                      # a new workspace
     "Rowan Vale", "rowan@quillmoor.example", "", "",                   # you, the company and its domain by default
     "5", "5", "",                                                      # the budgets, and the time zone by default
-    row("Compilation"), row("anthropic"), row("claude-sonnet-5-5"), None,  # models: compilation on Anthropic
+    row("Choose for each job"),                                       # models: each job,
+    row("Compilation"), row("anthropic"), row("claude-sonnet-5-5"), None,  # compilation on Anthropic
     row("Fireworks"), "ok-6666-7777-8888",                        # keys: Fireworks proven and kept,
     row("Anthropic"), "bad-0000-1111-2222",                             # Anthropic's first key refused,
     row("Anthropic"), "ok-3333-4444-5555", None,                  # its second kept; Typesafe's is in the env

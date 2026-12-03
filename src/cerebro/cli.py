@@ -797,8 +797,14 @@ def _prove_on(root: Path) -> Callable[[Any, str], None]:
 
 
 def _claude() -> Callable[[Sequence[str]], tuple[int, str]] | None:
-    """What runs Claude Code's own `claude mcp add`, or None when claude is not on the PATH."""
-    return _run_tool if shutil.which("claude") else None
+    """What runs Claude Code's own `claude mcp add`: the claude a plan's calls run, or None when there is none."""
+    from .subscription import ProgramMissing, find
+
+    try:
+        program = find("claude-code")
+    except ProgramMissing:
+        return None
+    return lambda argv: _run_tool([program, *argv[1:]])
 
 
 def _created(printer: Any, done: Any) -> None:

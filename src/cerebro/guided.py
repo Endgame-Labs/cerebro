@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,6 +33,7 @@ from .article import joined
 from .errors import CerebroError
 from .held import PREVIEW_DAYS
 from .models import (
+    DEFAULTS,
     INCLUDED,
     JOBS,
     PRICES,
@@ -43,6 +44,7 @@ from .models import (
     price_of,
     read_model,
     read_models,
+    setup,
 )
 from .project import _identity_list
 from .shown import shown
@@ -437,9 +439,9 @@ def _named(spec: ModelSpec) -> str:
 
 
 def models_menu(specs: Mapping[str, ModelSpec], status: Sequence[str] = (),
-                mark: Callable[[Any], str] = lambda m: m.symbol(False)) -> MenuList:
-    """Model selection: one row a job, its title, the provider and model it runs on, and what the job does, then
-    Done. Enter changes a job's model."""
+                mark: Callable[[Any], str] = lambda m: m.symbol(False), ready: Collection[str] = ()) -> MenuList:
+    """Model selection: one row a job, its title, the provider and model it runs on, marked done once that provider
+    is in `ready`, and what the job does, then Done. Enter changes a job's model."""
     from .checklist import MenuList, MenuRow
     from .facts import facts_decision
     from .output import Mark
@@ -450,18 +452,26 @@ def models_menu(specs: Mapping[str, ModelSpec], status: Sequence[str] = (),
     also = (() if (theirs.provider, theirs.model) == (ours.provider, ours.model) else
             (f"and {ours.provider} {ours.model}, which decides on the facts it finds",))
     rows = [MenuRow(ACTIVITIES[job][0], f"{specs[job].provider} {shown(specs[job].model, CAP)}", ACTIVITIES[job][1],
-                    mark=mark(Mark.DONE), below=also if job == "extraction" else ()) for job in JOBS]
+                    mark=mark(Mark.DONE) if specs[job].provider in ready else "",
+                    below=also if job == "extraction" else ()) for job in JOBS]
     return MenuList(rows, ["Model selection", "Choose providers and models for the following processes.", *status],
                     end="Done", open="select")
 
 
+def _usual(provider: str, job: str) -> ModelSpec | None:
+    """The model `init --provider` gives a job on this provider, or None where it gives the job another provider's.
+    Fireworks and Typesafe together are `DEFAULTS`."""
+    spec = (setup(provider) if PROVIDERS[provider].large else DEFAULTS)[job]
+    return spec if spec.provider == provider else None
+
+
 def _models_of(provider: str, job: str) -> list[ModelSpec]:
     """The models of a provider's list prices that can run a job, by the name settings.yaml takes: a subscription's
-    are those of the API it is priced as."""
+    are those of the API it is priced as. A provider priced as a whole, as Typesafe is, lists the job's own model."""
+    usual = _usual(provider, job)
+    priced = [model for p, model in PRICES if p == (PROVIDERS[provider].priced_as or provider)]
     out = []
-    for p, model in PRICES:
-        if p != (PROVIDERS[provider].priced_as or provider):
-            continue
+    for model in [*priced, *([usual.model] if usual else [])]:
         name = model.removeprefix(SHORT)
         if _is_rune(name) != (job == "decision") and provider == "fireworks":
             continue  # Rune decides, and decides only
@@ -490,6 +500,20 @@ def model_menu(provider: str, job: str) -> tuple[MenuList, list[ModelSpec]]:
     title, _, line = ACTIVITIES[job]
     return MenuList([MenuRow(shown(s.model, CAP), _price(s)) for s in specs], [f"{title} model", line], end="Done",
                     open="select", end_takes=True), specs
+
+
+# The one step that runs every job on one provider, `init --provider`'s setup of each; or Model selection, job by job.
+SETUPS = {"fireworks": "Fireworks and Typesafe keys (the default)", "anthropic": "An Anthropic key",
+            "openai": "An OpenAI key", "claude-code": "A Claude subscription", "codex": "A ChatGPT subscription"}
+EACH_JOB = "Choose for each job"
+
+
+def setups_menu() -> MenuList:
+    """The provider every job runs on, a row a setup, then a row to choose for each job. Escape changes nothing."""
+    from .checklist import MenuList, MenuRow
+
+    return MenuList([MenuRow(title) for title in [*SETUPS.values(), EACH_JOB]],
+                    ["Which AI account will Cerebro use?"], open="select")
 
 
 def clients_menu(rows: Sequence[tuple[str, str, str]], status: Sequence[str] = (),
@@ -719,16 +743,18 @@ class Walk:
             yield
 
     def models(self) -> None:
-        """Model selection: a row a job, Enter on one opens its provider, then that provider's models with their
-        prices. Done in a picker goes back to the list with no change, and Escape steps back one picker. A pick is
-        written to settings.yaml as it is made; Escape at a pick writes nothing."""
+        """The provider every job runs on, written as `init --provider` writes it; or Model selection: a row a job,
+        Enter on one opens its provider, then that provider's models with their prices. Done in a picker goes back to
+        the list with no change, and Escape steps back one picker. A pick is written to settings.yaml as it is made;
+        Escape at a pick writes nothing."""
         status: list[str] = []
         cursor = 0
         mark = self.mark or (lambda m: m.symbol(False))
         with self._apart():
-            while self._asking():
+            each = self._asking() and self._one_setup()
+            while each and self._asking():
                 specs = self._specs()
-                got = self.screen.menu(models_menu(specs, status, mark), cursor)
+                got = self.screen.menu(models_menu(specs, status, mark, self._taking(specs)), cursor)
                 if got is None or got >= len(JOBS):
                     break
                 cursor, job = got, JOBS[got]
@@ -749,6 +775,32 @@ class Walk:
             return
         self.screen.say("models    " + "; ".join(f"{job} {_named(spec)}" for job, spec in specs.items()))
 
+    def _one_setup(self) -> bool:
+        """The one step, open on the setup the jobs run on: a setup's row writes each job's model as
+        `init --provider` does. True when the person chooses for each job instead."""
+        specs = self._specs()
+        at = next((i for i, p in enumerate(SETUPS) if setup(p) == specs), len(SETUPS))
+        got = self.screen.menu(setups_menu(), at)
+        if got is None or got == len(SETUPS):
+            return got is not None
+        for job, spec in setup(list(SETUPS)[got]).items():
+            self._write(job, lambda job=job, spec=spec: scaffold.set_model(self.root, job, spec))
+        return False
+
+    def _taking(self, specs: Mapping[str, ModelSpec]) -> set[str]:
+        """The providers of `specs` whose calls can start now: a key kept or in the environment, or a plan's program
+        signed in."""
+        from .subscription import ProgramError, signed_in
+
+        out = {row.provider for row in self._key_session().read() if row.set}
+        for provider in {spec.provider for spec in specs.values() if PROVIDERS[spec.provider].program}:
+            try:
+                signed_in(provider)
+            except ProgramError:
+                continue
+            out.add(provider)
+        return out
+
     def _pick_model(self, job: str, current: ModelSpec) -> ModelSpec | None:
         """The provider, then one of its models: Done goes back to the list with no change, and
         Escape at a model goes back to the providers."""
@@ -760,14 +812,17 @@ class Walk:
                 return None
             provider = providers[at]
             models, choices = model_menu(provider, job)
-            pick = self.screen.menu(models, next((i for i, c in enumerate(choices) if c.model == current.model), 0))
+            usual = _usual(provider, job)
+            wanted = current if provider == current.provider else usual
+            pick = self.screen.menu(models, next((i for i, c in enumerate(choices) if wanted and c.model == wanted.model),
+                                                 0))
             if pick is None:
                 continue
             if pick >= len(choices):
                 return None
             chosen = choices[pick]
             return ModelSpec(chosen.provider, chosen.model,
-                             current.effort if chosen.provider == current.provider else "", job)
+                             current.effort if provider == current.provider else usual.effort if usual else "", job)
 
     def _key_session(self) -> key_lobby.KeySession:
         """The keys step's session on this workspace: rows read afresh from the models and the store, each key proven

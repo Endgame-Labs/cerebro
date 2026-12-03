@@ -638,6 +638,7 @@ SALES_KEPT: dict[str, dict[str, str]] = {
     },
     "guided.py": {
         "accounts/fireworks/models/": "a provider's own path",
+        "Which AI account will Cerebro use?": "the account a person holds with an AI provider, not a sales one",
     },
     "connectors/__init__.py": {
         "from .salesforce import": "the Salesforce connector's module",
