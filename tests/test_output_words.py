@@ -1287,9 +1287,11 @@ def test_what_each_source_reads_the_preview_and_the_checks_ranges_say_no_section
     (tmp_path / "sources").mkdir()
     (tmp_path / "settings.yaml").write_text("{}\n")
     (tmp_path / "sources" / "notes.yaml").write_text('kind: files\ningest: none\nselect:\n  - glob: "notes/*.md"\n')
+    (tmp_path / "notes").mkdir()
+    (tmp_path / "notes" / ".draft.md").write_text("Hidden.\n")
     with Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction()) as workspace:
         listed = sources_check.check(workspace, "notes").lines()
-    assert listed[0].startswith("listed    notes: ")
+    assert listed[0].startswith("listed    notes: ") and any("notes/.draft.md: a wildcard" in line for line in listed)
     lines = [guided.PREVIEW, *guided.READY, sources_check.FACTS, sources_check.TRIED, sources_check.UNHELD, sources_check.REFUSED,
              *(reads_line("notes", reads) for reads in ({"floor": "all", "evidence": "all"},
                                                          {"evidence": "2026-09-01"},

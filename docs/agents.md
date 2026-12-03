@@ -136,6 +136,8 @@ rendered:
 | `this.linked` | Those of each article a field of this one links to, except an archived one |
 | `{ project: Atlas }` | Those that carry the key |
 
+`about: this` also reads facts from other records whose text names the value of one of the article's keys, since Factoid links that name to the article's key. If Atlas has the key `project: Atlas`, a note with the line `Project: Vega` that says "Vega waits on the Atlas launch" can give Atlas that fact too.
+
 With no `about:`, a line reads every fact of its sources. In any other value, `this` means the article being written, as in `linked: this`, and `this.<field>` the articles a field of it names.
 
 A time range such as `last_30_days`, `next_14_days`, `last_12_weeks` or `this_quarter` works in `window:` on facts, and on any date field your articles have. A facts line with no `window:` reaches each source's `default_window:`. Each kind has its own, such as all time for files and the last 90 days for most services, and [Sources](sources.md#common-settings) lists them. A line that names a window reads that far for itself alone, and `window: all` reads every fact.

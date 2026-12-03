@@ -245,6 +245,10 @@ class Masked(Connector):
         self._next = listing.cursor if listing.more else _FRESH
         return listing
 
+    def skipped(self) -> list[str]:
+        mask = self._masks()
+        return [mask(line) for line in self.inner.skipped()]
+
     def get(self, id: str) -> Record:
         if self._ready is not None:
             self._ready()
