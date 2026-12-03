@@ -1329,7 +1329,7 @@ def _settle_curated(workspace: Cerebro, agent: Agent, curated: Any, why: str, re
     budget with nothing decided, or empty."""
     if why:
         cost = "" if curated is None else f", {_usd(workspace, [curated.run])}"
-        result.tell(f"ran       {agent.id}: failed, {why}{cost}")
+        result.tell(f"ran       {agent.id}: failed{cost}")  # its failed line says why, once
         result.step("agents", "end", agent.id, mark="failed", why=why)
         result.failed[agent.id] = why
         if curated is not None:  # its run ended in an error
@@ -2254,7 +2254,7 @@ def _compile_one(workspace: Cerebro, result: PassResult, agent: Agent, word: str
         if _capped(error):
             result.step("compile", "end", article, mark="skipped", text="waits for the daily cap")
             raise
-        result.tell(f"ran       {key}: failed, {type(error).__name__}: {error}")
+        result.tell(f"ran       {key}: failed")  # no run: its failed line says why, once
         result.step("compile", "end", article, mark="failed", why=f"{agent.id}: {type(error).__name__}: {error}")
         raise
     result.tell(_compiled_line(workspace, key, compiled))

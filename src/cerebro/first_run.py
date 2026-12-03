@@ -56,6 +56,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from .agent import Budget
+from .article import joined
 from .budget import METER, BudgetSpent, Meter, Priced, first_run_cap, run_estimate
 from .caller import Caller
 from .clock import stamp
@@ -493,10 +494,6 @@ def _n(count: int, noun: str) -> str:
     return f"{count} {noun}{'' if count == 1 else 's'}"
 
 
-def _and(names: list[str]) -> str:
-    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + f" and {names[-1]}"
-
-
 def lines(pile: Pile) -> list[str]:
     """The list as plain lines, for --approve-suggested, --plain and a terminal that cannot take raw keys: the tree
     written plain, which `first_run_list.plain` writes; it loads no widget."""
@@ -656,7 +653,7 @@ def _spent(workspace: Cerebro, session: dict[str, Any]) -> float:
 
 
 def _stop_line(collections: list[str]) -> str:
-    return (f"Discovery stopped at its budget; {_and(collections)} did not finish: raise budget.first_run_usd in "
+    return (f"Discovery stopped at its budget; {joined(collections)} did not finish: raise budget.first_run_usd in "
             "settings.yaml, or narrow what your source files under sources/ read, and run again.")
 
 

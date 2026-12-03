@@ -109,7 +109,7 @@ def test_on_a_pseudo_terminal_with_no_color_or_plain_a_pass_prints_the_plain_lin
     flagged = _demo(tmp_path / "b", True, {"TERM": "xterm-256color", "COLORFGBG": "15;0"})
     for got in (colorless, flagged):
         assert "\x1b" not in got and "stage     list: checking the sources\n" in got, got
-        assert "ran       parts/writer: failed, TimeoutError: the stand-in model gave no answer\n" in got
+        assert "ran       parts/writer: failed\n" in got
         assert got.rstrip().endswith("Done: 2 written, 1 failed.")
     assert _lines(colorless) == _lines(flagged)  # the same lines; side by side, the compiles' may end in any order
 
