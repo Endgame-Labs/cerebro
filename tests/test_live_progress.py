@@ -90,7 +90,7 @@ def test_off_a_terminal_a_pass_leaves_out_each_count_of_none_but_a_source_listed
     assert again.splitlines()[1:] == [*stages, "Done."], again  # from the cursor each kept: nothing new
 
 
-def test_a_read_that_fails_is_said_and_kept_as_it_fails_so_a_pass_stopped_before_its_end_loses_neither(
+def test_a_failed_read_is_said_once_and_kept_or_cleared_as_it_ends_so_a_pass_stopped_before_its_end_loses_neither(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "w"
     root.mkdir()
@@ -98,20 +98,29 @@ def test_a_read_that_fails_is_said_and_kept_as_it_fails_so_a_pass_stopped_before
     keyed(root, "desks/all", DESK)
     records = [Record(id=f"r{n}", source="dated", revision="1", at=f"2026-11-1{n}T09:00:00Z", body=f"Thing {n}.",
                       keys=DESK) for n in (1, 2)]
+    plan: dict[str, BaseException] = {"r2": RuntimeError("the model went away"), "r1": SystemExit(143)}
 
-    class Stops(FakeExtraction):
+    class Planned(FakeExtraction):
         def extract(self, record: Record) -> Any:
-            if record.id == "r2":  # the newer, read first
-                raise RuntimeError("the model went away")
-            raise SystemExit(143)  # the process is stopped while it reads the next
+            if record.id in plan:  # r2, the newer, is read first
+                raise plan[record.id]
+            return super().extract(record)
 
     store = MemoryStore()
     monkeypatch.setattr(cli, "open_workspace", lambda folder: Cerebro(
-        folder, store=store, extraction=Stops(), connectors=[FakeConnector("dated", records)]))
+        folder, store=store, extraction=Planned(), connectors=[FakeConnector("dated", records)]))
+    failed = "failed    sources/dated/r2: RuntimeError: the model went away"
     stopped = CliRunner().invoke(cli.main, ["distill", "--workspace", str(root)])
-    assert stopped.exit_code == 143
-    assert "failed    sources/dated/r2: RuntimeError: the model went away" in stopped.output.splitlines()
+    assert stopped.exit_code == 143 and failed in stopped.output.splitlines()
     assert store.state("failed:dated") == ["r2"]
+    del plan["r2"]  # read whole this time, and the pass is stopped again before its end
+    assert CliRunner().invoke(cli.main, ["distill", "--workspace", str(root)]).exit_code == 143
+    assert store.state("failed:dated") == []
+    plan.update({"r2": RuntimeError("the model went away")})
+    del plan["r1"]  # a pass that ends: the failure is said once, as it happens, and counted at the end
+    lines = CliRunner().invoke(cli.main, ["distill", "--workspace", str(root)]).output.splitlines()
+    assert lines.count(failed) == 1 and lines[-1] == "Done: 1 failed.", lines
+
 
 def _demo(tmp_path: Path, plain: bool, variables: dict[str, str]) -> str:
     code = (f"import sys\nsys.path.insert(0, {str(CHECKS)!r})\nimport progress_demo\n"

@@ -150,6 +150,7 @@ def test_a_failed_record_that_gave_facts_before_it_stopped_is_counted_as_part_wa
     data = json.loads(status(monkeypatch, root, store, "--json", extraction=extraction).output)
     assert data["part_way"] == [{"source": "local", "id": "notes/a.md"}]
 
+
 def test_a_spent_cap_leads_status_with_when_it_was_reached_and_when_calls_resume(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = lay_out_workspace(tmp_path, "budget: { extraction_daily_usd: 25, compilation_daily_usd: 15 }\n")
@@ -316,7 +317,8 @@ def test_every_new_line_in_every_state_says_no_page_section_or_brain(
     extraction.extract(Record(id="notes/a.md", source="local", revision="1", body="The first part was read."))
     said = status(monkeypatch, root, store, extraction=extraction).output + status(
         monkeypatch, root, store, "--json", extraction=extraction).output
-    assert "(decisions $0.50)" in said and "part-way  1 of them" in said and not re.search(r"\b(pages?|sections?|brains?)\b", said, re.IGNORECASE), said
+    assert "(decisions $0.50)" in said and "part-way  1 of them" in said, said
+    assert not re.search(r"\b(pages?|sections?|brains?)\b", said, re.IGNORECASE), said
 
 
 class CountingStore(MemoryStore):

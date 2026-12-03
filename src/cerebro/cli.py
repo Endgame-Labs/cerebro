@@ -276,7 +276,8 @@ def _print(result: PassResult, said: set[str] | None = None, agents: bool = True
     for agent, why in result.ran.items():  # no failure: it runs again once what it reads moves
         _echo(f"ran       {agent}: wrote nothing: {why}")
     for agent, why in result.failed.items():
-        _echo(f"failed    {agent}: {why}")
+        if agent not in result.told:
+            _echo(f"failed    {agent}: {why}")
     for line in result.stops:  # a daily cap reached kept work from starting: it waits, and none of it failed
         if said is None or line not in said:  # serve says a stop once, until it changes
             _echo(line)
