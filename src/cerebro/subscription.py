@@ -113,9 +113,10 @@ def signed_in(provider: str, environ: Mapping[str, str] | None = None) -> None:
     `ProgramMissing` when it is not found."""
     program = find(provider, environ)
     argv = [program, "auth", "status"] if provider == "claude-code" else [program, "login", "status"]
+    env = environment(provider, program, environ)
     try:
-        done = subprocess.run(argv, check=False, capture_output=True, text=True,
-                              env=environment(provider, program, environ), timeout=60, stdin=subprocess.DEVNULL)
+        done = subprocess.run(argv, check=False, capture_output=True, text=True, env=env, timeout=60,
+                              stdin=subprocess.DEVNULL)
     except (subprocess.SubprocessError, OSError) as error:
         raise ProgramError(f"{program} did not say whether it is signed in ({type(error).__name__}): run "
                            f"{program} --version in a terminal to check it starts") from None
@@ -125,7 +126,7 @@ def signed_in(provider: str, environ: Mapping[str, str] | None = None) -> None:
             said = json.loads(done.stdout)
         except ValueError:
             raise ProgramError(f"{program} auth status did not say whether it is signed in "
-                               f"({_said(done.stderr or done.stdout, {})}): run {program} auth status in a terminal to "
+                               f"({_said(done.stderr or done.stdout, env)}): run {program} auth status in a terminal to "
                                "see why") from None
         ok, by_key = bool(said.get("loggedIn")), said.get("authMethod") == "api_key"
     else:  # Codex says how it is signed in only in words, such as `Logged in using an API key - sk-...`

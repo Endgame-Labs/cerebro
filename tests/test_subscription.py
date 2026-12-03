@@ -137,6 +137,53 @@ def test_a_failed_call_is_tried_again_and_only_a_plans_usage_limit_stops_its_pro
         gateway.check("codex")
 
 
+def test_each_try_again_of_a_plans_call_is_checked_against_the_cap_before_it_starts(programs: dict[str, str]) -> None:
+    from datetime import UTC, datetime
+
+    from cerebro.budget import BudgetSpent, Caps, Held, Ledger
+    from cerebro.fakes import MemoryStore
+
+    held = Held(None, Ledger(MemoryStore(), Caps(extraction=0.000001)), "extraction", CLAUDE,
+                lambda: datetime(2026, 12, 1, tzinfo=UTC), "")
+    claude = Program(json.dumps({"is_error": True, "result": "Overloaded"}), claude_said({"ok": True}))
+    with pytest.raises(BudgetSpent):
+        ask(CLAUDE, "s", "a note " * 400, {}, run=claude, environ=programs, tried=held, sleep=lambda _: None)
+    assert len(claude.calls) == 1  # its failed try met the cap
+
+
+def test_a_bridged_call_on_a_plan_reaches_its_program_masked_and_each_judge_request_is_counted(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from click.testing import CliRunner
+
+    from cerebro.cli import main
+    from cerebro.facts import FactoidExtraction
+
+    sent: list[str] = []
+
+    def answering(argv: list[str], *, input: str, **_: Any) -> subprocess.CompletedProcess[str]:
+        sent.append(Path(argv[argv.index("--system-prompt-file") + 1]).read_text() + input)
+        if "--json-schema" not in argv:
+            return subprocess.CompletedProcess(argv, 0, claude_said(None), "")
+        return subprocess.CompletedProcess(argv, 0, claude_said({"answers": [
+            {"id": q["id"], "probabilities": [1, 0]} for q in json.loads(input)["questions"]]}), "")
+
+    monkeypatch.setattr(subscription, "BLOCKED", False)
+    monkeypatch.setattr(subscription, "_run", answering)
+    monkeypatch.setattr("cerebro.app.FactoidExtraction", FactoidExtraction)
+    monkeypatch.setenv("CEREBRO_CLAUDE", program(tmp_path, "claude", ""))
+    root = tmp_path / "wiki"
+    assert CliRunner().invoke(main, ["init", str(root), "--provider", "claude-code", "--timezone", "UTC"]).exit_code == 0
+    with Cerebro(root) as workspace:
+        workspace.secrets.set("NOTES_TOKEN", "tok-0123456789")
+        bridge = workspace.extraction.bridge
+        bridge.answer("/v1/chat/completions", {"messages": [{"role": "system", "content": "Read tok-0123456789"},
+                                                            {"role": "user", "content": "It says tok-0123456789"}]})
+        assert sent and "tok-0123456789" not in sent[0]
+        bridge.answer("/inference/v1/systemone", {"state": "a note", "questions": {
+            "said": {"type": "noul", "instructions": "Is it said?"}}})
+        assert workspace.ledger.spent(workspace.clock(), "extraction") > 0  # the facts layer counts no judge request
+
+
 def test_a_program_that_is_missing_or_signed_out_says_what_to_do_and_never_its_sign_in_token(
         programs: dict[str, str], tmp_path: Path) -> None:
     with pytest.raises(ProgramMissing, match="CEREBRO_CODEX is .*, which is not a program"):
@@ -148,6 +195,10 @@ def test_a_program_that_is_missing_or_signed_out_says_what_to_do_and_never_its_s
     with pytest.raises(NotSignedIn, match="run claude, then /login") as refused:
         ask(CLAUDE, "s", "p", None, run=Program(out), environ={**programs, "CLAUDE_CODE_OAUTH_TOKEN": token})
     assert token not in str(refused.value) and "[secret]" in str(refused.value)
+    claude = program(tmp_path, "claude", 'echo "token $CLAUDE_CODE_OAUTH_TOKEN" >&2\nexit 1\n')
+    with pytest.raises(ProgramError, match="auth status did not say whether it is signed in") as unsaid:
+        subscription.signed_in("claude-code", {**programs, "CEREBRO_CLAUDE": claude, "CLAUDE_CODE_OAUTH_TOKEN": token})
+    assert token not in str(unsaid.value) and "token [secret]" in str(unsaid.value)
 
 
 def test_status_says_when_a_plans_program_is_signed_in_with_an_api_key(
