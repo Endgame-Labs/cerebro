@@ -52,7 +52,9 @@ def made(root: Path) -> Path:
 
 
 def test_a_pass_that_writes_facts_and_a_search_row_leaves_every_file_under_cerebro_the_owners_alone(
-        tmp_path: Path, open_mask: None) -> None:
+        tmp_path: Path, open_mask: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    for variable in ("FIREWORKS_API_KEY", "TYPESAFE_API_KEY"):  # the keys a pass on Factoid needs
+        monkeypatch.setenv(variable, "stand-in")
     from test_facts import on_factoid
 
     root = made(tmp_path / "desk")

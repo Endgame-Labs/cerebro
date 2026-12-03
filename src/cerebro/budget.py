@@ -703,15 +703,18 @@ class Metered(Extraction):
     """An extraction handler held to the extraction cap: each `extract` and `search`, and each model call of an
     `extract`, is checked against the ledger before it starts, and what it spent is recorded after, priced on each
     model that spent it, even when it raises. Every other call goes straight through. A tell's extraction goes through
-    one, as the runner's does through its own checks."""
+    one, as the runner's does through its own checks: `lacking` says why extraction makes no call now, or nothing."""
 
-    def __init__(self, handler: Extraction, ledger: Ledger, model: ModelSpec, clock: Callable[[], datetime]):
-        self.handler, self.ledger, self.model, self.clock = handler, ledger, model, clock
+    def __init__(self, handler: Extraction, ledger: Ledger, model: ModelSpec, clock: Callable[[], datetime], *,
+                 lacking: Callable[[], str] = lambda: ""):
+        self.handler, self.ledger, self.model, self.clock, self.lacking = handler, ledger, model, clock, lacking
         # one call at a time, as the facts layer runs them anyway, so a call is checked when it starts, not before
         # it waits behind another
         self._one = threading.Lock()
 
     def extract(self, record: Record) -> Extracted:
+        if why := self.lacking():
+            raise ExtractionFailed(why)
         with self._one:
             self.ledger.check("extraction", self.clock(), self.model)
             extracted = Extracted([])  # a handler that raises spent what its error reports, or nothing

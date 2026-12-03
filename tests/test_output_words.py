@@ -1388,3 +1388,21 @@ def test_a_passs_last_line_and_the_first_runs_left_out_block_say_no_section_brai
     assert "Check: things/b failed (and 1 more above)" in said[0] and "What the curators left out:" in said[1]
     assert "markup    things/a: dropped 2 spots that could not show" in said[1]
     assert not [line for line in said if re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE)], said
+
+
+def test_the_line_said_when_extraction_lacks_a_key_says_no_section_brain_or_page(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro.facts import FACTOID_DECISION
+    from cerebro.models import DEFAULTS
+
+    class AsFactoid(FakeExtraction):
+        def needs(self) -> list[Any]:
+            return [DEFAULTS["extraction"], FACTOID_DECISION]
+
+    words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    with Cerebro(tmp_path, trusted=True, extraction=AsFactoid()) as workspace:
+        both = workspace.keys_lacking()
+        monkeypatch.setenv("FIREWORKS_API_KEY", "fw-test-key")
+        seen = [both, workspace.keys_lacking()]
+    assert all(seen) and not [line for line in seen if words.search(line) or WORDS.search(line)], seen

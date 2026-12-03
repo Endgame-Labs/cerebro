@@ -295,10 +295,18 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
             result.tell("stage     extract: reading what the sources listed into facts")
             if workspace.extraction is not None:
                 _leave_no_retract_half_done(workspace, result)
-            if workspace.lookup.extraction is not None:  # tells and app records first, then the sources' one queue
-                _retry_told(workspace, result)
-            _extract_kept(workspace, result)
-            _extract_all(workspace, sources, result, compiles=agents)
+            if workspace.lookup.extraction is not None:
+                result.failed.update(settle_told(workspace.store, workspace.lookup.extraction, workspace.clock()))
+            for listed in sources:  # a withdrawal calls no model, so it goes on whatever the keys
+                for id in dict.fromkeys(listed.removed):
+                    _retract(workspace, listed.connector.name, id, result)
+            if lacking := workspace.keys_lacking():  # what the sources listed is listed again next pass
+                result.failed["extraction"] = lacking
+            else:
+                if workspace.lookup.extraction is not None:  # tells and app records first, then the sources' queue
+                    _retry_told(workspace, result)
+                _extract_kept(workspace, result)
+                _extract_all(workspace, sources, result, compiles=agents)
     if workspace.extraction is not None:
         result.notices += workspace.class_notices()
     if agents:
@@ -1555,8 +1563,7 @@ SAID_EVERY = timedelta(minutes=1)  # how often a read under way says how far it 
 
 def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
                  compiles: bool) -> list[tuple[Fact, Record]]:
-    """Retract what each source removed, then read every source's records as one queue, newest first, each as `decide`
-    says, and keep each source's cursor and what is left unread: a record nothing the pass reads reaches, one that
+    """Read every source's records as one queue, newest first, each as `decide` says, and keep each source's cursor and what is left unread: a record nothing the pass reads reaches, one that
     waits for the extraction cap, and one whose read failed, which goes on `failed:<source>` too. With `compiles`, as
     in a pass that compiles next, the read gives way to compile once it has run for `schedule.sources`, so articles
     refresh while a long read goes on: the rest waits unread, and the next pass reads on, its source due or not. A
@@ -1567,8 +1574,6 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
     result.step("distill", "open", total=len(sources))
     for listed in sources:
         result.step("distill", "start", listed.connector.name)
-        for id in dict.fromkeys(listed.removed):
-            _retract(workspace, listed.connector.name, id, result)
     queue, totals, aged = queue_of(workspace, sources, reach)
     names = [listed.connector.name for listed in sources]
     read: dict[str, set[str]] = {name: set() for name in names}
@@ -1831,7 +1836,6 @@ def _retry_told(workspace: Cerebro, result: PassResult) -> None:
     """Extract each told record whose facts did not come out when it was told, such as one the cap stopped. One
     that fails again waits for the next pass."""
     done = set()
-    result.failed.update(settle_told(workspace.store, workspace.lookup.extraction, workspace.clock()))  # type: ignore[arg-type]
     result.tried[RETRY] = list(workspace.store.state(RETRY) or [])
     for id in result.tried[RETRY]:
         record = workspace.store.record(id)
