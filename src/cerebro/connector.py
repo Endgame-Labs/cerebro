@@ -553,6 +553,11 @@ class Connector:
         """The records new or changed since the cursor `since`, or every record when it is None, without bodies."""
         raise NotImplementedError
 
+    def skipped(self) -> list[str]:
+        """What the source passes over by design, one line each, which only a check looks for, since finding it costs
+        a pass time; none by default."""
+        return []
+
     def take_ours(self, ours: Ours) -> None:
         """Tell your side from theirs by `ours` from now on, as the workspace's files give it after a change, so
         Cerebro, running on, needs no restart. A connector keeps who is on your side as `ours`, or as `_ours` behind a
