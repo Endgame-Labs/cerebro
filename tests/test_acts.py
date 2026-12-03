@@ -116,7 +116,7 @@ def test_an_admit_of_an_articles_path_is_refused_and_any_number_of_articles_may_
         assert keys(w, "things/alder") == keys(w, "things/alder-works") == {"domain": ["alder.example"]}
 
 
-def test_an_edit_replaces_each_key_it_gives_drops_one_given_empty_and_lists_what_went_away(tmp_path: Path) -> None:
+def test_an_edit_replaces_each_key_it_gives_drops_one_given_empty_and_refuses_what_is_no_value(tmp_path: Path) -> None:
     with workspace(tmp_path) as w:
         act(w, "admit", article="things/alder", frontmatter={"identity": {"code": ["a1", "a2"], "site": ["s1"],
                                                                           "tag": ["red"]}})
@@ -124,6 +124,11 @@ def test_an_edit_replaces_each_key_it_gives_drops_one_given_empty_and_lists_what
         assert keys(w, "things/alder") == {"code": ["a2"], "tag": ["red"]}
         assert edited["gone"] == ["code a1", "site s1"]
         assert edited["note"] == "things/alder: key code set. Gone: code a1, site s1."  # a key dropped is gone, not set
+        act(w, "edit", article="things/alder", frontmatter={"identity": {"code": [1234]}})  # a number, as its text
+        for wrong in ([["a3"]], {"a": "a3"}, [None]):
+            with pytest.raises(CerebroError, match=r"^edit: frontmatter identity code takes one value or a list of"):
+                act(w, "edit", article="things/alder", frontmatter={"identity": {"code": wrong}})
+        assert keys(w, "things/alder") == {"code": ["1234"], "tag": ["red"]}
 
 
 def test_an_act_with_an_argument_no_act_takes_is_refused_by_the_argument_check(tmp_path: Path) -> None:
