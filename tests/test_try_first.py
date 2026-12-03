@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import threading
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -1407,6 +1408,29 @@ def test_a_run_with_nothing_to_cite_or_that_wrote_nothing_is_not_counted_failed(
     assert real.output.splitlines()[-1] == "1 written, 1 ran and wrote nothing, 0 fresh, 0 failed.", real.output
     assert any(line.startswith("ran      things/article on things/beta: wrote nothing: ")
                for line in real.output.splitlines()), real.output
+
+
+class Together(Records):
+    """Writes as `Records` does once `width` runs are under way at once, and fails a run that waits alone."""
+
+    def __init__(self, clock: Hands, root: Path, width: int):
+        super().__init__(clock, root)
+        self.met = threading.Barrier(width, timeout=10)
+
+    def run(self, agent: Agent, evidence: list[Evidence], tools: list[Callable[..., Any]], budget: Budget) -> Run:
+        self.met.wait()
+        return super().run(agent, evidence, tools, budget)
+
+
+def test_compile_on_a_collection_runs_its_articles_side_by_side_and_says_each_in_order(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."),
+                  settings="compile: { concurrency: 2 }\n")
+    w.model = Together(w.hands, tmp_path, 2)
+    ran = w.run("compile", "--article", "things")
+    lines = ran.output.splitlines()
+    assert ran.exit_code == 0 and lines[-1] == "2 written, 0 fresh, 0 failed.", ran.output
+    assert [line.split()[1] for line in lines if line.startswith("wrote")] == ["things/alpha", "things/beta"], lines
 
 
 def test_each_failure_of_a_collection_is_its_own_line_naming_its_article(tmp_path: Path,

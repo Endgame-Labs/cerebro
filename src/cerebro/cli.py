@@ -41,6 +41,7 @@ from . import trust as trusting
 from .agent import Agent, refusal_of, refused_ids
 from .app import Cerebro, PassResult
 from .budget import LAYERS, Approval, BudgetSpent, UnpricedModel, approve_line, overage, spend_digits, waits_for
+from .budget import stop as stop_calls
 from .caller import KIND_WORDS, Caller
 from .compile import Compiled, could_not_show, fixed, keep_grounding, left_alone, out_of_working_set, targets
 from .connector import one_line
@@ -58,6 +59,7 @@ from .runner import (
     ran_by_hand,
     refusal,
     run_forever,
+    side_by_side,
     waiting_runs,
     waits_by_hand,
 )
@@ -1831,8 +1833,9 @@ def compile(article: str | None, root: Path | None, dry_run: bool, approve_overa
         counts = dict.fromkeys(("written", "ran", "fresh", "failed", "waiting", "alone"), 0)
         capped: list[str] = []  # the cap's own line, once a daily cap stopped a run
         paid = False  # whether any run of this command was paid for, or wrote
-        for agent, articles in picked.jobs:
-            with contextlib.ExitStack() as held:
+        with contextlib.ExitStack() as held:
+            runs: list[tuple[Agent, str]] = []
+            for agent, articles in picked.jobs:
                 try:
                     held.enter_context(workspace.hold(agent))
                     workspace.ready_by_hand(agent, articles)
@@ -1840,22 +1843,26 @@ def compile(article: str | None, root: Path | None, dry_run: bool, approve_overa
                     for article_id in articles:
                         counts[_by_hand_failed(workspace, agent, article_id, error)] += 1
                     continue
-                for article_id in articles:  # one article that fails or waits is its own line, and the others go on
-                    try:
-                        compiled = workspace.compile(agent, this=article_id, scheduled=True, by_hand=True)  # though fresh
-                    except UnpricedModel as error:  # no cap reached: it fails, as a pass's run does
+                runs += [(agent, article_id) for article_id in articles]
+            jobs = [functools.partial(workspace.compile, agent, this=article_id, scheduled=True, by_hand=True)
+                    for agent, article_id in runs]  # though fresh
+            try:
+                # one article that fails or waits is its own line, and the others go on
+                for (agent, article_id), (compiled, error) in zip(runs, side_by_side(workspace, jobs)):
+                    if isinstance(error, UnpricedModel):  # no cap reached: it fails, as a pass's run does
                         counts[_by_hand_failed(workspace, agent, article_id, error)] += 1
-                        continue
-                    except BudgetSpent as error:  # the cap refused its model call: it waits
+                    elif isinstance(error, BudgetSpent):  # the cap refused its model call: it waits
                         counts[_capped(workspace, agent, article_id, error, preview.said(workspace, error), capped)] += 1
-                        continue
-                    except Exception as error:  # noqa: BLE001
+                    elif error is not None:
                         counts[_by_hand_failed(workspace, agent, article_id, error)] += 1
-                        continue
-                    if (done := _by_hand(workspace, agent, article_id, compiled, capped)) == "written" and approval:
-                        ran_by_hand(workspace, agent, workspace.clock(), article_id)  # it waits for the cap no more
-                    counts[done] += 1
-                    paid = paid or compiled.article is not None or any(run.id for run in compiled.runs)
+                    else:
+                        if (done := _by_hand(workspace, agent, article_id, compiled, capped)) == "written" and approval:
+                            ran_by_hand(workspace, agent, workspace.clock(), article_id)  # it waits for the cap no more
+                        counts[done] += 1
+                        paid = paid or compiled.article is not None or any(run.id for run in compiled.runs)
+            except KeyboardInterrupt:  # Ctrl-C: the runs under way are cancelled, as serve's stop cancels them
+                stop_calls(workspace.store)
+                raise
         _judges_held(approval)
         for id in picked.archived:
             _echo(f"{id} is archived, left alone")
@@ -1970,7 +1977,7 @@ def _by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Compiled,
     return "failed"
 
 
-def _by_hand_failed(workspace: Cerebro, agent: Agent, article: str, error: Exception) -> str:
+def _by_hand_failed(workspace: Cerebro, agent: Agent, article: str, error: BaseException) -> str:
     why = error.message if isinstance(error, click.ClickException) else preview.said(workspace, error)
     _echo(f"failed   {article}  {agent.id}: {workspace.mask_every()(' '.join(why.split()))}")
     return "failed"
@@ -3913,7 +3920,6 @@ def _stopped(screen: Any, workspace: Cerebro) -> None:
     leases this process holds are given back, so nothing of the run keeps it going; what is live is left whole, as
     it stood, and one line says it stopped and how to go on, then the command exits 130.
     Nothing else is said: no traceback."""
-    from .budget import stop as stop_calls
     from .runner import let_go
 
     stop_calls(workspace.store)
@@ -4076,7 +4082,6 @@ def _serving(workspace: Cerebro, holder: list[Any], host: str | None, port: int 
     every model call of the pass under way is cancelled at once and the pass ends by its own road, each open
     request has `STOP_WAIT` seconds to answer, and past `JOIN` seconds from the signal the process ends whatever is
     left. A second signal ends the process by that signal, and the next start takes over the leases it held."""
-    from .budget import stop as stop_calls
     from .mcp import STOP_WAIT, addresses, take_port
     from .mcp import serve as serve_mcp
     from .tokens import LOOPBACK_NAMES, allowed_hosts, allowed_origins, is_loopback

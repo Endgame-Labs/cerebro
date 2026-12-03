@@ -43,6 +43,7 @@ a daily cap keeps from starting waits for a later pass and is no failure: `_paus
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import hashlib
 import heapq
 import logging
@@ -2180,7 +2181,7 @@ def _compile_due(workspace: Cerebro, due: list[tuple[Agent, str | None]], result
         for agent, word, article in (plan[n] for n in group):
             change = word is None or (agent.id, article) in changes
             jobs.append(partial(_compile_one, workspace, result, agent, word, article, change=change, served=served))
-        for n, outcome in zip(group, _side_by_side(workspace, jobs)):
+        for n, outcome in zip(group, side_by_side(workspace, jobs)):
             outcomes[n] = outcome
     turns: dict[str, _Turn] = {}
     for (agent, word, article), (compiled, error) in zip(plan, outcomes):
@@ -2377,20 +2378,22 @@ def _settle_ran(workspace: Cerebro, turn: _Turn, article: str, compiled: Any, re
         turn.failed, turn.left[article] = True, "failed"
 
 
-def _side_by_side(workspace: Cerebro, jobs: list[Callable[[], Any]]) -> list[tuple[Any, BaseException | None]]:
-    """Run each job from a thread pool, as wide as `compile.concurrency`, and give each outcome in order."""
+def side_by_side(workspace: Cerebro, jobs: list[Callable[[], Any]]) -> Iterator[tuple[Any, BaseException | None]]:
+    """Run each job from a thread pool, as wide as `compile.concurrency`, in the caller's context, and give each
+    outcome in order, once it and those before it end. When the caller stops reading, as on Ctrl-C, a job not yet
+    started never starts, and the caller does not wait for those under way."""
     if not jobs:
-        return []
-    width = (workspace.settings.get("compile") or {}).get("concurrency", 8)
-    with ThreadPoolExecutor(max_workers=width) as pool:
-        futures = [pool.submit(job) for job in jobs]
-    out: list[tuple[Any, BaseException | None]] = []
-    for future in futures:
-        try:
-            out.append((future.result(), None))
-        except (Exception, Stopped) as error:  # noqa: BLE001 - a pass reports each failure and goes on
-            out.append((None, error))
-    return out
+        return
+    pool = ThreadPoolExecutor(max_workers=(workspace.settings.get("compile") or {}).get("concurrency", 8))
+    futures = [pool.submit(contextvars.copy_context().run, job) for job in jobs]
+    try:
+        for future in futures:
+            try:
+                yield future.result(), None
+            except (Exception, Stopped) as error:  # noqa: BLE001 - a pass reports each failure and goes on
+                yield None, error
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def refusal(workspace: Cerebro, who: str) -> BudgetSpent | None:
