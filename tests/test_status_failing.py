@@ -17,6 +17,7 @@ from cerebro import Cerebro, cli
 from cerebro.article import Identity
 from cerebro.caller import Caller
 from cerebro.cli import main
+from cerebro.connector import Record
 from cerebro.fakes import FakeConnector, FakeExtraction, FakeSecrets, MemoryStore
 from cerebro.records import RETRY, Proposal, propose
 from cerebro.runner import STOPPED
@@ -36,9 +37,11 @@ def lay_out_workspace(tmp_path: Path, settings: str = "budget: { extraction_dail
     return root
 
 
-def status(monkeypatch: pytest.MonkeyPatch, root: Path, store: Store, *args: str, now: datetime = NOW) -> Any:
+def status(monkeypatch: pytest.MonkeyPatch, root: Path, store: Store, *args: str, now: datetime = NOW,
+           extraction: FakeExtraction | None = None) -> Any:
     def opened(folder: Path | None) -> Cerebro:
-        return Cerebro(root, store=store, extraction=FakeExtraction(), connectors=[FakeConnector("local", [])],
+        return Cerebro(root, store=store, extraction=extraction or FakeExtraction(),
+                       connectors=[FakeConnector("local", [])],
                        clock=lambda: now, secrets=FakeSecrets(KEYS))
 
     monkeypatch.setattr(cli, "open_workspace", opened)
@@ -120,19 +123,32 @@ def test_a_run_held_after_failing_says_when_it_runs_again_and_one_whose_wait_end
     assert "held      " not in status(monkeypatch, root, store).output
 
 
-def test_records_that_gave_no_facts_are_named_by_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_records_that_failed_are_named_by_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = lay_out_workspace(tmp_path)
     store = MemoryStore()
     store.set_state("failed:local", ["notes/a.md", "notes/b.md"])
     store.set_state(RETRY, ["tell_0a1f"])
     lines = status(monkeypatch, root, store).output.splitlines()
-    at = lines.index("failed    3 records gave no facts on their last try, and each pass tries them again")
+    at = lines.index("failed    3 records failed on their last try, and each pass tries them again")
     assert lines[at + 1:at + 3] == ["          local: notes/a.md, notes/b.md", "          told: tell_0a1f"]
-    assert lines[-1] == CLOSING + "3 records gave no facts on their last try: see the failed line"
+    assert lines[-1] == CLOSING + "3 records failed on their last try: see the failed line"
     data = json.loads(status(monkeypatch, root, store, "--json").output)
     assert data["failed_records"] == [{"source": "local", "id": "notes/a.md"}, {"source": "local", "id": "notes/b.md"},
                                       {"source": "told", "id": "tell_0a1f"}]
 
+
+def test_a_failed_record_that_gave_facts_before_it_stopped_is_counted_as_part_way(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = lay_out_workspace(tmp_path)
+    store, extraction = MemoryStore(), FakeExtraction()
+    extraction.extract(Record(id="notes/a.md", source="local", revision="1", body="The first part was read."))
+    store.set_state("failed:local", ["notes/a.md", "notes/b.md"])
+    lines = status(monkeypatch, root, store, extraction=extraction).output.splitlines()
+    at = lines.index("failed    2 records failed on their last try, and each pass tries them again")
+    assert lines[at + 2] == ("part-way  1 of them stopped part-way: its facts so far stand, and the next pass reads it "
+                             "again")
+    data = json.loads(status(monkeypatch, root, store, "--json", extraction=extraction).output)
+    assert data["part_way"] == [{"source": "local", "id": "notes/a.md"}]
 
 def test_a_spent_cap_leads_status_with_when_it_was_reached_and_when_calls_resume(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -296,8 +312,11 @@ def test_every_new_line_in_every_state_says_no_page_section_or_brain(
     store.append("mcp-requests", {"at": "2026-11-19T09:00:00Z", "tool": "find", "result": "miss"})
     store.create(Identity("things/gone", "things", "Gone", status="archived"))
     store.create(Identity("reports/week", "reports", "Week", admitted_by=Caller("reports/week", "agent")))
-    said = status(monkeypatch, root, store).output + status(monkeypatch, root, store, "--json").output
-    assert "(decisions $0.50)" in said and not re.search(r"\b(pages?|sections?|brains?)\b", said, re.IGNORECASE), said
+    extraction = FakeExtraction()  # what the failed record gave before it stopped
+    extraction.extract(Record(id="notes/a.md", source="local", revision="1", body="The first part was read."))
+    said = status(monkeypatch, root, store, extraction=extraction).output + status(
+        monkeypatch, root, store, "--json", extraction=extraction).output
+    assert "(decisions $0.50)" in said and "part-way  1 of them" in said and not re.search(r"\b(pages?|sections?|brains?)\b", said, re.IGNORECASE), said
 
 
 class CountingStore(MemoryStore):
@@ -368,8 +387,8 @@ def test_one_failed_record_reads_as_one(tmp_path: Path, monkeypatch: pytest.Monk
     store = MemoryStore()
     store.set_state("failed:local", ["notes/a.md"])
     lines = status(monkeypatch, root, store).output.splitlines()
-    assert "failed    1 record gave no facts on its last try, and each pass tries it again" in lines
-    assert lines[-1] == CLOSING + "1 record gave no facts on its last try: see the failed line"
+    assert "failed    1 record failed on its last try, and each pass tries it again" in lines
+    assert lines[-1] == CLOSING + "1 record failed on its last try: see the failed line"
 
 
 def test_an_agents_own_key_already_named_by_a_job_is_not_named_twice(
@@ -475,7 +494,7 @@ def test_the_last_line_names_what_to_check_in_order(
     said = [line.split(":")[0] for line in data["check"]]
     assert said == ["the daily compilation budget is spent", "1 model key not set", "1 agent lacks a key for its own model",
                     "2 models have no price while a cap is set", "1 agent failed its last run",
-                    "1 agent run held after failing", "1 record gave no facts on its last try",
+                    "1 agent run held after failing", "1 record failed on its last try",
                     "1 file did not load"], data["check"]
 
 

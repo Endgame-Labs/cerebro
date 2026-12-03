@@ -8,6 +8,7 @@ import re
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from click.testing import CliRunner
@@ -18,7 +19,7 @@ from test_output import DATA, on_a_pty
 from cerebro import cli
 from cerebro.app import Cerebro
 from cerebro.connector import Record
-from cerebro.fakes import FakeConnector, FakeExtraction
+from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore
 from cerebro.output import Printer, strip_escapes
 from cerebro.progress import LiveProgress
 from cerebro.runner import Progress
@@ -82,10 +83,35 @@ def test_off_a_terminal_a_pass_leaves_out_each_count_of_none_but_a_source_listed
                                                                       connectors=sources))
     first, again = (plain(CliRunner().invoke(cli.main, ["distill", "--workspace", str(root)]).output, root)
                     for _ in range(2))
-    assert first.splitlines()[1:] == [  # listed from the start, a source that lists none holds none
-        "listed    empty: 0 records", "listed    dated: 1 record", "facts     1 record read", "Done."], first
-    assert again.splitlines()[1:] == ["Done."], again  # from the cursor each kept: nothing new
+    stages = ["stage     list: checking the sources", "stage     extract: reading what the sources listed into facts"]
+    assert first.splitlines()[1:] == [*stages,  # listed from the start, a source that lists none holds none
+                                      "listed    empty: 0 records", "listed    dated: 1 record",
+                                      "facts     1 record read", "Done."], first
+    assert again.splitlines()[1:] == [*stages, "Done."], again  # from the cursor each kept: nothing new
 
+
+def test_a_read_that_fails_is_said_and_kept_as_it_fails_so_a_pass_stopped_before_its_end_loses_neither(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "w"
+    root.mkdir()
+    (root / "settings.yaml").write_text("timezone: UTC\n")
+    keyed(root, "desks/all", DESK)
+    records = [Record(id=f"r{n}", source="dated", revision="1", at=f"2026-11-1{n}T09:00:00Z", body=f"Thing {n}.",
+                      keys=DESK) for n in (1, 2)]
+
+    class Stops(FakeExtraction):
+        def extract(self, record: Record) -> Any:
+            if record.id == "r2":  # the newer, read first
+                raise RuntimeError("the model went away")
+            raise SystemExit(143)  # the process is stopped while it reads the next
+
+    store = MemoryStore()
+    monkeypatch.setattr(cli, "open_workspace", lambda folder: Cerebro(
+        folder, store=store, extraction=Stops(), connectors=[FakeConnector("dated", records)]))
+    stopped = CliRunner().invoke(cli.main, ["distill", "--workspace", str(root)])
+    assert stopped.exit_code == 143
+    assert "failed    sources/dated/r2: RuntimeError: the model went away" in stopped.output.splitlines()
+    assert store.state("failed:dated") == ["r2"]
 
 def _demo(tmp_path: Path, plain: bool, variables: dict[str, str]) -> str:
     code = (f"import sys\nsys.path.insert(0, {str(CHECKS)!r})\nimport progress_demo\n"

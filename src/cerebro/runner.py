@@ -1587,6 +1587,7 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
             upcoming.extend(islice(queue, early.lead + 1 - len(upcoming)))
             name, before = listed.connector.name, (result.read, result.extracted)
             count = counts[name]  # done, total, with text, read and facts of its source, for its row while it runs
+            failures = len(result.failed)
             if reach.reads(record):
                 if result.on is not None:
                     result.step("distill", "count", name, total=count[1], done=count[0],
@@ -1597,7 +1598,12 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
             if ended == READ:  # its row goes as its facts are kept, so sources check counts down as the read goes on
                 read[name].add(record.id)
                 workspace.store.keep_unread(name, [], [record.id])
-            failed[name] += [record.id] if ended == NOT_READ else []
+            if ended == NOT_READ:  # kept and said now, so a pass stopped or ended by a crash before its end loses neither
+                failed[name].append(record.id)
+                update_state(workspace.store, f"failed:{name}",
+                             lambda now, id=record.id: list(dict.fromkeys([*(now or []), id])))
+                for key, why in list(result.failed.items())[failures:]:
+                    result.tell(f"failed    {key}: {why}")
             result.unread[name] += ended == WAITS
             count[3], count[4] = count[3] + result.read - before[0], count[4] + result.extracted - before[1]
             if result.on is None and (now := workspace.clock()) >= said + SAID_EVERY:  # off a drawn screen, whose

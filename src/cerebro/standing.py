@@ -1,9 +1,9 @@
 """What `status` shows of what went wrong: each daily cap the day's spend reached
 and what the last passes left waiting for it, or when its calls resume, the agents whose last run failed, the runs
-held after failing and when each runs again, the records that gave no facts on their last try, the models the catalog
-has no price for while a cap is set, and the agents whose own model has no key. Also the plain reads shown
-beside them: the workspace's id and time zone, the hit and miss counts of the requests, and the articles
-archived. Each is read from what a pass keeps; nothing here runs or writes anything. `check` is what the last line
+held after failing and when each runs again, the records that failed on their last try and how many of them stopped
+part-way, the models the catalog has no price for while a cap is set, and the agents whose own model has no key.
+Also the plain reads shown beside them: the workspace's id and time zone, the hit and miss counts of the requests, and
+the articles archived. Each is read from what a pass keeps; nothing here runs or writes anything. `check` is what the last line
 names to check, in order."""
 
 from __future__ import annotations
@@ -157,7 +157,7 @@ def held_runs(workspace: Cerebro, runs: dict[str, list[dict[str, Any]]], now: da
 
 
 def failed_records(workspace: Cerebro) -> list[dict[str, Any]]:
-    """The records each pass tries again because they gave no facts on their last try: each source's, by its name,
+    """The records each pass tries again because they failed on their last try: each source's, by its name,
     the kept records of an app's kinds, by their kind, and the told records, as `told`."""
     kept = workspace.store.state(STOPPED) or {}
     waits, failed = kept.get("waiting") or {}, kept.get("failed") or {}
@@ -249,14 +249,17 @@ def gather(workspace: Cerebro, status: dict[str, Any]) -> dict[str, Any]:
     """What `status` adds to `status`, the app object's own status, with `check`, what its last line names."""
     now = workspace.clock()
     zone = zone_of(workspace.settings)
-    runs = runs_by_agent(workspace)
+    runs, failed = runs_by_agent(workspace), failed_records(workspace)
     data: dict[str, Any] = {
         "id": str(workspace.settings.get("id") or ""),
         "timezone": str(workspace.settings.get("timezone") or "UTC"),
         "caps_reached": caps_reached(workspace, now),
         "failing": failing(workspace, runs),
         "held_runs": held_runs(workspace, runs, now),
-        "failed_records": failed_records(workspace),
+        "failed_records": failed,
+        # a failed read keeps what it gave before it stopped, so a record with a fact stopped part-way
+        "part_way": [r for r in failed if workspace.extraction is not None
+                     and workspace.extraction.facts(source=r["source"], record=r["id"], limit=1)],
         "agent_keys": agent_keys(workspace, list(status.get("missing_keys") or [])),
         "unpriced": unpriced(workspace, bool((status.get("rerank") or {}).get("on"))),
         "requests": requests(workspace),
@@ -278,8 +281,7 @@ def gather(workspace: Cerebro, status: dict[str, Any]) -> dict[str, Any]:
     if n := len(data["held_runs"]):
         check.append(f"{_count(n, 'agent run')} held after failing: see the held line")
     if n := len(data["failed_records"]):
-        check.append(f"{_count(n, 'record')} gave no facts on {'its' if n == 1 else 'their'} last try: see the failed "
-                     "line")
+        check.append(f"{_count(n, 'record')} failed on {'its' if n == 1 else 'their'} last try: see the failed line")
     if n := len(status.get("plans") or []):
         check.append(f"{_count(n, 'program')} the models run on {'is' if n == 1 else 'are'} not ready: see the plan "
                      "lines")
