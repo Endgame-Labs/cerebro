@@ -172,6 +172,10 @@ class Secrets:
         gone = [name for name in self.names() if self.delete(name)]
         return sorted(gone)
 
+    def read_again(self) -> None:
+        """Read the store afresh from here on, to take what another process changed. A store that keeps no read has
+        nothing to do."""
+
     def __repr__(self) -> str:
         return f"<{type(self).__name__} {self.where()}>"
 
@@ -349,9 +353,23 @@ class KeychainSecrets(Secrets):
         self.folder = folder
         self.workspace_id = _check_id(workspace_id)
         self.service = f"{APP}:{workspace_id}"
+        self._seen: dict[str, str | None] = {}  # each item as read, so a process reads it once: a read can be slow
 
     def where(self) -> str:
         return f"the os keychain (service {self.service})"
+
+    def read_again(self) -> None:
+        self._seen.clear()
+
+    @contextlib.contextmanager
+    def _changing(self) -> Iterator[None]:
+        """Hold the lock while a change is made, every item read afresh within it and after it."""
+        with _locked(self.folder):
+            self.read_again()
+            try:
+                yield
+            finally:
+                self.read_again()
 
     def _call(self, what: str, method: str, *args: str) -> Any:
         try:
@@ -361,10 +379,12 @@ class KeychainSecrets(Secrets):
             raise SecretsError(f"the os keychain could not {what} ({type(e).__name__}): set {STORE_ENV}=file to "
                                f"use the file store instead") from None
 
-    def _read(self, account: str) -> str | None:
+    def _read(self, item: str) -> str | None:
         if _empty(self.folder, self.workspace_id).exists():
             return None
-        return self._call(f"read {account}", "get_password", account)
+        if item not in self._seen:
+            self._seen[item] = self._call(f"read {item}", "get_password", item)
+        return self._seen[item]
 
     def _remove(self, account: str) -> bool:
         if self._read(account) is None:
@@ -390,7 +410,7 @@ class KeychainSecrets(Secrets):
 
     def set(self, name: str, value: str) -> None:
         _check_value(check_name(name), value)
-        with _locked(self.folder):
+        with self._changing():
             _empty(self.folder, self.workspace_id).unlink(missing_ok=True)
             self._call(f"write {name}", "set_password", name, value)
             listed = self._index()
@@ -400,7 +420,7 @@ class KeychainSecrets(Secrets):
 
     def delete(self, name: str) -> bool:
         check_name(name)
-        with _locked(self.folder):
+        with self._changing():
             removed = self._remove(name)
             listed = self._index()
             if name in listed:
@@ -413,7 +433,7 @@ class KeychainSecrets(Secrets):
         return [n for n in self._index() if self._read(n) is not None]
 
     def forget(self) -> list[str]:
-        with _locked(self.folder):
+        with self._changing():
             gone = [n for n in self._index() if self._remove(n)]
             self._remove(INDEX)
         changed(self)
@@ -1234,6 +1254,7 @@ class EveryValue:
     def refresh(self) -> None:
         """Build the mask again before its next use, to take a secret another process added."""
         self._built = None
+        self.store.read_again()
 
     def __call__(self) -> Scrubber:
         now = self._now()

@@ -245,6 +245,19 @@ def test_a_pass_that_writes_hundreds_of_rows_reads_each_keychain_secret_a_few_ti
     assert all(backend.reads[f"key{n}"] <= 4 for n in range(5))  # read when the pass and its one agent start
 
 
+def test_status_reads_each_keychain_item_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = lay_out_workspace(tmp_path / "ws")
+    workspace, backend = keyed(root, monkeypatch)
+    with workspace:
+        for name in ("fireworks", "typesafe", "gong"):
+            workspace.secrets.set(name, f"{name}-0123456789")
+    backend.reads.clear()
+    monkeypatch.setattr(cli, "open_workspace", lambda folder: Cerebro(  # a new process on the same keychain
+        folder, trusted=True, extraction=FakeExtraction(), agent_run=ScriptedRun(lambda p: {}), clock=lambda: DAY))
+    assert CliRunner().invoke(cli.main, ["status", "--workspace", str(root)]).exit_code == 0
+    assert backend.reads and set(backend.reads.values()) == {1}, backend.reads
+
+
 def test_a_secret_set_here_is_masked_in_the_next_write_and_one_another_process_keeps_in_the_keychain_from_the_next_pass(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     workspace, backend = keyed(lay_out_workspace(tmp_path / "ws"), monkeypatch)
