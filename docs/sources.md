@@ -170,6 +170,20 @@ These kinds give each record a key of its own, so a line can read one thing, as 
 | `calendar` | `calendar_event_id`: the meeting's event id with its day |
 | `linear` | `linear_issues`: the issue's identifier, such as `ENG-107` |
 
+A `github` record carries `github_repos`, its repository as `owner/name`, and `github_login`, the logins of the people on it. For an issue or a pull request those are its author, assignees, requested reviewers and latest reviewers. For a release it is the author. Bots are left out, and so is your own login, which `cerebro connect` keeps in `profile.md` as `github_login`.
+
+So a person's article reads what they opened, were assigned or reviewed. With these keys, a writer of `people` whose file has the line `- facts: { about: this }` reads the facts of every record that carries `github_login: sam-ruiz`:
+
+```markdown
+---
+id: people/sam-ruiz
+title: Sam Ruiz
+identity:
+  github_login:
+    - sam-ruiz
+---
+```
+
 A key a kind doesn't take stops the file from loading, with a line that names it and says where it goes:
 
 ```text
