@@ -609,6 +609,19 @@ def test_the_connector_never_sends_a_mutation_or_anything_but_a_read(acme: Stand
     assert len(seen) == len(acme.requests)
 
 
+def test_a_listing_asks_github_for_no_body_comment_or_review(acme: StandIn) -> None:
+    queries: list[str] = []
+
+    def watch(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            queries.append(json.loads(request.content)["query"])
+        return acme.handle(request)
+    connector = GithubConnector(github_source(["acme/api"]), client=httpx.Client(transport=httpx.MockTransport(watch)),
+                                token=lambda: "tok", base=BASE, now=lambda: NOW, sleep=lambda _: None)
+    assert every_page(connector).records and queries
+    assert not [q for q in queries if re.search(r"\b(body|comments|reviews)\b", q)]
+
+
 def test_the_connector_keeps_no_copy_of_a_records_text(acme: StandIn) -> None:
     connector = make(acme, github_source(["acme/api"]))
     listing = every_page(connector)
