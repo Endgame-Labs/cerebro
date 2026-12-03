@@ -276,7 +276,8 @@ def _print(result: PassResult, said: set[str] | None = None, agents: bool = True
     for agent, why in result.ran.items():  # no failure: it runs again once what it reads moves
         _echo(f"ran       {agent}: wrote nothing: {why}")
     for agent, why in result.failed.items():
-        _echo(f"failed    {agent}: {why}")
+        if agent not in result.told:
+            _echo(f"failed    {agent}: {why}")
     for line in result.stops:  # a daily cap reached kept work from starting: it waits, and none of it failed
         if said is None or line not in said:  # serve says a stop once, until it changes
             _echo(line)
@@ -1253,7 +1254,7 @@ def _failing_lines(data: dict[str, Any]) -> None:
                   f"after {run['until']}" + (f": {run['reason']}" if run["reason"] else ""))
     if records := data["failed_records"]:
         one = len(records) == 1
-        _echo(f"failed    {_count(len(records), 'record')} gave no facts on {'its' if one else 'their'} last try, and "
+        _echo(f"failed    {_count(len(records), 'record')} failed on {'its' if one else 'their'} last try, and "
               f"each pass tries {'it' if one else 'them'} again")
         by_source: dict[str, list[str]] = {}
         for record in records:
@@ -4398,7 +4399,7 @@ def distill(source: str | None, root: Path | None) -> None:
         _echo(f"workspace {workspace.root}", cap=None)
         from .first_run import distill_line
 
-        result = workspace.run_once(only=source, agents=False)
+        result = workspace.run_once(only=source, agents=False, say=_echo)
         _print(_masked(result, workspace.root), agents=False)
         if waiting := distill_line(workspace):
             _echo(f"waiting   {waiting}")

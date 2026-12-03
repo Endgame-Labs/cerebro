@@ -1390,6 +1390,36 @@ def test_a_passs_last_line_and_the_first_runs_left_out_block_say_no_section_brai
     assert not [line for line in said if re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE)], said
 
 
+def test_the_lines_a_failed_read_says_in_a_pass_and_in_status_say_no_section_brain_or_page(
+        tmp_path: Path, monkeypatch: Any) -> None:
+    from conftest import DESK, keyed
+
+    from cerebro import cli
+    from cerebro.connector import Record
+    from cerebro.fakes import FakeConnector
+
+    (tmp_path / "settings.yaml").write_text("timezone: UTC\n")
+    keyed(tmp_path, "desks/all", DESK)
+    records = [Record(id=f"r{n}", source="notes", revision="1", at=f"2026-11-1{n}T09:00:00Z", body=f"Thing {n}.",
+                      keys=DESK) for n in (1, 2)]
+
+    class Fails(FakeExtraction):
+        def extract(self, record: Record) -> Any:
+            raise RuntimeError("the model went away")
+
+    store, extraction = MemoryStore(), Fails()
+    monkeypatch.setattr(cli, "open_workspace", lambda root: Cerebro(
+        root, store=store, extraction=extraction, connectors=[FakeConnector("notes", records)]))
+    seen = [*CliRunner().invoke(main, ["distill", "--workspace", str(tmp_path)]).output.splitlines(),
+            *CliRunner().invoke(main, ["status", "--workspace", str(tmp_path)]).output.splitlines(),
+            *json.loads(CliRunner().invoke(main, ["status", "--json", "--workspace", str(tmp_path)]).output)["check"]]
+    for wording in ("failed    sources/notes/r2: RuntimeError: the model went away",
+                    "failed    2 records failed on their last try, and each pass tries them again",
+                    "2 records failed on their last try: see the failed line"):
+        assert any(wording in line for line in seen), (wording, seen)
+    assert not [line for line in seen if re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE)]
+
+
 def test_the_line_said_when_extraction_lacks_a_key_says_no_section_brain_or_page(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from cerebro.facts import FACTOID_DECISION

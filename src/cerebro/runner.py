@@ -227,6 +227,7 @@ class PassResult:
     grounding: dict[str, dict[str, int]] = field(default_factory=dict)  # what grounding did, by the run's key and kind
     lost: dict[str, int] = field(default_factory=dict)  # how many spots landing dropped, by run, where it dropped any
     taken_back: dict[str, list[str]] = field(default_factory=dict)  # by writer, its articles citing what a caller took back
+    told: set[str] = field(default_factory=set)  # each failure `say` was handed as it happened, not said again at the end
     token: str = field(default_factory=lambda: uuid.uuid4().hex, repr=False)  # whose leases this pass holds
     say: Callable[[str], None] | None = field(default=None, repr=False, compare=False)  # a line as each step happens
     on: Callable[[Progress], None] | None = field(default=None, repr=False, compare=False)  # an event as each happens
@@ -1578,6 +1579,7 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
     names = [listed.connector.name for listed in sources]
     read: dict[str, set[str]] = {name: set() for name in names}
     failed: dict[str, list[str]] = {name: [] for name in names}
+    failed_before = {name: set(workspace.store.state(f"failed:{name}") or []) for name in names}
     counts = {name: [0, *totals[name], 0, 0] for name in names}
     result.unread |= dict.fromkeys(names, 0)
     early = _Early(workspace)  # what is asked ahead is let go however the turns end
@@ -1592,6 +1594,7 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
             upcoming.extend(islice(queue, early.lead + 1 - len(upcoming)))
             name, before = listed.connector.name, (result.read, result.extracted)
             count = counts[name]  # done, total, with text, read and facts of its source, for its row while it runs
+            failures = len(result.failed)
             if reach.reads(record):
                 if result.on is not None:
                     result.step("distill", "count", name, total=count[1], done=count[0],
@@ -1602,7 +1605,18 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
             if ended == READ:  # its row goes as its facts are kept, so sources check counts down as the read goes on
                 read[name].add(record.id)
                 workspace.store.keep_unread(name, [], [record.id])
-            failed[name] += [record.id] if ended == NOT_READ else []
+                if record.id in failed_before[name]:  # read whole: a failure before it no longer stands
+                    failed_before[name].discard(record.id)
+                    update_state(workspace.store, f"failed:{name}",
+                                 lambda now, id=record.id: [other for other in now or [] if other != id])
+            if ended == NOT_READ:  # kept and said now, so a pass stopped or ended by a crash before its end loses neither
+                failed[name].append(record.id)
+                update_state(workspace.store, f"failed:{name}",
+                             lambda now, id=record.id: list(dict.fromkeys([*(now or []), id])))
+                for key, why in list(result.failed.items())[failures:]:
+                    if result.say is not None:
+                        result.told.add(key)
+                        result.tell(f"failed    {key}: {why}")
             result.unread[name] += ended == WAITS
             count[3], count[4] = count[3] + result.read - before[0], count[4] + result.extracted - before[1]
             if result.on is None and (now := workspace.clock()) >= said + SAID_EVERY:  # off a drawn screen, whose
