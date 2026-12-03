@@ -144,7 +144,8 @@ def signed_in(provider: str, environ: Mapping[str, str] | None = None,
         raise NotSignedIn(f"{program} is not signed in: {login}. Use the sign-in of the plan you want Cerebro to spend")
     if by_key:
         raise NotSignedIn(f"{program} is signed in with an API key, which bills by the token and not your plan: "
-                          f"{login}, and sign in with your plan")
+                          f"{login}, and sign in with your plan, or use --provider {PROVIDERS[provider].priced_as} to "
+                          "pay by the token")
 
 
 def unready(models: Iterable[ModelSpec], mask: Callable[[str], str] | None = None) -> list[str]:

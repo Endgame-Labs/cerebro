@@ -80,7 +80,7 @@ With `claude-code` or `codex` you need no API key. Each model call runs the prog
 | Claude, as `claude-code` | `curl -fsSL https://claude.ai/install.sh \| bash`, or `npm install -g @anthropic-ai/claude-code` | `claude`, then `/login` |
 | ChatGPT, as `codex` | `npm install -g @openai/codex` | `codex login` |
 
-`cerebro status` prints a `plan` line, and ends with a warning, while the program is missing, not signed in, or signed in with an API key, which bills by the token and not your plan.
+`cerebro status` prints a `plan` line, and ends with a warning, while the program is missing, not signed in, or signed in with an API key, which bills by the token and not your plan. While it is not ready, a pass sends the program no call, so no call bills a key, and jobs on other providers go on.
 
 - **The decision model** is the small model on these providers, asked every question about a text in one request.
 

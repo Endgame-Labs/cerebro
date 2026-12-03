@@ -1318,6 +1318,10 @@ def test_what_a_workspace_on_a_plan_says_of_its_program_keys_cost_and_limit_says
     lines = [line for line in made.output.splitlines() + status.output.splitlines() if line.startswith("plan")]
     lines += [line for line in status.output.splitlines() if "not ready" in line] + secrets.output.splitlines()
     gateway = Gateway({}, lambda: datetime.datetime(2026, 12, 1, 15, tzinfo=datetime.UTC), datetime.UTC)
+    with monkeypatch.context() as unblocked, pytest.raises(CallRefused) as unready:  # a pass's stop: not signed in
+        unblocked.setattr(subscription, "BLOCKED", False)
+        Gateway({}, gateway.clock, gateway.zone).check("codex")
+    lines.append(str(unready.value))
     limited = json.dumps({"type": "turn.failed", "error": {"message": "You've hit your usage limit. Try again later."}})
     with pytest.raises(subscription.PlanLimited):
         subscription.ask(ModelSpec("codex", "gpt-6-luna"), "s", "p", route=gateway.route("codex"),

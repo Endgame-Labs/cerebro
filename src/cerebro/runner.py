@@ -275,7 +275,7 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
     first run builds what a person approved, no curator runs and the writers do. With `articles`, only those are
     compiled, and every other one due stays due."""
     result = PassResult(refused=list(workspace.refused), notices=list(workspace.notices), say=say, on=on)
-    workspace.gateway.stopped.clear()  # a host's refusal stops it for one pass: the next tries again
+    workspace.gateway.new_pass()  # a host's refusal, or a plan not ready, stops it for one pass: the next asks again
     if agents and workspace.store.state(FIRST_RUN_KEY) is None and left_first_run(workspace.store):
         pass_first_run(workspace.store, stamp(workspace.clock()))  # a curator's collection left its first run already
     _forget_gone(workspace)

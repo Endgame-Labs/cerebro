@@ -228,6 +228,30 @@ def test_status_says_when_a_plans_program_is_signed_in_with_an_api_key(
     signed_in("codex")
 
 
+def test_a_pass_makes_no_call_to_a_plans_program_signed_in_by_api_key_and_its_other_providers_jobs_go_on(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from test_try_first import Records, Workspace, note
+
+    monkeypatch.setattr(subscription, "BLOCKED", False)
+    said = '{"loggedIn": true, "authMethod": "api_key"}'
+    claude = program(tmp_path, "claude", f"echo \"$@\" >> '{tmp_path}/asked'\necho '{said}'\n")
+    monkeypatch.setenv("CEREBRO_CLAUDE", claude)
+    w = Workspace(tmp_path / "wiki", monkeypatch, note("n1", "The launch moved."), decider=FakeDecider(), settings=(
+        "models:\n  extraction: { provider: fireworks, model: glm-5p3-flash }\n"
+        "  decision: { provider: typesafe, model: jev-1.13.0 }\n"
+        "  compilation: { provider: claude-code, model: claude-opus-5-5 }\n"))
+    weekly = w.root / "agents" / "reports" / "weekly.md"
+    weekly.write_text(weekly.read_text().replace("---\n", "---\nmodel: { provider: fireworks, model: glm-5p3 }\n", 1))
+    w.model = Records(w.hands, tmp_path)
+    out = w.run("serve", "--once", "--plain").output
+    assert (tmp_path / "asked").read_text().splitlines() == ["auth status"], out  # asked once, and sent no call
+    assert f"Model calls stopped: {claude} is signed in with an API key, which bills by the token and not your plan: " \
+        "run claude, then /login, once, and sign in with your plan, or use --provider anthropic to pay by the token. " \
+        "Nothing more goes to claude this pass, and the next pass tries again." in out, out
+    assert "ran       reports/weekly: wrote articles/reports/weekly.md" in out and len(w.model.sent) == 1, out
+    assert "(included in plan)" not in out, out
+
+
 def test_status_masks_a_key_or_secret_a_plans_program_prints_of_its_sign_in(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from click.testing import CliRunner
