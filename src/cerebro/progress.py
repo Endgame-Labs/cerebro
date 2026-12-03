@@ -29,6 +29,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from .article import joined
 from .output import SPIN_EVERY, Mark, Printer, Step, _climb, _wrap, cut, spinner, visible_width
 from .shown import shown
 
@@ -398,11 +399,6 @@ def _words(line: str, width: int, cut_long: bool = False) -> list[str]:
 SHOWN_ON_STEPS = ("stage ", "listed ", "read ", "proposed ", "failed ", "stopped ", "ran ")
 
 
-def _and(names: list[str]) -> str:
-    """names joined in prose: a, b and c."""
-    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
-
-
 def _records(n: int) -> str:
     return f"{thousands(n)} record{'' if n == 1 else 's'}"
 
@@ -536,7 +532,7 @@ class FirstRunScreen:
             self.queued.append(event.key)
             if len(self.queued) == self.asking:  # discovery's line, then a queued step for each curator
                 names = sorted(dict.fromkeys(shown(self.collections[id], NAME_CAP) for id in self.queued))
-                self.p.line(_wrap(f"Running discovery for {_and(names)} collection{'' if len(names) == 1 else 's'}.", 0,
+                self.p.line(_wrap(f"Running discovery for {joined(names)} collection{'' if len(names) == 1 else 's'}.", 0,
                                   self.p.width()))
                 for id in self.queued:
                     self.steps[id] = self.p.step_along(f"Queued for {self._of(id)} collection")

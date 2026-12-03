@@ -41,6 +41,7 @@ def test_serve_once_prints_each_failure_and_exits_1_when_nothing_was_written(tmp
     assert any("agents/reports/broken.md" in line for line in lines)
     assert any(line.startswith("failed") and "reports/weekly" in line and "run cerebro secrets set fireworks" in line
                for line in lines)  # no key for its model: refused in one line before any run starts
+    assert "ran       reports/weekly: failed" in lines  # and said once
 
 
 def test_agents_run_and_compile_without_a_model_key_refuse_in_one_line_before_any_run(
@@ -182,10 +183,11 @@ def run(*args: str) -> Result:
     return CliRunner().invoke(main, list(args))
 
 
-def test_serve_refuses_yes_without_once_and_names_the_command_that_takes_it(tmp_path: Path) -> None:
-    refused = run("serve", "--yes", "--workspace", str(tmp_path))
+def test_serve_refuses_approve_suggested_without_once_and_names_the_command_that_takes_it(tmp_path: Path) -> None:
+    refused = run("serve", "--approve-suggested", "--workspace", str(tmp_path))
     assert refused.exit_code == 1, refused.output
-    assert "--yes acts on the first run's list only with --once: run cerebro serve --once --yes" in refused.output
+    assert ("--approve-suggested acts on the first run's list only with --once: run cerebro serve --once "
+            "--approve-suggested") in refused.output
 
 
 def test_serve_once_with_every_agent_file_refused_says_the_refusals_and_not_to_write_one(tmp_path: Path,
@@ -233,7 +235,7 @@ def test_init_then_a_note_then_serve_once_then_status(tmp_path: Path, stand_ins:
         assert lines[-2].startswith("next      ") and f"cerebro serve --once --workspace {workspace.resolve()}" in lines[-2]
         assert "cerebro connect <name>" in lines[-1]
     (workspace / "local" / "kickoff.md").write_text("Domain: acme.example\n" + NOTE)
-    passed = run("serve", "--once", "--yes", "--workspace", str(workspace))
+    passed = run("serve", "--once", "--approve-suggested", "--workspace", str(workspace))
     assert "listed    local: 1 record\n" in passed.output
     assert "facts     1 record read, 2 facts extracted" in passed.output, passed.output  # a first run in its build
     status = run("status", "--workspace", str(workspace))

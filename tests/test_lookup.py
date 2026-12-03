@@ -58,6 +58,9 @@ def test_a_query_of_facts_keeps_a_speaker_by_the_whole_name_and_says_why_a_side_
     assert lookup.query(YOU, "facts", {"speaker_side": "unknown"}).count == 3  # a quote with no side is unknown
     with pytest.raises(OperationError, match="speaker_side takes one of yours, theirs, unknown"):
         lookup.query(YOU, "facts", {"speaker_side": ["yours", "theirs"]})
+    for key in ("record", "since"):  # each reaches the facts layer, and SQLite, as one value
+        with pytest.raises(OperationError, match=f"^query: {key} takes one value, as text, and got \\['call-2'\\]"):
+            lookup.query(YOU, "facts", {key: ["call-2"]})
     kind = lookup.query(YOU, "facts", {"record": "call-2", "kind": "note"})  # classes is how a fact's class is kept
     assert kind.items == [] and kind.warnings == ["no fact has a field kind: check its name"]
     assert [f.record for f in lookup.query(YOU, "facts", {"text": "he asked for a demo."}).items] == ["call-3"]
@@ -75,13 +78,13 @@ def test_read_takes_ids_as_json_text_and_refuses_one_with_tool_call_markup() -> 
 
 def test_a_query_of_an_app_kind_gives_its_records_and_agent_runs_come_newest_first_by_when_they_ended() -> None:
     store = MemoryStore()
-    lookup = StoreLookup(store, None, ["note"], clock=lambda: NOW)
+    lookup = StoreLookup(store, None, ["item"], clock=lambda: NOW)
     for id, at, owner in (("n1", "2026-11-16T09:00:00Z", "west"), ("n2", "2026-10-01T09:00:00Z", "west"),
                           ("n3", "2026-11-15T09:00:00Z", "east")):
-        store.keep(Record(id=id, source="note", revision="1", at=at, fields={"owner": owner}, body=id))
-    notes = lookup.query(YOU, "note", {"owner": "west", "window": "last_7_days"})
+        store.keep(Record(id=id, source="item", revision="1", at=at, fields={"owner": owner}, body=id))
+    notes = lookup.query(YOU, "item", {"owner": "west", "window": "last_7_days"})
     assert [r.id for r in notes.items] == ["n1"] and isinstance(notes.items[0], Record)
-    assert [r.id for r in lookup.query(YOU, "note").items] == ["n3", "n2", "n1"]  # the last kept first
+    assert [r.id for r in lookup.query(YOU, "item").items] == ["n3", "n2", "n1"]  # the last kept first
     for run, ended in (("a", "2026-11-17T10:00:00Z"), ("b", "2026-11-17T09:00:00Z"), ("c", "2026-11-17T11:00:00Z")):
         store.append("agent-runs", {"run": run, "ended_at": ended})
     assert [r["run"] for r in lookup.query(YOU, "agent-runs").items] == ["c", "a", "b"]
@@ -93,18 +96,18 @@ def test_a_query_of_an_app_kind_leaves_out_and_counts_what_a_retract_took_back_a
     from cerebro.records import retract
 
     store = MemoryStore()
-    lookup = StoreLookup(store, None, ["note"], clock=lambda: NOW)
+    lookup = StoreLookup(store, None, ["item"], clock=lambda: NOW)
     for id, owner in (("n1", "west"), ("n2", "west"), ("n3", "east")):
-        store.keep(Record(id=id, source="note", revision="1", at="2026-11-16T09:00:00Z", fields={"owner": owner},
+        store.keep(Record(id=id, source="item", revision="1", at="2026-11-16T09:00:00Z", fields={"owner": owner},
                           body=id, by=YOU))
         retract(store, None, YOU, id, clock=lambda: NOW)
     store.keep(replace(store.record("n2"), revision="2", at="2026-11-17T13:00:00Z"))  # its maker's word after it
-    left = "1 record of note that the filters keep was retracted, so the query left it out"
-    shown = lookup.query(YOU, "note", {"owner": "west"})
+    left = "1 record of item that the filters keep was retracted, so the query left it out"
+    shown = lookup.query(YOU, "item", {"owner": "west"})
     assert [r.id for r in shown.items] == ["n2"] and shown.count == 1 and shown.warnings == [left]
-    by_id = lookup.query(YOU, "note", {"id": "n1"})
+    by_id = lookup.query(YOU, "item", {"id": "n1"})
     assert by_id.items == [] and by_id.warnings == [left]
-    assert lookup.query(YOU, "note", {"id": "n2"}).warnings == []
+    assert lookup.query(YOU, "item", {"id": "n2"}).warnings == []
     assert lookup.read(YOU, ["n3", "n2"]).warnings == ["record n3 was retracted"]
 
 

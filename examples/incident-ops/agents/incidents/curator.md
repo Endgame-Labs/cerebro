@@ -25,4 +25,4 @@ so facts mentioning the incident code alone still link cleanly.
 Leave out staging chaos drills (such as `sandbox-echo`), team lunches,
 corporate IT VPN notices, and routine shift handoffs that do not represent a
 separate production incident. Give a one-line reason for each admit, and count
-what you left out in your last line.
+what you left out, by reason, when you end with left_out.

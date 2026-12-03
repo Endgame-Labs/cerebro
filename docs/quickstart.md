@@ -2,7 +2,7 @@
 
 Go from nothing to a cited article your agent can read, in about ten minutes. You install Cerebro, make a workspace, drop in one note, write one agent, and run it.
 
-You need Python 3.13, [uv](https://docs.astral.sh/uv/), and two model keys: one from Fireworks and one from Typesafe.
+You need Python 3.13, [uv](https://docs.astral.sh/uv/), and two model keys: one from Fireworks and one from Typesafe. To run on one Anthropic or OpenAI key, or on your Claude or ChatGPT plan with no key, add `--provider` to `init` in step 2, as [Workspace](workspace.md#run-everything-on-one-provider) shows. In step 3, set that provider's key alone, such as `cerebro secrets set anthropic`, or skip the step on a plan.
 
 ## 1. Install
 
@@ -14,7 +14,7 @@ uv tool install .
 
 ```text
 $ cerebro version
-cerebro 0.1.7
+cerebro 0.1.8
 ```
 
 ## 2. Make a workspace
@@ -169,7 +169,7 @@ facts     2 current, from 1 record: 2 from local
 articles  projects: 1
 working   1 article in the working set
 ran       projects/atlas: done at 2026-11-20T06:38:14Z on glm-5p3
-spent     today $0.005: extraction $0.003 of $25.00, compilation $0.002 of $25.00. Daily budgets reset at 00:00 UTC.
+spent     today $0.005: extraction $0.003 of $25.00 (decisions $0.001), compilation $0.002 of $25.00 (decisions $0.001). Daily budgets reset at 00:00 UTC.
 ...
 ```
 

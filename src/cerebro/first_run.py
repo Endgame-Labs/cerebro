@@ -19,9 +19,9 @@ library call (`Cerebro.run_once`) never begins one: `serve --once` and the loop 
   not taken up, which waits with that curator. Shown to a person, it
   is a tree one model call arranges (`tree.arrange`): what is one thing is one line, the groups are ordered and
   ticked, and each sits under what its `linked` names. A group the checks refuse stays separate items. With no
-  model, or a reply that is not the JSON asked for, it is the plain tree: the order filed, nothing ticked. `--yes`
-  takes what is ticked. The list only approves: what is not ticked waits, undecided, for `cerebro review`, for a late
-  list too, and is marked as offered.
+  model, or a reply that is not the JSON asked for, it is the plain tree: the order filed, nothing ticked.
+  `--approve-suggested` takes what is ticked. The list only approves: what is not ticked waits, undecided, for
+  `cerebro review`, for a late list too, and is marked as offered.
 - **The decision.** A screen works through `Approval`, a seam with two jobs: give the list, and apply a person's
   choices. `LocalApproval` reads with the `query` operation and decides with `decide`, as the caller deciding. A
   decision is a new row of the `proposals` log.
@@ -56,6 +56,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from .agent import Budget
+from .article import joined
 from .budget import METER, BudgetSpent, Meter, Priced, first_run_cap, run_estimate
 from .caller import Caller
 from .clock import stamp
@@ -85,7 +86,7 @@ from .reach import reach_of
 from .records import ACCEPTED, WAITING, NotAllowed, Proposal, proposals, propose, stated
 from .records import _slug as record_slug
 from .review import held_lines
-from .run import REFUSED_CALL, Run
+from .run import LEFT_OUT, REFUSED_CALL, Run, left_out_of
 from .runner import PassResult, Progress, first_list, run_curators, run_pass
 from .shown import shown
 from .tree import Group, Row, arrange, plain, tree
@@ -172,7 +173,7 @@ class Listed:
     state: str = "proposed"
     note: str = ""
     cut: bool = False
-    said: str = ""  # the curator's own last line, which counts what it left out by reason, in its words
+    said: str = ""  # what the curator left out, counted by reason, in its words: none when it left out nothing
 
 
 
@@ -216,7 +217,8 @@ class Choices:
 
     @classmethod
     def starter(cls, pile: Pile) -> Choices:
-        """What Enter on Approve takes as the list opens, the plain accept line and `--yes`: what the tree ticks."""
+        """What Enter on Approve takes as the list opens, the plain accept line and `--approve-suggested`: what the
+        tree ticks."""
         return cls.of(pile, [g for top in pile.groups for g in (top, *top.under) if g.tick])
 
 
@@ -492,27 +494,23 @@ def _n(count: int, noun: str) -> str:
     return f"{count} {noun}{'' if count == 1 else 's'}"
 
 
-def _and(names: list[str]) -> str:
-    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + f" and {names[-1]}"
-
-
 def lines(pile: Pile) -> list[str]:
-    """The list as plain lines, for --yes, --plain and a terminal that cannot take raw keys: the tree written plain,
-    which `first_run_list.plain` writes; it loads no widget."""
+    """The list as plain lines, for --approve-suggested, --plain and a terminal that cannot take raw keys: the tree
+    written plain, which `first_run_list.plain` writes; it loads no widget."""
     from .first_run_list import plain
 
     return plain(pile)
 
 
-# -- each curator's last line: what it left out, counted by reason, with no address in it ------------------------
+# -- each curator's line of what it left out, counted by reason, with no address in it ------------------------
 
 
 SAID_CAP = 2 * NOTE_CAP  # characters of a curator's own line the list shows
 
 
 def said_lines(pile: Pile) -> list[str]:
-    """Each curator's own last line, which counts what it left out by reason, cut to `SAID_CAP`, once, named by every
-    collection whose curator said it."""
+    """Each curator's line of what it left out, cut to `SAID_CAP`, once, named by every collection whose curator
+    said it."""
     by: dict[str, list[str]] = {}
     for listed in pile.lists:
         if listed.said:
@@ -530,20 +528,16 @@ _WRITTEN = (".md", ".yaml", ".yml", ".jsonl", ".json")  # the files a workspace 
 
 
 def left_out_line(run: Run | None) -> str:
-    """A curator run's own last line, the one its prompt asks to count what it left out by reason: the last line
-    holding a word of what its last turn wrote, its spaces folded, with every domain and address taken out:
-    none when that turn wrote no text."""
-    if run is None:
+    """What a curator run left out, as it counted it by reason when it ended, such as "Left out 3: 2 named once, 1
+    already in the wiki.", with every domain and address taken out: none when it left out nothing, or ended without
+    counting."""
+    calls = (entry.args for entry in (run.transcript if run is not None else [])
+             if entry.role == "call" and entry.tool == LEFT_OUT)
+    # the first that reads ended the run; one before it that did not was refused, and asked for again
+    counted = next((got for args in calls if (got := left_out_of(args)) is not None), [])
+    if not (total := sum(n for n, _ in counted)):
         return ""
-    turn: list[str] = []  # the last turn: what the model said after the last tool reply, never an earlier remark
-    for entry in reversed(run.transcript):
-        if entry.role not in ("model", "call"):
-            break
-        if entry.role == "model":
-            turn.insert(0, entry.text)
-    text = run.result.text if run.result is not None and run.result.text.strip() else "\n".join(turn)
-    last = next((" ".join(line.split()) for line in reversed(text.splitlines()) if line.strip()), "")
-    return without_domains(last)
+    return without_domains(f"Left out {total}: " + ", ".join(f"{n} {why}" for n, why in counted if n) + ".")
 
 
 def _file_name(line: str, start: int, end: int) -> bool:
@@ -659,7 +653,7 @@ def _spent(workspace: Cerebro, session: dict[str, Any]) -> float:
 
 
 def _stop_line(collections: list[str]) -> str:
-    return (f"Discovery stopped at its budget; {_and(collections)} did not finish: raise budget.first_run_usd in "
+    return (f"Discovery stopped at its budget; {joined(collections)} did not finish: raise budget.first_run_usd in "
             "settings.yaml, or narrow what your source files under sources/ read, and run again.")
 
 
@@ -882,8 +876,8 @@ def _round(workspace: Cerebro, session: dict[str, Any], todo: list[str], curator
             raise
         if stop:
             _save(workspace, session)
-            raise RoundStopped(workspace.mask(f"discovery stopped: {stop}: the curators that did not finish are asked "
-                                          "again on the next run"))
+            raise RoundStopped(workspace.mask(f"{stop.rstrip('.')}. The curators that did not finish are asked again "
+                                              "on the next run"))
         if not todo:
             return False
         more = _more(workspace, todo)  # the cap cut the round
@@ -929,8 +923,8 @@ def _turn(workspace: Cerebro, agent: Agent, meter: Meter, ended: list[str]) -> _
     paused = result.held.get(agent.id, "") if agent.id in result.waiting_runs else ""  # a daily cap: a pass waits
     # what stops the round meets every curator of it: the day's spent budget or a
     # provider's refusal (an interrupt goes on up)
-    stops = (failed if failed.startswith(f"{BudgetSpent.__name__}:") else "") or (
-        f"{BudgetSpent.__name__}: {paused}" if paused else "") or next(
+    capped = f"{BudgetSpent.__name__}: "  # the type name a pass's failed line carries, which a person does not need
+    stops = failed.removeprefix(capped) if failed.startswith(capped) else paused or next(
         (f"{run.note or 'the provider refused the key'}" for run in result.runs if run.status == "refused"), "")
     return _Turn(agent, before, result, capped=turn.cut, stops=stops)
 
@@ -1017,7 +1011,7 @@ def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Call
 
 
 def _keep_said(workspace: Cerebro, state: dict[str, Any], agent: str, result: PassResult) -> None:
-    """Keep the curator's own last line from its run in `result`, masked, under `said`, so a list shown on a later
+    """Keep the curator's line of what its run left out in `result`, masked, under `said`, so a list shown on a later
     run shows it too; a run that said none leaves the line it said before. A run that failed, or that a cap cut or
     ran out of budget, gives none."""
     if said := next((line for run in reversed(result.runs) if run.agent == agent and run.status == "done"
@@ -1266,7 +1260,8 @@ def waiting_line(pile: Pile, chosen: bool = False) -> str:
     flags = " ".join(f"--accept-from agents/{agent}.md" for agent in agents)
     return (f"the first run's list: {_n(pile.waiting(), 'admit proposal')} awaiting review, and nothing is written or "
             f"compiled until they are decided: decide with cerebro review {flags}"
-            + ("" if chosen else ", or run cerebro serve --once at a terminal, or run cerebro serve --once --yes"))
+            + ("" if chosen else ", or run cerebro serve --once at a terminal, or run cerebro serve --once "
+                                 "--approve-suggested"))
 
 
 def rest_lines(workspace: Cerebro, rest: list[str], more: bool = True) -> list[str]:

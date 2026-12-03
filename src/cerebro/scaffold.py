@@ -36,10 +36,11 @@ from typing import Any
 from .agent import FRONT, ID, AgentFileError, load_agent, read_yaml
 from .budget import read_caps
 from .errors import CerebroError
-from .facts import FACTOID_DECISION
-from .models import DEFAULTS, ModelSpec, read_models
+from .facts import facts_decision
+from .models import ModelSpec, read_models, setup
 from .private import FOLDER, make_folder, open_to_others
 from .project import check_settings, zone_of
+from .secrets import mark_new
 from .shown import shell_path
 from .source import EXTRACTS, SourceError, read_source
 from .trust import acting, trust
@@ -128,15 +129,15 @@ CAPPED = (("extraction", "fact extraction"), ("compilation", "article compilatio
 
 
 def settings_text(extraction_usd: float | None = DAILY_USD, compilation_usd: float | None = DAILY_USD,
-                  timezone: str | None = None, workspace_id: str | None = None) -> str:
-    """The `settings.yaml` init writes: the workspace's id if given, the default models by job, each job's daily
-    budget given, and the time zone if given."""
+                  timezone: str | None = None, workspace_id: str | None = None, provider: str = "fireworks") -> str:
+    """The `settings.yaml` init writes: the workspace's id if given, the models by job of `provider`'s setup
+    (`models.setup`), each job's daily budget given, and the time zone if given."""
     lines = ["# The models by job, the daily budgets, and the time zone. AGENTS.md says what the rest of the folder is."]
     if workspace_id:
         lines.append(f"id: {workspace_id}   # opens this workspace's secrets store, as cerebro secrets set uses it; one id, one "
                      "folder")
     lines.append("models:")
-    for job, spec in DEFAULTS.items():
+    for job, spec in setup(provider).items():
         effort = f", effort: {spec.effort}" if spec.effort else ""
         lines.append(f"  {job}: {{ provider: {spec.provider}, model: {spec.model}{effort} }}")
     given = [(layer, job, usd) for (layer, job), usd in zip(CAPPED, (extraction_usd, compilation_usd), strict=True)
@@ -344,7 +345,7 @@ def check_answers(extraction_usd: float | None, compilation_usd: float | None, t
 
 
 def _settings(extraction_usd: float | None, compilation_usd: float | None, timezone: str | None,
-              workspace_id: str | None = None) -> str:
+              workspace_id: str | None = None, provider: str = "fireworks") -> str:
     """The settings text, each answer checked by the rule Cerebro loads it by, so a refusal names its flag."""
     for flag, check in (("--extraction-daily-usd",
                          lambda: read_caps({"budget": {"extraction_daily_usd": extraction_usd}})),
@@ -355,7 +356,7 @@ def _settings(extraction_usd: float | None, compilation_usd: float | None, timez
             check()
         except CerebroError as error:
             raise ScaffoldError(f"{flag}: {error}") from None
-    text = settings_text(extraction_usd, compilation_usd, timezone, workspace_id)
+    text = settings_text(extraction_usd, compilation_usd, timezone, workspace_id, provider)
     check_settings(read_yaml(text)[0])
     return text
 
@@ -505,7 +506,8 @@ def missing_keys(models: Mapping[str, ModelSpec], held: Mapping[str, str] | Call
     """The environment variable of each key the models need that is not held, once each, in job order. `held` is the
     environment, or a function that reads a model's key as the app does: the secrets store, then the environment."""
     read = held if callable(held) else (lambda spec: held.get(spec.variable, ""))
-    return list(dict.fromkeys(spec.variable for spec in models.values() if not read(spec).strip()))
+    return list(dict.fromkeys(spec.variable for spec in models.values()
+                              if spec.variable and not read(spec).strip()))  # a plan's takes no key
 
 
 def server_name(root: Path) -> str:
@@ -538,19 +540,22 @@ def _gitignore(path: Path) -> list[str]:
 def init(root: Path, *, template: str | None = None, extraction_usd: float | None = DAILY_USD,
          compilation_usd: float | None = DAILY_USD, timezone: str | None = None,
          domains: Iterable[str] = (), environ: Mapping[str, str] | None = None,
-         command: str = "cerebro", name: str = "", email: str = "", org: str = "") -> Initialized:
+         command: str = "cerebro", name: str = "", email: str = "", org: str = "",
+         provider: str = "fireworks") -> Initialized:
     """Create a workspace in `root`, creating the folder if needed. On a failure part way, what it wrote is removed.
 
     `name` and `email` are who you are, written to `profile.md` when either is given. The own domains go under
     `identity:` in `workspace.md`: those given, else the address's own domain, unless it is at a public mail service.
     `org` names the team or organization in `workspace.md`; with none, an address's domain gives a placeholder,
-    marked as one, and with no address the folder's name stands."""
+    marked as one, and with no address the folder's name stands. `provider` picks the models, as `models.setup`
+    has them."""
     root = check_init(root, template=template)
     name, org, email = check_text("name", name), check_text("team or organization", org), check_email(email)
     if (name or email) and os.path.lexists(root / "profile.md"):
         raise ScaffoldError(f"profile.md is already in {root}, and init never overwrites a file: move it aside, or init "
                             "another folder")
-    settings = _settings(extraction_usd, compilation_usd, timezone, workspace_id(root))
+    made_id = workspace_id(root)
+    settings = _settings(extraction_usd, compilation_usd, timezone, made_id, provider)
     guessed, guess_domain = org_guess(email)
     own = own_domains(domains) or ([guess_domain] if guess_domain else [])
     named = _scalar(org) if org else _scalar(guessed) + PLACEHOLDER if guessed else ""
@@ -603,8 +608,10 @@ def init(root: Path, *, template: str | None = None, extraction_usd: float | Non
                             "written, then run init again") from None
     if not done.held:
         trust(root)  # init trusts only what it made: a folder that held anything that acts waits for cerebro trust
+    mark_new(made_id)
     settings_map, _ = read_yaml(settings)
-    needed = {**read_models(settings_map), "facts": FACTOID_DECISION}  # a new workspace extracts through Factoid
+    models = read_models(settings_map)
+    needed = {**models, "facts": facts_decision(models)}  # a new workspace extracts through Factoid
     done.missing_keys = missing_keys(needed, {} if environ is None else environ)
     done.mcp = mcp_entry(root, command)
     return done
@@ -637,7 +644,7 @@ heartbeat: [manual]   # try it with agents run, then set [change, daily] once it
 Decide which articles {collection} holds. Read what your evidence says, ask
 the workspace's sources with fetch where one answers questions, admit what belongs
 with a one-line reason, and archive or merge where one is called for. Admit at most 25 a run. When a name has several candidates and nothing
-gives a clear winner, say so in your last line instead of guessing.
+gives a clear winner, leave it out with that reason instead of guessing.
 """
 
 

@@ -130,7 +130,7 @@ kind: salesforce
 org: work
 ingest: last_90_days
 opportunities:
-  default_currency: USD   # a deal whose record names no currency; change it if the org's one currency is not USD
+  default_currency: USD   # a deal's currency when the org has one currency and does not say it
 objects:                  # what each record's keys and fields are; a file that names objects reads only those, so all three are here
   Account:
     identity: { salesforce_id: Id, name: Name, domain: Website }

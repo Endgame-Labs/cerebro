@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 from conftest import DESK, desk
-from test_runner import cited
+from test_runner import ON, cited
 
 from cerebro import Cerebro, Record, cli
 from cerebro.article import Compilation, Identity
@@ -76,7 +76,7 @@ class Workspace:
 
     def open(self) -> Cerebro:
         return Cerebro(self.root, extraction=self.extraction, connectors=[self.notes],
-                       agent_run=ScriptedRun(cited))
+                       agent_run=ScriptedRun(cited), clock=lambda: ON)
 
     def command(self, *args: str) -> tuple[int, str, float]:
         began = time.monotonic()

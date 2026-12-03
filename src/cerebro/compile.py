@@ -102,7 +102,7 @@ from .run import (
     new_run_id,
 )
 from .secrets import MARK
-from .store import PropertyError, Store, StoreError, check_value, own_key, update_state
+from .store import PropertyError, Store, StoreError, check_value, footnoted, own_key, update_state
 from .tokens import MASKED
 from .workspace import Workspace
 
@@ -146,11 +146,13 @@ class Compiled:
     grounding: dict[str, int] = field(default_factory=dict)  # what grounding did, counted by kind
     checks: float = 0.0  # what grounding's judge spent on its runs, in dollars
     cleaned: list[str] = field(default_factory=list)  # a line for each change landing made to the text, counted
+    lost: int = 0  # how many of `cleaned` dropped what could not show
 
 
-def made_safe(n: int) -> str:
-    """How many changes landing made to an article's text to make it safe, as a count alone: made 3 safety edits."""
-    return f"made {n} safety edit{'' if n == 1 else 's'}"
+def could_not_show(lost: int) -> str:
+    """How many spots of an article's text landing dropped because they could not show: a table's cell past its last
+    column, a block of frontmatter at the top, or a link's or an image's address. Said only when it dropped one."""
+    return f"dropped {lost} spot{'' if lost == 1 else 's'} that could not show"
 
 
 def agent_surface(lookup: Lookup, caller: Caller, seen: list[Fact | Article] | None = None) -> list[Callable[..., Any]]:
@@ -470,14 +472,15 @@ class _LeftAlone(Exception):
 
 
 def _land(store: Store, article: str, parts: list[_Part], digest_: str, writers: list[str],
-          after: Callable[[], None]) -> tuple[list[str], list[str]]:
+          after: Callable[[], None]) -> tuple[list[str], list[str], int]:
     """Write each part in order, after every other part of the article, stamped with its own digest or `digest_`,
     and delete each part one of `writers` left before that no part replaced.
 
     The parts land together in one write, with what `after` writes, or not at all: a process stopped part way leaves
     the article as it was, not old and new mixed. Each part is masked and cleaned as the store writes it
-    (`Store.landed`), and a line for each thing cleaning changed is given, then each it noted and left, but only for
-    a part whose text or footnotes land other than they stand, so a part landed the same on every pass says it once."""
+    (`Store.landed`), and a line for each thing cleaning changed is given, then each it noted and left, and how many
+    of the first dropped what could not show, but only for a part whose text or footnotes land other than they stand,
+    so a part landed the same on every pass says it once."""
     current = store.article(article)
     standing = {s.heading: (s.text, s.citations) for s in current.compilations} if current is not None else {}
     written = {part.heading for part in parts} | {_heading(store, part.heading) for part in parts if not part.whole}
@@ -485,9 +488,12 @@ def _land(store: Store, article: str, parts: list[_Part], digest_: str, writers:
             if s.by in writers and s.heading not in written]
     changed: list[str] = []
     noted: list[str] = []
+    quoted: list[tuple[str, str]] = []
+    lost: list[str] = []  # the lines of `changed` that dropped what could not show
+    dropped_quotes: list[str] = []
     landing = []
     for part in parts:
-        landed, edits, notes = store.landed(Compilation(article, part.heading, part.text, by=part.by,
+        landed, edits, notes, quotes, dropped = store.landed(Compilation(article, part.heading, part.text, by=part.by,
                                                    digest=digest_ if part.digest is None else part.digest, at=part.at,
                                                    citations=_cited(part.text, part.citable), started=part.started,
                                                    whole=part.whole))
@@ -495,7 +501,12 @@ def _land(store: Store, article: str, parts: list[_Part], digest_: str, writers:
             under = "" if part.whole else f"under {part.heading}: "
             changed += [under + line for line in edits]
             noted += [under + line for line in notes]
+            quoted += quotes
+            lost += [under + line for line in edits if line in dropped]
+            dropped_quotes += dropped
         landing.append(landed)
+    changed += footnoted(quoted)  # once for the article: its parts cite the same footnotes
+    lost += footnoted([q for q in quoted if q[1] in dropped_quotes])
     with store.exclusive():
         found = store.article(article)
         if why := out_of_working_set(article, found.identity if found is not None else None):
@@ -507,7 +518,7 @@ def _land(store: Store, article: str, parts: list[_Part], digest_: str, writers:
             store.delete_compilation(article, heading)
         after()
         unmirrored(store, article, True)  # with the parts: a copy cut off before it was written is written next pass
-    return changed, noted
+    return changed, noted, len(set(lost))
 
 
 HEADING_LINE = re.compile(r"#{1,6}(\s|$)")  # a markdown heading's line, which is no text of its own
@@ -568,7 +579,7 @@ def _has_word(line: str) -> bool:
 def no_sentence(text: str) -> bool:
     """Whether `text` holds no sentence: every line is blank, a heading, part of an HTML comment, or holds no word
     past its marks, and a table holds no row of words under its header."""
-    lines = re.sub(r"<!--.*?(?:-->|$)", "", text, flags=re.DOTALL).splitlines()
+    lines = re.sub(r"<!--.*?(?:-->|$)", "", unmarked(text), flags=re.DOTALL).splitlines()
     n = 0
     while n < len(lines):
         line = lines[n].strip()
@@ -963,7 +974,7 @@ def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], ow
 
     finished = stamp_ if ended else ""  # a run cut short is not done reading: the next pass runs it
     try:
-        again, noted = _land(store, article, parts, finished, [agent.id, *orphans], after)
+        again, noted, lost = _land(store, article, parts, finished, [agent.id, *orphans], after)
     except _LeftAlone as left:
         return Compiled(run, store.article(article), skipped=True, waiting=str(left), left_alone=str(left), runs=[run])
     _scored(store, run, editor)
@@ -971,7 +982,7 @@ def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], ow
     short += [line for line in run.note.split("; ") if line.startswith(FAILED_AFTER)] \
         if run.status == "done" else []
     return _finish(store, article, c.root, Compiled(run, None, dropped=dropped, runs=[run], notes=[*short, *noted],
-                                                    cleaned=again), grounding, agent.id)
+                                                    cleaned=again, lost=lost), grounding, agent.id)
 
 
 FAILED_WAIT = 30  # seconds after a first failed run, one pass under serve's default: each failure on the same
@@ -1677,8 +1688,9 @@ class _Composing:
                 _keep_left(store, self.composer, article, self.lead, own.started_at)
 
         try:
-            cleaned, noted = _land(store, article, plan, "", [*self.writers, *self.orphans], after)
+            cleaned, noted, lost = _land(store, article, plan, "", [*self.writers, *self.orphans], after)
             compiled.cleaned += cleaned
+            compiled.lost += lost
             compiled.notes += noted
         except _LeftAlone as left:
             return replace(compiled, article=store.article(article), skipped=True, waiting=str(left), left_alone=str(left))

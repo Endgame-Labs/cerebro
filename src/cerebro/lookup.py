@@ -1039,6 +1039,8 @@ class StoreLookup(Lookup):
             raise OperationError(f"query: speaker_side takes one of {', '.join(SIDES)}, and got {side!r}: pass one")
         passed = ("record", "since")  # handed to the facts layer
         given = {k: rest.pop(k) for k in passed if k in rest and k not in windows}
+        if wrong := next((k for k, v in given.items() if not isinstance(v, str | None)), None):
+            raise OperationError(f"query: {wrong} takes one value, as text, and got {given[wrong]!r}: pass one")
         read = {"source": sources[0] if sources and len(sources) == 1 else None,
                 "record": given.get("record"), "since": given.get("since"),
                 "kinds": _listed(classes), "latest": not _false(latest)}

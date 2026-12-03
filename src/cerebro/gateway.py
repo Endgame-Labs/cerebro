@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
@@ -26,11 +27,11 @@ import httpx
 
 from .budget import CallRefused
 from .errors import CerebroError
-from .models import PROVIDERS, advice_for
+from .models import PROVIDERS, ModelSpec, advice_for
 from .secrets import SecretsError, check_name
 from .shown import shown
 
-__all__ = ["NO_KEY", "SETTINGS_KEYS", "STOP", "Gateway", "ProvidersError", "Route", "calls_go_to", "read_providers",
+__all__ = ["HOSTED", "NO_KEY", "SETTINGS_KEYS", "STOP", "Gateway", "ProvidersError", "Route", "calls_go_to", "read_providers",
            "route_lines"]
 
 NO_KEY = "unused"  # the key sent through a gateway that holds the provider's key itself
@@ -40,8 +41,9 @@ EXAMPLE = "http://gateway.example.internal:8769"
 PLACES = ("call", "agent", "run")
 TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")  # a header name, as HTTP spells one
 LINE = re.compile(r"[\t\x20-\x7e]*")  # a header's value as every HTTP client sends it: one line of ASCII
+HOSTED = [name for name, p in PROVIDERS.items() if not p.program]  # a subscription's calls go to its program, not a host
 SETTINGS_KEYS = {"providers": {"base_url": None, "headers": None,
-                               **{name: {"base_url": None, "headers": None} for name in PROVIDERS}}}
+                               **{name: {"base_url": None, "headers": None} for name in HOSTED}}}
 
 
 class ProvidersError(CerebroError, ValueError):
@@ -124,8 +126,12 @@ class Gateway:
     the stop line, as the cap's stop line is timed."""
 
     def __init__(self, routes: Mapping[str, Route], clock: Callable[[], datetime], zone: tzinfo,
-                 secret: Callable[[str], str] = _no_secret):
+                 secret: Callable[[str], str] = _no_secret,
+                 mask: Callable[[], Callable[[str], str]] = lambda: lambda text: text):
         self.stopped: dict[str, CallRefused] = {}  # each host and port that refused a call this pass, and its refusal
+        self.mask = mask  # what a plan's program said of its sign-in is masked of
+        self.asked: set[str] = set()  # each plan whose program was asked this pass whether it is ready
+        self._asking = threading.Lock()
         self.clock, self.zone = clock, zone
         self.routes = {name: Route(name, route.base_url, route.headers, secret, self._refuse)
                        for name, route in routes.items()}
@@ -154,9 +160,30 @@ class Gateway:
             self._refuse(route.provider, host, f"{host} refused a {call} call with HTTP {status}",
                          advice_for(status, None))
 
+    def new_pass(self) -> None:
+        """Forget each refusal and each plan's readiness: a pass asks again."""
+        self.stopped.clear()
+        self.asked.clear()
+
+    def _ready(self, provider: str) -> None:
+        """Stop a plan's program for the pass, as a plan's limit does, when `status` would say it is not ready: missing,
+        not signed in, signed in by API key, or not saying. Asked once a pass, before its first call."""
+        from . import subscription
+
+        with self._asking:
+            if provider in self.asked or subscription.BLOCKED:
+                return
+            for line in subscription.unready([ModelSpec(provider, "")], self.mask()):
+                host = self.hosts[provider] = PROVIDERS[provider].program
+                self.stopped.setdefault(host, CallRefused(f"Model calls stopped: {line}. Nothing more goes to {host} "
+                                                          "this pass, and the next pass tries again.", line))
+            self.asked.add(provider)
+
     def check(self, provider: str = "", url: str = "") -> None:
         """Refuse a call before it starts when the host it is bound for, `url`'s, else `provider`'s, refused one this
-        pass."""
+        pass, or when it is a plan whose program is not ready."""
+        if provider in PROVIDERS and PROVIDERS[provider].program and provider not in self.asked:
+            self._ready(provider)
         if (refused := self.stopped.get(urlsplit(url).netloc if url else self.hosts.get(provider, ""))) is not None:
             raise CallRefused(str(refused), refused.said)
 
@@ -174,7 +201,7 @@ def calls_go_to(settings: Mapping[str, Any]) -> dict[str, list[str]]:
     if not isinstance(block, dict):
         return {}
     out: dict[str, list[str]] = {}
-    for name in PROVIDERS:
+    for name in HOSTED:
         own = block.get(name)
         url = own.get("base_url") if isinstance(own, dict) and own.get("base_url") is not None else block.get("base_url")
         if url is not None:
@@ -200,7 +227,7 @@ def read_providers(settings: Mapping[str, Any]) -> dict[str, Route]:
     base = _base(block.get("base_url"), "providers.base_url")
     shared = _headers(block.get("headers"), "providers.headers")
     routes = {}
-    for name in PROVIDERS:
+    for name in HOSTED:
         own = block.get(name)
         if own is not None and not isinstance(own, dict):
             raise ProvidersError(f"settings.yaml providers.{name} is not a map: write base_url or headers under it")

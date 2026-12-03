@@ -57,7 +57,7 @@ def test_a_sqlite_file_keeps_everything_written_when_opened_again(tmp_path: Path
         store.create(Identity("projects/apollo", "projects", "Apollo", {"email": ["a@apollo.example"]}))
         store.write_compilation(Compilation("projects/apollo", "Summary", "It moved.", by="projects/article"))
         store.set_field("projects/apollo", "due", Property("2026-12-01", YOU, T1))
-        store.keep(Record(id="r_1", source="note", revision="1", body="kept"))
+        store.keep(Record(id="r_1", source="item", revision="1", body="kept"))
         row = store.append("agent-runs", {"agent": "projects/article"})
         store.set_state("cursor:notes", {"page": 2})
         mark = store.cursor()

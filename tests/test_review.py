@@ -609,7 +609,7 @@ def facts_of(workspace: Workspace, *texts: str) -> list[str]:
     """Facts the stand-in facts layer holds, one per text, and their ids."""
     from cerebro.connector import Record as Kept
 
-    got = workspace.extraction.extract(Kept(id="r_notes", source="notes", revision="1", at="2026-11-18T09:00:00Z",
+    got = workspace.extraction.extract(Kept(id="r_items", source="items", revision="1", at="2026-11-18T09:00:00Z",
                                         body="\n\n".join(texts)))
     return [fact.id for fact in got.facts]
 
@@ -653,17 +653,16 @@ def test_a_facts_layer_that_refuses_once_the_store_has_kept_the_line_is_named_wi
     assert done.output.splitlines() == [
         f"Accepted {lumen}. projects/lumen is a new article in the working set.",
         f"Accepted p_retract00001. Withdrew {one}.",
-        (f"Accepted p_retract00002. The facts layer kept {two}: the facts layer is read only: {two} stays. So {two} "
-         "still stands, though p_retract00002 is accepted: deciding p_retract00002 again changes nothing, and the "
-         f"retract tool takes {two} back.")]
+        (f"Accepted p_retract00002. Withdrawing {two} failed (the facts layer is read only: {two} stays), so it "
+         "still stands, though p_retract00002 is accepted: the next pass withdraws it.")]
     assert dict(state(workspace)[2]) == {one: "retracted", two: "current"} and workspace.waiting() == []
-    note = Kept(id="r_note00000001", source="notes", revision="1", at="2026-11-18T09:00:00Z", body="Harbor reopened.",
+    saved = Kept(id="r_item00000001", source="items", revision="1", at="2026-11-18T09:00:00Z", body="Harbor reopened.",
                 by=Caller("you", "person"))
     with Cerebro(workspace.root, extraction=workspace.extraction) as app:
-        app.store.keep(note)
-    refused += [f.id for f in workspace.extraction.extract(note).facts]
-    filed(workspace, Proposal("p_rr0000000001", "record.retract", note.id, Caller("projects/curator", "agent"),
-                              "2026-11-19T09:00:05Z", cites=[note.id], reason="wrong"))
+        app.store.keep(saved)
+    refused += [f.id for f in workspace.extraction.extract(saved).facts]
+    filed(workspace, Proposal("p_rr0000000001", "record.retract", saved.id, Caller("projects/curator", "agent"),
+                              "2026-11-19T09:00:05Z", cites=[saved.id], reason="wrong"))
     assert workspace.run("review", "--accept", "p_rr0000000001").exit_code == 1  # a record's retract left unfinished
 
 
@@ -819,22 +818,22 @@ def test_generated_lines_decide_as_their_ids_decided_one_by_one_would(
 def test_a_proposal_an_earlier_one_of_the_line_withdraws_is_refused_as_failed_and_says_why(workspace: Workspace) -> None:
     from cerebro.connector import Record as Kept
 
-    note = Kept(id="r_note00000001", source="notes", revision="1", at="2026-11-18T09:00:00Z",
+    saved = Kept(id="r_item00000001", source="items", revision="1", at="2026-11-18T09:00:00Z",
                 body="Lumen moved to the east wing.", by=Caller("you", "person"))
     with Cerebro(workspace.root, extraction=workspace.extraction) as app:
-        app.store.keep(note)
-    workspace.extraction.extract(note)
+        app.store.keep(saved)
+    workspace.extraction.extract(saved)
     by = Caller("projects/curator", "agent")
-    filed(workspace, Proposal("p_rr0000000001", "record.retract", "r_note00000001", by, "2026-11-19T09:00:00Z",
-                          cites=["r_note00000001"], reason="wrong"),
+    filed(workspace, Proposal("p_rr0000000001", "record.retract", "r_item00000001", by, "2026-11-19T09:00:00Z",
+                          cites=["r_item00000001"], reason="wrong"),
           Proposal("p_cites0000001", "article.admit", "projects/lumen", by, "2026-11-19T09:00:01Z",
-                   payload={"frontmatter": {"title": "Lumen"}}, cites=["r_note00000001"], reason="the note"))
+                   payload={"frontmatter": {"title": "Lumen"}}, cites=["r_item00000001"], reason="the item"))
     said = workspace.run("review", "--accept", "p_rr0000000001,p_cites0000001", "--json")
     assert said.exit_code == 1 and json.loads(said.output)["answers"] == {"p_rr0000000001": "decided",
                                                                          "p_cites0000001": "failed"}
     assert json.loads(said.output)["notes"]["p_cites0000001"] == (
         "p_cites0000001 was not decided: an earlier decision of this decide leaves it withdrawn: its record "
-        "r_note00000001 was retracted")
+        "r_item00000001 was retracted")
 
 
 def test_a_store_that_runs_out_of_room_as_the_line_lands_names_that_as_the_cause(workspace: Workspace) -> None:

@@ -39,6 +39,7 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import sys
 import threading
 import types
@@ -52,6 +53,7 @@ from urllib.parse import quote, unquote
 
 import httpx
 
+from .bridge import EMBEDDING, REFUSED, Refused
 from .clock import stamp, system_clock
 from .connector import Record
 from .errors import CerebroError
@@ -60,6 +62,7 @@ from .private import make_folder, owner_only
 from .search import Hit
 
 if TYPE_CHECKING:
+    from .bridge import Bridge
     from .gateway import Gateway
 
 
@@ -688,15 +691,31 @@ EMBED = {"fireworks": "fireworks/qwen3-embedding-8b", "openai": "openai/text-emb
 #: What `{call}` holds in a header of each of Factoid's models' calls, by the model's workload.
 CALLS = {"generate": "extraction", "embed": "embedding", "choose": "extraction_decision"}
 #: Factoid's decision model: Jev on Typesafe, Factoid's default. Factoid can also decide with Fireworks' Rune or
-#: OpenAI's decisions API, and keeps them experimental: a workspace needs this one's key to extract.
+#: OpenAI's decisions API, and keeps them experimental: a workspace whose decision model has a decision API needs this
+#: one's key to extract.
 FACTOID_DECISION = ModelSpec("typesafe", "jev-1.13.0", "", "decision")
 
 
-def factoid_models(spec: ModelSpec, key: Callable[[str], str] | None = None,
-                   gateway: Gateway | None = None) -> dict[str, Any]:
+def facts_decision(models: Mapping[str, ModelSpec]) -> ModelSpec:
+    """The model the facts layer decides with while it extracts: `FACTOID_DECISION` when the workspace's decision
+    model has a decision API, else the workspace's decision model itself, through the bridge."""
+    decision = models.get("decision")
+    return FACTOID_DECISION if decision is None or PROVIDERS[decision.provider].decision_url else decision
+
+
+def bridged(models: Mapping[str, ModelSpec]) -> bool:
+    """Whether Factoid's models need the bridge: an extraction model Factoid has no client for, or a decision model
+    with no decision API."""
+    return models["extraction"].provider not in EMBED or not PROVIDERS[models["decision"].provider].decision_url
+
+
+def factoid_models(spec: ModelSpec, key: Callable[[str], str] | None = None, gateway: Gateway | None = None,
+                   decision: ModelSpec | None = None, bridge: Bridge | None = None) -> dict[str, Any]:
     """Factoid's models for a workspace whose extraction model is `spec`: it becomes Factoid's `generate` model, with
     its effort, and Factoid searches with an embedding model on the same provider. Factoid's default decision model
-    decides, `FACTOID_DECISION`, with the floors Factoid sets for it.
+    decides, `FACTOID_DECISION`, with the floors Factoid sets for it, when `decision` has a decision API. On a
+    provider Factoid has no client for, or with a `decision` model that has no decision API, those models are asked
+    through `bridge`, which embeds on this machine.
 
     `key` reads a provider's key by its name, as the workspace reads its own models' keys: the secrets store first,
     then the environment. Without it, the key is the provider's own variable in the environment, and nothing else.
@@ -709,9 +728,19 @@ def factoid_models(spec: ModelSpec, key: Callable[[str], str] | None = None,
         route = gateway.route(name.partition("/")[0]) if gateway is not None else None
         return _keyed()(name, read, route, CALLS[workload], **p)
 
-    return {"generate": make("generate", f"{spec.provider}/{spec.model}", **params),
-            "embed": make("embed", EMBED[spec.provider]),
-            "choose": make("choose", f"{FACTOID_DECISION.provider}/{FACTOID_DECISION.model}")}
+    def through(workload: str, name: str, speaks: str) -> Any:
+        if bridge is None:
+            raise CerebroError(f"the facts layer's {CALLS[workload]} model, {name}, runs through the bridge, and none "
+                               "was given")
+        return _keyed()(name, lambda provider: bridge.token, bridge.route, CALLS[workload], speaks=speaks)
+
+    own = spec.provider in EMBED
+    decides = decision is None or PROVIDERS[decision.provider].decision_url
+    return {"generate": make("generate", f"{spec.provider}/{spec.model}", **params) if own else
+            through("generate", f"{spec.provider}/{spec.model}", "openai"),
+            "embed": make("embed", EMBED[spec.provider]) if own else through("embed", EMBEDDING, "openai"),
+            "choose": make("choose", f"{FACTOID_DECISION.provider}/{FACTOID_DECISION.model}") if decides else
+            through("choose", f"{decision.provider}/{decision.model}", "fireworks")}
 
 
 def _environment_key(provider: str) -> str:
@@ -754,10 +783,18 @@ def _keyed() -> Any:
                     f"{self.key_env}")
 
     class KeyedModel(Model):
-        def __init__(self, name: str, key: Callable[[str], str], route: Any, call: str, **params: Any):
+        """`speaks` names the provider of Factoid's whose API a bridged model's calls take, its name kept."""
+
+        def __init__(self, name: str, key: Callable[[str], str], route: Any, call: str, speaks: str = "",
+                     **params: Any):
             super().__init__(name, **params)
             object.__setattr__(self, "_key", key)
             object.__setattr__(self, "_route", (route, call))
+            object.__setattr__(self, "_speaks", speaks)
+
+        @property
+        def provider_name(self) -> str:
+            return self._speaks or super().provider_name
 
         @property
         def provider(self) -> Any:
@@ -781,11 +818,12 @@ class _Bounded(httpx.BaseTransport):
     """Factoid's HTTP transport, held to `tries` tries in a row, its extraction model's retries and one: past them, it
     raises an error Factoid does not try again, so a pass always ends. Counted per thread. Once a host of `gateway`
     refused a call for its key or for payment due, no call is sent, as Factoid would try another call of the record.
-    An error's body is masked whole by `mask` before Factoid cuts it into its error, which no mask could then find."""
+    An error's body is masked whole by `mask` before Factoid cuts it into its error, which no mask could then find. A
+    call to 127.0.0.1 goes by `loopback` when given, past any proxy."""
 
     def __init__(self, inner: httpx.BaseTransport, tries: int, gateway: Gateway | None = None,
-                 mask: Callable[[str], str] | None = None):
-        self.inner, self.tries, self.gateway, self.mask = inner, tries, gateway, mask
+                 mask: Callable[[str], str] | None = None, loopback: httpx.BaseTransport | None = None):
+        self.inner, self.tries, self.gateway, self.mask, self.loopback = inner, tries, gateway, mask, loopback
         self._local = threading.local()
 
     def _failed(self, why: str) -> None:
@@ -798,13 +836,16 @@ class _Bounded(httpx.BaseTransport):
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         if self.gateway is not None:
             self.gateway.check(url=str(request.url))
+        inner = self.loopback if self.loopback is not None and request.url.host == "127.0.0.1" else self.inner
         try:
-            response = self.inner.handle_request(request)
+            response = inner.handle_request(request)
         except httpx.TransportError as error:
             self._failed(type(error).__name__)
             raise
         if self.gateway is not None:
             self.gateway.refused_at(str(request.url), response.status_code, "facts layer")
+        if inner is self.loopback and response.status_code == REFUSED:  # the bridge's line, raised in this call
+            raise Refused(str(json.loads(response.read())["error"]["message"]))
         if 300 <= response.status_code < 400:  # Factoid would read the redirect's body as the model's answer
             response.close()
             raise ModelUnreachable(f"the facts layer's model at {request.url.host} answered with a redirect (HTTP "
@@ -962,27 +1003,40 @@ class FactoidExtraction(Extraction):
     model client, as in Factoid's own tests, so a test makes no model call. `kinds` is the workspace's kinds of fact,
     as `load_kinds` gives them, read from its `facts/` folder if None. `gateway` sends each model call to the host
     settings name for its provider, with their headers. `mask` masks a model's error reply. `speakers` gives the
-    speaker pattern a source's connector declares, by the source's name, and empty for one that declares none."""
+    speaker pattern a source's connector declares, by the source's name, and empty for one that declares none.
+    `decision` is the workspace's decision model, and `bridge` answers for the models Factoid has no client for (see
+    `factoid_models`)."""
 
     def __init__(self, root: Path, model: ModelSpec | None = None, *, store: Any, client: Any = None,
                  key: Callable[[str], str] | None = None, kinds: list[type] | None = None,
                  gateway: Gateway | None = None, mask: Callable[[str], str] | None = None,
-                 speakers: Callable[[str], str] = lambda source: ""):
+                 speakers: Callable[[str], str] = lambda source: "", decision: ModelSpec | None = None,
+                 bridge: Bridge | None = None):
         from factoid import Factoid, Settings
 
-        self.root, self.store = Path(root), store
+        self.root, self.store, self.bridge, self.decision = Path(root), store, bridge, decision
         self.speakers, self.gateway = speakers, gateway
         self.classes = list(kinds) if kinds is not None else load_kinds(self.root)
         self._kinds = [kind_name(k) for k in self.classes] or ["fact"]
         self.data = self.root / STATE
         self._origins: dict[str, tuple[str, str]] = {}  # each document's source and record, by its id
         model = model or DEFAULTS["extraction"]
-        models = factoid_models(model, key, gateway)
-        settings = type("WorkspaceSettings", (Settings,), {"models": models, "concurrency": 16})
+        models = factoid_models(model, key, gateway, decision, bridge)
+        # a call queued past Factoid's own wait is asked again, so it runs no more at once than its providers do
+        at_once = min(PROVIDERS[s.provider].at_once for s in (model, decision) if s is not None)
+        settings = type("WorkspaceSettings", (Settings,), {"models": models, "concurrency": at_once})
         make_folder(self.data)
         with _lock, owner_only():  # making an app makes it Factoid's active one, and opens its three SQLite files
-            self.app = Factoid(settings, documents=[], entities=[], facts=self.classes, root=self.root,
-                               data_dir=self.data)
+            try:
+                self.app = Factoid(settings, documents=[], entities=[], facts=self.classes, root=self.root,
+                                   data_dir=self.data)
+            except PermissionError as error:
+                cause = error.__cause__  # SQLite's refusal to write is how Factoid's index says an older one wrote it
+                if isinstance(cause, sqlite3.OperationalError) and cause.sqlite_errorcode == sqlite3.SQLITE_READONLY:
+                    raise CerebroError(f"after the upgrade, this workspace's search index must be rebuilt once, and "
+                                       f"{self.data} can't be written here: run any cerebro command where it can be, "
+                                       "such as cerebro status") from None
+                raise CerebroError(str(error)) from None
             if client is not None:
                 self.app.client = client
         self._lock_ahead = threading.RLock()
@@ -991,8 +1045,10 @@ class FactoidExtraction(Extraction):
         if client is None and isinstance(http, httpx.Client):  # its own client, which a test has not stood in for
             # Factoid tries a failing call 12 times, for minutes
             tries = model.retries + 1
-            http._transport = _Bounded(http._transport, tries, gateway, mask)
-            http._mounts = {pattern: _Bounded(mounted, tries, gateway, mask) if mounted is not None else None
+            # the bridge's token and the records it carries never go by way of a proxy
+            loopback = httpx.HTTPTransport() if bridge is not None else None
+            http._transport = _Bounded(http._transport, tries, gateway, mask, loopback)
+            http._mounts = {pattern: _Bounded(mounted, tries, gateway, mask, loopback) if mounted is not None else None
                             for pattern, mounted in http._mounts.items()}  # a proxy's
             self.app.client.meter = _attributing(self.app.client.meter, self._lock_ahead)
             self.app.client._post = self._checked(self.app.client._post)
@@ -1002,19 +1058,25 @@ class FactoidExtraction(Extraction):
         ahead of a record's turn, and to send a request only once no identical one is under way."""
 
         def checked(workload: str, model: Any, url_path: str, body: dict[str, Any],
-                    cache_kind: str | None = None) -> Any:
+                    cache_kind: str | None = None, check: Callable[[dict[str, Any]], None] | None = None) -> Any:
             from factoid.models import CallLog
 
             hooks = _PREPARING.get()
             if hooks is not None and hooks.hold is not None:
                 hooks.hold(body)  # checked against the cap before it starts
             billed = (0, 0)
+
+            def kept(data: dict[str, Any]) -> None:
+                """Factoid runs this on each reply it metered, a replayed one never, before its own check."""
+                nonlocal billed
+                billed = _billed(data)
+                if check is not None:
+                    check(data)
+
             try:
                 key = CallLog.key(cache_kind or workload, model.name, body)
                 with self._alone(key):  # an identical request under way is waited for, then replayed
-                    data, hit = post(workload, model, url_path, body, cache_kind)
-                billed = (0, 0) if hit else _billed(data)
-                return data, hit
+                    return post(workload, model, url_path, body, cache_kind, kept)
             finally:
                 if hooks is not None and hooks.settle is not None:
                     hooks.settle(model.name, *billed)  # what it billed is kept the moment it ends
@@ -1025,7 +1087,7 @@ class FactoidExtraction(Extraction):
         return [*self._kinds, FIELD_KIND]
 
     def needs(self) -> list[ModelSpec]:
-        return [FACTOID_DECISION]
+        return [facts_decision({"decision": self.decision} if self.decision else {})]
 
     def sent(self, record: Record) -> str:
         """The body, and the record's details once for each part of it Factoid extracts on its own, as each part's
@@ -1042,6 +1104,8 @@ class FactoidExtraction(Extraction):
         with _lock:
             runtime._global[:] = [other for other in runtime._global if other is not self.app]
             self.app.close()
+        if self.bridge is not None:
+            self.bridge.close()
 
     # -- taking a record in
 
@@ -1068,6 +1132,8 @@ class FactoidExtraction(Extraction):
 
         def failed(error: Exception) -> str:
             said = f"record {record.id} of {record.source}: factoid failed: {error}"
+            if isinstance(error, Refused):
+                return f"record {record.id} of {record.source}: {error}; the record is tried again next pass"
             if _factoids_own(error):
                 # Factoid's error carries its status only in its words, ahead of the reply's: `<model>: HTTP <status>:`
                 http = re.match(r"([^/\s]+)/\S+: HTTP (\d{3}):", str(error))

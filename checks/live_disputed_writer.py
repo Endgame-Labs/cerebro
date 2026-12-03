@@ -20,6 +20,7 @@ import re
 import sys
 import tempfile
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from cerebro import Record, scaffold
@@ -28,9 +29,10 @@ from cerebro.article import Identity, body
 from cerebro.facts import Quote
 from cerebro.fakes import FakeConnector, FakeExtraction
 
-NOTES = [Record(id="n1", source="notes", revision="1", at="2026-03-10T10:00:00Z",
+DAY = datetime.now(UTC) - timedelta(days=3)  # recent, so the source reads both notes
+NOTES = [Record(id="n1", source="notes", revision="1", at=f"{DAY:%Y-%m-%d}T10:00:00Z",
                 body="The weather mast logs a reading every ten minutes."),
-         Record(id="n2", source="notes", revision="1", at="2026-03-12T10:00:00Z",
+         Record(id="n2", source="notes", revision="1", at=f"{DAY + timedelta(days=2):%Y-%m-%d}T10:00:00Z",
                 body="The weather mast logs a reading every hour.")]
 WRITER = """---
 evidence:

@@ -86,11 +86,11 @@ from .compile import (
     UNMIRRORED,
     UNREAD_YET,
     birth,
+    could_not_show,
     drop_material,
     fixed,
     keep_grounding,
     left_alone,
-    made_safe,
     retracted_of,
     targets,
     unmirrored,
@@ -130,7 +130,7 @@ from .held import (
 )
 from .identity import follow, in_working_set, redirects
 from .lookup import OperationError
-from .models import ModelSpec, cost
+from .models import INCLUDED, PROVIDERS, ModelSpec, cost
 from .private import make_file, make_folder
 from .project import checked_settings, read_ours, read_schedule, zone_of
 from .reach import ONWARD, Reach, reach_of
@@ -217,6 +217,7 @@ class PassResult:
     unread_yet: list[str] = field(default_factory=list)  # the articles a first run's build left for the next pass
     next: str = ""  # the command that mends a first run that failed under `serve`
     stops: list[str] = field(default_factory=list)
+    halted: int = 0  # the first stops, each of a host or a plan's program: a warning, where a cap's stop is none
     stopped: dict[str, str] = field(default_factory=dict)
     waiting: dict[str, list[str]] = field(default_factory=dict)
     unread: dict[str, int] = field(default_factory=dict)
@@ -224,7 +225,7 @@ class PassResult:
     crossed: dict[str, dict[str, Any]] = field(default_factory=dict)  # by layer, the crossing its first refusal met
     tried: dict[str, list[str]] = field(default_factory=dict)  # each retry list the pass tried, as it began
     grounding: dict[str, dict[str, int]] = field(default_factory=dict)  # what grounding did, by the run's key and kind
-    cleaned: dict[str, int] = field(default_factory=dict)  # the things landing made safe, by the run's key
+    lost: dict[str, int] = field(default_factory=dict)  # how many spots landing dropped, by run, where it dropped any
     taken_back: dict[str, list[str]] = field(default_factory=dict)  # by writer, its articles citing what a caller took back
     token: str = field(default_factory=lambda: uuid.uuid4().hex, repr=False)  # whose leases this pass holds
     say: Callable[[str], None] | None = field(default=None, repr=False, compare=False)  # a line as each step happens
@@ -275,7 +276,7 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
     first run builds what a person approved, no curator runs and the writers do. With `articles`, only those are
     compiled, and every other one due stays due."""
     result = PassResult(refused=list(workspace.refused), notices=list(workspace.notices), say=say, on=on)
-    workspace.gateway.stopped.clear()  # a host's refusal stops it for one pass: the next tries again
+    workspace.gateway.new_pass()  # a host's refusal, or a plan not ready, stops it for one pass: the next asks again
     if agents and workspace.store.state(FIRST_RUN_KEY) is None and left_first_run(workspace.store):
         pass_first_run(workspace.store, stamp(workspace.clock()))  # a curator's collection left its first run already
     _forget_gone(workspace)
@@ -308,6 +309,7 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
     _render(workspace, result)
     _keep_stop(workspace, result, runs=agents)
     result.stops[:0] = map(str, workspace.gateway.stopped.values())  # each host that refused: no call went there after
+    result.halted = len(workspace.gateway.stopped)
     return result
 
 
@@ -1329,7 +1331,7 @@ def _settle_curated(workspace: Cerebro, agent: Agent, curated: Any, why: str, re
     budget with nothing decided, or empty."""
     if why:
         cost = "" if curated is None else f", {_usd(workspace, [curated.run])}"
-        result.tell(f"ran       {agent.id}: failed, {why}{cost}")
+        result.tell(f"ran       {agent.id}: failed{cost}")  # its failed line says why, once
         result.step("agents", "end", agent.id, mark="failed", why=why)
         result.failed[agent.id] = why
         if curated is not None:  # its run ended in an error
@@ -1810,14 +1812,15 @@ def _withdraw_retracted(workspace: Cerebro, record: Record, result: PassResult) 
 
 
 def _leave_no_retract_half_done(workspace: Cerebro, result: PassResult) -> None:
-    """Finish each retract whose take-back stopped partway, and say what a record's withdrew."""
+    """Finish each retract whose take-back stopped partway, and name each record or fact it took back."""
     withdrawn, failed = finish_retracts(workspace.store, workspace.extraction,  # type: ignore[arg-type]
                                         stamp(workspace.clock()))
     result.failed.update(failed)
     for id, facts in withdrawn.items():
         result.retracted += len(facts)
-        if (record := workspace.store.record(id)) is not None:  # a fact's retract names no record
-            result.notices.append(_retracted_notice(record))
+        record = workspace.store.record(id)  # a fact's retract names no record
+        result.notices.append(_retracted_notice(record) if record is not None else
+                              f"{id} is withdrawn now, as its retract asked")
 
 
 def _retracted_notice(record: Record) -> str:
@@ -2253,7 +2256,7 @@ def _compile_one(workspace: Cerebro, result: PassResult, agent: Agent, word: str
         if _capped(error):
             result.step("compile", "end", article, mark="skipped", text="waits for the daily cap")
             raise
-        result.tell(f"ran       {key}: failed, {type(error).__name__}: {error}")
+        result.tell(f"ran       {key}: failed")  # no run: its failed line says why, once
         result.step("compile", "end", article, mark="failed", why=f"{agent.id}: {type(error).__name__}: {error}")
         raise
     result.tell(_compiled_line(workspace, key, compiled))
@@ -2261,8 +2264,8 @@ def _compile_one(workspace: Cerebro, result: PassResult, agent: Agent, word: str
         and _paused(workspace, "compilation", result)  # cut at the daily cap: it waits, as a run the cap refused does
     result.step("compile", "end", article, **({"mark": "skipped", "text": "waits for the daily cap"} if cut else
                                               _compiled_step(agent, compiled)))
-    # what grounding did and what landing made safe, as counts, under the article's row
-    safe = made_safe(len(compiled.cleaned)) if compiled.cleaned else ""
+    # what grounding did and what landing dropped, as counts, under the article's row
+    safe = could_not_show(compiled.lost) if compiled.lost else ""
     if said := ", ".join(n for n in (counted(compiled.grounding), safe) if n):
         result.step("compile", "note", article, text=said)
     return compiled
@@ -2338,8 +2341,8 @@ def _settle_ran(workspace: Cerebro, turn: _Turn, article: str, compiled: Any, re
     keep_grounding(workspace.store, run, None, compiled.cleaned)
     if compiled.grounding:
         result.grounding[key] = compiled.grounding
-    if compiled.cleaned:
-        result.cleaned[key] = len(compiled.cleaned)
+    if compiled.lost:
+        result.lost[key] = compiled.lost
     result.warnings += [f"{key}: {note}" for note in compiled.notes]
     if compiled.warning:
         result.warnings.append(compiled.warning)
@@ -2385,17 +2388,21 @@ def refusal(workspace: Cerebro, who: str) -> BudgetSpent | None:
 
 def _usd(workspace: Cerebro, runs: list[Run], checks: float = 0.0) -> str:
     """What the runs cost on their agents' models, as a line says it, and once grounding's `checks` of their text
-    cost anything, what the writing and the checks each cost, at places where the two add up to the whole."""
-    total = 0.0
+    cost anything, what the writing and the checks each cost, at places where the two add up to the whole. Dollars
+    the writing and the checks all spent on a plan say so."""
+    total, plan = 0.0, bool(runs)
     for run in runs:
         agent = workspace.agent(run.agent) if hasattr(workspace, "agent") else None
-        if agent is not None:
-            spec = workspace.model_of(agent)
+        spec = workspace.model_of(agent) if agent is not None else None
+        if spec is not None:
             total += cost(spec.provider, spec.model, run.usage)
+        plan = plan and spec is not None and bool(PROVIDERS[spec.provider].program)
+    plan = plan and (not checks or bool(PROVIDERS[workspace.models["decision"].provider].program))
     if not checks:
-        return f"${total:.4f}"
+        return f"${total:.4f}" + (f" ({INCLUDED})" if plan else "")
     digits = spend_digits(total + checks, [total, checks], least=4)
-    return f"${total + checks:.{digits}f} (writing ${total:.{digits}f}, checks ${checks:.{digits}f})"
+    return (f"${total + checks:.{digits}f} (writing ${total:.{digits}f}, checks ${checks:.{digits}f}"
+            + (f", {INCLUDED})" if plan else ")"))
 
 
 def _shown(compiled: Any) -> Run | None:
@@ -2435,7 +2442,7 @@ def _compiled_line(workspace: Cerebro, key: str, compiled: Any) -> str:
     if run is not None and run.status == WROTE_NOTHING:  # its status is what the line says already: why, once
         return (f"ran       {key}: wrote nothing: {run.note or 'it handed in nothing'}, "
                 f"{_usd(workspace, runs, compiled.checks)}")
-    said = "no run" if run is None else run.status + (f": {run.note}" if run.note else "")
+    said = "no run" if run is None else run.status  # why it ended so is said once, by the pass's failed line
     return f"ran       {key}: {said}, {_usd(workspace, runs, compiled.checks)}"
 
 
@@ -2450,9 +2457,7 @@ def _compiled_step(agent: Agent, compiled: Any) -> dict[str, str]:
     run = _shown(compiled)
     if run is not None and run.status == WROTE_NOTHING:  # its inputs are recorded: no failure
         return {"mark": "ran", "text": f"ran and wrote nothing: {run.note or 'it handed in nothing'}"}
-    said = "no run" if run is None else run.status + (f": {run.note}" if run.note else "")
-    who = agent.id if run is None or run.agent == agent.id else run.agent
-    return {"mark": "failed", "why": f"{who}: {said}"}
+    return {"mark": "failed", "why": f"{agent.id}: {'no run' if run is None else failure(run, agent.id)}"}
 
 
 def _n(n: int, noun: str) -> str:

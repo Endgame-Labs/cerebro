@@ -40,13 +40,13 @@ from . import review as reviewing
 from . import trust as trusting
 from .agent import Agent, refusal_of, refused_ids
 from .app import Cerebro, PassResult
-from .budget import Approval, BudgetSpent, UnpricedModel, approve_line, overage, spend_digits, waits_for
+from .budget import LAYERS, Approval, BudgetSpent, UnpricedModel, approve_line, overage, spend_digits, waits_for
 from .caller import KIND_WORDS, Caller
-from .compile import Compiled, fixed, keep_grounding, left_alone, made_safe, out_of_working_set, targets
+from .compile import Compiled, could_not_show, fixed, keep_grounding, left_alone, out_of_working_set, targets
 from .connector import one_line
 from .errors import CerebroError
 from .forget import Outside, claims_file, left_behind, of_workspace, remove, there
-from .models import PROVIDERS
+from .models import INCLUDED, PROVIDERS, ModelSpec
 from .reach import reads_line
 from .run import WROTE_NOTHING
 from .runner import (
@@ -265,8 +265,8 @@ def _print(result: PassResult, said: set[str] | None = None, agents: bool = True
         for key, tally in result.grounding.items():
             if did := counted(tally):
                 _echo(f"grounding {key}: {did}")
-    for key, n in result.cleaned.items():  # each thing it made safe is kept on its run's line
-        _echo(f"cleaned   {key}: {made_safe(n)}")
+    for key, lost in result.lost.items():  # each thing it changed is kept on its run's line
+        _echo(f"markup    {key}: {could_not_show(lost)}")
     for agent, why in result.skipped.items():
         _echo(f"skipped   {agent}: {why}")
     for agent, why in result.held.items():
@@ -283,7 +283,10 @@ def _print(result: PassResult, said: set[str] | None = None, agents: bool = True
     done = ", ".join(f"{n} {label}" for label, n in (
         ("written", len(result.compiled)), ("ran and wrote nothing", len(result.ran)), ("failed", len(result.failed)),
         ("held for the next pass", len(result.held))) if n)
-    _echo(f"Done: {done}." if done else "Done.")
+    if result.halted:  # a host or a plan's program its calls stopped for ends it with warnings, as at a terminal
+        _closing(["the warning above" if result.halted == 1 else f"the {result.halted} warnings above"])
+    else:
+        _echo(f"Done: {done}." if done else "Done.")
     if result.next:  # a first run that failed under serve: what to run, as serve --once ends on it
         _echo(f"next      {result.next}")
 
@@ -358,8 +361,8 @@ def _print_compiled(agent: str, article_id: str, compiled: Compiled, alone: bool
         _echo(f"warning  {key}: {line}")
     if did := counted(compiled.grounding):  # each score is kept on its run's line, as a pass keeps it
         _echo(f"grounding {key}: {did}")
-    if compiled.cleaned:  # each line of it is kept on its run's line, as a pass keeps it
-        _echo(f"cleaned  {key}: {made_safe(len(compiled.cleaned))}")
+    if compiled.lost:  # each line of what landing changed is kept on its run's line, as a pass keeps it
+        _echo(f"markup   {key}: {could_not_show(compiled.lost)}")
     if compiled.warning:
         _echo(f"warning  {compiled.warning}")
     if nothing or compiled.article is not None:
@@ -893,12 +896,17 @@ def _init_summary(done: Any, timezone: str | None) -> None:
               "placeholder from your email's domain.")
 @click.option("--preview-days", "preview_days", default=None, metavar="DAYS",
               help="How many days of data the first run previews. The default is 14.")
+@click.option("--provider", default="fireworks",
+              type=click.Choice(sorted(["fireworks", *(name for name, p in PROVIDERS.items() if p.large)])),
+              help="Run every job on one provider: an API key of anthropic, openai or fireworks (with typesafe), or "
+                   "a Claude or ChatGPT plan, as claude-code or codex, through the claude or codex program, with no "
+                   "key. The default is fireworks.")
 @click.option("--plain", is_flag=True, help="Ask on plain lines, one question at a time: no walk is drawn.")
 @_refusing
 def init(folder: Path | None, root: Path | None, template: str | None, extraction_usd: float | None,
          compilation_usd: float | None, no_cap: bool, timezone: str | None, domains: tuple[str, ...],
          your_name: str = "", email: str = "", org: str = "", preview_days: str | None = None,
-         plain: bool = False) -> None:
+         provider: str = "fireworks", plain: bool = False) -> None:
     """Create a workspace in FOLDER, or the current folder: settings, a local/ folder and the files source over it, an
     AGENTS.md for any agent working there, and a .gitignore. It is blank,
     with no agent, unless --template names one. It stores no key, and writes no client's config.
@@ -954,7 +962,7 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
     caps = [None if no_cap else DAILY_USD if usd is None else usd for usd in (extraction_usd, compilation_usd)]
     done = scaffold.init(target, template=template, extraction_usd=caps[0], compilation_usd=caps[1],
                          timezone=timezone, domains=domains, environ=os.environ,
-                         command=_own_command(), name=your_name, email=email, org=org)
+                         command=_own_command(), name=your_name, email=email, org=org, provider=provider)
     if days is not None:  # its first run begins now, with the days it previews, and serve --once carries it on
         from . import first_run
 
@@ -965,6 +973,11 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
         _labelled(f"check     {line}")
     for name in done.missing_keys:
         _labelled(_key_line(name))
+    if PROVIDERS[provider].program:
+        from .subscription import unready
+
+        for line in unready([ModelSpec(provider, "")]):
+            _labelled(f"plan      {line}")
     entry = done.mcp
     command = " ".join(shell_path(word) for word in [entry["command"], *entry["args"]])
     _echo("mcp       add the workspace to an MCP client. For Claude Code:")
@@ -1068,6 +1081,7 @@ def status(root: Path | None, as_json: bool) -> None:
         data = workspace.masked(data)
         zone, held_to, routes = zone_of(workspace.settings), workspace.ledger.caps, route_lines(workspace.settings)
         resets = workspace.ledger.day_ends(workspace.clock())
+        plan = {layer for layer in LAYERS if workspace.ledger.on_plan(workspace.clock(), layer)}
     data["refused"] = list(map(_masking(data["refused"], root), data["refused"]))
     if as_json:
         _print_json(data)
@@ -1158,9 +1172,14 @@ def status(root: Path | None, as_json: bool) -> None:
         click.echo("search    search.rerank is on, and with no decision model matching keeps its search order")
     shown = ["extraction", "compilation"] + (["evaluation"] if spent.get("evaluation") else []) + (
         ["rerank"] if rerank["on"] or spent.get("rerank") else [])  # evals when run, re-ranking when on
-    digits = spend_digits(spent["total"], [spent[layer] for layer in shown])
+    decided = spent["decisions"]  # each job's share that went to decision model calls, which count toward it
+    digits = max([spend_digits(spent["total"], [spent[layer] for layer in shown]),
+                  *(spend_digits(spent[layer], [usd, spent[layer] - usd]) for layer, usd in decided.items())])
+    # `decisions` holds Typesafe's and Rune's calls alone, never a plan's: a layer shows it or the plan's label
     layers = [f"{layer} {_money(spent[layer], digits)}" + (f" of {_money(caps[layer])}" if caps[layer] is not None
-                                                            else "") for layer in shown]
+                                                            else "")
+              + (f" (decisions {_money(decided[layer], digits)})" if layer in decided else f" ({INCLUDED})"
+                 if layer in plan else "") for layer in shown]
     _echo(f"spent     today {_money(spent['total'], digits)}: {', '.join(layers)}. Daily budgets reset at "
           f"{resets:%H:%M %Z}.")
     for name in data["missing_keys"]:
@@ -1174,6 +1193,8 @@ def status(root: Path | None, as_json: bool) -> None:
         _echo(f"notice    {line}")
     for name in data["missing_logins"]:
         _echo(f"login     sources/{name}.yaml needs a login, and none is kept: run cerebro connect {name}")
+    for line in data["plans"]:
+        _echo(f"plan      {line}")
     for line in data["refused"]:
         _echo(f"refused   {line}")
     for line in data["notices"]:
@@ -1203,7 +1224,7 @@ def _closing(checks: list[str]) -> None:
     `output.Printer`'s plain last line. It is written as every other line of `status` is, plain, so it carries no
     escape code and asks the terminal nothing."""
     n = len(checks) - 1
-    more = f" (and {n} more warning{'' if n == 1 else 's'} above)" if n > 0 else ""
+    more = f" (and {n} more above)" if n > 0 else ""
     _echo(f"[!] Done with warnings. Check: {checks[0]}{more}", err=True)
 
 
@@ -1791,7 +1812,8 @@ def compile(article: str | None, root: Path | None, dry_run: bool, approve_overa
             if article:
                 approved(preview.chosen(workspace, workspace.lookup, article))
             refused, report = _refused_files(workspace, lambda: preview.stale(workspace, article or ""), said=not article)
-        for line in preview.stale_lines(report):
+            estimate = preview.estimate_line(workspace, report)
+        for line in preview.stale_lines(report, estimate):
             _echo(line)
         _failed_runs(report.count("failed"), len(refused))
         return
@@ -1930,7 +1952,8 @@ def _by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Compiled,
             _echo(f"grounding {article}: {did}")
         if compiled.cleaned:  # each line of it kept on its run's line, as a pass keeps it
             keep_grounding(workspace.store, compiled.run, None, compiled.cleaned)
-            _echo(f"cleaned  {article}: {made_safe(len(compiled.cleaned))}")
+        if compiled.lost:
+            _echo(f"markup   {article}: {could_not_show(compiled.lost)}")
         if compiled.warning:
             _echo(f"warning  {compiled.warning}")
         return "written"
@@ -2197,11 +2220,14 @@ def _keys_alone(ctx: click.Context, root: Path, plain: bool) -> None:
     from . import guided, keys
     from .output import Printer
 
+    with open_workspace(root) as workspace:
+        kept = workspace.secrets.names() if workspace.secrets is not None else []
+        models = dict(workspace.models)
+    rows = keys.key_rows(models, kept, os.environ)
+    if not rows:
+        _echo(guided.NO_KEYS)
+        return
     if not _asking():
-        with open_workspace(root) as workspace:
-            kept = workspace.secrets.names() if workspace.secrets is not None else []
-            models = dict(workspace.models)
-        rows = keys.key_rows(models, kept, os.environ)
         for line in keys.table(rows):
             _echo(line)
         names = ", ".join(r.provider for r in rows)
@@ -2250,6 +2276,10 @@ def secrets_set(name: str, root: Path | None) -> None:
     _name_given(name)
     # A provider's key is kept under its id, so Fireworks typed by hand lands where the jobs look.
     name = next((provider for provider in PROVIDERS if provider.casefold() == name.casefold()), name)
+    if name in PROVIDERS and PROVIDERS[name].program:
+        raise click.ClickException(f"{name} runs on your {PROVIDERS[name].plan} plan, through the "
+                                   f"{PROVIDERS[name].program} program, and takes no key, so nothing was stored: "
+                                   f"{PROVIDERS[name].login}")
     with open_workspace(root) as workspace:
         if workspace.secrets is None:
             raise click.ClickException("settings.yaml has no id, so no secrets store is open: add a line such as id: "
@@ -3522,27 +3552,29 @@ def eval_command(suite: Path, root: Path | None, group: str, workers: int, no_mo
 
 # -- the first run's list -------------------------------------------------------------------------------------------
 
-def _screen(yes: bool, plain: bool) -> Callable[[Any], Any] | None:
-    """The screen a first run's list is shown on: with --yes it is printed and what it ticks approved; at a
-    terminal the checkbox list, or
-    with --plain the plain list and its accept line; off a terminal none, and the list waits. It sees the list and
-    gives the choices, and the engine applies them: it reads nothing of the workspace."""
+def _screen(approve_suggested: bool, plain: bool) -> Callable[[Any], Any] | None:
+    """The screen a first run's list is shown on: with --approve-suggested it is printed and what it ticks approved;
+    at a terminal the checkbox list, or with --plain the plain list and its accept line; off a terminal none, and the
+    list waits. It sees the list and gives the choices, and the engine applies them: it reads nothing of the
+    workspace."""
     from .first_run import Choices, lines
 
-    if not (yes or plain or _asking()):
+    if not (approve_suggested or plain or _asking()):
         return None
 
     def choose(pile: Any) -> Any:
-        if yes:
+        if approve_suggested:
             choices = Choices.starter(pile)
             for line in lines(pile):
                 _echo(line)
             if choices.accept and choices.leave:
-                _echo(f"approved  {len(choices.accept)} ticked, with --yes: the rest wait for cerebro review")
+                _echo(f"approved  {len(choices.accept)} suggested, with --approve-suggested: the rest wait for cerebro "
+                      "review")
             elif choices.accept:
-                _echo("approved  every proposed article, with --yes")
+                _echo("approved  every proposed article, with --approve-suggested")
             else:
-                _echo("approved  nothing with --yes: nothing was ticked: the rest wait for cerebro review")
+                _echo("approved  nothing with --approve-suggested: nothing was suggested: the rest wait for cerebro "
+                      "review")
             return choices
         if not plain and _asking():
             return _checklist(pile)
@@ -3569,7 +3601,7 @@ def _checklist(pile: Any) -> Any:
             pass
         else:
             if said := said_lines(pile):
-                for line in ["What the curators left out:", *(f"  {line}" for line in said)]:
+                for line in ["", "What the curators left out:", *(f"  {line}" for line in said)]:
                     _echo(line)
             return got
     for line in lines(pile):
@@ -3600,7 +3632,7 @@ def _accept_line(pile: Any) -> Any:
             click.echo("", err=True)
             return None
         answer = said.strip().lower()
-        if answer in ("a", "accept"):  # what the plain list ticks, as Enter and --yes take them
+        if answer in ("a", "accept"):  # what the plain list ticks, as Enter and --approve-suggested take them
             return Choices.starter(pile)
         if answer in ("q", "quit"):
             return None
@@ -3705,15 +3737,17 @@ def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[
     waiting = list(getattr(out, "after", ()))  # how many rows of the list wait
     after = [*already, *waiting]  # said after the summary
     out.result.warnings += out.lines
-    if screen is not None:  # on a terminal the last line is last: what waits is to check first, which it names
+    if screen is not None:  # on a terminal the last line is last
         out.result.notices += already
-        out.result.warnings[:0] = waiting
         after = []
     agents = workspace.agents if workspace is not None else ()
     fails = _pass_fails(out.result, agents, admitted=sum(len(applied.accepted) for applied in out.applied))
-    if screen is not None:  # what waits is said once: by the last line, or above a last line that says it failed
-        _print_end(screen, _masked(out.result, root), fails, said=screen.lines_said | set([] if fails else waiting),
-                   ending=out.ending)
+    if screen is not None:  # what waits is said once: named by the last line, or above a last line that says it failed
+        if fails:
+            out.result.warnings[:0] = waiting
+        for line in [] if fails else waiting:
+            screen.p.check(line)
+        _print_end(screen, _masked(out.result, root), fails, said=screen.lines_said, ending=out.ending)
     else:
         _print(_masked(out.result, root))
     for line in [*after, *(out.ending if screen is None else [])]:  # after the summary
@@ -3727,8 +3761,8 @@ def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[
 @main.command()
 @_root_option
 @click.option("--once", is_flag=True, help="Run one pass, then exit.")
-@click.option("--yes", is_flag=True, help="With --once, on a first run, approve what its list ticks, and ask "
-              "nothing: the rest wait for cerebro review.")
+@click.option("--approve-suggested", is_flag=True, help="With --once, on a first run, approve the articles Cerebro "
+              "suggests, and ask nothing. The rest wait for cerebro review.")
 @click.option("--plain", is_flag=True, help="Print plain lines with no redraw: a pass's progress as a line per step, "
               "and a first run's list as plain lines that ask to accept or quit.")
 @click.option("--port", type=int, default=None, help="The MCP port. The default is settings.yaml's port, or 4747.")
@@ -3744,12 +3778,13 @@ def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[
                    "exactly. Repeat for more. The default is settings.yaml's serve: allowed_origins:, else none.")
 @_refusing
 def serve(root: Path | None, once: bool, port: int | None, host: str | None, allowed: tuple[str, ...],
-          origins: tuple[str, ...] = (), yes: bool = False, plain: bool = False, under_init: bool = False) -> None:
+          origins: tuple[str, ...] = (), approve_suggested: bool = False, plain: bool = False,
+          under_init: bool = False) -> None:
     """Run a pass, then serve the wiki over MCP on localhost. With --once, run one pass and exit.
 
     A new workspace's first pass proposes what the wiki should hold and writes nothing until you decide: with --once
-    at a terminal or with --plain it shows the list and asks, with --yes it approves what the list ticks,
-    and off a terminal the list waits for cerebro review. With --once, the exit status is 1 when a source could not be read,
+    at a terminal or with --plain it shows the list and asks, with --approve-suggested it approves the articles
+    Cerebro suggests, and off a terminal the list waits for cerebro review. With --once, the exit status is 1 when a source could not be read,
     or when something else failed and nothing landed: no article written, no run that ran, no fact stored or
     retracted, and no article the first run's approval admitted. It is 2 when the first run's list waits.
     """
@@ -3758,10 +3793,11 @@ def serve(root: Path | None, once: bool, port: int | None, host: str | None, all
         with open_workspace(root) as workspace, _masked_errors(workspace):
             if not under_init:  # init's run step goes on under the walk's summaries, which name the workspace
                 _echo(f"workspace {workspace.root}", cap=None)
-            _serve_once(workspace, yes, plain, under_init)
+            _serve_once(workspace, approve_suggested, plain, under_init)
         return
-    if yes:
-        raise click.ClickException("--yes acts on the first run's list only with --once: run cerebro serve --once --yes")
+    if approve_suggested:
+        raise click.ClickException("--approve-suggested acts on the first run's list only with --once: run cerebro "
+                                   "serve --once --approve-suggested")
     early = _settings_first(root)
     taken = [_port_first(early, host, port, allowed, origins)] if early is not None else []
     try:
@@ -3810,17 +3846,17 @@ def _masked_errors(workspace: Cerebro) -> Iterator[None]:
         sys.stderr = kept
 
 
-def _serve_once(workspace: Cerebro, yes: bool, plain: bool, under_init: bool = False) -> None:
+def _serve_once(workspace: Cerebro, approve_suggested: bool, plain: bool, under_init: bool = False) -> None:
     """`serve --once`: the first run's list, or one pass. A pass that fails with an error says so in one line, masked
     as every line is, and exits 1."""
     from . import first_run
 
-    asking = _asking() and not plain and not yes
+    asking = _asking() and not plain and not approve_suggested
     screen = _first_run_screen(workspace, plain)
     if screen is not None and under_init:  # a blank line under the Ready block sets the run apart
         screen.p.line("")
     told, failures = _first_failures(_echo if screen is None else screen.say)
-    choose, ask_more = _screen(yes, plain), _ask_more if asking else None
+    choose, ask_more = _screen(approve_suggested, plain), _ask_more if asking else None
     if screen is not None:  # a list or a question takes the screen once what is live there has gone
         choose = _settled(screen, choose)
         ask_more = _settled(screen, ask_more)
@@ -3895,8 +3931,7 @@ def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = fr
                ending: list[str] | None = None) -> None:
     """How a pass ends on a terminal: its region drawn a last time with
     what the pass warned of each article threaded under its row, then a table of what it did, then each line the
-    region did not show, each warning once on stderr, kept as what to check, and the last line, which names the
-    first of them. A first run's build says `ending` above the last line, which then names nothing next. What the
+    region did not show, each warning once on stderr, and the last line, which counts them. A first run's build says `ending` above the last line, which then names nothing next. What the
     region showed is not said again; off a terminal `_print` says every line."""
     from .output import _wrap
 
@@ -3925,17 +3960,18 @@ def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = fr
         p.line(f"held: {len(result.held)} agent run{'' if len(result.held) == 1 else 's'} · cerebro status")
     for line in result.stops:
         p.line(_wrap(line, 0, width))
-    # a warning no row threads is said on stderr, once, and every one is kept as what to
-    # check, so the last line names the first and counts the rest
+    # a warning no row threads is said on stderr, once, so the last line names the first by its path alone
     for line in warnings:
         if line not in threaded and line not in said:
             p.err_line("cerebro: warning: " + _wrap(line, 18, width))
-        p.check(line)
     for key, why in result.failed.items():
         line = f"{key}: {why}"
         if line not in threaded and key not in shown:
             p.err_line("cerebro: " + _wrap(line, 9, width))
-        p.check(line)
+    if named := [f"{key} failed" for key in result.failed] + [line.partition(": ")[0] for line in warnings]:
+        p.check(named[0])
+        p.said_above(len(named) - 1)
+    p.said_above(result.halted)  # a host or a plan's program its calls stopped for: said above, in the stop lines
     if ending:
         for line in ending:
             p.line(_wrap(line, 0, width))

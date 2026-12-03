@@ -590,6 +590,7 @@ def test_an_approved_run_asks_its_judges_nothing_past_the_cap_and_says_so(
     lines = ran.output.splitlines()
     assert ran.exit_code == 0 and judge.asked == [] and "wrote    things/a  articles/things/a.md" in lines, ran.output
     assert "grounding things/article on things/a: left 1 sentence unscored" in lines
+    assert "[^unscored-cap]: Not checked" in (space.root / "articles" / "things" / "a.md").read_text()
     assert [line for line in lines if line.startswith("note     past the daily compilation budget")], ran.output
 
 
@@ -735,8 +736,9 @@ def test_a_record_waiting_on_its_retry_list_and_listed_again_counts_once(tmp_pat
 
 
 def first_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, paid: bool) -> Any:
-    """A new workspace's first run with --yes: a curator admits one article, and the build waits for the cap. With
-    `paid`, the curator's own run is the call that reaches the cap; otherwise the cap was reached before it began."""
+    """A new workspace's first run with --approve-suggested: a curator admits one article, and the build waits for
+    the cap. With `paid`, the curator's own run is the call that reaches the cap; otherwise the cap was reached before
+    it began."""
     space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50, compilation_daily_usd: 50 }\n")
     (space.root / "agents" / "reports" / "weekly.md").unlink()
     (space.root / "agents" / "things").mkdir(parents=True)
@@ -763,7 +765,7 @@ def first_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, paid: bool) ->
     monkeypatch.setattr(space, "open", lambda folder=None: Cerebro(
         space.root, store=space.store, extraction=space.extraction, clock=space.clock, secrets=FakeSecrets(KEYS),
         connectors=[FakeConnector("things", list(space.things.records.values()))], agent_run=Run(write)))
-    return space.cli(monkeypatch, "serve", "--once", "--plain", "--yes")
+    return space.cli(monkeypatch, "serve", "--once", "--plain", "--approve-suggested")
 
 
 def test_a_first_run_the_cap_left_with_nothing_done_exits_1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

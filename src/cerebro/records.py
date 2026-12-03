@@ -564,12 +564,22 @@ def retract(store: Store, extraction: Extraction | None, caller: Caller, id: str
     try:
         withdrew, stands = _take_back(store, extraction, row)
     except Exception as error:
-        if _proposal(store, row.id) is None:  # nothing was filed, so the error says it all
-            raise
-        raise CerebroError(f"retract: {id} is retracted, but withdrawing what it gave stopped partway: {error}. "
-                           f"Retract {id} again to withdraw the rest.") from error
+        if _proposal(store, row.id) is not None:
+            raise CerebroError(_partway(id, row.kind, error)) from error
+        if what == "fact" and not isinstance(error, NothingStands):  # the facts layer's own error: nothing was filed
+            raise CerebroError(f"retract: {id} still stands: withdrawing it failed ({error}). Retract it "
+                               "again.") from error
+        raise
     propose(store, replace(row, applied={"at": at, "withdrew": withdrew}))
     return RetractResult(id, withdrew, row.kind, row.id, stands)
+
+
+def _partway(id: str, kind: str, error: BaseException) -> str:
+    """What a caller is told of a retract that is filed but whose take-back stopped, which the next pass finishes."""
+    if kind == "fact.retract":
+        return f"retract: {id} is retracted, but withdrawing it failed ({error}). The next pass withdraws it."
+    return f"retract: {id} is retracted, but withdrawing what it gave stopped partway ({error}). The next pass " \
+           "withdraws the rest."
 
 
 def finish_retracts(store: Store, extraction: Extraction, at: str) -> tuple[dict[str, list[str]], dict[str, str]]:
@@ -1452,9 +1462,8 @@ def _released(store: Store, held: _HeldFacts | None) -> None:
     """`_release` for a tell, which says so when a fact stayed, as `retract` does."""
     kept = _release(store, held) if held is not None else {}
     for fact, error in kept.items():
-        id = next((r.target for r in held.rows if fact in r.applied.get("withdrew", [])), fact)  # type: ignore[union-attr]
-        raise CerebroError(f"retract: {id} is retracted, but withdrawing what it gave stopped partway: {error}. "
-                           f"Retract {id} again to withdraw the rest.") from error
+        row = next(r for r in held.rows if fact in r.applied.get("withdrew", []))  # type: ignore[union-attr]
+        raise CerebroError(_partway(row.target, row.kind, error)) from error
 
 
 def _fault(store: Store, caller: Caller, id: str, row: Proposal | None, root: Path | None,
@@ -1588,8 +1597,8 @@ def _land(store: Store, extraction: Extraction | None, caller: Caller, entries: 
                   next(iter(result.notes)))
         said = result.notes[by].replace(f", {fact}", "").replace(f"Withdrew {fact}, ", "Withdrew ")
         result.notes[by] = said.replace(f" Withdrew {fact}.", "") + (
-            f" The facts layer kept {fact}: {error}. So {fact} still stands, though {by} is accepted: deciding "
-            f"{by} again changes nothing, and the retract tool takes {fact} back.")
+            f" Withdrawing {fact} failed ({error}), so it still stands, though {by} is accepted: the next pass "
+            "withdraws it.")
     return result
 
 

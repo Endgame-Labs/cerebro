@@ -453,6 +453,9 @@ def frontmatter(given: Any) -> dict[str, Any]:
             raise CurateError('frontmatter identity maps each key to its values, as {"domain": ["alder.example"]}')
         keys: dict[str, list[str]] = {}
         for name, values in given["identity"].items():
+            if isinstance(values, dict) or any(v is None or isinstance(v, (list, dict)) for v in _listed(values)):
+                raise CurateError(f"frontmatter identity {name} takes one value or a list of values, and got {values!r}: "
+                                  'give its values as {"domain": ["alder.example"]}')
             held = keys.setdefault(str(name).strip(), [])
             held += [v for v in (str(v).strip() for v in _listed(values)) if v and v not in held]
         out["identity"] = keys

@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from cerebro.fakes import FakeDecider
+from cerebro.judge import JUDGE_QUESTIONS, JUDGE_SCHEMA, JudgeDecider
 from cerebro.models import (
     DEFAULTS,
     Choice,
@@ -63,8 +64,7 @@ def test_the_default_models_are_named_to_the_version_and_the_decision_one_has_a_
     ("extraction", {"provider": "fireworks"}, "models.extraction needs a provider and a model"),
     ("extraction", {"provider": "fireworkz", "model": "x"}, "models.extraction.provider is 'fireworkz'"),
     ("compilation", {"provider": "typesafe", "model": "jev-latest"}, "models.compilation.provider is typesafe"),
-    ("extraction", {"provider": "anthropic", "model": "claude"}, "does not run extraction: use fireworks or openai"),
-    ("decision", {"provider": "openai", "model": "gpt-5"}, "use fireworks or typesafe"),
+    ("extraction", {"provider": "typesafe", "model": "jev"}, "models.extraction.provider is typesafe, which does not run"),
     ("decision", {"provider": "fireworks", "model": "glm-5p3"}, "models.decision.model is 'glm-5p3'"),
     ("compilation", {"provider": "openai", "model": "gpt-5", "effort": "huge"}, "models.compilation.effort"),
     ("compilation", {"provider": "openai", "model": "gpt-5", "temp": 1}, "has 'temp'"),
@@ -78,8 +78,11 @@ def test_a_bad_models_entry_is_refused_with_one_line_that_names_its_key(job: str
 
 
 def test_a_models_block_must_name_every_job_by_its_present_name() -> None:
+    with pytest.raises(ModelSettingsError, match="models.compilation is missing"):
+        read_models({"models": {k: v for k, v in TODAY["models"].items() if k != "compilation"}})
+    fireworks = {**TODAY["models"], "compilation": {"provider": "fireworks", "model": "glm-5p3"}}
     with pytest.raises(ModelSettingsError, match="models.decision is missing"):
-        read_models({"models": {k: v for k, v in TODAY["models"].items() if k != "decision"}})
+        read_models({"models": {k: v for k, v in fireworks.items() if k != "decision"}})
     with pytest.raises(ModelSettingsError, match="models.write is not a job"):
         read_models({"models": {**TODAY["models"], "write": TODAY["models"]["compilation"]}})
 
@@ -325,3 +328,122 @@ def test_every_listed_model_has_its_own_price_and_an_unknown_one_has_none() -> N
             assert price_of(provider, "no-such-model") is None
     assert price_of("fireworks", "glm-5p3-flash") != price_of("fireworks", "glm-5p3")
     assert price_of("openai", "accounts/fireworks/models/glm-5p3") is None  # the provider is part of the key
+
+
+def test_a_missing_decision_model_is_refused_with_the_compilation_providers_small_model_as_the_fix() -> None:
+    with pytest.raises(ModelSettingsError, match=r"write decision: \{ provider: anthropic, model: claude-haiku-5-5 \}"):
+        read_models({"models": {k: v for k, v in TODAY["models"].items() if k != "decision"}})
+
+
+def test_a_subscriptions_call_is_priced_as_the_same_model_on_its_api() -> None:
+    assert price_of("claude-code", "claude-opus-5-5") == price_of("anthropic", "claude-opus-5-5") is not None
+    assert price_of("codex", "gpt-6-luna") == price_of("openai", "gpt-6-luna") is not None
+
+
+class Judged:
+    """Stands in for a `run.Rewriter` as a judge's: each request answered by `answer`, its questions read as sent."""
+
+    def __init__(self, answer: Any):
+        self.answer, self.asked = answer, []
+
+    def rewrite(self, system: str, request: str, schema: Any = None) -> tuple[str, TokenCount]:
+        self.asked.append(json.loads(request))
+        return json.dumps(self.answer(self.asked[-1]["questions"])), TokenCount(10, 2)
+
+
+def test_the_judge_asks_many_questions_by_short_ids_in_few_requests_and_reads_each_answer_as_the_decision_api_gives_it(
+        ) -> None:
+    judged = Judged(lambda asked: {"answers": [
+        {"id": q["id"], "probabilities": [3, 1] if len(q["options"]) == 2 else [0.1, 0.2, 0.7]} for q in asked]})
+    questions: dict[str, Any] = {f"q{n}": YesNo(f"Is {n} said?") for n in range(JUDGE_QUESTIONS + 1)}
+    questions["tone"] = Choice.of("Which tone?", {"good": "Good news", "bad": "Bad news", "flat": "Neither"})
+    questions["term"] = Score.of("How long?", ["short", "middling", "long"])
+    decision = JudgeDecider(ModelSpec("claude-code", "claude-haiku-5-5"), judged).decide({"note": "x"}, questions)
+    assert [[q["id"] for q in request["questions"]][:2] for request in judged.asked] == [["q1", "q2"], ["q1", "q2"]]
+    assert decision.usage == TokenCount(20, 4)
+    assert decision.answers["q0"].yes == 0.75
+    assert decision.answers["tone"].choice == "flat" and decision.answers["tone"].confidence == pytest.approx(0.7)
+    assert decision.answers["term"].score == pytest.approx(1.6)
+
+
+def _replying(reply: Any) -> Any:
+    from cerebro.run import RewriteFailed
+    from cerebro.subscription import PlanLimited
+
+    class Replying:
+        def rewrite(self, system: str, request: str, schema: Any = None) -> tuple[str, TokenCount]:
+            if reply == "limit":
+                raise PlanLimited("You've hit your limit · resets 5pm")
+            if reply == "failed":
+                raise RewriteFailed("the decision call failed: no reply")
+            return reply, TokenCount(10, 2)
+
+    return Replying()
+
+
+@pytest.mark.parametrize(("reply", "said"), [
+    ('{"answers": [{"id": "q1", "probabilities": [1]}]}', "no probability for each option of q1"),
+    ('{"answers": [{"id": "q1", "probabilities": [1e308, 1e308]}]}', "no probability for each option of q1"),
+    ("not json", "not JSON"),
+    ("[]", "no answers"),
+    ("{}", "no answers"),
+    ('{"answers": 3}', "no answers"),
+    ("failed", "did not judge: the decision call failed"),
+    ("limit", "did not judge: Claude Code said: You've hit your limit"),
+])
+def test_the_judge_refuses_a_reply_it_cannot_read_or_a_call_that_failed_as_the_decision_api_does(
+        reply: str, said: str) -> None:
+    from cerebro.models import DecisionUnread
+
+    with pytest.raises(DecisionError, match=said) as refused:
+        JudgeDecider(ModelSpec("openai", "gpt-6-luna"), _replying(reply)).decide("a note", {"said": YesNo("Is it?")})
+    assert isinstance(refused.value, DecisionUnread) == (reply not in ("failed", "limit"))  # asked again once
+
+
+def test_under_a_cap_each_judge_request_is_checked_before_it_starts_and_counted_as_it_returns() -> None:
+    from cerebro.models import TRIES
+
+    told: list[Any] = []
+
+    class Told:
+        def again(self) -> None:
+            told.append("checked")
+
+        def spent(self, tokens: TokenCount) -> None:
+            told.append(tokens.input_tokens)
+
+    questions: dict[str, Any] = {f"k{n}": YesNo(f"Is {n} said?") for n in range(JUDGE_QUESTIONS + 1)}
+    answered = Judged(lambda asked: {"answers": [{"id": q["id"], "probabilities": [1, 0]} for q in asked]})
+    second_fails = Judged(lambda asked: {"answers": []} if len(asked) == 1 else {"answers": [
+        {"id": q["id"], "probabilities": [1, 0]} for q in asked]})
+    token = TRIES.set(Told())
+    try:
+        decision = JudgeDecider(ModelSpec("openai", "gpt-6-luna"), answered).decide("a note", questions)
+        assert told == ["checked", 10, "checked", 10] and decision.usage == TokenCount()  # nothing left to count again
+        told.clear()
+        with pytest.raises(DecisionError, match="no probability"):
+            JudgeDecider(ModelSpec("openai", "gpt-6-luna"), second_fails).decide("a note", questions)
+        assert told == ["checked", 10, "checked", 10]  # what each request spent stands, though the decision failed
+    finally:
+        TRIES.reset(token)
+
+
+def test_a_judge_through_an_api_holds_its_reply_to_the_schema_with_the_providers_structured_output(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    import pydantic_ai.direct
+    from pydantic_ai.messages import ModelResponse, TextPart
+
+    from cerebro.run import rewriter
+
+    sent: list[Any] = []
+
+    def request(model: Any, messages: Any, *, model_request_parameters: Any = None, **_: Any) -> Any:
+        sent.append(model_request_parameters)
+        return ModelResponse(parts=[TextPart('{"answers": [{"id": "q1", "probabilities": [0.8, 0.2]}]}')])
+
+    monkeypatch.setattr(pydantic_ai.direct, "model_request_sync", request)
+    spec = ModelSpec("openai", "gpt-6-luna", job="decision")
+    judge = JudgeDecider(spec, rewriter(spec, what="decision", key=lambda provider: "k-test"))
+    assert judge.decide("a note", {"said": YesNo("Is it said?")}).answers["said"].yes == pytest.approx(0.8)
+    [held] = sent
+    assert held.output_mode == "native" and held.output_object.json_schema == JUDGE_SCHEMA

@@ -88,6 +88,16 @@ Each line under `evidence:` gathers one thing, in order. The agent cites what it
 | `- sql: { source: warehouse, query: "select kind, count(*) as total from things group by kind" }` | Rows from a [database source](sources.md#query-a-database) |
 | `- script: { run: scripts/usage.py }` | What a script in the workspace prints, in at most 60 seconds. Give it a `#!` first line and run `chmod +x` on it. |
 
+A script reads the article it gathers for as one JSON object on its standard input, such as `{"article": "things/mast", "title": "Mast", "keys": {"project": ["Mast"]}}`. So it can print just that article's evidence. It reads `{}` when it runs for no article, as a curator's line does.
+
+```python
+#!/usr/bin/env python3
+import json, sys
+
+article = json.load(sys.stdin)
+print(f"Usage for {article.get('title', 'the workspace')}: 4 seats.")
+```
+
 Cerebro reads a record into facts when its source reads it unasked, by the source's `ingest:`, or when a facts line of any agent file reaches it, a curator's too. A line reaches the records of its `source:` in its `window:` that hold what its `about:` names. Until then a record waits unread, as [Sources](sources.md) says. A curator finds other records with `fetch`, where its file says, and gives an article the keys of what it is about.
 
 An `articles` line can take these options, each on a line under it:
@@ -196,7 +206,7 @@ heartbeat: [manual]   # try it with agents run, then set [change, daily] once it
 Decide which articles projects holds. Read what your evidence says, ask
 the workspace's sources with fetch where one answers questions, admit what belongs
 with a one-line reason, and archive or merge where one is called for. Admit at most 25 a run. When a name has several candidates and nothing
-gives a clear winner, say so in your last line instead of guessing.
+gives a clear winner, leave it out with that reason instead of guessing.
 ```
 
 - **Every curator** can add an article with `admit`, change it with `edit`, take one out with `archive`, say two are one thing with `merge`, and say one is several with `split`. It asks a source a question with `fetch` where one answers, and turns down a proposal waiting on its collection with `reject`, giving a reason its proposer reads. Each act can name another collection: it waits there as a proposal, for that collection's curator or for you. `cerebro review` counts these in one line instead of listing them, and you can still decide one by its id.
@@ -324,7 +334,17 @@ The floor is 0.6. Set `min_grounding` in an agent's frontmatter to change it for
 min_grounding: 0.8   # this agent's sentences are marked under 0.8
 ```
 
-The run counts what it marked, as `grounding projects/atlas: marked 1 sentence not fully backed`. Each sentence's score and why stay on its run's row of the `agent-runs` log, up to 16,000 characters a run, and a last line counts the rest. `cerebro tools query --json '{"from": "agent-runs", "run": "run_4f2a9c1e7b3d"}'` reads them. With no decision model, no sentence is scored or marked, and the run says how many it left unscored.
+The run counts what it marked, as `grounding projects/atlas: marked 1 sentence not fully backed`. Each sentence's score and why stay on its run's row of the `agent-runs` log, up to 16,000 characters a run, and a last line counts the rest. `cerebro tools query --json '{"from": "agent-runs", "run": "run_4f2a9c1e7b3d"}'` reads them.
+
+A sentence grounding could not score lands with a footnote that says why and what to do. Past the daily compilation budget, for example:
+
+```text
+Atlas moves to spring [^fact_01m7p4qga4pxpjkgvf].[^unscored-cap]
+
+[^unscored-cap]: Not checked against its facts: the daily compilation budget was spent. Once it resets at midnight, or once you raise `budget.compilation_daily_usd`, run `cerebro agents run projects/article projects/atlas`.
+```
+
+The other footnotes are `[^unscored-no-model]` when the decision model has no key, `[^unscored-failed]` when its call failed, `[^unscored-too-long]` when a sentence with its facts is more than the decision model reads at once, and `[^unscored-no-answer]` when it gave no score. Each says what to do. A heading is never scored or marked. The run says how many it left unscored.
 
 ## Kinds of fact
 

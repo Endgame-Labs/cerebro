@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import threading
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -62,7 +63,8 @@ def workspace(tmp_path: Path, agents: dict[str, str], run: AgentRun) -> Cerebro:
         (tmp_path / "agents" / path).write_text(f"---\nevidence:\n{evidence}---\n\n# Output\n\n## Summary\n")
     notes = FakeConnector("notes", [Record(id="n0", source="notes", revision="1", at="2026-11-17T08:00:00Z",
                                            body="The first note.", keys={"topic": ["a"]})])
-    return Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), connectors=[notes], agent_run=run)
+    return Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction(), connectors=[notes], agent_run=run,
+                   clock=lambda: datetime(2026, 11, 18, 9, tzinfo=UTC))  # a day after the note
 
 
 def ends_before_begins(order: list[str], first: str, then: str) -> bool:

@@ -441,6 +441,7 @@ def _commands(st: Styles, s: str) -> str:
 class _State:
     next: str = ""
     checks: list[str] = field(default_factory=list)
+    above: int = 0  # warnings said above, which the last line counts and does not name
 
 
 class Printer:
@@ -621,11 +622,11 @@ class Printer:
         return lead + head + _commands(st, rest)
 
     def warn(self, s: str) -> None:
-        """Print "warning: " and s on stderr, and keep s as what to check, so the command ends done with warnings."""
+        """Print "warning: " and s on stderr, and count it, so the command ends done with warnings."""
         with self._lock:
             word = self.st.paint("strong_warning", _WARNING_WORD) if self.styled_err else _WARNING_WORD
             self._write(self.err, word + " " + (_commands(self.st, s) if self.styled_err else s) + "\n")
-            self._state.checks.append(s)
+            self._state.above += 1
 
     # -- pieces
 
@@ -752,6 +753,10 @@ class Printer:
         """Keep s as something to check without printing it, so the command ends done with warnings."""
         self._state.checks.append(s)
 
+    def said_above(self, n: int) -> None:
+        """Count n warnings said above, so the command ends done with warnings and names none of them again."""
+        self._state.above += n
+
     def last_line(self, *, failed: bool = False, run: str = "") -> str:
         """The command's last line: done and what's next, done with warnings and what to check, or failed and the
         one command to run. It is styled when stderr takes escape codes."""
@@ -765,10 +770,12 @@ class Printer:
             run = " ".join(part.strip() for part in run.split("\n") if part.strip())
             line = state(Mark.FAILED, "Failed.")
             return line + " " + st.paint("hint", "Run:") + " " + st.paint("key", run) if run else line
-        if self._state.checks:
-            check = _commands(st, " ".join(self._state.checks[0].split("\n")))
-            if (n := len(self._state.checks) - 1) > 0:
-                check += st.paint("muted", f" (and {n} more warning{'' if n == 1 else 's'} above)")
+        checks, above = self._state.checks, self._state.above
+        if checks or above:
+            check = _commands(st, " ".join(checks[0].split("\n"))) if checks else \
+                "the warning above" if above == 1 else f"the {above} warnings above"
+            if checks and (n := len(checks) - 1 + above) > 0:
+                check += st.paint("muted", f" (and {n} more above)")
             return state(Mark.WARNING, "Done with warnings.") + " " + st.paint("hint", "Check:") + " " + check
         line = state(Mark.DONE, "Done.")
         if self._state.next:

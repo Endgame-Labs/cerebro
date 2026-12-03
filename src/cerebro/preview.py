@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import first_run, prompts
 from .agent import Agent, refusal_of
-from .budget import BudgetSpent, UnpricedModel, waits_for
+from .budget import BudgetSpent, Priced, UnpricedModel, run_estimate, waits_for
 from .clock import stamp
 from .compile import (
     DRAFTS,
@@ -69,8 +69,8 @@ from .errors import CerebroError
 from .evidence import DecisionKeepJudge, Evidence, Finished, Item, KeepScores, Launch, digest, gather
 from .facts import Extracted
 from .held import BUILDING
-from .models import PROVIDERS
-from .run import DECIDE_NOTE, NOTHING, _Room, hand_in, instructions, opening
+from .models import INCLUDED, PROVIDERS
+from .run import DECIDE_NOTE, LEFT_OUT, NOTHING, _Room, hand_in, instructions, opening
 from .runner import (
     COOLING,
     LeaseHeld,
@@ -272,8 +272,8 @@ class _Reading:
         self.ranked = False
         self.lookup.rerank = self._unranked if workspace.lookup.rerank is not None else None
         self.lookup.index = SQLiteIndex(self.store if isinstance(self.store, SQLiteStore) else None)
-        decision = workspace.models.get("decision")  # a pass with its key judges a keep line; one with none reads it whole
-        judged = workspace.decider is not None or decision is not None and bool(PROVIDERS[decision.provider].decision_url)
+        decision = workspace.models["decision"]  # a pass with its key judges a keep line; one with none reads it whole
+        judged = workspace.decider is not None or bool(PROVIDERS[decision.provider].decision_url)
         self.judge = _Unjudged(self.store, workspace.clock, decision, workspace.root) if judged else None
         kinds = [kind for app in workspace.apps for kind in app.kinds]
         self.handle = Workspace(self.lookup, self.store, kinds, workspace.clock, mask=workspace.mask_every)
@@ -423,7 +423,7 @@ def _show(workspace: Cerebro, agent: Agent, named: str) -> Shown:
 def _sent(workspace: Cerebro, reading: _Reading, agent: Agent, evidence: list[Evidence], tools: list[Callable[..., Any]],
           read: str, writes: bool = True) -> Shown:
     mask = workspace.mask_every()
-    names = [getattr(t, "__name__", "") for t in tools] + ([hand_in(agent), NOTHING] if writes else [])
+    names = [getattr(t, "__name__", "") for t in tools] + ([hand_in(agent), NOTHING] if writes else [LEFT_OUT])
     text = opening(agent, evidence, workspace.clock().astimezone(workspace.zone), workspace.root)
     told = instructions(agent, workspace.root)
     room = _Room(agent.budget.tokens_per_run, told + text, agent.budget.tool_calls, deciding=not writes)
@@ -904,9 +904,31 @@ def _rows_of(reading: _Reading, out: Stale, agent: Agent, articles: list[str], w
                 out.rows.append(replace(row, why=mask(row.why)))
 
 
-def stale_lines(report: Stale) -> list[str]:
+def estimate_line(workspace: Cerebro, report: Stale) -> str:
+    """What the stale runs of `report` are estimated to cost, as `budget.run_estimate` prices each: what the agent's
+    last run spent, else a guess. Runs whose writing and checks are all on a plan are priced at what the same tokens
+    cost on its API, labelled as included in the plan. Empty when nothing is stale."""
+    agents = {a.id: a for a in workspace.agents}
+    runs = [agents[row.agent] for row in report.rows if row.status == "stale" and row.agent in agents]
+    if not runs:
+        return ""
+    priced, plans = Priced(), 0
+    for agent in runs:
+        model = workspace.model_of(agent)
+        priced = priced + run_estimate(workspace.store, agent.id, model, first_run._own_budget(agent))
+        plans += bool(PROVIDERS[model.provider].program)
+    counted = f"{len(runs)} run" + ("" if len(runs) == 1 else "s")
+    if priced.unpriced:
+        return f"estimate  compilation of {counted}: not known, since {priced.unpriced[0]} has no list price"
+    guess = ", a guess until a run has spent" if priced.guessed else ""
+    checks = PROVIDERS[workspace.models["decision"].provider].program  # what grounding's checks of each run spend
+    plan = f" ({INCLUDED})" if plans == len(runs) and checks else ""
+    return f"estimate  compilation of {counted} about ${priced.usd:.2f}{plan}{guess}"
+
+
+def stale_lines(report: Stale, estimate: str = "") -> list[str]:
     """What `compile --dry-run` prints after its first lines, which say what it stands for and each agent file that
-    did not load: a line for each run that is not fresh, its columns aligned, then what it
+    did not load: a line for each run that is not fresh, its columns aligned, `estimate`, then what it
     counts. Fresh runs are counted, not listed. A dry run of the next pass ends saying the sources were not read,
     which a pass reads first."""
     if report.first == FIRST_WAITS:
@@ -921,6 +943,7 @@ def stale_lines(report: Stale) -> list[str]:
                    if (n := report.count(status)))
     held += f", {len(report.refused)} refused" if report.refused else ""
     lines += [f"{shown(id)} is archived, left alone" for id in report.archived]
+    lines += [estimate] if estimate else []
     if not stale_ and not failed and not report.refused:
         runs = f"{report.fresh} agent run" + ("" if report.fresh == 1 else "s")
         lines.append(f"Nothing stale: {runs} fresh{held}. {DRY_END}")

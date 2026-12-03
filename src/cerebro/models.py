@@ -12,7 +12,8 @@ refuses a call on one while a cap is set, since it would count $0 toward the cap
 
 Decision models answer narrow questions with numbers, not prose, through their own API: Rune on Fireworks and JEV
 on Typesafe. They stay on this module's own client. `Decider` is the seam, with three kinds of question: a yes or
-no, one choice among several, and a score on ordered levels. `HttpDecider` is the real client.
+no, one choice among several, and a score on ordered levels. `HttpDecider` is their client. On any other provider a
+small general model is the judge (see `judge`).
 """
 
 from __future__ import annotations
@@ -36,11 +37,11 @@ if TYPE_CHECKING:
     from .gateway import Route
 
 __all__ = [
-    "DECISION_MAX_BYTES", "DEFAULTS", "EFFORTS", "ENTRY_KEYS", "JOBS", "PRICES", "PROVIDERS", "RETRIES",
+    "DECISION_MAX_BYTES", "DEFAULTS", "EFFORTS", "ENTRY_KEYS", "INCLUDED", "JOBS", "PRICES", "PROVIDERS", "RETRIES",
     "RUNE_MAX_QUESTIONS", "SETTINGS_KEYS", "TRIES", "WAIT_MOST", "Answer", "Choice", "Decider", "Decision",
-    "DecisionError", "DecisionTooLarge", "HttpDecider", "ModelSettingsError", "ModelSpec", "Price", "Provider",
-    "Question", "Score", "TokenCount", "Tokens", "Tried", "YesNo", "advice_for", "cost", "price_of", "read_model",
-    "read_models", "wire_id",
+    "DecisionError", "DecisionTooLarge", "DecisionUnread", "HttpDecider", "ModelSettingsError", "ModelSpec", "Price",
+    "Provider", "Question", "Score", "TokenCount", "Tokens", "Tried", "YesNo", "advice_for", "cost", "price_of",
+    "read_model", "read_models", "setup", "wire_id",
 ]
 
 JOBS = ("extraction", "decision", "compilation")
@@ -59,6 +60,11 @@ class DecisionError(CerebroError, RuntimeError):
     """A decision call failed, or the decision model's answer does not fit its questions."""
 
 
+class DecisionUnread(DecisionError):
+    """A decision model's reply came back and could not be read as answers to its questions: asking again may get
+    one that can be."""
+
+
 class DecisionTooLarge(DecisionError):
     """A decision asks more than its model takes in one request. Split it and ask again."""
 
@@ -70,7 +76,11 @@ class DecisionTooLarge(DecisionError):
 class Provider:
     """A provider: its name, the URL of its decision API if it has one, the environment variable that may hold its
     key, the jobs it can run, and the page where a person makes its key. Its key is kept in the secrets store under
-    its name."""
+    its name. `small` and `large` are the models a workspace on this provider alone runs, `small` judging where there
+    is no decision API. A provider with a `program` runs each call through that program, signed in on the person's
+    `plan`, with no key and no such page: `login` says how to sign it in, `places` are where its installers put it,
+    `kept` is what of the environment it reads of its own, and its calls are priced as `priced_as` prices the same
+    model (see `subscription`). `at_once` is how many of its calls run at once."""
 
     name: str
     label: str
@@ -78,25 +88,52 @@ class Provider:
     jobs: tuple[str, ...]
     keys_url: str
     decision_url: str = ""
+    small: str = ""
+    large: str = ""
+    program: str = ""
+    plan: str = ""
+    login: str = ""
+    places: tuple[str, ...] = ()
+    kept: tuple[str, ...] = ()
+    priced_as: str = ""
+    at_once: int = 16
 
 
 PROVIDERS: dict[str, Provider] = {
     "fireworks": Provider("fireworks", "Fireworks", "FIREWORKS_API_KEY", JOBS,
                           "https://app.fireworks.ai/settings/users/api-keys",
                           "https://api.fireworks.ai/inference/v1/systemone"),
-    "openai": Provider("openai", "OpenAI", "OPENAI_API_KEY", ("extraction", "compilation"),
-                       "https://platform.openai.com/api-keys"),
-    # extraction runs through Factoid, which has no Anthropic provider
-    "anthropic": Provider("anthropic", "Anthropic", "ANTHROPIC_API_KEY", ("compilation",),
-                          "https://platform.claude.com/settings/keys"),
+    "openai": Provider("openai", "OpenAI", "OPENAI_API_KEY", JOBS, "https://platform.openai.com/api-keys",
+                       small="gpt-6-luna", large="gpt-6-sol"),
+    "anthropic": Provider("anthropic", "Anthropic", "ANTHROPIC_API_KEY", JOBS, "https://platform.claude.com/settings/keys",
+                          small="claude-haiku-5-5", large="claude-opus-5-5"),
     "typesafe": Provider("typesafe", "Typesafe", "TYPESAFE_API_KEY", ("decision",), "https://console.typesafe.ai/keys",
                          "https://api.typesafe.ai/v1/systemone"),
+    # a plan's program: more calls at once only meet the plan's rate limit sooner
+    "claude-code": Provider("claude-code", "Claude Code", "", JOBS, "", small="claude-haiku-5-5",
+                            large="claude-opus-5-5", program="claude", plan="Claude",
+                            login="run claude, then /login, once",
+                            places=("~/.local/bin", "~/.claude/local", "/opt/homebrew/bin", "/usr/local/bin"),
+                            kept=("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"), priced_as="anthropic", at_once=4),
+    "codex": Provider("codex", "Codex", "", JOBS, "", small="gpt-6-luna", large="gpt-6-sol", program="codex",
+                      plan="ChatGPT", login="run codex login, once", places=("/opt/homebrew/bin", "/usr/local/bin"),
+                      kept=("CODEX_HOME",), priced_as="openai", at_once=4),
 }
+
+
+INCLUDED = "included in plan"  # what a plan's dollars say beside them: the plan pays, and the caps still count them
 
 
 def _is_rune(model: str) -> bool:
     name = model.rsplit("/", 1)[-1]
     return name == "rune" or name.startswith("rune-")
+
+
+def decides(provider: str, model: str) -> bool:
+    """Whether a model is a decision model: one of a provider that runs decisions alone, or Rune on Fireworks, by
+    its short name or its router's full id."""
+    return provider in PROVIDERS and PROVIDERS[provider].jobs == ("decision",) or provider == "fireworks" and (
+        "/" not in model or "/routers/" in model) and _is_rune(model)
 
 
 def wire_id(provider: str, model: str) -> str:
@@ -150,6 +187,15 @@ DEFAULTS: dict[str, ModelSpec] = {
 }
 
 
+
+def setup(provider: str) -> dict[str, ModelSpec]:
+    """The models `init --provider` writes: `DEFAULTS` on Fireworks, else the provider's `small` and `large`."""
+    small, large = PROVIDERS[provider].small, PROVIDERS[provider].large
+    return DEFAULTS if provider == "fireworks" else {"extraction": ModelSpec(provider, small, "", "extraction"),
+                                                     "decision": ModelSpec(provider, small, "", "decision"),
+                                                     "compilation": ModelSpec(provider, large, "high", "compilation")}
+
+
 def read_model(entry: Any, where: str, job: str = "compilation") -> ModelSpec:
     """Check one entry, `{ provider, model, effort, retries }`, for `job`. `where` names it in the refusal, such as
     `settings.yaml models.decision` or `agents/things/article.md model`."""
@@ -169,8 +215,7 @@ def read_model(entry: Any, where: str, job: str = "compilation") -> ModelSpec:
     if job not in PROVIDERS[provider].jobs:
         can = [p for p, v in PROVIDERS.items() if job in v.jobs]
         raise ModelSettingsError(f"{where}.provider is {provider}, which does not run {job}: use {' or '.join(can)}")
-    if job == "decision" and provider == "fireworks" and not (
-            "/" not in model and _is_rune(model) or "/routers/" in model and _is_rune(model)):
+    if job == "decision" and provider == "fireworks" and not decides(provider, model):
         raise ModelSettingsError(f"{where}.model is {model!r}, which is not Rune, the decision model Fireworks serves: "
                                  "use rune, rune-<suffix>, or a full id ending /routers/rune")
     if effort is not None and effort not in EFFORTS:
@@ -193,10 +238,13 @@ def read_models(settings: Mapping[str, Any]) -> dict[str, ModelSpec]:
         if key not in JOBS:
             raise ModelSettingsError(f"settings.yaml models.{key} is not a job: use extraction, decision or "
                                      "compilation")
+    named = block["compilation"].get("provider") if isinstance(block.get("compilation"), dict) else None
     for job in JOBS:
         if job not in block:
+            small = PROVIDERS[named].small if job == "decision" and named in PROVIDERS else ""
+            provider, model = (named, small) if small else (DEFAULTS[job].provider, DEFAULTS[job].model)
             raise ModelSettingsError(f"settings.yaml models.{job} is missing: write {job}: "
-                                     f"{{ provider: {DEFAULTS[job].provider}, model: {DEFAULTS[job].model} }}")
+                                     f"{{ provider: {provider}, model: {model} }}")
     return {job: read_model(block[job], f"settings.yaml models.{job}", job) for job in JOBS}
 
 
@@ -289,14 +337,17 @@ PRICES: dict[tuple[str, str], Price] = {
 
 # Embedding models Factoid calls, priced apart from PRICES, which lists the models a job can run on. Fireworks
 # prices embeddings by parameter count and bills input tokens only.
-EMBEDDING_PRICES: dict[tuple[str, str], Price] = {("fireworks", _F + "qwen3-embedding-8b"): Price(0.1, 0)}
+EMBEDDING_PRICES: dict[tuple[str, str], Price] = {("fireworks", _F + "qwen3-embedding-8b"): Price(0.1, 0),
+                                                 ("local", "hashed"): Price(0, 0)}
 
 # A provider whose every model has one price. Typesafe meters input tokens only, at one rate for every JEV model.
 PROVIDER_PRICES: dict[str, Price] = {"typesafe": Price(0.042, 0)}
 
 
 def price_of(provider: str, model: str) -> Price | None:
-    """The list price of a provider's model, named as settings name it or by its full id, or None when unknown."""
+    """The list price of a provider's model, named as settings name it or by its full id, or None when unknown. A
+    plan's model is priced as the same model on the API its provider is `priced_as`."""
+    provider = PROVIDERS[provider].priced_as or provider if provider in PROVIDERS else provider
     key = (provider, wire_id(provider, model))
     return PRICES.get(key) or EMBEDDING_PRICES.get(key) or PROVIDER_PRICES.get(provider)
 
@@ -422,7 +473,8 @@ class Decider:
 
 class Tried(Protocol):
     """What a caller that holds model calls to a cap is told of each try: `again` before each try after the first,
-    which raises to stop it, and `spent` with what a try that failed is held to have spent."""
+    which raises to stop it, and `spent` with what a try that failed is held to have spent, or what one request of
+    several spent as it returns (see `judge.JudgeDecider`)."""
 
     def again(self) -> None: ...
 
@@ -431,6 +483,8 @@ class Tried(Protocol):
 
 # The `Tried` the decision call under way tells of its tries, when its caller sets one.
 TRIES: ContextVar[Tried | None] = ContextVar("decision_tries", default=None)
+# When, by `time.monotonic`, the caller under way stops waiting: each call before then is tried once, and ends by then.
+DEADLINE: ContextVar[float | None] = ContextVar("call_deadline", default=None)
 
 
 def _probability(value: Any) -> bool:
@@ -439,7 +493,7 @@ def _probability(value: Any) -> bool:
 
 def _answer(name: str, question: Question, raw: Any) -> Answer:
     def bad(what: str) -> DecisionError:
-        return DecisionError(f"the decision model gave {what} for {name!r}: ask again, or report the reply")
+        return DecisionUnread(f"the decision model gave {what} for {name!r}: ask again, or report the reply")
 
     kind = question.wire()["type"]
     if not isinstance(raw, dict) or raw.get("type") != kind:
@@ -552,19 +606,27 @@ class HttpDecider(Decider):
         headers = {"Content-Type": "application/json", "Authorization": f"Bearer {key}"}
         headers = self.route.over(headers, self.call) if self.route is not None else headers
         reply = self._post(headers, data)
-        answers = reply.get("answers")
-        if not reply.get("model") or not isinstance(answers, dict):
-            raise DecisionError(f"{self.spec.model} gave a reply with no model or no answers: ask again, or report it")
-        out = {name: _answer(name, q, answers.get(q.key())) for name, q in questions.items()}
-        usage = reply.get("usage") or {}
-        if not isinstance(usage, dict):
-            raise DecisionError(f"{self.spec.model} gave usage that is not an object: ask again, or report it")
-        return Decision(out, str(reply["model"]), TokenCount(_tokens(self.spec.model, usage, "input_tokens"),
-                                                             _tokens(self.spec.model, usage, "output_tokens")))
+        used = _sent(data)  # what a reply that cannot be read is held to have cost, until its usage reads
+        try:
+            usage = reply.get("usage") or {}
+            if not isinstance(usage, dict):
+                raise DecisionUnread(f"{self.spec.model} gave usage that is not an object: ask again, or report it")
+            used = TokenCount(_tokens(self.spec.model, usage, "input_tokens"),
+                              _tokens(self.spec.model, usage, "output_tokens"))
+            answers = reply.get("answers")
+            if not reply.get("model") or not isinstance(answers, dict):
+                raise DecisionUnread(f"{self.spec.model} gave a reply with no model or no answers: ask again, or "
+                                     "report it")
+            out = {name: _answer(name, q, answers.get(q.key())) for name, q in questions.items()}
+        except DecisionUnread:
+            if (tried := TRIES.get()) is not None:
+                tried.spent(used)
+            raise
+        return Decision(out, str(reply["model"]), used)
 
     def _post(self, headers: dict[str, str], data: bytes) -> dict[str, Any]:
         tried = TRIES.get()
-        sent = TokenCount(input_tokens=(2 * len(data) + 4) // 5)  # what a try that failed read, as `run.tokens` holds it
+        sent = _sent(data)
         attempt = 0
         while True:
             last = attempt >= self.attempts - 1
@@ -602,10 +664,18 @@ class HttpDecider(Decider):
             try:
                 reply = json.loads(body)
             except ValueError:
-                raise DecisionError(f"{self.spec.model} gave a reply that is not JSON: ask again, or report it") from None
+                reply = None
             if not isinstance(reply, dict):
-                raise DecisionError(f"{self.spec.model} gave a reply that is not an object: ask again, or report it")
+                if tried is not None:
+                    tried.spent(sent)
+                raise DecisionUnread(f"{self.spec.model} gave a reply that is not a JSON object: ask again, or report "
+                                     "it")
             return reply
+
+
+def _sent(data: bytes) -> TokenCount:
+    """What a try whose reply gives no usage is held to have read of `data`, as `run.tokens` holds it."""
+    return TokenCount(input_tokens=(2 * len(data) + 4) // 5)
 
 
 def advice_for(status: int, key: str | None) -> str:
@@ -624,7 +694,7 @@ def _tokens(model: str, usage: Mapping[str, Any], key: str) -> int:
     value = usage.get(key) or 0
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or \
             not 0 <= value <= 1e12:
-        raise DecisionError(f"{model} gave usage {key} {str(value)[:20]!r}, which is no count of tokens: ask again, "
+        raise DecisionUnread(f"{model} gave usage {key} {str(value)[:20]!r}, which is no count of tokens: ask again, "
                             "or report it")
     return int(value)
 

@@ -37,10 +37,10 @@ cerebro trust --new-id .
 cerebro secrets set fireworks
 cerebro secrets set typesafe
 export CEREBRO_TODAY=2026-11-27
-cerebro serve --once --yes
+cerebro serve --once --approve-suggested
 ```
 
-The first run lists the sources and shows what each curator proposes from what it looks up there. `--yes` takes what the list ticks, and Cerebro writes those articles from what their keys reach in the last 14 days. Decide anything left with `cerebro review`. The next pass reads everything the sources and the agents declare, and writes each article again. Then ask the wiki the suite's questions:
+The first run lists the sources and shows what each curator proposes from what it looks up there. `--approve-suggested` takes what the list ticks, and Cerebro writes those articles from what their keys reach in the last 14 days. Decide anything left with `cerebro review`. The next pass reads everything the sources and the agents declare, and writes each article again. Then ask the wiki the suite's questions:
 
 ```sh
 cerebro review
@@ -259,7 +259,7 @@ One real run on the default models (`glm-5p3` writing, `glm-5p3-flash` extractin
 | Records | 34: 5 briefs, 14 analytics rows, 7 notes on competitors, and 8 Slack messages |
 | Facts | 153 current and 2 the facts layer marked contradicted, from 34 records |
 | Articles | 15: 3 campaigns, 3 personas, 4 pieces of content, 3 competitors, and 2 reports |
-| First run | 13 articles proposed and approved with `--yes`. Of the 15, 11 were written from the preview, and 4 had nothing to write until the next pass read the rest. |
+| First run | 13 articles proposed and approved with `--approve-suggested`. Of the 15, 11 were written from the preview, and 4 had nothing to write until the next pass read the rest. |
 | Cost | $0.69 for the first run and the next pass, curators included. The stop note's pass cost $0.19 more. |
 | Eval, `--no-model` | 9 cases, score 1.00 |
 | Eval, judged by `jev-1.13.0` | 9 cases, score 1.00, $0.0004 |

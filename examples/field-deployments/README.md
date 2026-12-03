@@ -39,7 +39,7 @@ cerebro secrets set fireworks
 cerebro secrets set typesafe
 export CEREBRO_TODAY=2026-11-30
 cerebro init
-cerebro serve --once --yes
+cerebro serve --once --approve-suggested
 cerebro review
 cerebro serve --once
 cerebro eval evals/sync-prep.yaml --no-model   # words alone, free
@@ -48,7 +48,7 @@ cerebro eval evals/sync-prep.yaml              # the model judges too
 
 - `CEREBRO_TODAY` sets today to the day the data ends. Every window counts from it, so the first run's 14 days hold the newest records.
 - `cerebro init` in the folder checks what is set: you, the models and their keys. At a terminal it also offers the first run.
-- `cerebro serve --once --yes` is the first run. Each curator proposes from what it looks up in the sources, `--yes` takes what the list ticks, and Cerebro writes those articles from what their keys reach in the last 14 days.
+- `cerebro serve --once --approve-suggested` is the first run. Each curator proposes from what it looks up in the sources, `--approve-suggested` takes what the list ticks, and Cerebro writes those articles from what their keys reach in the last 14 days.
 - `cerebro review` opens what the list left unticked, if anything. In earlier runs that was FD-219, a blocker that had already ended, and sometimes a runbook or an integration. Approve them.
 - The next `cerebro serve --once` reads everything the sources and agent files declare, and each writer runs again.
 
@@ -105,7 +105,7 @@ evidence:
   - facts: { source: [issues, local, slack], window: last_30_days, matching: "a problem that stops a go-live, a sign-off or a pilot, and who owns it" }
 ```
 
-Of the issues it reads, it admits four blockers. It leaves out a feature request and a problem the customer says does not block, and says so in its last line.
+Of the issues it reads, it admits four blockers. It leaves out a feature request and a problem the customer says does not block, and counts them, by reason, when it ends with `left_out`.
 
 ## Ask the facts before a sync
 

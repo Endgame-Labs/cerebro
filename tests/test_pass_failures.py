@@ -60,7 +60,7 @@ def test_a_curators_run_that_fails_inside_the_model_loop_is_a_failure_of_the_pas
     assert asked, done.output  # the model loop was entered, and raised
     lines = done.output.splitlines()
     ran = next(line for line in lines if line.startswith("ran       things/curator"))
-    assert ran.startswith("ran       things/curator: failed, ") and "changed nothing" not in done.output, done.output
+    assert re.fullmatch(r"ran       things/curator: failed, \$\d+\.\d{4}", ran), done.output  # why is said once, below
     assert any(line.startswith("failed    things/curator: ") for line in lines), done.output
     assert lines[-1] == "Done: 1 failed.", done.output
     assert done.exit_code == 1  # a failure with nothing landed fails the pass
@@ -239,7 +239,7 @@ def test_a_first_run_whose_curator_fails_says_it_once_and_counts_it(
     monkeypatch.setattr(cli, "open_workspace", lambda where: Cerebro(where, trusted=True, extraction=FakeExtraction(),
                                                                  agent_run=stand))
     monkeypatch.setattr(Cerebro, "weighs_nothing", lambda self, agent: False)  # it has something to weigh, so it is asked
-    done = CliRunner().invoke(main, ["serve", "--once", "--yes", "--workspace", str(root)])
+    done = CliRunner().invoke(main, ["serve", "--once", "--approve-suggested", "--workspace", str(root)])
     # nothing to decide beside it, so its failure is the run's and nothing is built
     assert stand.asked == ["things/curator"], done.output
     failed = [line for line in done.output.splitlines() if line.startswith("failed    ")]
@@ -341,7 +341,7 @@ def test_a_first_run_that_stops_on_an_error_still_says_what_failed_before(
     root = lay_out_workspace(tmp_path)
     monkeypatch.setattr(cli, "open_workspace", lambda where: open_it(root, script))
     monkeypatch.setattr(first_run, "build", stops)
-    done = CliRunner().invoke(main, ["serve", "--once", "--yes", "--workspace", str(root)])
+    done = CliRunner().invoke(main, ["serve", "--once", "--approve-suggested", "--workspace", str(root)])
     assert "failed    parts/curator: " in done.output and "the build could not start" in done.output, done.output
     assert done.exit_code == 1
 

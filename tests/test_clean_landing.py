@@ -7,11 +7,12 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
-from test_compile import AGENT, setup
+from test_compile import AGENT, JOINED, ByAgent, briefs, setup
 
 from cerebro.article import Article, Citation, Compilation, Identity, markdown
 from cerebro.compile import compile_article
 from cerebro.fakes import MemoryStore, ScriptedRun
+from cerebro.ground import unmarked
 from cerebro.store import SQLiteStore, Store
 
 SECRET = "sk-standin-AAAA1111BBBB2222CCCC"
@@ -84,10 +85,30 @@ def test_a_compile_says_what_cleaning_changed_once_and_not_on_a_pass_that_lands_
     first = compile_article(AGENT, agent_run=ScriptedRun(write), **common)
     assert any('escaped raw HTML "<b>"' in line for line in first.cleaned)
     article = store.article("reports/weekly")
-    assert article is not None and article.compilations[0].text == "Alder &lt;b>shipped&lt;/b> [^r0]."
+    assert article is not None and unmarked(article.compilations[0].text) == "Alder &lt;b>shipped&lt;/b> [^r0]."
     items.append("two")
     again = compile_article(AGENT, agent_run=ScriptedRun(write), **common)
     assert not again.skipped and not any("escaped" in line for line in again.cleaned)
+
+
+def test_a_change_that_drops_what_could_not_show_in_the_text_or_a_quote_is_counted_apart(tmp_path: Path) -> None:
+    _, items, _, common = setup(tmp_path)
+    items[:] = ["see [x](javascript:alert(1)) now"]
+    common["functions"] = {"items": lambda: [{"id": f"r{n}", "text": t, "quote": t} for n, t in enumerate(items)]}
+    write: Callable[[str], str] = lambda prompt: "| a |\n|---|\n| b | extra |\n\nAlder <b>shipped</b> [^r0]."
+    compiled = compile_article(AGENT, agent_run=ScriptedRun(write), **common)
+    assert (len(compiled.cleaned), compiled.lost) == (4, 2)  # the cell, and the quote's link target
+
+
+def test_one_change_to_the_quotes_two_parts_cite_is_said_once_for_the_article_naming_each_footnote(
+        tmp_path: Path) -> None:
+    agents, _, items, common = briefs(tmp_path, JOINED)
+    items[:] = ["Ann <ann@x.example<mailto:ann@x.example>> met Bo.", "Cy <ann@x.example<mailto:ann@x.example>> met Di."]
+    common["functions"] = {"items": lambda: [{"id": f"r{n}", "text": t, "quote": t} for n, t in enumerate(items)]}
+    write = ScriptedRun(lambda prompt: "Met [^r0] [^r1].")
+    compiled = compile_article(agents["briefs/article"], this="briefs/alder", **common,
+                               agent_run=ByAgent({"briefs/subagents/risks": write, "briefs/subagents/people": write}))
+    assert [line.split(": ", 1)[0] for line in compiled.cleaned] == ["the footnotes of [^r0] and [^r1]"]
 
 
 def test_a_quote_cleaned_on_a_pass_whose_part_text_is_the_same_is_still_said(tmp_path: Path) -> None:
@@ -98,6 +119,6 @@ def test_a_quote_cleaned_on_a_pass_whose_part_text_is_the_same_is_still_said(tmp
     items[0] = "one <img src=x onerror=alert(1)>"  # the record's words change, and its id stays
     again = compile_article(AGENT, agent_run=ScriptedRun(write), **common)
     article = store.article("reports/weekly")
-    assert article is not None and article.compilations[0].text == "Alder shipped [^r0]."
+    assert article is not None and unmarked(article.compilations[0].text) == "Alder shipped [^r0]."
     assert article.compilations[0].citations[0].quote == "one &lt;img src=x onerror=alert(1)>"
     assert any(line.startswith("the footnote of [^r0]: escaped raw HTML") for line in again.cleaned)

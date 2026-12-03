@@ -804,6 +804,21 @@ def test_the_real_starter_runs_only_a_script_this_test_wrote_with_no_inherited_e
         shutil.rmtree(workspace)
 
 
+def test_a_script_reads_its_articles_path_title_and_keys_on_its_input_so_two_articles_get_their_own(
+        tmp_path: Path) -> None:
+    import sys
+
+    script_file(tmp_path, "scripts/one.py", f"#!{sys.executable}\nimport json, sys\nprint(json.load(sys.stdin))\n")
+    writer = agent(tmp_path, "things/article.md", "evidence:\n  - script: { run: scripts/one.py }\n")
+    lookup = StandIn([Article(Identity("things/mast", "things", "Mast", {"project": ["Mast"]})),
+                      Article(Identity("things/vane", "things", "Vane"))], {})
+    said = {this: gather(writer, lookup, {}, root=tmp_path, starter=start, this=this)[0].lines
+            for this in ("things/mast", "things/vane")}
+    given = {"article": "things/mast", "title": "Mast", "keys": {"project": ["Mast"]}}
+    assert said == {"things/mast": [f"- [^script:scripts/one.py:1] {given}"],
+                    "things/vane": ["- [^script:scripts/one.py:1] {'article': 'things/vane', 'title': 'Vane'}"]}
+
+
 @pytest.mark.skipif(os.uname().sysname != "Linux", reason="only Linux has a subreaper to find such a child")
 def test_a_child_that_starts_its_own_session_does_not_outlive_its_script_nor_hold_the_gather(tmp_path: Path) -> None:
     import sys
@@ -983,7 +998,10 @@ def test_another_agents_article_still_moves_the_digest_of_an_agent_that_reads_it
     store.set_field("things/alder", "level", Property("high", OTHER, "2026-11-16T09:00:00Z"))
     after = digest(writer, gather(writer, lookup, {}))
     store.write_compilation(Compilation("things/alder", "Overview", "Alder renews.", by=OTHER.name))
-    assert len({before, after, digest(writer, gather(writer, lookup, {}))}) == 3
+    written = digest(writer, gather(writer, lookup, {}))
+    assert len({before, after, written}) == 3
+    store.write_compilation(Compilation("things/alder", "Overview", "Alder renews.[^unscored-cap]", by=OTHER.name))
+    assert digest(writer, gather(writer, lookup, {})) == written  # a mark grounding wrote moves nothing
 
 
 def test_a_passage_kept_from_the_second_of_two_parts_under_one_heading_cites_what_that_part_cites() -> None:

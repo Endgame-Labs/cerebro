@@ -82,11 +82,11 @@ def test_an_article_is_a_row_per_part_under_its_title_and_heading_or_one_row_of_
         {"id": "projects/apollo#0", "text": "Apollo", "article": "projects/apollo", "collection": "projects",
          "title": "Apollo", "heading": ""}]
     store.write_compilation(Compilation("projects/apollo", "Overview", "It moved.", by="projects/article"))
-    store.write_compilation(Compilation("projects/apollo", "Risks", "The budget.", by="projects/article"))
+    store.write_compilation(Compilation("projects/apollo", "Risks", "The budget.[^unscored-cap]", by="projects/article"))
     rows = chunks(store.article("projects/apollo"))  # type: ignore[arg-type]
     assert [(r["id"], r["heading"], r["text"]) for r in rows] == [
         ("projects/apollo#0", "Overview", "Apollo\nOverview\nIt moved."),
-        ("projects/apollo#1", "Risks", "Apollo\nRisks\nThe budget.")]
+        ("projects/apollo#1", "Risks", "Apollo\nRisks\nThe budget.")]  # a mark grounding wrote is no word
 
 
 def test_a_part_written_whole_is_a_row_per_heading_in_its_text_and_one_for_text_before_any_heading() -> None:

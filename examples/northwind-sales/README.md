@@ -35,7 +35,7 @@ cerebro secrets set fireworks
 cerebro secrets set typesafe
 cerebro init                          # shows what is set, and what is missing
 export CEREBRO_TODAY=2026-11-30
-cerebro serve --once --yes            # the first run: the curators propose, and --yes takes what is ticked
+cerebro serve --once --approve-suggested  # the first run: the curators propose, and --approve-suggested takes what is ticked
 cerebro serve --once                  # the next pass reads the last 90 days and fills in every article
 cerebro agents run reports/pipeline   # the report runs weekly: run it once the deals have their fields
 cerebro eval evals/sales.yaml

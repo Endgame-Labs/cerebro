@@ -37,7 +37,7 @@ The usual way to handle a judgment is a few hundred lines of deterministic code:
 
 - Cerebro runs a workspace only from a folder its owner trusts.
 - Secrets are never printed or stored in the clear, and are masked in everything stored, logged, returned and sent to a model.
-- Every model call is checked against a spending cap before it starts. The cap is a soft limit: once it is met nothing new starts, and a run may end over it by the calls already under way. A few cents over is fine. Dollars over is not, unless a caller approved it: a caller may approve one named article's run past the compilation cap, and each agent in that run still stops at its own budget. Do not build holds, reservations or estimates to make the cap exact.
+- Every model call is checked against a spending cap before it starts. The cap is a soft limit: once it is met nothing new starts, and a run may end over it by the calls already under way, which on a large model can be dollars. `status` shows the overrun. A caller may approve one named article's run past the compilation cap, and each agent in that run still stops at its own budget. Do not build holds, reservations or estimates to make the cap exact.
 - Inputs are append-only. Only a run writes an article's text.
 - Every HTTP request needs a live token.
 - A curator does not undo what a caller decided until something new about it arrives. Code holds it for admit, archive, merge and split. A curator sees who set each part of an article, and its prompt holds the line for a caller's keys and links. A caller's instruction outranks an agent's. A caller's decision outranks an app's. A caller is anyone who sends a command at the command line, over local MCP, or over the network with a live token. A curator, an agent and an app are not callers.
@@ -85,6 +85,8 @@ Tests guard these in what a person sees (`tests/test_workspace_words.py`, `tests
 - **Nothing is hidden.** Label a thing and let the reader judge. Do not leave it out.
 - **Relevance comes from what a fact says,** not from where it came from. Where it came from is shown as that.
 - **Replies are small.** Leave out what is empty. Return what changed, and let the caller ask for more by id.
+- **Name a flag, and write a line, in words a first-time user already knows,** saying what it does.
+- **Print a line only for what a person must know or act on.** A change that loses nothing needs no line.
 
 ## How we work
 

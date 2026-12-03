@@ -42,5 +42,5 @@ warning: one source is slow: run cerebro status --workspace .../sample-wiki
 cerebro: warning: a made-up warning line
 
 [x] Failed. Run: cerebro trust .../sample-wiki
-[!] Done with warnings. Check: one source is slow: run cerebro status --workspace .../sample-wiki
+[!] Done with warnings. Check: the warning above
 [ok] Done. Next: cerebro serve --workspace .../sample-wiki

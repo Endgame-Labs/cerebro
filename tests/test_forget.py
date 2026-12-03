@@ -158,6 +158,7 @@ def test_forget_says_in_one_line_that_a_keychain_cannot_be_read_and_removes_the_
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root, other = tmp_path / "b", tmp_path / "c"
     workspace_id, _ = make(root, "gong"), make(other, "gong")
+    (secrets_dir() / f".empty-{workspace_id}").unlink()  # as a workspace made before the mark: its keychain is read
     monkeypatch.setattr(cerebro.secrets, "_default_backend", BrokenKeyring)
     done = run("forget", str(root), "--yes")
     assert done.exit_code == 0, done.output

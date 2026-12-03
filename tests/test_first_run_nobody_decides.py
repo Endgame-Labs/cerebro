@@ -72,11 +72,12 @@ def test_serve_once_after_a_failed_first_run_proposes_and_waits_and_admits_nothi
     root = _own_authority(lay_out_workspace(tmp_path))
     script = Failing({"parts/curator"}, RuntimeError("the provider is down"), {"things/curator": []})
     monkeypatch.setattr(cli, "open_workspace", lambda r: open_it(root, script))
-    first = CliRunner().invoke(cli.main, ["serve", "--once", "--yes", "--workspace", str(root)])
+    first = CliRunner().invoke(cli.main, ["serve", "--once", "--approve-suggested", "--workspace", str(root)])
     assert first.exit_code == 1 and "Failed. Run: cerebro serve --once" in first.output
     script.failing = set()
     script.calls = {"things/curator": [by_record("T1")], "parts/curator": []}
-    second = CliRunner().invoke(cli.main, ["serve", "--once", "--workspace", str(root)])  # off a terminal, no --yes
+    # off a terminal, with no --approve-suggested
+    second = CliRunner().invoke(cli.main, ["serve", "--once", "--workspace", str(root)])
     assert second.exit_code == 2 and "awaiting review" in second.output  # the list waits for a person
     with open_it(root, script) as workspace:
         assert _landed_alone(workspace) == [] and _articles(workspace) == []

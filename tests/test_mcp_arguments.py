@@ -17,11 +17,10 @@ from test_tokens import (
 )
 
 from cerebro import Caller, Cerebro
-from cerebro.fakes import MemoryStore, ScriptedRun
+from cerebro.fakes import MemoryStore, ScriptedRun, items_app
 from cerebro.mcp import server
 from cerebro.records import TOLD
 
-NOTES = Path(__file__).resolve().parents[1] / "apps" / "notes"
 GOOD = {"find": {"name": "Apollo"}, "read": {"ids": ["projects/apollo"]}, "tell": {"text": "Apollo is on track."},
         "decide": {"accept": ["p_0a1f"]}, "retract": {"id": "r_0a1f"},
         "admit": {"article": "projects/apollo", "reason": "x"}, "edit": {"article": "projects/apollo", "reason": "x"},
@@ -30,11 +29,10 @@ GOOD = {"find": {"name": "Apollo"}, "read": {"ids": ["projects/apollo"]}, "tell"
         "split": {"article": "projects/apollo", "into": [], "reason": "x"}}
 
 
-def with_notes(root: Path) -> Cerebro:
+def with_items(root: Path) -> Cerebro:
     (root / "agents").mkdir(parents=True)
     (root / "settings.yaml").write_text("{}\n")
-    (root / "extensions.py").write_text(f"from cerebro import load_app\n\nnotes = load_app({str(NOTES)!r})\n")
-    return Cerebro(root, trusted=True, store=MemoryStore(), agent_run=ScriptedRun(lambda prompt: {}))
+    return Cerebro(root, trusted=True, store=MemoryStore(), apps=[items_app()], agent_run=ScriptedRun(lambda prompt: {}))
 
 
 def test_every_tool_but_query_refuses_an_argument_it_does_not_take_by_name_and_runs_nothing(tmp_path: Path) -> None:
@@ -61,14 +59,14 @@ def test_every_tool_but_query_refuses_an_argument_it_does_not_take_by_name_and_r
 
 
 def test_an_apps_tool_refuses_an_argument_it_does_not_take_and_keeps_nothing(tmp_path: Path) -> None:
-    with with_notes(tmp_path / "desk") as workspace:
+    with with_items(tmp_path / "desk") as workspace:
         async def run() -> Any:
             async with Client(workspace.mcp_server()) as client:
-                return await client.call_tool("note", {"text": "We ship on Monday.", "bogus": 1})
+                return await client.call_tool("item", {"text": "We ship on Monday.", "bogus": 1})
 
         refused = anyio.run(run)
-        assert refused.is_error and refused.content[0].text == 'note: unknown field "bogus"'
-        assert workspace.query(Caller("you", "person"), "note", {}).count == 0
+        assert refused.is_error and refused.content[0].text == 'item: unknown field "bogus"'
+        assert workspace.query(Caller("you", "person"), "item", {}).count == 0
 
 
 def test_query_takes_any_other_key_as_a_filter_and_says_when_none_matches(tmp_path: Path) -> None:
@@ -81,13 +79,13 @@ def test_query_takes_any_other_key_as_a_filter_and_says_when_none_matches(tmp_pa
 
 
 def test_every_tools_schema_refuses_other_keys_and_query_alone_takes_them_as_filters(tmp_path: Path) -> None:
-    with with_notes(tmp_path / "desk") as workspace:
+    with with_items(tmp_path / "desk") as workspace:
         async def run() -> dict[str, Any]:
             async with Client(workspace.mcp_server()) as client:
                 return {tool.name: tool.input_schema for tool in (await client.list_tools()).tools}
 
         schemas = anyio.run(run)
-    assert set(schemas) >= {"find", "query", "read", "tell", "decide", "retract", "note"}
+    assert set(schemas) >= {"find", "query", "read", "tell", "decide", "retract", "item"}
     for name, schema in schemas.items():
         assert schema["additionalProperties"] is (name == "query"), name
     for side in ("accept", "reject"):

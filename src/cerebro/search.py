@@ -118,13 +118,17 @@ Rerank = Callable[[str, list[Hit]], list[Hit]]
 
 
 def chunks(article: Article) -> list[dict[str, Any]]:
-    """An article's rows: one per passage, by its place, or one of its title when it has none."""
+    """An article's rows: one per passage, by its place, or one of its title when it has none, without the marks
+    grounding wrote."""
+    from .ground import unmarked  # grounding reads the facts layer, which imports this module: it loads here
+
     who = article.identity
     base = {"article": who.id, "collection": who.collection, "title": who.title}
     found = passages(article)
     if not found:
         return [{"id": f"{who.id}#0", "text": who.title, **base, "heading": ""}]
-    return [{"id": f"{who.id}#{n}", "text": f"{who.title}\n{s.heading}\n{s.text}", **base, "heading": s.heading}
+    return [{"id": f"{who.id}#{n}", "text": f"{who.title}\n{s.heading}\n{unmarked(s.text)}", **base,
+             "heading": s.heading}
             for n, s in enumerate(found)]
 
 

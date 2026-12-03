@@ -61,7 +61,8 @@ def test_a_fact_an_article_reads_by_key_shows_its_source_record_time_status_and_
     (tmp_path / "settings.yaml").write_text("{}\n")
     note = Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z", keys=DESK,
                   fields={"subject": "Kim Vale", "ours": ["Kim Vale"]}, body="Kim Vale sends the plan.")
-    workspace = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), connectors=[FakeConnector("notes", [note])])
+    workspace = Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), connectors=[FakeConnector("notes", [note])],
+                        clock=lambda: NOW)
     workspace.run_once(agents=False)
 
     async def calls(client: Client) -> Any:

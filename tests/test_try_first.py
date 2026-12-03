@@ -20,7 +20,8 @@ from cerebro.agent import Agent, Budget
 from cerebro.article import Identity
 from cerebro.cli import main
 from cerebro.evidence import Evidence
-from cerebro.fakes import FakeConnector, FakeExtraction, ScriptedRun
+from cerebro.fakes import FakeConnector, FakeDecider, FakeExtraction, ScriptedRun
+from cerebro.models import Decision, TokenCount
 from cerebro.preview import NOT_KNOWN, UNREAD_SOURCES, UNTOLD
 from cerebro.run import AgentRun, Run, instructions, opening
 from cerebro.shown import shown
@@ -201,9 +202,11 @@ def test_compile_dry_run_says_what_is_stale_and_writes_nothing(tmp_path: Path, m
         "things/alpha    stale    things/article  its first build",
         "things/beta     stale    things/article  its first build",
         "things          not due  things/curator  heartbeat is manual: run it by hand",
+        "estimate  compilation of 3 runs about $0.03, a guess until a run has spent",
         "3 stale, 0 fresh, 0 failed, 1 not due. Nothing was run or written.", UNREAD_SOURCES]
     one = w.run("compile", "--dry-run", "--article", "things/beta")
     assert one.output.splitlines() == ["things/beta  stale  things/article  its first build",
+                                       "estimate  compilation of 1 run about $0.01, a guess until a run has spent",
                                        "1 stale, 0 fresh, 0 failed. Nothing was run or written."], one.output
     assert w.snapshot() == before
     assert not any(WORDS.search(line) for line in own_lines(dry.output))
@@ -214,6 +217,34 @@ def test_compile_dry_run_says_what_is_stale_and_writes_nothing(tmp_path: Path, m
     assert w.run("compile", "--dry-run").output.splitlines() == [
         "What the next pass, cerebro serve --once, would run now:", "things  not due  things/curator  heartbeat is manual: run it by hand",
         "Nothing stale: 3 agent runs fresh, 1 not due. Nothing was run or written.", UNREAD_SOURCES]
+
+
+class Checks(FakeDecider):
+    """Backs every sentence, at what a real call's tokens cost."""
+
+    def decide(self, state: Any, questions: dict[str, Any]) -> Decision:
+        return replace(super().decide(state, questions), usage=TokenCount(input_tokens=1000, output_tokens=10))
+
+
+@pytest.mark.parametrize("decision", ["claude-code", "typesafe"])
+def test_a_plans_dollars_are_priced_at_the_apis_list_prices_and_said_to_be_included_in_it_only_when_all_are(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, decision: str) -> None:
+    plan = "models:\n" + "".join(f"  {job}: {{ provider: {on}, model: {model} }}\n" for job, on, model in (
+        ("extraction", "fireworks", "glm-5p3-flash"),
+        ("decision", decision, "claude-haiku-5-5" if decision == "claude-code" else "jev-1.13.0"),
+        ("compilation", "claude-code", "claude-opus-5-5")))
+    w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."), settings=plan, decider=Checks())
+    included = " (included in plan)" if decision == "claude-code" else ""  # checks on an API are not in the plan
+    dry = w.run("compile", "--dry-run", "--article", "things/beta")
+    assert dry.output.splitlines()[1] == (f"estimate  compilation of 1 run about $0.04{included}, a guess until a run "
+                                          "has spent"), dry.output
+    w.model = Records(w.hands, tmp_path)
+    ran = next(line for line in w.run("serve", "--once", "--plain").output.splitlines() if "on things/beta:" in line)
+    assert re.fullmatch(rf"ran       things/article on things/beta: wrote articles/things/beta.md, \$[\d.]+ "
+                        rf"\(writing \$0\.0+, checks \$[\d.]+{', included in plan' if included else ''}\)", ran), ran
+    spent = next(line for line in w.run("status").output.splitlines() if line.startswith("spent"))
+    assert re.search(rf": extraction \$[\d.]+, compilation \$[\d.]+( \(decisions \$[\d.]+\))?{re.escape(included)}\. "
+                     "Daily", spent), spent
 
 
 def test_compile_dry_run_heeds_an_agents_cooldown_unless_the_article_is_named(tmp_path: Path,
@@ -232,6 +263,7 @@ def test_compile_dry_run_heeds_an_agents_cooldown_unless_the_article_is_named(tm
         "2 stale, 0 fresh, 0 failed, 1 cooling down, 1 not due. Nothing was run or written."
     named = w.run("compile", "--dry-run", "--article", "reports/weekly")
     assert named.output.splitlines() == ["reports/weekly  stale  reports/weekly  its evidence moved",
+                                         "estimate  compilation of 1 run about $0.01, a guess until a run has spent",
                                          "1 stale, 0 fresh, 0 failed. Nothing was run or written."], named.output
 
 
@@ -544,7 +576,7 @@ def curator_matches(w: Workspace, tmp_path: Path, curator: str) -> str:
     ran = w.run("agents", "run", curator)
     [(system, text, tools)] = w.model.sent
     got = blocks(shown_.output)
-    assert got["=== tools"] == ", ".join(tools)
+    assert got["=== tools"] == ", ".join([*tools, "left_out"])  # the tool a run ends on, beside those it is given
     assert got["=== system"] == sent_as_shown(system)
     assert got["=== opening message"].split("\n\nnote     ")[0] == sent_as_shown(text)
     w.model = Refuses()
@@ -559,7 +591,7 @@ def test_every_curator_is_given_one_set_of_tools_and_preview_shows_it_and_a_tool
     (tmp_path / "agents" / "things" / "curator.md").write_text(file)
     shown_ = curator_matches(w, tmp_path, "things/curator")
     assert blocks(shown_)["=== tools"] == ("query, read, admit, edit, archive, merge, split, reject, fetch, "
-                                           "lookup_thing")
+                                           "lookup_thing, left_out")
     (tmp_path / "agents" / "things" / "curator.md").write_text(file.replace("---\n", "---\ntools: [admit]\n", 1))
     refused = w.run("agents", "run", "things/curator", "--show-prompt")
     assert refused.exit_code == 1 and "a curator is given every curator tool, fetch where a source answers " \
