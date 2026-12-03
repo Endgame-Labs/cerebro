@@ -372,11 +372,14 @@ def test_a_key_yaml_cannot_build_refuses_the_file_and_stops_no_other(tmp_path: P
 
 
 def test_a_value_yaml_cannot_build_is_refused_with_a_line() -> None:
+    from datetime import date
+
     from cerebro.agent import read_yaml
 
+    with pytest.raises(ValueError) as python:  # each Python words its own error
+        date(2020, 13, 1)
     value, problem = read_yaml("a: 1\nb: 2020-13-01\n")
-    assert value is None and problem == ("it holds a value YAML cannot use here (month must be in 1..12): write plain "
-                                         "keys and values")
+    assert value is None and problem == f"it holds a value YAML cannot use here ({python.value}): write plain keys and values"
 
 
 def test_a_subagent_its_loaded_article_does_not_list_is_told_to_list_it_there(tmp_path: Path) -> None:
