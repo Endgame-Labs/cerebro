@@ -43,6 +43,7 @@ import sqlite3
 import sys
 import threading
 import types
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, replace
@@ -215,6 +216,10 @@ class Extraction:
         carries it. Facts asked for by `ids` come whatever their status. With `latest` false, the `replaced` facts of
         each record's earlier saves come too, where the layer keeps them, and with None every status does."""
         raise NotImplementedError
+
+    def counts(self) -> Counter[tuple[str, str, str, str]]:
+        """How many facts stand, as `facts` with no filter gives them, by source, record, kind and status."""
+        return Counter((f.source, f.record, f.kind, f.status) for f in self.facts())
 
     def retract(self, fact_id: str) -> None:
         """Retract one fact: it stays readable by its id, with status `retracted`, and leaves every other read."""
@@ -1279,6 +1284,16 @@ class FactoidExtraction(Extraction):
         found.sort(key=said_last, reverse=True)
         return found if limit is None else found[:limit]
 
+    def counts(self) -> Counter[tuple[str, str, str, str]]:
+        """Read in one query of Factoid's store, not a fact at a time, each kind from the class name Factoid stored."""
+        rows = self.app.store.query(
+            "select d.uri, f.class, f.status, count(*) as n from facts f join documents d on d.id = f.document_id "
+            f"where f.status in ({', '.join('?' * len(LIVE))}) group by d.uri, f.class, f.status", LIVE)
+        held: Counter[tuple[str, str, str, str]] = Counter()
+        for row in rows:
+            held[(*_origin_of(row["uri"]), _snake(row["class"]), row["status"])] += row["n"]
+        return held
+
     def _documents(self, source: str | None, record: str) -> list[str] | None:
         """The ids of a record's text and fields documents, by Factoid's rule from their uri: for its source, or with
         none given, for each source the workspace's store knows it from, the one that keeps it, as for a told record,
@@ -1369,9 +1384,7 @@ class FactoidExtraction(Extraction):
         """The source and record of a Factoid document, from the uri Cerebro gave it, its text's or its fields'. A
         document's id is fixed by its uri, so what is read once holds."""
         if document_id not in self._origins:
-            uri = self.app.store.document_row(document_id)["uri"]
-            source, _, record = uri.removeprefix(SCHEME).removesuffix(FIELDS).partition("/")
-            self._origins[document_id] = unquote(source), unquote(record)
+            self._origins[document_id] = _origin_of(self.app.store.document_row(document_id)["uri"])
         return self._origins[document_id]
 
     # -- what Factoid's checks dropped, in the workspace's store
@@ -1402,6 +1415,12 @@ def _keep_own(app: Any, record: Record) -> None:
 
     if (own := _own(record)) is not None:
         app.upsert_entity(Entity, own.text, keys=own.keys)
+
+
+def _origin_of(uri: str) -> tuple[str, str]:
+    """The source and record of the uri Cerebro gave a document, its text's or its fields'."""
+    source, _, record = uri.removeprefix(SCHEME).removesuffix(FIELDS).partition("/")
+    return unquote(source), unquote(record)
 
 
 def _document_id(uri: str) -> str:
