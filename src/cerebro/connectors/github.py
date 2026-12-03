@@ -6,9 +6,11 @@ repository no longer handed, or no longer listed, is read no more and forgotten;
 longer holds is in `removed`, never one that left the window or the scope. A record is
 `owner/name#12` for an issue or a pull request and `owner/name@v1.2.0` for a release, its repository as the file
 writes it, so a repository renamed on GitHub keeps its records' ids and keys, and `name_with_owner` says what GitHub
-calls it now. Its revision is when it last changed, its url opens it on GitHub, its key is its repository under
-`github_repos`, and its links are the issues a pull request closes. A bot's issue or pull request is left out
-unless the file says `bots: include`.
+calls it now. Its revision is when it last changed, its url opens it on GitHub, its keys are its repository under
+`github_repos` and the logins of the people on it under `github_login`, and its links are the issues a pull request
+closes. The people are an item's author, assignees, requested reviewers and latest reviewers, and a release's author,
+never a bot and never the login `profile.md` holds as yours. A bot's issue or pull request is left out unless the
+file says `bots: include`.
 
 The first read of a repository reaches back as far as the source's depth, 90 days by default, counted in the
 caller's zone, and `all` for its whole history. Each read after it asks for what changed since the last one began,
@@ -36,6 +38,7 @@ import zlib
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, tzinfo
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -71,6 +74,7 @@ __all__ = ["API", "QUESTIONS", "AnswerError", "CursorError", "GithubConnector", 
 API = "https://api.github.com"
 SOURCE_KEYS = ("auth", "extract", "ingest", "default_window", "repos", "bots", "owner", "refresh")
 KEY = "github_repos"
+PEOPLE = "github_login"
 ITEMS_PAGE = 100  # the most a GraphQL connection gives a request
 RELEASES_PAGE = 100
 MAX_WAIT = 300.0
@@ -119,6 +123,8 @@ def _next_link(header: str) -> str:
 
 _ACTOR = "__typename login ... on User { name }"
 _CLOSES = "closingIssuesReferences(first: 10) { nodes { number repository { nameWithOwner } } }"
+_REVIEWERS = ("reviewRequests(first: 10) { nodes { requestedReviewer { ... on User { login name } } } } "
+              "latestReviews(first: 10) { nodes { author { __typename login } } }")
 _COMMON = f"""number title body url state createdAt updatedAt closedAt
         author {{ {_ACTOR} }}
         labels(first: 20) {{ nodes {{ name }} }}
@@ -128,7 +134,7 @@ _COMMON = f"""number title body url state createdAt updatedAt closedAt
 _PULL = f"""{_COMMON}
         isDraft merged mergedAt baseRefName headRefName additions deletions changedFiles
         mergedBy {{ {_ACTOR} }}
-        reviewRequests(first: 10) {{ nodes {{ requestedReviewer {{ ... on User {{ login name }} }} }} }}
+        {_REVIEWERS}
         reviews(last: 30) {{ totalCount nodes {{ state body submittedAt author {{ {_ACTOR} }}
           comments(last: 20) {{ totalCount nodes {{ path body createdAt author {{ {_ACTOR} }} }} }} }} }}
         {_CLOSES}"""
@@ -164,10 +170,11 @@ REPOSITORY = """query($owner: String!, $name: String!) {
   }
 }"""
 _LISTED = ("number title url state createdAt updatedAt closedAt author { __typename login } "
-           "labels(first: 20) { nodes { name } }")
+           "assignees(first: 10) { nodes { __typename login } } labels(first: 20) { nodes { name } }")
 LIST_PULLS = f"""query($owner: String!, $name: String!, $first: Int!, $after: String) {{
   repository(owner: $owner, name: $name) {{ nameWithOwner
-    pullRequests(first: $first, after: $after, {_ORDER}) {{ {_PAGE} nodes {{ {_LISTED} isDraft mergedAt {_CLOSES} }} }}
+    pullRequests(first: $first, after: $after, {_ORDER}) {{ {_PAGE} nodes {{ {_LISTED} isDraft mergedAt {_CLOSES}
+      {_REVIEWERS} }} }}
   }}
 }}"""
 LIST_ISSUES = f"""query($owner: String!, $name: String!, $first: Int!, $after: String, $since: DateTime!) {{
@@ -389,8 +396,9 @@ def _settings(source: SourceFile) -> tuple[list[str], bool]:
 
 
 def _bot(actor: dict[str, Any] | None) -> bool:
+    """Whether GitHub marks an actor a bot: its GraphQL `__typename`, its REST `type`, or a login ending `[bot]`."""
     login = str((actor or {}).get("login") or "")
-    return (actor or {}).get("__typename") == "Bot" or login.endswith("[bot]")
+    return "Bot" in ((actor or {}).get("__typename"), (actor or {}).get("type")) or login.endswith("[bot]")
 
 
 # What connect says and asks.
@@ -483,11 +491,27 @@ class GithubConnector(Connector):
     def _page(self, default: int) -> int:
         return self.page_size or default
 
+    @cached_property
+    def you(self) -> frozenset[str]:
+        """The login `profile.md` holds as yours under `identity.github_login`, in lower case: none when the source
+        file is in no workspace, or the workspace has no such login."""
+        if self.source.path is None:
+            return frozenset()
+        from ..project import _identity_list  # here: the project module reads far more
+
+        return frozenset(_identity_list(self.source.path.parent.parent / "profile.md", PEOPLE))
+
     # -- records
     def _record(self, repo: str, number: int | None, tag: str | None, revision: str, url: str,
-                fields: dict[str, Any], links: list[str]) -> Record:
+                fields: dict[str, Any], links: list[str], people: Iterable[dict[str, Any] | None]) -> Record:
         id = f"{repo}#{number}" if tag is None else f"{repo}@{tag}"
-        return Record(id=id, source=self.name, revision=revision, at=revision, url=url, keys={KEY: [repo]},
+        logins: dict[str, str] = {}
+        for actor in people:
+            login = str((actor or {}).get("login") or "")
+            if login and not _bot(actor) and login.lower() not in self.you:
+                logins.setdefault(login.lower(), login)
+        keys = {KEY: [repo]} | ({PEOPLE: list(logins.values())} if logins else {})
+        return Record(id=id, source=self.name, revision=revision, at=revision, url=url, keys=keys,
                       links=links, fields={**fields, "repo": repo}, extract=self.source.extract or "facts")
 
     def _item(self, repo: str, current: str, node: dict[str, Any], pull: bool) -> Record:
@@ -506,13 +530,17 @@ class GithubConnector(Connector):
                 (r for r in self.repos if r.lower() == named.lower()), None)
             if target is not None and ref.get("number"):
                 links.append(f"{target}#{ref['number']}")
+        people = [author, *((node.get("assignees") or {}).get("nodes") or []),
+                  *((n or {}).get("requestedReviewer") for n in (node.get("reviewRequests") or {}).get("nodes") or []),
+                  *((n or {}).get("author") for n in (node.get("latestReviews") or {}).get("nodes") or [])]
         return self._record(repo, node["number"], None, _stamp(moment(node["updatedAt"])), str(node.get("url") or ""),
-                            fields, links)
+                            fields, links, people)
 
     def _release(self, repo: str, release: dict[str, Any]) -> Record:
         tag = str(release["tag_name"])
         return self._record(repo, None, tag, _stamp(moment(release["published_at"])),
-                            str(release.get("html_url") or ""), {"kind": "release", "tag": tag}, [])
+                            str(release.get("html_url") or ""), {"kind": "release", "tag": tag}, [],
+                            [release.get("author")])
 
     def _people(self) -> People:
         def lookup(login: str) -> dict[str, Any] | None:
