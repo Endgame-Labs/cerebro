@@ -51,7 +51,8 @@ The examples below show the reply as your agent reads it.
 | Tool | Use it to | Example |
 |---|---|---|
 | `find` | Turn a name into an article id | `find { "name": "Atlas" }` |
-| `query` | List, filter or search articles, facts and logs | `query { "matching": "security review" }` |
+| `search` | Search every article and fact by words | `search { "matching": "security review" }` |
+| `query` | List, filter or search articles, facts and logs | `query { "from": "facts", "about": "projects/atlas" }` |
 | `read` | Get an article's full text, or the quote behind a fact | `read { "ids": ["projects/atlas"] }` |
 | `tell` | Tell the wiki a fact, or ask for a change, in plain words | `tell { "text": "The Atlas launch moved to 16 December.", "target": "projects/atlas", "as": "fact" }` |
 | `decide` | Accept or reject what agents propose. Each entry lands or fails on its own. | `decide { "accept": ["p_0a1f"] }` |
@@ -66,7 +67,7 @@ Apps can add tools of their own. The Notes app adds `note`, as [Notes](apps/note
 
 ### find
 
-`find` turns a name, alias, email, web domain or path into the article it names. It matches exactly and doesn't search.
+`find` turns a name, alias, email, web domain or path into the article it names. It matches exactly and doesn't search: use `search` for that.
 
 ```text
 find { "name": "Atlas" }
@@ -74,6 +75,21 @@ find { "name": "Atlas" }
 1 article named 'Atlas':
 - projects/atlas (matched on name)
 ```
+
+### search
+
+`search` finds what the wiki says about some words, in every article and fact at once, best match first. A fact under an article is one that article reads. `from` keeps one collection, or `facts`:
+
+```text
+search { "matching": "security review" }
+
+1 match in articles and facts, best match first; 1 to 1 shown
+each line says what it is, an article or a fact, then its id: read takes either id, an article's for its text, a fact's for its quote. A fact under an article is one it reads.
+- article projects/atlas: Atlas [matched in Where it stands]
+  - fact fact_173qeej9188evygsx0 [2026-11-16, local/2026-11-16-atlas-sync.md] Sam Reyes owns the Atlas security review and expects to finish it by 4 December.
+```
+
+It takes `matching`, `from`, `limit` and `offset`, and gives what `query` with `matching` gives.
 
 ### query
 

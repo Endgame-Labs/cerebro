@@ -349,7 +349,8 @@ def test_a_command_given_what_it_cannot_use_says_what_to_give_instead(tmp_path: 
                        (["compile", "--article", "reports/none"], "no agent writes reports/none"),
                        (["tools", "read", "--json", "{ids"], "--json is not JSON"),
                        (["tools", "find", "--json", '{"who": "Vega"}'], 'find: unknown field "who"'),
-                       (["tools", "search", "--json", "{}"], "there is no tool search"),
+                       (["tools", "lookup", "--json", "{}"], "there is no tool lookup"),
+                       (["tools", "search", "--json", "{}"], "search: matching is missing"),
                        (["agents", "new", "reports"], "has no folder"),
                        (["init", "--extraction-daily-usd", "5"], "already a workspace")]:  # an answer to a question it asked
         refused = run(*args, *workspace)

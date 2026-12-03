@@ -40,7 +40,7 @@ from .tokens import hide_tokens
 __all__ = [
     "MARK", "MIN_SCRUB_LENGTH", "STORE_ENV", "EveryValue", "FileSecrets", "KeychainSecrets", "Mask", "Scrubber",
     "SecretNotFound", "Secrets", "SecretsError", "changed", "check_name", "claimed_by", "claims", "env_key",
-    "every_store", "forget_each", "forms", "held", "keychain_usable", "login_getter", "login_name",
+    "every_store", "forget_each", "forms", "held", "kept_key", "keychain_usable", "login_getter", "login_name",
     "may_hold", "mcp_token_names", "model_key", "open_secrets", "release", "scrub",
     "scrubber", "secrets_dir", "sign_in_name", "stored_ids",
 ]
@@ -634,15 +634,22 @@ def login_getter(store: Secrets, source: SourceFile) -> Callable[[], str]:
 
 
 def model_key(store: Secrets | None, spec: ModelSpec, seen: Callable[[str], None] | None = None) -> Callable[[], str]:
-    """A function that reads a model's key when it is called: from the store under the provider's id,
-    and, when the store holds none or no store is open, from the provider's environment variable. `seen` is
-    handed each value read, for the app's scrub. An empty string means neither holds one: a blank key is no key."""
+    """A function that reads a model's key when it is called, as `kept_key` reads one under the provider's id and
+    from the provider's environment variable."""
+    return kept_key(store, spec.key_name, spec.variable, seen)
+
+
+def kept_key(store: Secrets | None, name: str, variable: str,
+             seen: Callable[[str], None] | None = None) -> Callable[[], str]:
+    """A function that reads a key when it is called: from the store under `name`, and, when the store holds none or
+    no store is open, from the environment variable `variable`. `seen` is handed each value read, for the app's
+    scrub. An empty string means neither holds one: a blank key is no key."""
     def get() -> str:
         value = ""
         if store is not None:
             with contextlib.suppress(SecretNotFound):
-                value = store.get(spec.key_name)
-        value = (value or "").strip() or os.environ.get(spec.variable, "").strip()
+                value = store.get(name)
+        value = (value or "").strip() or os.environ.get(variable, "").strip()
         if value and seen is not None:
             seen(value)
         return value

@@ -292,6 +292,19 @@ def no_machine_zone(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def search_in_the_store(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`init` writes blowfish's address as `search.base_url`, and no test reaches it: here init writes none, so a
+    workspace, in this process or a child, searches in its store's own file. A test marked `search_host` opts out,
+    to see the service used."""
+    if request.node.get_closest_marker("search_host"):
+        return
+    import cerebro.scaffold
+
+    written = cerebro.scaffold.settings_text
+    monkeypatch.setattr(cerebro.scaffold, "settings_text", lambda *args, **kwargs: written(*args[:4], **{**kwargs, "search": None}))
+
+
+@pytest.fixture(autouse=True)
 def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(*args: object, **kwargs: object) -> None:
         raise OSError("tests do not reach the network")

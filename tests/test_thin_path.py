@@ -169,8 +169,8 @@ def test_one_pass_on_the_real_pieces_compiles_an_article_an_outside_agent_reads_
         assert workspace.query(Caller("you", "person"), "spend", {"layer": "compilation"}).count == 1
 
         names, find, window, read, about, query = anyio.run(over_mcp, workspace)
-        assert sorted(names) == ["admit", "archive", "decide", "edit", "find", "merge", "query", "read", "retract", "split",
-                                "tell"]
+        assert sorted(names) == ["admit", "archive", "decide", "edit", "find", "merge", "query", "read", "retract",
+                                "search", "split", "tell"]
         assert find.structured_content["matches"][0] == "reports/weekly"
         assert window.structured_content["count"] == 4
         served = read.structured_content
@@ -282,7 +282,7 @@ def test_an_mcp_tool_in_extensions_is_served_beside_the_six(tmp_path: Path) -> N
 
     with Cerebro(root, trusted=True, agent_run=PydanticRun.scripted(summarize)) as workspace:
         names, reply = anyio.run(call, workspace)
-    assert "note" in names and len(names) == 12
+    assert "note" in names and len(names) == 13
     assert reply.structured_content == {"kept": "the review moved"}
 
 

@@ -23,7 +23,7 @@ Ask these four things together. Some question boxes hold only four.
 1. Where should the workspace go? Suggest `~/wikis/team-wiki`. The folder must be new or empty.
 2. A blank workspace, where you write the first agent together, or the `gtm` template, a ready-made set of agents for a sales team? For a blank one, also ask which model providers they want, if not the defaults. Facts can come from Fireworks or OpenAI, and articles from Fireworks, OpenAI or Anthropic.
 3. What should Cerebro read? Notes as Markdown files need no login. These need a login the person enters: `calendar`, `github`, `gmail`, `gong`, `granola`, `linear`, `slack`, `salesforce`. A database or an MCP server needs a source file written first, which [Sources](https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/sources.md) covers.
-4. Their time zone and two daily spending caps. Offer the machine's own zone, as an IANA name such as `Europe/Berlin`, and the default caps of 25 dollars each. One cap is for turning records into facts, and one is for writing articles.
+4. Where to index articles and facts: [blowfish](https://github.com/Endgame-Labs/blowfish) on this machine, the default, which needs Docker, or [turbopuffer](https://turbopuffer.com) with their key, which suits a wiki people rely on. Also ask their time zone and two daily spending caps. Offer the machine's own zone, as an IANA name such as `Europe/Berlin`, and the default caps of 25 dollars each. One cap is for turning records into facts, and one is for writing articles.
 
 In step 8 you connect the agent you are. Ask which agent to connect only if the person wants a different one.
 
@@ -41,6 +41,15 @@ cd ~/src/cerebro && uv tool install .
 If `~/src/cerebro` already exists, ask the person before you touch it.
 
 **Check:** `cerebro version` prints `cerebro` and a version number, such as `cerebro 0.1.7`.
+
+**For blowfish,** check that Docker runs with `docker info`, then start it. If `~/src/blowfish` already exists, ask the person before you touch it:
+
+```sh
+git clone https://github.com/Endgame-Labs/blowfish.git ~/src/blowfish
+cd ~/src/blowfish && docker compose up --build --wait blowfish
+```
+
+**Check:** `curl -s http://127.0.0.1:8000/` prints `{"status":"🐡"}`. For turbopuffer, add `--search turbopuffer` to `init` in step 3, and in step 4 the person keeps their key with `cerebro secrets set turbopuffer`.
 
 If the command is not found, `uv` printed a warning that names the folder it installed into, such as `~/.local/bin`. Use the full path, such as `~/.local/bin/cerebro`, in every command from here on, and show the person the warning. `uv tool update-shell` fixes it for good, but it edits their shell profile, so run it only with their yes.
 

@@ -43,6 +43,8 @@ budget:
   extraction_daily_usd: 25   # fact extraction stops for the day past this
   compilation_daily_usd: 25   # article compilation stops for the day past this
 timezone: UTC
+search:
+  base_url: http://127.0.0.1:8000   # where articles and facts are indexed
 ```
 
 Each model has one job:
@@ -97,6 +99,20 @@ The decision model scores each sentence an agent writes from 0 to 1. A sentence 
 ```yaml
 min_grounding: 0.7
 ```
+
+### Search
+
+Cerebro indexes your articles and facts on the search service `search.base_url` names. Each workspace keeps its own namespaces there, named for its `id`.
+
+| Service | `base_url` | Key |
+|---|---|---|
+| [blowfish](https://github.com/Endgame-Labs/blowfish) on your machine, the default | `http://127.0.0.1:8000` | none |
+| [turbopuffer](https://turbopuffer.com) | `https://gcp-us-central1.turbopuffer.com`, or your region's address | `cerebro secrets set turbopuffer` |
+| Your own blowfish, or any service with turbopuffer's API | its address | `cerebro secrets set turbopuffer`, if it asks for one |
+
+blowfish is new, so for a workspace people rely on, sign up for [turbopuffer](https://turbopuffer.com) and use it instead. Moving is a change of `base_url` and a key, since the two speak the same API. Pick the service when you make the workspace, with `cerebro init --search turbopuffer`, or `--search sqlite` to search in the workspace's own store with no service at all.
+
+Set the service before the first pass. Articles are indexed again on the new service by themselves. Facts made before a change stay on the old one, so start a new workspace to move them.
 
 ### Model calls through a gateway
 

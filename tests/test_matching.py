@@ -338,7 +338,7 @@ def test_a_search_across_everything_refuses_a_filter_an_order_and_no_words(store
         lookup.query(YOU, "")
 
 
-def test_query_with_matching_and_no_from_passes_through_mcp_and_reads_well(tmp_path: Path) -> None:
+def test_query_with_matching_and_no_from_and_the_search_tool_pass_through_mcp_and_read_well(tmp_path: Path) -> None:
     root = tmp_path / "workspace"
     root.mkdir()
     (root / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\n")
@@ -349,10 +349,11 @@ def test_query_with_matching_and_no_from_passes_through_mcp_and_reads_well(tmp_p
 
     async def calls() -> Any:
         async with Client(server(workspace, clock=lambda: NOW)) as client:
-            return await client.call_tool("query", {"matching": "budget", "limit": 3})
+            return [await client.call_tool(name, {"matching": "budget", "limit": 3}) for name in ("query", "search")]
 
-    reply = anyio.run(calls)
+    reply, searched = anyio.run(calls)
     data = reply.structured_content
+    assert searched.structured_content == data and searched.content[0].text == reply.content[0].text
     assert data["source"] == "articles and facts" and data["count"] == 4
     assert [(item["kind"], item["id"]) for item in data["items"]] == [
         ("article", "projects/apollo"), ("article", "projects/orion"), ("fact", fact["Vega"])]
@@ -365,8 +366,10 @@ def test_query_with_matching_and_no_from_passes_through_mcp_and_reads_well(tmp_p
         f"  - fact {fact['Apollo']} [2026-11-03T09:00:00Z, notes: memo-0] The Apollo budget is short by a third.",
         "- article projects/orion: Orion (size: 5; stage: closed) [matched in Overview]",
         f"- fact {fact['Vega']} [2026-11-03T09:00:00Z, notes: memo-5] The Vega budget review waits on finance."]
-    logged = store.rows("mcp-requests")[-1].data
+    logged = store.rows("mcp-requests")[-2].data
     assert logged["args"] == {"matching": "budget", "limit": 3} and logged["result"] == "hit"
+    assert {k: store.rows("mcp-requests")[-1].data[k] for k in ("tool", "args")} == {
+        "tool": "search", "args": {"matching": "budget", "limit": 3}}
     assert logged["resolved"] == ["projects/apollo", "projects/orion", fact["Vega"]]
 
 

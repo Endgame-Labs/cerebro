@@ -59,7 +59,7 @@ from .curate import (
 from .errors import CerebroError
 from .evidence import BUILTIN, STDERR_BYTES, Finished, Launch, start
 from .facts import STATE as FACTS_STATE
-from .facts import Extraction, FactoidExtraction, kind_notices
+from .facts import Extraction, FactoidExtraction, facts_index, kind_notices
 from .gateway import NO_KEY, Gateway, read_providers
 from .ground import TALLY
 from .lookup import (
@@ -99,6 +99,7 @@ from .run import (
 )
 from .runner import PassResult, Progress, run_pass
 from .search import Index
+from .search_host import KEY, VARIABLE, SearchHostError, TurbopufferIndex, read_base_url
 from .secrets import (
     _HIDDEN,
     MARK,
@@ -110,6 +111,7 @@ from .secrets import (
     SecretNotFound,
     Secrets,
     SecretsError,
+    kept_key,
     login_getter,
     login_name,
     model_key,
@@ -438,19 +440,34 @@ class Cerebro:
         self.refused += refused
         self._slugged: dict[Callable[[str], str], tuple[Any, Any, list[str]]] = {}  # by slug: the forms, slugged
         self.store = self._open_store(store)
+        host = self._search_host()
         self.extraction = extraction or FactoidExtraction(self.root, self.models["extraction"], store=self.store,
                                                           key=self._compile_key, kinds=project.kinds,
                                                           gateway=self.gateway, mask=self.mask_quoted,
                                                           speakers=lambda source: getattr(
-                                                              self.connectors.get(source), "speaker_pattern", ""))
+                                                              self.connectors.get(source), "speaker_pattern", ""),
+                                                          search=facts_index(*host) if host else None)
         self.ledger = Ledger(self.store, project.caps, self.gateway.check, project.zone)
         self.asker: Rewriter | None = None  # what `ask_model` asks, the extraction model when None
         kinds = [kind for app in self.apps for kind in app.kinds]
+        if self.index is None and host:
+            self.index = TurbopufferIndex(*host)
         if self.index is None:  # the search index in the store's own file, its tables made here and not in a read
             self.index = SQLiteIndex(self.store if isinstance(self.store, SQLiteStore) else None)
         self.lookup = self._lookup(kinds)
         self.handle = Workspace(self.lookup, self.store, kinds, self.clock, mask=self.mask_every)
         self._depths()
+
+    def _search_host(self) -> tuple[str, str, Callable[[], str]] | None:
+        """Where `search.base_url` sends articles and facts to be indexed: its address, the workspace's id that names
+        its namespaces, and a function that reads its key, masked from then on. None when it is not set."""
+        base_url = read_base_url(self.settings)
+        if base_url is None:
+            return None
+        if not self.settings.get("id"):
+            raise SearchHostError("settings.yaml sets search.base_url and has no id, which names this workspace's "
+                                  "search namespaces: add id: to settings.yaml")
+        return base_url, str(self.settings["id"]), kept_key(self.secrets, KEY, VARIABLE, seen=self.mask.add)
 
     def _depths(self) -> None:
         """Hand each connector how far back and ahead it lists, now that the agents are read, as `reach.depth_of`
@@ -1127,7 +1144,7 @@ class Cerebro:
     def _call(self, caller: Caller, name: str, args: dict[str, Any]) -> Any:
         from pydantic import ValidationError  # pydantic and the MCP layer load only once a tool is called
 
-        from .mcp import QueryArguments, TellArguments
+        from .mcp import QueryArguments, SearchArguments, TellArguments
 
         try:
             if name == "find":
@@ -1136,6 +1153,9 @@ class Cerebro:
             if name == "query":
                 shaped = QueryArguments.model_validate(args).model_dump_one_level()
                 return self.query(caller, shaped["source"], shaped["filters"], **shaped["options"])
+            if name == "search":
+                shaped = SearchArguments.model_validate(args).model_dump_one_level()
+                return self.query(caller, shaped["source"], {}, **shaped["options"])
             if name == "read":
                 _takes(name, args, "ids", "matching", need=("ids",))
                 return self.read(caller, args["ids"], args.get("matching"))

@@ -83,6 +83,7 @@ __all__ = [
     "context_of",
     "earlier_save",
     "factoid_models",
+    "facts_index",
     "field_rows",
     "field_sentence",
     "held_calls",
@@ -952,6 +953,26 @@ def _active(app: Any) -> Iterator[Any]:
         yield app
 
 
+def facts_index(base_url: str, prefix: str, key: Callable[[], str]) -> Any:
+    """Factoid's own turbopuffer index at `base_url`, its namespaces under `prefix`, sending the key `key` gives, for
+    Factoid to keep facts, entities and chunks in, as `search_host` says."""
+    from factoid.search import Turbopuffer
+
+    from .search_host import TIMEOUT, failed
+
+    class Hosted(Turbopuffer):
+        def _headers(self) -> dict[str, str]:
+            return {"content-type": "application/json", **({"authorization": f"Bearer {k}"} if (k := key()) else {})}
+
+        def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+            try:
+                return super()._post(path, body)
+            except httpx.HTTPError as error:
+                raise failed(base_url, error) from None
+
+    return Hosted(base_url, prefix=prefix, timeout=TIMEOUT)
+
+
 class FactoidExtraction(Extraction):
     """The extraction handler on Factoid: one Factoid app per workspace, with its data under its `.cerebro/factoid/`.
 
@@ -962,12 +983,13 @@ class FactoidExtraction(Extraction):
     model client, as in Factoid's own tests, so a test makes no model call. `kinds` is the workspace's kinds of fact,
     as `load_kinds` gives them, read from its `facts/` folder if None. `gateway` sends each model call to the host
     settings name for its provider, with their headers. `mask` masks a model's error reply. `speakers` gives the
-    speaker pattern a source's connector declares, by the source's name, and empty for one that declares none."""
+    speaker pattern a source's connector declares, by the source's name, and empty for one that declares none.
+    `search` is the index Factoid keeps facts, entities and chunks in, or None for its own file under `.cerebro/`."""
 
     def __init__(self, root: Path, model: ModelSpec | None = None, *, store: Any, client: Any = None,
                  key: Callable[[str], str] | None = None, kinds: list[type] | None = None,
                  gateway: Gateway | None = None, mask: Callable[[str], str] | None = None,
-                 speakers: Callable[[str], str] = lambda source: ""):
+                 speakers: Callable[[str], str] = lambda source: "", search: Any = None):
         from factoid import Factoid, Settings
 
         self.root, self.store = Path(root), store
@@ -978,7 +1000,7 @@ class FactoidExtraction(Extraction):
         self._origins: dict[str, tuple[str, str]] = {}  # each document's source and record, by its id
         model = model or DEFAULTS["extraction"]
         models = factoid_models(model, key, gateway)
-        settings = type("WorkspaceSettings", (Settings,), {"models": models, "concurrency": 16})
+        settings = type("WorkspaceSettings", (Settings,), {"models": models, "concurrency": 16, "search": search})
         make_folder(self.data)
         with _lock, owner_only():  # making an app makes it Factoid's active one, and opens its three SQLite files
             self.app = Factoid(settings, documents=[], entities=[], facts=self.classes, root=self.root,

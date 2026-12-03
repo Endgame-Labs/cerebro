@@ -411,11 +411,11 @@ def read_schedule(settings: dict[str, Any]) -> Schedule:
 def known_keys() -> dict[str, Any]:
     """Every key settings.yaml takes, as a tree: each reader's `SETTINGS_KEYS`, merged. None is a value with no keys
     under it, and "*" stands for any name."""
-    from . import budget, gateway, models, rendered, rerank, store, tokens
+    from . import budget, gateway, models, rendered, rerank, search_host, store, tokens
 
     tree: dict[str, Any] = {}
     for part in (SETTINGS_KEYS, models.SETTINGS_KEYS, budget.SETTINGS_KEYS, rerank.SETTINGS_KEYS, rendered.SETTINGS_KEYS,
-                 store.SETTINGS_KEYS, tokens.SETTINGS_KEYS, gateway.SETTINGS_KEYS):
+                 store.SETTINGS_KEYS, tokens.SETTINGS_KEYS, gateway.SETTINGS_KEYS, search_host.SETTINGS_KEYS):
         _merge(tree, part)
     return tree
 

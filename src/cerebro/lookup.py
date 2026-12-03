@@ -90,7 +90,7 @@ __all__ = [
 ]
 
 ACTS = ("admit", "edit", "archive", "merge", "split")  # what a caller changes articles with, as a curator does
-OPERATIONS = ("find", "query", "read", "tell", "decide", "retract", *ACTS)
+OPERATIONS = ("find", "query", "search", "read", "tell", "decide", "retract", *ACTS)
 REQUESTS = "mcp-requests"
 
 

@@ -191,7 +191,8 @@ def test_the_listing_gives_each_operation_with_the_schema_mcp_tools_list_gives_r
         assert op["method"] == "POST" and op["path"] == f"/api/v1/{op['name']}"
         assert op["input_schema"] == wire[op["name"]]["inputSchema"], op["name"]
         assert op["description"] == wire[op["name"]].get("description", "")
-    assert "from" in operations[1]["input_schema"]["properties"] and "as" in operations[3]["input_schema"]["properties"]
+    schemas = {op["name"]: op["input_schema"]["properties"] for op in operations}
+    assert "from" in schemas["query"] and "from" in schemas["search"] and "as" in schemas["tell"]
     assert again["operations"][0]["input_schema"]["title"] == "changed just now"  # read on each request, not copied
 
 

@@ -61,6 +61,7 @@ from .runner import (
     waiting_runs,
     waits_by_hand,
 )
+from .search_host import SEARCHES
 from .shown import LINE_CAP, shell_path, shown, shown_json, shown_path
 
 __all__ = ["main", "open_workspace"]
@@ -894,11 +895,14 @@ def _init_summary(done: Any, timezone: str | None) -> None:
 @click.option("--preview-days", "preview_days", default=None, metavar="DAYS",
               help="How many days of data the first run previews. The default is 14.")
 @click.option("--plain", is_flag=True, help="Ask on plain lines, one question at a time: no walk is drawn.")
+@click.option("--search", type=click.Choice(sorted(SEARCHES)), default="blowfish", show_default=True,
+              help="Where articles and facts are indexed: blowfish on this machine, turbopuffer with your key, or "
+                   "sqlite in the workspace's own store.")
 @_refusing
 def init(folder: Path | None, root: Path | None, template: str | None, extraction_usd: float | None,
          compilation_usd: float | None, no_cap: bool, timezone: str | None, domains: tuple[str, ...],
          your_name: str = "", email: str = "", org: str = "", preview_days: str | None = None,
-         plain: bool = False) -> None:
+         plain: bool = False, search: str = "blowfish") -> None:
     """Create a workspace in FOLDER, or the current folder: settings, a local/ folder and the files source over it, an
     AGENTS.md for any agent working there, and a .gitignore. It is blank,
     with no agent, unless --template names one. It stores no key, and writes no client's config.
@@ -954,7 +958,7 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
     caps = [None if no_cap else DAILY_USD if usd is None else usd for usd in (extraction_usd, compilation_usd)]
     done = scaffold.init(target, template=template, extraction_usd=caps[0], compilation_usd=caps[1],
                          timezone=timezone, domains=domains, environ=os.environ,
-                         command=_own_command(), name=your_name, email=email, org=org)
+                         command=_own_command(), name=your_name, email=email, org=org, search=SEARCHES[search])
     if days is not None:  # its first run begins now, with the days it previews, and serve --once carries it on
         from . import first_run
 
