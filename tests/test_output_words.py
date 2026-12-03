@@ -589,6 +589,7 @@ def test_the_lines_show_prompt_and_a_dry_run_add_say_no_section_brain_or_page(tm
     from test_try_first import TIGHT_WRITER, Workspace, note, own_lines
 
     from cerebro import preview
+    from cerebro.evidence import INTRO
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     many = [note(f"b{i}", f"Detail number {i} of the week: " + "words " * 60) for i in range(60)]
@@ -605,7 +606,7 @@ def test_the_lines_show_prompt_and_a_dry_run_add_say_no_section_brain_or_page(tm
     lines += [line for line in tight if line.startswith("sent with tool_choice none")]
     lines += [preview.HAND_IN_ONLY, preview.NEXT_PASS, preview.FIRST_RUN, preview.FIRST_WAITS,
               preview.FIRST_BUILDS, preview.SERVE_HOLDS, preview.NOT_DUE]
-    lines += [preview.SHOWN_END, preview.DRY_END, preview.UNSEARCHED, preview.UNJUDGED, preview.UNRANKED,
+    lines += [preview.SHOWN_END, preview.DRY_END, preview.UNSEARCHED, INTRO, preview.UNJUDGED, preview.UNRANKED,
               preview.UNTOLD, preview.UNREAD, preview.DROPPED, *preview.NOT_KNOWN.values(),
               preview.UNRUN, preview.NOT_RUN, preview.UNREAD_SOURCES, preview.NO_TOOL, preview.THEN,
               "things/gamma is archived, left alone",
@@ -739,11 +740,13 @@ def test_reviews_refusals_of_a_curators_flag_and_of_a_faulty_line_say_no_section
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 
 
-def test_reviews_lines_for_a_line_that_cannot_land_and_a_value_that_names_nothing_say_no_section_brain_or_page(
+def test_reviews_lines_for_a_line_that_cannot_land_a_value_that_names_nothing_and_evals_summary_say_no_section_brain_or_page(
         tmp_path: Path, monkeypatch: Any) -> None:
-    from test_review import Workspace, facts_of, retract_by
+    from test_review import Workspace, facts_of, filed, retract_by
 
+    from cerebro import evals
     from cerebro.facts import FactNotFound
+    from cerebro.records import Proposal
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     workspace = Workspace(tmp_path / "w", monkeypatch)
@@ -755,13 +758,19 @@ def test_reviews_lines_for_a_line_that_cannot_land_and_a_value_that_names_nothin
     def refused(fact_id: str) -> None:
         raise FactNotFound(f"{fact_id} stays")
 
+    by = Caller("projects/curator", "agent")
+    filed(workspace, *(Proposal(f"p_lumen000000{n}", "article.admit", "projects/lumen", by, "2026-11-19T09:00:00Z",
+                                cites=["p_lumen0000001"] if n == 2 else [], reason="named") for n in (1, 2, 3)))
     seen = [workspace.run("review", "--accept", "p_retract00002,p_retract00003").output,
-            workspace.run("review", "--accept", ",").output, workspace.run("review", "--reject-from", " ").output]
+            workspace.run("review", "--accept", ",").output, workspace.run("review", "--reject-from", " ").output,
+            workspace.run("review", "--accept", "p_lumen0000002,p_lumen0000001,p_lumen0000003", "--json").output]
     monkeypatch.setattr(workspace.extraction, "retract", refused)
     seen.append(workspace.run("review", "--accept", "p_retract00001").output)
     assert any("is retracted already" in line for line in seen), seen
     assert any("it names no curator" in line for line in seen), seen
     assert any("the next pass withdraws it" in line for line in seen), seen
+    seen += evals.lines(evals.Report("s", "questions", "none", [], 0.5, {"all": evals.Group(2, 0.5, 1),
+                                                                        "g": evals.Group(2, 0.5, 1)}))
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 
 

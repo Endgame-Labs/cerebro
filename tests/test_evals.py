@@ -113,6 +113,7 @@ def test_a_wrong_article_lowers_the_score_and_says_what_it_read_instead() -> Non
     assert report.scored[2].score == 1.0  # a question about another article does not move
     assert any(line == "miss brightpine-owner field owner: projects/brightpine holds owner 'Tobin Reyes'"
                for line in lines(report))
+    assert lines(report)[0].endswith(", 3 of 6 passed every check")  # beside a score the easy checks lift
 
 
 def test_a_route_to_the_wrong_article_misses_every_check_and_a_word_it_must_lack_is_shown_where_it_stands() -> None:

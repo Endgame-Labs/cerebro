@@ -607,6 +607,21 @@ def test_a_retract_whose_take_back_stops_says_the_record_is_retracted_and_a_seco
     assert retract(store, facts, YOU, told.record).withdrew == told.facts and facts.facts(record=told.record) == []
 
 
+def test_a_retract_a_pass_finishes_counts_only_the_facts_it_withdrew() -> None:
+    from cerebro.connector import Record
+    from cerebro.records import ACCEPTED, Proposal, finish_retracts, propose
+
+    store, facts, at = MemoryStore(), FakeExtraction(), "2026-12-03T09:00:00Z"
+    kept = Record(id="r_plan00000001", source="items", revision="1", at="2026-12-10T09:00:00Z", by=YOU,
+                  body="The gate opens at six.\n\nThe gate closes at nine.")  # dated after the retract
+    store.keep(kept)
+    facts.extract(kept)
+    propose(store, Proposal("p_rr0000000001", "record.retract", kept.id, YOU, at, cites=[kept.id], status=ACCEPTED,
+                            decided_by=YOU, decided_at=at))  # filed, and its process ended before its take-back
+    withdrawn, _ = finish_retracts(store, facts, at)
+    assert kept.id not in [id for ids in withdrawn.values() for id in ids]
+
+
 def test_a_facts_retract_the_facts_layer_refuses_says_the_fact_still_stands_and_to_retract_it_again() -> None:
     from cerebro.errors import CerebroError
 

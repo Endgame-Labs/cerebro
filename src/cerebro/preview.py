@@ -100,8 +100,8 @@ __all__ = ["DRY_END", "NEXT_PASS", "SHOWN_END", "Archived", "Chosen", "Shown", "
 
 SHOWN_END = "no model called, nothing written"
 DRY_END = "Nothing was run or written."
-UNSEARCHED = ("a search by meaning on facts was not made, since it embeds its words with a model: the facts come "
-              "here newest first, and a run ranks them best match first")
+UNSEARCHED = ("a search by meaning on facts was not made, since it embeds its words with a model: the facts below "
+              "come newest first, and a run reads the best matches in their place")
 UNJUDGED = ("an articles line with keep was not cut, since its judge asks the decision model: it loads whole here, "
             "and a run cuts it")
 UNRANKED = ("a search was left in its own order, since the re-ranker asks the decision model: a run's order may "
@@ -499,15 +499,15 @@ def _clean(text: str) -> list[str]:
 
 
 def shown_lines(out: Shown) -> list[str]:
-    """What `agents run --show-prompt` prints, each line with any control character in it
+    """What `agents run --show-prompt` prints, its notes first, each line with any control character in it
     written as a visible escape."""
-    lines = ["=== system", "", *_clean(out.system.rstrip("\n")), "", "=== tools", "", shown(", ".join(out.tools), None),
+    lines = [*(f"note     {shown(line, None)}" for line in out.notes), *([""] if out.notes else []),
+             "=== system", "", *_clean(out.system.rstrip("\n")), "", "=== tools", "", shown(", ".join(out.tools), None),
              *(["", out.no_tool] if out.no_tool else []), "", "=== opening message", "", *_clean(out.opening.rstrip("\n"))]
     if out.files:
         lines += ["", "=== files sent beside it", "", *(shown(name, None) for name in out.files)]
     for text in out.then:
         lines += ["", THEN, "", *_clean(text)]
-    lines += ["", *(f"note     {shown(line, None)}" for line in out.notes)] if out.notes else []
     return [*lines, "", f"=== evidence digest {out.digest} · {SHOWN_END}"]
 
 
