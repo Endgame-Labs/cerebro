@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Any
 from .budget import Stopped, cancelling
 from .errors import CerebroError
 from .models import DEADLINE, PROVIDERS, TRIES, WAIT_MOST, ModelSpec, TokenCount, Tried
-from .secrets import MARK
+from .secrets import MARK, Scrubber
 
 if TYPE_CHECKING:
     from .gateway import Route
@@ -108,28 +108,38 @@ def environment(provider: str, program: str, environ: Mapping[str, str] | None =
     return out
 
 
-def signed_in(provider: str, environ: Mapping[str, str] | None = None) -> None:
+def signed_in(provider: str, environ: Mapping[str, str] | None = None,
+              mask: Callable[[str], str] | None = None) -> None:
     """Raise `NotSignedIn` when a provider's program has no sign-in, or one by API key, which bills by the token, and
-    `ProgramMissing` when it is not found."""
+    `ProgramMissing` when it is not found. What it quotes of the program's words is masked by `mask`, and of each
+    provider's key `environ` sets."""
+    environ = os.environ if environ is None else environ
     program = find(provider, environ)
     argv = [program, "auth", "status"] if provider == "claude-code" else [program, "login", "status"]
+    env = environment(provider, program, environ)
     try:
-        done = subprocess.run(argv, check=False, capture_output=True, text=True,
-                              env=environment(provider, program, environ), timeout=60, stdin=subprocess.DEVNULL)
+        done = subprocess.run(argv, check=False, capture_output=True, text=True, env=env, timeout=60,
+                              stdin=subprocess.DEVNULL)
     except (subprocess.SubprocessError, OSError) as error:
         raise ProgramError(f"{program} did not say whether it is signed in ({type(error).__name__}): run "
                            f"{program} --version in a terminal to check it starts") from None
-    login = PROVIDERS[provider].login
+    login, asked = PROVIDERS[provider].login, " ".join(argv[1:])
+    heard = Scrubber.of(environ.get(p.variable, "") for p in PROVIDERS.values() if p.variable)(
+        f"{done.stderr} {done.stdout}")
+    unsaid = ProgramError(f"{program} {asked} did not say whether it is signed in "
+                          f"({_said(mask(heard) if mask else heard, env)}): run {program} {asked} in a terminal to see "
+                          "why")
     if provider == "claude-code":
         try:
             said = json.loads(done.stdout)
         except ValueError:
-            raise ProgramError(f"{program} auth status did not say whether it is signed in "
-                               f"({_said(done.stderr or done.stdout, {})}): run {program} auth status in a terminal to "
-                               "see why") from None
+            raise unsaid from None
         ok, by_key = bool(said.get("loggedIn")), said.get("authMethod") == "api_key"
-    else:  # Codex says how it is signed in only in words, such as `Logged in using an API key - sk-...`
-        ok, by_key = done.returncode == 0, "logged in using an api key" in done.stdout.lower()
+    else:  # Codex says how it is signed in only in words, on stdout or stderr: only a plan's names ChatGPT
+        words = f"{done.stdout}\n{done.stderr}".lower()
+        ok, by_key = done.returncode == 0, "logged in using chatgpt" not in words
+        if ok and by_key and "api key" not in words:
+            raise unsaid
     if not ok:
         raise NotSignedIn(f"{program} is not signed in: {login}. Use the sign-in of the plan you want Cerebro to spend")
     if by_key:
@@ -137,13 +147,13 @@ def signed_in(provider: str, environ: Mapping[str, str] | None = None) -> None:
                           f"{login}, and sign in with your plan")
 
 
-def unready(models: Iterable[ModelSpec]) -> list[str]:
+def unready(models: Iterable[ModelSpec], mask: Callable[[str], str] | None = None) -> list[str]:
     """What keeps the plans' programs the models run on from taking calls, one line each: not found, not signed in,
-    or signed in by API key."""
+    or signed in by API key, what a program said masked by `mask`."""
     out = []
     for provider in dict.fromkeys(spec.provider for spec in models if PROVIDERS[spec.provider].program):
         try:
-            signed_in(provider)
+            signed_in(provider, mask=mask)
         except ProgramError as error:
             out.append(str(error))
     return out

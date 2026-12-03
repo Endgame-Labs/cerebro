@@ -1060,7 +1060,7 @@ def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_
     from cerebro.errors import CerebroError
     from cerebro.fakes import FakeExtraction
     from cerebro.lookup import StoreLookup
-    from cerebro.records import finish_retracts, retract, tell
+    from cerebro.records import decide, finish_retracts, retract, tell
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     you, store = Caller("you", "person"), MemoryStore()
@@ -1099,6 +1099,10 @@ def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_
                 retract(store, failing, you, fact)
         except CerebroError as error:
             said.append(str(error))
+    store.keep(Record(id="note_4", source="note", revision="1", body="The gate shuts at ten.", by=you))
+    fact = failing.extract(store.record("note_4")).facts[0].id  # type: ignore[arg-type]
+    asked = tell(store, None, Caller("things/curator", "agent"), "x", target=fact, as_="proposal", kind="fact.retract")
+    said += decide(store, you, accept=asked.proposals, extraction=failing).notes.values()  # its fact stays
 
     class Racing(FakeExtraction):  # a retract lands as a pass reads the item
         def extract(self, record: Record) -> Any:
@@ -1120,7 +1124,8 @@ def test_a_find_or_query_with_no_match_some_left_out_or_a_retracted_record_says_
     said += [line for line in cerebro.run_once().notices if fact in line]
     said += cerebro.query(you, "facts", {"source": ["item", "gong"]}).warnings  # a source the workspace lacks
     said += lookup.query(you, "things", matching="pricing").warnings  # a search that found none of them
-    assert len(said) == 21 and not [line for line in said if words.search(line) or WORDS.search(line)], said
+    assert any("the next pass withdraws it" in line for line in said) and len(said) == 22
+    assert not [line for line in said if words.search(line) or WORDS.search(line)], said
 
 
 def test_the_first_runs_nothing_to_propose_row_and_its_build_line_say_no_section_brain_or_page() -> None:
@@ -1320,6 +1325,23 @@ def test_what_a_workspace_on_a_plan_says_of_its_program_keys_cost_and_limit_says
     with pytest.raises(CallRefused) as stopped:
         gateway.check("codex")
     lines.append(str(stopped.value))
+    slots, taken = subscription._slots["codex"], 0  # every call of the plan's program under way
+    while slots.acquire(timeout=0):
+        taken += 1
+    token = subscription.DEADLINE.set(0.0)
+    try:
+        with pytest.raises(subscription.ProgramError, match="had no free slot") as busy:
+            subscription.ask(ModelSpec("codex", "gpt-6-luna"), "s", "p", run=lambda argv, **_: None)
+    finally:
+        subscription.DEADLINE.reset(token)
+        for _ in range(taken):
+            slots.release()
+    lines.append(str(busy.value))
+    w = Workspace(tmp_path / "unpriced", monkeypatch, note("n1", "The launch moved."), decider=FakeDecider(),
+                  settings="models:\n  extraction: { provider: fireworks, model: glm-5p3-flash }\n"
+                           "  decision: { provider: typesafe, model: jev-1.13.0 }\n"
+                           "  compilation: { provider: fireworks, model: made-up-9 }\n")
+    lines += [line for line in w.run("compile", "--dry-run").output.splitlines() if line.startswith("estimate")]
     for n, settings in enumerate(("{}\n", ("models:\n  extraction: { provider: claude-code, model: claude-haiku-5-5 }\n"
                                          "  decision: { provider: claude-code, model: claude-haiku-5-5 }\n"
                                          "  compilation: { provider: claude-code, model: claude-opus-5-5 }\n"))):
@@ -1330,7 +1352,8 @@ def test_what_a_workspace_on_a_plan_says_of_its_program_keys_cost_and_limit_says
         lines += [line for line in w.run("serve", "--once", "--plain").output.splitlines() if line.startswith("ran")]
         lines += [line for line in w.run("status").output.splitlines() if line.startswith("spent")]
     lines.append(guided._price(ModelSpec("codex", "gpt-6-luna")))  # the model picker's
-    assert len([line for line in lines if "(included in plan)" in line]) >= 5 and len(lines) >= 12, lines
+    assert len([line for line in lines if "(included in plan)" in line]) >= 5 and len(lines) >= 14, lines
+    assert any("has no list price" in line for line in lines), lines
     for line in lines:
         assert not WORDS.search(line) and not re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE), line
 
@@ -1352,6 +1375,8 @@ def test_a_passs_last_line_and_the_first_runs_left_out_block_say_no_section_brai
                         said="Left out 2: 2 named once.")])
     monkeypatch.setattr(first_run_list, "draw", lambda p: None)
     cli._checklist(pile)
+    cli._print(PassResult(lost={"things/a": 2}))
     said = [printer.err.getvalue(), capsys.readouterr().out]
     assert "Check: things/b failed (and 1 more above)" in said[0] and "What the curators left out:" in said[1]
+    assert "markup    things/a: dropped 2 spots that could not show" in said[1]
     assert not [line for line in said if re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE)], said

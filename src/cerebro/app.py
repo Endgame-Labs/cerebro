@@ -36,7 +36,7 @@ from . import prompts, runner
 from .agent import Agent, load_agents, refuse_unknown_kinds, refuse_unknown_tools
 from .apps import App, Exposed, bind, check_apps, collect
 from .article import Identity, made_by_its_agent, pending
-from .bridge import Bridge
+from .bridge import Bridge, Refused
 from .budget import LAYERS, Held, Ledger, Metered
 from .caller import Caller
 from .clock import Clock, pinned, system_clock
@@ -884,6 +884,9 @@ class Cerebro:
         spec = self.models["extraction"]
 
         def write(system: str, prompt: str, most: int) -> tuple[str, TokenCount]:
+            if not self.model_key(spec)():
+                raise Refused(f"no key for {spec.key_name} is kept or set: run cerebro secrets set {spec.key_name}, "
+                              f"or export {spec.variable}")
             return self.rewriter(spec, "extraction", most).rewrite(system, prompt)
 
         def tried(job: str) -> Held:  # what a bridged call's failed try spent, which the facts layer never sees
@@ -1268,7 +1271,7 @@ class Cerebro:
             "notices": list(self.notices),
             "missing_keys": missing_keys(needed, lambda spec: self.model_key(spec)()),
             "missing_logins": self._missing_logins(),
-            "plans": unready(self.models.values()),
+            "plans": unready(self.models.values(), self.mask_every()),
             "kinds": self.class_notices(),
             "checks": self.checks(),
             "reads": {name: reads_of(self, c) for name, c in sorted(self.connectors.items()) if not c.lists_nothing},

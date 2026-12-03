@@ -1172,10 +1172,11 @@ def status(root: Path | None, as_json: bool) -> None:
     decided = spent["decisions"]  # each job's share that went to decision model calls, which count toward it
     digits = max([spend_digits(spent["total"], [spent[layer] for layer in shown]),
                   *(spend_digits(spent[layer], [usd, spent[layer] - usd]) for layer, usd in decided.items())])
+    # `decisions` holds Typesafe's and Rune's calls alone, never a plan's: a layer shows it or the plan's label
     layers = [f"{layer} {_money(spent[layer], digits)}" + (f" of {_money(caps[layer])}" if caps[layer] is not None
                                                             else "")
               + (f" (decisions {_money(decided[layer], digits)})" if layer in decided else f" ({INCLUDED})"
-                 if layer in plan else "") for layer in shown]  # decision models' calls are never on a plan
+                 if layer in plan else "") for layer in shown]
     _echo(f"spent     today {_money(spent['total'], digits)}: {', '.join(layers)}. Daily budgets reset at "
           f"{resets:%H:%M %Z}.")
     for name in data["missing_keys"]:

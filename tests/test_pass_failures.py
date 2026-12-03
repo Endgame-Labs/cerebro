@@ -60,7 +60,7 @@ def test_a_curators_run_that_fails_inside_the_model_loop_is_a_failure_of_the_pas
     assert asked, done.output  # the model loop was entered, and raised
     lines = done.output.splitlines()
     ran = next(line for line in lines if line.startswith("ran       things/curator"))
-    assert ran.startswith("ran       things/curator: failed, ") and "changed nothing" not in done.output, done.output
+    assert re.fullmatch(r"ran       things/curator: failed, \$\d+\.\d{4}", ran), done.output  # why is said once, below
     assert any(line.startswith("failed    things/curator: ") for line in lines), done.output
     assert lines[-1] == "Done: 1 failed.", done.output
     assert done.exit_code == 1  # a failure with nothing landed fails the pass

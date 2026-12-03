@@ -200,7 +200,7 @@ def _handler(bridge: Bridge) -> type[BaseHTTPRequestHandler]:
                 from .budget import BudgetSpent, CallRefused
                 from .subscription import NotSignedIn, PlanLimited, ProgramMissing
 
-                if isinstance(error, (CallRefused, BudgetSpent, PlanLimited, NotSignedIn, ProgramMissing)):
+                if isinstance(error, (Refused, CallRefused, BudgetSpent, PlanLimited, NotSignedIn, ProgramMissing)):
                     self._send(REFUSED, {"error": {"message": str(error)}})
                 else:
                     self._send(FAILED, {"error": {"message": f"{type(error).__name__}: {error}"}})
