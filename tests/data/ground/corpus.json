@@ -1108,11 +1108,11 @@
   },
   {
    "id": "f_mr01",
-   "text": "Vellmoor Clinics' Pueblo office now has 118 feedback submissions, up from 80.",
+   "text": "Vellmoor Clinics' Elmwood office now has 118 feedback submissions, up from 80.",
    "subject": "Vellmoor Clinics",
    "at": "2026-10-14T15:00:00Z",
    "source": "local:file:local/tickets/2026-10-14-vellmoor-dashboard-readiness.md",
-   "quote": "Of the 118 feedback submissions across all offices, 80 came from the Pueblo office.",
+   "quote": "Of the 118 feedback submissions across all offices, 80 came from the Elmwood office.",
    "speaker": "Ines Calder"
   },
   {
@@ -3405,8 +3405,8 @@
    "kind": "text-misreads-quote",
    "label": "truly-unsupported",
    "split": "dev",
-   "sentence": "Vellmoor Clinics' Pueblo office now has 118 feedback submissions [^f_mr01].",
-   "reason": "the quote says 80 of 118 across all offices came from Pueblo; the fact's text misreads its quote, and the quote is the source's own words"
+   "sentence": "Vellmoor Clinics' Elmwood office now has 118 feedback submissions [^f_mr01].",
+   "reason": "the quote says 80 of 118 across all offices came from Elmwood; the fact's text misreads its quote, and the quote is the source's own words"
   },
   {
    "id": "mr02",
@@ -3414,7 +3414,7 @@
    "kind": "text-misreads-quote",
    "label": "supported-in-other-words",
    "split": "dev",
-   "sentence": "The Pueblo office gave 80 of the 118 feedback submissions across Vellmoor Clinics' offices [^f_mr01].",
+   "sentence": "The Elmwood office gave 80 of the 118 feedback submissions across Vellmoor Clinics' offices [^f_mr01].",
    "reason": "the quote says exactly this, though the fact's text does not"
   },
   {
