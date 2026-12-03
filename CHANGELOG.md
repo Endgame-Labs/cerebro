@@ -28,6 +28,8 @@ What changed in each release, newest first.
 - **Each field of a record is embedded in its own request.** Cerebro now runs on Factoid 0.1.35, which embeds all of a record's new field facts in one request. On a stand-in of 20 records of 5 fields each, a read made 40 embedding requests in place of 100.
 - **The facts index slows down as it grows.** Factoid 0.1.35's index now filters before it ranks, and Factoid says its index stays fast as it grows. That is Factoid's measure, not yet one made in Cerebro.
 - **`cerebro serve --yes` does not say what it agrees to.** It is now `--approve-suggested`: `cerebro serve --once --approve-suggested` approves the articles Cerebro suggests on a first run, and asks nothing. The rest wait for `cerebro review`. `cerebro forget --yes` stays as it is.
+- **A pass on a plan signed in with an API key bills the key.** A pass now asks the `claude` or `codex` program once, before its first call. While the program is missing, not signed in, signed in with an API key, or does not say, the pass sends it nothing and says why, as `Model calls stopped: /opt/homebrew/bin/claude is signed in with an API key, which bills by the token and not your plan: run claude, then /login, once, and sign in with your plan, or use --provider anthropic to pay by the token. Nothing more goes to claude this pass, and the next pass tries again.` Jobs on other providers go on.
+- **A run's `query` of facts with `record` or `since` sent as a list fails the whole run.** It failed with a database error, as in 0.1.7. The query is now refused with a line the model can act on, and the run goes on.
 
 ### Upgrading
 

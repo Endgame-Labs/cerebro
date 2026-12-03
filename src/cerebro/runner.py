@@ -217,6 +217,7 @@ class PassResult:
     unread_yet: list[str] = field(default_factory=list)  # the articles a first run's build left for the next pass
     next: str = ""  # the command that mends a first run that failed under `serve`
     stops: list[str] = field(default_factory=list)
+    halted: int = 0  # the first stops, each of a host or a plan's program: a warning, where a cap's stop is none
     stopped: dict[str, str] = field(default_factory=dict)
     waiting: dict[str, list[str]] = field(default_factory=dict)
     unread: dict[str, int] = field(default_factory=dict)
@@ -275,7 +276,7 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
     first run builds what a person approved, no curator runs and the writers do. With `articles`, only those are
     compiled, and every other one due stays due."""
     result = PassResult(refused=list(workspace.refused), notices=list(workspace.notices), say=say, on=on)
-    workspace.gateway.stopped.clear()  # a host's refusal stops it for one pass: the next tries again
+    workspace.gateway.new_pass()  # a host's refusal, or a plan not ready, stops it for one pass: the next asks again
     if agents and workspace.store.state(FIRST_RUN_KEY) is None and left_first_run(workspace.store):
         pass_first_run(workspace.store, stamp(workspace.clock()))  # a curator's collection left its first run already
     _forget_gone(workspace)
@@ -308,6 +309,7 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
     _render(workspace, result)
     _keep_stop(workspace, result, runs=agents)
     result.stops[:0] = map(str, workspace.gateway.stopped.values())  # each host that refused: no call went there after
+    result.halted = len(workspace.gateway.stopped)
     return result
 
 

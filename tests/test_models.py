@@ -419,11 +419,11 @@ def test_under_a_cap_each_judge_request_is_checked_before_it_starts_and_counted_
     token = TRIES.set(Told())
     try:
         decision = JudgeDecider(ModelSpec("openai", "gpt-6-luna"), answered).decide("a note", questions)
-        assert told == [10, "checked", 10] and decision.usage == TokenCount()  # nothing left to count again
+        assert told == ["checked", 10, "checked", 10] and decision.usage == TokenCount()  # nothing left to count again
         told.clear()
         with pytest.raises(DecisionError, match="no probability"):
             JudgeDecider(ModelSpec("openai", "gpt-6-luna"), second_fails).decide("a note", questions)
-        assert told == [10, "checked", 10]  # what each request spent stands, though the decision failed
+        assert told == ["checked", 10, "checked", 10]  # what each request spent stands, though the decision failed
     finally:
         TRIES.reset(token)
 

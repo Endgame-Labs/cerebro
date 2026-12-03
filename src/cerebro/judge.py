@@ -66,8 +66,8 @@ def _options(question: Question) -> list[str]:
 class JudgeDecider(Decider):
     """`spec`, a general model, as the decision model, asked through `rewriter`: every question about one `state` in
     one request, `JUDGE_QUESTIONS` at most, each by a short id, with a probability for each option. A choice is its
-    likeliest option, and a score is the expected level. Under a caller's `models.TRIES`, each request after the first
-    is checked before it starts, and each is told what it spent as it returns, so the decision's own usage is what is
+    likeliest option, and a score is the expected level. Under a caller's `models.TRIES`, each request is checked before
+    it starts, and each is told what it spent as it returns, so the decision's own usage is what is
     left to count: nothing."""
 
     def __init__(self, spec: ModelSpec, rewriter: Rewriter, seconds: float | None = None):
@@ -91,7 +91,7 @@ class JudgeDecider(Decider):
         spent, tried = TokenCount(), TRIES.get()
         keys = list(keyed)
         for start in range(0, len(keys), JUDGE_QUESTIONS):
-            if start and tried is not None:
+            if tried is not None:
                 tried.again()
             answers, usage = self._asked(state, {key: keyed[key] for key in keys[start:start + JUDGE_QUESTIONS]}, tried)
             found |= answers
