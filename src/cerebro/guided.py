@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from . import keys as key_lobby
 from . import mcp_clients, scaffold
 from .agent import FRONT, read_yaml
+from .article import joined
 from .errors import CerebroError
 from .held import PREVIEW_DAYS
 from .models import (
@@ -618,10 +619,6 @@ def ask_you(screen: Screen, given: You = You()) -> You:
     return You(name, scaffold.check_email(email), org, (own,) if own else ())  # an answer is no placeholder
 
 
-def _and(items: Sequence[str]) -> str:
-    return items[0] if len(items) < 2 else ", ".join(items[:-1]) + " and " + items[-1]
-
-
 @dataclass
 class Walk:
     """The steps on the workspace at `root`. `lobby` runs `connect`'s lobby there, `first_run` its first pass,
@@ -1005,11 +1002,11 @@ class Walk:
         if missing:
             them = "it" if len(missing) == 1 else "them"
             if drawn:  # a muted line under the summaries
-                keys = _and([f"the {r.title} key for {r.job_words()}" for r in missing])
+                keys = joined([f"the {r.title} key for {r.job_words()}" for r in missing])
                 self.screen.muted(f"The first run waits for {keys}: set {them} with cerebro secrets set, then run "  # type: ignore[attr-defined]
                                   "cerebro serve --once.")
             else:
-                self.screen.say(f"next      the first run waits for {_and([f'the {r.title} key' for r in missing])}: "
+                self.screen.say(f"next      the first run waits for {joined([f'the {r.title} key' for r in missing])}: "
                                 f"set {them} with cerebro secrets set, then run cerebro serve --once")
             self.next = f"cerebro secrets set {missing[0].provider}"
             return
