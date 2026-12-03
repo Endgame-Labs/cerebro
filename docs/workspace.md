@@ -92,7 +92,7 @@ With `claude-code` or `codex` you need no API key. Each model call runs the prog
   - The facts layer spots a fact said twice in other words less often, so it keeps both.
 - **Where Cerebro looks for the program:** your `PATH`, then where its installers put it. For `claude`, that is `~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin` and `/usr/local/bin`. For `codex`, it is `/opt/homebrew/bin` and `/usr/local/bin`. Set `CEREBRO_CLAUDE` or `CEREBRO_CODEX` to its full path to choose one.
 
-`effort` sets how much a model thinks before it answers: `none`, `low`, `medium`, `high`, `xhigh` or `max`. Leave it out to keep the model's own default.
+`effort` sets how much a model thinks before it answers: `none`, `low`, `medium`, `high`, `xhigh` or `max`. Leave it out to keep the model's own default. On `claude-code`, the `claude` program ignores `none` and uses its own default.
 
 ### Write articles with Claude
 

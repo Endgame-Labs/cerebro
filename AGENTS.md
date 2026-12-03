@@ -85,6 +85,8 @@ Tests guard these in what a person sees (`tests/test_workspace_words.py`, `tests
 - **Nothing is hidden.** Label a thing and let the reader judge. Do not leave it out.
 - **Relevance comes from what a fact says,** not from where it came from. Where it came from is shown as that.
 - **Replies are small.** Leave out what is empty. Return what changed, and let the caller ask for more by id.
+- **Name a flag, and write a line, in words a first-time user already knows,** saying what it does.
+- **Print a line only for what a person must know or act on.** A change that loses nothing needs no line.
 
 ## How we work
 
