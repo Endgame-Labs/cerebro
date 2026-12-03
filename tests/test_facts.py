@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections import Counter
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -171,7 +172,9 @@ def test_a_replaced_fact_reads_the_day_of_the_save_that_replaced_it_past_a_try_t
 
 
 def test_a_record_read_by_its_id_alone_is_found_by_each_source_a_pass_took_its_text_or_its_fields_in_from(
-        tmp_path: Path) -> None:
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for variable in ("FIREWORKS_API_KEY", "TYPESAFE_API_KEY"):  # the keys a pass on Factoid needs
+        monkeypatch.setenv(variable, "stand-in")
     from cerebro.app import Cerebro
     from cerebro.article import Identity
     from cerebro.fakes import FakeConnector, ScriptedRun
@@ -642,6 +645,36 @@ def test_a_workspaces_kinds_reach_factoid_and_a_fact_keeps_its_kind_when_the_wor
         "given, and its record takes the kinds under facts/ when it is extracted again")]
     again.close()
     assert on_factoid(tmp_path / "plain")[0].kinds() == ["fact", "field_value"]  # no facts/ folder: one kind, and fields'
+
+
+def test_the_counts_of_facts_are_those_of_every_fact_that_stands(tmp_path: Path) -> None:
+    (tmp_path / "facts").mkdir()
+    (tmp_path / "facts" / "kinds.py").write_text(KINDS + '''
+
+class Valve(Fact):
+    """A part that is late."""
+
+    class_name = "StoredValve"
+
+    @classmethod
+    def classify(cls, fact, judgments):
+        return 1.0 if " valve " in fact.text else 0.0
+''')
+    handler, models = on_factoid(tmp_path)
+    handler.extract(MEMO)
+    part = Record(id="memo-3", source="notes", revision="1", at="2026-11-02T09:00:00Z", fields={"phase": "draft"},
+                  body="Rook ships the valve late.\n\nKai leads ops.")
+    made = [*handler.extract(part).facts, *handler.extract_fields(part).facts]
+    handler.retract(next(f.id for f in made if "Kai" in f.text))
+    models.pairs = "contradicts"
+    handler.extract(Record(id="b", source="mail", revision="1", at="2026-11-03T09:00:00Z", body="Vega skips the review."))
+    counts = handler.counts()
+    assert counts == Counter((f.source, f.record, f.kind, f.status) for f in handler.facts())
+    assert {(source, record) for source, record, _, _ in counts} == {("notes", "memo-1"), ("notes", "memo-3"),
+                                                                      ("mail", "b")}
+    assert {kind for _, _, kind, _ in counts} >= {"valve", "field_value"}
+    assert {status for *_, status in counts} == {"current", "contradicted"}
+    handler.close()
 
 
 def test_a_bad_kind_is_refused_with_one_line_that_names_its_file(tmp_path: Path) -> None:

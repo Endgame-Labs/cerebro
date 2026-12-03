@@ -200,6 +200,7 @@ def check(workspace: Cerebro, name: str, *, whole: bool = False, limit: int = 0)
                      first_run=in_first_run(workspace))
     listed, kept = _list(workspace, name, whole, result)
     result.listed, result.removed = listed.records, listed.removed
+    result.warnings += [f"sources/{name}: {line}" for line in connector.skipped()]
     result.since = _since(workspace, name, kept)
     _plan(workspace, listed, result, set(store.state(f"failed:{name}") or []))
     todo = list(dict.fromkeys(result.take))

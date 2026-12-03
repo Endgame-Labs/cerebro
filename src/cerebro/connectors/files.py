@@ -24,8 +24,9 @@ never run.
 Only text and markdown are read, and any file at all for an entry with `rows`. A file of another type, a file read
 whole that is over the size cap, which a file read by rows has not, and a link that points outside the folder its
 glob searches are skipped with a notice that names them. A hidden file or folder, one whose name starts with a dot,
-does not count as a file. An id given to `get` is looked up among the files the globs match, so it can never reach
-outside them.
+is matched only by a part of the glob that starts with a dot, so a listing walks no hidden folder the glob does
+not name, and only a check, by `skipped`, names each hidden file a glob would match but for that. An id given to
+`get` is looked up among the files the globs match, so it can never reach outside them.
 
 The connector keeps no copy of a file's text. A listing's cursor carries what it needs to know a file changed,
 each record's id and a short hash of its revision, so a pass over an unchanged folder lists nothing, a file gone
@@ -241,18 +242,26 @@ def _stamp(when: datetime) -> str:
     return when.isoformat().replace("+00:00", "Z")
 
 
-def _segments_match(pattern: list[str], name: list[str]) -> bool:
-    """Whether a path's segments match a glob's, where `**` stands for any number of segments. Runs of `**`
-    collapse, and each pair of places is tried once, so it takes time in proportion to their product."""
+def _segments_match(pattern: list[str], name: list[str], *, within: bool = False, hidden: bool = False) -> bool:
+    """Whether a path's segments match a glob's, where `**` stands for any number of segments, and a segment that
+    starts with a dot only a part of the glob that does, unless `hidden`. With `within`, whether the glob may reach
+    under the folder `name`. Runs of `**` collapse, and each pair of places is tried once, so it takes time in
+    proportion to their product."""
     pattern = [p for n, p in enumerate(pattern) if not (p == "**" and n and pattern[n - 1] == "**")]
+
+    def reaches(glob_part: str, segment: str) -> bool:
+        return hidden or not segment.startswith(".") or glob_part.startswith(".")
 
     @functools.cache
     def match(i: int, j: int) -> bool:
+        if within and j == len(name):
+            return True
         if i == len(pattern):
             return j == len(name)
         if pattern[i] == "**":
-            return match(i + 1, j) or (j < len(name) and match(i, j + 1))
-        return j < len(name) and fnmatch.fnmatchcase(name[j], pattern[i]) and match(i + 1, j + 1)
+            return match(i + 1, j) or (j < len(name) and reaches("", name[j]) and match(i, j + 1))
+        return (j < len(name) and reaches(pattern[i], name[j]) and fnmatch.fnmatchcase(name[j], pattern[i])
+                and match(i + 1, j + 1))
 
     return match(0, 0)
 
@@ -821,23 +830,27 @@ class FilesConnector(Connector):
 
         return _TEMPLATE.sub(one, template)
 
-    def _matched(self, index: int, entry: Select, said: _Said) -> list[_File]:
+    def _split(self, entry: Select) -> tuple[Path, list[str]]:
+        """The folder an entry's glob searches, the path before its first wildcard, and the parts of the glob below."""
         segments = self._absolute(entry.glob).split("/")
         first = next((i for i, s in enumerate(segments) if any(c in s for c in "*?[")), len(segments) - 1)
-        base, pattern = Path("/".join(segments[:first]) or "/"), segments[first:]
+        return Path("/".join(segments[:first]) or "/"), segments[first:]
+
+    def _matched(self, index: int, entry: Select, said: _Said) -> list[_File]:
+        base, pattern = self._split(entry)
         if not base.is_dir():
             self._missing.append(self._path(base))
             return []
         folder = base.resolve()
         found, any_file, matched = [], False, False
         for here, dirs, names in os.walk(base, followlinks=False):
-            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+            at = Path(here).relative_to(base).parts
+            dirs[:] = sorted(d for d in dirs
+                             if not d.startswith(".") or _segments_match(pattern, [*at, d], within=True))
             for name in sorted(names):
-                if name.startswith("."):
-                    continue
-                any_file = True
                 file = Path(here, name)
-                if not _segments_match(pattern, file.relative_to(base).as_posix().split("/")):
+                any_file = any_file or not name.startswith(".")
+                if not _segments_match(pattern, [*at, name]):
                     continue
                 matched = True
                 path = self._path(Path(os.path.normpath(file)))
@@ -848,7 +861,8 @@ class FilesConnector(Connector):
                     continue
                 if "\n" in name or "\r" in name:
                     said.line(f"{path!r}: a file name with a line break, not read: rename it")
-                elif not _inside(folder, real) or any(p.startswith(".") for p in real.relative_to(folder).parts):
+                elif not _inside(folder, real) or (real.relative_to(folder).parts != (*at, name) and any(
+                        part.startswith(".") for part in real.relative_to(folder).parts)):
                     said.line(f"{path}: a link that points outside {self._path(folder)}, not read")
                 elif size < 0:
                     continue
@@ -863,6 +877,22 @@ class FilesConnector(Connector):
         if any_file and not matched:
             said.line(f"select[{index}]: glob {entry.glob} matched no files")
         return found
+
+    def skipped(self) -> list[str]:
+        out = []
+        for index, entry in enumerate(self.source.select):
+            base, pattern = self._split(entry)
+            hidden: list[tuple[str, int | None]] = []
+            for here, dirs, names in os.walk(base, followlinks=False):
+                dirs.sort()
+                at = Path(here).relative_to(base).parts
+                hidden += [(self._path(Path(os.path.normpath(Path(here, name)))), None) for name in sorted(names)
+                           if _segments_match(pattern, [*at, name], hidden=True)
+                           and not _segments_match(pattern, [*at, name])]
+            if hidden:
+                out.append(f"select[{index}]: glob {entry.glob} skipped {_named(hidden)}: a wildcard never matches "
+                           "a name that starts with a dot, so name one in the glob to read it")
+        return out
 
     def _files(self, said: _Said) -> list[_File]:
         """The files to read, in the order of their entries and paths."""

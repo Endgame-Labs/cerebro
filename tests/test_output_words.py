@@ -1296,9 +1296,11 @@ def test_what_each_source_reads_the_preview_and_the_checks_ranges_say_no_section
     (tmp_path / "sources").mkdir()
     (tmp_path / "settings.yaml").write_text("{}\n")
     (tmp_path / "sources" / "notes.yaml").write_text('kind: files\ningest: none\nselect:\n  - glob: "notes/*.md"\n')
+    (tmp_path / "notes").mkdir()
+    (tmp_path / "notes" / ".draft.md").write_text("Hidden.\n")
     with Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction()) as workspace:
         listed = sources_check.check(workspace, "notes").lines()
-    assert listed[0].startswith("listed    notes: ")
+    assert listed[0].startswith("listed    notes: ") and any("notes/.draft.md: a wildcard" in line for line in listed)
     lines = [guided.PREVIEW, *guided.READY, sources_check.FACTS, sources_check.TRIED, sources_check.UNHELD, sources_check.REFUSED,
              *(reads_line("notes", reads) for reads in ({"floor": "all", "evidence": "all"},
                                                          {"evidence": "2026-09-01"},
@@ -1397,3 +1399,51 @@ def test_a_passs_last_line_and_the_first_runs_left_out_block_say_no_section_brai
     assert "Check: things/b failed (and 1 more above)" in said[0] and "What the curators left out:" in said[1]
     assert "markup    things/a: dropped 2 spots that could not show" in said[1]
     assert not [line for line in said if re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE)], said
+
+
+def test_the_lines_a_failed_read_says_in_a_pass_and_in_status_say_no_section_brain_or_page(
+        tmp_path: Path, monkeypatch: Any) -> None:
+    from conftest import DESK, keyed
+
+    from cerebro import cli
+    from cerebro.connector import Record
+    from cerebro.fakes import FakeConnector
+
+    (tmp_path / "settings.yaml").write_text("timezone: UTC\n")
+    keyed(tmp_path, "desks/all", DESK)
+    records = [Record(id=f"r{n}", source="notes", revision="1", at=f"2026-11-1{n}T09:00:00Z", body=f"Thing {n}.",
+                      keys=DESK) for n in (1, 2)]
+
+    class Fails(FakeExtraction):
+        def extract(self, record: Record) -> Any:
+            raise RuntimeError("the model went away")
+
+    store, extraction = MemoryStore(), Fails()
+    monkeypatch.setattr(cli, "open_workspace", lambda root: Cerebro(
+        root, store=store, extraction=extraction, connectors=[FakeConnector("notes", records)]))
+    seen = [*CliRunner().invoke(main, ["distill", "--workspace", str(tmp_path)]).output.splitlines(),
+            *CliRunner().invoke(main, ["status", "--workspace", str(tmp_path)]).output.splitlines(),
+            *json.loads(CliRunner().invoke(main, ["status", "--json", "--workspace", str(tmp_path)]).output)["check"]]
+    for wording in ("failed    sources/notes/r2: RuntimeError: the model went away",
+                    "failed    2 records failed on their last try, and each pass tries them again",
+                    "2 records failed on their last try: see the failed line"):
+        assert any(wording in line for line in seen), (wording, seen)
+    assert not [line for line in seen if re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE)]
+
+
+def test_the_line_said_when_extraction_lacks_a_key_says_no_section_brain_or_page(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro.facts import FACTOID_DECISION
+    from cerebro.models import DEFAULTS
+
+    class AsFactoid(FakeExtraction):
+        def needs(self) -> list[Any]:
+            return [DEFAULTS["extraction"], FACTOID_DECISION]
+
+    words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    with Cerebro(tmp_path, trusted=True, extraction=AsFactoid()) as workspace:
+        both = workspace.keys_lacking()
+        monkeypatch.setenv("FIREWORKS_API_KEY", "fw-test-key")
+        seen = [both, workspace.keys_lacking()]
+    assert all(seen) and not [line for line in seen if words.search(line) or WORDS.search(line)], seen

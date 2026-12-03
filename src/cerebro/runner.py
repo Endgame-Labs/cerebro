@@ -227,6 +227,7 @@ class PassResult:
     grounding: dict[str, dict[str, int]] = field(default_factory=dict)  # what grounding did, by the run's key and kind
     lost: dict[str, int] = field(default_factory=dict)  # how many spots landing dropped, by run, where it dropped any
     taken_back: dict[str, list[str]] = field(default_factory=dict)  # by writer, its articles citing what a caller took back
+    told: set[str] = field(default_factory=set)  # each failure `say` was handed as it happened, not said again at the end
     token: str = field(default_factory=lambda: uuid.uuid4().hex, repr=False)  # whose leases this pass holds
     say: Callable[[str], None] | None = field(default=None, repr=False, compare=False)  # a line as each step happens
     on: Callable[[Progress], None] | None = field(default=None, repr=False, compare=False)  # an event as each happens
@@ -295,10 +296,18 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
             result.tell("stage     extract: reading what the sources listed into facts")
             if workspace.extraction is not None:
                 _leave_no_retract_half_done(workspace, result)
-            if workspace.lookup.extraction is not None:  # tells and app records first, then the sources' one queue
-                _retry_told(workspace, result)
-            _extract_kept(workspace, result)
-            _extract_all(workspace, sources, result, compiles=agents)
+            if workspace.lookup.extraction is not None:
+                result.failed.update(settle_told(workspace.store, workspace.lookup.extraction, workspace.clock()))
+            for listed in sources:  # a withdrawal calls no model, so it goes on whatever the keys
+                for id in dict.fromkeys(listed.removed):
+                    _retract(workspace, listed.connector.name, id, result)
+            if lacking := workspace.keys_lacking():  # what the sources listed is listed again next pass
+                result.failed["extraction"] = lacking
+            else:
+                if workspace.lookup.extraction is not None:  # tells and app records first, then the sources' queue
+                    _retry_told(workspace, result)
+                _extract_kept(workspace, result)
+                _extract_all(workspace, sources, result, compiles=agents)
     if workspace.extraction is not None:
         result.notices += workspace.class_notices()
     if agents:
@@ -1555,8 +1564,7 @@ SAID_EVERY = timedelta(minutes=1)  # how often a read under way says how far it 
 
 def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
                  compiles: bool) -> list[tuple[Fact, Record]]:
-    """Retract what each source removed, then read every source's records as one queue, newest first, each as `decide`
-    says, and keep each source's cursor and what is left unread: a record nothing the pass reads reaches, one that
+    """Read every source's records as one queue, newest first, each as `decide` says, and keep each source's cursor and what is left unread: a record nothing the pass reads reaches, one that
     waits for the extraction cap, and one whose read failed, which goes on `failed:<source>` too. With `compiles`, as
     in a pass that compiles next, the read gives way to compile once it has run for `schedule.sources`, so articles
     refresh while a long read goes on: the rest waits unread, and the next pass reads on, its source due or not. A
@@ -1567,12 +1575,11 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
     result.step("distill", "open", total=len(sources))
     for listed in sources:
         result.step("distill", "start", listed.connector.name)
-        for id in dict.fromkeys(listed.removed):
-            _retract(workspace, listed.connector.name, id, result)
     queue, totals, aged = queue_of(workspace, sources, reach)
     names = [listed.connector.name for listed in sources]
     read: dict[str, set[str]] = {name: set() for name in names}
     failed: dict[str, list[str]] = {name: [] for name in names}
+    failed_before = {name: set(workspace.store.state(f"failed:{name}") or []) for name in names}
     counts = {name: [0, *totals[name], 0, 0] for name in names}
     result.unread |= dict.fromkeys(names, 0)
     early = _Early(workspace)  # what is asked ahead is let go however the turns end
@@ -1587,6 +1594,7 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
             upcoming.extend(islice(queue, early.lead + 1 - len(upcoming)))
             name, before = listed.connector.name, (result.read, result.extracted)
             count = counts[name]  # done, total, with text, read and facts of its source, for its row while it runs
+            failures = len(result.failed)
             if reach.reads(record):
                 if result.on is not None:
                     result.step("distill", "count", name, total=count[1], done=count[0],
@@ -1597,7 +1605,18 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
             if ended == READ:  # its row goes as its facts are kept, so sources check counts down as the read goes on
                 read[name].add(record.id)
                 workspace.store.keep_unread(name, [], [record.id])
-            failed[name] += [record.id] if ended == NOT_READ else []
+                if record.id in failed_before[name]:  # read whole: a failure before it no longer stands
+                    failed_before[name].discard(record.id)
+                    update_state(workspace.store, f"failed:{name}",
+                                 lambda now, id=record.id: [other for other in now or [] if other != id])
+            if ended == NOT_READ:  # kept and said now, so a pass stopped or ended by a crash before its end loses neither
+                failed[name].append(record.id)
+                update_state(workspace.store, f"failed:{name}",
+                             lambda now, id=record.id: list(dict.fromkeys([*(now or []), id])))
+                for key, why in list(result.failed.items())[failures:]:
+                    if result.say is not None:
+                        result.told.add(key)
+                        result.tell(f"failed    {key}: {why}")
             result.unread[name] += ended == WAITS
             count[3], count[4] = count[3] + result.read - before[0], count[4] + result.extracted - before[1]
             if result.on is None and (now := workspace.clock()) >= said + SAID_EVERY:  # off a drawn screen, whose
@@ -1831,7 +1850,6 @@ def _retry_told(workspace: Cerebro, result: PassResult) -> None:
     """Extract each told record whose facts did not come out when it was told, such as one the cap stopped. One
     that fails again waits for the next pass."""
     done = set()
-    result.failed.update(settle_told(workspace.store, workspace.lookup.extraction, workspace.clock()))  # type: ignore[arg-type]
     result.tried[RETRY] = list(workspace.store.state(RETRY) or [])
     for id in result.tried[RETRY]:
         record = workspace.store.record(id)

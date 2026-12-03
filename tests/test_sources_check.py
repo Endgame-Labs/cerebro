@@ -87,7 +87,7 @@ def _kept(root: Path, name: str) -> dict[str, Any]:
 
 
 def test_check_lists_and_gets_a_files_source_with_no_model_and_keeps_nothing(tmp_path: Path) -> None:
-    root = _workspace(tmp_path / "w", NOTES, FILES)
+    root = _workspace(tmp_path / "w", NOTES, FILES | {"notes/.draft.md": "A hidden note.\n"})
     before = _kept(root, "notes")
     done = _check(root, "notes")
     assert done.exit_code == 0, done.output
@@ -95,6 +95,8 @@ def test_check_lists_and_gets_a_files_source_with_no_model_and_keeps_nothing(tmp
     assert done.output.splitlines()[2:] == [
         "record    notes/kickoff.md  facts  for the next pass",
         "record    notes/sub/old.md  facts  for the next pass",
+        ("warning   sources/notes: select[0]: glob notes/**/*.md skipped notes/.draft.md: a wildcard never matches a "
+         "name that starts with a dot, so name one in the glob to read it"),
         ("waiting   2 records wait for the next pass: cerebro serve --once or cerebro distill --source notes takes "
          "them in")]
     assert _kept(root, "notes") == before == dict.fromkeys(before) | {"unread": []}

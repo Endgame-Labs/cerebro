@@ -101,6 +101,9 @@ def test_only_text_and_markdown_are_read_and_the_rest_is_skipped_with_a_notice_t
                                  "notes/latin1.txt: skipped, it is not UTF-8 text or changed while it was read",
                                  ("notes/full.md: the time 'next tuesday' does not read, so the record has no time: "
                                  "write it as 2026-11-17 or 2026-11-17T09:00:00Z")]
+    assert connector.skipped() == [("select[0]: glob notes/**/* skipped notes/.draft.md, notes/.trash/old.md: a "
+                                    "wildcard never matches a name that starts with a dot, so name one in the glob to "
+                                    "read it")]  # a check's line alone: a pass walks no hidden folder
     for id in ("notes/deck.pdf", "notes/big.md", "notes/.draft.md", "notes/.trash/old.md"):
         with pytest.raises(RecordNotFound):
             connector.get(id)
@@ -197,9 +200,23 @@ def test_ids_urls_and_keys_can_come_from_the_entrys_templates_and_a_later_entry_
 def test_a_glob_that_matches_none_of_a_folders_files_is_a_notice_and_an_empty_folder_is_not(root: Path) -> None:
     (root / "empty/.cache").mkdir(parents=True)
     (root / "empty/.cache/x.md").write_text("Hidden.")
+    (root / "empty/.git/refs").mkdir(parents=True)
+    (root / "empty/.git/HEAD").write_text("ref")  # a hidden folder of files the glob would never match goes unnamed
+    (root / "empty/.keep").write_text("")
     connector = make(root, files_source(Select(glob="notes/*.csv"), Select(glob="empty/**/*.md")))
     listing = every_page(connector)
     assert listing.records == [] and listing.notices == ["select[0]: glob notes/*.csv matched no files"]
+    assert connector.skipped() == [("select[1]: glob empty/**/*.md skipped empty/.cache/x.md: a wildcard never "
+                                    "matches a name that starts with a dot, so name one in the glob to read it")]
+
+
+def test_a_glob_reads_a_hidden_file_or_folder_where_it_writes_the_dot(root: Path) -> None:
+    (root / "notes/.draft.md").write_text("Hidden.")
+    (root / "notes/deep/.trash").mkdir()
+    (root / "notes/deep/.trash/old.md").write_text("Hidden too.")
+    connector = make(root, files_source(Select(glob="notes/.*.md"), Select(glob="notes/**/.trash/*.md")))
+    listing = every_page(connector)
+    assert [r.id for r in listing.records] == ["notes/.draft.md", "notes/deep/.trash/old.md"] and not listing.notices
 
 
 def test_a_file_under_home_goes_by_a_path_from_home_and_a_glob_may_name_one_file(root: Path) -> None:
