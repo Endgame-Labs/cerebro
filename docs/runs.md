@@ -129,7 +129,7 @@ On a large source, such as a CRM with tens of thousands of records, that read ca
 
 `compile.concurrency` in `settings.yaml`, 8 by default, also sets how many records Cerebro prepares ahead of their turn. At 1 the read takes twice as long, and above 8 it is no faster.
 
-After about 15 minutes, the `sources:` time in [Change the schedule](#change-the-schedule), a pass stops reading so articles are written, and the next pass reads on. So your articles fill in while the read goes on. Such a pass says `notice    extraction paused for article compilation: 4100 records wait`. An article that was never written waits until the records its writers' lines reach are read, as `ran       projects/atlas: skipped, compiles once its sources are distilled`.
+After about 15 minutes, the `sources:` time in [Change the schedule](#change-the-schedule), a pass stops reading so articles are written, and the next pass reads on. So your articles fill in while the read goes on. Such a pass says `notice    extraction paused for article compilation: 4100 records wait`. An article that was never written, with nothing to read yet, waits until its own records are read, as `skipped   projects/atlas: compiles once its sources are distilled`.
 
 Your agent can list and decide what waits, as you can. Off a terminal, the whole list waits:
 

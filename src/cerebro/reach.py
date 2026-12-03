@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from .app import Cerebro
 
 __all__ = ["ONWARD", "Line", "Reach", "depth_of", "keyed", "lines_of", "reach_of", "reads_line", "reads_of",
-           "source_of", "unread_first", "wide"]
+           "source_of", "unread_first", "unread_keys", "wide"]
 
 ONWARD = datetime.max.replace(tzinfo=UTC)  # the end of a range open ahead: what is dated after its start is in it
 
@@ -122,7 +122,7 @@ class Reach:
                 return True
             if not inside(self.preview, record.at, self.zone):
                 return False
-        carried = {(key, str(value).strip().casefold()) for key, values in record.keys.items() for value in values}
+        carried = _carried(record)
         if (spans := self.floors.get(record.source, ())) != () and inside(spans, record.at, self.zone):
             return True
         return any((keys is None or keys & carried) and inside(spans, record.at, self.zone)
@@ -175,25 +175,38 @@ def reach_of(workspace: Cerebro) -> Reach:
     return reach
 
 
-def unread_first(workspace: Cerebro, agent: Agent, article: str) -> bool:
-    """Whether `agent`'s run on `article` waits for its first build: no agent wrote there yet, and a record kept
-    unread is one the facts lines of `agent` and its subagents reach on `article`. A first run reads all its build
-    reaches before it compiles. Each call reads every unread row once."""
-    store = workspace.store
-    current = store.article(article)
-    if current is None or current.compilations or first_run_open(store):
+def unread_keys(workspace: Cerebro) -> dict[str, set[tuple[str, str]]]:
+    """By source, the keys carried by the records a pass reads that wait unread, but for one whose last read failed,
+    each value folded: a source with no such record is left out. One scan of the unread rows, which a pass and its dry
+    run each make once."""
+    reach, waiting = reach_of(workspace), {}
+    for name in workspace.connectors:
+        failed = set(workspace.store.state(f"failed:{name}") or [])
+        for record in workspace.store.unread(name):
+            if record.id not in failed and reach.reads(record):
+                waiting.setdefault(name, set()).update(_carried(record))
+    return waiting
+
+
+def unread_first(workspace: Cerebro, agent: Agent, article: str, waiting: dict[str, set[tuple[str, str]]]) -> bool:
+    """Whether no agent wrote `article` yet and a record `waiting` holds is one a facts line of `agent` or its
+    subagents reaches on it: by a key the line names on it, or any record of its source for a line that names none."""
+    current = workspace.store.article(article) if waiting else None
+    if current is None or current.compilations:
         return False
-    now, zone, fiscal = workspace.clock(), zone_of(workspace.settings), fiscal_now(workspace.root)[0]
-    writers, reach = {agent.id, *agent.subagent_ids}, Reach(zone=zone)
-    for line in _readable(workspace, fiscal):
+    writers = {agent.id, *agent.subagent_ids}
+    for line in _readable(workspace, fiscal_now(workspace.root)[0]):
         if line.agent.id in writers:
-            keys = None if line.about is None else {(key, value.strip().casefold()) for key, values in
-                                                    named(store, line.about, [current]).keys.items() for value in values}
-            for name, connector in workspace.connectors.items():
-                if line.reaches(name):
-                    window = [line.window] if line.window else source_of(connector).default()
-                    reach.lines.setdefault(name, []).append((keys, ranges(window, now, zone, fiscal)))
-    return any(reach.reads(record) for name in reach.lines for record in store.unread(name))
+            keys = None if line.about is None else {(key, value.strip().casefold()) for key, values in named(
+                workspace.store, line.about, [current]).keys.items() for value in values}
+            if any(line.reaches(name) and (keys is None or keys & carried) for name, carried in waiting.items()):
+                return True
+    return False
+
+
+def _carried(record: Record) -> set[tuple[str, str]]:
+    """The keys a record carries, each value folded as a line's keys are."""
+    return {(key, str(value).strip().casefold()) for key, values in record.keys.items() for value in values}
 
 
 def _readable(workspace: Cerebro, fiscal: int | None) -> Iterator[Line]:

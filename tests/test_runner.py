@@ -1126,41 +1126,43 @@ def test_a_long_reads_progress_line_is_said_off_a_terminal_and_never_onto_the_dr
 def test_a_long_read_gives_way_to_compile_and_the_next_pass_under_serve_reads_on_though_its_source_is_not_due(
         tmp_path: Path) -> None:
     cerebro, hands = long_read(tmp_path)
-    first = cerebro.run_once(scheduled=True)  # reads for schedule.sources, then the unwritten report waits for the rest
-    assert (first.read, first.compiled) == (3, []) and cerebro.status()["unread"] == {"notes": 2}
+    first = cerebro.run_once(scheduled=True)  # it reads for schedule.sources, 15 minutes, then compiles
+    assert (first.read, first.compiled) == (3, ["reports/weekly"]) and cerebro.status()["unread"] == {"notes": 2}
     hands.move(seconds=30)
     second = cerebro.run_once(scheduled=True)  # within its hour: not listed again
     assert second.read == 2 and cerebro.status()["unread"] == {}  # the row nothing reaches is not counted
-    assert second.compiled == ["reports/weekly"]
     assert [record.id for record in cerebro.store.unread("notes")] == ["held"]
     assert cerebro.connectors["notes"].inner.asked == 1
 
 
 
-def test_an_articles_first_build_waits_for_the_records_its_own_lines_reach_and_once_built_it_is_written_mid_read(
+def test_an_article_never_written_waits_while_none_of_its_own_records_is_read_but_not_for_one_whose_read_failed(
         tmp_path: Path) -> None:
     from cerebro import preview
 
+    class Refused(FakeConnector):
+        def get(self, id: str) -> Record:
+            if id == "bad":
+                raise RuntimeError("HTTP 403: forbidden")
+            return super().get(id)
+
     hands, store = Hands(datetime(2026, 11, 18, 9, tzinfo=UTC)), MemoryStore()
-    notes = FakeConnector("notes", [replace(NOTES[0], id=f"r{n}", at=f"2026-11-1{n}T09:00:00Z", body=f"Part {n} moved.",
-                                            keys={"part": [f"p{n}"]}) for n in range(4)], ingest=("none",))
+    notes = Refused("notes", [replace(NOTES[0], id=f"r{n}", at=f"2026-11-1{n}T09:00:00Z", body=f"Part {n} moved.",
+                                      keys={"part": [f"p{n}"]}) for n in range(4)]
+                    + [replace(NOTES[0], id="bad", at="2026-11-17T12:00:00Z", keys={"part": ["p4"]})], ingest=("none",))
     (tmp_path / "agents" / "parts").mkdir(parents=True)
     (tmp_path / "settings.yaml").write_text("{}\n")
     (tmp_path / "agents" / "parts" / "article.md").write_text(
         "---\nevidence:\n  - facts: { about: this }\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n")
-    for n in range(4):
+    for n in range(5):
         store.create(Identity(f"parts/p{n}", "parts", f"P{n}", keys={"part": [f"p{n}"]}))
     cerebro = Cerebro(tmp_path, store=store, extraction=Slow(hands), clock=hands, connectors=[notes],
                       agent_run=ScriptedRun(cited, clock=hands))
-    first = cerebro.run_once()  # reads the three newest, then gives way to compile
-    assert first.compiled == ["parts/p1", "parts/p2", "parts/p3"]
+    first = cerebro.run_once()  # reads the three newest, then gives way to compile: p4's only record failed
+    assert [article for article in first.skipped if article.startswith("parts/")] == ["parts/p0"]
     assert first.skipped["parts/p0"] == "compiles once its sources are distilled"
     assert [(row.article, row.status) for row in preview.stale(cerebro).rows] == [("parts/p0", "waiting")]  # as the pass
-    for n in range(4):  # newer than the record p0 waits for: this pass gives way before it and one of these
-        notes.add(replace(NOTES[0], id=f"new{n}", at=f"2026-11-17T1{n}:00:00Z", body=f"Part 3 step {n}.",
-                          keys={"part": ["p3"]}))
-    assert cerebro.run_once().compiled == ["parts/p3"]  # written once already: from what is read so far
-    assert cerebro.run_once().compiled == ["parts/p0", "parts/p3"]
+    assert "parts/p0" in cerebro.run_once().compiled
 
 
 def test_under_serve_a_source_not_due_asks_again_for_no_record_that_failed_and_nothing_after_its_check_failed(

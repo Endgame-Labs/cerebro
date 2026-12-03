@@ -135,7 +135,7 @@ from .lookup import OperationError
 from .models import INCLUDED, PROVIDERS, ModelSpec, cost
 from .private import make_file, make_folder
 from .project import checked_settings, read_ours, read_schedule, zone_of
-from .reach import ONWARD, Reach, reach_of
+from .reach import ONWARD, Reach, reach_of, unread_keys
 from .records import (
     ACCEPTED,
     RETRACTS,
@@ -2156,14 +2156,15 @@ def _compile(workspace: Cerebro, result: PassResult, served: bool = False,
     _going(workspace)
     due = writers_due(workspace, result)
     with _holding(workspace, [agent for agent, _ in due], result.token):
-        _compile_due(workspace, due, result, served, articles)
+        _compile_due(workspace, due, result, served, articles, unread_keys(workspace) if due else {})
 
 
 def _compile_due(workspace: Cerebro, due: list[tuple[Agent, str | None]], result: PassResult,
-                 served: bool = False, articles: Collection[str] | None = None) -> None:
+                 served: bool = False, articles: Collection[str] | None = None,
+                 waiting: dict[str, set[tuple[str, str]]] | None = None) -> None:
     """Compile each article of each due writer, or each of `articles` alone, side by side, one collection at a time,
     then keep each writer's turn as its heartbeat. `served` hands each change's compile the cooldown's hold, as
-    `_hold` gives it."""
+    `_hold` gives it, and `waiting` is what waits unread, as `unread_keys` found it."""
     plan, changes = _plan(workspace, due, result, articles)
     for agent, _, article in plan:
         if fixed(agent) and workspace.store.article(article) is None:
@@ -2181,7 +2182,8 @@ def _compile_due(workspace: Cerebro, due: list[tuple[Agent, str | None]], result
         jobs = []
         for agent, word, article in (plan[n] for n in group):
             change = word is None or (agent.id, article) in changes
-            jobs.append(partial(_compile_one, workspace, result, agent, word, article, change=change, served=served))
+            jobs.append(partial(_compile_one, workspace, result, agent, word, article, change=change, served=served,
+                                waiting=waiting))
         for n, outcome in zip(group, side_by_side(workspace, jobs)):
             outcomes[n] = outcome
     turns: dict[str, _Turn] = {}
@@ -2259,7 +2261,7 @@ def _plan(workspace: Cerebro, due: list[tuple[Agent, str | None]], result: PassR
 
 
 def _compile_one(workspace: Cerebro, result: PassResult, agent: Agent, word: str | None, article: str, *, change: bool,
-                 served: bool) -> Any:
+                 served: bool, waiting: dict[str, set[tuple[str, str]]] | None) -> Any:
     """Compile one article, counting what grounding does on it, and say how it ended. A run for a `change` is held to
     the cooldown."""
     key = _key(agent, article)
@@ -2268,7 +2270,8 @@ def _compile_one(workspace: Cerebro, result: PassResult, agent: Agent, word: str
         taken = article in result.taken_back.get(agent.id, [])  # it runs at once, its cooldown or not
         compiled = workspace.compile(agent, this=article, scheduled=not change,
                                  hold=_hold(workspace, agent, article, served) if change and not taken else None,
-                                 taken_back=taken, since="" if change else period_start(workspace, agent))
+                                 taken_back=taken, since="" if change else period_start(workspace, agent),
+                                 waiting=waiting)
     except Stopped:
         result.step("compile", "end", article, mark="skipped", text="serve stopped before it ended")
         raise
