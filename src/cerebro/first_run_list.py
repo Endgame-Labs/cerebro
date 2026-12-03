@@ -194,8 +194,8 @@ def _drop(pile: Pile, gone: Group) -> None:
 
 
 def plain(pile: Pile) -> list[str]:
-    """The pile as plain lines, opened, for --yes, --plain and a terminal that cannot take raw keys: each line with
-    its box, a group of more than ten rows by its first five. Nothing here loads the widget."""
+    """The pile as plain lines, opened, for --approve-suggested, --plain and a terminal that cannot take raw keys:
+    each line with its box, a group of more than ten rows by its first five. Nothing here loads the widget."""
     on = {id(g) for g in _every(pile) if g.tick}
 
     def box(groups: list[Group]) -> str:

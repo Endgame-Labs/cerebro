@@ -27,6 +27,7 @@ What changed in each release, newest first.
 - **The docs do not say how long a first read takes.** `docs/runs.md` now does: Cerebro reads records into facts one at a time, about 8 to 11 notes of about 170 words a minute on the default models, so 5,000 notes take 8 to 10 hours. `compile.concurrency`, 8 by default, also sets how many records are prepared ahead, and at 1 a read takes twice as long.
 - **Each field of a record is embedded in its own request.** Cerebro now runs on Factoid 0.1.35, which embeds all of a record's new field facts in one request. On a stand-in of 20 records of 5 fields each, a read made 40 embedding requests in place of 100.
 - **The facts index slows down as it grows.** Factoid 0.1.35's index now filters before it ranks, and Factoid says its index stays fast as it grows. That is Factoid's measure, not yet one made in Cerebro.
+- **`cerebro serve --yes` does not say what it agrees to.** It is now `--approve-suggested`: `cerebro serve --once --approve-suggested` approves the articles Cerebro suggests on a first run, and asks nothing. The rest wait for `cerebro review`. `cerebro forget --yes` stays as it is.
 
 ### Upgrading
 
@@ -40,6 +41,7 @@ What changed in each release, newest first.
 - `--provider` sets up a new workspace. To move one you have, change its `models:` block as `docs/workspace.md` shows, and keep the new provider's key with `cerebro secrets set`. Keep its extraction on the provider it has, or move it only among `anthropic`, `claude-code` and `codex`, which embed alike. Any other move makes every new record fail with `factoid failed: all input arrays must have the same shape`, so for that, make a new workspace with `cerebro init --provider` and connect its sources there.
 - In a gtm workspace, copy `calls/curator.md` from `<clone>/src/cerebro/templates/gtm/agents/` over the file of the same name in your workspace's `agents/`, so the calls curator ends with `left_out` as above. `<clone>` is the clone you installed 0.1.8 from. This replaces any edit you made to it.
 - If a curator file of your own asks for a last line, as one `cerebro agents new` made does with `say so in your last line`, change it to ask the curator to leave the name out with its reason. A curator now ends with `left_out`, and Cerebro reads no line it writes.
+- `cerebro serve --once --yes` is now `cerebro serve --once --approve-suggested`.
 
 ## 0.1.7
 

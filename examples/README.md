@@ -30,7 +30,7 @@ cp -r examples/backstage-clock ~/backstage-clock && cd ~/backstage-clock
 cerebro trust --new-id .
 cerebro secrets set fireworks
 cerebro secrets set typesafe
-cerebro serve --once --yes
+cerebro serve --once --approve-suggested
 ```
 
 The articles land in `articles/`. Each example's README has its own command and what to look at.

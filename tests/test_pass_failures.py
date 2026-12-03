@@ -239,7 +239,7 @@ def test_a_first_run_whose_curator_fails_says_it_once_and_counts_it(
     monkeypatch.setattr(cli, "open_workspace", lambda where: Cerebro(where, trusted=True, extraction=FakeExtraction(),
                                                                  agent_run=stand))
     monkeypatch.setattr(Cerebro, "weighs_nothing", lambda self, agent: False)  # it has something to weigh, so it is asked
-    done = CliRunner().invoke(main, ["serve", "--once", "--yes", "--workspace", str(root)])
+    done = CliRunner().invoke(main, ["serve", "--once", "--approve-suggested", "--workspace", str(root)])
     # nothing to decide beside it, so its failure is the run's and nothing is built
     assert stand.asked == ["things/curator"], done.output
     failed = [line for line in done.output.splitlines() if line.startswith("failed    ")]
@@ -341,7 +341,7 @@ def test_a_first_run_that_stops_on_an_error_still_says_what_failed_before(
     root = lay_out_workspace(tmp_path)
     monkeypatch.setattr(cli, "open_workspace", lambda where: open_it(root, script))
     monkeypatch.setattr(first_run, "build", stops)
-    done = CliRunner().invoke(main, ["serve", "--once", "--yes", "--workspace", str(root)])
+    done = CliRunner().invoke(main, ["serve", "--once", "--approve-suggested", "--workspace", str(root)])
     assert "failed    parts/curator: " in done.output and "the build could not start" in done.output, done.output
     assert done.exit_code == 1
 

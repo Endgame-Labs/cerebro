@@ -38,12 +38,12 @@ cd examples/research-vessel
 cerebro secrets set fireworks
 cerebro secrets set typesafe
 export CEREBRO_TODAY=2026-11-26
-cerebro serve --once --yes
+cerebro serve --once --approve-suggested
 cerebro serve --once
 ```
 
 The logs end on 26 November 2026, so `CEREBRO_TODAY` makes that day today, and the daily brief's 30-day windows stay
-where the logs are. `--yes` takes what the list ticks, and the first run writes those articles from the two weeks before it. The second pass
+where the logs are. `--approve-suggested` takes what the list ticks, and the first run writes those articles from the two weeks before it. The second pass
 reads the older logs. Both curators ask before they admit, so a station the list left unticked waits: run `cerebro
 review` to decide it, then `cerebro serve --once` a third time.
 

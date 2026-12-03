@@ -55,7 +55,7 @@ cerebro secrets set typesafe --workspace examples/incident-ops
 Run the first pass and approve the proposed working set:
 
 ```sh
-cerebro serve --once --yes --workspace examples/incident-ops
+cerebro serve --once --approve-suggested --workspace examples/incident-ops
 ```
 
 Run the on-call eval suite to verify retrieval, article fields, and judge checks:

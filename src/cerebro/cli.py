@@ -3548,27 +3548,29 @@ def eval_command(suite: Path, root: Path | None, group: str, workers: int, no_mo
 
 # -- the first run's list -------------------------------------------------------------------------------------------
 
-def _screen(yes: bool, plain: bool) -> Callable[[Any], Any] | None:
-    """The screen a first run's list is shown on: with --yes it is printed and what it ticks approved; at a
-    terminal the checkbox list, or
-    with --plain the plain list and its accept line; off a terminal none, and the list waits. It sees the list and
-    gives the choices, and the engine applies them: it reads nothing of the workspace."""
+def _screen(approve_suggested: bool, plain: bool) -> Callable[[Any], Any] | None:
+    """The screen a first run's list is shown on: with --approve-suggested it is printed and what it ticks approved;
+    at a terminal the checkbox list, or with --plain the plain list and its accept line; off a terminal none, and the
+    list waits. It sees the list and gives the choices, and the engine applies them: it reads nothing of the
+    workspace."""
     from .first_run import Choices, lines
 
-    if not (yes or plain or _asking()):
+    if not (approve_suggested or plain or _asking()):
         return None
 
     def choose(pile: Any) -> Any:
-        if yes:
+        if approve_suggested:
             choices = Choices.starter(pile)
             for line in lines(pile):
                 _echo(line)
             if choices.accept and choices.leave:
-                _echo(f"approved  {len(choices.accept)} ticked, with --yes: the rest wait for cerebro review")
+                _echo(f"approved  {len(choices.accept)} suggested, with --approve-suggested: the rest wait for cerebro "
+                      "review")
             elif choices.accept:
-                _echo("approved  every proposed article, with --yes")
+                _echo("approved  every proposed article, with --approve-suggested")
             else:
-                _echo("approved  nothing with --yes: nothing was ticked: the rest wait for cerebro review")
+                _echo("approved  nothing with --approve-suggested: nothing was suggested: the rest wait for cerebro "
+                      "review")
             return choices
         if not plain and _asking():
             return _checklist(pile)
@@ -3626,7 +3628,7 @@ def _accept_line(pile: Any) -> Any:
             click.echo("", err=True)
             return None
         answer = said.strip().lower()
-        if answer in ("a", "accept"):  # what the plain list ticks, as Enter and --yes take them
+        if answer in ("a", "accept"):  # what the plain list ticks, as Enter and --approve-suggested take them
             return Choices.starter(pile)
         if answer in ("q", "quit"):
             return None
@@ -3755,8 +3757,8 @@ def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[
 @main.command()
 @_root_option
 @click.option("--once", is_flag=True, help="Run one pass, then exit.")
-@click.option("--yes", is_flag=True, help="With --once, on a first run, approve what its list ticks, and ask "
-              "nothing: the rest wait for cerebro review.")
+@click.option("--approve-suggested", is_flag=True, help="With --once, on a first run, approve the articles Cerebro "
+              "suggests, and ask nothing. The rest wait for cerebro review.")
 @click.option("--plain", is_flag=True, help="Print plain lines with no redraw: a pass's progress as a line per step, "
               "and a first run's list as plain lines that ask to accept or quit.")
 @click.option("--port", type=int, default=None, help="The MCP port. The default is settings.yaml's port, or 4747.")
@@ -3772,12 +3774,13 @@ def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[
                    "exactly. Repeat for more. The default is settings.yaml's serve: allowed_origins:, else none.")
 @_refusing
 def serve(root: Path | None, once: bool, port: int | None, host: str | None, allowed: tuple[str, ...],
-          origins: tuple[str, ...] = (), yes: bool = False, plain: bool = False, under_init: bool = False) -> None:
+          origins: tuple[str, ...] = (), approve_suggested: bool = False, plain: bool = False,
+          under_init: bool = False) -> None:
     """Run a pass, then serve the wiki over MCP on localhost. With --once, run one pass and exit.
 
     A new workspace's first pass proposes what the wiki should hold and writes nothing until you decide: with --once
-    at a terminal or with --plain it shows the list and asks, with --yes it approves what the list ticks,
-    and off a terminal the list waits for cerebro review. With --once, the exit status is 1 when a source could not be read,
+    at a terminal or with --plain it shows the list and asks, with --approve-suggested it approves the articles
+    Cerebro suggests, and off a terminal the list waits for cerebro review. With --once, the exit status is 1 when a source could not be read,
     or when something else failed and nothing landed: no article written, no run that ran, no fact stored or
     retracted, and no article the first run's approval admitted. It is 2 when the first run's list waits.
     """
@@ -3786,10 +3789,11 @@ def serve(root: Path | None, once: bool, port: int | None, host: str | None, all
         with open_workspace(root) as workspace, _masked_errors(workspace):
             if not under_init:  # init's run step goes on under the walk's summaries, which name the workspace
                 _echo(f"workspace {workspace.root}", cap=None)
-            _serve_once(workspace, yes, plain, under_init)
+            _serve_once(workspace, approve_suggested, plain, under_init)
         return
-    if yes:
-        raise click.ClickException("--yes acts on the first run's list only with --once: run cerebro serve --once --yes")
+    if approve_suggested:
+        raise click.ClickException("--approve-suggested acts on the first run's list only with --once: run cerebro "
+                                   "serve --once --approve-suggested")
     early = _settings_first(root)
     taken = [_port_first(early, host, port, allowed, origins)] if early is not None else []
     try:
@@ -3838,17 +3842,17 @@ def _masked_errors(workspace: Cerebro) -> Iterator[None]:
         sys.stderr = kept
 
 
-def _serve_once(workspace: Cerebro, yes: bool, plain: bool, under_init: bool = False) -> None:
+def _serve_once(workspace: Cerebro, approve_suggested: bool, plain: bool, under_init: bool = False) -> None:
     """`serve --once`: the first run's list, or one pass. A pass that fails with an error says so in one line, masked
     as every line is, and exits 1."""
     from . import first_run
 
-    asking = _asking() and not plain and not yes
+    asking = _asking() and not plain and not approve_suggested
     screen = _first_run_screen(workspace, plain)
     if screen is not None and under_init:  # a blank line under the Ready block sets the run apart
         screen.p.line("")
     told, failures = _first_failures(_echo if screen is None else screen.say)
-    choose, ask_more = _screen(yes, plain), _ask_more if asking else None
+    choose, ask_more = _screen(approve_suggested, plain), _ask_more if asking else None
     if screen is not None:  # a list or a question takes the screen once what is live there has gone
         choose = _settled(screen, choose)
         ask_more = _settled(screen, ask_more)

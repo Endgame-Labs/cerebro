@@ -273,8 +273,8 @@ def test_the_first_runs_lines_list_and_waiting_line_never_say_brain_or_page(tmp_
     root = lay_out_workspace(tmp_path / "first")
     said = [run("serve", "--once", "--workspace", str(root)), run("review", "--json", "--workspace", str(root))]
     said.append(CliRunner().invoke(main, ["serve", "--once", "--plain", "--workspace", str(root)], input="q\n"))
-    said.append(run("serve", "--once", "--yes", "--workspace", str(root)))
-    said.append(run("serve", "--yes", "--workspace", str(root)))  # refused without --once
+    said.append(run("serve", "--once", "--approve-suggested", "--workspace", str(root)))
+    said.append(run("serve", "--approve-suggested", "--workspace", str(root)))  # refused without --once
     assert [result.exit_code for result in said] == [2, 0, 0, 0, 1], [result.output for result in said]
     assert "Working set proposal" in said[2].output and "wrote     things/alder-works" in said[3].output
     for result in said:
@@ -377,7 +377,7 @@ def test_the_line_after_a_first_runs_summary_never_says_brain_page_or_section(tm
 
 
 def test_what_the_first_runs_list_shows_says_selected_and_never_pick(tmp_path: Path, monkeypatch: Any) -> None:
-    """A row is selected, never picked. Held over the screen, the plain list, `--yes`, and every
+    """A row is selected, never picked. Held over the screen, the plain list, `--approve-suggested`, and every
     string the list's modules spell outside docstrings."""
     import ast
 
@@ -406,7 +406,8 @@ def test_what_the_first_runs_list_shows_says_selected_and_never_pick(tmp_path: P
         pile = arranged(workspace, LocalApproval(workspace).pile())
     shown = [*Model(checklist(pile)[0]).render(120, 80, True, None), *lines(pile)]
     monkeypatch.setattr(cli, "open_workspace", lambda where=None: open_it(root, script))
-    shown += CliRunner().invoke(cli.main, ["serve", "--once", "--yes", "--workspace", str(root)]).output.splitlines()
+    shown += CliRunner().invoke(cli.main, ["serve", "--once", "--approve-suggested", "--workspace",
+                                           str(root)]).output.splitlines()
     text = "\n".join(shown)
     assert "2 of 2 selected" in text and "approved  every proposed article" in text
     assert not pick.search(text), pick.findall(text)

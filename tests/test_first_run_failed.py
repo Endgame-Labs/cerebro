@@ -143,7 +143,7 @@ def test_serve_once_exits_1_and_ends_with_the_failures_command(tmp_path: Path, m
     root = _indexed(lay_out_workspace(tmp_path))
     script = Failing({"things/curator", "parts/curator"}, NO_KEY)
     monkeypatch.setattr(cli, "open_workspace", lambda root: open_it(root, script))
-    done = CliRunner().invoke(main, ["serve", "--once", "--yes", "--workspace", str(root)])
+    done = CliRunner().invoke(main, ["serve", "--once", "--approve-suggested", "--workspace", str(root)])
     assert done.exit_code == 1, done.output
     lines = done.output.splitlines()
     assert lines[-1].endswith("Failed. Run: cerebro secrets set fireworks"), lines[-3:]
@@ -160,7 +160,7 @@ def test_serve_once_with_a_failure_that_names_no_command_ends_naming_serve_once(
     root = lay_out_workspace(tmp_path)
     script = Failing({"things/curator", "parts/curator"}, RuntimeError("the provider is down"))
     monkeypatch.setattr(cli, "open_workspace", lambda root: open_it(root, script))
-    done = CliRunner().invoke(main, ["serve", "--once", "--yes", "--workspace", str(root)])
+    done = CliRunner().invoke(main, ["serve", "--once", "--approve-suggested", "--workspace", str(root)])
     assert done.exit_code == 1, done.output
     assert done.output.splitlines()[-1].endswith("Failed. Run: cerebro serve --once")
 

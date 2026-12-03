@@ -84,7 +84,7 @@ def test_the_plain_accept_line_names_a_collection_a_row_was_proposed_to() -> Non
 
 def test_off_a_terminal_a_waiting_first_list_is_never_asked_from_a_pipe_and_the_pass_goes_on(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A curator's first list opens only at a terminal or with --yes: --plain with its
+    """A curator's first list opens only at a terminal or with --approve-suggested: --plain with its
     answers on a pipe would quit at the end of the input and never run its pass."""
     script = Script({"things/curator": list(ADMITS), "topics/curator": list(TOPIC)})
     first_list_waits(tmp_path, script)

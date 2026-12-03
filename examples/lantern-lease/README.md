@@ -29,13 +29,13 @@ cd examples/lantern-lease
 cerebro secrets set fireworks
 cerebro secrets set typesafe
 export CEREBRO_TODAY=2026-11-20
-cerebro serve --once --yes
+cerebro serve --once --approve-suggested
 cerebro serve --once
 cerebro serve --once
 cerebro eval evals/handoff.yaml
 ```
 
-The packet ends on 20 November 2026, so `CEREBRO_TODAY` makes that day today, and the first run's 14 days hold its newest documents. `--yes` takes what the first run's list ticks. Decide anything it leaves with `cerebro review`. The first run writes the four articles from those newest documents, so the agreement and roof articles give the lease's terms only after the next pass: the lease and its amendments are older than the preview's 14 days. The two passes after it read the whole packet, so each article links what it should. Each pass warns that two register rows, the office errands, name no matter: they carry no key, so no article reads them.
+The packet ends on 20 November 2026, so `CEREBRO_TODAY` makes that day today, and the first run's 14 days hold its newest documents. `--approve-suggested` takes what the first run's list ticks. Decide anything it leaves with `cerebro review`. The first run writes the four articles from those newest documents, so the agreement and roof articles give the lease's terms only after the next pass: the lease and its amendments are older than the preview's 14 days. The two passes after it read the whole packet, so each article links what it should. Each pass warns that two register rows, the office errands, name no matter: they carry no key, so no article reads them.
 
 ## What you can try
 

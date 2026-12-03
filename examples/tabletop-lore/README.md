@@ -42,7 +42,7 @@ Run the first pass to discover the factions, locations, and recurring characters
 
 ```sh
 export CEREBRO_TODAY=2026-11-26
-cerebro serve --once --yes --workspace examples/tabletop-lore
+cerebro serve --once --approve-suggested --workspace examples/tabletop-lore
 ```
 
 Log an in-session tavern rumor through the bundled `rumors` app, then run another pass. It reads the older notes and the new whisper, and it reaches character, location, and digest articles.

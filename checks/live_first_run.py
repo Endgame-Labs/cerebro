@@ -1,6 +1,6 @@
 """One live check of a workspace's first run on real models: the gtm template in a temporary folder with a cap of $3 a
-day for each job and a few made-up notes, run twice, once approving what the list ticks, as `--yes` does, and once with
-two of its top-level lines unticked. Not part of the test suite: it calls real models and costs some cents.
+day for each job and a few made-up notes, run twice, once approving what the list ticks, as `--approve-suggested`
+does, and once with two of its top-level lines unticked. Not part of the test suite: it calls real models and costs some cents.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_first_run.py
     uv run python checks/live_first_run.py --fake
