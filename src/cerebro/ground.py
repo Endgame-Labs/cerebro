@@ -340,6 +340,7 @@ WIDE_ENDS = "。！？"  # a sentence end of Chinese or Japanese, which needs no
 ENUMERATOR = re.compile(r"^[0-9]{1,3}$")
 ENUMERATOR_START = re.compile(r"^[0-9]{1,3}[.)]\s")
 INITIALISM = re.compile(r"^([a-z]{1,2}\.)+[a-z]{1,2}$")
+QUOTE_MARK = re.compile(r'["“”]')
 ABBREVIATIONS = frozenset([
     "inc", "corp", "co", "ltd", "llc", "mr", "ms", "mrs", "dr", "jr", "sr", "st", "vs", "etc", "e.g", "i.e", "jan",
     "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec", "approx", "dept"
@@ -398,10 +399,28 @@ def abbreviated(text: str) -> bool:
     return w.lower() in ABBREVIATIONS or bool(INITIALISM.match(w.lower())) or len(w) == 1 and w.isupper()
 
 
+def _quote_marks(text: str) -> list[tuple[str, bool]]:
+    """Each double quotation mark of `text`, and whether it opens a quotation: a `"` or `“` after a space or the start
+    and before a non-space, so an inch mark, as in 12", opens none."""
+    return [(m.group(), m.group() != "”" and (m.start() == 0 or text[m.start() - 1].isspace())
+             and m.end() < len(text) and not text[m.end()].isspace()) for m in QUOTE_MARK.finditer(text)]
+
+
+def _inside_quotation(said: str, ahead: str) -> bool:
+    """Whether `said` ends inside a quotation that the first quotation mark of `ahead` closes: `”` closes `“`, and a
+    `"` that opens none closes `"`."""
+    close = ""
+    for mark, opens in _quote_marks(said):
+        close = ("”" if mark == "“" else '"') if not close and opens else "" if mark == close else close
+    after = _quote_marks(ahead)
+    return bool(close) and bool(after) and after[0] == (close, False)
+
+
 def split_sentences(body: str, start: int = 0, end: int | None = None) -> list[_Sentence]:
     """The sentences of `body[start:end]`: each ends at a period, an exclamation or a question mark, its closing
     quotes or brackets, and any citations right after it. A period after an abbreviation or an initial, or before a
-    lowercase letter or a digit, ends none, nor does one inside a code span. A full-width end needs no space after it."""
+    lowercase letter or a digit, ends none, nor does one inside a code span or inside a quotation that the next quotation
+    mark in `body[start:end]` closes. A full-width end needs no space after it."""
     text = body[start:len(body) if end is None else end]
     out: list[_Sentence] = []
     begin = 0
@@ -437,6 +456,8 @@ def split_sentences(body: str, start: int = 0, end: int | None = None) -> list[_
         if not ends and rest and (rest[0].islower() or (rest[0].isdigit() and not ENUMERATOR_START.match(rest))):
             continue
         if c == "." and (abbreviated(text[begin:i - 1]) or ENUMERATOR.match(text[begin:i - 1].strip())):
+            continue
+        if not ends and _inside_quotation(text[begin:j], text[j:]):
             continue
         k = j
         while m := CITE.match(rest := text[k:].lstrip(SPACES)):  # the citations right after it are its own

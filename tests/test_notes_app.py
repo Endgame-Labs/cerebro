@@ -279,7 +279,9 @@ def test_the_loop_a_note_becomes_facts_that_write_the_article_and_a_revision_rep
 
 
 def test_a_kept_note_reaches_factoid_trimmed_under_its_title(
-        tmp_path: Path) -> None:
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for variable in ("FIREWORKS_API_KEY", "TYPESAFE_API_KEY"):  # the keys a pass on Factoid needs
+        monkeypatch.setenv(variable, "stand-in")
     from test_facts import on_factoid
 
     root = workspace_folder(tmp_path / "workspace")

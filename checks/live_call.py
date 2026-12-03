@@ -51,14 +51,22 @@ CALLS = {  # article: event id, title, start, attendees, agenda
     "turned": ("brightwater-kickoff", "Brightwater kickoff", NOW - timedelta(hours=1), "nessa@brightwater.example",
                "Kick off the onboarding project."),
 }
+
+
+def said(days: int) -> str:
+    """The day `days` from today, as a person says it in a call."""
+    day = TODAY + timedelta(days=days)
+    return f"{day:%B} {day.day}"
+
+
 RECORDINGS = {
-    "recorded": """Teo Lind said the Quillon Labs pilot met its target: report time fell from four hours to forty
-minutes across two teams. Teo agreed to move to a paid plan for both teams from January. Robin Vale owes Teo a
-quote for two teams by December 4. Teo asked whether single sign-on comes with the paid plan, and Robin said she
-would confirm by the same date.""",
-    "turned": """Nessa Torvik said Brightwater wants onboarding done before its peak season starts on January 15. Nessa
-and Robin Vale agreed that Brightwater sends its shipment data export by December 1. Robin owes Nessa an onboarding
-plan by November 28. Nessa pushed back on a weekly status call and asked for one every two weeks.""",
+    "recorded": f"""Teo Lind said the Quillon Labs pilot met its target: report time fell from four hours to forty
+minutes across two teams. Teo agreed to move to a paid plan for both teams from {TODAY + timedelta(days=30):%B}. Robin
+Vale owes Teo a quote for two teams by {said(1)}. Teo asked whether single sign-on comes with the paid plan, and Robin
+said she would confirm by the same date.""",
+    "turned": f"""Nessa Torvik said Brightwater wants onboarding done before its peak season starts on {said(45)}. Nessa
+and Robin Vale agreed that Brightwater sends its shipment data export by {said(10)}. Robin owes Nessa an onboarding
+plan by {said(7)}. Nessa pushed back on a weekly status call and asked for one every two weeks.""",
 }
 
 
@@ -116,8 +124,8 @@ def admit(workspace: Cerebro) -> None:
     for case, (id, title, start, _, _) in CALLS.items():
         article = f"calls/{case}"
         workspace.store.create(Identity(article, "calls", title, {"calendar_event_id": [key(case)]}, "active", you,
-                                        "2026-11-01T00:00:00Z", "a made-up call"))
-        workspace.store.set_field(article, "start", Property(stamp(start), you, "2026-11-01T00:00:00Z"))
+                                        stamp(NOW), "a made-up call"))
+        workspace.store.set_field(article, "start", Property(stamp(start), you, stamp(NOW)))
 
 
 def stand_in(root: Path, connectors: tuple = ()) -> Cerebro:

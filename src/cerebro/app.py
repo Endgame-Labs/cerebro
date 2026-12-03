@@ -528,8 +528,8 @@ class Cerebro:
     def _lookup(self, kinds: list[str]) -> StoreLookup:
         """What the six operations read and write through: the store and its index, the facts layer metered against
         its cap, the decision model, and a re-rank of `matching` when settings ask for one."""
-        metered = Metered(self.extraction, self.ledger, self.models["extraction"], self.clock) \
-            if self.extraction is not None else None
+        metered = Metered(self.extraction, self.ledger, self.models["extraction"], self.clock,
+                          lacking=self.keys_lacking) if self.extraction is not None else None
         return StoreLookup(self.store, metered, kinds, self.index, clock=self.clock, zone=self.zone,
                            fiscal=lambda: fiscal_now(self.root), decider=self.decider, ledger=self.ledger,
                            decision_model=self.models["decision"], root=self.root, rerank=self._reranker(metered),
@@ -845,6 +845,18 @@ class Cerebro:
         if self.gateway.route(spec.provider).base_url or known is not None and not known.variable:
             return lambda: NO_KEY
         return model_key(self.secrets, spec, seen=self.mask.add)
+
+    def keys_lacking(self) -> str:
+        """Why extraction makes no call now, when a model the facts layer calls has no key, else empty. Factoid checks
+        a model's key only at that model's call, after the calls ahead of it are paid for."""
+        from .scaffold import missing_keys
+
+        needed = {spec.provider: spec for spec in self._needs()}
+        lacking = missing_keys(needed, lambda spec: self.model_key(spec)())
+        names = [provider for provider, spec in needed.items() if spec.variable in lacking]
+        return (f"no key for {' and '.join(names)} is kept or set, so no fact is extracted: run "
+                f"{' and '.join(f'cerebro secrets set {name}' for name in names)}, or export {' and '.join(lacking)}"
+                if names else "")
 
     def _compile_key(self, provider: str) -> str:
         """A model's key by its provider's name, for a compile or for the facts layer: the secrets store first, then
@@ -1295,13 +1307,13 @@ class Cerebro:
         """The facts that stand, the current and any contradicted apart, how many records gave them and by source,
         and, when the facts layer's checks dropped any candidate facts, how many, from how many records, and why, the
         commonest reason first."""
-        held = self.extraction.facts() if self.extraction is not None else []
-        by_source: dict[str, int] = {}
-        for fact in held:
-            by_source[fact.source or "unknown"] = by_source.get(fact.source or "unknown", 0) + 1
-        disputed = sum(f.status == "contradicted" for f in held)
-        facts: dict[str, Any] = {"current": len(held) - disputed, **({"contradicted": disputed} if disputed else {}),
-                                 "records": len({(f.source, f.record) for f in held}),
+        held = self.extraction.counts() if self.extraction is not None else Counter()
+        by_source: Counter[str] = Counter()
+        for (source, _, _, _), n in held.items():
+            by_source[source or "unknown"] += n
+        disputed = sum(n for (_, _, _, status), n in held.items() if status == "contradicted")
+        facts: dict[str, Any] = {"current": held.total() - disputed, **({"contradicted": disputed} if disputed else {}),
+                                 "records": len({(source, record) for source, record, _, _ in held}),
                                  "by_source": dict(sorted(by_source.items()))}
         if dropped := self.extraction.dropped() if self.extraction is not None else {}:
             why: dict[str, int] = {}
@@ -1341,7 +1353,7 @@ class Cerebro:
         return missing
 
     def _needs(self) -> list[ModelSpec]:
-        """The models the facts layer calls beyond the extraction model, as it says."""
+        """The models the facts layer calls, as it says."""
         needs = getattr(self.extraction, "needs", None)
         return list(needs()) if callable(needs) else []
 
@@ -1352,9 +1364,9 @@ class Cerebro:
         workspace no longer defines, as `facts.kind_notices` says. None with no facts layer."""
         if self.extraction is None:
             return []
-        held: dict[str, int] = {}
-        for fact in self.extraction.facts():
-            held[fact.kind] = held.get(fact.kind, 0) + 1
+        held: Counter[str] = Counter()
+        for (_, _, kind, _), n in self.extraction.counts().items():
+            held[kind] += n
         wanted: dict[str, list[str]] = {}
         for agent in self.agents:
             kinds: list[str] = []

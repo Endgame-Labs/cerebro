@@ -35,6 +35,7 @@ import re
 import sys
 import tempfile
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -42,12 +43,14 @@ from cerebro import scaffold
 from cerebro.app import Cerebro
 from cerebro.article import Identity
 from cerebro.caller import Caller
+from cerebro.clock import stamp
 from cerebro.curate import apply
 from cerebro.records import KINDS, Proposal, _slug, proposals, propose
 
 YOU = Caller("you", "person")
 CURATOR = Caller("accounts/curator", "agent")
-SEEDED = "2026-10-01T09:00:00Z"
+SEED = datetime.now(UTC) - timedelta(days=60)  # what the curator did before stays recent
+SEEDED = stamp(SEED)
 KEEP = ("accounts", "people")  # the curated collections this check runs; every other agent folder goes
 LOCAL = """kind: files
 select:
@@ -116,7 +119,7 @@ def setup(root: Path, make: Any) -> tuple[Cerebro, dict[str, str]]:
     store = workspace.store
     for id, title, domain in ACCOUNTS:
         store.create(Identity(id, "accounts", title, {"domain": [domain]}, "active", CURATOR, SEEDED,
-                              "calls with our side in October"))
+                              f"calls with our side in {SEED:%B}"))
     _seed(store, "article.merge", "accounts/orbital-robotics", {"with": "accounts/orbital-robotics-inc"})
     if "article.edit" in KINDS:  # the act's own shape, as each version of the code applies it
         _seed(store, "article.edit", "accounts/orbital-robotics", {"frontmatter": {"identity": {
