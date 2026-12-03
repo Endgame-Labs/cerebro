@@ -528,8 +528,8 @@ class Cerebro:
     def _lookup(self, kinds: list[str]) -> StoreLookup:
         """What the six operations read and write through: the store and its index, the facts layer metered against
         its cap, the decision model, and a re-rank of `matching` when settings ask for one."""
-        metered = Metered(self.extraction, self.ledger, self.models["extraction"], self.clock) \
-            if self.extraction is not None else None
+        metered = Metered(self.extraction, self.ledger, self.models["extraction"], self.clock,
+                          lacking=self.keys_lacking) if self.extraction is not None else None
         return StoreLookup(self.store, metered, kinds, self.index, clock=self.clock, zone=self.zone,
                            fiscal=lambda: fiscal_now(self.root), decider=self.decider, ledger=self.ledger,
                            decision_model=self.models["decision"], root=self.root, rerank=self._reranker(metered),
@@ -845,6 +845,18 @@ class Cerebro:
         if self.gateway.route(spec.provider).base_url or known is not None and not known.variable:
             return lambda: NO_KEY
         return model_key(self.secrets, spec, seen=self.mask.add)
+
+    def keys_lacking(self) -> str:
+        """Why extraction makes no call now, when a model the facts layer calls has no key, else empty. Factoid checks
+        a model's key only at that model's call, after the calls ahead of it are paid for."""
+        from .scaffold import missing_keys
+
+        needed = {spec.provider: spec for spec in self._needs()}
+        lacking = missing_keys(needed, lambda spec: self.model_key(spec)())
+        names = [provider for provider, spec in needed.items() if spec.variable in lacking]
+        return (f"no key for {' and '.join(names)} is kept or set, so no fact is extracted: run "
+                f"{' and '.join(f'cerebro secrets set {name}' for name in names)}, or export {' and '.join(lacking)}"
+                if names else "")
 
     def _compile_key(self, provider: str) -> str:
         """A model's key by its provider's name, for a compile or for the facts layer: the secrets store first, then
