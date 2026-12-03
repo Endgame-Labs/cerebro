@@ -57,7 +57,7 @@ from .connector import Record
 from .errors import CerebroError
 from .models import DEFAULTS, PROVIDERS, ModelSpec, advice_for
 from .private import make_folder, owner_only
-from .search import Hit
+from .search import FUSE_K, Hit
 
 if TYPE_CHECKING:
     from .gateway import Gateway
@@ -83,6 +83,7 @@ __all__ = [
     "context_of",
     "earlier_save",
     "factoid_models",
+    "facts_index",
     "field_rows",
     "field_sentence",
     "held_calls",
@@ -222,14 +223,26 @@ class Extraction:
         unless a person retracted it, and one another record states stands. Gives the ids of the facts replaced."""
         raise NotImplementedError
 
-    def search(self, text: str, top_k: int = 10, *, source: str | None = None) -> list[Hit]:
-        """The facts that stand whose words match `text`, best first, as hits by fact id."""
+    def search(self, text: str, top_k: int = 10, *, source: str | None = None, rank: str = "hybrid") -> list[Hit]:
+        """The facts that stand whose words match `text`, best first, as hits by fact id, ranked as `rank` says, one
+        of `search.RANKS`: a layer that ranks one way alone ranks that way."""
         raise NotImplementedError
 
-    def search_spent(self, text: str, top_k: int = 10, *, source: str | None = None) -> tuple[list[Hit], Extracted]:
-        """`search`, and the tokens its model calls spent, as an `Extracted` with no facts. A layer whose search calls
-        no model spends none."""
-        return self.search(text, top_k, source=source), Extracted([])
+    def search_spent(self, text: str, top_k: int = 10, **options: Any) -> tuple[list[Hit], Extracted]:
+        """`search`, with the same options, and the tokens its model calls spent, as an `Extracted` with no facts. A
+        layer whose search calls no model spends none."""
+        return self.search(text, top_k, **options), Extracted([])
+
+    def embed_spent(self, texts: list[str]) -> tuple[list[list[float]] | None, Extracted]:
+        """One vector for each text, on the model the layer's own search embeds with, and what it spent. None from a
+        layer that embeds nothing, whose articles are then searched by their words alone."""
+        return None, Extracted([])
+
+    def reindex_spent(self, check: Callable[[], None]) -> tuple[dict[str, int], Extracted]:
+        """Index every fact, and what the layer's search keeps beside them, again on the index the layer searches
+        now, each embedded again, with `check` called before each batch, and give how many of each it indexed and
+        what it spent. A layer with no index of its own indexes none."""
+        return {}, Extracted([])
 
     def kinds(self) -> list[str]:
         """The kinds of fact this layer gives, by the names an agent file filters on, so a filter on a kind it never
@@ -952,6 +965,57 @@ def _active(app: Any) -> Iterator[Any]:
         yield app
 
 
+REINDEX_BATCH = 64  # the texts one embedding call takes, as Factoid's own client sends them
+_RANK: contextvars.ContextVar[str] = contextvars.ContextVar("cerebro_rank", default="hybrid")
+
+
+def _ranks(index: Any) -> None:
+    """Make Factoid's index rank a facts search as the search under way asks, `_RANK`: Factoid's own search always
+    ranks by both words and vectors, through `hybrid`, so `bm25` keeps its words' ranking and `semantic` its vector's.
+    Only that method is replaced, on the index itself, since Factoid reads the index's class to name its namespaces."""
+    both = index.hybrid
+
+    def hybrid(namespace: str, text: str, vector: list[float] | None, top_k: int,
+               filters: dict[str, Any] | None = None) -> list[tuple[str, float]]:
+        how = _RANK.get()
+        if how == "hybrid" or vector is None:
+            return both(namespace, text, vector, top_k, filters)
+        ids = index.bm25(namespace, text, top_k, filters) if how == "bm25" else \
+            index.nearest(namespace, vector, top_k, filters)
+        return [(id, 1 / (FUSE_K + n + 1)) for n, id in enumerate(ids)]
+
+    index.hybrid = hybrid
+
+
+def facts_index(base_url: str, prefix: str, key: Callable[[], str]) -> Any:
+    """Factoid's own turbopuffer index at `base_url`, its namespaces under `prefix`, sending the key `key` gives, for
+    Factoid to keep facts, entities and chunks in, as `search_host` says."""
+    from factoid.search import Turbopuffer
+
+    from .search_host import TIMEOUT, failed
+
+    class Hosted(Turbopuffer):
+        def _headers(self) -> dict[str, str]:
+            return {"content-type": "application/json", **({"authorization": f"Bearer {k}"} if (k := key()) else {})}
+
+        def upsert(self, namespace: str, rows: list[dict[str, Any]]) -> None:
+            # Factoid names a distance metric on every write, and turbopuffer refuses one for rows with no vector,
+            # as an entity's are: here it is named only beside vectors.
+            for start in range(0, len(rows), 200):
+                batch = [{k: v for k, v in row.items() if v is not None} for row in rows[start:start + 200]]
+                near = {"distance_metric": "cosine_distance"} if any("vector" in row for row in batch) else {}
+                self._post(f"/v2/namespaces/{self._ns(namespace)}", {
+                    "upsert_rows": batch, **near, "schema": {"text": {"type": "string", "full_text_search": True}}})
+
+        def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+            try:
+                return super()._post(path, body)
+            except httpx.HTTPError as error:
+                raise failed(base_url, error) from None
+
+    return Hosted(base_url, prefix=prefix, timeout=TIMEOUT)
+
+
 class FactoidExtraction(Extraction):
     """The extraction handler on Factoid: one Factoid app per workspace, with its data under its `.cerebro/factoid/`.
 
@@ -962,12 +1026,13 @@ class FactoidExtraction(Extraction):
     model client, as in Factoid's own tests, so a test makes no model call. `kinds` is the workspace's kinds of fact,
     as `load_kinds` gives them, read from its `facts/` folder if None. `gateway` sends each model call to the host
     settings name for its provider, with their headers. `mask` masks a model's error reply. `speakers` gives the
-    speaker pattern a source's connector declares, by the source's name, and empty for one that declares none."""
+    speaker pattern a source's connector declares, by the source's name, and empty for one that declares none.
+    `search` is the index Factoid keeps facts, entities and chunks in, or None for its own file under `.cerebro/`."""
 
     def __init__(self, root: Path, model: ModelSpec | None = None, *, store: Any, client: Any = None,
                  key: Callable[[str], str] | None = None, kinds: list[type] | None = None,
                  gateway: Gateway | None = None, mask: Callable[[str], str] | None = None,
-                 speakers: Callable[[str], str] = lambda source: ""):
+                 speakers: Callable[[str], str] = lambda source: "", search: Any = None):
         from factoid import Factoid, Settings
 
         self.root, self.store = Path(root), store
@@ -978,13 +1043,14 @@ class FactoidExtraction(Extraction):
         self._origins: dict[str, tuple[str, str]] = {}  # each document's source and record, by its id
         model = model or DEFAULTS["extraction"]
         models = factoid_models(model, key, gateway)
-        settings = type("WorkspaceSettings", (Settings,), {"models": models, "concurrency": 16})
+        settings = type("WorkspaceSettings", (Settings,), {"models": models, "concurrency": 16, "search": search})
         make_folder(self.data)
         with _lock, owner_only():  # making an app makes it Factoid's active one, and opens its three SQLite files
             self.app = Factoid(settings, documents=[], entities=[], facts=self.classes, root=self.root,
                                data_dir=self.data)
             if client is not None:
                 self.app.client = client
+            _ranks(self.app.index)
         self._lock_ahead = threading.RLock()
         self._flying: dict[str, threading.Event] = {}  # each request under way, by its key in Factoid's call log
         http = getattr(getattr(self.app, "client", None), "_http", None)
@@ -1245,10 +1311,50 @@ class FactoidExtraction(Extraction):
                     if app.store.document_row(document) is not None
                     for id in app.withdraw_document(document, _TAKEN_BACK)]
 
-    def search(self, text: str, top_k: int = 10, *, source: str | None = None) -> list[Hit]:
-        return self.search_spent(text, top_k, source=source)[0]
+    def search(self, text: str, top_k: int = 10, *, source: str | None = None, rank: str = "hybrid") -> list[Hit]:
+        return self.search_spent(text, top_k, source=source, rank=rank)[0]
 
-    def search_spent(self, text: str, top_k: int = 10, *, source: str | None = None) -> tuple[list[Hit], Extracted]:
+    def embed_spent(self, texts: list[str]) -> tuple[list[list[float]] | None, Extracted]:
+        with _active(self.app) as app:
+            return _spending(app, lambda: app.client.embed(texts), lambda error: f"an embedding failed: {error}")
+
+    def reindex_spent(self, check: Callable[[], None]) -> tuple[dict[str, int], Extracted]:
+        """Factoid's facts, entities and chunks, each upserted again on Factoid's index as Factoid's own `_index_fact`,
+        `save_entity` and `index_chunks` upsert them, with Factoid==0.1.34's row shapes: Factoid has no reindex of
+        its own."""
+        counts = {"facts": 0, "entities": 0, "chunks": 0}
+
+        def work(app: Any) -> None:
+            ids = app.store.all_fact_ids()
+            for start in range(0, len(ids), REINDEX_BATCH):
+                check()
+                facts = [f for f in (app.load_fact(id) for id in ids[start:start + REINDEX_BATCH]) if f is not None]
+                for fact, vector in zip(facts, app.client.embed([f.text for f in facts]), strict=True):
+                    fact.vector = vector
+                    app._index_fact(fact)
+                counts["facts"] += len(facts)
+            rows = app.store.query("select id, name, aliases, class from entities where merged_into is null")
+            app.index.upsert(app.ns("entities"), [{"id": r["id"], "text": " ".join([r["name"],
+                                                                                   *json.loads(r["aliases"])]),
+                                                   "class": r["class"]} for r in rows])
+            counts["entities"] = len(rows)
+            chunks = app.store.query("select id, document_id, text, situation from chunks order by document_id, n")
+            keep = app.settings.keep_document_text
+            for start in range(0, len(chunks), REINDEX_BATCH):
+                check()
+                part = chunks[start:start + REINDEX_BATCH]
+                texts = [(f"{c['situation']}\n\n" if c["situation"] else "") + c["text"] for c in part]
+                app.index.upsert(app.ns("chunks"), [
+                    {"id": c["id"], "text": t if keep else "", "vector": v, "document_id": c["document_id"]}
+                    for c, t, v in zip(part, texts, app.client.embed(texts), strict=True)])
+                counts["chunks"] += len(part)
+
+        with _active(self.app) as app:
+            spent = _spending(app, lambda: work(app), lambda error: f"the facts' reindex stopped: {error}")[1]
+        return counts, spent
+
+    def search_spent(self, text: str, top_k: int = 10, *, source: str | None = None,
+                     rank: str = "hybrid") -> tuple[list[Hit], Extracted]:
         """Factoid embeds the words of each search, and its meter counts the tokens, so what a search spent is what
         the meter gained while it ran. A search Factoid has made before is replayed from its call log, and spends
         none."""
@@ -1257,8 +1363,12 @@ class FactoidExtraction(Extraction):
         with _active(self.app) as app:
             # With a source, search wider, since hits from other sources are dropped after Factoid ranks them.
             pool = top_k if source is None else max(top_k, app.settings.search_candidates)
-            hits, spent = _spending(app, lambda: app.search_facts(text, top_k=pool, contradictions=False),
-                                    lambda error: f"a facts search failed: {error}")
+            token = _RANK.set(rank)
+            try:
+                hits, spent = _spending(app, lambda: app.search_facts(text, top_k=pool, contradictions=False),
+                                        lambda error: f"a facts search failed: {error}")
+            finally:
+                _RANK.reset(token)
             origins = {id: self._origin(id) for id in {hit.fact.document_id for hit in hits}}
         out = []
         for hit in hits:

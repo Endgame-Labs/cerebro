@@ -63,7 +63,7 @@ from .caller import Caller
 from .connector import Record
 from .errors import CerebroError
 from .private import make_file, make_folder
-from .search import DurableIndex, Hit
+from .search import DurableIndex, Hit, cosine
 from .window import utc_text
 
 __all__ = [
@@ -1374,8 +1374,9 @@ class SQLiteIndex(DurableIndex):
     """The search index in a SQLite store's own file, ranked by BM25, or in memory of its own with no store.
 
     A search matches any of its words, a word by its stem, so `moved` finds `moves`, and ranks a row that holds
-    more of them, and rarer ones, first. The cursor `sync` last reached sits in the same file as the rows, so the
-    two never disagree.
+    more of them, and rarer ones, first. A row's vector is kept with its attributes, and `nearest` compares each
+    one to the search's, every row read, which suits a wiki's few thousand passages. The cursor `sync` last reached
+    sits in the same file as the rows, so the two never disagree.
     """
 
     def __init__(self, store: SQLiteStore | None = None):
@@ -1416,11 +1417,23 @@ class SQLiteIndex(DurableIndex):
                     "on r.seq = search_text.rowid where search_text match ? and r.namespace = ? "
                     "order by bm25(search_text), r.id", (" OR ".join(f'"{w}"' for w in words), namespace)):
                 kept = json.loads(attributes)
+                kept.pop("vector", None)
                 if all(compares(kept.get(key), "=", want) for key, want in (filters or {}).items()):
                     found.append(Hit(id, score, kept))
                     if len(found) == top_k:
                         break
         return found
+
+    def nearest(self, namespace: str, vector: list[float], top_k: int,
+                filters: dict[str, Any] | None = None) -> list[Hit]:
+        found = []
+        for id, attributes in self.store._all("select id, attributes from search_rows where namespace = ?",
+                                              (namespace,)):
+            kept = json.loads(attributes)
+            near = kept.pop("vector", None)
+            if near and all(compares(kept.get(key), "=", want) for key, want in (filters or {}).items()):
+                found.append(Hit(id, cosine(near, vector), kept))
+        return sorted(found, key=lambda hit: (-hit.score, hit.id))[:top_k]
 
     def ids(self, namespace: str, filters: dict[str, Any]) -> list[str]:
         sql, params = "select id, attributes from search_rows where namespace = ?", [namespace]
@@ -1431,6 +1444,12 @@ class SQLiteIndex(DurableIndex):
         rows = self.store._all(sql + " order by seq", params)
         return [id for id, attributes in rows
                 if all(compares(json.loads(attributes).get(k), "=", v) for k, v in filters.items())]
+
+    def forget(self, namespace: str) -> None:
+        with self.store._tx() as db:
+            ids = [id for (id,) in db.execute("select id from search_rows where namespace = ?", (namespace,))]
+            self._drop(db, namespace, ids)
+            db.execute("delete from search_synced where namespace = ?", (namespace,))
 
     def synced(self, namespace: str) -> int:
         row = self.store._all("select cursor from search_synced where namespace = ?", (namespace,))

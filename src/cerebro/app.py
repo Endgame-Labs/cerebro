@@ -59,7 +59,7 @@ from .curate import (
 from .errors import CerebroError
 from .evidence import BUILTIN, STDERR_BYTES, Finished, Launch, start
 from .facts import STATE as FACTS_STATE
-from .facts import Extraction, FactoidExtraction, kind_notices
+from .facts import Extraction, FactoidExtraction, facts_index, kind_notices
 from .gateway import NO_KEY, Gateway, read_providers
 from .ground import TALLY
 from .lookup import (
@@ -98,7 +98,8 @@ from .run import (
     masked_error,
 )
 from .runner import PassResult, Progress, run_pass
-from .search import Index
+from .search import Index, reindex
+from .search_host import KEY, VARIABLE, SearchHostError, TurbopufferIndex, read_base_url
 from .secrets import (
     _HIDDEN,
     MARK,
@@ -110,6 +111,7 @@ from .secrets import (
     SecretNotFound,
     Secrets,
     SecretsError,
+    kept_key,
     login_getter,
     login_name,
     model_key,
@@ -438,19 +440,34 @@ class Cerebro:
         self.refused += refused
         self._slugged: dict[Callable[[str], str], tuple[Any, Any, list[str]]] = {}  # by slug: the forms, slugged
         self.store = self._open_store(store)
+        host = self._search_host()
         self.extraction = extraction or FactoidExtraction(self.root, self.models["extraction"], store=self.store,
                                                           key=self._compile_key, kinds=project.kinds,
                                                           gateway=self.gateway, mask=self.mask_quoted,
                                                           speakers=lambda source: getattr(
-                                                              self.connectors.get(source), "speaker_pattern", ""))
+                                                              self.connectors.get(source), "speaker_pattern", ""),
+                                                          search=facts_index(*host) if host else None)
         self.ledger = Ledger(self.store, project.caps, self.gateway.check, project.zone)
         self.asker: Rewriter | None = None  # what `ask_model` asks, the extraction model when None
         kinds = [kind for app in self.apps for kind in app.kinds]
+        if self.index is None and host:
+            self.index = TurbopufferIndex(*host)
         if self.index is None:  # the search index in the store's own file, its tables made here and not in a read
             self.index = SQLiteIndex(self.store if isinstance(self.store, SQLiteStore) else None)
         self.lookup = self._lookup(kinds)
         self.handle = Workspace(self.lookup, self.store, kinds, self.clock, mask=self.mask_every)
         self._depths()
+
+    def _search_host(self) -> tuple[str, str, Callable[[], str]] | None:
+        """Where `search.base_url` sends articles and facts to be indexed: its address, the workspace's id that names
+        its namespaces, and a function that reads its key, masked from then on. None when it is not set."""
+        base_url = read_base_url(self.settings)
+        if base_url is None:
+            return None
+        if not self.settings.get("id"):
+            raise SearchHostError("settings.yaml sets search.base_url and has no id, which names this workspace's "
+                                  "search namespaces: add id: to settings.yaml")
+        return base_url, str(self.settings["id"]), kept_key(self.secrets, KEY, VARIABLE, seen=self.mask.add)
 
     def _depths(self) -> None:
         """Hand each connector how far back and ahead it lists, now that the agents are read, as `reach.depth_of`
@@ -524,9 +541,11 @@ class Cerebro:
         its cap, the decision model, and a re-rank of `matching` when settings ask for one."""
         metered = Metered(self.extraction, self.ledger, self.models["extraction"], self.clock) \
             if self.extraction is not None else None
+        reranker = self._reranker(metered)
         return StoreLookup(self.store, metered, kinds, self.index, clock=self.clock, zone=self.zone,
                            fiscal=lambda: fiscal_now(self.root), decider=self.decider, ledger=self.ledger,
-                           decision_model=self.models["decision"], root=self.root, rerank=self._reranker(metered),
+                           decision_model=self.models["decision"], root=self.root,
+                           rerank=reranker if read_rerank(self.settings).on else None, reranker=reranker,
                            agent_text=[kind for app in self.apps for kind in app.text_for_agents],
                            masks=self.mask_every,
                            collections=lambda: {a.target.partition("/")[0] for a in self.agents if a.target},
@@ -597,6 +616,17 @@ class Cerebro:
         """A provider's reply that a failed model call quotes, masked of the values `mask_every` masks, whole and in
         each run of six characters or more, as `Scrubber.quoted` masks it."""
         return self.mask.quoted(self.every().quoted(text) if self.every is not None else text)
+
+    def reindex(self) -> tuple[int, dict[str, int]]:
+        """Index every article and fact again on the index settings name now, each embedded again, as a change of
+        `search.base_url` needs: how many article passages, and how many facts, entities and chunks. The facts'
+        embedding is held to the extraction cap."""
+        lookup = self.lookup
+        if not isinstance(lookup, StoreLookup):
+            raise OperationError("this workspace's lookup keeps no search index of its own, so there is none to "
+                                 "index again")
+        passages = reindex(lookup._search_index(), self.store, lookup.embed if lookup.extraction is not None else None)
+        return passages, lookup.extraction.reindex() if isinstance(lookup.extraction, Metered) else {}
 
     def refresh_mask(self) -> None:
         """Read the secrets store again before the next masked write, to take a secret another process added. When
@@ -873,14 +903,13 @@ class Cerebro:
         return None
 
     def _reranker(self, extraction: Extraction | None) -> DecisionReranker | None:
-        """What re-ranks the best hits of `matching` on the decision model, when `search: { rerank: true }` asks for
-        it and there is a decision model, else None, with a notice when it was asked for."""
+        """What re-ranks the best hits of `matching` on the decision model, for a search that asks for it or for every
+        one when `search: { rerank: true }` does, or None with no decision model, with a notice when settings ask."""
         asked = read_rerank(self.settings)
-        if not asked.on:
-            return None
         if self.decider is None:
-            self.notices.append("search.rerank is on, but this workspace has no decision model to re-rank with, so "
-                                "matching keeps its search order: set the decision model's key, or turn rerank off")
+            if asked.on:
+                self.notices.append("search.rerank is on, but this workspace has no decision model to re-rank with, so "
+                                    "matching keeps its search order: set the decision model's key, or turn rerank off")
             return None
         return DecisionReranker(self.decider.bounded(RERANK_CALL_SECONDS), store=self.store, extraction=extraction,
                                 ledger=self.ledger, decision=self.models["decision"], clock=self.clock, root=self.root,
@@ -1127,7 +1156,7 @@ class Cerebro:
     def _call(self, caller: Caller, name: str, args: dict[str, Any]) -> Any:
         from pydantic import ValidationError  # pydantic and the MCP layer load only once a tool is called
 
-        from .mcp import QueryArguments, TellArguments
+        from .mcp import QueryArguments, SearchArguments, TellArguments
 
         try:
             if name == "find":
@@ -1136,6 +1165,9 @@ class Cerebro:
             if name == "query":
                 shaped = QueryArguments.model_validate(args).model_dump_one_level()
                 return self.query(caller, shaped["source"], shaped["filters"], **shaped["options"])
+            if name == "search":
+                shaped = SearchArguments.model_validate(args).model_dump_one_level()
+                return self.query(caller, shaped["source"], {}, **shaped["options"])
             if name == "read":
                 _takes(name, args, "ids", "matching", need=("ids",))
                 return self.read(caller, args["ids"], args.get("matching"))
@@ -1238,6 +1270,8 @@ class Cerebro:
             "caps": {"extraction": caps.extraction, "compilation": caps.compilation, "evaluation": caps.evaluation,
                      "rerank": caps.rerank},
             "rerank": self._rerank_status(),
+            "search": {"base_url": self.index.base_url, "failed": self.index.answers()}
+            if isinstance(self.index, TurbopufferIndex) else {"base_url": None, "failed": ""},
             "refused": list(self.refused),
             "compile_order": runner.collection_order(self.store, self.agents, self.store.collections()).line(),
             "notices": list(self.notices),

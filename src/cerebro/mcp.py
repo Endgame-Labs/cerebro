@@ -54,7 +54,7 @@ from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import anyio
 import uvicorn
@@ -135,7 +135,7 @@ ID_PREFIX = re.compile(r"(f|p|r)_[0-9a-z]+$")  # a fact, a proposal or a record,
 
 FIND = ("Which article is this? Resolves a name, alias, article id or path, or a value of an article's keys such as "
         "an email or a domain, to the articles it names, exactly, and says what each matched on. find does not "
-        "search: to search or filter, use query.")
+        "search: to search, use search, and to filter, use query.")
 QUERY = ("Search or filter: which articles or lines, and how many? matching takes words, and ranks what the filters "
          "keep by what it discusses, best match first: it drops nothing, and what it does not find comes after. Leave "
          "from out to search everything at once, the articles of every collection and the facts: that needs "
@@ -157,6 +157,10 @@ QUERY = ("Search or filter: which articles or lines, and how many? matching take
          "articles by its date field, or by order_by. count counts every match, limit caps those returned, and "
          "offset skips that many for the next page. A query that matches nothing says why under warnings. A reply "
          "too large comes back cut, and says how to ask for the rest.")
+SEARCH = ("What does the wiki say about this? Searches the articles of every collection and the facts at once, by "
+          "words, and gives one list, best match first, where each item says whether it is an article or a fact and "
+          "gives the id read takes, and a fact linked to an article in the list comes under it. from keeps one "
+          "collection, such as projects, or facts. Read an item by its id for its whole text or its quote.")
 READ = (f"What's in these articles? For up to 20 ids: article ids or paths, fact ids, or a record's id for its "
         f"facts. An article comes as its id, title, when it was compiled, its properties, and its whole text as "
         f"markdown, with citation markers such as [^fact_...] in place: read a fact by that id for its words. An "
@@ -255,6 +259,25 @@ class QueryArguments(ArgModelBase):
             {"matching": self.matching} if self.matching is not None else {}) | (
             {"order_by": self.order_by, "descending": True} if self.order_by is not None else {})
         return {"source": self.source, "filters": filters, "options": options}
+
+
+class SearchArguments(ArgModelBase):
+    """`search`'s arguments: the words, `from` for one collection or the facts, and paging."""
+
+    model_config = ConfigDict(extra="forbid", arbitrary_types_allowed=True)
+    matching: str = Field(description="The words to search for.")
+    source: str | None = Field(None, alias="from", description="One collection, such as projects, or facts. Leave "
+                               "it out to search everything.")
+    rank: Literal["bm25", "hybrid", "semantic"] = Field("hybrid", description="How to rank: bm25 by the words, "
+                                                       "semantic by their meaning, hybrid by both.")
+    rerank: bool | None = Field(None, description="true to have a model re-rank the best matches, slower and closer, "
+                                "false not to. Left out, the workspace's settings decide.")
+    limit: int | None = Field(None, ge=0, description="The most matches to return. count still counts every match.")
+    offset: int = Field(0, ge=0, description="The matches to skip, best first, for the next page.")
+
+    def model_dump_one_level(self) -> dict[str, Any]:
+        options = {k: getattr(self, k) for k in ("limit", "offset", "rerank") if k in self.model_fields_set}
+        return {"source": self.source, "options": options | {"matching": self.matching, "rank": self.rank}}
 
 
 class TellArguments(ArgModelBase):
@@ -1070,6 +1093,12 @@ def server(workspace: Cerebro, *, budget: int = BUDGET, log: bool | None = None,
         return surface.call(ctx, "query", args, lambda caller: workspace.query(caller, source, filters, **options),
                             lambda r: render_query(r, options.get("offset") or 0, one))
 
+    def search(source: str | None, options: dict[str, Any], ctx: Context) -> dict[str, Any]:
+        args = {"matching": options["matching"], **({"from": source} if source is not None else {}),
+                **{k: v for k, v in options.items() if k != "matching"}}
+        return surface.call(ctx, "search", args, lambda caller: workspace.query(caller, source, {}, **options),
+                            lambda r: render_query(r, options.get("offset") or 0, budget))
+
     def read(ctx: Context, ids: Annotated[list[str] | str, Field(description=IDS)],
              matching: Annotated[str | None, Field(description=MATCHING)] = None) -> dict[str, Any]:
         return surface.call(ctx, "read", {"ids": ids, "matching": matching},
@@ -1096,7 +1125,8 @@ def server(workspace: Cerebro, *, budget: int = BUDGET, log: bool | None = None,
         return surface.call(ctx, "retract", {"id": id, "reason": reason},
                             lambda caller: workspace.retract(caller, id, reason))
 
-    tools = [_tool(find, FIND), _tool(query, QUERY, QueryArguments), _tool(read, READ, texts=frozenset({"ids"})),
+    tools = [_tool(find, FIND), _tool(query, QUERY, QueryArguments), _tool(search, SEARCH, SearchArguments),
+             _tool(read, READ, texts=frozenset({"ids"})),
              _tool(tell, None, TellArguments), _tool(decide, texts=frozenset({"accept", "reject"})),
              _tool(retract)]
     from .curate import Curated, _Curation  # the acts' own signatures, as a curator's run reads them

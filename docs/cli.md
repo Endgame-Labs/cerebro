@@ -10,7 +10,7 @@ cerebro status --workspace ~/wikis/team-wiki
 
 | Command | What it does |
 |---|---|
-| `cerebro init [folder]` | Makes a workspace. It asks for a daily budget for fact extraction and one for article compilation, $25 each, or takes them from `--extraction-daily-usd` and `--compilation-daily-usd`. `--template gtm` starts from the [gtm template](templates/gtm.md). With no options at a terminal, once your keys are set and it has something to read, it asks last how many days of data the first run previews, 14 by default, then runs the first pass. With any option it does not ask: `--preview-days 30` sets the days, a whole number from 1 to 36500, and with none the first run previews 14 days. |
+| `cerebro init [folder]` | Makes a workspace. It asks for a daily budget for fact extraction and one for article compilation, $25 each, or takes them from `--extraction-daily-usd` and `--compilation-daily-usd`. `--template gtm` starts from the [gtm template](templates/gtm.md). `--search` picks where articles and facts are indexed: `blowfish` on this machine, the default, `turbopuffer`, or `sqlite` in the workspace's own store, as [Search](workspace.md#search) says. With no options at a terminal, once your keys are set and it has something to read, it asks last how many days of data the first run previews, 14 by default, then runs the first pass. With any option it does not ask: `--preview-days 30` sets the days, a whole number from 1 to 36500, and with none the first run previews 14 days. |
 | `cerebro trust [folder]` | Trusts a workspace you cloned or copied, so Cerebro will run it |
 | `cerebro secrets set <name>` | Keeps a key, such as `fireworks`, asking for it without showing it |
 | `cerebro secrets list` | Lists the names of the keys kept, never the values |
@@ -50,6 +50,7 @@ cerebro status --workspace ~/wikis/team-wiki
 | `cerebro serve --once` | Runs one pass, then stops. On a first run, it writes what you approved, and the next pass reads the rest |
 | `cerebro mcp` | Serves the wiki to one MCP client that starts it |
 | `cerebro status` | Shows what the wiki holds, what each source reads, each agent's last run, and what today cost |
+| `cerebro search reindex` | Indexes every article and fact again on the search service `settings.yaml` names, after you change it, as [Search](workspace.md#search) says |
 
 [Runs](runs.md) and [MCP](mcp.md) have the details.
 

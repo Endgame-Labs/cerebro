@@ -724,6 +724,36 @@ class Metered(Extraction):
     def withdraw(self, source: str, record: str) -> list[str]:
         return self.handler.withdraw(source, record)
 
+    def embed_spent(self, texts: list[str]) -> tuple[list[list[float]] | None, Extracted]:
+        """One vector for each text, held to the extraction cap, as a search is, and what it spent recorded under
+        extraction. None from a layer that embeds nothing."""
+        with self._one:
+            self.ledger.check("extraction", self.clock(), self.model)
+            spent = Extracted([])
+            try:
+                vectors, spent = self.handler.embed_spent(texts)
+                return vectors, spent
+            except ExtractionFailed as error:
+                spent = error.spent
+                raise
+            finally:
+                if spent.input_tokens or spent.output_tokens:
+                    self.ledger.record_extracted(self.clock(), self.model, spent, "embedding")
+
+    def reindex(self) -> dict[str, int]:
+        """The handler's reindex, held to the extraction cap before each batch it embeds, and what it spent
+        recorded under extraction, when it raised too."""
+        spent = Extracted([])
+        try:
+            counts, spent = self.handler.reindex_spent(lambda: self.ledger.check("extraction", self.clock(), self.model))
+            return counts
+        except ExtractionFailed as error:
+            spent = error.spent
+            raise
+        finally:
+            if spent.input_tokens or spent.output_tokens:
+                self.ledger.record_extracted(self.clock(), self.model, spent, "reindex")
+
     def search(self, text: str, top_k: int = 10, **options: Any) -> list[Any]:
         """A search, held to the extraction cap, since the handler may embed its words, and to `SEARCH_CHARS`.
         What it spent, as the handler's `search_spent` reports it, is recorded under extraction, priced on the model that

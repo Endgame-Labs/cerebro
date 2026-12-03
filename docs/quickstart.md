@@ -2,7 +2,7 @@
 
 Go from nothing to a cited article your agent can read, in about ten minutes. You install Cerebro, make a workspace, drop in one note, write one agent, and run it.
 
-You need Python 3.13, [uv](https://docs.astral.sh/uv/), and two model keys: one from Fireworks and one from Typesafe.
+You need Python 3.13, [uv](https://docs.astral.sh/uv/), Docker, and two model keys: one from Fireworks and one from Typesafe.
 
 ## 1. Install
 
@@ -16,6 +16,15 @@ uv tool install .
 $ cerebro version
 cerebro 0.1.7
 ```
+
+Cerebro indexes your articles and facts in [blowfish](https://github.com/Endgame-Labs/blowfish), a search service you run on your own machine. Start it once, and leave it running:
+
+```sh
+git clone https://github.com/Endgame-Labs/blowfish.git ~/src/blowfish
+cd ~/src/blowfish && docker compose up --build --wait blowfish
+```
+
+It listens on `http://127.0.0.1:8000`, which is where `init` points your workspace. To use turbopuffer or no search service at all, see [Search](workspace.md#search).
 
 ## 2. Make a workspace
 

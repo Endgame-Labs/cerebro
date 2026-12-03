@@ -13,7 +13,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# One job: the lint, the suite and the diagram check, on what uv.lock pins,
+# The test job: the lint, the suite and the diagram check, on what uv.lock pins,
 # with the postgres extra, so the psycopg driver test runs too. No type check
 # and no Dockerfile build run here.
 
@@ -39,3 +39,46 @@ jobs:
         run: uv run pytest
       - name: Diagrams match their specs
         run: uv run python docs/diagrams/build.py --check
+
+  # A real blowfish, built from a pinned release and cached: the index's own test and the ranking check run against
+  # it. The suite above never reaches a search service.
+  blowfish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      UV_PYTHON: "3.13"
+      BLOWFISH_URL: http://127.0.0.1:8000
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Endgame-Labs/blowfish
+          ref: 240e1f2595b8a4cd9cc5e02fd096107f5ea1d03d # v0.1.121
+          path: blowfish
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            blowfish/target
+          key: blowfish-240e1f2-${{ runner.os }}
+      - name: Build blowfish
+        run: cargo build --release -p blowfish --manifest-path blowfish/Cargo.toml
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.11.32"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install from the lock
+        run: uv sync --locked
+      - name: Start blowfish
+        run: |
+          mkdir -p "$RUNNER_TEMP/blowfish"
+          BLOWFISH_REQUIRE_AUTH=false nohup blowfish/target/release/blowfish serve \
+            --storage-url "file://$RUNNER_TEMP/blowfish" --listen 127.0.0.1:8000 > "$RUNNER_TEMP/blowfish.log" 2>&1 &
+          for _ in $(seq 60); do curl -sf "$BLOWFISH_URL/" && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/blowfish.log"; exit 1
+      - name: The index on blowfish
+        run: uv run pytest -n 0 -m blowfish
+      - name: Ranking against the store's own index
+        run: uv run python checks/live_search_host.py "$BLOWFISH_URL"

@@ -3,6 +3,7 @@ itself, the same filters as any query, facts handed to the facts layer's own sea
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,7 +18,7 @@ from cerebro.article import Compilation, Identity, Property
 from cerebro.curate import FIRST_RUN_KEY
 from cerebro.facts import Quote
 from cerebro.fakes import FakeExtraction, MemoryIndex, MemoryStore
-from cerebro.lookup import OperationError, StoreLookup
+from cerebro.lookup import OperationError, QueryResult, StoreLookup
 from cerebro.mcp import server
 from cerebro.records import Proposal, propose
 from cerebro.search import RerankError
@@ -151,6 +152,55 @@ def test_a_rerank_function_handed_in_reorders_the_best_matches(store: Store) -> 
     with pytest.raises(RerankError):
         lookup.query(YOU, "projects", matching="budget")
 
+
+
+MEANING = {"car": (1.0, 0.0), "automobile": (1.0, 0.0), "budget": (0.0, 1.0)}
+
+
+def meaning(texts: list[str]) -> list[list[float]]:
+    """An embedding that knows a car and an automobile are one thing: each text the sum of its known words."""
+    out = []
+    for text in texts:
+        words = re.findall(r"[a-z]+", text.lower())
+        out.append([sum(MEANING.get(w, (0.0, 0.0))[i] for w in words) for i in range(2)])
+    return out
+
+
+def test_a_search_ranks_by_words_by_meaning_or_both_and_a_query_can_turn_its_rerank_on(store: Store) -> None:
+    store.create(Identity("projects/kestrel", "projects", "Kestrel"))
+    store.write_compilation(Compilation("projects/kestrel", "Overview", "The automobile ships in May.",
+                                        by="projects/article"))
+    reorders: list[str] = []
+
+    def last_first(text: str, hits: list[Any]) -> list[Any]:
+        reorders.append(text)
+        return hits[::-1]
+
+    lookup = StoreLookup(store, FakeExtraction(embed=meaning), clock=lambda: NOW, reranker=last_first)
+
+    def found(how: str, words: str = "car", **options: Any) -> QueryResult:
+        return lookup.query(YOU, "projects", matching=words, rank=how, **options)
+
+    assert "found none" in found("bm25").warnings[-1]  # no article says car
+    assert ids(found("semantic"))[0] == ids(found("hybrid"))[0] == "projects/kestrel"  # one means it
+    assert ids(found("bm25", "budget"))[0] == "projects/orion" and reorders == []  # settings leave it off
+    assert ids(found("bm25", "budget", rerank=True))[0] == "projects/apollo" and reorders == ["budget"]
+    with pytest.raises(OperationError, match="rank 'vector': write one of bm25, hybrid, semantic"):
+        found("vector")
+
+
+def test_a_search_whose_embedding_the_cap_holds_ranks_with_the_index_as_it_stood_and_says_why(store: Store) -> None:
+    from cerebro.budget import BudgetSpent
+
+    def capped(texts: list[str]) -> list[list[float]]:
+        raise BudgetSpent("extraction spent $25.00 of its $25 cap")
+
+    result = StoreLookup(store, FakeExtraction(embed=capped), clock=lambda: NOW).query(
+        YOU, "projects", matching="budget", rank="hybrid")
+    assert result.warnings[:2] == [
+        "matching ranked with the search index as it stood: extraction spent $25.00 of its $25 cap",
+        ("rank hybrid needs the words' meaning, and extraction spent $25.00 of its $25 cap, so the articles are "
+         "ranked by their words")]
 
 def test_matching_ranks_an_evidence_line_and_a_writers_own_query_tool_as_it_ranks_a_query(
         store: Store, tmp_path: Path) -> None:
@@ -338,7 +388,7 @@ def test_a_search_across_everything_refuses_a_filter_an_order_and_no_words(store
         lookup.query(YOU, "")
 
 
-def test_query_with_matching_and_no_from_passes_through_mcp_and_reads_well(tmp_path: Path) -> None:
+def test_query_with_matching_and_no_from_and_the_search_tool_pass_through_mcp_and_read_well(tmp_path: Path) -> None:
     root = tmp_path / "workspace"
     root.mkdir()
     (root / "settings.yaml").write_text("budget:\n  extraction_daily_usd: 20\n  compilation_daily_usd: 20\n")
@@ -349,10 +399,12 @@ def test_query_with_matching_and_no_from_passes_through_mcp_and_reads_well(tmp_p
 
     async def calls() -> Any:
         async with Client(server(workspace, clock=lambda: NOW)) as client:
-            return await client.call_tool("query", {"matching": "budget", "limit": 3})
+            return [await client.call_tool("query", {"matching": "budget", "limit": 3}),
+                    await client.call_tool("search", {"matching": "budget", "limit": 3, "rank": "bm25"})]
 
-    reply = anyio.run(calls)
+    reply, searched = anyio.run(calls)
     data = reply.structured_content
+    assert searched.structured_content == data and searched.content[0].text == reply.content[0].text
     assert data["source"] == "articles and facts" and data["count"] == 4
     assert [(item["kind"], item["id"]) for item in data["items"]] == [
         ("article", "projects/apollo"), ("article", "projects/orion"), ("fact", fact["Vega"])]
@@ -365,8 +417,10 @@ def test_query_with_matching_and_no_from_passes_through_mcp_and_reads_well(tmp_p
         f"  - fact {fact['Apollo']} [2026-11-03T09:00:00Z, notes: memo-0] The Apollo budget is short by a third.",
         "- article projects/orion: Orion (size: 5; stage: closed) [matched in Overview]",
         f"- fact {fact['Vega']} [2026-11-03T09:00:00Z, notes: memo-5] The Vega budget review waits on finance."]
-    logged = store.rows("mcp-requests")[-1].data
+    logged = store.rows("mcp-requests")[-2].data
     assert logged["args"] == {"matching": "budget", "limit": 3} and logged["result"] == "hit"
+    assert {k: store.rows("mcp-requests")[-1].data[k] for k in ("tool", "args")} == {
+        "tool": "search", "args": {"matching": "budget", "limit": 3, "rank": "bm25"}}
     assert logged["resolved"] == ["projects/apollo", "projects/orion", fact["Vega"]]
 
 

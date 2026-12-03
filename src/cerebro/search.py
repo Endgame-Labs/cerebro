@@ -14,8 +14,11 @@ re-indexes each article written since. Whoever searches calls it first, so nothi
 call the index. An index that keeps its rows on disk keeps that cursor beside them, as a `DurableIndex`. For any
 other, the cursor lives as long as the index object does.
 
-`ranked` searches, then hands the best hits to a re-rank function, if one is given, to reorder them. No model is
-called here.
+`ranked` searches, then hands the best hits to a re-rank function, if one is given, to reorder them. It ranks one of
+three ways, as `RANKS` names them: `bm25` by the words a row holds, `semantic` by how near the row's vector lies to the
+search's, and `hybrid` by both, merged by rank as `fuse` merges. A row's vector comes from the `embed` function `sync`
+is handed, which embeds each passage as it is indexed; an index that keeps no vectors finds nothing by meaning. No
+model is called here but through `embed`.
 
 A search across everything asks both namespaces, the wiki's articles and the facts layer's facts, and `fuse` merges
 the two rankings into one list. The two engines' scores do not compare, so the merge goes by rank and never by score:
@@ -40,8 +43,9 @@ if TYPE_CHECKING:
     from .facts import Fact
     from .store import Store
 
-__all__ = ["ARTICLE", "ARTICLES", "EVERYTHING", "FACT", "FUSE_K", "RERANK_TOP", "TOP", "DurableIndex", "Found", "Hit",
-           "Index", "Rerank", "RerankError", "chunks", "fuse", "ranked", "reorder", "sync"]
+__all__ = ["ARTICLE", "ARTICLES", "EVERYTHING", "FACT", "FUSE_K", "RANKS", "RERANK_TOP", "TOP", "DurableIndex", "Embed",
+           "Found", "Hit", "Index", "Rerank", "RerankError", "chunks", "cosine", "fuse", "rank", "ranked", "reindex",
+           "reorder", "sync"]
 
 ARTICLES = "articles"  # the namespace articles are indexed in
 RERANK_TOP = 50  # how many of the best hits a re-rank function sees and may reorder
@@ -49,6 +53,7 @@ TOP = 10_000  # the most hits a search for a query's `matching` ranks
 FUSE_K = 60  # reciprocal rank fusion's constant: the larger, the less the very first places outweigh the rest
 EVERYTHING = "articles and facts"  # what a search across everything searched, as its reply names it
 ARTICLE, FACT = "article", "fact"  # the two kinds of item a search across everything gives
+RANKS = ("bm25", "hybrid", "semantic")  # how a search may rank, as `rank` says
 
 
 @dataclass
@@ -74,6 +79,12 @@ class Index:
         """The rows whose text matches, best first, at most `top_k`, among rows whose attributes match `filters`."""
         raise NotImplementedError
 
+    def nearest(self, namespace: str, vector: list[float], top_k: int,
+                filters: dict[str, Any] | None = None) -> list[Hit]:
+        """The rows whose `vector` lies nearest `vector`, best first, at most `top_k`, among rows whose attributes
+        match `filters`. A row with no vector is never among them."""
+        raise NotImplementedError
+
 
 class DurableIndex(Index):
     """An index that outlives the process, and keeps the cursor `sync` reached beside its rows."""
@@ -88,6 +99,10 @@ class DurableIndex(Index):
 
     def mark(self, namespace: str, cursor: int) -> None:
         """Keep the cursor `sync` reached. It never moves back."""
+        raise NotImplementedError
+
+    def forget(self, namespace: str) -> None:
+        """Drop every row of the namespace, and the cursor `sync` reached in it."""
         raise NotImplementedError
 
 
@@ -115,6 +130,15 @@ class Found:
 
 # A re-rank function takes the words searched for and the best hits, best first, and gives them back reordered.
 Rerank = Callable[[str, list[Hit]], list[Hit]]
+# An embed function gives one vector for each text, in order.
+Embed = Callable[[list[str]], list[list[float]]]
+
+
+def cosine(a: list[float], b: list[float]) -> float:
+    """How near two vectors point, from -1 to 1: 1 when they point the same way. 0 for a vector of zeros."""
+    dot = sum(x * y for x, y in zip(a, b, strict=True))
+    size = (sum(x * x for x in a) * sum(y * y for y in b)) ** 0.5
+    return dot / size if size else 0.0
 
 
 def chunks(article: Article) -> list[dict[str, Any]]:
@@ -140,10 +164,11 @@ _kept: WeakKeyDictionary[Index, dict[str, _Kept]] = WeakKeyDictionary()
 _syncing = threading.Lock()
 
 
-def sync(index: Index, store: Store) -> int:
-    """Bring `index` up to `store`: re-index each article written since the cursor last reached, and drop the rows
-    of a heading it no longer has. Gives the cursor it reached. It reads and writes inside one exclusive block of the
-    store, so a sync in another process cannot write newer text that this one then writes older text over."""
+def sync(index: Index, store: Store, embed: Embed | None = None) -> int:
+    """Bring `index` up to `store`: re-index each article written since the cursor last reached, each row with its
+    vector when `embed` is given, and drop the rows of a heading it no longer has. Gives the cursor it reached. It
+    reads and writes inside one exclusive block of the store, so a sync in another process cannot write newer text
+    that this one then writes older text over. An `embed` that fails stops the sync before anything is written."""
     with _syncing, store.exclusive():
         kept = _Kept(index.synced(ARTICLES)) if isinstance(index, DurableIndex) \
             else _kept.setdefault(index, {}).setdefault(ARTICLES, _Kept())
@@ -160,6 +185,9 @@ def sync(index: Index, store: Store) -> int:
                 before = kept.rows.get(id, [])
             if stale := [row for row in before if row not in now]:
                 index.delete(ARTICLES, stale)
+            if rows and embed is not None:
+                for row, vector in zip(rows, embed([row["text"] for row in rows]), strict=True):
+                    row["vector"] = vector
             if rows:
                 index.upsert(ARTICLES, rows)
             kept.rows[id] = now
@@ -170,10 +198,42 @@ def sync(index: Index, store: Store) -> int:
         return later
 
 
+def reindex(index: Index, store: Store, embed: Embed | None = None) -> int:
+    """Index every article again, from nothing: each row of the articles' namespace and its cursor dropped, then a
+    `sync` from the start, each row with its vector when `embed` is given. Gives how many passages it indexed."""
+    if isinstance(index, DurableIndex):
+        index.forget(ARTICLES)
+    elif (kept := _kept.get(index, {}).pop(ARTICLES, None)) is not None:
+        index.delete(ARTICLES, [row for rows in kept.rows.values() for row in rows])
+    sync(index, store, embed)
+    return len(index.ids(ARTICLES, {})) if isinstance(index, DurableIndex) else \
+        sum(len(rows) for rows in _kept[index][ARTICLES].rows.values())
+
+
+def rank(index: Index, namespace: str, text: str, top_k: int, filters: dict[str, Any] | None = None, *,
+         how: str = "bm25", vector: list[float] | None = None) -> list[Hit]:
+    """The rows that match `text`, best first, ranked as `how` says: `bm25` by its words, `semantic` by `vector`, the
+    search's own, and `hybrid` by both, each row at the sum of 1 / (FUSE_K + its place) in each ranking. A hit keeps
+    the attributes of the ranking that found it first."""
+    if how == "bm25" or vector is None:
+        return index.search(namespace, text, top_k, filters)
+    if how == "semantic":
+        return index.nearest(namespace, vector, top_k, filters)
+    score: dict[str, float] = {}
+    first: dict[str, Hit] = {}
+    for hits in (index.search(namespace, text, top_k, filters), index.nearest(namespace, vector, top_k, filters)):
+        for n, hit in enumerate(hits):
+            score[hit.id] = score.get(hit.id, 0.0) + 1 / (FUSE_K + n + 1)
+            first.setdefault(hit.id, hit)
+    best = sorted(score, key=lambda id: -score[id])[:top_k]
+    return [Hit(id, score[id], first[id].attributes) for id in best]
+
+
 def ranked(index: Index, namespace: str, text: str, top_k: int, filters: dict[str, Any] | None = None,
-           rerank: Rerank | None = None) -> list[Hit]:
-    """The rows that match `text`, best first, with the best `RERANK_TOP` reordered by `rerank` if one is given."""
-    return reorder(text, index.search(namespace, text, top_k, filters), rerank)
+           rerank: Rerank | None = None, *, how: str = "bm25", vector: list[float] | None = None) -> list[Hit]:
+    """The rows that match `text`, best first, as `rank` ranks them, with the best `RERANK_TOP` reordered by `rerank`
+    if one is given."""
+    return reorder(text, rank(index, namespace, text, top_k, filters, how=how, vector=vector), rerank)
 
 
 def reorder(text: str, hits: list[Hit], rerank: Rerank | None = None) -> list[Hit]:

@@ -61,6 +61,7 @@ from .runner import (
     waiting_runs,
     waits_by_hand,
 )
+from .search_host import BLOWFISH, SEARCHES
 from .shown import LINE_CAP, shell_path, shown, shown_json, shown_path
 
 __all__ = ["main", "open_workspace"]
@@ -894,11 +895,14 @@ def _init_summary(done: Any, timezone: str | None) -> None:
 @click.option("--preview-days", "preview_days", default=None, metavar="DAYS",
               help="How many days of data the first run previews. The default is 14.")
 @click.option("--plain", is_flag=True, help="Ask on plain lines, one question at a time: no walk is drawn.")
+@click.option("--search", type=click.Choice(sorted(SEARCHES)), default="blowfish", show_default=True,
+              help="Where articles and facts are indexed: blowfish on this machine, turbopuffer with your key, or "
+                   "sqlite in the workspace's own store.")
 @_refusing
 def init(folder: Path | None, root: Path | None, template: str | None, extraction_usd: float | None,
          compilation_usd: float | None, no_cap: bool, timezone: str | None, domains: tuple[str, ...],
          your_name: str = "", email: str = "", org: str = "", preview_days: str | None = None,
-         plain: bool = False) -> None:
+         plain: bool = False, search: str = "blowfish") -> None:
     """Create a workspace in FOLDER, or the current folder: settings, a local/ folder and the files source over it, an
     AGENTS.md for any agent working there, and a .gitignore. It is blank,
     with no agent, unless --template names one. It stores no key, and writes no client's config.
@@ -954,7 +958,7 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
     caps = [None if no_cap else DAILY_USD if usd is None else usd for usd in (extraction_usd, compilation_usd)]
     done = scaffold.init(target, template=template, extraction_usd=caps[0], compilation_usd=caps[1],
                          timezone=timezone, domains=domains, environ=os.environ,
-                         command=_own_command(), name=your_name, email=email, org=org)
+                         command=_own_command(), name=your_name, email=email, org=org, search=SEARCHES[search])
     if days is not None:  # its first run begins now, with the days it previews, and serve --once carries it on
         from . import first_run
 
@@ -1151,6 +1155,14 @@ def status(root: Path | None, as_json: bool) -> None:
         _echo(f"expire    {expire['id']} flags \"{expire['title']}\" ({expire['target']}) as out of date, awaiting "
               f"review: {expire['reason'] or 'no reason given'}")
     spent, caps = data["spent_today"], data["caps"]
+    host = data["search"]
+    if host["failed"]:
+        _echo(f"search    {host['failed']}")
+    elif host["base_url"]:
+        named = "blowfish at " if host["base_url"] == BLOWFISH else ""
+        _echo(f"search    {named}{host['base_url']}: answering")
+    else:
+        _echo("search    in the store's own file")
     rerank = data["rerank"]
     if rerank["on"]:
         click.echo(f"search    matching re-ranks its best {rerank['top']} hits on {rerank['model']}")
@@ -1997,6 +2009,28 @@ def prompts_eject(name: str, root: Path | None) -> None:
 
 
 # -- sources and tools ----------------------------------------------------------------------------------------------
+
+@main.group("search")
+def search_group() -> None:
+    """The search index that articles and facts are found in."""
+
+
+@search_group.command("reindex")
+@_root_option
+@_refusing
+def search_reindex(root: Path | None) -> None:
+    """Index every article and fact again, each embedded again, on the search service settings.yaml names now, as
+    search.base_url's change needs, or to give older articles vectors. Its embedding counts against the extraction
+    budget."""
+    with open_workspace(root) as workspace, _masked_errors(workspace):
+        workspace.refresh_mask()
+        _echo(workspace.mask_every()(f"workspace {workspace.root}"), cap=None)
+        passages, facts = workspace.reindex()
+    _echo(f"articles  {passages} passages indexed again")
+    if facts:
+        _echo(f"facts     {facts['facts']} facts, {facts['entities']} entities and {facts['chunks']} chunks indexed "
+              "again")
+
 
 @main.group()
 def sources() -> None:

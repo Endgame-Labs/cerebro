@@ -42,7 +42,8 @@ from .facts import (
 )
 from .models import Answer, Choice, Decider, Decision, DecisionError, Question, Score, TokenCount, YesNo
 from .run import RUN_ID, AgentRun, Entry, Rewriter, Run, Usage
-from .search import Hit, Index
+from .search import Hit, Index, cosine
+from .search import rank as search_rank
 from .secrets import Secrets, _check_value, _not_found, changed, check_name
 from .source import SourceFile
 from .store import (
@@ -461,7 +462,7 @@ for _write in (MemoryStore.create, MemoryStore.set_identity, MemoryStore.write_c
 
 
 class MemoryIndex(Index):
-    """Stands in for `search.Index`: it ranks by how many of the query's words a text holds."""
+    """Stands in for `search.Index`: it ranks by how many of the query's words a text holds, and by cosine."""
 
     def __init__(self) -> None:
         self.rows: dict[str, dict[str, dict[str, Any]]] = {}
@@ -482,8 +483,16 @@ class MemoryIndex(Index):
                 continue
             score = len(words & set(re.findall(r"[a-z0-9]+", str(row.get("text", "")).lower())))
             if score:
-                attributes = {k: v for k, v in row.items() if k not in ("id", "text")}
+                attributes = {k: v for k, v in row.items() if k not in ("id", "text", "vector")}
                 scored.append(Hit(id, float(score), deepcopy(attributes)))
+        return sorted(scored, key=lambda hit: (-hit.score, hit.id))[:top_k]
+
+    def nearest(self, namespace: str, vector: list[float], top_k: int,
+                filters: dict[str, Any] | None = None) -> list[Hit]:
+        scored = [Hit(id, cosine(row["vector"], vector), deepcopy({k: v for k, v in row.items()
+                                                                  if k not in ("id", "text", "vector")}))
+                  for id, row in self.rows.get(namespace, {}).items() if row.get("vector")
+                  and all(compares(row.get(key), "=", want) for key, want in (filters or {}).items())]
         return sorted(scored, key=lambda hit: (-hit.score, hit.id))[:top_k]
 
 
@@ -525,11 +534,15 @@ class FakeExtraction(Extraction):
 
     A fact carries its record's keys, every one, and the ids it links under the keys that hold its own id, and those
     of its mentions, as Factoid's context entities give them, so a read by `keys` finds it by any of them, folded as
-    Factoid folds a key's value."""
+    Factoid folds a key's value.
+
+    With `embed`, it embeds texts with that function, which stands in for an embedding model, and its search ranks by
+    the vectors too, as `rank` says. Without it, it embeds nothing, and searches by words alone."""
 
     def __init__(self, kinds: list[str] | None = None, *, searches_retracted: bool = False,
-                 names: list[str] | None = None) -> None:
+                 names: list[str] | None = None, embed: Callable[[list[str]], list[list[float]]] | None = None) -> None:
         self.searches_retracted = searches_retracted  # as an index that still holds a retracted fact's words
+        self.embed = embed
         self.by_record: dict[str, list[Fact]] = {}
         self.field_of: dict[str, str] = {}  # the field each fact of a record's fields says
         self.carried: dict[str, set[tuple[str, str]]] = {}  # the keys each record's facts carry, by its id
@@ -639,12 +652,17 @@ class FakeExtraction(Extraction):
             fact.status, fact.replaced_at, fact.taken_back = REPLACED, datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), True
         return [f.id for f in taken]
 
-    def search(self, text: str, top_k: int = 10, *, source: str | None = None) -> list[Hit]:
+    def search(self, text: str, top_k: int = 10, *, source: str | None = None, rank: str = "hybrid") -> list[Hit]:
         index = MemoryIndex()
         held = [f for facts in self.by_record.values() for f in facts if source is None or f.source == source] \
             if self.searches_retracted else self.facts(source=source)
-        index.upsert("facts", [{"id": f.id, "text": f.text} for f in held])
-        return index.search("facts", text, top_k)
+        vectors = self.embed([f.text for f in held]) if self.embed is not None and held else [[] for _ in held]
+        index.upsert("facts", [{"id": f.id, "text": f.text, "vector": v} for f, v in zip(held, vectors, strict=True)])
+        vector = self.embed([text])[0] if self.embed is not None else None
+        return search_rank(index, "facts", text, top_k, how=rank, vector=vector)
+
+    def embed_spent(self, texts: list[str]) -> tuple[list[list[float]] | None, Extracted]:
+        return (self.embed(texts) if self.embed is not None else None), Extracted([])
 
 
 class ScriptedRun(AgentRun):
