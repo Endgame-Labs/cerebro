@@ -143,16 +143,18 @@ def _files(source: SourceFile) -> dict[str, str]:
     return words
 
 
-def _frontmatter(lines: list[str]) -> tuple[int, Any, str]:
+def _frontmatter(lines: list[str], masked: bool) -> tuple[int, Any, str]:
     """How many lines a note's frontmatter takes, its two `---` lines with it: none unless its first line is `---`
-    and a later one closes it. Then what it holds, read as YAML with every value as written, or why it does not read."""
+    and a later one closes it. Then what it holds, read as YAML with every value as written, or why it does not read.
+    In a `masked` text, a line that holds a stored value is left out, so the mask is never a key and never breaks it."""
     if lines[0].strip() != "---":
         return 0, None, ""
     end = next((n for n, line in enumerate(lines) if n and line.strip() == "---"), 0)
     if not end:
         return 0, None, ""
     try:
-        return end + 1, yaml.load("\n".join(lines[1:end]), Loader=yaml.BaseLoader), ""
+        read = ("" if masked and MARK in line else line for line in lines[1:end])
+        return end + 1, yaml.load("\n".join(read), Loader=yaml.BaseLoader), ""
     except yaml.YAMLError as error:
         mark = getattr(error, "problem_mark", None)
         problem = getattr(error, "problem", None) or "it does not parse"
@@ -162,14 +164,14 @@ def _frontmatter(lines: list[str]) -> tuple[int, Any, str]:
 def _header(text: str, masked: bool = False) -> tuple[dict[str, list[str]], list[int], int, str]:
     """A note's keys by word, from its frontmatter and its header lines; the numbers of the lines its header lines
     stand on; how many lines its frontmatter takes; and why that does not read, if it does not. In a `masked` text, a
-    key or header line whose word held a stored value gives no key, and such a header line stays in the content, and
-    the header goes on."""
+    header line whose word held a stored value is no header line, so it stays in the content, and the header goes
+    on."""
     found: dict[str, list[str]] = {}
     lines = text.split("\n")
-    front, data, problem = _frontmatter(lines)
+    front, data, problem = _frontmatter(lines, masked)
     for word, value in (data.items() if isinstance(data, dict) else ()):
         values = value if isinstance(value, list) else [value]
-        if all(isinstance(v, str) for v in values) and not (masked and MARK in word):
+        if all(isinstance(v, str) for v in values):
             found.setdefault(_word(word), []).extend(v.strip() for v in values if v.strip())
     at: list[int] = []
     started = False

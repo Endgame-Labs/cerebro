@@ -880,7 +880,8 @@ def test_a_stored_value_wrapped_in_a_header_or_written_as_its_word_is_masked_bef
     root = tmp_path / "workspace"
     (root / "notes").mkdir(parents=True)
     (root / "notes" / "a.md").write_text(f"---\ntitle: Deploy key {token[:9]}\n  {token[9:]}\n---\nThe deploy moved.\n")
-    (root / "notes" / "b.md").write_text(f"---\ntitle: Door\nk {phrase}: yes\n---\nThe door moved.\n")
+    (root / "notes" / "b.md").write_text(f"---\ntitle: Door\nk {phrase}: yes\nnote: {token} rotated\n---\nThe door moved.\n")
+    (root / "notes" / "d.md").write_text(f"---\ntoken: {token}\nowner: Ada Park\n---\nThe token moved.\n")
     (root / "notes" / "c.md").write_text("---\ntitle: Deploy key Hq7vXk2mZ\nk grxwnt prkzvl: yes\n"
                                          "owner: Ada Park\n---\nThe Hq7vXk2mZ part and t9pRw4sNj8L part stay.\n")
     mask = Scrubber.of([token, phrase])
@@ -891,10 +892,12 @@ def test_a_stored_value_wrapped_in_a_header_or_written_as_its_word_is_masked_bef
     for value in (token, phrase):
         low = value.lower()
         assert not [low[i:i + 6] for i in range(len(low) - 5) if low[i:i + 6] in seen.lower().replace("_", " ")]
-    assert records["notes/a.md"].keys == {"title": ["Deploy key [secret]"], "file": ["notes/a.md"]}
+    # a frontmatter line that holds a stored value is left out before the block is read
+    assert records["notes/a.md"].keys == {"file": ["notes/a.md"]}
     assert records["notes/a.md"].body == "The deploy moved."
     assert records["notes/b.md"].keys == {"title": ["Door"], "file": ["notes/b.md"]}
-    assert records["notes/b.md"].body == "The door moved."
+    assert records["notes/b.md"].body == "The door moved." and not connector.list().notices
+    assert connector.get("notes/d.md").keys == {"owner": ["Ada Park"], "file": ["notes/d.md"]}
     # ordinary text beside them, which only shares a part of a stored value, is kept as it is written
     assert records["notes/c.md"].keys == {"title": ["Deploy key Hq7vXk2mZ"], "k_grxwnt_prkzvl": ["yes"],
                                           "owner": ["Ada Park"], "file": ["notes/c.md"]}
