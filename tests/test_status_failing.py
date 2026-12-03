@@ -17,7 +17,6 @@ from cerebro import Cerebro, cli
 from cerebro.article import Identity
 from cerebro.caller import Caller
 from cerebro.cli import main
-from cerebro.connector import Record
 from cerebro.fakes import FakeConnector, FakeExtraction, FakeSecrets, MemoryStore
 from cerebro.records import RETRY, Proposal, propose
 from cerebro.runner import STOPPED
@@ -37,11 +36,9 @@ def lay_out_workspace(tmp_path: Path, settings: str = "budget: { extraction_dail
     return root
 
 
-def status(monkeypatch: pytest.MonkeyPatch, root: Path, store: Store, *args: str, now: datetime = NOW,
-           extraction: FakeExtraction | None = None) -> Any:
+def status(monkeypatch: pytest.MonkeyPatch, root: Path, store: Store, *args: str, now: datetime = NOW) -> Any:
     def opened(folder: Path | None) -> Cerebro:
-        return Cerebro(root, store=store, extraction=extraction or FakeExtraction(),
-                       connectors=[FakeConnector("local", [])],
+        return Cerebro(root, store=store, extraction=FakeExtraction(), connectors=[FakeConnector("local", [])],
                        clock=lambda: now, secrets=FakeSecrets(KEYS))
 
     monkeypatch.setattr(cli, "open_workspace", opened)
@@ -135,20 +132,6 @@ def test_records_that_failed_are_named_by_source(tmp_path: Path, monkeypatch: py
     data = json.loads(status(monkeypatch, root, store, "--json").output)
     assert data["failed_records"] == [{"source": "local", "id": "notes/a.md"}, {"source": "local", "id": "notes/b.md"},
                                       {"source": "told", "id": "tell_0a1f"}]
-
-
-def test_a_failed_record_that_gave_facts_before_it_stopped_is_counted_as_part_way(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    root = lay_out_workspace(tmp_path)
-    store, extraction = MemoryStore(), FakeExtraction()
-    extraction.extract(Record(id="notes/a.md", source="local", revision="1", body="The first part was read."))
-    store.set_state("failed:local", ["notes/a.md", "notes/b.md"])
-    lines = status(monkeypatch, root, store, extraction=extraction).output.splitlines()
-    at = lines.index("failed    2 records failed on their last try, and each pass tries them again")
-    assert lines[at + 2] == ("part-way  1 of them stopped part-way: its facts so far stand, and the next pass reads it "
-                             "again")
-    data = json.loads(status(monkeypatch, root, store, "--json", extraction=extraction).output)
-    assert data["part_way"] == [{"source": "local", "id": "notes/a.md"}]
 
 
 def test_a_spent_cap_leads_status_with_when_it_was_reached_and_when_calls_resume(
@@ -313,12 +296,8 @@ def test_every_new_line_in_every_state_says_no_page_section_or_brain(
     store.append("mcp-requests", {"at": "2026-11-19T09:00:00Z", "tool": "find", "result": "miss"})
     store.create(Identity("things/gone", "things", "Gone", status="archived"))
     store.create(Identity("reports/week", "reports", "Week", admitted_by=Caller("reports/week", "agent")))
-    extraction = FakeExtraction()  # what the failed record gave before it stopped
-    extraction.extract(Record(id="notes/a.md", source="local", revision="1", body="The first part was read."))
-    said = status(monkeypatch, root, store, extraction=extraction).output + status(
-        monkeypatch, root, store, "--json", extraction=extraction).output
-    assert "(decisions $0.50)" in said and "part-way  1 of them" in said, said
-    assert not re.search(r"\b(pages?|sections?|brains?)\b", said, re.IGNORECASE), said
+    said = status(monkeypatch, root, store).output + status(monkeypatch, root, store, "--json").output
+    assert "(decisions $0.50)" in said and not re.search(r"\b(pages?|sections?|brains?)\b", said, re.IGNORECASE), said
 
 
 class CountingStore(MemoryStore):

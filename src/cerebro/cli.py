@@ -1238,7 +1238,7 @@ def _rates(requests: dict[str, int]) -> str:
 
 def _failing_lines(data: dict[str, Any]) -> None:
     """The failing, held and failed lines of `status`: each agent whose last run failed, each run held after failing
-    and when it runs again, and the records each pass tries again, by source, with how many stopped part-way."""
+    and when it runs again, and the records each pass tries again, by source."""
     if failing := data["failing"]:
         _echo(f"failing   {_count(len(failing), 'agent')} whose last run failed, each tried again when next due or "
               "by cerebro agents run <id>")
@@ -1262,10 +1262,6 @@ def _failing_lines(data: dict[str, Any]) -> None:
         for source, ids in by_source.items():
             more = f", and {len(ids) - _NAMED} more" if len(ids) > _NAMED else ""
             _echo(f"{_GOES_ON}{source}: {', '.join(ids[:_NAMED])}{more}")
-    if part := data["part_way"]:
-        one = len(part) == 1
-        _echo(f"part-way  {len(part)} of them stopped part-way: {'its' if one else 'their'} facts so far stand, and the "
-              f"next pass reads {'it' if one else 'them'} again")
 
 
 @main.group()

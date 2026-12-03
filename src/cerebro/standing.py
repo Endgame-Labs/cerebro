@@ -1,9 +1,9 @@
 """What `status` shows of what went wrong: each daily cap the day's spend reached
 and what the last passes left waiting for it, or when its calls resume, the agents whose last run failed, the runs
-held after failing and when each runs again, the records that failed on their last try and how many of them stopped
-part-way, the models the catalog has no price for while a cap is set, and the agents whose own model has no key.
-Also the plain reads shown beside them: the workspace's id and time zone, the hit and miss counts of the requests, and
-the articles archived. Each is read from what a pass keeps; nothing here runs or writes anything. `check` is what the last line
+held after failing and when each runs again, the records that failed on their last try, the models the catalog
+has no price for while a cap is set, and the agents whose own model has no key. Also the plain reads shown
+beside them: the workspace's id and time zone, the hit and miss counts of the requests, and the articles
+archived. Each is read from what a pass keeps; nothing here runs or writes anything. `check` is what the last line
 names to check, in order."""
 
 from __future__ import annotations
@@ -249,17 +249,14 @@ def gather(workspace: Cerebro, status: dict[str, Any]) -> dict[str, Any]:
     """What `status` adds to `status`, the app object's own status, with `check`, what its last line names."""
     now = workspace.clock()
     zone = zone_of(workspace.settings)
-    runs, failed = runs_by_agent(workspace), failed_records(workspace)
+    runs = runs_by_agent(workspace)
     data: dict[str, Any] = {
         "id": str(workspace.settings.get("id") or ""),
         "timezone": str(workspace.settings.get("timezone") or "UTC"),
         "caps_reached": caps_reached(workspace, now),
         "failing": failing(workspace, runs),
         "held_runs": held_runs(workspace, runs, now),
-        "failed_records": failed,
-        # a failed read keeps what it gave before it stopped, so a record with a fact stopped part-way
-        "part_way": [r for r in failed if workspace.extraction is not None
-                     and workspace.extraction.facts(source=r["source"], record=r["id"], limit=1)],
+        "failed_records": failed_records(workspace),
         "agent_keys": agent_keys(workspace, list(status.get("missing_keys") or [])),
         "unpriced": unpriced(workspace, bool((status.get("rerank") or {}).get("on"))),
         "requests": requests(workspace),
