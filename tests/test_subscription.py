@@ -217,10 +217,14 @@ def test_status_says_when_a_plans_program_is_signed_in_with_an_api_key(
     assert f"plan      {claude} is signed in with an API key, which bills by the token and not your plan: run claude, " \
         "then /login, once, and sign in with your plan" in status.output
     assert "1 program the models run on is not ready: see the plan lines" in status.output
-    monkeypatch.setenv("CEREBRO_CODEX", program(tmp_path, "codex", "echo 'Logged in using an API key - sk-***'\n"))
+    keyed = "echo 'API key configured - sk-proj-***' >&2\necho 'Authentication is checked when you send a request.' >&2\n"
+    monkeypatch.setenv("CEREBRO_CODEX", program(tmp_path, "codex", keyed))  # as codex-cli 0.173.0 says each
     with pytest.raises(NotSignedIn, match="signed in with an API key"):
         signed_in("codex")
-    monkeypatch.setenv("CEREBRO_CODEX", program(tmp_path, "codex", "echo 'Logged in using ChatGPT'\n"))
+    monkeypatch.setenv("CEREBRO_CODEX", program(tmp_path, "codex", "echo 'Signed in as someone' >&2\n"))
+    with pytest.raises(ProgramError, match=r"login status did not say whether it is signed in \(Signed in as someone\)"):
+        signed_in("codex")
+    monkeypatch.setenv("CEREBRO_CODEX", program(tmp_path, "codex", "echo 'Logged in using ChatGPT' >&2\n"))
     signed_in("codex")
 
 

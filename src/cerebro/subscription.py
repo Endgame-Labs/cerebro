@@ -120,17 +120,20 @@ def signed_in(provider: str, environ: Mapping[str, str] | None = None) -> None:
     except (subprocess.SubprocessError, OSError) as error:
         raise ProgramError(f"{program} did not say whether it is signed in ({type(error).__name__}): run "
                            f"{program} --version in a terminal to check it starts") from None
-    login = PROVIDERS[provider].login
+    login, asked = PROVIDERS[provider].login, " ".join(argv[1:])
+    unsaid = ProgramError(f"{program} {asked} did not say whether it is signed in "
+                          f"({_said(f'{done.stderr} {done.stdout}', env)}): run {program} {asked} in a terminal to see why")
     if provider == "claude-code":
         try:
             said = json.loads(done.stdout)
         except ValueError:
-            raise ProgramError(f"{program} auth status did not say whether it is signed in "
-                               f"({_said(done.stderr or done.stdout, env)}): run {program} auth status in a terminal to "
-                               "see why") from None
+            raise unsaid from None
         ok, by_key = bool(said.get("loggedIn")), said.get("authMethod") == "api_key"
-    else:  # Codex says how it is signed in only in words, such as `Logged in using an API key - sk-...`
-        ok, by_key = done.returncode == 0, "logged in using an api key" in done.stdout.lower()
+    else:  # Codex says how it is signed in only in words, on stdout or stderr: only a plan's names ChatGPT
+        words = f"{done.stdout}\n{done.stderr}".lower()
+        ok, by_key = done.returncode == 0, "logged in using chatgpt" not in words
+        if ok and by_key and "api key" not in words:
+            raise unsaid
     if not ok:
         raise NotSignedIn(f"{program} is not signed in: {login}. Use the sign-in of the plan you want Cerebro to spend")
     if by_key:
