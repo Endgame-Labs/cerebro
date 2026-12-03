@@ -851,7 +851,7 @@ def test_the_lines_a_long_read_and_status_after_it_say_as_it_reads_and_gives_way
     monkeypatch.setattr(cli, "open_workspace", lambda root: cerebro)
     shown = CliRunner().invoke(main, ["status", "--workspace", str(tmp_path)]).output
     seen = [*said, *result.notices, *shown.splitlines()]
-    for wording in ("extract   1 record read, 4 wait, 1 fact kept",
+    for wording in ("list      sources/notes: 2 records listed so far", "extract   1 record read, 4 wait, 1 fact kept",
                     "extraction paused for article compilation: 2 records wait",
                     "3 of 5 records • 3 facts"):
         assert any(wording in line for line in seen), (wording, seen)

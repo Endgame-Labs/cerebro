@@ -12,10 +12,10 @@ unless the file says `bots: include`.
 
 The first read of a repository reaches back as far as the source's depth, 90 days by default, counted in the
 caller's zone, and `all` for its whole history. Each read after it asks for what changed since the last one began,
-and a light scan of the window's numbers finds what was deleted or aged out. Pull requests and issues come whole
-through GraphQL, 40 or 50 a request, and releases from REST. A listing page is one page from GitHub. A repository
-the token cannot read is skipped with a notice and not counted as read, so the first read that can reaches its
-window.
+and a light scan of the window's numbers finds what was deleted or aged out. A listing asks GraphQL for what lists a
+pull request or an issue and when it last changed, 100 a request, never its text, and releases come from REST. A
+listing page is one page from GitHub. A repository the token cannot read is skipped with a notice and not counted as
+read, so the first read that can reaches its window.
 
 The connector only reads: GET to REST and queries to GraphQL, never a mutation, and the token goes to the API's own
 address alone. A rate limit waits for its reset when that is within five minutes, at most twice a request, and
@@ -71,9 +71,7 @@ __all__ = ["API", "QUESTIONS", "AnswerError", "CursorError", "GithubConnector", 
 API = "https://api.github.com"
 SOURCE_KEYS = ("auth", "extract", "ingest", "default_window", "repos", "bots", "owner", "refresh")
 KEY = "github_repos"
-PULLS_PAGE = 40
-ISSUES_PAGE = 50
-SCAN_PAGE = 100
+ITEMS_PAGE = 100  # the most a GraphQL connection gives a request
 RELEASES_PAGE = 100
 MAX_WAIT = 300.0
 RESET_WINDOW = 3601.0  # seconds: GitHub's primary limit resets each hour, so a later reset is no real one
@@ -120,6 +118,7 @@ def _next_link(header: str) -> str:
 
 
 _ACTOR = "__typename login ... on User { name }"
+_CLOSES = "closingIssuesReferences(first: 10) { nodes { number repository { nameWithOwner } } }"
 _COMMON = f"""number title body url state createdAt updatedAt closedAt
         author {{ {_ACTOR} }}
         labels(first: 20) {{ nodes {{ name }} }}
@@ -132,20 +131,10 @@ _PULL = f"""{_COMMON}
         reviewRequests(first: 10) {{ nodes {{ requestedReviewer {{ ... on User {{ login name }} }} }} }}
         reviews(last: 30) {{ totalCount nodes {{ state body submittedAt author {{ {_ACTOR} }}
           comments(last: 20) {{ totalCount nodes {{ path body createdAt author {{ {_ACTOR} }} }} }} }} }}
-        closingIssuesReferences(first: 10) {{ nodes {{ number repository {{ nameWithOwner }} }} }}"""
+        {_CLOSES}"""
 _ISSUE = f"{_COMMON}\n        stateReason"
 _ORDER = "orderBy: {field: UPDATED_AT, direction: DESC}"
 _PAGE = "pageInfo { hasNextPage endCursor }"
-PULLS = f"""query($owner: String!, $name: String!, $first: Int!, $after: String) {{
-  repository(owner: $owner, name: $name) {{ nameWithOwner
-    pullRequests(first: $first, after: $after, {_ORDER}) {{ {_PAGE} nodes {{ {_PULL} }} }}
-  }}
-}}"""
-ISSUES = f"""query($owner: String!, $name: String!, $first: Int!, $after: String, $since: DateTime!) {{
-  repository(owner: $owner, name: $name) {{ nameWithOwner
-    issues(first: $first, after: $after, {_ORDER}, filterBy: {{since: $since}}) {{ {_PAGE} nodes {{ {_ISSUE} }} }}
-  }}
-}}"""
 ITEM = f"""query($owner: String!, $name: String!, $number: Int!) {{
   repository(owner: $owner, name: $name) {{ nameWithOwner
     issueOrPullRequest(number: $number) {{ __typename
@@ -165,7 +154,7 @@ SCAN_ISSUES = f"""query($owner: String!, $name: String!, $first: Int!, $after: S
   }}
 }}"""
 
-# What a question reads: a repository's description, and never an item's body or comments.
+# What a question and a listing read: a repository's description, and never an item's body, comments or reviews.
 REPOSITORY = """query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) { nameWithOwner description isArchived pushedAt
     defaultBranchRef { name }
@@ -174,14 +163,15 @@ REPOSITORY = """query($owner: String!, $name: String!) {
     pullRequests(states: OPEN) { totalCount }
   }
 }"""
-_LISTED = "number title state createdAt updatedAt closedAt author { __typename login } labels(first: 20) { nodes { name } }"
+_LISTED = ("number title url state createdAt updatedAt closedAt author { __typename login } "
+           "labels(first: 20) { nodes { name } }")
 LIST_PULLS = f"""query($owner: String!, $name: String!, $first: Int!, $after: String) {{
-  repository(owner: $owner, name: $name) {{
-    pullRequests(first: $first, after: $after, {_ORDER}) {{ {_PAGE} nodes {{ {_LISTED} isDraft mergedAt }} }}
+  repository(owner: $owner, name: $name) {{ nameWithOwner
+    pullRequests(first: $first, after: $after, {_ORDER}) {{ {_PAGE} nodes {{ {_LISTED} isDraft mergedAt {_CLOSES} }} }}
   }}
 }}"""
 LIST_ISSUES = f"""query($owner: String!, $name: String!, $first: Int!, $after: String, $since: DateTime!) {{
-  repository(owner: $owner, name: $name) {{
+  repository(owner: $owner, name: $name) {{ nameWithOwner
     issues(first: $first, after: $after, {_ORDER}, filterBy: {{since: $since}}) {{ {_PAGE} nodes {{ {_LISTED} stateReason }} }}
   }}
 }}"""
@@ -593,17 +583,16 @@ class GithubConnector(Connector):
             out.append(record)
         seen[key] = record.revision
 
-    def _whole(self, state: dict[str, Any], unit: list[Any], out: list[Record]) -> None:
-        """One page of a repository's pull requests or issues changed since its last read, whole."""
+    def _items(self, state: dict[str, Any], unit: list[Any], out: list[Record]) -> None:
+        """One page of a repository's pull requests or issues changed since its last read, without their text."""
         repo, kind, after = unit
         pull = kind == "pulls"
         since = self._from(state, repo)
         owner, name = repo.split("/")
-        variables: dict[str, Any] = {"owner": owner, "name": name, "first": self._page(PULLS_PAGE if pull else
-                                                                                       ISSUES_PAGE)}
+        variables: dict[str, Any] = {"owner": owner, "name": name, "first": self._page(ITEMS_PAGE)}
         if after:
             variables["after"] = after
-        query = PULLS if pull else ISSUES if since is not None else _no_since(ISSUES)
+        query = LIST_PULLS if pull else LIST_ISSUES if since is not None else _no_since(LIST_ISSUES)
         if not pull and since is not None:
             variables["since"] = _stamp(since)
         node = self._api.graphql(query, variables).get("repository")
@@ -651,7 +640,7 @@ class GithubConnector(Connector):
         present: set[str] = set()
         after = None
         while True:
-            variables: dict[str, Any] = {"owner": owner, "name": name, "first": self._page(SCAN_PAGE)}
+            variables: dict[str, Any] = {"owner": owner, "name": name, "first": self._page(ITEMS_PAGE)}
             if after:
                 variables["after"] = after
             query = SCAN_PULLS if pull else SCAN_ISSUES if floor is not None else _no_since(SCAN_ISSUES)
@@ -687,7 +676,7 @@ class GithubConnector(Connector):
         repo, kind = unit[0], unit[1]
         try:
             if kind in ("pulls", "issues"):
-                self._whole(state, unit, out)
+                self._items(state, unit, out)
                 if unit[2] is not None:
                     return
             elif kind == "releases":
@@ -879,7 +868,7 @@ class GithubConnector(Connector):
         rows: list[Record] = []
         after = None
         while len(rows) < most:
-            variables: dict[str, Any] = {"owner": owner, "name": name, "first": min(most, self._page(SCAN_PAGE))}
+            variables: dict[str, Any] = {"owner": owner, "name": name, "first": min(most, self._page(ITEMS_PAGE))}
             if after:
                 variables["after"] = after
             if not pull:
