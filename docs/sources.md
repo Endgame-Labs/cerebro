@@ -54,6 +54,35 @@ warning   sources/meetings: select[0]: glob meetings/**/*.md skipped meetings/.d
 
 To read one, write the dot in the glob, as `meetings/.drafts/*.md`, `code/**/.github/*.md` or `meetings/.*.md`.
 
+### The lines at the top of a file
+
+A file's keys come from its top lines, written one of two ways. Each key's word is lower case, with spaces as underscores, so `Project: Atlas` gives the key `project: Atlas`. A `date` gives the file its date. Cerebro leaves these lines out of the text, so no fact is made of them.
+
+**Header lines** are plain `Word: value` lines at the very top, or after a title heading. They end at a blank line or at any other line:
+
+```text
+# Atlas review
+Project: Atlas
+Date: 2026-11-18
+
+The Atlas launch review is on Friday.
+```
+
+A line whose word is bold or italic, such as `**Goal:** ship by Friday`, is text, not a header line. It also ends the header lines, so the lines after it are text too.
+
+**Frontmatter** is YAML between a first line `---` and the next `---` line. Header lines may follow it:
+
+```markdown
+---
+date: 2026-11-18
+project: [Atlas, Vega]
+---
+
+The Atlas launch review is on Friday.
+```
+
+Each top-level key whose value is text gives one key, and a list of text gives one key for each item. Values stay as written, so `2026-11-18` and `yes` stay text. A key whose value is a map, or a list of maps, gives no key. If the frontmatter does not read as YAML, the file gives no keys from it, and `cerebro sources check` names the file and the line at fault.
+
 ## Connect a service
 
 Here's how to read GitHub. Every service with a login works the same way.

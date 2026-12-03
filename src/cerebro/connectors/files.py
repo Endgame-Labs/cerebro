@@ -3,11 +3,15 @@
 Each `select:` entry of a `kind: files` source file names files by a glob, and each file it matches is one record:
 its id and url are its path, relative to the workspace's folder or `~/` under the home folder, so no path that belongs
 to one machine lands in a fact. Its revision is a hash of its bytes, so it changes when the content does and not
-when a sync client touches the file. Its time is its `Date:` line, or the entry's `at:`, never the file's
-modification time. Its keys are its header lines, such as `Topic: Apollo` near the top, each under its own word,
-lower case, as written, its entry's `identity:` keys, and its `{path}` under `file`, a row's its file's: an article
-with one of them reads its facts. Its body is the file's text without those header lines, since they give its time and keys and say nothing of their own: a fact is never made of them. A record moves
-when its file moves.
+when a sync client touches the file. Its time is its `date`, or the entry's `at:`, never the file's modification
+time. Its keys are its frontmatter's and its header lines', each under its own word, lower case, as written, its
+entry's `identity:` keys, and its `{path}` under `file`, a row's its file's: an article with one of them reads its
+facts. Frontmatter is the YAML between a first line `---` and the next `---` line, every value as written: a key
+whose value is text, or a list of text, gives its values, and any other key gives none, and frontmatter that does
+not read gives no keys, with a notice. Header lines are plain `Word: value` lines, such as `Topic: Apollo`, at the
+top or after a title heading or the frontmatter, up to a blank line or any other line, and a line whose word is bold
+or italic is text. Its body is the file's text without its frontmatter and header lines, since they give its time
+and keys and say nothing of their own: a fact is never made of them. A record moves when its file moves.
 
 An entry with `rows: csv`, `jsonl` or `json` makes one record of each row of each file it matches:
 a csv file's first line names its columns, a jsonl file holds one JSON object a line, and a json file one array
@@ -59,6 +63,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, quote_plus
 
+import yaml
+
 from ..clock import system_clock
 from ..connector import (
     Connector,
@@ -91,7 +97,7 @@ PAGE_SIZE = 100
 MAX_PAGES = 10  # a listing's pages at most, however many records it holds: each page carries the whole cursor
 HEADER_LINES = 20
 _CURSOR = "files1."
-_HEADER = re.compile(r"^[*_]*([A-Za-z][A-Za-z0-9 _-]{0,40}?)[*_]*:[*_ \t]*(.*)$")
+_HEADER = re.compile(r"^([A-Za-z][A-Za-z0-9 _-]{0,40}?):[ \t]*(.*)$")
 _TIME_KEYS = ("date",)
 _TEMPLATE = re.compile(r"\{([^{}]*)\}")
 _PATH_SAFE = "$&+:=@"  # what a path segment of a url keeps unescaped, past letters, digits and -._~
@@ -137,18 +143,41 @@ def _files(source: SourceFile) -> dict[str, str]:
     return words
 
 
-def _header(text: str, masked: bool = False) -> tuple[dict[str, list[str]], list[int]]:
-    """The header lines of a note by word, and the numbers of the lines they stand on. In a `masked` text, a header
-    line whose word held a stored value is no header line, so it stays in the content, and the header goes on."""
+def _frontmatter(lines: list[str]) -> tuple[int, Any, str]:
+    """How many lines a note's frontmatter takes, its two `---` lines with it: none unless its first line is `---`
+    and a later one closes it. Then what it holds, read as YAML with every value as written, or why it does not read."""
+    if lines[0].strip() != "---":
+        return 0, None, ""
+    end = next((n for n, line in enumerate(lines) if n and line.strip() == "---"), 0)
+    if not end:
+        return 0, None, ""
+    try:
+        return end + 1, yaml.load("\n".join(lines[1:end]), Loader=yaml.BaseLoader), ""
+    except yaml.YAMLError as error:
+        mark = getattr(error, "problem_mark", None)
+        problem = getattr(error, "problem", None) or "it does not parse"
+        return end + 1, None, f"line {mark.line + 2}: {problem}" if mark is not None else problem
+
+
+def _header(text: str, masked: bool = False) -> tuple[dict[str, list[str]], list[int], int, str]:
+    """A note's keys by word, from its frontmatter and its header lines; the numbers of the lines its header lines
+    stand on; how many lines its frontmatter takes; and why that does not read, if it does not. In a `masked` text, a
+    key or header line whose word held a stored value gives no key, and such a header line stays in the content, and
+    the header goes on."""
     found: dict[str, list[str]] = {}
+    lines = text.split("\n")
+    front, data, problem = _frontmatter(lines)
+    for word, value in (data.items() if isinstance(data, dict) else ()):
+        values = value if isinstance(value, list) else [value]
+        if all(isinstance(v, str) for v in values) and not (masked and MARK in word):
+            found.setdefault(_word(word), []).extend(v.strip() for v in values if v.strip())
     at: list[int] = []
-    lines = text.split("\n", HEADER_LINES)[:HEADER_LINES]
     started = False
-    for n, line in enumerate(lines):
+    for n, line in enumerate(lines[front:front + HEADER_LINES], front):
         line = line.strip()
         if started and not line:
             break
-        if not line or line == "---" or (line.startswith("#") and not started):
+        if not line or (line.startswith("#") and not started):
             continue
         match = _HEADER.match(line)
         if match is None and masked and MARK in line and _HEADER.match(line.replace(MARK, "x")):
@@ -158,38 +187,39 @@ def _header(text: str, masked: bool = False) -> tuple[dict[str, list[str]], list
             break
         started = True
         at.append(n)
-        word, value = match.group(1).strip().lower().replace(" ", "_"), match.group(2).strip()
-        if value:
-            found.setdefault(word, []).append(value)
-    return found, at
+        if value := match.group(2).strip():
+            found.setdefault(_word(match.group(1)), []).append(value)
+    return {word: values for word, values in found.items() if values}, at, front, problem
 
 
 def header_lines(text: str, masked: bool = False) -> dict[str, list[str]]:
-    """The header lines at the top of a note, each under its word in lower case, every value as written.
+    """The keys at the top of a note, each under its word in lower case, every value as written.
 
-    The header is the run of `Word: value` lines among the first lines, after any front matter fence, title
-    heading or blank line, and it ends at a blank line or the first line of anything else. Marks of bold or italic around a word
-    are dropped, and each line is its own value, never split or joined. `masked` reads a masked text, as `_header` does.
+    Frontmatter is the YAML between a first line `---` and the next `---` line: each top-level key whose value is
+    text, or a list of text, gives its values, and any other key gives none. The header lines are the run of plain
+    `Word: value` lines among the first lines after any frontmatter, title heading or blank line, and they end at a
+    blank line or the first line of anything else, such as one whose word is marked bold or italic. Each line is its
+    own value, never split or joined. `masked` reads a masked text, as `_header` does.
     """
     return _header(text, masked)[0]
 
 
 def content(text: str, masked: bool = False) -> str:
-    """A note's text without its header lines, trimmed: what it says, for the facts layer to read. The header lines
-    give the record its time and keys, and are no content. A note that is header lines and nothing else keeps them,
-    since then they are all it says."""
-    _, at = _header(text, masked)
-    lines = text.split("\n")
-    rest = "\n".join(line for n, line in enumerate(lines) if n not in set(at)).strip()
-    return rest or text.strip()
+    """A note's text without its frontmatter and header lines, trimmed: what it says, for the facts layer to read.
+    They give the record its time and keys, and are no content. A note that is header lines and nothing else keeps
+    them, since then they are all it says."""
+    _, at, front, _ = _header(text, masked)
+    lines = text.split("\n")[front:]
+    rest = "\n".join(line for n, line in enumerate(lines, front) if n not in set(at)).strip()
+    return rest or "\n".join(lines).strip()
 
 
 def masked_note(text: str, mask: Callable[[str], str]) -> str:
-    """A note's text masked before it is cut into header lines and content, its lines kept as lines: each header line
-    is masked alone, as the line it is, and every other run of lines whole, with the header line before it. So a
-    value wrapped from a header line onto a line that is no header line, as a front matter's `title:` wraps, is found
-    whole, and no two header lines are read as one, so a line's end and the next line's word never spell a value."""
-    _, at = _header(text)
+    """A note's text masked before it is cut into keys and content, its lines kept as lines: each header line is
+    masked alone, as the line it is, and every other run of lines whole, frontmatter too, with the header line
+    before it. So a value wrapped onto a later line, as a frontmatter's `title:` wraps, is found whole, and no two
+    header lines are read as one, so a line's end and the next line's word never spell a value."""
+    _, at, _, _ = _header(text)
     lines = text.split("\n")
     held = set(at)
     out, start = [], 0
@@ -976,13 +1006,16 @@ class FilesConnector(Connector):
     def _record(self, file: _File, text: str, revision: str, said: _Said,
                 mask: Callable[[str], str]) -> Record | None:
         """A file read whole as one record, or None when its id holds a value the secrets store keeps. The text is
-        masked before it is cut into header lines and content, as `masked_note` masks it, so a value wrapped from a
-        header line onto the next is found whole, and a header word never holds one."""
+        masked before it is cut into keys and content, as `masked_note` masks it, so a value wrapped onto a later
+        line is found whole, and a key's word never holds one."""
         if mask(file.id) != file.id:
             said.bad(file.path, None, "its id holds a value the secrets store keeps, and the id is never shown")
             return None
         text = masked_note(text, mask)
-        headers = header_lines(text, masked=True)
+        headers, _, _, problem = _header(text, masked=True)
+        if problem:
+            said.line(f"{file.path}: the frontmatter does not read as YAML ({problem}), so the record has no keys "
+                      "from it")
         written = self._fill(file.entry.at, file.path) if file.entry.at else (headers.get("date") or [""])[0]
         keys = {word: values for word, values in headers.items() if word not in _TIME_KEYS}
         for key, template in file.entry.identity.items():
