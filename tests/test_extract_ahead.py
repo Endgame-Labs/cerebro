@@ -4,6 +4,7 @@ edge, so its call log, its meter and its store all run: what lands at a width mu
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import replace
@@ -335,6 +336,29 @@ def test_a_reply_factoid_refuses_fails_its_record_and_what_it_billed_is_kept(tmp
         _, kept = _by_model(workspace)
     assert "texts to embed" in result.failed["sources/notes/r000"]
     assert kept["fireworks/qwen3-embedding-8b"] >= cost("fireworks", "qwen3-embedding-8b", TokenCount(1_000_000, 0))
+
+
+def test_a_record_whose_read_fails_part_way_leaves_none_of_its_facts_in_any_read(tmp_path: Path) -> None:
+    workspace, _ = _workspace(tmp_path / "ws", 1, 1)
+    with workspace:
+        slow_models.install(workspace, 0)
+        client = _factoid(workspace).app.client
+        inner = client._http._transport.handler
+
+        def read() -> list[list[Any]]:
+            return [workspace.extraction.facts(latest=latest) for latest in (True, False, None)]
+
+        def refused(request: httpx.Request) -> httpx.Response:  # checking a fact against one saved before it
+            if request.url.path.endswith("/systemone") and json.loads(request.content)["state"].get("stored_facts"):
+                during.append(read())
+                return httpx.Response(400, json={"error": "refused"})
+            return inner(request)
+
+        during: list[list[list[Any]]] = []
+        client._http = httpx.Client(transport=httpx.MockTransport(refused))
+        result = run_pass(workspace, agents=False)
+        assert "sources/notes/r000" in result.failed and during == [[[], [], []]]
+        assert read() == [[], [], []] and not workspace.extraction.counts()
 
 
 def test_the_daily_cap_is_met_at_what_the_models_really_cost(tmp_path: Path) -> None:

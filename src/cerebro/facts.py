@@ -214,7 +214,8 @@ class Extraction:
         gives it, that meet every filter given. `since` keeps facts last said at or after it. `keys` keeps the facts
         that carry any of these keys, by name and value: those that name what a key names, and those whose record
         carries it. Facts asked for by `ids` come whatever their status. With `latest` false, the `replaced` facts of
-        each record's earlier saves come too, where the layer keeps them, and with None every status does."""
+        each record's earlier saves come too, where the layer keeps them, and with None every status does. A fact of
+        a read under way, or of one that did not finish, never stood, and comes only by its id."""
         raise NotImplementedError
 
     def counts(self) -> Counter[tuple[str, str, str, str]]:
@@ -278,6 +279,8 @@ LIVE = ("current", "contradicted")
 REPLACED = "replaced"
 #: Why Factoid replaced a fact whose record was taken back, as `withdraw` tells it and a read finds it again.
 _TAKEN_BACK = "its record was taken back"
+#: How Factoid's reason ends for the facts it replaced because their ingest did not finish, which never stood.
+_UNFINISHED = "did not finish"
 #: The state key under which the revision a record was last taken in at is kept, with its own time.
 SAVED = "saved:"
 
@@ -1279,7 +1282,7 @@ class FactoidExtraction(Extraction):
                     held = [f for doc in docs for f in app.list_facts(document_id=doc)]
                 else:  # every fact, as for a record the workspace's store knows no source of
                     held = [f for status in kept or (None,) for f in app.list_facts(status=status)]
-                found = [self._read(app, f) for f in held if kept is None or f.status in kept]
+                found = [self._read(app, f) for f in held if (kept is None or f.status in kept) and _stood(app, f)]
         found = [f for f in found if _meets(f, source, record, since, kinds)]
         found.sort(key=said_last, reverse=True)
         return found if limit is None else found[:limit]
@@ -1370,8 +1373,7 @@ class FactoidExtraction(Extraction):
                                               if f is not None and f.status in LIVE])
         if fact.status != REPLACED:
             return read
-        told = [json.loads(e["data"]) for e in app.store.events_for(fact.id) if e["type"] == "fact.replaced"]
-        last = told[-1] if told else {}
+        last = _replaced(app, fact)
         return replace(read, replaced_at=_utc(last.get("replaced_at") or ""), taken_back=last.get("reason") == _TAKEN_BACK)
 
     def _kind(self, app: Any, fact: Any) -> str:
@@ -1432,6 +1434,19 @@ def _document_id(uri: str) -> str:
     from factoid import Document
 
     return Document("", uri=uri).id
+
+
+def _replaced(app: Any, fact: Any) -> dict[str, Any]:
+    """What Factoid's last `fact.replaced` event of a fact says, or nothing when it has none."""
+    told = [json.loads(e["data"]) for e in app.store.events_for(fact.id) if e["type"] == "fact.replaced"]
+    return told[-1] if told else {}
+
+
+def _stood(app: Any, fact: Any) -> bool:
+    """Whether a fact ever stood: Factoid keeps an ingest's facts `pending` until it ends, and replaces them when it
+    does not finish."""
+    return fact.status != "pending" and not (
+        fact.status == REPLACED and str(_replaced(app, fact).get("reason") or "").endswith(_UNFINISHED))
 
 
 def _fact(fact: Any, origin: Callable[[str], tuple[str, str]], kind: str) -> Fact:
