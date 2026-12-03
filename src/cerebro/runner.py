@@ -1579,6 +1579,7 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
     names = [listed.connector.name for listed in sources]
     read: dict[str, set[str]] = {name: set() for name in names}
     failed: dict[str, list[str]] = {name: [] for name in names}
+    failed_before = {name: set(workspace.store.state(f"failed:{name}") or []) for name in names}
     counts = {name: [0, *totals[name], 0, 0] for name in names}
     result.unread |= dict.fromkeys(names, 0)
     early = _Early(workspace)  # what is asked ahead is let go however the turns end
@@ -1604,8 +1605,10 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
             if ended == READ:  # its row goes as its facts are kept, so sources check counts down as the read goes on
                 read[name].add(record.id)
                 workspace.store.keep_unread(name, [], [record.id])
-                update_state(workspace.store, f"failed:{name}", lambda now, id=record.id: [
-                    other for other in now or [] if other != id])  # read whole: a failure before it no longer stands
+                if record.id in failed_before[name]:  # read whole: a failure before it no longer stands
+                    failed_before[name].discard(record.id)
+                    update_state(workspace.store, f"failed:{name}",
+                                 lambda now, id=record.id: [other for other in now or [] if other != id])
             if ended == NOT_READ:  # kept and said now, so a pass stopped or ended by a crash before its end loses neither
                 failed[name].append(record.id)
                 update_state(workspace.store, f"failed:{name}",
