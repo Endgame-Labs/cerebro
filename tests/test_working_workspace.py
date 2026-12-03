@@ -43,12 +43,12 @@ GLOBEX = "Domain: globex.example\nDate: 2026-11-11\n\nGlobex asked for a price l
 
 class ReadsFacts(FakeDecider):
     """The stand-in decision model, answering from the facts it is shown: a sentence is backed when every word of
-    three letters or more in it is in the text of a fact it cites, and made up otherwise."""
+    three letters or more in it is in the words of a fact it cites, and made up otherwise."""
 
     def decide(self, state: Any, questions: dict[str, Any]) -> Any:
         if "passage" in state:  # grounding; a tell's sort shows sentences and no passage
             for item in state["passage"]:
-                held = " ".join(state["facts"][id]["text"] for id in item["cited"] if id in state["facts"])
+                held = " ".join(str(state["facts"][id]) for id in item["cited"] if id in state["facts"])
                 words = {w for w in re.findall(r"[a-z]{3,}", item["sentence"].lower())}
                 self.answers[item["id"]] = 4 if words <= set(re.findall(r"[a-z]{3,}", held.lower())) else 0
         return super().decide(state, questions)
