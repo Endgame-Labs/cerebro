@@ -74,6 +74,67 @@
    ]
   },
   {
+   "name": "a quotation of two sentences",
+   "text": "Dana told the board: “We sign in March. The pilot ends first.” [^f_1] Then she left.",
+   "want": [
+    "Dana told the board: “We sign in March. The pilot ends first.” [^f_1]",
+    "Then she left."
+   ]
+  },
+  {
+   "name": "a straight-quoted quotation of two sentences",
+   "text": "Dana wrote: \"We sign in March. The pilot ends first.\" [^f_1] Then she left.",
+   "want": [
+    "Dana wrote: \"We sign in March. The pilot ends first.\" [^f_1]",
+    "Then she left."
+   ]
+  },
+  {
+   "name": "a quotation never closed",
+   "text": "Dana said \"We sign in March. The pilot ends first [^f_1]. Then she left.",
+   "want": [
+    "Dana said \"We sign in March.",
+    "The pilot ends first [^f_1].",
+    "Then she left."
+   ]
+  },
+  {
+   "name": "a quotation left open before another",
+   "text": "Dana said “We sign. It ends. Bob said “no.”",
+   "want": [
+    "Dana said “We sign.",
+    "It ends.",
+    "Bob said “no.”"
+   ]
+  },
+  {
+   "name": "a curly quotation closed by a straight mark",
+   "text": "Dana said “We sign. It ends.\" Then she left.",
+   "want": [
+    "Dana said “We sign.",
+    "It ends.\"",
+    "Then she left."
+   ]
+  },
+  {
+   "name": "an inch mark",
+   "text": "The rack is 19\" wide. It holds ten servers [^f_1]. Each is 2\" tall.",
+   "want": [
+    "The rack is 19\" wide.",
+    "It holds ten servers [^f_1].",
+    "Each is 2\" tall."
+   ]
+  },
+  {
+   "name": "a citation inside a quotation",
+   "text": "Dana said “We sign in March. [^f_1] The pilot ends first.” [^f_2] Then she left.",
+   "want": [
+    "Dana said “We sign in March. [^f_1]",
+    "The pilot ends first.” [^f_2]",
+    "Then she left."
+   ]
+  },
+  {
    "name": "U.S. before a capital",
    "text": "Acme is a U.S. Company with depots. It grew.",
    "want": [
