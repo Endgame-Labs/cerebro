@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from .app import Cerebro
 
 __all__ = ["ONWARD", "Line", "Reach", "depth_of", "keyed", "lines_of", "reach_of", "reads_line", "reads_of",
-           "source_of", "wide"]
+           "source_of", "unread_first", "wide"]
 
 ONWARD = datetime.max.replace(tzinfo=UTC)  # the end of a range open ahead: what is dated after its start is in it
 
@@ -173,6 +173,27 @@ def reach_of(workspace: Cerebro) -> Reach:
                 spans = ranges([line.window] if line.window else source.default(), now, zone, fiscal)
                 reach.lines.setdefault(name, []).append((keys, spans))
     return reach
+
+
+def unread_first(workspace: Cerebro, agent: Agent, article: str) -> bool:
+    """Whether `agent`'s run on `article` waits for its first build: no agent wrote there yet, and a record kept
+    unread is one the facts lines of `agent` and its subagents reach on `article`. A first run reads all its build
+    reaches before it compiles. Each call reads every unread row once."""
+    store = workspace.store
+    current = store.article(article)
+    if current is None or current.compilations or first_run_open(store):
+        return False
+    now, zone, fiscal = workspace.clock(), zone_of(workspace.settings), fiscal_now(workspace.root)[0]
+    writers, reach = {agent.id, *agent.subagent_ids}, Reach(zone=zone)
+    for line in _readable(workspace, fiscal):
+        if line.agent.id in writers:
+            keys = None if line.about is None else {(key, value.strip().casefold()) for key, values in
+                                                    named(store, line.about, [current]).keys.items() for value in values}
+            for name, connector in workspace.connectors.items():
+                if line.reaches(name):
+                    window = [line.window] if line.window else source_of(connector).default()
+                    reach.lines.setdefault(name, []).append((keys, ranges(window, now, zone, fiscal)))
+    return any(reach.reads(record) for name in reach.lines for record in store.unread(name))
 
 
 def _readable(workspace: Cerebro, fiscal: int | None) -> Iterator[Line]:

@@ -768,7 +768,8 @@ def compile_article(agent: Agent, *, lookup: Lookup, store: Store, agent_run: Ag
                     starter: Starter | None = None, sources: Mapping[str, Connector] | None = None,
                     descriptions: Mapping[str, str] | None = None, only: str = "",
                     hold: Callable[[], str] | None = None, by_hand: bool = False,
-                    min_grounding: float = FLOOR, taken_back: bool = False, since: str = "") -> Compiled:
+                    min_grounding: float = FLOOR, taken_back: bool = False, since: str = "",
+                    unread: bool = False) -> Compiled:
     """Run `agent` on the article it writes, if anything it reads has moved, score what it hands in, and land it.
 
     `this` names the article, for an agent that writes many. `subagents` are the loaded agents a composer's names are
@@ -780,6 +781,7 @@ def compile_article(agent: Agent, *, lookup: Lookup, store: Store, agent_run: Ag
     it. `taken_back` says the article cites what a caller took back since its agent last ran there: it runs as for
     a change though nothing it reads moved, a composed one's own agent too, so the cut takes the line out. `since`
     is when the period a scheduled compile runs for began: a draft a subagent kept since then is not run again.
+    `unread` says no agent wrote the article yet and records its own lines reach wait unread: it waits for them.
 
     With a `decider`, grounding and the keep judge of an `articles` line ask the decision model, priced on
     `decision` and held to the compilation cap. `min_grounding` is the workspace's floor, which an agent file's own
@@ -793,6 +795,9 @@ def compile_article(agent: Agent, *, lookup: Lookup, store: Store, agent_run: Ag
     if why := out_of_working_set(article, current.identity if current is not None else None):
         # no agent runs on an article out of the working set, however its run started: nothing is charged
         return Compiled(None, current, skipped=True, waiting=why, left_alone=why)
+    if unread:
+        _no_model_row(store, agent, article, "skipped", stamp(clock()), UNREAD_YET)
+        return Compiled(None, current, skipped=True, waiting=UNREAD_YET)
     grounding = _Grounding(article, lookup=lookup, root=root, ledger=ledger, clock=clock, decider=decider,
                            decision=decision, zone=zone, floor=min_grounding)
     session = store.state(FIRST_RUN_KEY)

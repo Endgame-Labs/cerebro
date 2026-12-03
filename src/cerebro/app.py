@@ -81,7 +81,7 @@ from .models import PROVIDERS, Decider, HttpDecider, ModelSpec, Question, TokenC
 from .models import Decision as Decided
 from .private import SIDE_FILES, tighten
 from .project import Project, WorkspaceError, agent_notices, fiscal_now, load, min_grounding, read_fiscal, read_ours
-from .reach import depth_of, reach_of, reads_of
+from .reach import depth_of, reach_of, reads_of, unread_first
 from .records import SLUG_MOST, TOLD, Proposal, Review, proposals, review, told_waiting
 from .rendered import descriptions
 from .reply import outside
@@ -763,7 +763,8 @@ class Cerebro:
                                            zone=self.zone, starter=self.start_script, sources=self.connectors,
                                            descriptions=descriptions(self.settings), only=only, hold=hold,
                                            by_hand=by_hand, min_grounding=min_grounding(self.settings),
-                                           taken_back=taken_back, since=since)
+                                           taken_back=taken_back, since=since,
+                                           unread=not by_hand and unread_first(self, agent, this or agent.target))
         finally:
             TALLY.reset(counting)
         compiled.grounding = dict(tally)

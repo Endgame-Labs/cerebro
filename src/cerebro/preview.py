@@ -70,6 +70,7 @@ from .evidence import DecisionKeepJudge, Evidence, Finished, Item, KeepScores, L
 from .facts import Extracted
 from .held import BUILDING
 from .models import INCLUDED, PROVIDERS
+from .reach import unread_first
 from .run import DECIDE_NOTE, LEFT_OUT, NOTHING, _Room, hand_in, instructions, opening
 from .runner import (
     COOLING,
@@ -890,8 +891,11 @@ def _rows_of(reading: _Reading, out: Stale, agent: Agent, articles: list[str], w
             if reading.store.article(article) is None and not fixed(agent):
                 raise CompileError(f"agents/{agent.id}.md writes articles/{article}.md, which does not exist: its "
                                    "collection's curator admits it")
-            rows = (_composer_stale if agent.role == "composer" else _single_stale)(reading, agent, article, by_hand,
-                                                                                   woke)
+            if not by_hand and unread_first(reading.overlay, agent, article):  # type: ignore[arg-type]
+                rows = [Row(article, "waiting", agent.id, UNREAD_YET)]
+            else:
+                rows = (_composer_stale if agent.role == "composer" else _single_stale)(reading, agent, article,
+                                                                                       by_hand, woke)
         except Exception as error:  # noqa: BLE001 - one article's failure is a row, and the others go on
             rows = [Row(article, "failed", agent.id, said(workspace, error))]
         if reading.unread:  # what it reads may move before it runs: one it would skip may run, and one that waits
