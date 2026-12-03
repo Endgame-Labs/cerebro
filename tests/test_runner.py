@@ -1101,11 +1101,13 @@ class Slow(FakeExtraction):
 
 def long_read(tmp_path: Path) -> tuple[Cerebro, Hands]:
     """A workspace whose five notes its report reads take half an hour to read, beside one nothing reaches, and whose
-    source is checked once an hour."""
+    source is checked once an hour and lists two notes a page, a minute a page."""
     hands = Hands(datetime(2026, 11, 18, 9, tzinfo=UTC))
     held = replace(NOTES[0], id="held", body="A note no line reaches.", keys={})
     notes = Counting("notes", [*(replace(NOTES[0], id=f"n{n}", body=f"Note {n}.") for n in range(5)), held],
-                     ingest=("none",))
+                     page_size=2, ingest=("none",))
+    listing = notes.list
+    notes.list = lambda since=None: (hands.move(minutes=1), listing(since))[1]  # type: ignore[method-assign]
     cerebro = workspace(tmp_path, "[change]", Slow(hands), notes, hands,
                         line="query: { from: facts, source: notes, about: this }")
     (tmp_path / "sources").mkdir()
@@ -1113,14 +1115,16 @@ def long_read(tmp_path: Path) -> tuple[Cerebro, Hands]:
     return cerebro, hands
 
 
-def test_a_long_reads_progress_line_is_said_off_a_terminal_and_never_onto_the_drawn_screen(tmp_path: Path) -> None:
+def test_a_long_listings_and_a_long_reads_progress_lines_are_said_off_a_terminal_and_never_onto_the_drawn_screen(
+        tmp_path: Path) -> None:
     said: dict[bool, list[str]] = {}
     for drawn in (False, True):  # the drawn screen counts each source's records on its own rows
         cerebro, _ = long_read(tmp_path / str(drawn))
         said[drawn] = []
         cerebro.run_once(scheduled=True, say=said[drawn].append, on=(lambda event: None) if drawn else None)
+    assert "list      sources/notes: 2 records listed so far" in said[False]
     assert any(line.startswith("extract   ") for line in said[False])
-    assert not any(line.startswith("extract   ") for line in said[True])
+    assert not any(line.startswith(("list      ", "extract   ")) for line in said[True])
 
 
 def test_a_long_read_gives_way_to_compile_and_the_next_pass_under_serve_reads_on_though_its_source_is_not_due(
@@ -1132,7 +1136,7 @@ def test_a_long_read_gives_way_to_compile_and_the_next_pass_under_serve_reads_on
     second = cerebro.run_once(scheduled=True)  # within its hour: not listed again
     assert second.read == 2 and cerebro.status()["unread"] == {}  # the row nothing reaches is not counted
     assert [record.id for record in cerebro.store.unread("notes")] == ["held"]
-    assert cerebro.connectors["notes"].inner.asked == 1
+    assert cerebro.connectors["notes"].inner.asked == 3  # its three pages, all in the first pass
 
 
 

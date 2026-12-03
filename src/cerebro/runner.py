@@ -1068,7 +1068,7 @@ def _list_one(workspace: Cerebro, name: str, listed: _Listed, result: PassResult
                 listed.full = stamp(workspace.clock()) if full else ""
                 if changes:
                     listed.cursor = inner.cursor_for(listed.cursor, full=full)
-            _articles(connector, listed, name, result)
+            _articles(workspace, connector, listed, name, result)
             return True
         except Exception as error:  # noqa: BLE001 - a pass reports each failure and goes on
             if relisted or not isinstance(error, CursorError):
@@ -1089,9 +1089,10 @@ def _list_one(workspace: Cerebro, name: str, listed: _Listed, result: PassResult
             relisted = True
 
 
-def _articles(connector: Connector, listed: _Listed, name: str, result: PassResult) -> None:
-    """List one source every page from `listed.cursor`, adding what it gives to `listed`."""
-    more = True
+def _articles(workspace: Cerebro, connector: Connector, listed: _Listed, name: str, result: PassResult) -> None:
+    """List one source every page from `listed.cursor`, adding what it gives to `listed`. Off a drawn screen, whose
+    row for the source shows it under way, a listing that runs long says how far it is each minute."""
+    more, told = True, workspace.clock()
     while more:
         since = listed.cursor
         listing = connector.list(since=since)
@@ -1103,6 +1104,9 @@ def _articles(connector: Connector, listed: _Listed, name: str, result: PassResu
         listed.removed += listing.removed
         listed.cursor, listed.moved = listing.cursor, True
         more = listing.more and listing.cursor is not None
+        if more and result.on is None and (now := workspace.clock()) >= told + SAID_EVERY:
+            told = now
+            result.tell(f"list      sources/{name}: {_n(result.listed[name], 'record')} listed so far")
 
 
 def _taken_again(workspace: Cerebro, listed: _Listed, name: str, result: PassResult) -> None:
