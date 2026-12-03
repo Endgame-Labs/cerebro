@@ -81,7 +81,7 @@ def test_ctrl_d_at_a_keys_view_prompt_is_no_key_and_escape_goes_back_and_the_wal
     out = run_init(tmp_path, [str(root)], (
         (b"New workspace", 1, b"\r"), (b"Your name", 1, b"\r"), (b"work email", 1, b"\r"),
         (b"Team or organization", 1, b"\r"), (b"Team or organization web domain", 1, b"\r"), (b"fact extraction", 1, b"\r"),
-        (b"article compilation", 1, b"\r"), (b"Time zone", 1, b"\r"), (b"Choose providers", 1, b"\x1b"), (b"Add keys for", 1, b"\r"),
+        (b"article compilation", 1, b"\r"), (b"Time zone", 1, b"\r"), (b"Which AI account", 1, b"\x1b"), (b"Add keys for", 1, b"\r"),
         (b"Fireworks API key", 1, b"\x04", 1.0), (b"Fireworks API key", 1, b"\x1b", 0.5),
         (b"Add keys for", 2, b"\x1b", 0.5),
         (b"Pick one to connect", 1, b"\x1b"), (b"Claude Desktop", 1, b"\x1b")))
