@@ -89,7 +89,11 @@ each line says what it is, an article or a fact, then its id: read takes either 
   - fact fact_173qeej9188evygsx0 [2026-11-16, local/2026-11-16-atlas-sync.md] Sam Reyes owns the Atlas security review and expects to finish it by 4 December.
 ```
 
-It takes `matching`, `from`, `limit` and `offset`, and gives what `query` with `matching` gives.
+`rank` picks how it ranks: `bm25` by your words, `semantic` by what they mean, or `hybrid`, the default, by both. `semantic` finds "who owns the audit" in an article that says "Sam runs the review". Add `"rerank": true` to have the decision model put the best matches in order, which is slower and closer. It also takes `limit` and `offset`.
+
+```text
+search { "matching": "who owns the audit", "rank": "semantic", "rerank": true }
+```
 
 ### query
 

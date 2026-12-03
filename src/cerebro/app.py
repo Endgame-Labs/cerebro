@@ -98,7 +98,7 @@ from .run import (
     masked_error,
 )
 from .runner import PassResult, Progress, run_pass
-from .search import Index
+from .search import Index, reindex
 from .search_host import KEY, VARIABLE, SearchHostError, TurbopufferIndex, read_base_url
 from .secrets import (
     _HIDDEN,
@@ -541,9 +541,11 @@ class Cerebro:
         its cap, the decision model, and a re-rank of `matching` when settings ask for one."""
         metered = Metered(self.extraction, self.ledger, self.models["extraction"], self.clock) \
             if self.extraction is not None else None
+        reranker = self._reranker(metered)
         return StoreLookup(self.store, metered, kinds, self.index, clock=self.clock, zone=self.zone,
                            fiscal=lambda: fiscal_now(self.root), decider=self.decider, ledger=self.ledger,
-                           decision_model=self.models["decision"], root=self.root, rerank=self._reranker(metered),
+                           decision_model=self.models["decision"], root=self.root,
+                           rerank=reranker if read_rerank(self.settings).on else None, reranker=reranker,
                            agent_text=[kind for app in self.apps for kind in app.text_for_agents],
                            masks=self.mask_every,
                            collections=lambda: {a.target.partition("/")[0] for a in self.agents if a.target},
@@ -614,6 +616,17 @@ class Cerebro:
         """A provider's reply that a failed model call quotes, masked of the values `mask_every` masks, whole and in
         each run of six characters or more, as `Scrubber.quoted` masks it."""
         return self.mask.quoted(self.every().quoted(text) if self.every is not None else text)
+
+    def reindex(self) -> tuple[int, dict[str, int]]:
+        """Index every article and fact again on the index settings name now, each embedded again, as a change of
+        `search.base_url` needs: how many article passages, and how many facts, entities and chunks. The facts'
+        embedding is held to the extraction cap."""
+        lookup = self.lookup
+        if not isinstance(lookup, StoreLookup):
+            raise OperationError("this workspace's lookup keeps no search index of its own, so there is none to "
+                                 "index again")
+        passages = reindex(lookup._search_index(), self.store, lookup.embed if lookup.extraction is not None else None)
+        return passages, lookup.extraction.reindex() if isinstance(lookup.extraction, Metered) else {}
 
     def refresh_mask(self) -> None:
         """Read the secrets store again before the next masked write, to take a secret another process added. When
@@ -890,14 +903,13 @@ class Cerebro:
         return None
 
     def _reranker(self, extraction: Extraction | None) -> DecisionReranker | None:
-        """What re-ranks the best hits of `matching` on the decision model, when `search: { rerank: true }` asks for
-        it and there is a decision model, else None, with a notice when it was asked for."""
+        """What re-ranks the best hits of `matching` on the decision model, for a search that asks for it or for every
+        one when `search: { rerank: true }` does, or None with no decision model, with a notice when settings ask."""
         asked = read_rerank(self.settings)
-        if not asked.on:
-            return None
         if self.decider is None:
-            self.notices.append("search.rerank is on, but this workspace has no decision model to re-rank with, so "
-                                "matching keeps its search order: set the decision model's key, or turn rerank off")
+            if asked.on:
+                self.notices.append("search.rerank is on, but this workspace has no decision model to re-rank with, so "
+                                    "matching keeps its search order: set the decision model's key, or turn rerank off")
             return None
         return DecisionReranker(self.decider.bounded(RERANK_CALL_SECONDS), store=self.store, extraction=extraction,
                                 ledger=self.ledger, decision=self.models["decision"], clock=self.clock, root=self.root,
@@ -1258,6 +1270,8 @@ class Cerebro:
             "caps": {"extraction": caps.extraction, "compilation": caps.compilation, "evaluation": caps.evaluation,
                      "rerank": caps.rerank},
             "rerank": self._rerank_status(),
+            "search": {"base_url": self.index.base_url, "failed": self.index.answers()}
+            if isinstance(self.index, TurbopufferIndex) else {"base_url": None, "failed": ""},
             "refused": list(self.refused),
             "compile_order": runner.collection_order(self.store, self.agents, self.store.collections()).line(),
             "notices": list(self.notices),

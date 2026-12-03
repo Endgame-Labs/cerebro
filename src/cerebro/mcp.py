@@ -54,7 +54,7 @@ from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import anyio
 import uvicorn
@@ -268,12 +268,16 @@ class SearchArguments(ArgModelBase):
     matching: str = Field(description="The words to search for.")
     source: str | None = Field(None, alias="from", description="One collection, such as projects, or facts. Leave "
                                "it out to search everything.")
+    rank: Literal["bm25", "hybrid", "semantic"] = Field("hybrid", description="How to rank: bm25 by the words, "
+                                                       "semantic by their meaning, hybrid by both.")
+    rerank: bool | None = Field(None, description="true to have a model re-rank the best matches, slower and closer, "
+                                "false not to. Left out, the workspace's settings decide.")
     limit: int | None = Field(None, ge=0, description="The most matches to return. count still counts every match.")
     offset: int = Field(0, ge=0, description="The matches to skip, best first, for the next page.")
 
     def model_dump_one_level(self) -> dict[str, Any]:
-        options = {k: getattr(self, k) for k in ("limit", "offset") if k in self.model_fields_set}
-        return {"source": self.source, "options": options | {"matching": self.matching}}
+        options = {k: getattr(self, k) for k in ("limit", "offset", "rerank") if k in self.model_fields_set}
+        return {"source": self.source, "options": options | {"matching": self.matching, "rank": self.rank}}
 
 
 class TellArguments(ArgModelBase):

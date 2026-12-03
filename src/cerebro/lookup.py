@@ -48,7 +48,7 @@ from .clock import stamp, system_clock
 from .connector import Record
 from .errors import ArgumentsRefused
 from .expiry import marks
-from .facts import LIVE, Extraction, Fact, Quote, said_last
+from .facts import LIVE, Extraction, ExtractionFailed, Fact, Quote, said_last
 from .identity import follow, in_working_set, redirects
 from .models import Decider, ModelSpec
 from .records import (
@@ -64,7 +64,23 @@ from .records import (
 from .records import decide as decide_proposals
 from .records import retract as retract_input
 from .records import tell as tell_workspace
-from .search import ARTICLE, ARTICLES, EVERYTHING, FACT, TOP, Found, Hit, Index, Rerank, fuse, ranked, reorder, sync
+from .search import (
+    ARTICLE,
+    ARTICLES,
+    EVERYTHING,
+    FACT,
+    RANKS,
+    TOP,
+    Found,
+    Hit,
+    Index,
+    Rerank,
+    fuse,
+    rank,
+    ranked,
+    reorder,
+    sync,
+)
 from .shown import shown_quoted
 from .store import (
     LOGS,
@@ -121,6 +137,20 @@ class FindResult:
     matched_on: dict[str, str] = field(default_factory=dict)
     pending: list[str] = field(default_factory=list)  # the matches admitted and not yet written: shown, labelled
     warnings: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Ranking:
+    """How one search ranks: `how`, one of `search.RANKS`, or None for each source's own way, and whether it re-ranks
+    its best hits, or None for what settings say."""
+
+    how: str | None = None
+    rerank: bool | None = None
+
+    def facts(self) -> dict[str, str]:
+        """What a facts search is handed: the rank, when the search names one, else nothing, so a facts layer ranks
+        its own way."""
+        return {"rank": self.how} if self.how else {}
 
 
 @dataclass
@@ -186,7 +216,8 @@ class Lookup:
     def query(self, caller: Caller, source: str, filters: dict[str, Any] | None = None, *,
               where: list[Where] | None = None, matching: str | None = None, order_by: str | None = None,
               descending: bool = False, limit: int | None = None, offset: int = 0, this: str | None = None,
-              default_window: Mapping[str, Sequence[str]] | None = None) -> QueryResult:
+              default_window: Mapping[str, Sequence[str]] | None = None, rank: str | None = None,
+              rerank: bool | None = None) -> QueryResult:
         """What one source holds that meets every filter, with how many match in all, newest first unless ordered.
 
         `source` is a collection, `facts`, a log, or an app's kind. `filters` are fields and values that must be
@@ -194,6 +225,9 @@ class Lookup:
         discuss. For an agent file's line on facts, `this` is the article its run writes, which an `about:` of `this`
         names, and `default_window` the ranges each source's facts fall in when the line names no `window`, by
         source. A source it does not name, as of tells, has none, and with no `default_window` a query reads all time.
+        `rank` ranks a `matching` as `search.RANKS` names: with none, articles rank by their words and facts as the
+        facts layer ranks them. `rerank` turns the re-rank of the best hits on or off for this query, and with none
+        settings decide.
         """
         raise NotImplementedError
 
@@ -514,7 +548,7 @@ class StoreLookup(Lookup):
 
     def __init__(self, store: Store, extraction: Extraction | None = None, kinds: list[str] | None = None,
                  index: Index | None = None, *, clock: Callable[[], datetime] | None = None, zone: tzinfo = UTC,
-                 fiscal_start: int | None = None, rerank: Rerank | None = None,
+                 fiscal_start: int | None = None, rerank: Rerank | None = None, reranker: Rerank | None = None,
                  decider: Decider | None = None, ledger: Ledger | None = None, decision_model: ModelSpec | None = None,
                  root: Path | None = None, agent_text: list[str] | None = None,
                  masks: Callable[[], Callable[[str], str]] | None = None,
@@ -533,6 +567,7 @@ class StoreLookup(Lookup):
         self.zone = zone
         self.fiscal = fiscal or (lambda: (fiscal_start, None))
         self.rerank = rerank  # what reorders the best hits of `matching`, such as a model: none by default
+        self.reranker = reranker  # what reorders them when a query asks for it, whatever settings say
         # what sorts a tell sent with no `as` and no `kind`, the ledger its calls count in, and the workspace's folder,
         # where an ejected `tell-sort` prompt is read: with no decider, such a tell keeps nothing and asks for `as`
         self.decider, self.ledger, self.decision_model, self.root = decider, ledger, decision_model, root
@@ -588,8 +623,12 @@ class StoreLookup(Lookup):
     def query(self, caller: Caller, source: str, filters: dict[str, Any] | None = None, *,
               where: list[Where] | None = None, matching: str | None = None, order_by: str | None = None,
               descending: bool = False, limit: int | None = None, offset: int = 0, this: str | None = None,
-              default_window: Mapping[str, Sequence[str]] | None = None) -> QueryResult:
+              default_window: Mapping[str, Sequence[str]] | None = None, rank: str | None = None,
+              rerank: bool | None = None) -> QueryResult:
         check_caller(caller)
+        if rank is not None and rank not in RANKS:
+            raise OperationError(f"query: rank {rank!r}: write one of {', '.join(RANKS)}")
+        ranking = Ranking(rank, rerank)
         if not source and matching is None:
             raise OperationError("query needs from or matching: name in from a collection, facts, a log such as "
                                  "proposals, or an app's kind, or pass matching alone to search articles and facts "
@@ -614,9 +653,10 @@ class StoreLookup(Lookup):
                                  f"{source} is no collection: query from a collection, or from facts with about: "
                                  "<id> for the facts an article reads")
         if not source and matching is not None:
-            result = self._everything(matching, filters, where, order_by)
+            result = self._everything(matching, filters, where, order_by, ranking)
         elif matching is not None:
-            result = self._matching(source, matching, filters, windows, where, order_by, descending, own, spans)
+            result = self._matching(source, matching, filters, windows, where, order_by, descending, own, spans,
+                                    ranking)
         elif source == "facts":
             items, warnings = self._facts(filters, windows, own, spans)
             if not items and own and filters.get("about") == "this" and "classes" not in filters and \
@@ -669,16 +709,39 @@ class StoreLookup(Lookup):
         read never waits behind a writer. Gives the note that says so, or none."""
         try:
             with brief_wait(self.store):
-                sync(index, self.store)
+                sync(index, self.store, self.embed if self.extraction is not None else None)
         except StoreBusy:
             return [SEARCH_BEHIND]
-        except StoreUnwritable as error:
+        except (StoreUnwritable, BudgetSpent, ExtractionFailed) as error:
             return [f"matching ranked with the search index as it stood: {error}"]
         return []
 
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        """The vectors of an article's passages, from the facts layer, or none from a layer that embeds nothing."""
+        vectors = self.extraction.embed_spent(texts)[0]  # type: ignore[union-attr]
+        return vectors if vectors is not None else [[] for _ in texts]
+
+    def _vector(self, words: str, ranking: Ranking, notes: list[str]) -> tuple[str, list[float] | None]:
+        """How a search ranks articles, and its words' vector when it ranks by one. A layer that embeds nothing, or a
+        cap that holds the embedding, leaves the words alone, and a note says so."""
+        how = ranking.how or "bm25"
+        if how == "bm25":
+            return how, None
+        why = "this workspace has no facts layer to embed with"
+        if self.extraction is not None:
+            try:
+                vectors = self.extraction.embed_spent([words])[0]
+                why = "its facts layer embeds nothing"
+            except BudgetSpent as error:
+                vectors, why = None, str(error)
+            if vectors:
+                return how, vectors[0]
+        notes.append(f"rank {how} needs the words' meaning, and {why}, so the articles are ranked by their words")
+        return "bm25", None
+
     def _matching(self, source: str, matching: str, filters: dict[str, Any], windows: dict[str, Span],
                   where: list[Where] | None, order_by: str | None, descending: bool, own: list[Article],
-                  spans: dict[str, tuple[Span, ...] | None]) -> QueryResult:
+                  spans: dict[str, tuple[Span, ...] | None], ranking: Ranking) -> QueryResult:
         """Everything the filters keep, those the search finds for the words of `matching` first, best match first
         unless `order_by` orders them, and the rest after in their own order. On a collection, a line says how many
         articles the search found when it found fewer: a facts layer's search, as Factoid's, ranks every fact."""
@@ -689,12 +752,14 @@ class StoreLookup(Lookup):
         notes: list[str] = []
         if source == "facts":
             facts, warnings = self._facts(filters, windows, own, spans)  # refuses a workspace with no facts layer
-            place = self._places(words, notes)
+            place = self._places(words, notes, ranking)
             found = QueryResult(source, _shape(facts, where, order_by, descending, _fact_fields), 0, warnings)
         else:
             index, place = self._search_index(), {}
             notes += self._synced(index)
-            for hit in ranked(index, ARTICLES, words, TOP, {"collection": source}, self._reranking(notes)):
+            how, vector = self._vector(words, ranking, notes)
+            for hit in ranked(index, ARTICLES, words, TOP, {"collection": source}, self._reranking(notes, ranking),
+                              how=how, vector=vector):
                 place.setdefault(str(hit.attributes.get("article", hit.id)), len(place))
             found = self._collection(source, filters, windows, where, order_by, descending, narrowed=True)
 
@@ -716,7 +781,7 @@ class StoreLookup(Lookup):
         return result
 
     def _everything(self, matching: str, filters: dict[str, Any], where: list[Where] | None,
-                    order_by: str | None) -> QueryResult:
+                    order_by: str | None, ranking: Ranking) -> QueryResult:
         """A search across everything: the articles of every collection and the facts the searches find for the
         words of `matching`, every hit as it ranks, as one list, best first.
 
@@ -737,11 +802,13 @@ class StoreLookup(Lookup):
             raise OperationError(f"query: with no from, matching comes best match first, and order_by {order_by} "
                                  "orders one source by a field: name from, a collection or facts, to order by it")
         index = self._search_index()
+        notes: list[str] = []
         said = said + self._synced(index)
+        how, vector = self._vector(words, ranking, notes)
         articles: dict[str, Article] = {}
         article_hits: list[Hit] = []
         looked: set[str] = set()  # an article is read once, however many of its headings match
-        for hit in index.search(ARTICLES, words, TOP):
+        for hit in rank(index, ARTICLES, words, TOP, how=how, vector=vector):
             id = str(hit.attributes.get("article", hit.id))
             if id in looked:
                 continue
@@ -753,12 +820,11 @@ class StoreLookup(Lookup):
                                                    "title": article.identity.title,
                                                    "heading": str(hit.attributes.get("heading", "")),
                                                    "place": _place(hit.id)}))
-        facts, fact_hits, warnings = self._fact_hits(words)
+        facts, fact_hits, warnings = self._fact_hits(words, ranking)
         read = {id: {f.id for f in reads(self.store, self.extraction, id)} for id in articles} if fact_hits else {}
         links = {hit.id: [id for id, ids in read.items() if hit.id in ids] for hit in fact_hits}
         items: list[Found] = []
-        notes: list[str] = []
-        for hit in reorder(words, fuse(article_hits, fact_hits, links), self._reranking(notes)):
+        for hit in reorder(words, fuse(article_hits, fact_hits, links), self._reranking(notes, ranking)):
             if hit.attributes["kind"] == ARTICLE:
                 article = articles[hit.id]
                 items.append(Found(ARTICLE, hit.id, article.identity.collection, article.identity.title, article,
@@ -780,13 +846,18 @@ class StoreLookup(Lookup):
         masked = self.masks()(masked) if self.masks is not None else masked
         return masked, [SEARCH_MASKED] if masked != words else []
 
-    def _reranking(self, notes: list[str]) -> Rerank | None:
-        """The re-rank function for one search. A re-ranker that has `order`, such as `rerank.DecisionReranker`,
-        gives the hits with a note when it left them in search order, past its cap, its time bound or on a failure,
-        and the note is kept in `notes` for the reply's warnings. Any other function is handed on as it is."""
-        order = getattr(self.rerank, "order", None)
+    def _reranking(self, notes: list[str], ranking: Ranking) -> Rerank | None:
+        """The re-rank function for one search: the one settings turn on, unless the search turns it on, `reranker`,
+        or off. A re-ranker that has `order`, such as `rerank.DecisionReranker`, gives the hits with a note when it
+        left them in search order, past its cap, its time bound or on a failure, and the note is kept in `notes` for
+        the reply's warnings. Any other function is handed on as it is."""
+        chosen = self.rerank if ranking.rerank is None else self.reranker if ranking.rerank else None
+        if ranking.rerank and chosen is None:
+            notes.append("rerank was asked for, and this workspace has no decision model to re-rank with, so the "
+                         "matches are in search order")
+        order = getattr(chosen, "order", None)
         if order is None:
-            return self.rerank
+            return chosen
 
         def rerank(text: str, hits: list[Hit]) -> list[Hit]:
             again = order(text, hits)
@@ -796,23 +867,23 @@ class StoreLookup(Lookup):
 
         return rerank
 
-    def _places(self, words: str, notes: list[str]) -> dict[str, int]:
+    def _places(self, words: str, notes: list[str], ranking: Ranking) -> dict[str, int]:
         """The place of each fact the facts layer's search finds for `words`, by id, best first, as the re-rank
         reorders them when settings turn it on. The search is held to the extraction cap."""
         place: dict[str, int] = {}
-        hits = self.extraction.search(words, TOP)  # type: ignore[union-attr]
-        for hit in reorder(words, hits, self._reranking(notes)):
+        hits = self.extraction.search(words, TOP, **ranking.facts())  # type: ignore[union-attr]
+        for hit in reorder(words, hits, self._reranking(notes, ranking)):
             place.setdefault(hit.id, len(place))
         return place
 
-    def _fact_hits(self, words: str) -> tuple[dict[str, Fact], list[Hit], list[str]]:
+    def _fact_hits(self, words: str, ranking: Ranking) -> tuple[dict[str, Fact], list[Hit], list[str]]:
         """The current facts the facts layer's search finds for `words`, by id, its hits best first, each with the
         fact's source, record and text, and a warning when the facts could not be searched. Every hit is kept as it
         ranks, however far it is."""
         if self.extraction is None:
             return {}, [], ["this workspace has no facts layer, so matching searched its articles alone"]
         try:
-            hits = self.extraction.search(words, TOP)
+            hits = self.extraction.search(words, TOP, **ranking.facts())
         except BudgetSpent as error:
             return {}, [], [f"the facts were not searched, so these are articles alone: {error}"]
         current = {f.id: f for f in self.extraction.facts(ids=[hit.id for hit in hits]) if f.status in LIVE}
@@ -1101,7 +1172,7 @@ class StoreLookup(Lookup):
         place: dict[str, int] | None = None
         if matching is not None and self.extraction is not None:
             words, result.warnings = self._searched(_search_words(matching, "read"))
-            place = self._places(words, result.warnings)
+            place = self._places(words, result.warnings, Ranking())
 
         def ranked(facts: list[Fact]) -> list[Fact]:
             return facts if place is None else _found_first(facts, place, lambda f: f.id)

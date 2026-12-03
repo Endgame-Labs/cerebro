@@ -5,7 +5,9 @@ what key, what init writes, and what a person reads when the service fails. The 
 from __future__ import annotations
 
 import json
+import os
 import re
+import secrets
 from pathlib import Path
 from typing import Any
 
@@ -16,8 +18,10 @@ from click.testing import CliRunner
 from cerebro import Caller, Cerebro
 from cerebro.article import Compilation, Identity
 from cerebro.cli import main
+from cerebro.facts import facts_index
 from cerebro.fakes import FakeExtraction, FakeSecrets, MemoryStore
-from cerebro.search_host import BLOWFISH, TURBOPUFFER, SearchHostError
+from cerebro.search import rank
+from cerebro.search_host import BLOWFISH, TURBOPUFFER, SearchHostError, TurbopufferIndex
 
 pytestmark = pytest.mark.search_host
 YOU = Caller("you", "person")
@@ -43,9 +47,16 @@ class StandIn:
         self.keys.append(request.headers.get("authorization"))
         if self.status != 200:
             return httpx.Response(self.status, text="no")
+        if request.method == "GET":
+            return httpx.Response(200, json={"namespaces": [{"id": n} for n in sorted(self.namespaces)]})
+        if request.method == "DELETE":
+            gone = self.namespaces.pop(request.url.path.rpartition("/")[2], None)
+            return httpx.Response(200 if gone is not None else 404, json={})
         name, query = re.fullmatch(r"/v2/namespaces/([^/]+)(/query)?", request.url.path).groups()  # type: ignore[union-attr]
         body = json.loads(request.content)
         if not query:
+            if "distance_metric" in body and not any("vector" in row for row in body.get("upsert_rows", [])):
+                return httpx.Response(400, json={"error": "the distance_metric field cannot be provided"})
             rows = self.namespaces.setdefault(name, {})
             rows.update({row["id"]: row for row in body.get("upsert_rows", [])})
             for id in body.get("deletes", []):
@@ -72,7 +83,7 @@ def service(monkeypatch: pytest.MonkeyPatch) -> StandIn:
     return standin
 
 
-def workspace(root: Path, secrets: FakeSecrets | None = None) -> Cerebro:
+def workspace(root: Path, secrets: FakeSecrets | None = None, embed: Any = None) -> Cerebro:
     root.mkdir()
     (root / "settings.yaml").write_text(f"id: alder-wiki\nsearch:\n  base_url: {SERVICE}/\n")
     store = MemoryStore()
@@ -80,7 +91,7 @@ def workspace(root: Path, secrets: FakeSecrets | None = None) -> Cerebro:
                             ("projects/vega", "Vega", "Vega ships in spring.")):
         store.create(Identity(id, "projects", title))
         store.write_compilation(Compilation(id, "Where it stands", text, by="projects/article"))
-    return Cerebro(root, store=store, extraction=FakeExtraction(), secrets=secrets)
+    return Cerebro(root, store=store, extraction=FakeExtraction(embed=embed), secrets=secrets)
 
 
 def test_a_workspace_indexes_its_articles_on_the_service_settings_name_under_its_id_and_with_its_key(
@@ -119,3 +130,53 @@ def test_a_service_that_does_not_answer_or_refuses_the_key_says_what_to_do(
     with pytest.raises(SearchHostError) as refused:
         workspace(tmp_path / "w").call(YOU, "search", {"matching": "launch", "from": "projects"})
     assert str(refused.value) == f"search at {SERVICE} {said}"
+
+
+def test_reindex_indexes_every_article_again_with_its_vector_and_status_says_whether_the_service_answers(
+        tmp_path: Path, service: StandIn, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "w"
+    made = workspace(root)
+    made.call(YOU, "search", {"matching": "launch", "from": "projects", "rank": "bm25"})
+    assert all("vector" not in row or row["vector"] == [] for row in service.namespaces["alder-wiki-articles"].values())
+    made.lookup.extraction.handler.embed = lambda texts: [[float(len(t)), 1.0] for t in texts]
+    assert made.reindex() == (2, {})
+    assert all(row["vector"] for row in service.namespaces["alder-wiki-articles"].values())
+
+    monkeypatch.setattr("cerebro.cli.open_workspace", lambda r: made)
+    said = CliRunner().invoke(main, ["status", "--workspace", str(root)]).output
+    assert f"search    {SERVICE}: answering" in said
+    service.status = 401
+    said = CliRunner().invoke(main, ["status", "--workspace", str(root)]).output
+    assert f"search    search at {SERVICE} refused the key (HTTP 401)" in said
+    refused = CliRunner().invoke(main, ["search", "reindex", "--workspace", str(root)])
+    assert refused.exit_code == 1 and "refused the key (HTTP 401)" in refused.output
+
+
+@pytest.mark.blowfish
+@pytest.mark.skipif(not os.environ.get("BLOWFISH_URL"), reason="needs a running blowfish: CI's blowfish job starts one")
+def test_on_a_running_blowfish_the_index_ranks_by_words_and_meaning_lists_keeps_its_cursor_and_forgets() -> None:
+    index = TurbopufferIndex(os.environ["BLOWFISH_URL"], f"cerebro-test-{secrets.token_hex(4)}", lambda: "")
+    index.upsert("articles", [
+        {"id": "things/a#0", "text": "The review moved the launch.", "collection": "things", "vector": [1.0, 0.0]},
+        {"id": "things/b#0", "text": "A plan for spring.", "collection": "things", "vector": [0.0, 1.0]},
+        {"id": "parts/c#0", "text": "Reviewing the launch again.", "collection": "parts", "vector": [0.6, 0.8]}])
+    try:
+        assert {h.id for h in rank(index, "articles", "reviews", 5)} == {"things/a#0", "parts/c#0"}  # by stem
+        assert [h.id for h in rank(index, "articles", "reviews", 5, {"collection": "things"})] == ["things/a#0"]
+        assert rank(index, "articles", "x", 5, how="semantic", vector=[0.0, 1.0])[0].id == "things/b#0"
+        assert rank(index, "articles", "launch", 5, how="hybrid", vector=[0.0, 1.0])[0].attributes == {
+            "collection": "parts"}  # found by both
+        assert index.ids("articles", {}) == ["parts/c#0", "things/a#0", "things/b#0"]
+        index.mark("articles", 7)
+        index.mark("articles", 3)
+        assert index.synced("articles") == 7
+    finally:
+        index.forget("articles")
+    assert index.ids("articles", {}) == [] and index.synced("articles") == 0
+
+
+def test_the_facts_layer_writes_an_entity_with_no_vector_beside_facts_with_one(service: StandIn) -> None:
+    index = facts_index(SERVICE, "alder-wiki", lambda: KEY)
+    index.upsert("entities", [{"id": "e1", "text": "Sam Reyes", "class": "Person"}])
+    index.upsert("facts", [{"id": "f1", "text": "Sam owns the review.", "vector": [1.0, 0.0]}])
+    assert sorted(service.namespaces) == ["alder-wiki-entities", "alder-wiki-facts"]

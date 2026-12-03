@@ -76,11 +76,22 @@ class TurbopufferIndex(DurableIndex):
         self.base_url, self.prefix, self.key = base_url, prefix, key
         self.http = http or httpx.Client(timeout=TIMEOUT)
 
+    def _headers(self) -> dict[str, str]:
+        return {"authorization": f"Bearer {key}"} if (key := self.key()) else {}
+
+    def answers(self) -> str:
+        """Empty when the service answers and takes the key, as a list of its namespaces needs, else the line that
+        says what to do."""
+        try:
+            reply = self.http.get(f"{self.base_url}/v1/namespaces", params={"page_size": 1}, headers=self._headers())
+        except httpx.HTTPError as error:
+            return str(failed(self.base_url, error))
+        return str(failed(self.base_url, reply)) if reply.status_code >= 400 else ""
+
     def _post(self, namespace: str, path: str, body: dict[str, Any]) -> dict[str, Any]:
-        headers = {"authorization": f"Bearer {key}"} if (key := self.key()) else {}
         try:
             reply = self.http.post(f"{self.base_url}/v2/namespaces/{self.prefix}-{namespace}{path}", json=body,
-                                   headers=headers)
+                                   headers=self._headers())
         except httpx.HTTPError as error:
             raise failed(self.base_url, error) from None
         if reply.status_code == 404 and path == "/query":  # a namespace nothing was written to yet
@@ -97,7 +108,9 @@ class TurbopufferIndex(DurableIndex):
 
     def upsert(self, namespace: str, rows: list[dict[str, Any]]) -> None:
         for start in range(0, len(rows), PAGE):
-            self._post(namespace, "", {"upsert_rows": rows[start:start + PAGE], "schema": TEXT})
+            batch = rows[start:start + PAGE]
+            near = {"distance_metric": "cosine_distance"} if any("vector" in row for row in batch) else {}
+            self._post(namespace, "", {"upsert_rows": batch, "schema": TEXT, **near})
 
     def delete(self, namespace: str, ids: list[str]) -> None:
         if ids:
@@ -109,7 +122,16 @@ class TurbopufferIndex(DurableIndex):
         rows = self._query(namespace, {"rank_by": ["text", "BM25", text], "top_k": top_k,
                                        "include_attributes": True}, filters)
         return [Hit(str(row["id"]), float(row.get("$dist") or 0.0),
-                    {k: v for k, v in row.items() if k not in ("id", "text", "$dist")}) for row in rows]
+                    {k: v for k, v in row.items() if k not in ("id", "text", "vector", "$dist")}) for row in rows]
+
+    def nearest(self, namespace: str, vector: list[float], top_k: int,
+                filters: dict[str, Any] | None = None) -> list[Hit]:
+        if top_k <= 0:
+            return []
+        rows = self._query(namespace, {"rank_by": ["vector", "ANN", vector], "top_k": top_k,
+                                       "include_attributes": True}, filters)
+        return [Hit(str(row["id"]), 1.0 - float(row.get("$dist") or 0.0),
+                    {k: v for k, v in row.items() if k not in ("id", "text", "vector", "$dist")}) for row in rows]
 
     def ids(self, namespace: str, filters: dict[str, Any]) -> list[str]:
         out: list[str] = []
@@ -128,6 +150,17 @@ class TurbopufferIndex(DurableIndex):
         rows = self._query(CURSORS, {"rank_by": ["id", "asc"], "top_k": 1, "include_attributes": ["cursor"]},
                            {"id": namespace})
         return int(rows[0].get("cursor") or 0) if rows else 0
+
+    def forget(self, namespace: str) -> None:
+        try:
+            reply = self.http.delete(f"{self.base_url}/v2/namespaces/{self.prefix}-{namespace}",
+                                     headers=self._headers())
+        except httpx.HTTPError as error:
+            raise failed(self.base_url, error) from None
+        if reply.status_code >= 400 and reply.status_code != 404:  # one never written is gone already
+            raise failed(self.base_url, reply)
+        if self.synced(namespace):  # a delete may not be the first write to a namespace
+            self.delete(CURSORS, [namespace])
 
     def mark(self, namespace: str, cursor: int) -> None:  # `sync` holds the store's lock, so no other sync races it
         if cursor > self.synced(namespace):

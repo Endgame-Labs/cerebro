@@ -50,6 +50,7 @@ cerebro status --workspace ~/wikis/team-wiki
 | `cerebro serve --once` | Runs one pass, then stops. On a first run, it writes what you approved, and the next pass reads the rest |
 | `cerebro mcp` | Serves the wiki to one MCP client that starts it |
 | `cerebro status` | Shows what the wiki holds, what each source reads, each agent's last run, and what today cost |
+| `cerebro search reindex` | Indexes every article and fact again on the search service `settings.yaml` names, after you change it, as [Search](workspace.md#search) says |
 
 [Runs](runs.md) and [MCP](mcp.md) have the details.
 

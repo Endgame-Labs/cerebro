@@ -305,7 +305,9 @@ def search_in_the_store(request: pytest.FixtureRequest, monkeypatch: pytest.Monk
 
 
 @pytest.fixture(autouse=True)
-def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
+def no_network(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    if request.node.get_closest_marker("blowfish"):  # reaches the blowfish BLOWFISH_URL names, and nothing else
+        return
     def refuse(*args: object, **kwargs: object) -> None:
         raise OSError("tests do not reach the network")
 

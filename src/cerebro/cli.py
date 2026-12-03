@@ -61,7 +61,7 @@ from .runner import (
     waiting_runs,
     waits_by_hand,
 )
-from .search_host import SEARCHES
+from .search_host import BLOWFISH, SEARCHES
 from .shown import LINE_CAP, shell_path, shown, shown_json, shown_path
 
 __all__ = ["main", "open_workspace"]
@@ -1155,6 +1155,14 @@ def status(root: Path | None, as_json: bool) -> None:
         _echo(f"expire    {expire['id']} flags \"{expire['title']}\" ({expire['target']}) as out of date, awaiting "
               f"review: {expire['reason'] or 'no reason given'}")
     spent, caps = data["spent_today"], data["caps"]
+    host = data["search"]
+    if host["failed"]:
+        _echo(f"search    {host['failed']}")
+    elif host["base_url"]:
+        named = "blowfish at " if host["base_url"] == BLOWFISH else ""
+        _echo(f"search    {named}{host['base_url']}: answering")
+    else:
+        _echo("search    in the store's own file")
     rerank = data["rerank"]
     if rerank["on"]:
         click.echo(f"search    matching re-ranks its best {rerank['top']} hits on {rerank['model']}")
@@ -2001,6 +2009,28 @@ def prompts_eject(name: str, root: Path | None) -> None:
 
 
 # -- sources and tools ----------------------------------------------------------------------------------------------
+
+@main.group("search")
+def search_group() -> None:
+    """The search index that articles and facts are found in."""
+
+
+@search_group.command("reindex")
+@_root_option
+@_refusing
+def search_reindex(root: Path | None) -> None:
+    """Index every article and fact again, each embedded again, on the search service settings.yaml names now, as
+    search.base_url's change needs, or to give older articles vectors. Its embedding counts against the extraction
+    budget."""
+    with open_workspace(root) as workspace, _masked_errors(workspace):
+        workspace.refresh_mask()
+        _echo(workspace.mask_every()(f"workspace {workspace.root}"), cap=None)
+        passages, facts = workspace.reindex()
+    _echo(f"articles  {passages} passages indexed again")
+    if facts:
+        _echo(f"facts     {facts['facts']} facts, {facts['entities']} entities and {facts['chunks']} chunks indexed "
+              "again")
+
 
 @main.group()
 def sources() -> None:

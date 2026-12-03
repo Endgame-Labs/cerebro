@@ -224,6 +224,9 @@ class _Unsearched:
     def search_spent(self, text: str, top_k: int = 10, **options: Any) -> tuple[list[Any], Extracted]:
         return self.search(text, top_k, **options), Extracted([])
 
+    def embed_spent(self, texts: list[str]) -> tuple[None, Extracted]:
+        return None, Extracted([])
+
     def extract(self, record: Any) -> Extracted:
         self.told = True
         return Extracted([])

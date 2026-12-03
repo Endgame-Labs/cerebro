@@ -112,7 +112,7 @@ Cerebro indexes your articles and facts on the search service `search.base_url` 
 
 blowfish is new, so for a workspace people rely on, sign up for [turbopuffer](https://turbopuffer.com) and use it instead. Moving is a change of `base_url` and a key, since the two speak the same API. Pick the service when you make the workspace, with `cerebro init --search turbopuffer`, or `--search sqlite` to search in the workspace's own store with no service at all.
 
-Set the service before the first pass. Articles are indexed again on the new service by themselves. Facts made before a change stay on the old one, so start a new workspace to move them.
+To move to another service, change `base_url`, then run `cerebro search reindex`. It indexes every article and fact again on the new service, and embeds each one again, which counts against the extraction budget. `cerebro status` has a `search` line that says where the index is, and whether the service answers.
 
 ### Model calls through a gateway
 
