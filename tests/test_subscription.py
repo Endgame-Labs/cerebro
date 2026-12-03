@@ -552,6 +552,25 @@ def test_a_bridged_call_a_plan_refused_says_why_and_what_to_do_each_call_its_own
                           "again next pass" for name in ("alder", "birch")}
 
 
+@pytest.mark.usefixtures("loopback")
+def test_a_bridged_extraction_with_no_key_says_so_and_is_not_tried_again(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from click.testing import CliRunner
+
+    from cerebro.cli import main
+    from cerebro.connector import Record
+    from cerebro.facts import ExtractionFailed, FactoidExtraction
+
+    monkeypatch.setattr("cerebro.app.FactoidExtraction", FactoidExtraction)
+    root = tmp_path / "wiki"
+    assert CliRunner().invoke(main, ["init", str(root), "--provider", "anthropic", "--timezone", "UTC"]).exit_code == 0
+    with Cerebro(root) as workspace, pytest.raises(ExtractionFailed) as failed:
+        workspace.extraction.extract(Record(id="n1", source="notes", revision="1", at="2026-11-16T08:00:00Z",
+                                            body="The launch moved to March."))
+    assert str(failed.value) == ("record n1 of notes: no key for anthropic is kept or set: run cerebro secrets set "
+                                 "anthropic, or export ANTHROPIC_API_KEY; the record is tried again next pass")
+
+
 def test_a_bridged_call_past_the_cap_is_held_before_it_starts(tmp_path: Path) -> None:
     from datetime import UTC, datetime
 
