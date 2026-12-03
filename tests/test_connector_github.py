@@ -12,6 +12,7 @@ import json
 import re
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -119,6 +120,8 @@ class StandIn:
                      "changedFiles": item.get("changed_files", 0),
                      "reviewRequests": {"nodes": [{"requestedReviewer": self.actor(a)} for a in item.get("asked", [])]},
                      "reviews": self.counted(reviews, _last(query, r"reviews\(last: (\d+)\)")),
+                     "latestReviews": {"nodes": [{"author": self.actor(login)} for login in dict.fromkeys(
+                         r["author"] for r in item.get("reviews", []) if r["state"] != "PENDING")]},
                      "closingIssuesReferences": {"nodes": [{"number": n, "repository": {"nameWithOwner": repo["name"]}}
                                                            for n in item.get("closes", [])]}})
         return node
@@ -309,11 +312,46 @@ def test_every_sample_record_is_listed_with_its_id_revision_time_keys_and_url(co
     listing = every_page(connector)
     record = {r.id: r for r in listing.records}["quillmoor/initech-connector#12"]
     assert record.revision == record.at == "2026-10-03T15:00:00Z"
-    assert record.keys == {"github_repos": ["quillmoor/initech-connector"]}
+    assert record.keys == {"github_repos": ["quillmoor/initech-connector"], "github_login": ["jane--doe"]}
     assert record.url == "https://github.example/quillmoor/initech-connector/pull/12"
     assert record.fields == {"kind": "pull_request", "number": 12, "state": "closed", "author": "jane--doe",
                              "repo": "quillmoor/initech-connector"}
     assert {r.id for r in listing.records} >= {"quillmoor/initech-connector@v0.4.0", "quillmoor/route-engine@v3.2.0"}
+
+
+def test_a_record_is_keyed_by_the_logins_of_the_people_on_it_listed_and_whole_never_a_bots_nor_yours(
+        acme: StandIn, tmp_path: Path) -> None:
+    def people(connector: GithubConnector) -> dict[str, list[str]]:
+        listed = {r.id: r.keys.get("github_login", []) for r in every_page(connector).records}
+        assert listed == {id: connector.get(id).keys.get("github_login", []) for id in listed}  # the same, whole
+        return listed
+
+    anyone = people(make(acme, github_source(["acme/api"])))
+    assert anyone["acme/api#10"] == ["morgan--lee", "ja--ne", "sam--ruiz"]  # author, assignees, asked, reviewers
+    assert anyone["acme/api#9"] == ["ja--ne"] and anyone["acme/api@v1.2.0"] == ["morgan--lee"]
+    (tmp_path / "sources").mkdir()
+    (tmp_path / "profile.md").write_text("---\nidentity:\n  github_login: Morgan--Lee\n---\n")
+    mine = replace(github_source(["acme/api"]), path=tmp_path / "sources" / "github.yaml")
+    assert people(make(acme, mine)) == {**anyone, "acme/api#10": ["ja--ne", "sam--ruiz"], "acme/api#12": ["ja--ne"],
+                                        "acme/api#11": ["ja--ne"], "acme/api#7": ["ja--ne"], "acme/api@v1.2.0": []}
+
+
+def test_an_article_keyed_by_a_login_reads_the_records_that_person_is_on_with_about_this(
+        acme: StandIn, tmp_path: Path) -> None:
+    from cerebro.app import Cerebro
+    from cerebro.article import Identity
+    from cerebro.fakes import FakeExtraction, FakeSecrets
+
+    (tmp_path / "agents" / "people").mkdir(parents=True)
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    (tmp_path / "agents" / "people" / "article.md").write_text(
+        "---\nevidence:\n  - facts: { about: this }\n---\n\n# Output\n\n## Summary\n")
+    github, extraction = make(acme, replace(github_source(["acme/api"]), ingest=("none",))), FakeExtraction()
+    with Cerebro(tmp_path, store=MemoryStore(), extraction=extraction, secrets=FakeSecrets(), connectors=[github],
+                 clock=lambda: NOW) as workspace:
+        workspace.store.create(Identity("people/sam-ruiz", "people", "Sam Ruiz", {"github_login": ["sam--ruiz"]}))
+        assert workspace.run_once(agents=False).failed == {}
+    assert [id for id in ("acme/api#7", "acme/api#9", "acme/api#10") if extraction.facts(record=id)] == ["acme/api#10"]
 
 
 # -- what a record reads as
@@ -531,7 +569,7 @@ def test_a_repository_no_longer_read_is_forgotten_not_removed_and_one_bound_late
 def test_a_renamed_repository_keeps_the_files_spelling_in_ids_and_keys(acme: StandIn) -> None:
     connector = make(acme, github_source(["acme/web"]))
     [record] = every_page(connector).records
-    assert record.id == "acme/web#2" and record.keys == {"github_repos": ["acme/web"]}
+    assert record.id == "acme/web#2" and record.keys["github_repos"] == ["acme/web"]
     assert record.fields["name_with_owner"] == "acme/web-app" and "web-app" in record.url
     assert connector.get("acme/web#2").body.startswith("Repository: acme/web\nPull request: #2 Dark mode\n")
 
@@ -851,7 +889,7 @@ def test_pull_requests_gives_the_last_thirty_days_the_latest_first_without_a_bot
                                                       params={"repo": "acme/api"}))
     assert "Fixes the retry" not in reply and "Acme is waiting" not in reply
     for query in (REPOSITORY, LIST_PULLS, LIST_ISSUES):  # a repository's description alone, never a body
-        assert "body" not in query and "comments" not in query and "review" not in query
+        assert "body" not in query and "comments" not in query and "reviews(" not in query
     assert "description" in REPOSITORY and "description" not in LIST_PULLS + LIST_ISSUES
     assert [r.id for r in make(acme, github_source(["acme/api"], bots="include")).ask(
         "pull_requests", {"repo": "acme/api"}).records] == ["acme/api#7", "acme/api#8", "acme/api#10", "acme/api#11"]
