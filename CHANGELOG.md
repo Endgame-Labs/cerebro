@@ -2,7 +2,7 @@
 
 What changed in each release, newest first.
 
-## 0.1.8 (unreleased)
+## 0.1.8
 
 - **Cerebro needs a Fireworks key and a Typesafe key, whatever models you pick.** `cerebro init --provider` now runs every job on one provider: `anthropic` or `openai` on one API key, or `fireworks`, the default, as `cerebro init team-wiki --provider anthropic --timezone UTC`. Extraction now runs on Anthropic too, and decisions on Anthropic or OpenAI.
 - **A Claude or ChatGPT plan cannot run Cerebro.** `--provider claude-code` or `--provider codex` runs each model call through the `claude` or `codex` program, signed in on your plan, with no key. `cerebro status` prints a `plan` line while the program is missing, not signed in, or signed in with an API key, as `plan      /opt/homebrew/bin/claude is not signed in: run claude, then /login, once. Use the sign-in of the plan you want Cerebro to spend`. Daily caps still count dollars, at what the same tokens cost on that model's API, and those dollars show labelled `(included in plan)`, as `ran       things/article on things/mast: wrote articles/things/mast.md, $0.0160 (included in plan)`.
