@@ -86,8 +86,7 @@ class FakeOrg:
 
     def __init__(self, rows: dict[str, list[dict[str, Any]]], page_size: int = 2000):
         self.rows = {object: [dict(r, IsDeleted=False) for r in list_] for object, list_ in rows.items()}
-        self.rows.setdefault("Organization", [{"Id": "00D000000000001AAA", "DefaultCurrencyIsoCode": "USD",
-                                               "IsDeleted": False}])
+        self.features: dict[str, Any] = {"multiCurrency": False, "defaultCurrencyIsoCode": "USD"}  # connect/organization
         self.page_size = page_size
         self.requests: list[httpx.Request] = []
         self.queries: list[str] = []
@@ -230,14 +229,18 @@ class FakeOrg:
             return httpx.Response(200, json={"user_id": ME})
         if path.startswith(f"/services/data/v{VERSION}/query/"):
             return httpx.Response(200, json=self.page(self.locators.pop(path.rsplit("/", 1)[1])))
-        if path not in (f"/services/data/v{VERSION}/query", f"/services/data/v{VERSION}/queryAll"):
+        connect = path == f"/services/data/v{VERSION}/connect/organization"
+        if not connect and path not in (f"/services/data/v{VERSION}/query", f"/services/data/v{VERSION}/queryAll"):
             return httpx.Response(404, json=[{"errorCode": "NOT_FOUND", "message": path}])
-        soql = parse_qs(urlsplit(str(request.url)).query)["q"][0]
-        self.queries.append(soql)
-        refused = self.refuse(soql)
+        soql = path if connect else parse_qs(urlsplit(str(request.url)).query)["q"][0]
+        if not connect:
+            self.queries.append(soql)
+        refused = self.refuse(soql)  # handed the path, for connect/organization
         if refused:
             status, code, message = refused
             return httpx.Response(status, json=[{"errorCode": code, "message": message}] if code else None)
+        if connect:
+            return httpx.Response(200, json={"features": self.features})
         fields, object, where = self.parse(soql)
         if object == "EmailMessage" and self.no_email:
             return httpx.Response(400, json=[{"errorCode": "INVALID_TYPE", "message": "not supported"}])
@@ -971,26 +974,31 @@ def test_an_opportunities_setting_that_does_not_read_is_refused_with_one_line(or
 
 def test_an_org_with_one_currency_labels_each_deal_with_the_currency_it_names_and_says_nothing(org: FakeOrg) -> None:
     org.refuse = lambda soql: ((400, "INVALID_FIELD", "No such column 'CurrencyIsoCode' on entity 'Opportunity'.")
-                               if "CurrencyIsoCode" in soql and "Organization" not in soql else None)
-    org.rows["Organization"][0]["DefaultCurrencyIsoCode"] = "EUR"
+                               if "CurrencyIsoCode" in soql else None)
+    org.features["defaultCurrencyIsoCode"] = "EUR"
     serving = make(org)  # no default_currency set: it would say USD
     listed = every_page(serving)
     assert {r.fields["currency"] for r in listed.records if r.id.startswith("006")} == {"EUR"}
     assert listed.notices == []
-    org.rows["Organization"][0]["DefaultCurrencyIsoCode"] = "GBP"  # the org changes its currency
+    org.features["defaultCurrencyIsoCode"] = "GBP"  # the org changes its currency
     again = every_page(serving, listed.cursor)  # the next pass of the same serve asks again
     assert {r.fields["currency"] for r in again.records if r.id.startswith("006")} == {"GBP"}
+    named = every_page(make(org, source=salesforce_source(opportunities={"default_currency": "JPY"})))
+    assert {r.fields["currency"] for r in named.records if r.id.startswith("006")} == {"GBP"} and not named.notices
     org.refuse = lambda soql: None  # the org takes on more currencies: each deal names its own
     third = every_page(serving, again.cursor)
     assert {r.fields["currency"] for r in third.records if r.id.startswith("006")} == {"USD"} and not third.notices
 
 
-def test_an_org_that_refuses_to_name_its_currency_says_so_until_default_currency_is_set(org: FakeOrg) -> None:
-    org.refuse = lambda soql: ((400, "INVALID_FIELD", "No such column 'CurrencyIsoCode' on entity 'Opportunity'.")
-                               if "CurrencyIsoCode" in soql else None)
+@pytest.mark.parametrize(("status", "code", "said"), [(403, "INSUFFICIENT_ACCESS", "refused to name"),
+                                                      (404, "NOT_FOUND", "did not say")])
+def test_an_org_that_does_not_say_its_currency_says_so_until_default_currency_is_set(
+        org: FakeOrg, status: int, code: str, said: str) -> None:
+    org.refuse = lambda asked: ((400, "INVALID_FIELD", "No such column 'CurrencyIsoCode' on entity 'Opportunity'.")
+                                if "CurrencyIsoCode" in asked else (status, code, "no") if "connect" in asked else None)
     unset = every_page(make(org))
     assert {r.fields["currency"] for r in unset.records if r.id.startswith("006")} == {"USD"}
-    assert unset.notices == [("the org refused to name its currency (INVALID_FIELD), so every deal is labelled USD: "
+    assert unset.notices == [(f"the org {said} its currency ({code}), so every deal is labelled USD: "
                               "if it uses another, set opportunities.default_currency in sources/crm.yaml")]
     named = every_page(make(org, source=salesforce_source(opportunities={"default_currency": "EUR"})))
     assert {r.fields["currency"] for r in named.records if r.id.startswith("006")} == {"EUR"} and not named.notices
