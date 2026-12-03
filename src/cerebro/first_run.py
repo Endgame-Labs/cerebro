@@ -1258,8 +1258,9 @@ def waiting_line(pile: Pile, chosen: bool = False) -> str:
     with no other way to show the list again once it was `chosen` on and nothing approved."""
     agents = list(dict.fromkeys(row.agent for listed in pile.lists for row in listed.rows))
     flags = " ".join(f"--accept-from agents/{agent}.md" for agent in agents)
-    return (f"the first run's list: {_n(pile.waiting(), 'admit proposal')} awaiting review, and nothing is written or "
-            f"compiled until they are decided: decide with cerebro review {flags}"
+    articles = len({row.path for row in pile.rows()})  # proposals that share a path are one article
+    return (f"the first run's list: {_n(pile.waiting(), 'admit proposal')} for {_n(articles, 'article')} awaiting "
+            f"review, and nothing is written or compiled until they are decided: decide with cerebro review {flags}"
             + ("" if chosen else ", or run cerebro serve --once at a terminal, or run cerebro serve --once "
                                  "--approve-suggested"))
 

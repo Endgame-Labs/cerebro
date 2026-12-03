@@ -328,7 +328,7 @@ def test_a_new_gtm_workspaces_first_serve_once_off_a_terminal_prints_the_list_wr
     waits = run("serve", "--once", "--workspace", str(root))
     assert waits.exit_code == 2, waits.output
     assert "Working set proposal" in waits.output and "    [ ] Acme Corp  accounts" in waits.output.splitlines()
-    assert waits.output.splitlines()[-1].startswith("waiting   the first run's list: 1 admit proposal awaiting review")
+    assert waits.output.splitlines()[-1].startswith("waiting   the first run's list: 1 admit proposal for 1 article awaiting review")
     with cli.open_workspace(root) as workspace:
         assert not any(workspace.store.query(c) for c in workspace.store.collections())  # no article written or admitted
         waiting = workspace.review()

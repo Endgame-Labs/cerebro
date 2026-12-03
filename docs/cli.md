@@ -104,9 +104,11 @@ questions:
 
 ```text
 $ cerebro eval atlas.yaml --no-model
-atlas: questions, 2 cases, judge none: rules alone, score 1.00
+atlas: questions, 2 cases, judge none: rules alone, score 1.00, 2 of 2 passed every check
 evaluation: 0 decision calls, 0 input and 0 output tokens, $0.0000, 0.0s
 ```
+
+Read `passed every check` first. It counts the questions whose answer met every check. The `score` is the share of checks each question passed, averaged over the questions, so an easy check such as `article` counts as much as `judge` there.
 
 Cerebro reads the suite's path from the folder you run the command in, not from the workspace. From another folder, give the suite's full path along with `--workspace`:
 

@@ -13,9 +13,9 @@ names it.
 An agent never reads text it wrote: a query returns front matter, never an article's text, an article comes
 without the parts its reader wrote, and the article the run writes without those of any writer of the run.
 
-Preload loads the entries in the order the file lists them, facts newest first, each item once, in the first entry
-that names it, and stops at the first item that does not fit in half the run's token budget. A first entry then
-says what was left out, as counts, with the paths and records to look it up by.
+Preload loads the entries in the order the file lists them, facts newest first or as `matching` ranks them, each
+item once, in the first entry that names it, and stops at the first item that does not fit in half the run's token
+budget. A first entry then says what was left out, as counts, with the paths and records to look it up by.
 
 `script` runs its file, found by its real path inside the workspace's folder, through the process starter the caller
 hands in, with an environment of `PATH` and the workspace's folder alone, a time limit and a size limit.
@@ -216,8 +216,8 @@ def left_key(line: EvidenceLine) -> str:
 # -- preload, render and the digest
 
 LEFT_OUT = "What was left out"
-INTRO = ("Your evidence loads in the order your agent file lists it, facts newest first, and stops at half this run's "
-         "token budget. This was left out:")
+INTRO = ("Your evidence loads in the order your agent file lists it, facts newest first, or best match first on a line "
+         "with matching, and stops at half this run's token budget. This was left out:")
 HINT = ("When a claim needs something left out, look it up narrowly: read an article by its path, or query with a filter, "
         "such as the facts of one record.")
 NONE = f"None of this entry loaded: see {LEFT_OUT} above."
