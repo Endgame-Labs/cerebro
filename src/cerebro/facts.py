@@ -1285,13 +1285,17 @@ class FactoidExtraction(Extraction):
         return found if limit is None else found[:limit]
 
     def counts(self) -> Counter[tuple[str, str, str, str]]:
-        """Read in one query of Factoid's store, not a fact at a time, each kind from the class name Factoid stored."""
+        """Read in one query of Factoid's store, not a fact at a time. A kind is named as `_kind` names it: by the
+        workspace's class stored under that name, else by the stored name."""
+        from factoid.runtime import stored_name
+
+        named = {stored_name(k): kind_name(k) for k in self.classes}
         rows = self.app.store.query(
             "select d.uri, f.class, f.status, count(*) as n from facts f join documents d on d.id = f.document_id "
             f"where f.status in ({', '.join('?' * len(LIVE))}) group by d.uri, f.class, f.status", LIVE)
         held: Counter[tuple[str, str, str, str]] = Counter()
         for row in rows:
-            held[(*_origin_of(row["uri"]), _snake(row["class"]), row["status"])] += row["n"]
+            held[(*_origin_of(row["uri"]), named.get(row["class"]) or _snake(row["class"]), row["status"])] += row["n"]
         return held
 
     def _documents(self, source: str | None, record: str) -> list[str] | None:

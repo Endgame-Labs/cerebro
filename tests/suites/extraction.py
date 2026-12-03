@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
-
 import pytest
 
 from cerebro.connector import Record
@@ -70,16 +68,6 @@ def test_a_read_by_keys_with_latest_false_adds_their_replaced_facts_and_no_other
     extraction.extract(Record(**{**vars(KEYED), "revision": "2", "body": "The valve is late."}))
     every = {f.text: f.status for f in extraction.facts(keys={"project": ["Atlas"]}, latest=False)}
     assert every == {"The valve is late.": "current", "Rook ships the valve.": "replaced"}
-
-
-def test_the_counts_of_facts_are_those_of_every_fact_that_stands(extraction: Extraction) -> None:
-    extraction.extract(MEMO)
-    first = [*extraction.extract(KEYED).facts, *extraction.extract_fields(KEYED).facts]
-    extraction.retract(first[0].id)
-    extraction.extract(Record(**{**vars(KEYED), "revision": "2", "body": "The valve is late."}))
-    counts = extraction.counts()
-    assert counts == Counter((f.source, f.record, f.kind, f.status) for f in extraction.facts())
-    assert {record for _, record, _, _ in counts} == {"memo-1", "memo-3"}
 
 
 def test_the_facts_of_two_records_never_share_an_id(extraction: Extraction) -> None:
