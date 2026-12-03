@@ -34,6 +34,7 @@ import os
 import re
 import sys
 import tempfile
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +43,7 @@ from _paths import ran_lines
 from cerebro.app import Cerebro
 from cerebro.article import Identity
 from cerebro.caller import Caller
+from cerebro.clock import stamp
 
 YOU, NAME = "you@ourco.example", "Robin Vale"
 MAX_PASSES = 4
@@ -61,15 +63,22 @@ select:
 """
 ACCOUNTS = [  # id, name, industry
     ("A-1", "Harrow Mills", "textiles"), ("A-2", "Quillon Labs", "biotech"), ("A-3", "Ostrava Freight", "freight")]
+
+
+def day(days: int) -> str:
+    """The day `days` from today, so a deal's close date stays where it is meant to fall whenever this runs."""
+    return str(date.today() + timedelta(days=days))
+
+
 DEALS = [  # id, name, stage, amount, close date, owner, closed, account
-    ["D-1", "Harrow Mills renewal", "Negotiation", "48000", "2026-12-12", "Mara Okafor", "false", "A-1"],
-    ["D-2", "Harrow Mills expansion", "Discovery", "91000", "2027-02-20", "Mara Okafor", "false", "A-1"],
-    ["D-3", "Quillon Labs pilot", "Proposal", "15500", "2026-12-03", "Teo Lind", "false", "A-2"],
-    ["D-4", "Quillon Labs platform", "Closed Won", "120000", "2026-10-30", "Teo Lind", "true", "A-2"],
-    ["D-5", "Ostrava Freight rollout", "Qualification", "64000", "2027-01-15", "Ines Barros", "false", "A-3"],
+    ["D-1", "Harrow Mills renewal", "Negotiation", "48000", day(9), "Mara Okafor", "false", "A-1"],
+    ["D-2", "Harrow Mills expansion", "Discovery", "91000", day(79), "Mara Okafor", "false", "A-1"],
+    ["D-3", "Quillon Labs pilot", "Proposal", "15500", day(7), "Teo Lind", "false", "A-2"],
+    ["D-4", "Quillon Labs platform", "Closed Won", "120000", day(-34), "Teo Lind", "true", "A-2"],
+    ["D-5", "Ostrava Freight rollout", "Qualification", "64000", day(43), "Ines Barros", "false", "A-3"],
 ]
 SET = ("stage", "amount", "close_date", "owner", "is_closed")  # what the opportunities agent sets
-CHANGES = [("D-1", "stage", "Verbal commit"), ("D-3", "close_date", "2027-01-08")]
+CHANGES = [("D-1", "stage", "Verbal commit"), ("D-3", "close_date", day(36))]
 EMPTIED = ("D-5", "owner")
 
 
@@ -117,10 +126,10 @@ def admit(workspace: Cerebro) -> None:
     you = Caller("you", "person")
     for id, name, _ in ACCOUNTS:
         workspace.store.create(Identity(account_path(id), "accounts", name, {"crm_id": [id]}, "active", you,
-                                        "2026-11-01T00:00:00Z", "a made-up account"))
+                                        stamp(datetime.now(UTC)), "a made-up account"))
     for row in DEALS:
         workspace.store.create(Identity(deal_path(row), "opportunities", row[1], {"crm_id": [row[0]]}, "active", you,
-                                        "2026-11-01T00:00:00Z", "a made-up deal"))
+                                        stamp(datetime.now(UTC)), "a made-up deal"))
 
 
 def stand_in(root: Path) -> Cerebro:
