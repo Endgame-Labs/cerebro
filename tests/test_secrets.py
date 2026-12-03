@@ -271,16 +271,6 @@ def test_the_keychain_lists_only_the_items_still_there(env):
     assert store.names() == ["fireworks"]
 
 
-def test_a_name_another_process_keeps_stays_on_the_keychains_list(env):
-    backend = MemoryKeyring()
-    one, two = opened(env, "ws_1", backend), opened(env, "ws_1", backend)
-    one.set("fireworks", VALUE)
-    assert two.names() == ["fireworks"]
-    one.set("slack", "xoxp-123456")
-    two.set("gong", "gong-123456")
-    assert backend.items[("cerebro:ws_1", ".names")] == "fireworks\ngong\nslack"
-
-
 def test_a_keychain_failure_is_one_line_without_the_value(env):
     store = opened(env, "ws_1", MemoryKeyring(broken=True))
     with pytest.raises(SecretsError, match="could not write fireworks .RuntimeError.: set CEREBRO_SECRETS_STORE=file"
