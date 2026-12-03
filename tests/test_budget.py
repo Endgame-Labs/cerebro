@@ -65,13 +65,14 @@ def test_past_its_cap_a_layer_stops_and_the_other_carries_on(store: Store) -> No
 
 def test_a_day_ends_at_midnight_in_the_workspaces_zone(tmp_path: Path) -> None:
     """Spend a minute before midnight in Los Angeles counts toward that day, whose cap holds until midnight there, and
-    spend at midnight toward the next, though both fall on one UTC day."""
+    spend at midnight toward the next, though both fall on one UTC day, as a command that starts on the next day
+    reads it too."""
     from cerebro import Cerebro
 
     (tmp_path / "settings.yaml").write_text("timezone: America/Los_Angeles\nbudget: { compilation_daily_usd: 1 }\n")
     before = datetime(2026, 11, 18, 7, 59, tzinfo=UTC)  # 23:59 PST on the 17th
     midnight = before + timedelta(minutes=1)
-    with Cerebro(tmp_path, store=MemoryStore(), trusted=True) as workspace:
+    with Cerebro(tmp_path, trusted=True) as workspace:
         ledger = workspace.ledger
         ledger.record("compilation", before, GLM, DOLLAR_ON_GLM)
         with pytest.raises(BudgetSpent, match="on 2026-11-17 .*wait for 00:00 PST"):
@@ -80,6 +81,9 @@ def test_a_day_ends_at_midnight_in_the_workspaces_zone(tmp_path: Path) -> None:
         ledger.record("compilation", midnight, GLM, DOLLAR_ON_GLM)
         assert ledger.spent(before) == pytest.approx(1, abs=1e-5)
         assert ledger.spent(midnight + timedelta(hours=23)) == pytest.approx(1, abs=1e-5)
+        later = Ledger(workspace.store, Caps(compilation=1), zone=ledger.zone)
+        with pytest.raises(BudgetSpent, match="on 2026-11-18 "):
+            later.check("compilation", midnight + timedelta(hours=23))
 
 
 @pytest.mark.parametrize("reads", ["serve's wake", "an mcp call"])

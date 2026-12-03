@@ -462,9 +462,10 @@ class Store:
         raise NotImplementedError
 
     def rows(self, log: str, where: dict[str, Any] | None = None, *, since: int = 0,
-             limit: int | None = None) -> list[LogRow]:
-        """The rows of a log after `since`, oldest first, whose fields equal every value in `where`. A row never
-        appears at or below a seq already returned, so the ledger reads on from the last seq it read."""
+             limit: int | None = None, at_from: str = "") -> list[LogRow]:
+        """The rows of a log after `since`, oldest first, whose fields equal every value in `where`, and with
+        `at_from`, whose `at` is that UTC text or later, as text sorts. A row never appears at or below a seq already
+        returned, so the ledger reads on from the last seq it read."""
         raise NotImplementedError
 
     def latest(self, log: str, key: str = "id", where: dict[str, Any] | None = None) -> list[LogRow]:
@@ -1296,13 +1297,15 @@ class SQLiteStore(Store):
         return LogRow(log, seq or 0, data)
 
     def rows(self, log: str, where: dict[str, Any] | None = None, *, since: int = 0,
-             limit: int | None = None) -> list[LogRow]:
+             limit: int | None = None, at_from: str = "") -> list[LogRow]:
         found: list[LogRow] = []
         if limit is not None and limit <= 0:
             return found
+        sql, params = "select seq, body from logs where log = ? and seq > ?", (log, since)
+        if at_from:
+            sql, params = sql + " and json_extract(body, '$.at') >= ?", (*params, at_from)
         with self._lock:
-            for seq, body in self.db.execute("select seq, body from logs where log = ? and seq > ? order by seq",
-                                             (log, since)):
+            for seq, body in self.db.execute(sql + " order by seq", params):
                 data = json.loads(body)
                 if all(compares(data.get(k), "=", v) for k, v in (where or {}).items()):
                     found.append(LogRow(log, seq, data))
