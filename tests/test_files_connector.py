@@ -141,6 +141,8 @@ def test_frontmatter_gives_each_text_value_as_a_key_and_none_of_it_is_content() 
     assert header_lines(note) == {"date": ["2026-11-02"], "name": ["tdd"], "tags": ["Apollo", "Vega"],
                                   "topic": ["Apollo"]}
     assert content(note) == "# Weekly\n\nWe met."
+    prose = "---\nWe met on Friday.\n---\nTopic: Apollo\n"  # no map, so no frontmatter: it all stays text
+    assert header_lines(prose) == {} and content(prose) == prose.strip()
 
 
 def test_frontmatter_that_does_not_read_gives_no_keys_and_a_notice_names_the_file(root: Path) -> None:
@@ -149,7 +151,8 @@ def test_frontmatter_that_does_not_read_gives_no_keys_and_a_notice_names_the_fil
     assert "notes/bad.md: the frontmatter does not read as YAML (line 3: could not find expected ':'), so the " \
            "record has no keys from it" in connector.list().notices
     record = connector.get("notes/bad.md")
-    assert (record.keys, record.body) == ({"topic": ["Vega"], "file": ["notes/bad.md"]}, "We met.")
+    assert (record.keys, record.body) == ({"file": ["notes/bad.md"]},
+                                          "---\ntopic: Apollo\nowner\n---\nTopic: Vega\n\nWe met.")
 
 
 def test_the_window_lists_by_each_notes_own_date_and_one_that_ages_out_is_forgotten(root: Path) -> None:
@@ -892,9 +895,9 @@ def test_a_stored_value_wrapped_in_a_header_or_written_as_its_word_is_masked_bef
     for value in (token, phrase):
         low = value.lower()
         assert not [low[i:i + 6] for i in range(len(low) - 5) if low[i:i + 6] in seen.lower().replace("_", " ")]
-    # a frontmatter line that holds a stored value is left out before the block is read
+    # a frontmatter line that holds a stored value is left out before the block is read: here that leaves no map
     assert records["notes/a.md"].keys == {"file": ["notes/a.md"]}
-    assert records["notes/a.md"].body == "The deploy moved."
+    assert records["notes/a.md"].body == "---\ntitle: Deploy key [secret]\n---\nThe deploy moved."
     assert records["notes/b.md"].keys == {"title": ["Door"], "file": ["notes/b.md"]}
     assert records["notes/b.md"].body == "The door moved." and not connector.list().notices
     assert connector.get("notes/d.md").keys == {"owner": ["Ada Park"], "file": ["notes/d.md"]}

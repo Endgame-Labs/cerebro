@@ -8,7 +8,7 @@ time. Its keys are its frontmatter's and its header lines', each under its own w
 entry's `identity:` keys, and its `{path}` under `file`, a row's its file's: an article with one of them reads its
 facts. Frontmatter is the YAML between a first line `---` and the next `---` line, every value as written: a key
 whose value is text, or a list of text, gives its values, and any other key gives none, and frontmatter that does
-not read gives no keys, with a notice. Header lines are plain `Word: value` lines, such as `Topic: Apollo`, at the
+not read as a map gives no keys and stays in the text, with a notice when it is no YAML. Header lines are plain `Word: value` lines, such as `Topic: Apollo`, at the
 top or after a title heading or the frontmatter, up to a blank line or any other line, and a line whose word is bold
 or italic is text. Its body is the file's text without its frontmatter and header lines, since they give its time
 and keys and say nothing of their own: a fact is never made of them. A record moves when its file moves.
@@ -144,8 +144,9 @@ def _files(source: SourceFile) -> dict[str, str]:
 
 
 def _frontmatter(lines: list[str], masked: bool) -> tuple[int, Any, str]:
-    """How many lines a note's frontmatter takes, its two `---` lines with it: none unless its first line is `---`
-    and a later one closes it. Then what it holds, read as YAML with every value as written, or why it does not read.
+    """How many lines a note's frontmatter takes, its two `---` lines with it: none unless its first line is `---`, a
+    later one closes it, and what is between reads as a YAML map. Then that map, every value as written, or why the
+    block does not read as YAML.
     In a `masked` text, a line that holds a stored value is left out, so the mask is never a key and never breaks it."""
     if lines[0].strip() != "---":
         return 0, None, ""
@@ -154,11 +155,12 @@ def _frontmatter(lines: list[str], masked: bool) -> tuple[int, Any, str]:
         return 0, None, ""
     try:
         read = ("" if masked and MARK in line else line for line in lines[1:end])
-        return end + 1, yaml.load("\n".join(read), Loader=yaml.BaseLoader), ""
+        data = yaml.load("\n".join(read), Loader=yaml.BaseLoader)
     except yaml.YAMLError as error:
         mark = getattr(error, "problem_mark", None)
         problem = getattr(error, "problem", None) or "it does not parse"
-        return end + 1, None, f"line {mark.line + 2}: {problem}" if mark is not None else problem
+        return 0, None, f"line {mark.line + 2}: {problem}" if mark is not None else problem
+    return (end + 1, data, "") if isinstance(data, dict) else (0, None, "")
 
 
 def _header(text: str, masked: bool = False) -> tuple[dict[str, list[str]], list[int], int, str]:
@@ -169,7 +171,7 @@ def _header(text: str, masked: bool = False) -> tuple[dict[str, list[str]], list
     found: dict[str, list[str]] = {}
     lines = text.split("\n")
     front, data, problem = _frontmatter(lines, masked)
-    for word, value in (data.items() if isinstance(data, dict) else ()):
+    for word, value in (data or {}).items():
         values = value if isinstance(value, list) else [value]
         if all(isinstance(v, str) for v in values):
             found.setdefault(_word(word), []).extend(v.strip() for v in values if v.strip())

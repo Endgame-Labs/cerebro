@@ -84,7 +84,7 @@ tags: [testing, workflow]
 Write a failing test, then the code that makes it pass.
 ```
 
-This file gives the keys `name: tdd`, `description` and two `tags`. Each top-level key whose value is text gives one key, and a list of text gives one key for each item. Values stay as written, so `2026-11-18` and `yes` stay text. A key whose value is a map, or a list of maps, gives no key. If the frontmatter does not read as YAML, the file gives no keys from it, and `cerebro sources check` names the file and the line at fault.
+This file gives the keys `name: tdd`, `description` and two `tags`. Each top-level key whose value is text gives one key, and a list of text gives one key for each item. Values stay as written, so `2026-11-18` and `yes` stay text. A key whose value is a map, or a list of maps, gives no key. If the frontmatter does not read as YAML, the file gives no keys from it and its lines stay in the text, and `cerebro sources check` names the file and the line at fault.
 
 ## Connect a service
 
