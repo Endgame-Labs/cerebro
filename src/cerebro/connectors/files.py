@@ -24,7 +24,7 @@ never run.
 Only text and markdown are read, and any file at all for an entry with `rows`. A file of another type, a file read
 whole that is over the size cap, which a file read by rows has not, and a link that points outside the folder its
 glob searches are skipped with a notice that names them. A hidden file or folder, one whose name starts with a dot,
-does not count as a file. An id given to `get` is looked up among the files the globs match, so it can never reach
+is matched only by a part of the glob that starts with a dot, and one a wildcard passes over is named in a notice. An id given to `get` is looked up among the files the globs match, so it can never reach
 outside them.
 
 The connector keeps no copy of a file's text. A listing's cursor carries what it needs to know a file changed,
@@ -241,18 +241,26 @@ def _stamp(when: datetime) -> str:
     return when.isoformat().replace("+00:00", "Z")
 
 
-def _segments_match(pattern: list[str], name: list[str]) -> bool:
-    """Whether a path's segments match a glob's, where `**` stands for any number of segments. Runs of `**`
-    collapse, and each pair of places is tried once, so it takes time in proportion to their product."""
+def _segments_match(pattern: list[str], name: list[str], *, within: bool = False, hidden: bool = False) -> bool:
+    """Whether a path's segments match a glob's, where `**` stands for any number of segments, and a name that
+    starts with a dot only a segment that does, unless `hidden`. With `within`, whether a path under the folder
+    `name` could. Runs of `**` collapse, and each pair of places is tried once, so it takes time in proportion to
+    their product."""
     pattern = [p for n, p in enumerate(pattern) if not (p == "**" and n and pattern[n - 1] == "**")]
+
+    def reaches(part: str, segment: str) -> bool:
+        return hidden or not part.startswith(".") or segment.startswith(".")
 
     @functools.cache
     def match(i: int, j: int) -> bool:
+        if within and j == len(name):
+            return i < len(pattern)
         if i == len(pattern):
             return j == len(name)
         if pattern[i] == "**":
-            return match(i + 1, j) or (j < len(name) and match(i, j + 1))
-        return j < len(name) and fnmatch.fnmatchcase(name[j], pattern[i]) and match(i + 1, j + 1)
+            return match(i + 1, j) or (j < len(name) and reaches(name[j], "") and match(i, j + 1))
+        return (j < len(name) and reaches(name[j], pattern[i]) and fnmatch.fnmatchcase(name[j], pattern[i])
+                and match(i + 1, j + 1))
 
     return match(0, 0)
 
@@ -829,16 +837,21 @@ class FilesConnector(Connector):
             self._missing.append(self._path(base))
             return []
         folder = base.resolve()
-        found, any_file, matched = [], False, False
+        found, any_file, matched, hidden = [], False, False, []
         for here, dirs, names in os.walk(base, followlinks=False):
-            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+            at = Path(here).relative_to(base).parts
+            for name in [d for d in dirs if d.startswith(".") and not _segments_match(pattern, [*at, d], within=True)]:
+                dirs.remove(name)
+                if _segments_match(pattern, [*at, name], within=True, hidden=True):
+                    hidden.append(self._path(Path(os.path.normpath(Path(here, name)))))
+            dirs.sort()
             for name in sorted(names):
-                if name.startswith("."):
+                any_file = any_file or not name.startswith(".")
+                if not _segments_match(pattern, [*at, name]):
+                    if name.startswith(".") and _segments_match(pattern, [*at, name], hidden=True):
+                        hidden.append(self._path(Path(os.path.normpath(Path(here, name)))))
                     continue
-                any_file = True
                 file = Path(here, name)
-                if not _segments_match(pattern, file.relative_to(base).as_posix().split("/")):
-                    continue
                 matched = True
                 path = self._path(Path(os.path.normpath(file)))
                 try:
@@ -848,7 +861,8 @@ class FilesConnector(Connector):
                     continue
                 if "\n" in name or "\r" in name:
                     said.line(f"{path!r}: a file name with a line break, not read: rename it")
-                elif not _inside(folder, real) or any(p.startswith(".") for p in real.relative_to(folder).parts):
+                elif not _inside(folder, real) or (real.relative_to(folder).parts != (*at, name)
+                                                   and any(p.startswith(".") for p in real.relative_to(folder).parts)):
                     said.line(f"{path}: a link that points outside {self._path(folder)}, not read")
                 elif size < 0:
                     continue
@@ -862,6 +876,9 @@ class FilesConnector(Connector):
                                        path, entry, index))
         if any_file and not matched:
             said.line(f"select[{index}]: glob {entry.glob} matched no files")
+        if hidden:
+            said.line(f"select[{index}]: glob {entry.glob} skipped {_named([(p, None) for p in sorted(hidden)])}: a * never matches a name "
+                      "that starts with a dot, so name one in the glob to read it")
         return found
 
     def _files(self, said: _Said) -> list[_File]:
