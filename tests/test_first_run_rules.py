@@ -83,28 +83,35 @@ def test_a_curator_is_asked_with_nothing_held_when_a_source_answers_questions(tm
     assert "members/curator" in script.ran
 
 
-def test_a_long_listing_at_discovery_off_a_terminal_says_how_far_it_is_under_discoverys_own_stage(
-        tmp_path: Path) -> None:
+def test_a_long_listing_at_discovery_off_a_terminal_says_how_far_it_is_once_a_minute_and_no_other_line_of_the_pass(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from test_first_run_structure import NOW, RECORDS, Source
     from test_runner import Hands
 
-    from cerebro import Cerebro
+    from cerebro import Cerebro, runner
     from cerebro.fakes import FakeExtraction
 
     hands = Hands(NOW)
 
     class Slow(Source):
         def list(self, since: str | None = None):  # type: ignore[no-untyped-def]
-            hands.move(minutes=1)
+            hands.move(seconds=30)
             return super().list(since)
 
+    extract_all = runner._extract_all
+
+    def failing(workspace, sources, result, compiles):  # type: ignore[no-untyped-def]
+        result.tell("failed    sources/src/T1: unread")  # a pass's line that discovery says itself, masked
+        return extract_all(workspace, sources, result, compiles)
+    monkeypatch.setattr(runner, "_extract_all", failing)
     said: list[str] = []
     script = Script({"things/curator": [], "parts/curator": []})
     with Cerebro(lay_out_workspace(tmp_path), agent_run=script, extraction=FakeExtraction(), clock=hands,
-                 connectors=[Slow("src", list(RECORDS), page_size=2)]) as workspace:
+                 connectors=[Slow("src", list(RECORDS), page_size=1)]) as workspace:
         script.store = workspace.store
         run(workspace, choose=None, say=said.append)
     assert said[0].startswith("stage     discover: listing the sources")
+    # one line a minute, and the pass's failed line, which discovery says itself, is not said between
     assert said[1:3] == ["list      sources/src: 2 records listed so far", "listed    src: 4 records"]
 
 

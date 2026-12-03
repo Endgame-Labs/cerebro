@@ -761,9 +761,9 @@ def _discover(workspace: Cerebro, session: dict[str, Any], tell: Callable[[str],
         tell("stage     discover: listing the sources, then each curator in proposal mode: no record from a source is "
              "read into facts, and nothing is written or compiled until you decide")
         _emit(workspace, "read", "start")
-        # discovery says its own stage, so of the pass's lines those under a stage are said: how far a listing is
+        # discovery says its own stages and failures, masked, so of the pass's lines only a listing's progress is said
         result = run_pass(workspace, agents=False, on=_heard(workspace),
-                          say=lambda line: None if line.startswith("stage ") else tell(line))
+                          say=lambda line: tell(line) if line.startswith("list ") else None)
         _emit(workspace, "read", "end", total=sum(result.listed.values()))
         for name, listed in result.listed.items():
             tell(f"listed    {name}: {_n(listed, 'record')}")
