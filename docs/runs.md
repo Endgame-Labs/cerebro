@@ -192,7 +192,7 @@ cerebro compile --article projects/atlas --approve-overage
 
 `find`, `read` and `query` keep working past every cap, except a search of the facts. That search costs a few tokens, counted as extraction. Past the extraction cap, `query` with `matching` and no `from` searches articles alone. A `query` with `from: facts` and `matching`, or a `read` with `matching`, is refused until midnight.
 
-`cerebro status` shows the day so far. Decision model calls cost money and count toward the job that asks them, shown as `decisions`:
+`cerebro status` shows the day so far. Decision model calls count toward the job that asks them. Those to Typesafe, or to Rune on Fireworks, also show as `decisions`:
 
 ```text
 spent     today $0.007: extraction $0.003 of $25.00 (decisions $0.001), compilation $0.004 of $25.00. Daily budgets reset at 00:00 UTC.
