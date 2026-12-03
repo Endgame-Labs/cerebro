@@ -63,7 +63,7 @@ def _real(path: object) -> str | None:
         full = os.path.realpath(os.fsdecode(path))  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return None
-    if full.startswith(_PYTHON):
+    if full.startswith(_PYTHON) and "__pycache__" in full[len(_PYTHON):].split(os.sep):
         return None
     return next((real for real in _REAL if full == real or full.startswith(real + os.sep)), None)
 

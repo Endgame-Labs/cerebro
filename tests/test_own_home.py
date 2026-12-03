@@ -39,10 +39,10 @@ def test_a_write_under_the_persons_own_config_folder_is_refused_before_it_lands(
 
 def test_python_writing_its_own_bytecode_under_the_persons_folder_fails_no_test(monkeypatch: pytest.MonkeyPatch) -> None:
     install = os.path.realpath(sys.base_prefix)
-    monkeypatch.setattr(conftest, "_REAL", [os.path.dirname(install)])  # as uv keeps its Python under ~/.local
+    monkeypatch.setattr(conftest, "_REAL", [install])  # as uv keeps its Python under ~/.local
     conftest._guard("open", (os.path.join(install, "lib", "__pycache__", "dump.pyc.1"), "wb", os.O_WRONLY))
     with pytest.raises(PermissionError):
-        conftest._guard("open", (os.path.join(os.path.dirname(install), "other", "file"), "w", os.O_WRONLY))
+        conftest._guard("open", (os.path.join(install, "other", "file"), "w", os.O_WRONLY))
     conftest._reached.clear()
 
 
