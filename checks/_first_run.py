@@ -1,6 +1,6 @@
 """How a live check approves a first run's lists: the list printed as `--plain` shows it, then what it ticks, as
-`--yes` takes it. The first list is kept in `FIRST`, so a check fails in one line when it ticked nothing, and says
-how many people and calls sit under the right account."""
+`--approve-suggested` takes it. The first list is kept in `FIRST`, so a check fails in one line when it ticked
+nothing, and says how many people and calls sit under the right account."""
 
 from __future__ import annotations
 

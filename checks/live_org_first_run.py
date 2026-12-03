@@ -1,6 +1,6 @@
-"""One gtm first run with `--yes` on real models, over a made-up Salesforce stand-in org, and what it built. Not part of
-the test suite: it calls real models, and spends at most `--max-usd`, $1.20 unless given: a sixth on extraction and
-the rest on compilation, where the first run's discovery counts too, held to half of it.
+"""One gtm first run with `--approve-suggested` on real models, over a made-up Salesforce stand-in org, and what it
+built. Not part of the test suite: it calls real models, and spends at most `--max-usd`, $1.20 unless given: a sixth
+on extraction and the rest on compilation, where the first run's discovery counts too, held to half of it.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_org_first_run.py [--max-usd 1.2]
 

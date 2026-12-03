@@ -40,7 +40,7 @@ The records end on 25 November 2026, so set today to two days later. Every windo
 
 ```sh
 export CEREBRO_TODAY=2026-11-27
-cerebro serve --once --yes   # the first run: the curators propose, and --yes takes what is ticked
+cerebro serve --once --approve-suggested  # the first run: the curators propose, and --approve-suggested takes what is ticked
 cerebro serve --once         # the next pass: reads everything the sources and agents declare
 cerebro eval evals/roadmap.yaml
 ```
@@ -186,7 +186,7 @@ Ruth Calloway at Tamarack Health and Marcus Feld at Brindlewick Property Group a
 
 On the default models (`glm-5p3-flash` for extraction, `jev-1.13.0` for decisions, `glm-5p3` for compilation), from a fresh copy:
 
-- The first run read 14 records. The curators proposed 13 articles, and `--yes` took 10. It built 8 from the preview. Scheduled inspections, DEC-04 and DEC-05, which no record of the preview names, waited for `cerebro review`. Which proposals come ticked can differ from run to run.
+- The first run read 14 records. The curators proposed 13 articles, and `--approve-suggested` took 10. It built 8 from the preview. Scheduled inspections, DEC-04 and DEC-05, which no record of the preview names, waited for `cerebro review`. Which proposals come ticked can differ from run to run.
 - The next pass read 19 more records, linked each launch to its features, and wrote 10 articles.
 - The workspace ended with 12 articles, and 144 current facts and 2 contradicted ones from 33 records.
 - The two passes cost $0.98: $0.05 for extraction and $0.93 for compilation.

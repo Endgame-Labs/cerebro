@@ -19,9 +19,9 @@ library call (`Cerebro.run_once`) never begins one: `serve --once` and the loop 
   not taken up, which waits with that curator. Shown to a person, it
   is a tree one model call arranges (`tree.arrange`): what is one thing is one line, the groups are ordered and
   ticked, and each sits under what its `linked` names. A group the checks refuse stays separate items. With no
-  model, or a reply that is not the JSON asked for, it is the plain tree: the order filed, nothing ticked. `--yes`
-  takes what is ticked. The list only approves: what is not ticked waits, undecided, for `cerebro review`, for a late
-  list too, and is marked as offered.
+  model, or a reply that is not the JSON asked for, it is the plain tree: the order filed, nothing ticked.
+  `--approve-suggested` takes what is ticked. The list only approves: what is not ticked waits, undecided, for
+  `cerebro review`, for a late list too, and is marked as offered.
 - **The decision.** A screen works through `Approval`, a seam with two jobs: give the list, and apply a person's
   choices. `LocalApproval` reads with the `query` operation and decides with `decide`, as the caller deciding. A
   decision is a new row of the `proposals` log.
@@ -216,7 +216,8 @@ class Choices:
 
     @classmethod
     def starter(cls, pile: Pile) -> Choices:
-        """What Enter on Approve takes as the list opens, the plain accept line and `--yes`: what the tree ticks."""
+        """What Enter on Approve takes as the list opens, the plain accept line and `--approve-suggested`: what the
+        tree ticks."""
         return cls.of(pile, [g for top in pile.groups for g in (top, *top.under) if g.tick])
 
 
@@ -497,8 +498,8 @@ def _and(names: list[str]) -> str:
 
 
 def lines(pile: Pile) -> list[str]:
-    """The list as plain lines, for --yes, --plain and a terminal that cannot take raw keys: the tree written plain,
-    which `first_run_list.plain` writes; it loads no widget."""
+    """The list as plain lines, for --approve-suggested, --plain and a terminal that cannot take raw keys: the tree
+    written plain, which `first_run_list.plain` writes; it loads no widget."""
     from .first_run_list import plain
 
     return plain(pile)
@@ -1262,7 +1263,8 @@ def waiting_line(pile: Pile, chosen: bool = False) -> str:
     flags = " ".join(f"--accept-from agents/{agent}.md" for agent in agents)
     return (f"the first run's list: {_n(pile.waiting(), 'admit proposal')} awaiting review, and nothing is written or "
             f"compiled until they are decided: decide with cerebro review {flags}"
-            + ("" if chosen else ", or run cerebro serve --once at a terminal, or run cerebro serve --once --yes"))
+            + ("" if chosen else ", or run cerebro serve --once at a terminal, or run cerebro serve --once "
+                                 "--approve-suggested"))
 
 
 def rest_lines(workspace: Cerebro, rest: list[str], more: bool = True) -> list[str]:

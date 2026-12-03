@@ -28,10 +28,10 @@ cerebro trust --new-id examples/backstage-clock
 cd examples/backstage-clock
 cerebro secrets set fireworks
 cerebro secrets set typesafe
-cerebro serve --once --yes
+cerebro serve --once --approve-suggested
 ```
 
-With `--yes`, the first run takes the articles its list ticks. If any admits wait after that run, accept the ones you want, then run another pass.
+With `--approve-suggested`, the first run takes the articles its list ticks. If any admits wait after that run, accept the ones you want, then run another pass.
 
 ```sh
 cerebro review

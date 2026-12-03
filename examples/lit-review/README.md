@@ -30,10 +30,10 @@ uv tool install .
 cerebro trust --new-id examples/lit-review
 cerebro secrets set fireworks --workspace examples/lit-review
 cerebro secrets set typesafe --workspace examples/lit-review
-cerebro serve --once --yes --workspace examples/lit-review
+cerebro serve --once --approve-suggested --workspace examples/lit-review
 ```
 
-The first run shows what each curator proposes, and `--yes` takes what it ticks. Run `cerebro review --workspace examples/lit-review` to decide the rest, then `cerebro serve --once` again to write them. Then ask the wiki the suite's questions:
+The first run shows what each curator proposes, and `--approve-suggested` takes what it ticks. Run `cerebro review --workspace examples/lit-review` to decide the rest, then `cerebro serve --once` again to write them. Then ask the wiki the suite's questions:
 
 ```sh
 cerebro eval examples/lit-review/evals/review.yaml --no-model --workspace examples/lit-review   # words alone, free

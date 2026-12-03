@@ -25,12 +25,12 @@ cd examples/little-compiler
 cerebro secrets set fireworks
 cerebro secrets set typesafe
 export CEREBRO_TODAY=2026-11-24
-cerebro serve --once --yes
+cerebro serve --once --approve-suggested
 cerebro serve --once
 ```
 
 The snapshot ends on 24 November 2026, so `CEREBRO_TODAY` makes that day today. The first run shows each curator's
-list, `--yes` takes what the list ticks, and Cerebro writes those articles from the two weeks before it. The second pass reads the older records
+list, `--approve-suggested` takes what the list ticks, and Cerebro writes those articles from the two weeks before it. The second pass reads the older records
 and writes each article again. If proposals still wait after it, accept each curator's list and run a third pass:
 
 ```sh

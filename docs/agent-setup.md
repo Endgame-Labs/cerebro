@@ -10,7 +10,7 @@ Words in angle brackets are yours to fill in. `<folder>` is the workspace folder
 
 - Never ask for a key, token or password in the chat, and never write one to a file or an environment variable. The person types each one into their own terminal. Cerebro's own messages mention `export FIREWORKS_API_KEY=...` and piping a value in. Those are for the person, not for you.
 - Ask the person before anything that spends money, accepts an article, or changes a file outside the workspace, such as their shell profile or an agent's settings.
-- Never pass `--yes` to `cerebro serve`, and never use `cerebro review --accept-from`. Both accept articles the person has not seen.
+- Never pass `--approve-suggested` to `cerebro serve`, and never use `cerebro review --accept-from`. Both accept articles the person has not seen.
 - Add `--workspace <folder>` to every `cerebro` command after step 3. Do not rely on `cd`, because your shell may not keep it between commands.
 - When you hand the person a command for their own terminal, write it out in full: the full path to `cerebro` if step 2 needed one, and `--workspace <folder>` with their real folder.
 - On an error, stop that step. Show the person the exact output and the doc it points to. Do not work around it.

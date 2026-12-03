@@ -1,6 +1,6 @@
 """A workspace's first run proposes what the wiki should hold and writes nothing until a person decides: the pile,
-the plain list, `--yes`, no terminal, a declined list, a deferred row, a left-out row checked, the cap, and a late
-curator. Fakes only: each curator's calls are scripted, and a run spends what it is told to."""
+the plain list, `--approve-suggested`, no terminal, a declined list, a deferred row, a left-out row checked, the
+cap, and a late curator. Fakes only: each curator's calls are scripted, and a run spends what it is told to."""
 
 from __future__ import annotations
 
@@ -214,7 +214,7 @@ def test_a_first_run_lists_the_sources_and_proposes_and_reads_writes_and_compile
         assert out.lines == [("the first run's list: 2 admit proposals awaiting review, and nothing is written or "
                              "compiled until they are decided: decide with cerebro review --accept-from "
                              "agents/things/curator.md, or run cerebro serve --once at a terminal, or run cerebro "
-                             "serve --once --yes")]
+                             "serve --once --approve-suggested")]
         again = run(workspace, choose=None)  # the pile comes back with no model call
         assert again is not None and again.waits and script.ran == ["things/curator"]
 
@@ -285,10 +285,10 @@ def test_yes_approves_every_proposed_row_then_reads_and_compiles_them(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root, script = lay_out_workspace(tmp_path), Script({"things/curator": list(ADMITS)})
     monkeypatch.setattr(cli, "open_workspace", lambda root: open_it(root, script))
-    done = CliRunner().invoke(main, ["serve", "--once", "--yes", "--workspace", str(root)])
+    done = CliRunner().invoke(main, ["serve", "--once", "--approve-suggested", "--workspace", str(root)])
     assert done.exit_code == 0, done.output
     out = done.output.splitlines()
-    assert "    [x] Alder Works  things" in out and "approved  every proposed article, with --yes" in out
+    assert "    [x] Alder Works  things" in out and "approved  every proposed article, with --approve-suggested" in out
     assert "wrote     things/alder-works  articles/things/alder-works.md" in out
     assert "wrote     things/birch-yard  articles/things/birch-yard.md" in out
     assert out[-1] == "Compiled 2 articles. The next pass reads the rest: run cerebro serve."
@@ -310,10 +310,10 @@ def test_yes_with_nothing_ticked_says_it_approved_nothing_and_advises_no_yes_aga
     root, script = lay_out_workspace(tmp_path), Script({"things/curator": list(ADMITS)})
     monkeypatch.setattr(cli, "open_workspace", lambda root: open_it(root, script))
     monkeypatch.setattr(Cerebro, "ask_model", down)
-    done = CliRunner().invoke(main, ["serve", "--once", "--yes", "--workspace", str(root)])
+    done = CliRunner().invoke(main, ["serve", "--once", "--approve-suggested", "--workspace", str(root)])
     out = done.output.splitlines()
-    assert "approved  nothing with --yes: nothing was ticked: the rest wait for cerebro review" in out
-    assert not any(line.startswith("waiting") and "--yes" in line for line in out), done.output
+    assert "approved  nothing with --approve-suggested: nothing was suggested: the rest wait for cerebro review" in out
+    assert not any(line.startswith("waiting") and "--approve-suggested" in line for line in out), done.output
 
 
 def test_off_a_terminal_nothing_is_approved_and_the_pass_says_how_many_wait_and_exits_2(
