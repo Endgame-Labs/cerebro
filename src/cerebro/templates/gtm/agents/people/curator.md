@@ -98,8 +98,5 @@ CRM. A person a fact or a note places on your side, as in "Sam Reed from our
 side" or "our account executive", is one of your own people too, whatever
 address they have or lack.
 
-People at your own company, the domains in workspace.md, are your side. Your
-own company is no account: place nobody at it, and propose no account for it.
-
 Propose an archive of a contact seen once and never read since, and of an
 article whose accounts are all gone from the working set.

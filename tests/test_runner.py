@@ -1163,6 +1163,13 @@ def test_an_article_never_written_waits_while_none_of_its_own_records_is_read_bu
     assert first.skipped["parts/p0"] == "compiles once its sources are distilled"
     assert [(row.article, row.status) for row in preview.stale(cerebro).rows] == [("parts/p0", "waiting")]  # as the pass
     assert "parts/p0" in cerebro.run_once().compiled
+    for n in range(3):  # newer than p4's new record, so the pass gives way before it
+        notes.add(replace(NOTES[0], id=f"more{n}", at=f"2026-11-17T1{n}:00:00Z", keys={"part": ["p1"]}))
+    notes.add(replace(NOTES[0], id="late", at="2026-11-01T09:00:00Z", keys={"part": ["p4"]}))
+    article = tmp_path / "agents" / "parts" / "article.md"
+    article.write_text(article.read_text() + "Keep it short.\n")  # every article runs again
+    cerebro.agents_read()
+    assert "parts/p4" not in cerebro.run_once().skipped  # written once: it no longer waits for its own records
 
 
 def test_under_serve_a_source_not_due_asks_again_for_no_record_that_failed_and_nothing_after_its_check_failed(
