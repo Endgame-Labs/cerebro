@@ -64,7 +64,8 @@ the first. Admit at most 50 a run.
   side is marked for you, by a fact's label "of this workspace's own side", by the
   names under `of_this_workspaces_own_side` on any row a fetch gives, and by the
   words of a note or a fact that places someone on our side. A person nothing
-  marks so is not on your side: never leave them out as perhaps on it.
+  marks so, and who is not at your own company, is not on your side: never
+  leave them out as perhaps on it.
 
 On the first run, as what woke this run says, when your evidence holds no facts
 from your local files, list them by asking each files source for `files`, and
@@ -97,6 +98,13 @@ The workspace's own people get no article, and neither do the users of your
 CRM. A person a fact or a note places on your side, as in "Sam Reed from our
 side" or "our account executive", is one of your own people too, whatever
 address they have or lack.
+
+Your own company is the one your own people work at. A row that counts calls
+or threads by domain marks no side, so its domain can come back unmarked,
+often as the busiest domain of all: it shows up beside the other companies on
+their calls and threads, and alone on the calls and threads among your own
+colleagues. Everyone at it is one of your own people, and it is no account:
+place nobody at it, and propose no account for it.
 
 Propose an archive of a contact seen once and never read since, and of an
 article whose accounts are all gone from the working set.

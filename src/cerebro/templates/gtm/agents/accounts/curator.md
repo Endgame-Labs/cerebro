@@ -16,7 +16,13 @@ Admit at most 25 new accounts a run.
 What clearly matters first: an account with recent activity, an open deal
 that closes soon, or a meeting coming up.
 
-The workspace's own side gets no account article.
+The workspace's own side gets no account article, and neither does its own
+company, the one your own people work at. A row that counts calls or threads by
+domain marks no side, so its domain can come back unmarked, often as the
+busiest domain of all: it shows up beside the other companies on their calls
+and threads, and alone on the calls and threads among your own colleagues.
+Leave it out as the workspace's own side, and reject another curator's
+proposal of it.
 
 Admit with the name and the keys of the row a fetch returned whenever one names the account, as title and
 identity, so its article is born with the name and the keys that name it in its source. Admit an account with its
