@@ -516,7 +516,8 @@ def test_a_paused_budget_stops_the_round_which_does_not_count_and_its_curators_a
     script = Paused({"things/curator": [by_record("T1")], "parts/curator": []})
     script.paused = True
     with open_it(lay_out_workspace(tmp_path), script) as workspace:
-        with pytest.raises(RoundStopped, match="discovery stopped: BudgetSpent: compilation spent"):
+        with pytest.raises(RoundStopped, match=r"^compilation spent \$5.00 of its \$5 cap on 2026-11-18 \(UTC\)\. "
+                                               "The curators that did not finish are asked again on the next run$"):
             run(workspace, choose=None, say=lambda line: None)
         session = workspace.store.state(KEY)
         assert "parts/curator" in session["todo"]  # the round does not count

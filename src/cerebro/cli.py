@@ -283,7 +283,10 @@ def _print(result: PassResult, said: set[str] | None = None, agents: bool = True
     done = ", ".join(f"{n} {label}" for label, n in (
         ("written", len(result.compiled)), ("ran and wrote nothing", len(result.ran)), ("failed", len(result.failed)),
         ("held for the next pass", len(result.held))) if n)
-    _echo(f"Done: {done}." if done else "Done.")
+    if result.halted:  # a host or a plan's program its calls stopped for ends it with warnings, as at a terminal
+        _closing(["the warning above" if result.halted == 1 else f"the {result.halted} warnings above"])
+    else:
+        _echo(f"Done: {done}." if done else "Done.")
     if result.next:  # a first run that failed under serve: what to run, as serve --once ends on it
         _echo(f"next      {result.next}")
 

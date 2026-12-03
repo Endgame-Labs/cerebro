@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import subprocess
 import threading
@@ -170,7 +171,7 @@ def test_a_bridged_call_on_a_plan_reaches_its_program_masked_and_each_judge_requ
     monkeypatch.setattr(subscription, "BLOCKED", False)
     monkeypatch.setattr(subscription, "_run", answering)
     monkeypatch.setattr("cerebro.app.FactoidExtraction", FactoidExtraction)
-    monkeypatch.setenv("CEREBRO_CLAUDE", program(tmp_path, "claude", ""))
+    monkeypatch.setenv("CEREBRO_CLAUDE", program(tmp_path, "claude", "echo '{\"loggedIn\": true}'\n"))
     root = tmp_path / "wiki"
     assert CliRunner().invoke(main, ["init", str(root), "--provider", "claude-code", "--timezone", "UTC"]).exit_code == 0
     with Cerebro(root) as workspace:
@@ -256,11 +257,37 @@ def test_a_pass_makes_no_call_to_a_plans_program_signed_in_by_api_key_and_its_ot
         "Nothing more goes to claude this pass, and the next pass tries again." in out, out
     assert "ran       reports/weekly: wrote articles/reports/weekly.md" in out and len(w.model.sent) == 1, out
     assert "(included in plan)" not in out, out
+    assert out.splitlines()[-1] == "[!] Done with warnings. Check: the warning above", out  # off a terminal too
     with w.open() as workspace:  # on a terminal, its stop is a warning the last line points at
         result = workspace.run_once()
     printer = Printer(io.StringIO(), io.StringIO(), terminal=lambda stream: False)
     cli._print_end(SimpleNamespace(p=printer, broken="", close=lambda lines: set(), shown_keys=set), result, fails=False)
     assert printer.err.getvalue().splitlines()[-1] == "[!] Done with warnings. Check: the warning above"
+
+
+def test_a_judge_on_a_plan_that_is_not_ready_is_asked_nothing_through_the_bridge(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from click.testing import CliRunner
+
+    from cerebro.cli import main
+    from cerebro.facts import FactoidExtraction
+
+    asked: list[list[str]] = []
+    monkeypatch.setattr(subscription, "BLOCKED", False)
+    monkeypatch.setattr(subscription, "_run", lambda argv, **_: asked.append(argv))
+    monkeypatch.setattr("cerebro.app.FactoidExtraction", FactoidExtraction)
+    said = '{"loggedIn": true, "authMethod": "api_key"}'
+    monkeypatch.setenv("CEREBRO_CLAUDE", program(tmp_path, "claude", f"echo '{said}'\n"))
+    monkeypatch.setenv("FIREWORKS_API_KEY", "fw-stand-in")
+    root = tmp_path / "wiki"
+    assert CliRunner().invoke(main, ["init", str(root), "--timezone", "UTC"]).exit_code == 0
+    settings = root / "settings.yaml"
+    settings.write_text(re.sub(r"decision:.*\n", "decision: { provider: claude-code, model: claude-haiku-5-5 }\n",
+                               settings.read_text(), count=1))
+    with Cerebro(root) as workspace, pytest.raises(CallRefused, match="signed in with an API key"):
+        workspace.extraction.bridge.answer("/inference/v1/systemone", {"state": "a note", "questions": {
+            "said": {"type": "noul", "instructions": "Is it said?"}}})
+    assert asked == []
 
 
 def test_a_pass_stops_a_plans_program_with_what_it_said_masked_of_every_secret_the_store_holds(

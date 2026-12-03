@@ -876,8 +876,8 @@ def _round(workspace: Cerebro, session: dict[str, Any], todo: list[str], curator
             raise
         if stop:
             _save(workspace, session)
-            raise RoundStopped(workspace.mask(f"discovery stopped: {stop}: the curators that did not finish are asked "
-                                          "again on the next run"))
+            raise RoundStopped(workspace.mask(f"{stop.rstrip('.')}. The curators that did not finish are asked again "
+                                              "on the next run"))
         if not todo:
             return False
         more = _more(workspace, todo)  # the cap cut the round
@@ -923,8 +923,8 @@ def _turn(workspace: Cerebro, agent: Agent, meter: Meter, ended: list[str]) -> _
     paused = result.held.get(agent.id, "") if agent.id in result.waiting_runs else ""  # a daily cap: a pass waits
     # what stops the round meets every curator of it: the day's spent budget or a
     # provider's refusal (an interrupt goes on up)
-    stops = (failed if failed.startswith(f"{BudgetSpent.__name__}:") else "") or (
-        f"{BudgetSpent.__name__}: {paused}" if paused else "") or next(
+    capped = f"{BudgetSpent.__name__}: "  # the type name a pass's failed line carries, which a person does not need
+    stops = failed.removeprefix(capped) if failed.startswith(capped) else paused or next(
         (f"{run.note or 'the provider refused the key'}" for run in result.runs if run.status == "refused"), "")
     return _Turn(agent, before, result, capped=turn.cut, stops=stops)
 
