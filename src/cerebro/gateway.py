@@ -126,8 +126,10 @@ class Gateway:
     the stop line, as the cap's stop line is timed."""
 
     def __init__(self, routes: Mapping[str, Route], clock: Callable[[], datetime], zone: tzinfo,
-                 secret: Callable[[str], str] = _no_secret):
+                 secret: Callable[[str], str] = _no_secret,
+                 mask: Callable[[], Callable[[str], str]] = lambda: lambda text: text):
         self.stopped: dict[str, CallRefused] = {}  # each host and port that refused a call this pass, and its refusal
+        self.mask = mask  # what a plan's program said of its sign-in is masked of
         self.asked: set[str] = set()  # each plan whose program was asked this pass whether it is ready
         self._asking = threading.Lock()
         self.clock, self.zone = clock, zone
@@ -171,7 +173,7 @@ class Gateway:
         with self._asking:
             if provider in self.asked or subscription.BLOCKED:
                 return
-            for line in subscription.unready([ModelSpec(provider, "")]):
+            for line in subscription.unready([ModelSpec(provider, "")], self.mask()):
                 host = self.hosts[provider] = PROVIDERS[provider].program
                 self.stopped.setdefault(host, CallRefused(f"Model calls stopped: {line}. Nothing more goes to {host} "
                                                           "this pass, and the next pass tries again.", line))

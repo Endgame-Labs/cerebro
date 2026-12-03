@@ -3968,6 +3968,7 @@ def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = fr
     if named := [f"{key} failed" for key in result.failed] + [line.partition(": ")[0] for line in warnings]:
         p.check(named[0])
         p.said_above(len(named) - 1)
+    p.said_above(result.halted)  # a host or a plan's program its calls stopped for: said above, in the stop lines
     if ending:
         for line in ending:
             p.line(_wrap(line, 0, width))

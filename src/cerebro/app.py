@@ -400,7 +400,8 @@ class Cerebro:
         self.models = project.models
         self.zone = project.zone
         self.index = index
-        self.gateway = Gateway(read_providers(self.settings), self.clock, project.zone, secret=self._header_secret)
+        self.gateway = Gateway(read_providers(self.settings), self.clock, project.zone, secret=self._header_secret,
+                               mask=self.mask_every)
         self._own_extraction = extraction is None
         own_id = self.settings.get("id")
         self.secrets = secrets if secrets is not None or not own_id else open_secrets(str(own_id), root=self.root)

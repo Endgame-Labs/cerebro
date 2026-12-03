@@ -217,6 +217,7 @@ class PassResult:
     unread_yet: list[str] = field(default_factory=list)  # the articles a first run's build left for the next pass
     next: str = ""  # the command that mends a first run that failed under `serve`
     stops: list[str] = field(default_factory=list)
+    halted: int = 0  # the first stops, each of a host or a plan's program: a warning, where a cap's stop is none
     stopped: dict[str, str] = field(default_factory=dict)
     waiting: dict[str, list[str]] = field(default_factory=dict)
     unread: dict[str, int] = field(default_factory=dict)
@@ -308,6 +309,7 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
     _render(workspace, result)
     _keep_stop(workspace, result, runs=agents)
     result.stops[:0] = map(str, workspace.gateway.stopped.values())  # each host that refused: no call went there after
+    result.halted = len(workspace.gateway.stopped)
     return result
 
 

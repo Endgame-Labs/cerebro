@@ -230,7 +230,13 @@ def test_status_says_when_a_plans_program_is_signed_in_with_an_api_key(
 
 def test_a_pass_makes_no_call_to_a_plans_program_signed_in_by_api_key_and_its_other_providers_jobs_go_on(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+    from types import SimpleNamespace
+
     from test_try_first import Records, Workspace, note
+
+    from cerebro import cli
+    from cerebro.output import Printer
 
     monkeypatch.setattr(subscription, "BLOCKED", False)
     said = '{"loggedIn": true, "authMethod": "api_key"}'
@@ -250,6 +256,29 @@ def test_a_pass_makes_no_call_to_a_plans_program_signed_in_by_api_key_and_its_ot
         "Nothing more goes to claude this pass, and the next pass tries again." in out, out
     assert "ran       reports/weekly: wrote articles/reports/weekly.md" in out and len(w.model.sent) == 1, out
     assert "(included in plan)" not in out, out
+    with w.open() as workspace:  # on a terminal, its stop is a warning the last line points at
+        result = workspace.run_once()
+    printer = Printer(io.StringIO(), io.StringIO(), terminal=lambda stream: False)
+    cli._print_end(SimpleNamespace(p=printer, broken="", close=lambda lines: set(), shown_keys=set), result, fails=False)
+    assert printer.err.getvalue().splitlines()[-1] == "[!] Done with warnings. Check: the warning above"
+
+
+def test_a_pass_stops_a_plans_program_with_what_it_said_masked_of_every_secret_the_store_holds(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from click.testing import CliRunner
+
+    from cerebro.cli import main
+
+    monkeypatch.setattr(subscription, "BLOCKED", False)
+    monkeypatch.setenv("CEREBRO_CLAUDE", program(tmp_path, "claude", "echo 'no word of tok-store-0123456789' >&2\n"))
+    root = tmp_path / "wiki"
+    assert CliRunner().invoke(main, ["init", str(root), "--provider", "claude-code", "--timezone", "UTC"]).exit_code == 0
+    with Cerebro(root) as workspace:
+        workspace.secrets.set("NOTES_TOKEN", "tok-store-0123456789")
+        with pytest.raises(CallRefused) as stopped:
+            workspace.gateway.check("claude-code")
+    assert "tok-store-0123456789" not in str(stopped.value) and "(no word of [secret])" in str(stopped.value), repr(
+        str(stopped.value))
 
 
 def test_status_masks_a_key_or_secret_a_plans_program_prints_of_its_sign_in(
