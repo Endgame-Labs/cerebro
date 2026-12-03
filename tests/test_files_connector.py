@@ -895,9 +895,9 @@ def test_a_stored_value_wrapped_in_a_header_or_written_as_its_word_is_masked_bef
     for value in (token, phrase):
         low = value.lower()
         assert not [low[i:i + 6] for i in range(len(low) - 5) if low[i:i + 6] in seen.lower().replace("_", " ")]
-    # a frontmatter line that holds a stored value is left out before the block is read: here that leaves no map
+    # a frontmatter line that holds a stored value is left out before the block is read, and the block stays one
     assert records["notes/a.md"].keys == {"file": ["notes/a.md"]}
-    assert records["notes/a.md"].body == "---\ntitle: Deploy key [secret]\n---\nThe deploy moved."
+    assert records["notes/a.md"].body == "The deploy moved."
     assert records["notes/b.md"].keys == {"title": ["Door"], "file": ["notes/b.md"]}
     assert records["notes/b.md"].body == "The door moved." and not connector.list().notices
     assert connector.get("notes/d.md").keys == {"owner": ["Ada Park"], "file": ["notes/d.md"]}

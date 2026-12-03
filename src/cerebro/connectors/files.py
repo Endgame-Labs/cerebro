@@ -145,9 +145,8 @@ def _files(source: SourceFile) -> dict[str, str]:
 
 def _frontmatter(lines: list[str], masked: bool) -> tuple[int, Any, str]:
     """How many lines a note's frontmatter takes, its two `---` lines with it: none unless its first line is `---`, a
-    later one closes it, and what is between reads as a YAML map. Then that map, every value as written, or why the
-    block does not read as YAML.
-    In a `masked` text, a line that holds a stored value is left out, so the mask is never a key and never breaks it."""
+    later one closes it, and what is between reads as a YAML map, or as nothing. Then that map, every value as
+    written, or why the block does not read as YAML. In a `masked` text, a line that holds a stored value is left out, so the mask is never a key and never breaks it."""
     if lines[0].strip() != "---":
         return 0, None, ""
     end = next((n for n, line in enumerate(lines) if n and line.strip() == "---"), 0)
@@ -160,7 +159,7 @@ def _frontmatter(lines: list[str], masked: bool) -> tuple[int, Any, str]:
         mark = getattr(error, "problem_mark", None)
         problem = getattr(error, "problem", None) or "it does not parse"
         return 0, None, f"line {mark.line + 2}: {problem}" if mark is not None else problem
-    return (end + 1, data, "") if isinstance(data, dict) else (0, None, "")
+    return (end + 1, data or {}, "") if data is None or isinstance(data, dict) else (0, None, "")
 
 
 def _header(text: str, masked: bool = False) -> tuple[dict[str, list[str]], list[int], int, str]:
