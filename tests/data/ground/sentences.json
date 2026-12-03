@@ -74,6 +74,14 @@
    ]
   },
   {
+   "name": "a quotation of two sentences",
+   "text": "Dana told the board: “We sign in March. The pilot ends first.” [^f_1] Then she left.",
+   "want": [
+    "Dana told the board: “We sign in March. The pilot ends first.” [^f_1]",
+    "Then she left."
+   ]
+  },
+  {
    "name": "U.S. before a capital",
    "text": "Acme is a U.S. Company with depots. It grew.",
    "want": [

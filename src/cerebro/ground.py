@@ -401,7 +401,8 @@ def abbreviated(text: str) -> bool:
 def split_sentences(body: str, start: int = 0, end: int | None = None) -> list[_Sentence]:
     """The sentences of `body[start:end]`: each ends at a period, an exclamation or a question mark, its closing
     quotes or brackets, and any citations right after it. A period after an abbreviation or an initial, or before a
-    lowercase letter or a digit, ends none, nor does one inside a code span. A full-width end needs no space after it."""
+    lowercase letter or a digit, ends none, nor does one inside a code span or inside a quotation that closes later in
+    `body[start:end]`. A full-width end needs no space after it."""
     text = body[start:len(body) if end is None else end]
     out: list[_Sentence] = []
     begin = 0
@@ -437,6 +438,9 @@ def split_sentences(body: str, start: int = 0, end: int | None = None) -> list[_
         if not ends and rest and (rest[0].islower() or (rest[0].isdigit() and not ENUMERATOR_START.match(rest))):
             continue
         if c == "." and (abbreviated(text[begin:i - 1]) or ENUMERATOR.match(text[begin:i - 1].strip())):
+            continue
+        said = text[begin:j]
+        if not ends and (said.count('"') % 2 or said.count("“") > said.count("”")) and re.search('["”]', text[j:]):
             continue
         k = j
         while m := CITE.match(rest := text[k:].lstrip(SPACES)):  # the citations right after it are its own
