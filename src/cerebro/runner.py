@@ -79,6 +79,7 @@ from .budget import (
     stopping,
     waits_for,
 )
+from .budget import stop as stop_calls
 from .caller import Caller
 from .clock import stamp
 from .compile import (
@@ -2381,7 +2382,8 @@ def _settle_ran(workspace: Cerebro, turn: _Turn, article: str, compiled: Any, re
 def side_by_side(workspace: Cerebro, jobs: list[Callable[[], Any]]) -> Iterator[tuple[Any, BaseException | None]]:
     """Run each job from a thread pool, as wide as `compile.concurrency`, in the caller's context, and give each
     outcome in order, once it and those before it end. When the caller stops reading, as on Ctrl-C, a job not yet
-    started never starts, and the caller does not wait for those under way."""
+    started never starts, and each under way is cancelled, as serve's stop cancels it, and ends before the caller
+    goes on, so none lands once the caller's leases are given back."""
     if not jobs:
         return
     pool = ThreadPoolExecutor(max_workers=(workspace.settings.get("compile") or {}).get("concurrency", 8))
@@ -2394,6 +2396,9 @@ def side_by_side(workspace: Cerebro, jobs: list[Callable[[], Any]]) -> Iterator[
                 yield None, error
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
+        if not all(future.done() for future in futures):
+            stop_calls(workspace.store)
+        pool.shutdown(wait=True)
 
 
 def refusal(workspace: Cerebro, who: str) -> BudgetSpent | None:

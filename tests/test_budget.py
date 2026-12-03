@@ -58,6 +58,9 @@ def test_past_its_cap_a_layer_stops_and_the_other_carries_on(store: Store) -> No
     exactly = Ledger(store, Caps(compilation=ledger.spent(NOON, "compilation")))
     with pytest.raises(BudgetSpent):
         exactly.check("compilation", NOON)
+    tomorrow = Ledger(store, Caps())
+    assert tomorrow.spent(NOON + timedelta(days=1)) == 0
+    assert tomorrow.spent_by_runs(["run_1", "run_2"]) == pytest.approx(2, abs=1e-5)  # a run's spend, whatever its day
     row = store.rows(LOG)[0].data
     assert row == {"at": "2026-11-17T12:00:00Z", "layer": "compilation",
                    "usd": pytest.approx(1, abs=1e-5), "provider": "fireworks", "model": "glm-5p3", "run": "run_1"}
