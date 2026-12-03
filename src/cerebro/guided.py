@@ -807,7 +807,9 @@ class Walk:
             from .subscription import unready
 
             self.screen.say(NO_KEYS)
-            for line in unready(self._specs().values()):
+            with self.open_workspace(self.root) as workspace:
+                plans = unready(self._specs().values(), workspace.mask_every())
+            for line in plans:
                 self.screen.say(f"plan      {line}")
                 self.checks.append(line)
             return

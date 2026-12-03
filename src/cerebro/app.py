@@ -1271,7 +1271,7 @@ class Cerebro:
             "notices": list(self.notices),
             "missing_keys": missing_keys(needed, lambda spec: self.model_key(spec)()),
             "missing_logins": self._missing_logins(),
-            "plans": unready(self.models.values()),
+            "plans": unready(self.models.values(), self.mask_every()),
             "kinds": self.class_notices(),
             "checks": self.checks(),
             "reads": {name: reads_of(self, c) for name, c in sorted(self.connectors.items()) if not c.lists_nothing},
