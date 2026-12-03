@@ -21,6 +21,7 @@ import shutil
 import sys
 import tempfile
 from collections import Counter
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -34,16 +35,25 @@ from cerebro.app import Cerebro
 from cerebro.article import passages
 from cerebro.run import NOTHING, RETURN, WRITE
 
+SYNC = date.today() - timedelta(days=10)  # the notes and the days they name stay recent whenever this runs
+RISKS = SYNC + timedelta(days=4)
+
+
+def said(day: date) -> str:
+    return f"{day.day} {day:%B}"
+
+
+MOVED_TO = said(SYNC + timedelta(days=22))
 NOTES = {
-    "local/2026-11-10-orchard-sync.md": (
-        "Project: Orchard\nDate: 2026-11-10\n\n"
-        "Ilse Varga said the Orchard data migration moves from 25 November to 2 December, because the export from the "
-        "old ledger is not finished.\nTeodor Lund owns the export and expects it done by 28 November.\n"
-        "Questions go to orchard@northwind.example.\n"),
-    "local/2026-11-14-orchard-risks.md": (
-        "Project: Orchard\nDate: 2026-11-14\n\n"
+    f"local/{SYNC}-orchard-sync.md": (
+        f"Project: Orchard\nDate: {SYNC}\n\n"
+        f"Ilse Varga said the Orchard data migration moves from {said(SYNC + timedelta(days=15))} to {MOVED_TO}, "
+        "because the export from the old ledger is not finished.\nTeodor Lund owns the export and expects it done by "
+        f"{said(SYNC + timedelta(days=18))}.\nQuestions go to orchard@northwind.example.\n"),
+    f"local/{RISKS}-orchard-risks.md": (
+        f"Project: Orchard\nDate: {RISKS}\n\n"
         "Teodor Lund said the export found 40 rows with a broken date, and the migration cannot start until they are "
-        "fixed.\nIlse Varga asked for a go or no-go call on 1 December.\n"),
+        f"fixed.\nIlse Varga asked for a go or no-go call on {said(SYNC + timedelta(days=21))}.\n"),
 }
 # The agent's own words lead its model to answer in its reply, not with its hand-in, so the run reaches the ask.
 AGENT = """---
@@ -109,7 +119,7 @@ def stand_in(n: int, root: Path) -> Any:
     def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         opening = str(messages[0].parts[-1].content)
         fact = opening.split("[^", 1)[1].split("]", 1)[0] if "[^" in opening else "fact_none"
-        article = (f"## Where it stands\n\nThe migration moved to 2 December [^{fact}].\n\n"
+        article = (f"## Where it stands\n\nThe migration moved to {MOVED_TO} [^{fact}].\n\n"
                    f"## What happens next\n\nA go or no-go call comes first [^{fact}].")
         if not any(isinstance(m, ModelResponse) for m in messages):
             return ModelResponse(parts=[TextPart(article)])

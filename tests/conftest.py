@@ -42,6 +42,8 @@ def _real_folders() -> list[str]:
 
 
 _REAL = _real_folders()
+# Python writes its own standard library's bytecode into its install, which uv keeps under ~/.local.
+_PYTHON = os.path.realpath(sys.base_prefix) + os.sep
 _HOME = tempfile.mkdtemp(prefix="cerebro-tests-home-")
 atexit.register(shutil.rmtree, _HOME, ignore_errors=True)
 os.environ["HOME"] = _HOME
@@ -60,6 +62,8 @@ def _real(path: object) -> str | None:
     try:
         full = os.path.realpath(os.fsdecode(path))  # type: ignore[arg-type]
     except (TypeError, ValueError):
+        return None
+    if full.startswith(_PYTHON) and "__pycache__" in full[len(_PYTHON):].split(os.sep):
         return None
     return next((real for real in _REAL if full == real or full.startswith(real + os.sep)), None)
 
