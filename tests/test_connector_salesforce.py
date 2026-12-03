@@ -771,9 +771,8 @@ class _Counted(MemoryStore):
 
     read = 0
 
-    def rows(self, log: str, where: dict[str, Any] | None = None, *, since: int = 0,
-             limit: int | None = None) -> list[Any]:
-        found = super().rows(log, where, since=since, limit=limit)
+    def rows(self, log: str, where: dict[str, Any] | None = None, **options: Any) -> list[Any]:
+        found = super().rows(log, where, **options)
         self.read += len(found) if log == LOG else 0
         return found
 

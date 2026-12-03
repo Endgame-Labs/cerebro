@@ -401,8 +401,9 @@ class MemoryStore(Store):
         return deepcopy(row)
 
     def rows(self, log: str, where: dict[str, Any] | None = None, *, since: int = 0,
-             limit: int | None = None) -> list[LogRow]:
+             limit: int | None = None, at_from: str = "") -> list[LogRow]:
         found = [deepcopy(r) for r in self.logs if r.log == log and r.seq > since
+                 and (not at_from or str(r.data.get("at", "")) >= at_from)
                  and all(compares(r.data.get(k), "=", v) for k, v in (where or {}).items())]
         return found if limit is None else found[:limit]
 

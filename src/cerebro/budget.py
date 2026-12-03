@@ -501,14 +501,19 @@ class Ledger:
         # whether a decision model spent them
         self._runs: dict[Any, float] = {}  # and by run
         self._planned: dict[tuple[Any, Any], bool] = {}  # by day and layer, whether every row of it was on a plan
+        self._kept: dict[Any, list[tuple[Any, str, float]]] = {}  # by day, each row's layer, time and dollars, in order
         self._summed_in = zone  # the zone the sums count days in
+        self._from = "\uffff"  # the UTC text the rows read start at: a read from earlier sums them again
 
-    def _read(self) -> None:
-        """Add the rows any process kept since the last read to the sums, so each read costs what its new rows do. A
-        zone set since the last read sums every row again, on its day in that zone."""
-        if self._summed_in != self.zone:
-            self._seq, self._sums, self._runs, self._planned, self._summed_in = 0, {}, {}, {}, self.zone
-        while page := self.store.rows(LOG, since=self._seq, limit=ROWS_READ):
+    def _read(self, at: datetime | None) -> None:
+        """Add the rows any process kept since the last read to the sums, those of the day of `at` and later, or with
+        no `at` every row, so each read costs what its new rows do. A zone set since the last read, or an earlier
+        start, sums the rows again, each on its day in that zone."""
+        start = stamp(datetime.combine(self.day(at), time(), self.zone)) if at is not None else ""
+        if self._summed_in != self.zone or start < self._from:
+            self._seq, self._sums, self._runs, self._planned, self._kept = 0, {}, {}, {}, {}
+            self._summed_in, self._from = self.zone, start
+        while page := self.store.rows(LOG, since=self._seq, limit=ROWS_READ, at_from=self._from):
             for row in page:
                 usd, run = row.data.get("usd"), row.data.get("run")
                 if isinstance(usd, (int, float)) and not isinstance(usd, bool):
@@ -518,6 +523,7 @@ class Ledger:
                     self._runs[run] = self._runs.get(run, 0.0) + usd
                     plan = PROVIDERS.get(str(row.data.get("provider")))
                     self._planned[key[:2]] = self._planned.get(key[:2], True) and bool(plan and plan.program)
+                    self._kept.setdefault(key[0], []).append((key[1], str(row.data["at"]), usd))
             self._seq = page[-1].seq
 
     def day(self, at: datetime) -> date:
@@ -535,20 +541,20 @@ class Ledger:
         what decision models spent of it."""
         day, name = self.day(at), None if layer is None else _layer(layer)
         with self._lock:
-            self._read()
+            self._read(at)
             return sum(usd for (d, kind, decided), usd in self._sums.items()
                        if d == day and (name is None or kind == name) and (decided or not decisions))
 
     def on_plan(self, at: datetime, layer: str) -> bool:
         """Whether `layer` spent on the day of `at`, and every call of it ran on a plan."""
         with self._lock:
-            self._read()
+            self._read(at)
             return self._planned.get((self.day(at), _layer(layer)), False)
 
     def spent_by_runs(self, runs: list[str]) -> float:
         """Dollars the ledger holds for these runs, by their ids, whatever the day."""
         with self._lock:
-            self._read()
+            self._read(None)
             return sum(self._runs.get(run, 0.0) for run in dict.fromkeys(runs) if run)
 
     def check(self, layer: str, at: datetime, model: ModelSpec | None = None) -> None:
@@ -575,8 +581,9 @@ class Ledger:
     def reached(self, at: datetime) -> list[dict[str, Any]]:
         """Each cap the spend of `at`'s day reached: its setting, its layer, the cap, the sum at the call that reached
         it, when that was, and when calls resume, at the midnight that ends the day."""
-        day = self.day(at)
-        rows = [row.data for row in self.store.rows(LOG) if self.day(datetime.fromisoformat(row.data["at"])) == day]
+        with self._lock:
+            self._read(at)
+            rows = list(self._kept.get(self.day(at), []))
         resumes = stamp(self.day_ends(at))
         out = []
         for layer in LAYERS:
@@ -584,13 +591,13 @@ class Ledger:
             if cap is None:
                 continue
             spent = 0.0
-            for row in rows:
-                if row.get("layer") != layer:
+            for kind, when, usd in rows:
+                if kind != layer:
                     continue
-                spent += float(row.get("usd") or 0)
+                spent += usd
                 if spent >= cap:
-                    out.append({"cap": key, "layer": layer, "usd": cap, "spent": round(spent, 6),
-                                "at": str(row["at"]), "resumes": resumes})
+                    out.append({"cap": key, "layer": layer, "usd": cap, "spent": round(spent, 6), "at": when,
+                                "resumes": resumes})
                     break
         return out
 
