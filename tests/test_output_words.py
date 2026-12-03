@@ -1266,11 +1266,15 @@ def test_the_lines_reading_by_key_brings_say_no_section_brain_page_pin_or_bind(t
     from test_connector_salesforce import make as salesforce
 
     org = FakeOrg(seed())
-    org.refuse = lambda soql: (400, "INVALID_FIELD", "No such column 'CurrencyIsoCode'") if "CurrencyIsoCode" in soql \
-        else None  # an org of one currency
+    org.refuse = lambda asked: (400, "INVALID_FIELD", "No such column 'CurrencyIsoCode'") if "CurrencyIsoCode" in asked \
+        else (403, "INSUFFICIENT_ACCESS", "no") if "connect" in asked else None  # an org of one currency
     short = salesforce(org, admitted=["001A0000006VM9R"], holders=lambda id: ["accounts/acme"]).list()
     lines += short.notices + every_page(salesforce(org)).notices  # it refuses to name its currency too
-    assert short.notices and "name its currency" in lines[-1]
+    assert short.notices and "refused to name its currency" in lines[-1]
+    org.refuse = lambda asked: (400, "INVALID_FIELD", "No such column 'CurrencyIsoCode'") if "CurrencyIsoCode" in asked \
+        else (404, "NOT_FOUND", "no") if "connect" in asked else None
+    lines += every_page(salesforce(org)).notices
+    assert "did not say its currency" in lines[-1]
     barred = re.compile(r"\b(sections?|brains?|pages?|pin(s|ned)?|bind(s|ing)?|bound)\b", re.IGNORECASE)
     assert not [line for line in lines if barred.search(line)]
 

@@ -100,7 +100,7 @@ MAX_BODY = 64 << 20
 SOURCE_KEYS = ("org", "objects", "opportunities", "extract", "ingest", "default_window", "refresh")
 DEFAULT_WINDOW = ("last_90_days", "next_14_days")  # a task or an event may be set for the days ahead
 _CURSOR = "sf1."
-CURRENCY = "CurrencyIsoCode"  # an org with one currency has no such field: its Organization row names the currency
+CURRENCY = "CurrencyIsoCode"  # an org with one currency has no such field: its connect/organization names the currency
 DEAL_SETTINGS = ("default_currency",)
 _GONE = "gone"
 
@@ -1141,17 +1141,20 @@ class SalesforceConnector(Connector):
                 self.currency = self._org_currency(session)
 
     def _org_currency(self, session: _Session) -> str:
-        """The one currency an org names, or `opportunities.default_currency` when it refuses to say, which is said
-        while that key is unset."""
+        """The one currency an org names, or `opportunities.default_currency` when it does not say, which is said
+        while that key is unset. Only the connect api names it: such an org's Organization and User have no field for it."""
         try:
-            rows = self._query(session, "SELECT DefaultCurrencyIsoCode FROM Organization")
+            org, why = self._get(session, f"/services/data/v{session.version}/connect/organization"), ""
         except Refused as refused:
-            if self.set_currency is None:
-                self.notices.append(f"the org refused to name its currency ({refused.code or refused.status}), so every "
-                                    f"deal is labelled {self.currency}: if it uses another, set "
-                                    f"opportunities.default_currency in sources/{self.name}.yaml")
-            return self.currency
-        return next((code for row in rows if (code := _text(row, "DefaultCurrencyIsoCode"))), self.currency)
+            org, why = {}, refused.code or str(refused.status)
+        if code := _text(org, "features.defaultCurrencyIsoCode"):
+            return code
+        if self.set_currency is None:
+            said = "refused to name" if why.startswith("INSUFFICIENT_ACCESS") else "did not say"
+            self.notices.append(f"the org {said} its currency{f' ({why})' if why else ''}, so every deal is labelled "
+                                f"{self.currency}: if it uses another, set opportunities.default_currency in "
+                                f"sources/{self.name}.yaml")
+        return self.currency
 
     def _handed(self) -> list[str]:
         """The notices not handed out yet, now handed out."""
