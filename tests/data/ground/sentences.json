@@ -99,6 +99,24 @@
    ]
   },
   {
+   "name": "a quotation left open before another",
+   "text": "Dana said “We sign. It ends. Bob said “no.”",
+   "want": [
+    "Dana said “We sign.",
+    "It ends.",
+    "Bob said “no.”"
+   ]
+  },
+  {
+   "name": "a curly quotation closed by a straight mark",
+   "text": "Dana said “We sign. It ends.\" Then she left.",
+   "want": [
+    "Dana said “We sign.",
+    "It ends.\"",
+    "Then she left."
+   ]
+  },
+  {
    "name": "an inch mark",
    "text": "The rack is 19\" wide. It holds ten servers [^f_1]. Each is 2\" tall.",
    "want": [
