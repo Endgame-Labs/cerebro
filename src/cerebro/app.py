@@ -1341,7 +1341,7 @@ class Cerebro:
         return missing
 
     def _needs(self) -> list[ModelSpec]:
-        """The models the facts layer calls beyond the extraction model, as it says."""
+        """The models the facts layer calls, as it says."""
         needs = getattr(self.extraction, "needs", None)
         return list(needs()) if callable(needs) else []
 

@@ -241,8 +241,8 @@ class Extraction:
         return ["fact"]
 
     def needs(self) -> list[ModelSpec]:
-        """The models this layer calls beyond the workspace's extraction model, each with the key it reads, so `init`
-        and `status` can name every key a pass needs. A layer that calls no other model needs none."""
+        """The models this layer calls, each with the key it reads, so `status` can name every key a pass needs, and
+        a pass reads no record while one has none. A layer that calls no model needs none."""
         return []
 
     def sent(self, record: Record) -> str:
@@ -957,22 +957,10 @@ def _spending(app: Any, work: Callable[[], Any], failed: Callable[[Exception], s
                          output_tokens=sum(taken for _, taken in models.values()), models=models)
 
     try:
-        _keys_held(app)
         done = work()
     except Exception as error:
         raise ExtractionFailed(failed(error), spent()) from error
     return done, spent()
-
-
-def _keys_held(app: Any) -> None:
-    """Raise Factoid's client's own refusal for the first of its models with no key, before a record's first call:
-    the client checks a model's key only at that model's call, after the calls ahead of it are paid for. A client a
-    test stands in for checks none."""
-    from factoid.models import ModelClient, ModelError
-
-    for model in app.client.models.values() if isinstance(app.client, ModelClient) else []:
-        if not model.ready():
-            raise ModelError(f"{model.name}: {model.provider.missing_key()}")
 
 
 def _factoids_own(error: Exception) -> bool:
@@ -1032,7 +1020,7 @@ class FactoidExtraction(Extraction):
         self._kinds = [kind_name(k) for k in self.classes] or ["fact"]
         self.data = self.root / STATE
         self._origins: dict[str, tuple[str, str]] = {}  # each document's source and record, by its id
-        model = model or DEFAULTS["extraction"]
+        model = self.model = model or DEFAULTS["extraction"]
         models = factoid_models(model, key, gateway, decision, bridge)
         # a call queued past Factoid's own wait is asked again, so it runs no more at once than its providers do
         at_once = min(PROVIDERS[s.provider].at_once for s in (model, decision) if s is not None)
@@ -1099,7 +1087,7 @@ class FactoidExtraction(Extraction):
         return [*self._kinds, FIELD_KIND]
 
     def needs(self) -> list[ModelSpec]:
-        return [facts_decision({"decision": self.decision} if self.decision else {})]
+        return [self.model, facts_decision({"decision": self.decision} if self.decision else {})]
 
     def sent(self, record: Record) -> str:
         """The body, and the record's details once for each part of it Factoid extracts on its own, as each part's
@@ -1241,7 +1229,6 @@ class FactoidExtraction(Extraction):
                 return
         held, preparing = runtime._current.set(app), _PREPARING.set(hooks or _Hooks())  # this app's calls
         try:
-            _keys_held(app)
             passages = run_step(document, "segment")
             chunks = run_step(document, "chunk", passages)
             step = "situate" if callable(type(document).situate) else "situate_chunk"

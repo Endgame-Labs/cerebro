@@ -171,7 +171,9 @@ def test_a_replaced_fact_reads_the_day_of_the_save_that_replaced_it_past_a_try_t
 
 
 def test_a_record_read_by_its_id_alone_is_found_by_each_source_a_pass_took_its_text_or_its_fields_in_from(
-        tmp_path: Path) -> None:
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for variable in ("FIREWORKS_API_KEY", "TYPESAFE_API_KEY"):  # the keys a pass on Factoid needs
+        monkeypatch.setenv(variable, "stand-in")
     from cerebro.app import Cerebro
     from cerebro.article import Identity
     from cerebro.fakes import FakeConnector, ScriptedRun

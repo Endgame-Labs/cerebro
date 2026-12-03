@@ -203,7 +203,7 @@ def test_serve_once_with_every_agent_file_refused_says_the_refusals_and_not_to_w
     assert "write one" not in passed.output
 
 
-def test_distill_with_no_decision_key_makes_no_model_call_and_names_the_key(
+def test_with_no_decision_key_a_pass_reads_no_record_and_says_so_once_and_a_facts_search_still_runs(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[dict[str, int]] = []
 
@@ -214,12 +214,16 @@ def test_distill_with_no_decision_key_makes_no_model_call_and_names_the_key(
 
     workspace = tmp_path / "workspace"
     assert run("init", str(workspace), "--extraction-daily-usd", "5").exit_code == 0
-    (workspace / "local" / "kickoff.md").write_text(NOTE)
+    for name in ("kickoff", "review"):
+        (workspace / "local" / f"{name}.md").write_text(NOTE)
     monkeypatch.setattr("cerebro.app.FactoidExtraction", FactoidExtraction)
     monkeypatch.setattr(cli, "open_workspace", opened)
     monkeypatch.setenv("FIREWORKS_API_KEY", "fw-test-key")  # the extraction model's key, and none for the decision's
     distilled = run("distill", "--workspace", str(workspace))
-    assert "run cerebro secrets set typesafe" in distilled.output and calls[0]["n"] == 0, distilled.output
+    assert distilled.output.count("cerebro secrets set typesafe") == 1 and calls[0]["n"] == 0, distilled.output
+    searched = run("tools", "query", "--json", '{"from": "facts", "matching": "launch date"}', "--workspace",
+                   str(workspace))  # a search embeds its words, and needs no decision model
+    assert searched.exit_code == 0, searched.output
 
 
 def test_init_says_a_key_set_blank_in_the_environment_is_not_set(tmp_path: Path,

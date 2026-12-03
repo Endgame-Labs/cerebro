@@ -149,6 +149,7 @@ from .records import (
 )
 from .rendered import descriptions
 from .run import WROTE_NOTHING, Run, budget_key
+from .scaffold import missing_keys
 from .source import read_source, span
 from .store import Store, own_key, update_state
 from .window import Span, inside, utc_text
@@ -291,7 +292,9 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
             keep_own(workspace.store, listed.connector.name, listed.records, workspace.ours, listed.removed)
         if agents and curators:
             _curate(workspace, result, served=scheduled)
-        if not until:
+        if not until and (lacking := _keys_lacking(workspace)):  # its records are listed again next pass
+            result.failed["extraction"] = lacking
+        elif not until:
             result.tell("stage     extract: reading what the sources listed into facts")
             if workspace.extraction is not None:
                 _leave_no_retract_half_done(workspace, result)
@@ -311,6 +314,17 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
     result.stops[:0] = map(str, workspace.gateway.stopped.values())  # each host that refused: no call went there after
     result.halted = len(workspace.gateway.stopped)
     return result
+
+
+def _keys_lacking(workspace: Cerebro) -> str:
+    """Why the pass reads no record, when a model the facts layer calls has no key, else empty. Factoid checks a
+    model's key only at that model's call, after the calls ahead of it are paid for."""
+    needed = {spec.provider: spec for spec in workspace._needs()}
+    lacking = missing_keys(needed, lambda spec: workspace.model_key(spec)())
+    names = [provider for provider, spec in needed.items() if spec.variable in lacking]
+    return (f"no key for {' or '.join(names)} is kept or set, so no record is read this pass: run "
+            f"{' and '.join(f'cerebro secrets set {name}' for name in names)}, or export {' and '.join(lacking)}"
+            if names else "")
 
 
 def _first_waits(workspace: Cerebro) -> bool:
