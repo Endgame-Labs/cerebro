@@ -865,11 +865,20 @@ def test_an_evidence_function_gets_the_workspace_handle_and_grounding_reads_the_
     assert state["facts"]["f_1"]["about"] == "Alder" and state["facts"]["f_1"]["speaker"] == "Ann"
 
 
-def test_grounding_reads_a_cited_fact_whole_when_it_is_not_linked_to_the_article(tmp_path: Path) -> None:
+def test_grounding_reads_a_cited_fact_whole_in_its_sources_words_when_it_is_not_linked_to_the_article(
+        tmp_path: Path) -> None:
     from cerebro.facts import Fact, Quote
     from cerebro.fakes import FakeDecider, FakeExtraction
 
-    store, facts = MemoryStore(), FakeExtraction()
+    class Kept(FakeExtraction):  # a layer that keeps its records' text, as Factoid does
+        def read_around(self, facts: list[Fact]) -> list[Fact]:
+            return [replace(f, quotes=[replace(q, paragraph=f"{q.text} Bo joined late.") for q in f.quotes])
+                    for f in facts]
+
+        def record_words(self, records: list[str]) -> dict[str, dict[str, Any]]:
+            return {id: {"title": "Alder weekly"} for id in records}
+
+    store, facts = MemoryStore(), Kept()
     paragraph = "Ann opened the call. We moved it to May. Bo asked about seats."
     facts.by_record["n1"] = [Fact("f_1", "The renewal moved to May.", "Alder", "note", "2026-11-10T09:00:00Z",
                                   "notes", "n1", [Quote(paragraph, "Ann")])]
@@ -879,7 +888,8 @@ def test_grounding_reads_a_cited_fact_whole_when_it_is_not_linked_to_the_article
                     functions={"items": lambda: [{"id": "f_1", "text": f'The renewal moved to May. (quote: "{paragraph}")'}]},
                     decider=decider, agent_run=ScriptedRun(lambda p: {"Summary": "The renewal moved to May [^f_1]."}))
     state = next(state for state, _ in decider.asked if state.get("facts"))
-    assert state["facts"]["f_1"]["text"] == "The renewal moved to May."
+    assert state["facts"]["f_1"]["paragraph"] == f"{paragraph} Bo joined late."
+    assert state["records"] == {"n1": {"title": "Alder weekly"}}
     assert state["facts"]["f_1"]["stated_on"] == "Nov 10, 2026" and state["facts"]["f_1"]["about"] == "Alder"
 
 

@@ -679,19 +679,23 @@ class _Grounding:
             decider = Held(decider, self.ledger, "compilation", self.decision, self.clock, run)
             self.judges.append(decider)
         today = pinned(self.clock().astimezone(self.zone))
-        judge = Judge(decider, self.article, _workspace(self.root), f"{today:%Y-%m-%d}")
+        extraction = self.lookup.extraction
+        judge = Judge(decider, self.article, _workspace(self.root), f"{today:%Y-%m-%d}",
+                      extraction.record_words if extraction is not None else None)
 
         def found(ids: list[str]) -> dict[str, dict[str, Any] | None]:
             entries = reads()
             citable = _citable(entries)
             facts = {f.id: f for f in self.linked()}
             wanted = [id for id in ids if id in citable and id not in facts]
-            if wanted and self.lookup.extraction is not None:
-                facts |= {f.id: f for f in self.lookup.extraction.facts(ids=wanted)}
+            if wanted and extraction is not None:
+                facts |= {f.id: f for f in extraction.facts(ids=wanted)}
             scrub = self.lookup.store.scrubbing() or (lambda text: text)
             texts = {c.id: scrub(item.text) for entry in entries for item in entry.items if item.text in entry.lines
                      for c in item.citations}
             cited = {id: facts[id] for id in ids if id in facts}
+            if extraction is not None:
+                cited = {f.id: f for f in extraction.read_around(list(cited.values()))}
             stale, sides = self.stale(cited), own_sides(self.lookup.store.record, cited.values())
             return {id: fields_of(id, citable.get(id), cited.get(id), texts.get(id, ""), stale.get(id, ""),
                                   sides.get(cited[id].record) if id in cited else None) or {"text": ""}

@@ -319,6 +319,40 @@ def test_a_factoid_fact_comes_back_with_its_record_subject_quote_and_time(tmp_pa
     handler.close()
 
 
+def test_a_quote_is_read_in_its_paragraph_of_the_save_its_fact_came_from_and_a_record_gives_its_title_and_fields(
+        tmp_path: Path) -> None:
+    handler, _ = on_factoid(tmp_path)
+    handler.store.set_state("saved:notes/memo-1", {"revision": "2"})  # as a pass keeps it, so the record is found
+    for revision, month in (("1", "May"), ("2", "June")):
+        handler.extract(Record(id="memo-1", source="notes", revision=revision, fields={"title": "Weekly memo"},
+                               body=f"Vega leads the quarterly review of the plan. The review starts in the first week "
+                                    f"of {month}.\n\nOrion owns the budget for the whole year."))
+    for owner in ("Orion", "Mira"):
+        handler.extract_fields(Record(id="memo-1", source="notes", revision=owner,
+                                      fields={"title": "Weekly memo", "owner": owner}))
+    read = {f.text: [q.paragraph for q in f.quotes]
+            for f in handler.read_around(handler.facts(record="memo-1", latest=None))}
+    review = "Vega leads the quarterly review of the plan. The review starts in the first week of {}."
+    assert read["The review starts in the first week of May."] == [review.format("May")]  # its own save's paragraph
+    assert read["Vega leads the quarterly review of the plan."] == [review.format("June")]
+    row = '{"key": "owner", "name": "Weekly memo", "field": "owner", "value": "Mira"}'
+    assert read["The owner of Weekly memo is Mira."] == [row]  # a field's paragraph is its record's rows
+    assert read["The owner of Weekly memo is Orion."] == [""]  # its row was updated in place: its words stand nowhere
+    assert handler.record_words(["memo-1", "memo-2"]) == {"memo-1": {"title": "Weekly memo",
+                                                                     "details": {"owner": "Mira"}}}
+    handler.close()
+
+
+def test_a_paragraph_too_long_to_show_whole_is_cut_at_a_space_around_its_quote() -> None:
+    from cerebro.facts import paragraph
+
+    text = "Intro.\n\n" + "alpha " * 30 + "tok_AbC123 The quote is here. tok_XyZ789 " + "beta " * 30 + "\n\nAfter."
+    start = text.index("The quote")
+    said = paragraph(text, start, start + len("The quote is here."), bound=40)
+    assert said == "tok_AbC123 The quote is here. tok_XyZ789"  # never part of a word, a secret's among them
+    assert paragraph(text, start, start + 4) == " ".join(text.split("\n\n")[1].split())  # within the bound: whole
+
+
 def test_a_body_that_ends_in_a_line_break_keeps_its_last_paragraph(tmp_path: Path) -> None:
     handler, _ = on_factoid(tmp_path)
     for n, ending in enumerate(("\n", "\n\n", "  \n")):

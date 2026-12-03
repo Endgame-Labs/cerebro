@@ -108,7 +108,8 @@ class Quote:
     conversation: `yours`, `theirs`, or empty when the record does not say. `passage` is the number of its passage
     in its record, counted from 1, so two quotes of one record whose numbers follow each other stand next to each
     other: 0 when not known. `record` is that record, the fact's own or one that stated it again: empty when not
-    known."""
+    known. `paragraph` is the paragraph of that record it stands in, in the save the fact came from, as `paragraph`
+    cuts it: empty until `Extraction.read_around` reads it, and where the layer keeps no text of that save."""
 
     text: str
     speaker: str = ""
@@ -116,6 +117,7 @@ class Quote:
     side: str = ""
     passage: int = 0
     record: str = ""
+    paragraph: str = ""
 
 
 @dataclass
@@ -220,6 +222,16 @@ class Extraction:
     def counts(self) -> Counter[tuple[str, str, str, str]]:
         """How many facts stand, as `facts` with no filter gives them, by source, record, kind and status."""
         return Counter((f.source, f.record, f.kind, f.status) for f in self.facts())
+
+    def read_around(self, facts: list[Fact]) -> list[Fact]:
+        """`facts`, each quote with the `paragraph` of its record it stands in, where the layer keeps the text of the
+        save the fact came from. A layer that keeps no text gives them as they are."""
+        return facts
+
+    def record_words(self, records: list[str]) -> dict[str, dict[str, Any]]:
+        """What each of `records` says beside its text, by its id: its `title`, and its keys and fields as
+        `details`, each value as the layer holds it. A record the layer holds none of gives nothing."""
+        return {}
 
     def retract(self, fact_id: str) -> None:
         """Retract one fact: it stays readable by its id, with status `retracted`, and leaves every other read."""
@@ -1352,6 +1364,47 @@ class FactoidExtraction(Extraction):
                 out.append(Hit(hit.fact.id, hit.score, {"source": src, "record": rec, "validity": hit.validity}))
         return out[:top_k], spent
 
+    def read_around(self, facts: list[Fact]) -> list[Fact]:
+        """A quote of the fact's own record is read in the save the fact came from, and one of a record that stated
+        it again in that record's latest save, since Factoid takes a quote off a fact when its record is saved anew.
+        A quote whose words no longer stand where Factoid keeps them, as a field's row updated in place, gets none."""
+        out = []
+        with _active(self.app) as app:
+            for fact in facts:
+                held, row = app.load_fact(fact.id), app.store.fact_row(fact.id)
+                if held is None or row is None or len(held.quotes) != len(fact.quotes):
+                    out.append(fact)
+                    continue
+                quotes = []
+                for mine, theirs in zip(fact.quotes, held.quotes, strict=True):
+                    text = app.store.document_text(theirs.document_id, row["revision"] if
+                                                   theirs.document_id == held.document_id else None) or ""
+                    stands = theirs.text and theirs.text in text[theirs.start:theirs.end]
+                    quotes.append(replace(mine, paragraph=paragraph(text, theirs.start, theirs.end) if stands else ""))
+                out.append(replace(fact, quotes=quotes))
+        return out
+
+    def record_words(self, records: list[str]) -> dict[str, dict[str, Any]]:
+        """A record's title is its text document's, its keys those its text document carries, and its fields the
+        rows of its fields document as it stands."""
+        out: dict[str, dict[str, Any]] = {}
+        with _active(self.app) as app:
+            for record in dict.fromkeys(records):
+                title, details = "", {}
+                for doc in self._documents(None, record) or []:
+                    if (held := app.document(doc)) is None:
+                        continue
+                    if held["uri"].endswith(FIELDS):
+                        rows = [json.loads(line) for line in (app.store.document_text(doc) or "").splitlines() if line]
+                        details |= {row["key"]: row["value"] for row in rows}
+                    else:
+                        title = title or held["title"] or ""
+                        for key, value in held["metadata"].get("keys", []):
+                            details[key] = f"{details[key]}; {value}" if key in details else value
+                if said := {k: v for k, v in (("title", title), ("details", details)) if v}:
+                    out[record] = said
+        return out
+
     def _load(self, ids: list[str]) -> list[Fact]:
         """The facts with these ids, whatever their status, in that order. An id Factoid does not hold is left out."""
         with _active(self.app) as app:
@@ -1449,6 +1502,28 @@ def _fact(fact: Any, origin: Callable[[str], tuple[str, str]], kind: str) -> Fac
                 mentions=mentions, status=fact.status,
                 field=str(((getattr(fact, "scores", None) or {}).get("cell") or {}).get("key") or "")
                 if kind == FIELD_KIND else "")
+
+
+#: The most of a record's words a quote is read in, as long as Factoid's longest passage.
+PARAGRAPH_BOUND = 1200
+BLANK_LINE = re.compile(r"\n[ \t\r]*\n")
+WORD_START, WORD_END = re.compile(r"(?<!\S)\S"), re.compile(r"\S(?!\S)")
+
+
+def paragraph(text: str, start: int, end: int, bound: int = PARAGRAPH_BOUND) -> str:
+    """The paragraph of `text` that holds `text[start:end]`, out to the blank line on either side, on one line. One
+    longer than `bound` gives `bound` characters around those words, cut at a space, so no word is cut, nor a secret
+    in it that a mask would find whole."""
+    lo = max((m.end() for m in BLANK_LINE.finditer(text, 0, start)), default=0)
+    hi = next((m.start() for m in BLANK_LINE.finditer(text, end)), len(text))
+    if hi - lo > bound:
+        room = max(bound - (end - start), 0)
+        before, after = max(lo, start - room // 2), min(hi, end + room // 2)
+        if before > lo:
+            lo = word.start() if (word := WORD_START.search(text, before, start)) else start
+        if after < hi:
+            hi = max((m.end() for m in WORD_END.finditer(text, end, after + 1) if m.end() <= after), default=end)
+    return " ".join(text[lo:hi].split())
 
 
 def _utc(value: datetime | str | None) -> str:

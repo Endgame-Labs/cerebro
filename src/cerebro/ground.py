@@ -144,9 +144,12 @@ a table's row or a block of code or data is one sentence, its every word read as
 sentences just before them, when the passage is asked about in pieces. `heading` is the passage's heading, `article` \
 names the article, and `operating_context` says what the workspace is about.
 
-`facts` holds each cited fact once by id. Its fields are evidence, each as good as the others: `text`, `quote`, the \
-words of its source, `speaker`, who said them, `about`, `stated_on` and `record`, where it was stated, whose path \
-or source names the kind of source it was, such as a call or an email. A relative \
+`facts` holds each cited fact once by id, by the words of its source: `quote`, the words it was read from, \
+`paragraph`, the paragraph of its record they stand in, `speaker`, who said them, `about`, what they are about, and \
+`stated_on` and `record`, where they were stated, whose path or source names the kind of source it was, such as a \
+call or an email. `records` holds what each record gives beside its text: its `title`, and its keys and fields as \
+`details`. These words are the evidence, each part as good as the others: a sentence they back is backed. A fact \
+with no `quote` gives its `text` in their place. A relative \
 date in a fact, such as next month, is read from its `stated_on`, and `today` is the day of the run. A fact with \
 `earlier_save` is from an earlier save of its record, and one with `out_of_date` from a document a person marked out \
 of date: each backs what was, or what that save or document said, and never a statement of what holds now. A fact \
@@ -290,10 +293,15 @@ def own_sides(record: Callable[[str], Any], facts: Iterable[Fact]) -> dict[str, 
 
 def fields_of(id: str, citation: Citation | None, fact: Fact | None, text: str = "", stale: str = "",
               own: list[str] | None = None) -> dict[str, Any] | None:
-    """What the judge reads of one citation: a fact's own fields whole, or for any other citation the line the run
-    read of it, `text`, else its quote. None when it holds no words."""
+    """What the judge reads of one citation: a fact's own fields, the words of its source in place of its `text` when
+    it has a quote, or for any other citation the line the run read of it, `text`, else its quote. None when it holds
+    no words."""
     if fact is not None:
-        fields: dict[str, Any] = {"text": fact.text}
+        sources = [{k: v for k, v in (("speaker", q.speaker.strip()), ("quote", " ".join(q.text.split())),
+                                      ("paragraph", masked_first(q.paragraph)), ("record", q.record or fact.record))
+                    if v} for q in sorted(fact.quotes, key=lambda q: (q.record or fact.record) != fact.record)
+                   ] or [{k: v for k, v in (("record", fact.record),) if v}]  # its own record's first
+        fields: dict[str, Any] = {} if "quote" in sources[0] else {"text": fact.text}
         if fact.status == REPLACED:
             fields["earlier_save"] = earlier_save(fact)
         elif fact.status != "current":
@@ -306,10 +314,6 @@ def fields_of(id: str, citation: Citation | None, fact: Fact | None, text: str =
             fields["about"] = fact.subject
         if stated := stated_on(fact.at):
             fields["stated_on"] = stated
-        sources = [{k: v for k, v in (("speaker", q.speaker.strip()), ("quote", " ".join(q.text.split())),
-                                      ("record", q.record or fact.record)) if v}
-                   for q in sorted(fact.quotes, key=lambda q: (q.record or fact.record) != fact.record)  # its own first
-                   ] or [{k: v for k, v in (("record", fact.record),) if v}]
         fields |= sources[0]
         if sources[1:]:
             fields["more_sources"] = sources[1:]
@@ -621,8 +625,10 @@ class Judge:
     whose reply cannot be read is asked once more. Once a call is refused or fails again it asks nothing more, and each sentence after
     it is unscored, saying why."""
 
-    def __init__(self, decider: Decider | None, article: str = "", context: str = "", today: str = ""):
+    def __init__(self, decider: Decider | None, article: str = "", context: str = "", today: str = "",
+                 records: Callable[[list[str]], Mapping[str, Any]] | None = None):
         self.decider, self.article, self.context, self.today = decider, article, context, today
+        self.records = records  # what each record the facts cite gives beside its text, by its id
         self.unscored = (None, "unscored: no decision model is set", NO_MODEL)  # what an unscored unit gets
 
     def score(self, heading: str, units: list[_Unit],
@@ -640,6 +646,9 @@ class Judge:
                 "passage": [{"id": f"s{n + 1}", "sentence": u.said, "cited": u.cited}
                             for n, u in enumerate(units[lo:hi], lo)],
                 "facts": {id: fields for id in cited if (fields := found.get(id)) is not None}}
+            named = [s["record"] for f in state["facts"].values() for s in (f, *f.get("more_sources", ())) if "record" in s]
+            if self.records is not None and (records := self.records(list(dict.fromkeys(named)))):
+                state["records"] = dict(records)
             if lo:
                 state["before"] = [u.said for u in units[max(0, lo - BEFORE):lo]]
             if missing := [id for id in cited if id not in found]:

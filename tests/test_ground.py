@@ -19,7 +19,8 @@ from cerebro.models import Decision, DecisionError, DecisionTooLarge, DecisionUn
 DATA = Path(__file__).parent / "data" / "ground"
 SENTENCES = json.loads((DATA / "sentences.json").read_text(encoding="utf-8"))
 FACT = Fact("f_1", "Alder renews in March.", "Alder", "", "2026-10-08T15:00:00Z", "local", "local/calls/alder.md",
-            [Quote("We renew in March.", "Ines Calder", "2026-10-08T15:00:00Z")])
+            [Quote("We renew in March.", "Ines Calder", "2026-10-08T15:00:00Z",
+                   paragraph="Ines Calder: Thanks for making time. We renew in March.")])
 
 
 def found(ids: list[str]) -> dict[str, dict[str, Any]]:
@@ -27,7 +28,8 @@ def found(ids: list[str]) -> dict[str, dict[str, Any]]:
 
 
 def editor(decider: Any, **kwargs: Any) -> Editor:
-    return Editor(Judge(decider, "things/alder", "A workspace for one team.", "2026-10-25"), found, **kwargs)
+    records = lambda ids: {id: {"title": "Alder check-in"} for id in ids if id == FACT.record}
+    return Editor(Judge(decider, "things/alder", "A workspace for one team.", "2026-10-25", records), found, **kwargs)
 
 
 @pytest.mark.parametrize("case", SENTENCES["cases"], ids=lambda c: c["name"])
@@ -110,16 +112,19 @@ def test_no_mark_lands_inside_code_and_text_marked_again_gains_none(text: str) -
     assert once == CODE[text] and editor(Weak("")).marked(once) == once
 
 
-def test_the_judge_reads_one_passage_a_request_each_cited_fact_once_and_an_id_read_nowhere_as_not_found() -> None:
+def test_the_judge_reads_one_passage_a_request_each_cited_fact_once_by_its_sources_words_and_an_id_read_nowhere_as_not_found(
+) -> None:
     decider = FakeDecider()
     weak = editor(decider)
     weak.marked("Alder renews in March [^f_1]. It renews [^f_1] [^f_9].\n\n## Next\n\nAlder signs [^f_1].")
     (first, questions), (second, _) = decider.asked
     assert [s["sentence"] for s in first["passage"]] == ["Alder renews in March.", "It renews."]
     assert first["passage"][1]["cited"] == ["f_1", "f_9"] and first["not_found"] == ["f_9"]
-    assert first["facts"] == {"f_1": {"text": "Alder renews in March.", "about": "Alder", "stated_on": "Oct 8, 2026",
-                                      "speaker": "Ines Calder", "quote": "We renew in March.",
-                                      "record": "local/calls/alder.md"}}
+    assert first["facts"] == {"f_1": {"about": "Alder", "stated_on": "Oct 8, 2026", "speaker": "Ines Calder",
+                                      "quote": "We renew in March.",
+                                      "paragraph": "Ines Calder: Thanks for making time. We renew in March.",
+                                      "record": "local/calls/alder.md"}}  # never its text, the facts layer's reading
+    assert first["records"] == {"local/calls/alder.md": {"title": "Alder check-in"}}
     assert first["today"] == "2026-10-25" and second["heading"] == "Next" and set(questions) == {"s1", "s2"}
     assert all("Alder" not in q.instructions for q in questions.values())  # the text it scores is data alone
     assert "not found in what was read" in weak.scores[1] and "[^f_9]" in weak.scores[1]

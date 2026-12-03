@@ -279,7 +279,8 @@ def _probe(where: str, raw: Any, seen: set[str]) -> Probe:
 
 
 def _fact(row: dict[str, Any]) -> Fact:
-    quotes = [Quote(row["quote"], row.get("speaker", ""), row["at"])] if row.get("quote") else []
+    quotes = [Quote(row["quote"], row.get("speaker", ""), row["at"], paragraph=row.get("paragraph", ""))] \
+        if row.get("quote") else []
     return Fact(row["id"], row["text"], row["subject"], "", row["at"], "local", row["source"], quotes,
                 status=row.get("status", "current"), replaced_at=row.get("replaced_at", ""))
 

@@ -472,7 +472,7 @@ def test_a_grounding_case_reads_its_facts_its_day_and_its_context_and_says_what_
     report = run(None, sliced, decider=decider, model=RUNE, ledger=ledger(), clock=lambda: NOW)
     state = decider.asked[0][0]
     assert state["today"] == "2026-10-25" and state["operating_context"] == "Synthetic records, for an eval of grounding."
-    assert state["facts"]["f_9b21"]["text"] and state["article"] == "eval/case"
+    assert state["facts"]["f_9b21"]["paragraph"] and state["article"] == "eval/case"
     case = report.scored[0]
     assert case.calls == len(decider.asked) == report.calls and case.usd == pytest.approx(report.usd) and report.usd > 0
     assert (case.id, case.group, case.label) == ("r01", "rows", "truly-unsupported")
