@@ -6,7 +6,8 @@ offset kept, since that offset gives the record's day. Its url is the call's pag
 article reads its facts by: the call's own id, the addresses of its parties and the domains they are at, the
 Salesforce accounts Gong links it to, each id in its 18-character form, and the calendar event it was booked from.
 An address of yours, or one at your company's domains, is never a key, and a public mail service names no company,
-so it gives no domain. Its links are the CRM records Gong ties the call to.
+so it gives no domain. With no domain of your company listed, neither is the address or domain of a party Gong marks
+as the company's own. Its links are the CRM records Gong ties the call to.
 
 A listing in full asks Gong for the calls that started as far back as the source's depth, 90 days by default,
 page by page, and gives only the calls whose revision moved since the cursor; the runner asks for one a day. A
@@ -662,9 +663,11 @@ class GongConnector(Connector):
                 continue
             if label := _party_label(party):
                 attendees.append(label)
-            emails.append(email := _text(party.get("emailAddress")))
+            email = _text(party.get("emailAddress"))
             if _ours(party, self.ours):
                 mine.append((_text(party.get("name")), email))
+            if self._names_outside(party):
+                emails.append(email)
         keys |= address_keys(emails, self.ours)
         links: list[str] = []
         for context in call.get("context") or []:
@@ -827,6 +830,12 @@ class GongConnector(Connector):
                     out.append((id, name))
         return out
 
+    def _names_outside(self, party: dict[str, Any]) -> bool:
+        """Whether a party's address may give a key and an outside domain. The domains workspace.md lists decide when
+        it lists any, so a seat holder at a partner's domain still names that partner. With none listed, Gong's own
+        marks decide: a party `_ours` counts names nothing."""
+        return bool(self.ours.domains) or not _ours(party, self.ours)
+
     def _conversation(self, call: dict[str, Any]) -> Conversation:
         """What a call says of who took part, never what was said: you attended when you are among its parties,
         and spoke when Gong gives your party a speaker id; each side spoke when Gong gives a party of that side
@@ -839,7 +848,8 @@ class GongConnector(Connector):
             if not isinstance(party, dict):
                 continue
             email = _text(party.get("emailAddress"))
-            emails.append(email)
+            if self._names_outside(party):
+                emails.append(email)
             mine = self._is_you(party)
             attended = attended or mine
             if not _text(party.get("speakerId")):

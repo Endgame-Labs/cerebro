@@ -766,6 +766,23 @@ def test_through_fetch_a_refused_key_is_one_line_back_to_the_curator(server: Sta
                                        "401)") and "key-1" not in reply["refused"]
 
 
+def test_a_party_gong_marks_as_its_own_gives_no_key_and_no_outside_domain_though_workspace_md_lists_none(
+        time_: Time) -> None:
+    team = [{"name": "Lee Moss", "emailAddress": "lee.moss@quillmoor.example", "userId": "u-2", "speakerId": "1"},
+            {"name": "Morgan Lee", "emailAddress": "morgan.lee@quillmoor.example", "affiliation": "Internal",
+             "speakerId": "2"}]
+    calls = [{"metaData": {"id": "9201", "title": "Standup", "started": "2026-11-16T15:00:00Z"}, "parties": team},
+             {"metaData": {"id": "9202", "title": "Pricing", "started": "2026-11-15T15:00:00Z"}, "parties": [
+                 team[0], {"name": "Ana Ruiz", "emailAddress": "ana@initech.example", "speakerId": "3"}]}]
+    connector = GongConnector(gong_source(), http=httpx.Client(transport=httpx.MockTransport(StandIn(calls, {}).handle)),
+                              credentials=lambda: KEY, ours=Ours(addresses=("sam.rivera@quillmoor.example",)),
+                              now=time_.now, throttle=Throttle(clock=time_.clock, sleep=time_.sleep))
+    assert {r.id: r.keys for r in every_page(connector).records} == {
+        "9201": {"gong_call_id": ["9201"]},
+        "9202": {"gong_call_id": ["9202"], "email": ["ana@initech.example"], "domain": ["initech.example"]}}
+    assert ids(connector, "calls_by_domain") == ["initech.example"]
+
+
 def test_a_turns_side_in_the_call_text_follows_the_same_rule_as_the_records_own_people() -> None:
     """A party the sides rule counts as ours, by Gong's internal affiliation or a user
     id, is never labelled their side in the text the same record carries."""
