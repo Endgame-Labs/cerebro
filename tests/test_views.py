@@ -330,7 +330,7 @@ def test_init_model_selection_is_a_lobby_with_its_done_row_and_legend() -> None:
 
     lines = plain(Menu(guided.models_menu(specs(), ready={"fireworks", "typesafe"})).render(100, 30))
     assert lines == [
-        "Model selection", "Choose providers and models for the following processes.", "",
+        "Model selection", "Choose a provider and model for each task.", "",
         "> Extraction    [ok] fireworks glm-5p3-flash   extracts facts from source records",
         "  Decision      [ok] typesafe jev-1.13.0       classifies, decides, and evaluates",
         "  Compilation   [ok] fireworks glm-5p3         compiles facts into articles",
@@ -454,7 +454,8 @@ def test_inits_summaries_are_a_mark_and_a_line_then_the_hint_muted_its_command_a
 
 def test_init_at_a_terminal_takes_its_questions_off_the_screen_draws_each_step_apart_and_ends_in_its_summaries(
         tmp_path: Path) -> None:
-    """The whole walk on a pseudo-terminal, every step passed over with Escape: each question is asked on its line,
+    """The whole walk on a pseudo-terminal, every step passed over with Escape, an Enter typed ahead at the last
+    question answering nothing: each question is asked on its line,
     then taken off the screen where its summary takes its place; each step's lobby draws on the alternate screen and
     is gone once it ends; the main screen ends with the summaries alone."""
     import os
@@ -464,19 +465,21 @@ def test_init_at_a_terminal_takes_its_questions_off_the_screen_draws_each_step_a
     code = (f"import cerebro.cli\ncerebro.cli.main(['init', {str(tmp_path / 'wiki')!r}], prog_name='cerebro')\n")
     env = {"HOME": str(tmp_path), "TMPDIR": os.environ.get("TMPDIR", "/tmp"), "TERM": "xterm-256color",
            "XDG_CONFIG_HOME": str(tmp_path / "config"), "CEREBRO_SECRETS_STORE": "file", "COLORTERM": "truecolor",
-           "PYTHON_KEYRING_BACKEND": "keyring.backends.fail.Keyring", "TZ": "UTC"}
+           "PYTHON_KEYRING_BACKEND": "keyring.backends.fail.Keyring", "TZ": "UTC",
+           "CEREBRO_CLAUDE": "/nonexistent/stand-in", "CEREBRO_CODEX": "/nonexistent/stand-in"}  # no plan's program
     step = 0.5  # long enough for a step to be reading: what is typed before it is dropped
     got = on_a_pty(code, env, answer=b"\x1b]11;rgb:0000/0000/0000\x1b\\", seconds=40, keys=(
         (b" select", 2, b"\r", step), (b"Your name", 1, b"Ada Lovelace\r", step),
         (b"Your work email", 1, b"ada@quillmoor.example\r", step), (b"Team or organization name", 1, b"\r", step),
         (b"Team or organization web domain", 1, b"\r", step), (b"fact extraction", 1, b"\r", step),
-        (b"article compilation", 1, b"\r", step), (b"Time zone", 1, b"\r", step),
+        (b"article compilation", 1, b"\r", step), (b"Time zone", 1, b"\r\r", step),
         (b"Model provider", 1, b"\x1b", step), (b"Add keys for", 1, b"\x1b", step),
         (b"Pick one to connect", 1, b"\x1b", step), (b"MCP clients", 1, b"\x1b", step)))
     text = got.decode("utf-8", "replace")
     asked, created = text.rfind("Time zone"), text.find("Created new workspace in")
     assert 0 < asked < created, text[-2000:]
     assert re.search(r"\x1b\[\d+A\r\x1b\[J", text[asked:created])  # the questions go, as the summary replaces them
+    assert "Choose a provider and model" not in text  # the Enter typed ahead at Time zone answered no screen unseen
     for title in ("Model provider", "Add keys for", "Pick one to connect", "MCP clients"):
         at = text.find(title)
         assert text.rfind("\x1b[?1049h", 0, at) > text.rfind("\x1b[?1049l", 0, at), title  # drawn apart

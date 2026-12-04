@@ -36,7 +36,7 @@ Choose how Cerebro runs its models. Change it any time by running cerebro init a
 -- Model selection --
 
 Model selection
-Choose providers and models for the following processes.
+Choose a provider and model for each task.
 
   Extraction         fireworks glm-5p3-flash   extracts facts from source records
   Decision      [ok] typesafe jev-1.13.0       classifies, decides, and evaluates
@@ -87,7 +87,7 @@ The compilation model compiles facts into articles.
 -- Model selection --
 
 Model selection
-Choose providers and models for the following processes.
+Choose a provider and model for each task.
 
   Extraction         fireworks glm-5p3-flash       extracts facts from source records
   Decision      [ok] typesafe jev-1.13.0           classifies, decides, and evaluates

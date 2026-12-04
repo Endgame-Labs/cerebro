@@ -22,7 +22,8 @@ def run_init(tmp_path: Path, args: list[str], keys: tuple[tuple[object, ...], ..
             "    print('EXITED', stop.code, flush=True)\n")
     env = {"HOME": str(tmp_path / "home"), "TMPDIR": os.environ.get("TMPDIR", "/tmp"), "TERM": "xterm-256color",
            "XDG_CONFIG_HOME": str(tmp_path / "config"), "CEREBRO_SECRETS_STORE": "file", "TZ": "UTC",
-           "PYTHON_KEYRING_BACKEND": "keyring.backends.fail.Keyring", "COLORTERM": "truecolor"}
+           "PYTHON_KEYRING_BACKEND": "keyring.backends.fail.Keyring", "COLORTERM": "truecolor",
+           "CEREBRO_CLAUDE": "/nonexistent/stand-in", "CEREBRO_CODEX": "/nonexistent/stand-in"}  # no plan's program
     (tmp_path / "home").mkdir(exist_ok=True)
     return on_a_pty(code, env, answer=b"\x1b]11;rgb:0000/0000/0000\x1b\\", seconds=20, keys=keys).decode(
         "utf-8", "replace")

@@ -36,7 +36,7 @@ Time zone [Europe/Berlin]:
 -- Model selection --
 
 [1mModel selection[0m
-[38;2;88;114;146mChoose providers and models for the following processes.[0m
+[38;2;88;114;146mChoose a provider and model for each task.[0m
 
   Extraction      [38;2;88;114;146mfireworks glm-5p3-flash[0m   [38;2;88;114;146mextracts facts from source records[0m
   Decision      [38;2;52;211;153m✓[0m [38;2;88;114;146mtypesafe jev-1.13.0[0m       [38;2;88;114;146mclassifies, decides, and evaluates[0m
@@ -87,7 +87,7 @@ Time zone [Europe/Berlin]:
 -- Model selection --
 
 [1mModel selection[0m
-[38;2;88;114;146mChoose providers and models for the following processes.[0m
+[38;2;88;114;146mChoose a provider and model for each task.[0m
 
   Extraction      [38;2;88;114;146mfireworks glm-5p3-flash[0m       [38;2;88;114;146mextracts facts from source records[0m
   Decision      [38;2;52;211;153m✓[0m [38;2;88;114;146mtypesafe jev-1.13.0[0m           [38;2;88;114;146mclassifies, decides, and evaluates[0m

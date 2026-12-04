@@ -563,6 +563,7 @@ def test_the_walks_one_step_for_every_job_writes_the_models_init_provider_writes
     w, screen, _ = walk(root, home, [PICKS.index(provider), ENTER])  # Enter on Done takes them
     w.models()
     assert [head[0] for head, _ in screen.menus] == ["Model provider", "Model selection"]
+    assert screen.opened[1][1] == len(screen.opened[1][0].rows)  # it opens on Done
     assert models(root) == models(scaffold.init(tmp_path / "given", timezone="UTC", provider=provider).root)
 
 
@@ -631,7 +632,7 @@ def test_a_jobs_row_and_its_summary_are_marked_only_once_its_provider_can_take_c
     summary = screen.printer.out.getvalue().split("Model selection\n")[1].splitlines()[:3]
     assert summary == ["  [ok] Extraction: fireworks glm-5p3-flash", "       Decision: typesafe jev-1.13.0",
                        "  [ok] Compilation: fireworks glm-5p3"]
-    assert asked.read_text().split() == ["claude", "codex"] * 3  # once a step, as it redraws
+    assert sorted(asked.read_text().split()) == ["claude"] * 3 + ["codex"] * 3  # once a step, as it redraws
 
 
 def test_the_one_steps_cursor_skips_its_group_labels() -> None:
@@ -665,11 +666,31 @@ def test_the_one_step_says_where_each_setup_stands(tmp_path: Path, monkeypatch: 
     assert [row[1] for row in shown[2][2:]] == ["no keys", "no key", "no key"]
 
 
-def test_after_a_row_model_selection_opens_on_done(tmp_path: Path) -> None:
-    w, screen, _ = walk(new(tmp_path), tmp_path / "home", [PICKS.index("anthropic"), None])
+def test_a_rows_models_are_shown_then_written_only_on_done(tmp_path: Path) -> None:
+    root, home = scaffold.init(tmp_path / "wiki", timezone="UTC", provider="codex").root, tmp_path / "home"
+    scaffold.set_model(root, "compilation", ModelSpec("anthropic", "claude-sonnet-5-5", "", "compilation"))
+    before = (root / "settings.yaml").read_text()
+    w, screen, _ = walk(root, home, [PICKS.index("anthropic"), None])  # another row, then Escape
     w.models()
-    menu, at = screen.opened[1]
-    assert menu.head[0] == "Model selection" and at == len(menu.rows)
+    assert [row.state for row in screen.opened[1][0].rows] == ["anthropic claude-haiku-5-5"] * 2 + [
+        "anthropic claude-opus-5-5"]
+    assert (root / "settings.yaml").read_text() == before
+
+
+def test_the_plans_programs_are_asked_side_by_side_and_not_waited_on_for_long(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    for name in ("claude", "codex"):
+        (tmp_path / name).write_text("#!/bin/sh\nexec sleep 20\n")
+        (tmp_path / name).chmod(0o755)
+        monkeypatch.setenv(f"CEREBRO_{name.upper()}", str(tmp_path / name))
+    monkeypatch.setattr(guided, "PLAN_SECONDS", 2)
+    w, screen, _ = walk(new(tmp_path), tmp_path / "home", [None])
+    began = time.monotonic()
+    w.models()
+    assert time.monotonic() - began < 3.5  # one wait, not one a program
+    assert [row.state for row in screen.opened[0][0].rows if row.title in ("Claude", "ChatGPT")] == ["not signed in"] * 2
 
 
 def test_run_again_enter_enter_keeps_the_models_as_they_are_mixed_or_not(tmp_path: Path) -> None:

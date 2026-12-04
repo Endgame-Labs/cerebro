@@ -182,6 +182,10 @@ class TerminalScreen:
         """A step's lobby and its views on the alternate screen, and the main screen as it was
         once the step ends, by any way out; its summary then follows on the main screen. Nothing of it where
         the terminal does not draw."""
+        if _modes() is not None:  # a key typed ahead at the questions before answers no screen of the step unseen
+            import termios
+
+            termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
         try:
             self.alt.take()
             yield
@@ -454,8 +458,8 @@ def models_menu(specs: Mapping[str, ModelSpec], status: Sequence[str] = (),
     rows = [MenuRow(ACTIVITIES[job][0], f"{specs[job].provider} {shown(specs[job].model, CAP)}", ACTIVITIES[job][1],
                     mark=mark(Mark.DONE) if specs[job].provider in ready else "",
                     below=also if job == "extraction" else ()) for job in JOBS]
-    return MenuList(rows, ["Model selection", "Choose providers and models for the following processes.", *status],
-                    end="Done", open="select")
+    return MenuList(rows, ["Model selection", "Choose a provider and model for each task.", *status],
+                    end="Done", open="select", end_takes=True)
 
 
 def _usual(provider: str, job: str) -> ModelSpec | None:
@@ -502,6 +506,7 @@ def model_menu(provider: str, job: str) -> tuple[MenuList, list[ModelSpec]]:
                     open="select", end_takes=True), specs
 
 
+PLAN_SECONDS = 5  # how long the step waits for a plan's program to say whether it is signed in
 # The step that runs every job on one provider, `init --provider`'s setup of each, in its group, before Model selection.
 SETUPS = {"Subscription": {"claude-code": "Claude", "codex": "ChatGPT"},
           "API key": {"fireworks": "Fireworks + Typesafe", "anthropic": "Claude API", "openai": "OpenAI API"}}
@@ -752,26 +757,30 @@ class Walk:
             yield
 
     def models(self) -> None:
-        """The provider every job runs on, written as `init --provider` writes it; then Model selection, open on
-        Done: a row a job, Enter on one opens its provider, then that provider's models with their prices. Done in a picker goes back to
-        the list with no change, and Escape steps back one picker. A pick is written to settings.yaml as it is made;
-        Escape at a pick writes nothing."""
+        """The provider every job runs on, as `init --provider` sets it; then Model selection, open on Done, showing
+        those models: a row a job, Enter on one opens its provider, then that provider's models with their prices. Done
+        writes the provider's models; Escape writes none. Done in a picker goes back to the list with no change, and
+        Escape steps back one picker. A job picked is written to settings.yaml as it is picked; Escape at a pick writes
+        nothing."""
         status: list[str] = []
         cursor = len(JOBS)  # Done: Enter takes the models as they stand
         mark = self.mark or (lambda m: m.symbol(False))
         plans: dict[str, bool] = {}
         with self._apart():
-            chosen = self._asking() and self._one_setup(plans)
-            while chosen and self._asking():
-                specs = self._specs()
+            held = self._one_setup(plans) if self._asking() else None
+            while held is not None and self._asking():
+                specs = {**self._specs(), **held}
                 got = self.screen.menu(models_menu(specs, status, mark, self._taking(specs, plans)), cursor)
                 if got is None or got >= len(JOBS):
+                    for job, spec in held.items() if got is not None else ():  # Done
+                        self._write(job, lambda job=job, spec=spec: scaffold.set_model(self.root, job, spec))
                     break
                 cursor, job = got, JOBS[got]
                 status = []
                 picked = self._pick_model(job, specs[job])
                 if picked is None:
                     continue
+                held.pop(job, None)
                 self._write(job, lambda spec=picked, job=job: scaffold.set_model(self.root, job, spec))  # its row says it
         specs = self._specs()
         if self._drawn():
@@ -787,40 +796,41 @@ class Walk:
             return
         self.screen.say("models    " + "; ".join(f"{job} {_named(spec)}" for job, spec in specs.items()))
 
-    def _one_setup(self, plans: dict[str, bool]) -> bool:
-        """Model provider, open on the setup that puts the most jobs on the providers they run on now. Another row
-        writes each job's model as `init --provider` does; that one leaves the models as they are. True when a row was
-        picked, so Model selection follows. Each plan's program is asked once, its answer kept in `plans`."""
+    def _one_setup(self, plans: dict[str, bool]) -> dict[str, ModelSpec] | None:
+        """Model provider, open on the setup that puts the most jobs on the providers they run on now. Gives the models
+        another row sets, as `init --provider` does, nothing for that row, which leaves the models as they are, and None
+        for Escape. Each plan's program is asked once, its answer kept in `plans`."""
         specs = self._specs()
         menu, picks = setups_menu(self._setup_states(plans), self.mark or (lambda m: m.symbol(False)))
         at = max(range(len(picks)), key=lambda i: sum(setup(picks[i])[job].provider == specs[job].provider
                                                       for job in JOBS) if picks[i] else -1)
         got = self.screen.menu(menu, at)
-        if got is None:
-            return False
-        for job, spec in setup(picks[got]).items() if got != at else ():
-            self._write(job, lambda job=job, spec=spec: scaffold.set_model(self.root, job, spec))
-        return True
+        return None if got is None else {} if got == at else dict(setup(picks[got]))
 
     def _setup_states(self, plans: dict[str, bool]) -> dict[str, tuple[bool, str]]:
         """Each setup's state, ready or not and in what words: a plan's program signed in, not signed in or not
-        installed; a key set or not, or which of a setup's keys is missing."""
+        installed, the programs asked side by side, and one that has not said within `PLAN_SECONDS` not signed in; a
+        key set or not, or which of a setup's keys is missing."""
+        from concurrent.futures import ThreadPoolExecutor
+
         from .subscription import ProgramMissing, find, unready
 
         with self.open_workspace(self.root) as workspace:
             kept = workspace.secrets.names() if workspace.secrets is not None else []
-        out = {}
-        for p in (p for titles in SETUPS.values() for p in titles):
-            if PROVIDERS[p].program:
-                try:
-                    find(p)
-                except ProgramMissing:
-                    plans[p] = False
-                    out[p] = (False, "not installed")
-                    continue
-                plans[p] = not unready([ModelSpec(p, "")])
-                out[p] = (plans[p], "signed in" if plans[p] else "not signed in")
-                continue
+        setups = [p for titles in SETUPS.values() for p in titles]
+        programs = [p for p in setups if PROVIDERS[p].program]
+
+        def said(p: str) -> str:
+            try:
+                find(p)
+            except ProgramMissing:
+                return "not installed"
+            return "not signed in" if unready([ModelSpec(p, "")], timeout=PLAN_SECONDS) else "signed in"
+
+        with ThreadPoolExecutor(len(programs)) as pool:
+            out = {p: (word == "signed in", word) for p, word in zip(programs, pool.map(said, programs), strict=True)}
+        plans.update({p: ready for p, (ready, _) in out.items()})
+        for p in (p for p in setups if not PROVIDERS[p].program):
             rows = key_lobby.key_rows(setup(p), kept, self.environ)
             missing = [row.title for row in rows if not row.set]
             out[p] = (not missing, ("keys set" if len(rows) > 1 else "key set") if not missing else
