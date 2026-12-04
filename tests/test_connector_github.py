@@ -326,9 +326,13 @@ def test_a_record_is_keyed_by_the_logins_of_the_people_on_it_listed_and_whole_ne
         assert listed == {id: connector.get(id).keys.get("github_login", []) for id in listed}  # the same, whole
         return listed
 
+    api, _ = acme.repo("acme/api")  # a release a bot published, which only REST's type marks a bot
+    api["releases"].append({"tag": "v1.2.1", "author": "ci-bot", "published": "2026-11-17T11:10:00Z"})
     anyone = people(make(acme, github_source(["acme/api"])))
     assert anyone["acme/api#10"] == ["morgan--lee", "ja--ne", "sam--ruiz"]  # author, assignees, asked, reviewers
+    assert anyone["acme/api#7"] == ["ja--ne", "morgan--lee"]  # a reviewer it did not ask
     assert anyone["acme/api#9"] == ["ja--ne"] and anyone["acme/api@v1.2.0"] == ["morgan--lee"]
+    assert anyone["acme/api@v1.2.1"] == []
     (tmp_path / "sources").mkdir()
     (tmp_path / "profile.md").write_text("---\nidentity:\n  github_login: Morgan--Lee\n---\n")
     mine = replace(github_source(["acme/api"]), path=tmp_path / "sources" / "github.yaml")

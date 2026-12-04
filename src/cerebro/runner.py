@@ -1648,8 +1648,8 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
 def _read_one(workspace: Cerebro, record: Record, listed: _Listed, upcoming: Collection[tuple[Record, _Listed]],
               reach: Reach, early: _Early, result: PassResult, landed: list[tuple[Fact, Record]]) -> str:
     """Read one record of the queue as `decide` says, adding its facts to `landed`: READ; LEFT when no floor or line
-    reaches it, or serve is stopping, so none is fetched; WAITS when it waits for the extraction cap, as every record
-    after it does; or NOT_READ when its read failed."""
+    reaches it, or serve is stopping, so none is fetched or its read is cut off; WAITS when it waits for the extraction
+    cap, as every record after it does; or NOT_READ when its read failed."""
     name = listed.connector.name
     decision = decide(workspace, record, reach)
     if decision.act == HOLD or stopping(workspace.store):
@@ -1663,7 +1663,7 @@ def _read_one(workspace: Cerebro, record: Record, listed: _Listed, upcoming: Col
     else:
         early.ahead([(record, listed), *upcoming], reach)  # this record first, so the records are got in turn
         done = _extract(workspace, listed.connector, record.id, result, landed, early)
-    return READ if done else WAITS if "extraction" in result.stopped else NOT_READ
+    return READ if done else WAITS if "extraction" in result.stopped else LEFT if stopping(workspace.store) else NOT_READ
 
 
 def _keep_extracted(workspace: Cerebro, listed: _Listed, read: set[str], aged: set[str], failed: list[str]) -> None:

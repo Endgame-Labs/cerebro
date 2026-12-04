@@ -46,7 +46,7 @@ waiting   1 record waits for the next pass: cerebro serve --once or cerebro dist
 
 **4. Run a pass** with `cerebro serve --once`. The new facts reach the Atlas article.
 
-A wildcard such as `*` or `**` skips hidden files and folders, whose names start with a dot, and the check names each file it skipped:
+A wildcard such as `*` or `**` skips hidden files and folders, whose names start with a dot, and the check names the files it skipped:
 
 ```text
 warning   sources/meetings: select[0]: glob meetings/**/*.md skipped meetings/.drafts/b.md: a wildcard never matches a name that starts with a dot, so name one in the glob to read it
