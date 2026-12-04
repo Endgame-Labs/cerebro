@@ -17,16 +17,19 @@ Daily budget in dollars for fact extraction [25.0]:
 Daily budget in dollars for article compilation [25.0]: 
 Time zone [Europe/Berlin]: 
 
--- Which AI account will Cerebro use? --
+-- Model provider --
 
-Which AI account will Cerebro use?
+Model provider
+Choose how Cerebro runs its models. Change it any time by running cerebro init again.
 
-> Fireworks and Typesafe keys (the default)
-  An Anthropic key
-  An OpenAI key
-  A Claude subscription
-  A ChatGPT subscription
-  Choose for each job
+  Subscription                
+  Claude                 [ok] signed in
+  ChatGPT                [x]  not installed
+                              
+  API key                     
+> Fireworks + Typesafe   [x]  no Fireworks key
+  Claude API             [x]  no key
+  OpenAI API             [x]  no key
 
 ↑↓ move   ⏎ select   esc done
 
@@ -35,11 +38,11 @@ Which AI account will Cerebro use?
 Model selection
 Choose providers and models for the following processes.
 
-> Extraction         fireworks glm-5p3-flash   extracts facts from source records
+  Extraction         fireworks glm-5p3-flash   extracts facts from source records
   Decision      [ok] typesafe jev-1.13.0       classifies, decides, and evaluates
   Compilation        fireworks glm-5p3         compiles facts into articles
 
-  Done
+> Done
 
 ↑↓ move   ⏎ select   esc done
 

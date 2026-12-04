@@ -502,18 +502,27 @@ def model_menu(provider: str, job: str) -> tuple[MenuList, list[ModelSpec]]:
                     open="select", end_takes=True), specs
 
 
-# The one step that runs every job on one provider, `init --provider`'s setup of each; or Model selection, job by job.
-SETUPS = {"fireworks": "Fireworks and Typesafe keys (the default)", "anthropic": "An Anthropic key",
-            "openai": "An OpenAI key", "claude-code": "A Claude subscription", "codex": "A ChatGPT subscription"}
-EACH_JOB = "Choose for each job"
+# The step that runs every job on one provider, `init --provider`'s setup of each, in its group, before Model selection.
+SETUPS = {"Subscription": {"claude-code": "Claude", "codex": "ChatGPT"},
+          "API key": {"fireworks": "Fireworks + Typesafe", "anthropic": "Claude API", "openai": "OpenAI API"}}
 
 
-def setups_menu() -> MenuList:
-    """The provider every job runs on, a row a setup, then a row to choose for each job. Escape changes nothing."""
+def setups_menu(states: Mapping[str, tuple[bool, str]],
+                mark: Callable[[Any], str] = lambda m: m.symbol(False)) -> tuple[MenuList, list[str]]:
+    """Model provider: each group's label, which the cursor skips, then a row a setup with its state from `states`,
+    ready or not and in what words, and a blank line between groups. Gives the menu and the provider of each row,
+    "" for a label. Escape changes nothing."""
     from .checklist import MenuList, MenuRow
+    from .output import Mark
 
-    return MenuList([MenuRow(title) for title in [*SETUPS.values(), EACH_JOB]],
-                    ["Which AI account will Cerebro use?"], open="select")
+    rows, picks = [], []
+    for n, (group, titles) in enumerate(SETUPS.items()):
+        labels = [MenuRow("", inert=True)] * bool(n) + [MenuRow(group, inert=True)]
+        rows += labels + [MenuRow(title, states[p][1], mark=mark(Mark.DONE if states[p][0] else Mark.FAILED))
+                          for p, title in titles.items()]
+        picks += [""] * len(labels) + list(titles)
+    head = ["Model provider", "Choose how Cerebro runs its models. Change it any time by running cerebro init again."]
+    return MenuList(rows, head, open="select"), picks
 
 
 def clients_menu(rows: Sequence[tuple[str, str, str]], status: Sequence[str] = (),
@@ -743,17 +752,17 @@ class Walk:
             yield
 
     def models(self) -> None:
-        """The provider every job runs on, written as `init --provider` writes it; or Model selection: a row a job,
-        Enter on one opens its provider, then that provider's models with their prices. Done in a picker goes back to
+        """The provider every job runs on, written as `init --provider` writes it; then Model selection, open on
+        Done: a row a job, Enter on one opens its provider, then that provider's models with their prices. Done in a picker goes back to
         the list with no change, and Escape steps back one picker. A pick is written to settings.yaml as it is made;
         Escape at a pick writes nothing."""
         status: list[str] = []
-        cursor = 0
+        cursor = len(JOBS)  # Done: Enter takes the models as they stand
         mark = self.mark or (lambda m: m.symbol(False))
         plans: dict[str, bool] = {}
         with self._apart():
-            each = self._asking() and self._one_setup()
-            while each and self._asking():
+            chosen = self._asking() and self._one_setup(plans)
+            while chosen and self._asking():
                 specs = self._specs()
                 got = self.screen.menu(models_menu(specs, status, mark, self._taking(specs, plans)), cursor)
                 if got is None or got >= len(JOBS):
@@ -778,17 +787,46 @@ class Walk:
             return
         self.screen.say("models    " + "; ".join(f"{job} {_named(spec)}" for job, spec in specs.items()))
 
-    def _one_setup(self) -> bool:
-        """The one step, open on the setup the jobs run on: a setup's row writes each job's model as
-        `init --provider` does. True when the person chooses for each job instead."""
+    def _one_setup(self, plans: dict[str, bool]) -> bool:
+        """Model provider, open on the setup that puts the most jobs on the providers they run on now. Another row
+        writes each job's model as `init --provider` does; that one leaves the models as they are. True when a row was
+        picked, so Model selection follows. Each plan's program is asked once, its answer kept in `plans`."""
         specs = self._specs()
-        at = next((i for i, p in enumerate(SETUPS) if setup(p) == specs), len(SETUPS))
-        got = self.screen.menu(setups_menu(), at)
-        if got is None or got == len(SETUPS):
-            return got is not None
-        for job, spec in setup(list(SETUPS)[got]).items():
+        menu, picks = setups_menu(self._setup_states(plans), self.mark or (lambda m: m.symbol(False)))
+        at = max(range(len(picks)), key=lambda i: sum(setup(picks[i])[job].provider == specs[job].provider
+                                                      for job in JOBS) if picks[i] else -1)
+        got = self.screen.menu(menu, at)
+        if got is None:
+            return False
+        for job, spec in setup(picks[got]).items() if got != at else ():
             self._write(job, lambda job=job, spec=spec: scaffold.set_model(self.root, job, spec))
-        return False
+        return True
+
+    def _setup_states(self, plans: dict[str, bool]) -> dict[str, tuple[bool, str]]:
+        """Each setup's state, ready or not and in what words: a plan's program signed in, not signed in or not
+        installed; a key set or not, or which of a setup's keys is missing."""
+        from .subscription import ProgramMissing, find, unready
+
+        with self.open_workspace(self.root) as workspace:
+            kept = workspace.secrets.names() if workspace.secrets is not None else []
+        out = {}
+        for p in (p for titles in SETUPS.values() for p in titles):
+            if PROVIDERS[p].program:
+                try:
+                    find(p)
+                except ProgramMissing:
+                    plans[p] = False
+                    out[p] = (False, "not installed")
+                    continue
+                plans[p] = not unready([ModelSpec(p, "")])
+                out[p] = (plans[p], "signed in" if plans[p] else "not signed in")
+                continue
+            rows = key_lobby.key_rows(setup(p), kept, self.environ)
+            missing = [row.title for row in rows if not row.set]
+            out[p] = (not missing, ("keys set" if len(rows) > 1 else "key set") if not missing else
+                      f"no {missing[0]} key" if len(missing) < len(rows) else
+                      "no keys" if len(rows) > 1 else "no key")
+        return out
 
     def _taking(self, specs: Mapping[str, ModelSpec], plans: dict[str, bool]) -> set[str]:
         """The providers of `specs` whose calls can start now: a key kept or in the environment, or a plan's program

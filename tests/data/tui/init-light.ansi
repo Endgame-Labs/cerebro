@@ -17,16 +17,19 @@ Daily budget in dollars for fact extraction [25.0]:
 Daily budget in dollars for article compilation [25.0]: 
 Time zone [Europe/Berlin]: 
 
--- Which AI account will Cerebro use? --
+-- Model provider --
 
-[1mWhich AI account will Cerebro use?[0m
+[1mModel provider[0m
+[38;2;88;114;146mChoose how Cerebro runs its models. Change it any time by running cerebro init again.[0m
 
-[38;2;0;75;162m>[0m [1mFireworks and Typesafe keys (the default)[0m
-  An Anthropic key
-  An OpenAI key
-  A Claude subscription
-  A ChatGPT subscription
-  Choose for each job
+  [38;2;88;114;146mSubscription[0m             
+  Claude                 [38;2;4;120;87m✓[0m [38;2;88;114;146msigned in[0m
+  ChatGPT                [38;2;181;69;93m✗[0m [38;2;88;114;146mnot installed[0m
+                           
+  [38;2;88;114;146mAPI key[0m                  
+[38;2;0;75;162m>[0m [1mFireworks + Typesafe[0m   [38;2;181;69;93m✗[0m [38;2;88;114;146mno Fireworks key[0m
+  Claude API             [38;2;181;69;93m✗[0m [38;2;88;114;146mno key[0m
+  OpenAI API             [38;2;181;69;93m✗[0m [38;2;88;114;146mno key[0m
 
 [38;2;0;75;162m↑↓[0m[38;2;88;114;146m move[0m   [38;2;0;75;162m⏎[0m[38;2;88;114;146m select[0m   [38;2;0;75;162mesc[0m[38;2;88;114;146m done[0m
 
@@ -35,11 +38,11 @@ Time zone [Europe/Berlin]:
 [1mModel selection[0m
 [38;2;88;114;146mChoose providers and models for the following processes.[0m
 
-[38;2;0;75;162m>[0m [1mExtraction[0m      [38;2;88;114;146mfireworks glm-5p3-flash[0m   [38;2;88;114;146mextracts facts from source records[0m
+  Extraction      [38;2;88;114;146mfireworks glm-5p3-flash[0m   [38;2;88;114;146mextracts facts from source records[0m
   Decision      [38;2;4;120;87m✓[0m [38;2;88;114;146mtypesafe jev-1.13.0[0m       [38;2;88;114;146mclassifies, decides, and evaluates[0m
   Compilation     [38;2;88;114;146mfireworks glm-5p3[0m         [38;2;88;114;146mcompiles facts into articles[0m
 
-  Done
+[38;2;0;75;162m>[0m [1mDone[0m
 
 [38;2;0;75;162m↑↓[0m[38;2;88;114;146m move[0m   [38;2;0;75;162m⏎[0m[38;2;88;114;146m select[0m   [38;2;0;75;162mesc[0m[38;2;88;114;146m done[0m
 

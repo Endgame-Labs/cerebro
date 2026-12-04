@@ -471,13 +471,13 @@ def test_init_at_a_terminal_takes_its_questions_off_the_screen_draws_each_step_a
         (b"Your work email", 1, b"ada@quillmoor.example\r", step), (b"Team or organization name", 1, b"\r", step),
         (b"Team or organization web domain", 1, b"\r", step), (b"fact extraction", 1, b"\r", step),
         (b"article compilation", 1, b"\r", step), (b"Time zone", 1, b"\r", step),
-        (b"Which AI account", 1, b"\x1b", step), (b"Add keys for", 1, b"\x1b", step),
+        (b"Model provider", 1, b"\x1b", step), (b"Add keys for", 1, b"\x1b", step),
         (b"Pick one to connect", 1, b"\x1b", step), (b"MCP clients", 1, b"\x1b", step)))
     text = got.decode("utf-8", "replace")
     asked, created = text.rfind("Time zone"), text.find("Created new workspace in")
     assert 0 < asked < created, text[-2000:]
     assert re.search(r"\x1b\[\d+A\r\x1b\[J", text[asked:created])  # the questions go, as the summary replaces them
-    for title in ("Which AI account", "Add keys for", "Pick one to connect", "MCP clients"):
+    for title in ("Model provider", "Add keys for", "Pick one to connect", "MCP clients"):
         at = text.find(title)
         assert text.rfind("\x1b[?1049h", 0, at) > text.rfind("\x1b[?1049l", 0, at), title  # drawn apart
     end = strip_escapes(re.sub(r"\x1b\[\?1049h.*?\x1b\[\?1049l", "", text[created:], flags=re.DOTALL))  # main screen

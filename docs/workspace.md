@@ -63,7 +63,7 @@ Pick one provider when you make the workspace, and every job runs on it:
 cerebro init team-wiki --provider anthropic --timezone UTC
 ```
 
-`cerebro init` at a terminal with no options asks the same as its first model question, `Which AI account will Cerebro use?`, and writes the same models.
+`cerebro init` at a terminal with no options asks the same as its first model question, Model provider, and writes the same models.
 
 Pick it before the first read. Once a workspace holds facts, keep its extraction on the provider it has, or move it only among `anthropic`, `claude-code` and `codex`, which embed alike. After any other move, every new record fails to become facts, and search fails too. For that move, make a new workspace with `cerebro init --provider` and connect its sources there.
 
