@@ -750,11 +750,12 @@ class Walk:
         status: list[str] = []
         cursor = 0
         mark = self.mark or (lambda m: m.symbol(False))
+        plans: dict[str, bool] = {}
         with self._apart():
             each = self._asking() and self._one_setup()
             while each and self._asking():
                 specs = self._specs()
-                got = self.screen.menu(models_menu(specs, status, mark, self._taking(specs)), cursor)
+                got = self.screen.menu(models_menu(specs, status, mark, self._taking(specs, plans)), cursor)
                 if got is None or got >= len(JOBS):
                     break
                 cursor, job = got, JOBS[got]
@@ -765,13 +766,15 @@ class Walk:
                 self._write(job, lambda spec=picked, job=job: scaffold.set_model(self.root, job, spec))  # its row says it
         specs = self._specs()
         if self._drawn():
-            from .output import Mark
+            from .output import Mark, visible_width
 
+            p = self.screen.printer  # type: ignore[attr-defined]
             self.screen.styled("")  # type: ignore[attr-defined]
-            self.screen.styled(self.screen.printer.bold("Model selection"))  # type: ignore[attr-defined]
+            self.screen.styled(p.bold("Model selection"))  # type: ignore[attr-defined]
+            ready, done = self._taking(specs, plans), p.mark(Mark.DONE)
             for job in JOBS:
-                self.screen.printer.item(1, Mark.DONE, f"{ACTIVITIES[job][0]}: {specs[job].provider} "  # type: ignore[attr-defined]
-                                                       f"{shown(specs[job].model, CAP)}")
+                p.line(f"  {done if specs[job].provider in ready else ' ' * visible_width(done)} "
+                       f"{ACTIVITIES[job][0]}: {specs[job].provider} {shown(specs[job].model, CAP)}")
             return
         self.screen.say("models    " + "; ".join(f"{job} {_named(spec)}" for job, spec in specs.items()))
 
@@ -787,19 +790,14 @@ class Walk:
             self._write(job, lambda job=job, spec=spec: scaffold.set_model(self.root, job, spec))
         return False
 
-    def _taking(self, specs: Mapping[str, ModelSpec]) -> set[str]:
+    def _taking(self, specs: Mapping[str, ModelSpec], plans: dict[str, bool]) -> set[str]:
         """The providers of `specs` whose calls can start now: a key kept or in the environment, or a plan's program
-        signed in."""
-        from .subscription import ProgramError, signed_in
+        signed in. `plans` keeps each program's answer, so a step asks each once: it can take seconds."""
+        from .subscription import unready
 
-        out = {row.provider for row in self._key_session().read() if row.set}
-        for provider in {spec.provider for spec in specs.values() if PROVIDERS[spec.provider].program}:
-            try:
-                signed_in(provider)
-            except ProgramError:
-                continue
-            out.add(provider)
-        return out
+        for provider in {spec.provider for spec in specs.values() if PROVIDERS[spec.provider].program} - plans.keys():
+            plans[provider] = not unready([ModelSpec(provider, "")])
+        return {row.provider for row in self._key_session().read() if row.set} | {p for p, ok in plans.items() if ok}
 
     def _pick_model(self, job: str, current: ModelSpec) -> ModelSpec | None:
         """The provider, then one of its models: Done goes back to the list with no change, and
@@ -821,8 +819,9 @@ class Walk:
             if pick >= len(choices):
                 return None
             chosen = choices[pick]
-            return ModelSpec(chosen.provider, chosen.model,
-                             current.effort if provider == current.provider else usual.effort if usual else "", job)
+            effort = current.effort if provider == current.provider else (
+                usual.effort if usual and chosen.model == usual.model else "")  # an effort goes with its own model
+            return ModelSpec(chosen.provider, chosen.model, effort, job)
 
     def _key_session(self) -> key_lobby.KeySession:
         """The keys step's session on this workspace: rows read afresh from the models and the store, each key proven

@@ -571,6 +571,12 @@ def test_each_jobs_model_list_opens_on_the_jobs_own_model_and_takes_its_effort(t
     chosen = read_models(yaml.safe_load((root / "settings.yaml").read_text()))
     assert (chosen["extraction"], chosen["compilation"]) == (ModelSpec("anthropic", "claude-haiku-5-5", "", "extraction"),
                                                              ModelSpec("anthropic", "claude-opus-5-5", "high", "compilation"))
+    root = scaffold.init(tmp_path / "two", timezone="UTC").root  # another model there takes no effort of the job's own
+    haiku = guided.model_menu("anthropic", "compilation")[1].index(ModelSpec("anthropic", "claude-haiku-5-5", "",
+                                                                             "compilation"))
+    w, _, _ = walk(root, home, [EACH, 2, anthropic, haiku, None])
+    w.models()
+    assert read_models(yaml.safe_load((root / "settings.yaml").read_text()))["compilation"].effort == ""
 
 
 def test_the_decision_providers_list_typesafe_and_open_on_it(tmp_path: Path) -> None:
@@ -582,21 +588,59 @@ def test_the_decision_providers_list_typesafe_and_open_on_it(tmp_path: Path) -> 
     assert read_models(yaml.safe_load((root / "settings.yaml").read_text()))["decision"].provider == "typesafe"
 
 
-def test_a_model_row_is_marked_only_once_its_provider_can_take_calls(tmp_path: Path,
-                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
-    claude = tmp_path / "claude"
-    claude.write_text("#!/bin/sh\necho '{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}'\n")
-    claude.chmod(0o755)
-    monkeypatch.setenv("CEREBRO_CLAUDE", str(claude))
+class Drawn(Script):
+    """A scripted screen that draws, as a terminal's does: the lines of each step's summary are kept in `printer`."""
+
+    drawn = True
+
+    def __init__(self, answers: list[Any]) -> None:
+        import io
+
+        from cerebro.output import Printer
+
+        super().__init__(answers)
+        self.printer = Printer(io.StringIO(), io.StringIO(), plain=True)
+
+    def styled(self, line: str, indent: str = "") -> None:
+        self.printer.line(line)
+
+
+def test_a_jobs_row_and_its_summary_are_marked_only_once_its_provider_can_take_calls(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked = tmp_path / "asked"
+    for name, said in (("claude", "echo '{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}'"), ("codex", "exit 1")):
+        (tmp_path / name).write_text(f"#!/bin/sh\necho {name} >> {asked}\n{said}\n")
+        (tmp_path / name).chmod(0o755)
+        monkeypatch.setenv(f"CEREBRO_{name.upper()}", str(tmp_path / name))
     root, home = new(tmp_path), tmp_path / "home"
-    w, screen, _ = walk(root, home, [EACH, None, list(guided.SETUPS).index("claude-code"), EACH, None])
+    w, screen, _ = walk(root, home, [EACH, None, list(guided.SETUPS).index("claude-code"), EACH, 0, None, None,
+                                     list(guided.SETUPS).index("codex"), EACH, None])
+    w.screen = screen = Drawn(screen.answers)
     w.environ = {"FIREWORKS_API_KEY": "set"}
-    w.models()
-    w.models()
-    w.models()
-    first, plan = (menu for menu, _ in screen.opened if menu.head[0] == "Model selection")
+    for _ in range(5):
+        w.models()
+    selections = [menu for menu, _ in screen.opened if menu.head[0] == "Model selection"]
+    first, (signed, unsigned) = selections[0], selections[-2:]
     assert [bool(row.mark) for row in first.rows] == [True, False, True]  # no Typesafe key yet
-    assert all(row.mark for row in plan.rows)
+    assert all(row.mark for row in signed.rows) and not any(row.mark for row in unsigned.rows)
+    summary = screen.printer.out.getvalue().split("Model selection\n")[1].splitlines()[:3]
+    assert summary == ["  [ok] Extraction: fireworks glm-5p3-flash", "       Decision: typesafe jev-1.13.0",
+                       "  [ok] Compilation: fireworks glm-5p3"]
+    assert asked.read_text().split() == ["claude", "claude", "codex", "codex"]  # once a step, as it redraws
+
+
+def test_run_again_the_one_step_opens_on_the_setup_in_use_or_on_each_job(tmp_path: Path) -> None:
+    root, home = scaffold.init(tmp_path / "wiki", timezone="UTC", provider="codex").root, tmp_path / "home"
+    settings = root / "settings.yaml"
+    for change in (None, ModelSpec("anthropic", "claude-sonnet-5-5", "", "compilation")):
+        if change is not None:
+            scaffold.set_model(root, "compilation", change)
+        before = settings.read_text()
+        w, screen, _ = walk(root, home, [ENTER, None])  # Enter where it opens
+        w.models()
+        menu, at = screen.opened[0]
+        assert menu.rows[at].title == ("A ChatGPT subscription" if change is None else "Choose for each job")
+        assert settings.read_text() == before
 
 
 def test_the_clients_step_runs_the_claude_a_plans_calls_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
