@@ -21,7 +21,7 @@ from conftest import DESK, desk
 from cerebro.app import Cerebro
 from cerebro.article import Identity
 from cerebro.connector import Record
-from cerebro.facts import FactoidExtraction
+from cerebro.facts import FactoidExtraction, _Hooks
 from cerebro.fakes import FakeConnector, MemoryStore
 from cerebro.lookup import reads
 from cerebro.models import ModelSpec, TokenCount, cost, price_of
@@ -242,14 +242,16 @@ def test_two_records_that_send_the_same_request_pay_it_once_as_one_at_a_time_doe
     assert round(sum(u for _, u in beside[1]), 9) == round(sum(u for _, u in alone[1]), 9)
 
 
-def test_a_records_extracts_and_kind_picks_asked_ahead_run_side_by_side(tmp_path: Path) -> None:
+def test_a_records_extracts_and_kind_picks_asked_ahead_run_side_by_side_and_none_starts_once_the_cap_is_met(
+        tmp_path: Path) -> None:
     from factoid import Fact as FactoidFact
 
     kinds = [type(name, (FactoidFact,), {"__doc__": name}) for name in ("Need", "Holding")]  # two: each fact's pick
     handler = FactoidExtraction(tmp_path, ModelSpec("fireworks", "glm-5p3-flash", "low"), store=MemoryStore(),
                                 kinds=kinds)
     OPEN.append(handler)
-    inner, under_way, most = slow_models.handler(0.06, {"n": 0, "open": 0, "most": 0}), Counter(), Counter()
+    calls, under_way, most = {"n": 0, "open": 0, "most": 0}, Counter(), Counter()
+    inner = slow_models.handler(0.06, calls)
     lock = threading.Lock()
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -266,6 +268,15 @@ def test_a_records_extracts_and_kind_picks_asked_ahead_run_side_by_side(tmp_path
     handler.app.client._http = httpx.Client(transport=httpx.MockTransport(handle))
     handler.prepare(_sized(0, 300, "2026-11-10T09:00:00Z"))  # three chunks, a fact a line
     assert most["completions"] > 1 and most["systemone"] > 1, most
+    reached, asked = calls["n"], []
+
+    def hold(_: dict[str, Any]) -> None:  # the cap is met once the first call is asked
+        asked.append(_)
+        if len(asked) > 1:
+            raise RuntimeError("the cap is met")
+
+    handler.prepare(_sized(1, 300, "2026-11-10T09:00:00Z"), _Hooks(hold))
+    assert calls["n"] == reached + 1  # its chunks' embed alone: no call queued in the pool reached the model
 
 
 def test_a_cap_met_part_way_ends_over_it_by_cents_at_most(tmp_path: Path) -> None:
