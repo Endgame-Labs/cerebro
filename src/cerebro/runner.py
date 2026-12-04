@@ -118,7 +118,9 @@ from .facts import (
     Extracted,
     ExtractionFailed,
     Fact,
+    Reading,
     _Hooks,
+    heard,
     revision_of,
     saved_revision,
 )
@@ -174,7 +176,8 @@ class Progress:
     after its key, `cost` what an agent's run spent, and `why` what went wrong, or for a curator's start in a first
     run's discovery what it does. A check's end carries in `total` how many records it listed, and a
     distill pass's `count` how many of the `total` records it reads it is `done` with, `text` how many of them it
-    reads with their text, and its facts."""
+    reads with their text, and its facts, and its `reading` in `text` how far the record it reads now is, or
+    nothing once that read ends."""
 
     stage: str
     kind: str
@@ -1567,6 +1570,7 @@ def _newest(pair: tuple[Record, _Listed]) -> str:
 
 
 SAID_EVERY = timedelta(minutes=1)  # how often a read under way says how far it is, as a plain line
+READING = own_key("reading")  # how far the record being read is, its source, and when it last moved
 
 
 def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
@@ -1593,6 +1597,23 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
     upcoming = deque(islice(queue, early.lead + 1))
     ends = workspace.clock() + read_schedule(workspace.settings).sources if compiles and reach.preview is None else None
     gave_way, said = False, workspace.clock()
+
+    def told(reading: Reading | None = None) -> None:  # off a drawn screen, whose rows count each source's records
+        nonlocal said
+        if result.on is None and (now := workspace.clock()) >= said + SAID_EVERY:
+            said, (done, total, _, kept, facts) = now, map(sum, zip(*counts.values(), strict=True))
+            under_way = f", 1 under way: {reading}" if reading is not None else ""
+            result.tell(f"extract   {_n(kept, 'record')} read, {total - done} wait, {_n(facts, 'fact')} kept{under_way}")
+
+    moving = False
+
+    def moved(reading: Reading) -> None:  # how far the record being read is, each time it moves
+        nonlocal moving
+        moving = True
+        workspace.store.set_state(READING, {"source": name, **asdict(reading), "at": stamp(workspace.clock())})
+        result.step("distill", "reading", name, text=str(reading))
+        told(reading)
+
     try:
         while upcoming:
             if gave_way := ends is not None and workspace.clock() >= ends:
@@ -1607,7 +1628,14 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
                     result.step("distill", "count", name, total=count[1], done=count[0],
                                 text=f"{count[2]:,} with text • {_n(count[4], 'fact')}")
                 count[0] += 1
-            ended = _read_one(workspace, record, listed, upcoming, reach, early, result, landed)
+            try:
+                with heard(moved):
+                    ended = _read_one(workspace, record, listed, upcoming, reach, early, result, landed)
+            finally:
+                if moving:
+                    moving = False
+                    workspace.store.set_state(READING, None)
+                    result.step("distill", "reading", name)
             early.done(name, record.id)
             if ended == READ:  # its row goes as its facts are kept, so sources check counts down as the read goes on
                 read[name].add(record.id)
@@ -1626,10 +1654,7 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
                         result.tell(f"failed    {key}: {why}")
             result.unread[name] += ended == WAITS
             count[3], count[4] = count[3] + result.read - before[0], count[4] + result.extracted - before[1]
-            if result.on is None and (now := workspace.clock()) >= said + SAID_EVERY:  # off a drawn screen, whose
-                # rows count each source's records already, how far the read is
-                said, (done, total, _, kept, facts) = now, map(sum, zip(*counts.values(), strict=True))
-                result.tell(f"extract   {_n(kept, 'record')} read, {total - done} wait, {_n(facts, 'fact')} kept")
+            told()
     finally:
         early.close()
     left = {name: count[1] - count[0] for name, count in counts.items() if gave_way and count[1] > count[0]}

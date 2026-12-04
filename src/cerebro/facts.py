@@ -555,6 +555,37 @@ def _plain(value: Any) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class Reading:
+    """How far the read of one record is: its parts read of those it has, then its candidate facts checked of those
+    its parts gave. Its `str` is every word a person sees of it."""
+
+    parts: int = 0
+    read: int = 0
+    candidates: int = 0
+    checked: int = 0
+
+    def __str__(self) -> str:
+        if self.read < self.parts:
+            return f"{self.read:,} of {self.parts:,} part{'' if self.parts == 1 else 's'} read"
+        return f"{self.checked:,} of {self.candidates:,} candidate fact{'' if self.candidates == 1 else 's'} checked"
+
+
+_HEARD: contextvars.ContextVar[Callable[[Reading], None] | None] = contextvars.ContextVar("cerebro_heard",
+                                                                                          default=None)
+_moving = threading.Lock()  # a record's parts are read on several threads at once
+
+
+@contextmanager
+def heard(said: Callable[[Reading], None]) -> Iterator[None]:
+    """Hand `said` how far each record the block extracts is read, each time it moves."""
+    token = _HEARD.set(said)
+    try:
+        yield
+    finally:
+        _HEARD.reset(token)
+
+
 @functools.cache
 def _record_class(speaker_pattern: str = "") -> type:
     """The Factoid document every record becomes, made once for each `speaker_pattern`, on first use, since Factoid
@@ -587,6 +618,26 @@ def _record_class(speaker_pattern: str = "") -> type:
         details: ClassVar[dict[str, str]] = {}
         #: What the record carries, as `_carried` gives it, set on each document.
         carried: ClassVar[list[Any]] = []
+        #: Who hears how far a read at a record's turn is, set on that document, and how far it is.
+        said: Callable[[Reading], None] | None = None
+        reading = Reading()
+
+        def _moved(self, **more: int) -> None:
+            if self.said is not None:
+                with _moving:
+                    self.reading = Reading(**{k: getattr(self.reading, k) + more.get(k, 0)
+                                              for k in ("parts", "read", "candidates", "checked")})
+                    self.said(self.reading)
+
+        def after_chunk(self, passages: list[Any], result: list[Any]) -> None:
+            self._moved(parts=len(result))
+
+        def after_extract(self, chunk: Any, result: list[Any], **_: Any) -> None:
+            self._moved(read=1, candidates=len(result))
+
+        def after_checked(self, candidate: Any, kept: list[Any], result: Any = None) -> None:
+            # Factoid has no `checked` step yet: this counts once it runs one for each candidate whose checks ended
+            self._moved(checked=1)
 
         def context_entities(self) -> list[Any]:
             return self.carried
@@ -1137,6 +1188,7 @@ class FactoidExtraction(Extraction):
 
     def extract(self, record: Record) -> Extracted:
         document = self._document(record)
+        document.said = _HEARD.get()
 
         def failed(error: Exception) -> str:
             said = f"record {record.id} of {record.source}: factoid failed: {error}"

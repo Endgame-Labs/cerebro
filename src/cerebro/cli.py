@@ -46,11 +46,13 @@ from .caller import KIND_WORDS, Caller
 from .compile import Compiled, could_not_show, fixed, keep_grounding, left_alone, out_of_working_set, targets
 from .connector import one_line
 from .errors import CerebroError
+from .facts import Reading
 from .forget import Outside, claims_file, left_behind, of_workspace, remove, there
 from .models import INCLUDED, PROVIDERS, ModelSpec
 from .reach import reads_line
 from .run import WROTE_NOTHING
 from .runner import (
+    READING,
     _shown,
     failing,
     failure,
@@ -1087,6 +1089,7 @@ def status(root: Path | None, as_json: bool) -> None:
         data |= standing.gather(workspace, data)
         data["waits"] = waiting_runs(workspace) + reviewing.held_lines(workspace)
         data |= {"calls_go_to": hosts} if (hosts := calls_go_to(workspace.settings)) else {}
+        data |= {"reading": reading} if (reading := workspace.store.state(READING)) else {}
         data = workspace.masked(data)
         zone, held_to, routes = zone_of(workspace.settings), workspace.ledger.caps, route_lines(workspace.settings)
         resets = workspace.ledger.day_ends(workspace.clock())
@@ -1128,6 +1131,9 @@ def status(root: Path | None, as_json: bool) -> None:
             _echo(f"dropped   {_count(dropped['candidates'], 'candidate fact')} from "
                   f"{_count(dropped['records'], 'record')} did not pass the facts layer's checks, so "
                   f"{'it was' if dropped['candidates'] == 1 else 'they were'} not kept" + (f": {why}" if why else ""))
+    if reading := data.get("reading"):
+        counts = Reading(**{k: reading[k] for k in ("parts", "read", "candidates", "checked")})
+        _echo(f"reading   1 record of {reading['source']}: {counts}, last moved at {reading['at']}")
     if unread := data["unread"]:
         n = sum(unread.values())
         by = ": " + ", ".join(f"{count} from {source}" for source, count in unread.items()) if len(unread) > 1 else ""

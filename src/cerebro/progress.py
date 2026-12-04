@@ -55,6 +55,7 @@ class _Row:
     done: int = 0  # a distill pass's records done, of `total`, and the facts it gave so far, while it runs
     total: int = 0
     facts: str = ""
+    reading: str = ""  # how far the record a distill pass reads now is, threaded under its row while it runs
     notes: list[str] = field(default_factory=list)  # what the pass warned of its work, threaded under it at its end
     cost: str = ""
 
@@ -130,10 +131,12 @@ class LiveProgress:
                 self.counting = event.stage
             elif event.kind == "start":
                 self.rows.append(_Row(event.stage, event.key, now))
-            elif event.kind == "count":  # how far a distill pass is through its records
+            elif event.kind in ("count", "reading"):  # how far a distill pass is through its records, or its record
                 row = next((r for r in self.rows if r.stage == event.stage and r.key == event.key and r.ended is None),
                            None)
-                if row is not None:
+                if row is not None and event.kind == "reading":
+                    row.reading = event.text
+                elif row is not None:
                     row.done, row.total, row.facts = event.done, event.total, event.text
             elif event.kind == "note":  # what grounding did, as counts, on the row of the work that ended
                 row = next((r for r in reversed(self.order) if r.stage == event.stage and r.key == event.key), None)
@@ -151,8 +154,8 @@ class LiveProgress:
                     self.fresh[event.stage] = self.fresh.get(event.stage, 0) + 1
                 else:
                     self.order.append(row)
-            if event.kind != "count" or not self.ticking:  # a record's count shows as the clock turns: the
-                self._redraw()                              # region draws on its tick, not on each record
+            if event.kind not in ("count", "reading") or not self.ticking:  # counts show as the clock turns: the
+                self._redraw()                                                # region draws on its tick
 
     # -- the region
 
@@ -187,6 +190,8 @@ class LiveProgress:
                 name = _pad(name, columns[0]) + "  " if columns is not None else name
                 took = minutes(now - row.started) if columns is not None else elapsed(now - row.started)
                 out.append(cut(f"  {self._spin(now - row.started)} {name}  {counts}{self.p.dim(took)}", width - 1))
+                if row.reading:
+                    out.append(cut(THREAD + self.p.dim(row.reading), width - 1))
             if len(flying) > self.limit:
                 out.append(self.p.dim(f"  … and {len(flying) - self.limit} more"))
         for line in self.said:
