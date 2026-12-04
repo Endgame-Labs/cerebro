@@ -1258,9 +1258,8 @@ class Cerebro:
         waits = [a.identity for c in self.store.collections() for a in self.store.query(c) if pending(a)]
         working = working_set(self.store)
         filed = {p.target for p in proposals(self.store, "accepted") if not carried_out(p)}  # for a curator to carry out
-        counted = {c: self.lookup.query(you, c, limit=0).count for c in self.store.collections()}
-        waiting = {c: sum(1 for who in waits if who.collection == c) for c in counted}
-        articles = {c: n - waiting[c] for c, n in counted.items() if n - waiting[c]}  # the written: pending is apart
+        apart = {who.id for who in waits}
+        articles = dict(Counter(who.collection for who in working if who.id not in apart))  # the working set, written
         needed = {**self.models, **{f"facts {n}": spec for n, spec in enumerate(self._needs())}}
         last = {row.data.get("agent"): row.data for row in self.store.latest("agent-runs", key="agent")}
         reach = reach_of(self)
