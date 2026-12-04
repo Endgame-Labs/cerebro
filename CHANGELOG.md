@@ -2,7 +2,7 @@
 
 What changed in each release, newest first.
 
-## 0.1.9 (unreleased)
+## 0.1.9
 
 - **A pass with no key for one of extraction's models pays for calls that save no fact.** Before its first extraction call, a pass now checks the key of every model extraction calls. With one missing, it makes no extraction call and says once which key and how to set it, as `failed    extraction: no key for typesafe is kept or set, so no fact is extracted: run cerebro secrets set typesafe, or export TYPESAFE_API_KEY`. Search, writers, and withdrawing what a source removed go on. A tell checks the same keys.
 - **A record whose read fails part-way leaves its first facts standing.** Cerebro now runs on Factoid 0.1.36, where a record's read lands whole or not at all. A read that fails or stops part-way leaves none of that record's facts in any read, and the next pass reads it again.
