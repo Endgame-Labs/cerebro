@@ -1457,6 +1457,17 @@ class CtrlC(Counts):
 
 def test_ctrl_c_on_compile_cancels_the_run_under_way_and_starts_no_other_before_it_gives_its_leases_back(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from cerebro import runner
+
+    class Slow(ThreadPoolExecutor):  # Ctrl-C lands while the jobs are still handed to the pool
+        def submit(self, *args: Any, **kwargs: Any) -> Any:
+            handed = super().submit(*args, **kwargs)
+            time.sleep(5)  # cut short by the Ctrl-C the run sends
+            return handed
+
+    monkeypatch.setattr(runner, "ThreadPoolExecutor", Slow)
     w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."),
                   settings="compile: { concurrency: 1 }\n")
     w.model = CtrlC(w.hands, tmp_path)
