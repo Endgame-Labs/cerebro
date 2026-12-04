@@ -3696,6 +3696,7 @@ def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[
     `_print_end` ends it, with the pass that built."""
     root = workspace.root if workspace is not None else None
     if out.result is not None and workspace is not None:
+        out.result.told.difference_update(failures or {})  # held back as it happened, so said here
         for what, why in (failures or {}).items():
             if what in out.result.failed or failing(workspace, what):
                 out.result.failed.setdefault(what, why)
