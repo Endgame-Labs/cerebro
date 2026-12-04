@@ -1491,7 +1491,8 @@ class _Early:
         self.started.pop((source, id), None)
 
     def close(self) -> None:
-        """Stop asking ahead, and wait for the calls under way, each of which keeps what it billed."""
+        """Stop asking ahead, and wait for each record's calls under way, but for those a record's failed call left
+        running in Factoid's pool, which end in it. Each keeps what it billed."""
         self.stopped = True
         if self.pool is not None:
             self.pool.shutdown(wait=True)
