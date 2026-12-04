@@ -62,7 +62,7 @@ If the command is not found, `uv tool dir --bin` prints the folder it installed 
 cerebro init <folder>
 ```
 
-With no options at a terminal, `init` walks them through it: the template, where they pick `gtm`, their name, email, team and web domain, the two caps and the time zone, the models and keys, the sources, their agent, how many days of data to preview, and the first list of articles to approve. The template needs those answers and logins, so it goes best in their hands. When they are done, go to step 9.
+With no options at a terminal, `init` walks them through it: the template, where they pick `gtm`, their name, email, team and web domain, the two caps and the time zone, how Cerebro runs its models (on their Claude or ChatGPT plan, or with model keys) and any keys, the sources, their agent, how many days of data to preview, and the first list of articles to approve. The template needs those answers and logins, so it goes best in their hands. When they are done, go to step 9.
 
 **For a blank workspace,** fill in their answers:
 

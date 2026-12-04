@@ -41,7 +41,7 @@ mcp       add the workspace to an MCP client. For Claude Code:
 ...
 ```
 
-Prefer to be asked? Run `cerebro init team-wiki` with no options at a terminal. It walks you through the same answers, in this order: a template, who you are, a daily budget for fact extraction and one for article compilation, your time zone, the models and their keys, sources to connect, the MCP clients to add, and, when the first run can start, how many days of data to preview.
+Prefer to be asked? Run `cerebro init team-wiki` with no options at a terminal. It walks you through the same answers, in this order: a template, who you are, a daily budget for fact extraction and one for article compilation, your time zone, how Cerebro runs its models (on your Claude or ChatGPT plan, or with model keys) and any keys it needs, sources to connect, the MCP clients to add, and, when the first run can start, how many days of data to preview.
 
 You can skip any step after the template. If you set your keys there, skip step 3. [Workspace](workspace.md) explains each file `init` writes.
 
