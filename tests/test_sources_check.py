@@ -269,6 +269,15 @@ def test_a_secret_in_what_a_source_gives_is_masked_and_no_record_text_is_shown(
     assert "left out the record" in done.output and "record    issue-" not in done.output  # an id that holds one is refused
 
 
+def test_what_a_source_passes_over_is_masked_for_whatever_asks_the_workspace_for_it(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = Counting("things", [])
+    monkeypatch.setattr(source, "skipped", lambda: [f"skipped .{SECRET}.md"])  # a name it passes over holds one
+    with Cerebro(_workspace(tmp_path / "w"), connectors=[source], secrets=FakeSecrets({"api": SECRET})) as workspace:
+        skipped = workspace.connectors["things"].skipped()
+    assert len(skipped) == 1 and SECRET not in skipped[0], skipped
+
+
 def test_a_source_file_that_does_not_load_is_refused_in_the_words_a_pass_gives(tmp_path: Path) -> None:
     root = _workspace(tmp_path / "w", {"bad": "kind: files\nwindow: { behind: soon }\n"})
     once = CliRunner().invoke(main, ["serve", "--once", "--workspace", str(root)])
