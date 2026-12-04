@@ -65,7 +65,8 @@ class Scripted(AgentRun):
     def run(self, agent: Agent, evidence: list[Evidence], tools: list[Callable[..., Any]], budget: Budget) -> Run:
         hold = os.environ.get("SERVE_CHILD_HOLD")
         if hold:
-            Path(hold).write_text(agent.id)
+            Path(hold + ".part").write_text(agent.id)
+            Path(hold + ".part").replace(hold)  # whole when it appears: the test reads it the moment it exists
             threading.Event().wait()
         if runs := os.environ.get("SERVE_CHILD_RUNS"):
             with open(runs, "a") as log:
