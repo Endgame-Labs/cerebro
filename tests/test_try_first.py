@@ -1448,11 +1448,23 @@ class CtrlC(Counts):
     def run(self, agent: Agent, evidence: list[Evidence], tools: list[Callable[..., Any]], budget: Budget) -> Run:
         self.asked.append((agent.target, agent.id))
         with cancelling(self.cancelled.set):
-            os.kill(os.getpid(), signal.SIGINT)
+            self.send()
             self.cancelled.wait(5)
         time.sleep(0.2)
         self.ended.set()
         raise Stopped("cancelled")
+
+    def send(self) -> None:
+        os.kill(os.getpid(), signal.SIGINT)
+
+
+class CtrlCOnItsThread(CtrlC):
+    """Sends Ctrl-C to its own thread once the main thread waits on the run, as a system may hand the signal to any
+    thread, so the main thread is not woken by it."""
+
+    def send(self) -> None:
+        time.sleep(0.5)
+        signal.pthread_kill(threading.get_ident(), signal.SIGINT)
 
 
 def test_ctrl_c_on_compile_cancels_the_run_under_way_and_starts_no_other_before_it_gives_its_leases_back(
@@ -1480,6 +1492,21 @@ def test_ctrl_c_on_compile_cancels_the_run_under_way_and_starts_no_other_before_
         ran.output
     assert w.model.asked == [("things/alpha", "things/article")]
     assert not (tmp_path / "articles" / "things" / "alpha.md").exists()
+
+
+def test_ctrl_c_another_thread_takes_on_compile_cancels_the_run_under_way_at_once(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."),
+                  settings="compile: { concurrency: 1 }\n")
+    w.model = CtrlCOnItsThread(w.hands, tmp_path)
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        ran = w.run("compile", "--article", "things")
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    assert ran.output.splitlines()[-1] == "Aborted!" and w.model.cancelled.is_set() and w.model.ended.is_set(), \
+        ran.output
+    assert w.model.asked == [("things/alpha", "things/article")]
 
 
 def test_each_failure_of_a_collection_is_its_own_line_naming_its_article(tmp_path: Path,

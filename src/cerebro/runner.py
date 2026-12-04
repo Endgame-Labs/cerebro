@@ -54,7 +54,7 @@ import uuid
 import weakref
 from collections import deque
 from collections.abc import Callable, Collection, Iterator
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
@@ -750,6 +750,7 @@ def failing(workspace: Cerebro, id: str) -> bool:
 
 LEASE = 1800  # seconds an agent's lease holds, after which a pass that died lets go of it
 RENEW = 300.0  # seconds between two renewals of the leases a run holds, while it runs
+WAKE = 0.25  # seconds a pass waits on a run before it looks again, so a Ctrl-C another thread took still stops it
 _TAKEN: dict[tuple[str, str], None] = {}  # (lease key, token) of each lease taken in this process and not given back
 # the stores of workspaces this process is stopping: no lease is taken
 _STOPPING: weakref.WeakSet[Any] = weakref.WeakSet()
@@ -2394,20 +2395,31 @@ def side_by_side(workspace: Cerebro, jobs: list[Callable[[], Any]]) -> Iterator[
     if not jobs:
         return
     pool = ThreadPoolExecutor(max_workers=(workspace.settings.get("compile") or {}).get("concurrency", 8))
-    futures: list[Future[Any]] = []
+    futures: list[Future[Any]] = [Future() for _ in jobs]  # ours, so a Ctrl-C inside a submit loses none
+
+    def run(future: Future[Any], job: Callable[[], Any]) -> None:
+        if future.set_running_or_notify_cancel():
+            try:
+                future.set_result(job())
+            except BaseException as error:  # noqa: BLE001 - the caller says it, or raises it
+                future.set_exception(error)
+
     try:
-        for job in jobs:
-            futures.append(pool.submit(contextvars.copy_context().run, job))
+        for future, job in zip(futures, jobs, strict=True):
+            pool.submit(contextvars.copy_context().run, run, future, job)
         for future in futures:
+            while not wait([future], WAKE).done:  # a Ctrl-C another thread took is raised here, not when the run ends
+                pass
             try:
                 yield future.result(), None
             except (Exception, Stopped) as error:  # noqa: BLE001 - a pass reports each failure and goes on
                 yield None, error
-    finally:  # a Ctrl-C inside a submit leaves its job handed in with no future kept
-        pool.shutdown(wait=False, cancel_futures=True)
-        if len(futures) < len(jobs) or not all(future.done() for future in futures):
+    finally:
+        running = [future for future in futures if not future.cancel() and not future.done()]
+        if running:
             stop_calls(workspace.store)
-        pool.shutdown(wait=True)
+        pool.shutdown(wait=False, cancel_futures=True)
+        wait(running)
 
 
 def refusal(workspace: Cerebro, who: str) -> BudgetSpent | None:
