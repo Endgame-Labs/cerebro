@@ -4141,7 +4141,7 @@ def _serving(workspace: Cerebro, holder: list[Any], host: str | None, port: int 
             workspace.close()
 
         threading.Thread(target=hold, name="cerebro-ending", daemon=True).start()
-        done.wait(max(0.3, left()))
+        done.wait(max(1.0, left()))  # a give-back slowed by load lands: JOIN and this end inside a supervisor's 10
         if under_way and gave:
             said = (f"stopped   a pass was still under way after {JOIN:g} seconds: cerebro "
                     + (f"gave back its {_count(gave[0], 'lease')} and " if gave[0] else "")
