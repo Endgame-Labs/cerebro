@@ -54,7 +54,7 @@ import uuid
 import weakref
 from collections import deque
 from collections.abc import Callable, Collection, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
@@ -2394,16 +2394,18 @@ def side_by_side(workspace: Cerebro, jobs: list[Callable[[], Any]]) -> Iterator[
     if not jobs:
         return
     pool = ThreadPoolExecutor(max_workers=(workspace.settings.get("compile") or {}).get("concurrency", 8))
-    futures = [pool.submit(contextvars.copy_context().run, job) for job in jobs]
+    futures: list[Future[Any]] = []
     try:
+        for job in jobs:
+            futures.append(pool.submit(contextvars.copy_context().run, job))
         for future in futures:
             try:
                 yield future.result(), None
             except (Exception, Stopped) as error:  # noqa: BLE001 - a pass reports each failure and goes on
                 yield None, error
-    finally:
+    finally:  # a Ctrl-C inside a submit leaves its job handed in with no future kept
         pool.shutdown(wait=False, cancel_futures=True)
-        if not all(future.done() for future in futures):
+        if len(futures) < len(jobs) or not all(future.done() for future in futures):
             stop_calls(workspace.store)
         pool.shutdown(wait=True)
 
