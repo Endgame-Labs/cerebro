@@ -255,6 +255,7 @@ grant select on reporting.things to cerebro_reader;
 
 ## Good to know
 
+- **A `files` source skips hidden files and folders,** ones whose names start with a dot. A hidden file, such as `notes/.draft.md`, is never read, even when the glob names it. A `*` or `**` never enters a hidden folder, so to read one, such as `.claude/`, name it in the glob, as in `project/.claude/*.md`. `cerebro sources check` doesn't say when it skips one.
 - **Under `cerebro serve`, a source is checked every 15 minutes,** or as its `refresh:` says. `cerebro serve --once` and `cerebro distill` check every source now.
 - **Cerebro keeps no copy of a record's text** from a connected service. It asks the source again when it needs it.
 - **A call keeps who said each line.** Each quote from a `gong` call names its speaker, as `Jane Doe`, so a query's `speaker:` finds what one person said.
