@@ -19,7 +19,7 @@ from test_output import DATA, on_a_pty
 from cerebro import cli
 from cerebro.app import Cerebro
 from cerebro.connector import Record
-from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore
+from cerebro.fakes import FakeConnector, FakeExtraction, FakeSecrets, MemoryStore
 from cerebro.output import Printer, strip_escapes
 from cerebro.progress import LiveProgress
 from cerebro.runner import Progress
@@ -120,6 +120,23 @@ def test_a_failed_read_is_said_once_and_kept_or_cleared_as_it_ends_so_a_pass_sto
     del plan["r1"]  # a pass that ends: the failure is said once, as it happens, and counted at the end
     lines = CliRunner().invoke(cli.main, ["distill", "--workspace", str(root)]).output.splitlines()
     assert lines.count(failed) == 1 and lines[-1] == "Done: 1 failed.", lines
+
+
+def test_a_failed_read_said_as_it_happens_is_masked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    key = "fake_deadbeefc0ffee0123456789abcdef"
+    (tmp_path / "settings.yaml").write_text("timezone: UTC\n")
+    keyed(tmp_path, "desks/all", DESK)
+    records = [Record(id="r1", source="notes", revision="1", at="2026-11-11T09:00:00Z", body="Thing.", keys=DESK)]
+
+    class Fails(FakeExtraction):
+        def extract(self, record: Record) -> Any:
+            raise RuntimeError(f"the provider echoed {key}")
+
+    monkeypatch.setattr(cli, "open_workspace", lambda root: Cerebro(
+        root, store=MemoryStore(), extraction=Fails(), secrets=FakeSecrets({"vault": key}),
+        connectors=[FakeConnector("notes", records)]))
+    out = CliRunner().invoke(cli.main, ["distill", "--workspace", str(tmp_path)]).output
+    assert "failed    sources/notes/r1: RuntimeError: the provider echoed [secret]" in out.splitlines() and key not in out
 
 
 def _demo(tmp_path: Path, plain: bool, variables: dict[str, str]) -> str:

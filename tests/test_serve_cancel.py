@@ -422,7 +422,8 @@ def test_a_stopped_writer_keeps_its_periods_run_due_and_records_the_article_it_f
     assert "things/a" in (beat.get("articles") or {}) and "things/b" not in (beat.get("articles") or {}), beat
 
 
-def test_the_records_a_pass_reaches_after_the_stop_stay_unread_and_off_the_retry_list(tmp_path: Path) -> None:
+def test_the_record_whose_read_the_stop_cuts_off_and_those_after_it_stay_unread_and_off_the_retry_list(
+        tmp_path: Path) -> None:
     from datetime import UTC, datetime
 
     from cerebro.connector import Record
@@ -432,9 +433,10 @@ def test_the_records_a_pass_reaches_after_the_stop_stay_unread_and_off_the_retry
         store: Any = None
 
         def extract(self, record: Record) -> Any:
-            done = super().extract(record)
-            stop(self.store)
-            return done
+            if record.id == "n1":  # the stop comes as its read is under way
+                stop(self.store)
+                raise Stopped("serve is stopping")
+            return super().extract(record)
 
     (tmp_path / "settings.yaml").write_text("{}\n")
     notes = FakeConnector("notes", [Record(id=f"n{k}", source="notes", revision="1", at=f"2026-11-2{k}",

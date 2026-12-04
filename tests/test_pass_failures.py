@@ -366,6 +366,9 @@ CURATORS = [_agent("things/a", "curator"), _agent("things/b", "curator"), _agent
                  id="a first run's curator failed in its rounds and then ran, exits 0"),
     pytest.param(PassResult(), {"things/a": "a model error"}, True, 1,
                  id="a first run's curator failed and did not run again, nothing landed, exits 1"),
+    pytest.param(PassResult(failed={"sources/notes/r1": "a model error"}, told={"sources/notes/r1"}),
+                 {"sources/notes/r1": "a model error"}, True, 1,
+                 id="a first run's record whose read failed as the pass built is said, exits 1"),
 ])
 def test_a_first_run_exits_by_how_its_run_settles(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], result: PassResult,
