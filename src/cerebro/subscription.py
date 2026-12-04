@@ -109,7 +109,7 @@ def environment(provider: str, program: str, environ: Mapping[str, str] | None =
 
 
 def signed_in(provider: str, environ: Mapping[str, str] | None = None,
-              mask: Callable[[str], str] | None = None) -> None:
+              mask: Callable[[str], str] | None = None, timeout: float = 60) -> None:
     """Raise `NotSignedIn` when a provider's program has no sign-in, or one by API key, which bills by the token, and
     `ProgramMissing` when it is not found. What it quotes of the program's words is masked by `mask`, and of each
     provider's key `environ` sets."""
@@ -118,7 +118,7 @@ def signed_in(provider: str, environ: Mapping[str, str] | None = None,
     argv = [program, "auth", "status"] if provider == "claude-code" else [program, "login", "status"]
     env = environment(provider, program, environ)
     try:
-        done = subprocess.run(argv, check=False, capture_output=True, text=True, env=env, timeout=60,
+        done = subprocess.run(argv, check=False, capture_output=True, text=True, env=env, timeout=timeout,
                               stdin=subprocess.DEVNULL)
     except (subprocess.SubprocessError, OSError) as error:
         raise ProgramError(f"{program} did not say whether it is signed in ({type(error).__name__}): run "
@@ -148,13 +148,13 @@ def signed_in(provider: str, environ: Mapping[str, str] | None = None,
                           "pay by the token")
 
 
-def unready(models: Iterable[ModelSpec], mask: Callable[[str], str] | None = None) -> list[str]:
+def unready(models: Iterable[ModelSpec], mask: Callable[[str], str] | None = None, timeout: float = 60) -> list[str]:
     """What keeps the plans' programs the models run on from taking calls, one line each: not found, not signed in,
     or signed in by API key, what a program said masked by `mask`."""
     out = []
     for provider in dict.fromkeys(spec.provider for spec in models if PROVIDERS[spec.provider].program):
         try:
-            signed_in(provider, mask=mask)
+            signed_in(provider, mask=mask, timeout=timeout)
         except ProgramError as error:
             out.append(str(error))
     return out

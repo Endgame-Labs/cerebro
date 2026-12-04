@@ -13,6 +13,8 @@ calls the models. The temp folder is removed when the demo ends; it prints the f
 The frames under tests/data/tui/ are `--save`'s: the real `cerebro init`, run on a new workspace in a temp folder on
 the same stand-ins and answered by a script, each menu it opened and each line it asked, in order, on a 100-column
 terminal. A question added to the walk or taken from it changes the frames, and the test that holds them fails.
+There the plans' programs are stand-ins too, claude signed in and codex not installed, where the walk in this
+terminal asks your own whether they are signed in.
 """
 
 from __future__ import annotations
@@ -58,7 +60,8 @@ ANSWERS = [
     row("blank"),                                                      # a new workspace
     "Rowan Vale", "rowan@quillmoor.example", "", "",                   # you, the company and its domain by default
     "5", "5", "",                                                      # the budgets, and the time zone by default
-    row("Compilation"), row("anthropic"), row("claude-sonnet-5-5"), None,  # models: compilation on Anthropic
+    row("Fireworks + Typesafe"),                                       # models: Fireworks, then
+    row("Compilation"), row("anthropic"), row("claude-sonnet-5-5"), None,  # compilation on Anthropic
     row("Fireworks"), "ok-6666-7777-8888",                        # keys: Fireworks proven and kept,
     row("Anthropic"), "bad-0000-1111-2222",                             # Anthropic's first key refused,
     row("Anthropic"), "ok-3333-4444-5555", None,                  # its second kept; Typesafe's is in the env
@@ -127,6 +130,9 @@ def walked(printer: Printer, folder: Path) -> list:
     (home / ".codex" / "config.toml").write_text('[mcp_servers.cerebro-wiki]\ncommand = "cerebro"\n'
                                                  'args = ["mcp", "--workspace", "/srv/old/wiki"]\n')
     screen = Recording(ANSWERS, printer)
+    signed_in = folder / "claude"  # the plans' programs, standing in: claude signed in on a plan, codex not installed
+    signed_in.write_text("#!/bin/sh\necho '{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}'\n")
+    signed_in.chmod(0o755)
 
     def lobby(*args, **kwargs) -> None:  # connect's own lobby, framed by checks/connect_demo.py: a note is added
         screen.shown.append(("lobby", None))
@@ -151,7 +157,8 @@ def walked(printer: Printer, folder: Path) -> list:
     clock.local_zone = lambda *a, **k: "Europe/Berlin"
     try:
         got = CliRunner().invoke(cli.main, ["init", str(folder / "wiki")],
-                                 env={"XDG_CONFIG_HOME": str(folder / "config"), "CEREBRO_SECRETS_STORE": "file"})
+                                 env={"XDG_CONFIG_HOME": str(folder / "config"), "CEREBRO_SECRETS_STORE": "file",
+                                      "CEREBRO_CLAUDE": str(signed_in), "CEREBRO_CODEX": str(folder / "codex")})
     finally:
         for name, value in kept.items():
             setattr(cli, name, value)
