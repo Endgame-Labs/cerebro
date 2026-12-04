@@ -1246,13 +1246,12 @@ class FactoidExtraction(Extraction):
                     chunk.situation = found if found is not SKIPPED else None
             if chunks:  # as Factoid indexes a document's chunks, before it extracts
                 app.client.embed([(f"{c.situation}\n\n" if c.situation else "") + c.text for c in chunks])
-            candidates = [fact for chunk in chunks for fact in (run_step(document, "extract", chunk) or [])]
+            # through Factoid's pool, as its ingest asks them: no more at once than its providers take
+            batches = app.map(lambda chunk: run_step(document, "extract", chunk), chunks)
+            candidates = [fact for batch in batches for fact in (batch or [])]
             classes = list(getattr(document, "fact_classes", None) or app.fact_classes)
-            kept = []
-            for fact in candidates:
-                fact = app._classify_fact(fact, classes)
-                if fact is not SKIPPED and not run_step(fact, "validate"):
-                    kept.append(fact)
+            kept = [fact for fact in app.map(lambda fact: app._classify_fact(fact, classes), candidates)
+                    if fact is not SKIPPED and not run_step(fact, "validate")]
             if kept:  # as Factoid embeds the candidates that pass, before it checks them against stored facts
                 app.client.embed([fact.text for fact in kept])
         except Exception:  # noqa: BLE001 - whatever stopped it is asked, and said, at the record's turn
