@@ -5,6 +5,7 @@ edge, so its call log, its meter and its store all run: what lands at a width mu
 from __future__ import annotations
 
 import json
+import threading
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import replace
@@ -239,6 +240,32 @@ def test_two_records_that_send_the_same_request_pay_it_once_as_one_at_a_time_doe
     alone, beside = _billed(tmp_path / "one", 1, twice()), _billed(tmp_path / "eight", 8, twice())
     assert beside[0] == alone[0] and beside[2] == alone[2]  # the same records land, with the same calls
     assert round(sum(u for _, u in beside[1]), 9) == round(sum(u for _, u in alone[1]), 9)
+
+
+def test_a_records_extracts_and_kind_picks_asked_ahead_run_side_by_side(tmp_path: Path) -> None:
+    from factoid import Fact as FactoidFact
+
+    kinds = [type(name, (FactoidFact,), {"__doc__": name}) for name in ("Need", "Holding")]  # two: each fact's pick
+    handler = FactoidExtraction(tmp_path, ModelSpec("fireworks", "glm-5p3-flash", "low"), store=MemoryStore(),
+                                kinds=kinds)
+    OPEN.append(handler)
+    inner, under_way, most = slow_models.handler(0.06, {"n": 0, "open": 0, "most": 0}), Counter(), Counter()
+    lock = threading.Lock()
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.rsplit("/", 1)[-1]
+        with lock:
+            under_way[path] += 1
+            most[path] = max(most[path], under_way[path])
+        try:
+            return inner(request)
+        finally:
+            with lock:
+                under_way[path] -= 1
+
+    handler.app.client._http = httpx.Client(transport=httpx.MockTransport(handle))
+    handler.prepare(_sized(0, 300, "2026-11-10T09:00:00Z"))  # three chunks, a fact a line
+    assert most["completions"] > 1 and most["systemone"] > 1, most
 
 
 def test_a_cap_met_part_way_ends_over_it_by_cents_at_most(tmp_path: Path) -> None:
