@@ -8,6 +8,7 @@ layer: no network and no model call.
   moment a stop has given its leases back, or after that many seconds without a stop; the stop then waits a fifth of a
   second before it goes on, so whatever the late run would write has its moment to land. `SERVE_CHILD_RUNS` naming a
   file: each run that starts adds a line to it.
+- `SERVE_CHILD_LET_GO` giving seconds: a stop's give-back of the leases takes that long, as on a machine under load.
 - `SERVE_CHILD_SLOW` giving seconds, or a range such as `0-4`: the facts of a record that says "slowly" take that long
   to extract, as a model's extraction during a `tell` does.
 - `SERVE_CHILD_RAISE`: the facts layer raises an error with that text whenever it is asked for facts, so a whole pass
@@ -44,6 +45,7 @@ LEASES_BACK = threading.Event()  # set as a stop gives this process's leases bac
 
 def _let_go(workspace: Cerebro) -> int:
     """The stop's own `let_go`, after which a deaf run returns, and has a fifth of a second to land what it wrote."""
+    time.sleep(float(os.environ.get("SERVE_CHILD_LET_GO", "0")))
     given = _real_let_go(workspace)
     if os.environ.get("SERVE_CHILD_DEAF"):
         LEASES_BACK.set()
