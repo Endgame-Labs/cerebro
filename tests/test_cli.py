@@ -338,6 +338,20 @@ def test_a_new_gtm_workspaces_first_serve_once_off_a_terminal_prints_the_list_wr
     assert not (root / "articles" / "accounts").exists()
 
 
+def test_status_counts_the_articles_written_in_the_working_set_and_not_the_first_runs_proposals(
+        tmp_path: Path, stand_ins: None) -> None:
+    root = tmp_path / "team-wiki"
+    assert run("init", str(root), "--template", "gtm").exit_code == 0
+    (root / "local" / "kickoff.md").write_text("Domain: acme.example\n" + NOTE)
+    assert run("serve", "--once", "--workspace", str(root)).exit_code == 2  # the list waits, Acme Corp on it
+    admitted = run("admit", "accounts/globex", "--title", "Globex", "--workspace", str(root))
+    assert admitted.exit_code == 0, admitted.output
+    status = run("status", "--workspace", str(root)).output
+    assert "articles  none yet\n" in status and "pending   1 article not yet written" in status, status
+    assert run("compile", "--article", "accounts/globex", "--workspace", str(root)).exit_code == 0
+    assert "articles  accounts: 1\n" in run("status", "--workspace", str(root)).output
+
+
 def test_each_command_runs_on_a_new_workspace(tmp_path: Path, stand_ins: None) -> None:
     workspace = str(tmp_path)
     assert run("init", "--workspace", workspace, "--extraction-daily-usd", "5").exit_code == 0

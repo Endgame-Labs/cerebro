@@ -1167,8 +1167,8 @@ def _admitted(pile: Pile, choices: Choices, applied: Applied) -> dict[str, Any]:
         return {}
     if len(count) == 1:
         (coll, n), = count.items()
-        return {"mark": "done", "text": f"Made {_n(n, 'article')} for {coll} collection"}
-    return {"mark": "done", "text": f"Made {_n(sum(count.values()), 'article')} for {len(count)} collections",
+        return {"mark": "done", "text": f"Approved {_n(n, 'article')} for {coll} collection"}
+    return {"mark": "done", "text": f"Approved {_n(sum(count.values()), 'article')} for {len(count)} collections",
             "why": "\n".join(f"{coll}: {_n(count[coll], 'article')}" for coll in sorted(count))}
 
 
