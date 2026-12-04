@@ -50,6 +50,8 @@ cerebro agents run projects/atlas --show-prompt
 cerebro agents run projects/atlas
 ```
 
+It makes no search by meaning, so a line with `matching` shows the newest facts in place of the best matches. A note at the top of what it prints says so.
+
 ## Where the file goes sets its job
 
 The folder under `agents/` is the collection. The file's name says what the agent does:
@@ -135,6 +137,8 @@ rendered:
 | `projects/*` | Those of each article in the collection, except an archived one |
 | `this.linked` | Those of each article a field of this one links to, except an archived one |
 | `{ project: Atlas }` | Those that carry the key |
+
+`about: this` also reads facts from other records whose text names the value of one of the article's keys, since Factoid links that name to the article's key. If Atlas has the key `project: Atlas`, a note with the line `Project: Vega` that says "Vega waits on the Atlas launch" can give Atlas that fact too.
 
 With no `about:`, a line reads every fact of its sources. In any other value, `this` means the article being written, as in `linked: this`, and `this.<field>` the articles a field of it names.
 

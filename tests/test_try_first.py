@@ -4,8 +4,12 @@ with no model key. `agents new` points at the first: a try that writes nothing."
 
 from __future__ import annotations
 
+import os
 import re
+import signal
 import sqlite3
+import threading
+import time
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -18,6 +22,7 @@ from click.testing import CliRunner, Result
 from cerebro import Cerebro, Record, cli
 from cerebro.agent import Agent, Budget
 from cerebro.article import Identity
+from cerebro.budget import Stopped, cancelling
 from cerebro.cli import main
 from cerebro.evidence import Evidence
 from cerebro.fakes import FakeConnector, FakeDecider, FakeExtraction, ScriptedRun
@@ -365,7 +370,8 @@ def test_show_prompt_makes_no_search_by_meaning_and_says_so(tmp_path: Path, monk
     before = w.snapshot()
     searched = w.run("agents", "run", "reports/weekly", "--show-prompt")
     assert searched.exit_code == 0, searched.output
-    assert "note     a search by meaning on facts was not made, since it embeds its words with a model" in searched.output
+    said = searched.output.index("note     a search by meaning on facts was not made, since it embeds its words")
+    assert said < searched.output.index("=== system")  # read before the evidence it is about
     assert w.run("compile", "--dry-run", "--article", "reports/weekly").exit_code == 0
     assert w.snapshot() == before  # nor is the search index of the store built
 
@@ -1406,6 +1412,101 @@ def test_a_run_with_nothing_to_cite_or_that_wrote_nothing_is_not_counted_failed(
     assert real.output.splitlines()[-1] == "1 written, 1 ran and wrote nothing, 0 fresh, 0 failed.", real.output
     assert any(line.startswith("ran      things/article on things/beta: wrote nothing: ")
                for line in real.output.splitlines()), real.output
+
+
+class Together(Records):
+    """Writes as `Records` does once `width` runs are under way at once, and fails a run that waits alone."""
+
+    def __init__(self, clock: Hands, root: Path, width: int):
+        super().__init__(clock, root)
+        self.met = threading.Barrier(width, timeout=10)
+
+    def run(self, agent: Agent, evidence: list[Evidence], tools: list[Callable[..., Any]], budget: Budget) -> Run:
+        self.met.wait()
+        return super().run(agent, evidence, tools, budget)
+
+
+def test_compile_on_a_collection_runs_its_articles_side_by_side_and_says_each_in_order(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."),
+                  settings="compile: { concurrency: 2 }\n")
+    w.model = Together(w.hands, tmp_path, 2)
+    ran = w.run("compile", "--article", "things")
+    lines = ran.output.splitlines()
+    assert ran.exit_code == 0 and lines[-1] == "2 written, 0 fresh, 0 failed.", ran.output
+    assert [line.split()[1] for line in lines if line.startswith("wrote")] == ["things/alpha", "things/beta"], lines
+
+
+class CtrlC(Counts):
+    """Sends Ctrl-C from inside its run, which a stop cancels as it cancels a model call under way, and which takes a
+    moment to end once cancelled."""
+
+    def __init__(self, clock: Hands, root: Path):
+        super().__init__(clock, root)
+        self.cancelled, self.ended = threading.Event(), threading.Event()
+
+    def run(self, agent: Agent, evidence: list[Evidence], tools: list[Callable[..., Any]], budget: Budget) -> Run:
+        self.asked.append((agent.target, agent.id))
+        with cancelling(self.cancelled.set):
+            self.send()
+            self.cancelled.wait(5)
+        time.sleep(0.2)
+        self.ended.set()
+        raise Stopped("cancelled")
+
+    def send(self) -> None:
+        os.kill(os.getpid(), signal.SIGINT)
+
+
+class CtrlCOnItsThread(CtrlC):
+    """Sends Ctrl-C to its own thread once the main thread waits on the run, as a system may hand the signal to any
+    thread, so the main thread is not woken by it."""
+
+    def send(self) -> None:
+        time.sleep(0.5)
+        signal.pthread_kill(threading.get_ident(), signal.SIGINT)
+
+
+def test_ctrl_c_on_compile_cancels_the_run_under_way_and_starts_no_other_before_it_gives_its_leases_back(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from cerebro import runner
+
+    class Slow(ThreadPoolExecutor):  # Ctrl-C lands while the jobs are still handed to the pool
+        def submit(self, *args: Any, **kwargs: Any) -> Any:
+            handed = super().submit(*args, **kwargs)
+            time.sleep(5)  # cut short by the Ctrl-C the run sends
+            return handed
+
+    monkeypatch.setattr(runner, "ThreadPoolExecutor", Slow)
+    w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."),
+                  settings="compile: { concurrency: 1 }\n")
+    w.model = CtrlC(w.hands, tmp_path)
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)  # Ctrl-C as a terminal sends it
+    try:
+        ran = w.run("compile", "--article", "things")
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    assert ran.output.splitlines()[-1] == "Aborted!" and w.model.cancelled.is_set() and w.model.ended.is_set(), \
+        ran.output
+    assert w.model.asked == [("things/alpha", "things/article")]
+    assert not (tmp_path / "articles" / "things" / "alpha.md").exists()
+
+
+def test_ctrl_c_another_thread_takes_on_compile_cancels_the_run_under_way_at_once(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."),
+                  settings="compile: { concurrency: 1 }\n")
+    w.model = CtrlCOnItsThread(w.hands, tmp_path)
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        ran = w.run("compile", "--article", "things")
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    assert ran.output.splitlines()[-1] == "Aborted!" and w.model.cancelled.is_set() and w.model.ended.is_set(), \
+        ran.output
+    assert w.model.asked == [("things/alpha", "things/article")]
 
 
 def test_each_failure_of_a_collection_is_its_own_line_naming_its_article(tmp_path: Path,

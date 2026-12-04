@@ -27,7 +27,7 @@ from cerebro.source import Select, SourceFile
 
 NOW = datetime(2026, 11, 17, 12, 0, tzinfo=UTC)
 NOTES = {
-    "notes/kickoff.md": "# Kickoff\nDate: 2026-11-01\nTopic: Apollo\n**Owner**: Ada Park\n\nWe agreed on the plan.\n",
+    "notes/kickoff.md": "# Kickoff\nDate: 2026-11-01\nTopic: Apollo\nOwner: Ada Park\n\nWe agreed on the plan.\n",
     "notes/review.txt": "The review moved to Friday.\n",
     "notes/deep/retro.md": "Date: 2026-11-10T15:30:00+01:00\n\nRetro notes.\n",
 }
@@ -101,6 +101,9 @@ def test_only_text_and_markdown_are_read_and_the_rest_is_skipped_with_a_notice_t
                                  "notes/latin1.txt: skipped, it is not UTF-8 text or changed while it was read",
                                  ("notes/full.md: the time 'next tuesday' does not read, so the record has no time: "
                                  "write it as 2026-11-17 or 2026-11-17T09:00:00Z")]
+    assert connector.skipped() == [("select[0]: glob notes/**/* skipped notes/.draft.md, notes/.trash/old.md: a "
+                                    "wildcard never matches a name that starts with a dot, so name one in the glob to "
+                                    "read it")]  # a check's line alone: a pass walks no hidden folder
     for id in ("notes/deck.pdf", "notes/big.md", "notes/.draft.md", "notes/.trash/old.md"):
         with pytest.raises(RecordNotFound):
             connector.get(id)
@@ -125,9 +128,31 @@ def test_a_link_that_points_outside_the_folder_is_never_read(root: Path) -> None
 
 
 def test_the_header_lines_at_the_top_of_a_note_are_its_keys_and_prose_below_is_not() -> None:
-    note = "---\n# Weekly\n\nDate: 2026-11-02\nTopic: Apollo\nTopic: Vega\n*People*: Ada, Bo\n\nNote: not a header\n"
+    note = "# Weekly\n\nDate: 2026-11-02\nTopic: Apollo\nTopic: Vega\nPeople: Ada, Bo\n\nNote: not a header\n"
     assert header_lines(note) == {"date": ["2026-11-02"], "topic": ["Apollo", "Vega"], "people": ["Ada, Bo"]}
     assert header_lines("We met.\nTopic: Apollo\n") == {}
+    marked = "# Atlas pulse\n\n**What it answers:** what changed this week.\nTopic: Apollo\n\nIt runs on Friday.\n"
+    assert header_lines(marked) == {} and content(marked) == marked.strip()
+
+
+def test_frontmatter_gives_each_text_value_as_a_key_and_none_of_it_is_content() -> None:
+    note = ("---\ndate: 2026-11-02\nname: tdd\ntags: [Apollo, Vega]\nowner:\n  name: Ada\nsteps:\n  - name: one\n---\n"
+            "# Weekly\nTopic: Apollo\n\nWe met.\n")
+    assert header_lines(note) == {"date": ["2026-11-02"], "name": ["tdd"], "tags": ["Apollo", "Vega"],
+                                  "topic": ["Apollo"]}
+    assert content(note) == "# Weekly\n\nWe met."
+    prose = "---\nWe met on Friday.\n---\nTopic: Apollo\n"  # no map, so no frontmatter: it all stays text
+    assert header_lines(prose) == {} and content(prose) == prose.strip()
+
+
+def test_frontmatter_that_does_not_read_gives_no_keys_and_a_notice_names_the_file(root: Path) -> None:
+    (root / "notes" / "bad.md").write_text("---\ntopic: Apollo\nowner\n---\nTopic: Vega\n\nWe met.\n")
+    connector = make(root)
+    assert "notes/bad.md: the frontmatter does not read as YAML (line 3: could not find expected ':'), so the " \
+           "record has no keys from it" in connector.list().notices
+    record = connector.get("notes/bad.md")
+    assert (record.keys, record.body) == ({"file": ["notes/bad.md"]},
+                                          "---\ntopic: Apollo\nowner\n---\nTopic: Vega\n\nWe met.")
 
 
 def test_the_window_lists_by_each_notes_own_date_and_one_that_ages_out_is_forgotten(root: Path) -> None:
@@ -197,9 +222,23 @@ def test_ids_urls_and_keys_can_come_from_the_entrys_templates_and_a_later_entry_
 def test_a_glob_that_matches_none_of_a_folders_files_is_a_notice_and_an_empty_folder_is_not(root: Path) -> None:
     (root / "empty/.cache").mkdir(parents=True)
     (root / "empty/.cache/x.md").write_text("Hidden.")
+    (root / "empty/.git/refs").mkdir(parents=True)
+    (root / "empty/.git/HEAD").write_text("ref")  # a hidden folder of files the glob would never match goes unnamed
+    (root / "empty/.keep").write_text("")
     connector = make(root, files_source(Select(glob="notes/*.csv"), Select(glob="empty/**/*.md")))
     listing = every_page(connector)
     assert listing.records == [] and listing.notices == ["select[0]: glob notes/*.csv matched no files"]
+    assert connector.skipped() == [("select[1]: glob empty/**/*.md skipped empty/.cache/x.md: a wildcard never "
+                                    "matches a name that starts with a dot, so name one in the glob to read it")]
+
+
+def test_a_glob_reads_a_hidden_file_or_folder_where_it_writes_the_dot(root: Path) -> None:
+    (root / "notes/.draft.md").write_text("Hidden.")
+    (root / "notes/deep/.trash").mkdir()
+    (root / "notes/deep/.trash/old.md").write_text("Hidden too.")
+    connector = make(root, files_source(Select(glob="notes/.*.md"), Select(glob="notes/**/.trash/*.md")))
+    listing = every_page(connector)
+    assert [r.id for r in listing.records] == ["notes/.draft.md", "notes/deep/.trash/old.md"] and not listing.notices
 
 
 def test_a_file_under_home_goes_by_a_path_from_home_and_a_glob_may_name_one_file(root: Path) -> None:
@@ -844,7 +883,8 @@ def test_a_stored_value_wrapped_in_a_header_or_written_as_its_word_is_masked_bef
     root = tmp_path / "workspace"
     (root / "notes").mkdir(parents=True)
     (root / "notes" / "a.md").write_text(f"---\ntitle: Deploy key {token[:9]}\n  {token[9:]}\n---\nThe deploy moved.\n")
-    (root / "notes" / "b.md").write_text(f"---\ntitle: Door\nk {phrase}: yes\n---\nThe door moved.\n")
+    (root / "notes" / "b.md").write_text(f"---\ntitle: Door\nk {phrase}: yes\nnote: {token} rotated\n---\nThe door moved.\n")
+    (root / "notes" / "d.md").write_text(f"---\ntoken: {token}\nowner: Ada Park\n---\nThe token moved.\n")
     (root / "notes" / "c.md").write_text("---\ntitle: Deploy key Hq7vXk2mZ\nk grxwnt prkzvl: yes\n"
                                          "owner: Ada Park\n---\nThe Hq7vXk2mZ part and t9pRw4sNj8L part stay.\n")
     mask = Scrubber.of([token, phrase])
@@ -855,14 +895,16 @@ def test_a_stored_value_wrapped_in_a_header_or_written_as_its_word_is_masked_bef
     for value in (token, phrase):
         low = value.lower()
         assert not [low[i:i + 6] for i in range(len(low) - 5) if low[i:i + 6] in seen.lower().replace("_", " ")]
-    assert records["notes/a.md"].keys == {"title": ["Deploy key [secret]"], "file": ["notes/a.md"]}
-    assert records["notes/a.md"].body == "---\n---\nThe deploy moved."
+    # a frontmatter line that holds a stored value is left out before the block is read, and the block stays one
+    assert records["notes/a.md"].keys == {"file": ["notes/a.md"]}
+    assert records["notes/a.md"].body == "The deploy moved."
     assert records["notes/b.md"].keys == {"title": ["Door"], "file": ["notes/b.md"]}
-    assert records["notes/b.md"].body == "---\nk [secret]: yes\n---\nThe door moved."
+    assert records["notes/b.md"].body == "The door moved." and not connector.list().notices
+    assert connector.get("notes/d.md").keys == {"owner": ["Ada Park"], "file": ["notes/d.md"]}
     # ordinary text beside them, which only shares a part of a stored value, is kept as it is written
     assert records["notes/c.md"].keys == {"title": ["Deploy key Hq7vXk2mZ"], "k_grxwnt_prkzvl": ["yes"],
                                           "owner": ["Ada Park"], "file": ["notes/c.md"]}
-    assert records["notes/c.md"].body == "---\n---\nThe Hq7vXk2mZ part and t9pRw4sNj8L part stay."
+    assert records["notes/c.md"].body == "The Hq7vXk2mZ part and t9pRw4sNj8L part stay."
 
 
 

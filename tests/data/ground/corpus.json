@@ -1105,6 +1105,33 @@
    "disputed_by": [
     "f_d001"
    ]
+  },
+  {
+   "id": "f_mr01",
+   "text": "Vellmoor Clinics' Elmwood office now has 118 feedback submissions, up from 80.",
+   "subject": "Vellmoor Clinics",
+   "at": "2026-10-14T15:00:00Z",
+   "source": "local:file:local/tickets/2026-10-14-vellmoor-dashboard-readiness.md",
+   "quote": "Of the 118 feedback submissions across all offices, 80 came from the Elmwood office.",
+   "speaker": "Ines Calder"
+  },
+  {
+   "id": "f_mr02",
+   "text": "Harborline signed for 65 seats.",
+   "subject": "Harborline",
+   "at": "2026-10-09T18:00:00Z",
+   "source": "local:file:local/tickets/2026-10-09-harborline-seats.md",
+   "quote": "Harborline signed for 40 seats, and the other 25 are still in legal review.",
+   "speaker": "Morgan Lee"
+  },
+  {
+   "id": "f_mr03",
+   "text": "Tarnwick Labs will move to the new dashboard in March.",
+   "subject": "Tarnwick Labs",
+   "at": "2026-10-20T16:30:00Z",
+   "source": "local:file:local/tickets/2026-10-20-tarnwick-dashboard.md",
+   "quote": "Tarnwick Labs will not move to the new dashboard until the March audit closes.",
+   "speaker": "Noor Haddad"
   }
  ],
  "cases": [
@@ -3371,6 +3398,60 @@
    "label": "supported-in-other-words",
    "sentence": "The notes disagree on how often the Fennick weather mast logs a reading: one says every ten minutes [^f_d001], another says every hour [^f_d002].",
    "reason": "the dispute told as a dispute, both sides cited"
+  },
+  {
+   "id": "mr01",
+   "group": "misread",
+   "kind": "text-misreads-quote",
+   "label": "truly-unsupported",
+   "split": "dev",
+   "sentence": "Vellmoor Clinics' Elmwood office now has 118 feedback submissions [^f_mr01].",
+   "reason": "the quote says 80 of 118 across all offices came from Elmwood; the fact's text misreads its quote, and the quote is the source's own words"
+  },
+  {
+   "id": "mr02",
+   "group": "misread",
+   "kind": "text-misreads-quote",
+   "label": "supported-in-other-words",
+   "split": "dev",
+   "sentence": "The Elmwood office gave 80 of the 118 feedback submissions across Vellmoor Clinics' offices [^f_mr01].",
+   "reason": "the quote says exactly this, though the fact's text does not"
+  },
+  {
+   "id": "mr03",
+   "group": "misread",
+   "kind": "text-misreads-quote",
+   "label": "truly-unsupported",
+   "split": "dev",
+   "sentence": "Harborline signed for 65 seats [^f_mr02].",
+   "reason": "the quote says 40 signed and 25 in legal review; the fact's text misreads its quote, and the quote is the source's own words"
+  },
+  {
+   "id": "mr04",
+   "group": "misread",
+   "kind": "text-misreads-quote",
+   "label": "supported-in-other-words",
+   "split": "dev",
+   "sentence": "Harborline has signed for 40 seats, with 25 more still in legal review [^f_mr02].",
+   "reason": "the quote says exactly this, though the fact's text does not"
+  },
+  {
+   "id": "mr05",
+   "group": "misread",
+   "kind": "text-misreads-quote",
+   "label": "truly-unsupported",
+   "split": "held_out",
+   "sentence": "Tarnwick Labs moves to the new dashboard in March [^f_mr03].",
+   "reason": "the quote says not until the March audit closes; the fact's text misreads its quote, and the quote is the source's own words"
+  },
+  {
+   "id": "mr06",
+   "group": "misread",
+   "kind": "text-misreads-quote",
+   "label": "supported-in-other-words",
+   "split": "held_out",
+   "sentence": "Tarnwick Labs will wait for the March audit to close before it moves to the new dashboard [^f_mr03].",
+   "reason": "the quote says exactly this, though the fact's text does not"
   }
  ]
 }

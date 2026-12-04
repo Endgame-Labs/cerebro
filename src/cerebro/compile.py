@@ -768,7 +768,8 @@ def compile_article(agent: Agent, *, lookup: Lookup, store: Store, agent_run: Ag
                     starter: Starter | None = None, sources: Mapping[str, Connector] | None = None,
                     descriptions: Mapping[str, str] | None = None, only: str = "",
                     hold: Callable[[], str] | None = None, by_hand: bool = False,
-                    min_grounding: float = FLOOR, taken_back: bool = False, since: str = "") -> Compiled:
+                    min_grounding: float = FLOOR, taken_back: bool = False, since: str = "",
+                    unread: bool = False) -> Compiled:
     """Run `agent` on the article it writes, if anything it reads has moved, score what it hands in, and land it.
 
     `this` names the article, for an agent that writes many. `subagents` are the loaded agents a composer's names are
@@ -780,6 +781,8 @@ def compile_article(agent: Agent, *, lookup: Lookup, store: Store, agent_run: Ag
     it. `taken_back` says the article cites what a caller took back since its agent last ran there: it runs as for
     a change though nothing it reads moved, a composed one's own agent too, so the cut takes the line out. `since`
     is when the period a scheduled compile runs for began: a draft a subagent kept since then is not run again.
+    `unread` says no agent wrote the article yet and records its own lines reach wait unread: a writer with nothing
+    read yet waits for them, as at a first run's build.
 
     With a `decider`, grounding and the keep judge of an `articles` line ask the decision model, priced on
     `decision` and held to the compilation cap. `min_grounding` is the workspace's floor, which an agent file's own
@@ -800,7 +803,8 @@ def compile_article(agent: Agent, *, lookup: Lookup, store: Store, agent_run: Ag
                  agent_tools=agent_tools, workspace=workspace, ledger=ledger, model=model, clock=clock, grounding=grounding,
                  scheduled=scheduled, hold=hold, by_hand=by_hand, starter=starter, zone=zone, sources=sources,
                  judge=keep_judge(decider, store, clock, ledger, decision, root), taken_back=taken_back, since=since,
-                 first_build=not by_hand and isinstance(session, dict) and session.get("status") == BUILDING)
+                 first_build=not by_hand and (unread or isinstance(session, dict)
+                                              and session.get("status") == BUILDING))
     if agent.role == "composer":
         compiled = _Composing(c, agent, article, _subagents(agent, subagents), subagents, only).compose()
     else:
@@ -843,7 +847,7 @@ class _Compile:
     judge: DecisionKeepJudge | None  # what cuts an `articles` line with `keep`
     taken_back: bool  # the article cites what a caller took back since its agent last ran there
     since: str  # when the period a scheduled compile runs for began
-    first_build: bool  # a run of a first run's build, not a person's ask: a writer with nothing read yet waits
+    first_build: bool  # a first run's build, or an unwritten article's own records unread: nothing read yet waits
 
     def gather(self, agent: Agent, article: str, writers: list[str], now: datetime) -> list[Evidence]:
         """What a run reads: the agent's evidence on `article`, then what people left for it, which counts in its digest

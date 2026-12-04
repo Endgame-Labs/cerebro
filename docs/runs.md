@@ -32,7 +32,7 @@ It runs a pass every 30 seconds and checks each source every 15 minutes. A chang
 
 `serve --once` reads every source now and skips the 4-hour wait, so a note you just saved reaches its article in that pass. During a long read, the pass may leave it for the next one.
 
-On a terminal, `serve --once` shows each article as it is written, with its time so far. Off a terminal, or with `--plain`, it prints a `stage` line as each step starts and a `ran` line as each agent's run ends. While it reads, it prints a line each minute, as `extract   1200 records read, 4100 wait, 3050 facts kept`. To check on a long pass from another shell, run `cerebro status`: it shows when each agent's last run ended, which articles are not yet written, and how many records wait to be read, as `unread    4100 records wait to be read: 4000 from crm, 100 from gong`.
+On a terminal, `serve --once` shows each article as it is written, with its time so far. Off a terminal, or with `--plain`, it prints a `stage` line as each step starts and a `ran` line as each agent's run ends. While it lists a source, and while it reads, it prints a line each minute, as `list      sources/code: 1200 records listed so far` and `extract   1200 records read, 4100 wait, 3050 facts kept`. To check on a long pass from another shell, run `cerebro status`: it shows when each agent's last run ended, which articles are not yet written, and how many records wait to be read, as `unread    4100 records wait to be read: 4000 from crm, 100 from gong`.
 
 ## What a pass does
 
@@ -129,7 +129,7 @@ On a large source, such as a CRM with tens of thousands of records, that read ca
 
 `compile.concurrency` in `settings.yaml`, 8 by default, also sets how many records Cerebro prepares ahead of their turn. At 1 the read takes twice as long, and above 8 it is no faster.
 
-After about 15 minutes, the `sources:` time in [Change the schedule](#change-the-schedule), a pass stops reading so articles are written, and the next pass reads on. So your articles fill in while the read goes on. Such a pass says `notice    extraction paused for article compilation: 4100 records wait`.
+After about 15 minutes, the `sources:` time in [Change the schedule](#change-the-schedule), a pass stops reading so articles are written, and the next pass reads on. So your articles fill in while the read goes on. Such a pass says `notice    extraction paused for article compilation: 4100 records wait`. An article that was never written, with nothing to read yet, waits until its own records are read, as `skipped   projects/atlas: compiles once its sources are distilled`.
 
 Your agent can list and decide what waits, as you can. Off a terminal, the whole list waits:
 
@@ -175,6 +175,8 @@ budget:
   evaluation_daily_usd: 2    # cerebro eval
   first_run_usd: 10          # what a first run may spend proposing articles
 ```
+
+A first run's curators spend from `compilation_daily_usd` too, so a small compilation budget can run out before the first articles are written.
 
 Every model call is checked against its job's cap before it starts, each turn of an agent's run included. Past a cap, that job stops until midnight and the others go on. Each cap resets at midnight in the workspace's time zone, the `timezone` in `settings.yaml`, or UTC when it names none. A day can end past a cap by the model calls already under way when it is reached. On a large model that can be dollars. `cerebro status` shows the overrun:
 

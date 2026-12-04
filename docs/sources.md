@@ -46,6 +46,46 @@ waiting   1 record waits for the next pass: cerebro serve --once or cerebro dist
 
 **4. Run a pass** with `cerebro serve --once`. The new facts reach the Atlas article.
 
+A wildcard such as `*` or `**` skips hidden files and folders, whose names start with a dot, and the check names the files it skipped:
+
+```text
+warning   sources/meetings: select[0]: glob meetings/**/*.md skipped meetings/.drafts/b.md: a wildcard never matches a name that starts with a dot, so name one in the glob to read it
+```
+
+To read one, write the dot in the glob, as `meetings/.drafts/*.md`, `code/**/.github/*.md` or `meetings/.*.md`.
+
+### The lines at the top of a file
+
+A file's keys come from its top lines, written one of two ways. Each key's word is lower case, with spaces as underscores, so `Project: Atlas` gives the key `project: Atlas`. A `date` gives the file its date. Cerebro leaves these lines out of the text, so no fact is made of them.
+
+**Header lines** are plain `Word: value` lines at the very top, or after a title heading. They end at a blank line or at any other line:
+
+```text
+# Atlas review
+Project: Atlas
+Date: 2026-11-18
+
+The Atlas launch review is on Friday.
+```
+
+A line whose word is bold or italic, such as `**Goal:** ship by Friday`, is text, not a header line. It also ends the header lines, so the lines after it are text too.
+
+**Frontmatter** is YAML between a first line `---` and the next `---` line. Header lines may follow it:
+
+```markdown
+---
+name: tdd
+description: Build features and fix bugs test-first.
+tags: [testing, workflow]
+---
+
+# Test-driven development
+
+Write a failing test, then the code that makes it pass.
+```
+
+This file gives the keys `name: tdd`, `description` and two `tags`. Each top-level key whose value is text gives one key, and a list of text gives one key for each item. Values stay as written, so `2026-11-18` and `yes` stay text. A key whose value is a map, or a list of maps, gives no key. If the frontmatter does not read as YAML, the file gives no keys from it and its lines stay in the text, and `cerebro sources check` names the file and the line at fault.
+
 ## Connect a service
 
 Here's how to read GitHub. Every service with a login works the same way.
@@ -129,6 +169,20 @@ These kinds give each record a key of its own, so a line can read one thing, as 
 | `gong` | `gong_call_id`: the call's id |
 | `calendar` | `calendar_event_id`: the meeting's event id with its day |
 | `linear` | `linear_issues`: the issue's identifier, such as `ENG-107` |
+
+A `github` record carries `github_repos`, its repository as `owner/name`, and `github_login`, the logins of the people on it. For an issue or a pull request those are its author, assignees, requested reviewers and latest reviewers. For a release it is the author. Bots are left out, and so is your own login, which `cerebro connect` keeps in `profile.md` as `github_login`.
+
+So a person's article reads what they opened, were assigned or reviewed. With these keys, a writer of `people` whose file has the line `- facts: { about: this }` reads the facts of every record that carries `github_login: sam-ruiz`:
+
+```markdown
+---
+id: people/sam-ruiz
+title: Sam Ruiz
+identity:
+  github_login:
+    - sam-ruiz
+---
+```
 
 A key a kind doesn't take stops the file from loading, with a line that names it and says where it goes:
 

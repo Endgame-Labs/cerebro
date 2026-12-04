@@ -370,6 +370,7 @@ def test_a_tell_whose_store_is_taken_right_after_it_lands_is_kept_whole_and_its_
     """Its facts' try writes the spend ledger, which waits its time for the store and then gives up: the tell is
     answered as kept, and the record is on the list the next pass extracts."""
     fresh, needle = waits_less, "Quillon moved the review to Friday"
+    fresh.env |= {"FIREWORKS_API_KEY": "fw_dummy", "TYPESAFE_API_KEY": "ts_dummy"}  # a tell with no key tries nothing
     with held(fresh.file, GRAB, needle):
         code, out, err, _ = fresh.run("tools", "tell", "--json", json.dumps({"text": f"{needle}.", "as": "fact"}))
     assert code == 0, (code, out, err)

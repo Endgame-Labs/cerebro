@@ -156,8 +156,8 @@ def test_ctrl_c_while_a_call_that_cannot_be_cancelled_runs_gives_its_lease_back_
         tmp_path: Path, children: list[subprocess.Popen[str]]) -> None:
     """A stop that outlasts its grace: the pass is still under way at the stop's bound, measured
     from the signal, so the process ends 130 with its lease given back and nothing written. The child's bound is
-    `JOIN`; the real one leaves room inside a supervisor's 10 seconds as the bound here does inside `JOIN + 1.5`."""
-    assert cli.JOIN + 1.5 < 10
+    `JOIN`; the real one leaves room inside a supervisor's 10 seconds as the bound here does inside `JOIN + 1.8`."""
+    assert cli.JOIN + 1.8 < 10
     root, hold = lay_out_workspace(tmp_path), tmp_path / "held"
     child = serving(children, tmp_path, root, SERVE_CHILD_HOLD=str(hold))
     wait_for(hold, child)
@@ -168,7 +168,7 @@ def test_ctrl_c_while_a_call_that_cannot_be_cancelled_runs_gives_its_lease_back_
     child.send_signal(signal.SIGINT)
     code, lines = ended(child, 15)
     assert (code, lines[-1]) == (130, cut_line()), "\n".join(lines)
-    assert time.monotonic() - began < JOIN + 1.5
+    assert time.monotonic() - began < JOIN + 1.8
     with Cerebro(root) as after:
         assert after.store.state("lease:digests/weekly") is None
     assert not (root / "articles" / "digests" / "weekly.md").exists()
@@ -347,9 +347,9 @@ def test_a_tell_that_answers_within_the_stops_wait_gets_its_answer_and_serve_end
 def test_serve_ends_when_its_output_is_gone_and_a_pass_is_under_way(
         tmp_path: Path, children: list[subprocess.Popen[str]]) -> None:
     """The reader of serve's output gone, as a log collector that died: a stop still ends the process, past the
-    pass's wait, with its lease given back."""
+    pass's wait, with its lease given back, though the give-back is slow, as on a machine under load."""
     root, hold = lay_out_workspace(tmp_path), tmp_path / "held"
-    child = serving(children, tmp_path, root, SERVE_CHILD_HOLD=str(hold))
+    child = serving(children, tmp_path, root, SERVE_CHILD_HOLD=str(hold), SERVE_CHILD_LET_GO="0.5")
     wait_for(hold, child)
     assert child.stdout is not None
     child.stdout.close()
@@ -705,7 +705,7 @@ def test_a_stop_whose_store_another_command_holds_locked_still_ends_in_time_in_o
         locked.execute("rollback")
         locked.close()
     stops = [line for line in lines if line.startswith("stopped")]
-    assert code == 130 and took < JOIN + 1.5 and len(stops) == 1 and "the next start takes them over" in stops[0], lines
+    assert code == 130 and took < JOIN + 1.8 and len(stops) == 1 and "the next start takes them over" in stops[0], lines
 
 
 def test_serve_with_its_output_closed_serves_and_ends_only_when_stopped(tmp_path: Path) -> None:

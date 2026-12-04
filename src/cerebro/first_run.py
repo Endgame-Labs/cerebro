@@ -761,7 +761,9 @@ def _discover(workspace: Cerebro, session: dict[str, Any], tell: Callable[[str],
         tell("stage     discover: listing the sources, then each curator in proposal mode: no record from a source is "
              "read into facts, and nothing is written or compiled until you decide")
         _emit(workspace, "read", "start")
-        result = run_pass(workspace, agents=False, on=_heard(workspace))
+        # discovery says its own stages and failures, masked, so of the pass's lines only a listing's progress is said
+        result = run_pass(workspace, agents=False, on=_heard(workspace),
+                          say=lambda line: tell(line) if line.startswith("list ") else None)
         _emit(workspace, "read", "end", total=sum(result.listed.values()))
         for name, listed in result.listed.items():
             tell(f"listed    {name}: {_n(listed, 'record')}")
@@ -1165,8 +1167,8 @@ def _admitted(pile: Pile, choices: Choices, applied: Applied) -> dict[str, Any]:
         return {}
     if len(count) == 1:
         (coll, n), = count.items()
-        return {"mark": "done", "text": f"Made {_n(n, 'article')} for {coll} collection"}
-    return {"mark": "done", "text": f"Made {_n(sum(count.values()), 'article')} for {len(count)} collections",
+        return {"mark": "done", "text": f"Approved {_n(n, 'article')} for {coll} collection"}
+    return {"mark": "done", "text": f"Approved {_n(sum(count.values()), 'article')} for {len(count)} collections",
             "why": "\n".join(f"{coll}: {_n(count[coll], 'article')}" for coll in sorted(count))}
 
 
@@ -1258,8 +1260,9 @@ def waiting_line(pile: Pile, chosen: bool = False) -> str:
     with no other way to show the list again once it was `chosen` on and nothing approved."""
     agents = list(dict.fromkeys(row.agent for listed in pile.lists for row in listed.rows))
     flags = " ".join(f"--accept-from agents/{agent}.md" for agent in agents)
-    return (f"the first run's list: {_n(pile.waiting(), 'admit proposal')} awaiting review, and nothing is written or "
-            f"compiled until they are decided: decide with cerebro review {flags}"
+    articles = len({row.path for row in pile.rows()})  # proposals that share a path are one article
+    return (f"the first run's list: {_n(pile.waiting(), 'admit proposal')} for {_n(articles, 'article')} awaiting "
+            f"review, and nothing is written or compiled until they are decided: decide with cerebro review {flags}"
             + ("" if chosen else ", or run cerebro serve --once at a terminal, or run cerebro serve --once "
                                  "--approve-suggested"))
 

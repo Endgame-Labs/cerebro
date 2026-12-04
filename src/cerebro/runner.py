@@ -43,6 +43,7 @@ a daily cap keeps from starting waits for a later pass and is no failure: `_paus
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import hashlib
 import heapq
 import logging
@@ -53,7 +54,7 @@ import uuid
 import weakref
 from collections import deque
 from collections.abc import Callable, Collection, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
@@ -78,6 +79,7 @@ from .budget import (
     stopping,
     waits_for,
 )
+from .budget import stop as stop_calls
 from .caller import Caller
 from .clock import stamp
 from .compile import (
@@ -133,7 +135,7 @@ from .lookup import OperationError
 from .models import INCLUDED, PROVIDERS, ModelSpec, cost
 from .private import make_file, make_folder
 from .project import checked_settings, read_ours, read_schedule, zone_of
-from .reach import ONWARD, Reach, reach_of
+from .reach import ONWARD, Reach, reach_of, unread_keys
 from .records import (
     ACCEPTED,
     RETRACTS,
@@ -227,6 +229,7 @@ class PassResult:
     grounding: dict[str, dict[str, int]] = field(default_factory=dict)  # what grounding did, by the run's key and kind
     lost: dict[str, int] = field(default_factory=dict)  # how many spots landing dropped, by run, where it dropped any
     taken_back: dict[str, list[str]] = field(default_factory=dict)  # by writer, its articles citing what a caller took back
+    told: set[str] = field(default_factory=set)  # each failure `say` was handed as it happened, not said again at the end
     token: str = field(default_factory=lambda: uuid.uuid4().hex, repr=False)  # whose leases this pass holds
     say: Callable[[str], None] | None = field(default=None, repr=False, compare=False)  # a line as each step happens
     on: Callable[[Progress], None] | None = field(default=None, repr=False, compare=False)  # an event as each happens
@@ -295,10 +298,18 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
             result.tell("stage     extract: reading what the sources listed into facts")
             if workspace.extraction is not None:
                 _leave_no_retract_half_done(workspace, result)
-            if workspace.lookup.extraction is not None:  # tells and app records first, then the sources' one queue
-                _retry_told(workspace, result)
-            _extract_kept(workspace, result)
-            _extract_all(workspace, sources, result, compiles=agents)
+            if workspace.lookup.extraction is not None:
+                result.failed.update(settle_told(workspace.store, workspace.lookup.extraction, workspace.clock()))
+            for listed in sources:  # a withdrawal calls no model, so it goes on whatever the keys
+                for id in dict.fromkeys(listed.removed):
+                    _retract(workspace, listed.connector.name, id, result)
+            if lacking := workspace.keys_lacking():  # what the sources listed is listed again next pass
+                result.failed["extraction"] = lacking
+            else:
+                if workspace.lookup.extraction is not None:  # tells and app records first, then the sources' queue
+                    _retry_told(workspace, result)
+                _extract_kept(workspace, result)
+                _extract_all(workspace, sources, result, compiles=agents)
     if workspace.extraction is not None:
         result.notices += workspace.class_notices()
     if agents:
@@ -739,6 +750,7 @@ def failing(workspace: Cerebro, id: str) -> bool:
 
 LEASE = 1800  # seconds an agent's lease holds, after which a pass that died lets go of it
 RENEW = 300.0  # seconds between two renewals of the leases a run holds, while it runs
+WAKE = 0.25  # seconds a pass waits on a run before it looks again, so a Ctrl-C another thread took still stops it
 _TAKEN: dict[tuple[str, str], None] = {}  # (lease key, token) of each lease taken in this process and not given back
 # the stores of workspaces this process is stopping: no lease is taken
 _STOPPING: weakref.WeakSet[Any] = weakref.WeakSet()
@@ -1059,7 +1071,7 @@ def _list_one(workspace: Cerebro, name: str, listed: _Listed, result: PassResult
                 listed.full = stamp(workspace.clock()) if full else ""
                 if changes:
                     listed.cursor = inner.cursor_for(listed.cursor, full=full)
-            _articles(connector, listed, name, result)
+            _articles(workspace, connector, listed, name, result)
             return True
         except Exception as error:  # noqa: BLE001 - a pass reports each failure and goes on
             if relisted or not isinstance(error, CursorError):
@@ -1080,9 +1092,10 @@ def _list_one(workspace: Cerebro, name: str, listed: _Listed, result: PassResult
             relisted = True
 
 
-def _articles(connector: Connector, listed: _Listed, name: str, result: PassResult) -> None:
-    """List one source every page from `listed.cursor`, adding what it gives to `listed`."""
-    more = True
+def _articles(workspace: Cerebro, connector: Connector, listed: _Listed, name: str, result: PassResult) -> None:
+    """List one source every page from `listed.cursor`, adding what it gives to `listed`. Off a drawn screen, whose
+    row for the source shows it under way, a listing that runs long says how far it is each minute."""
+    more, told = True, workspace.clock()
     while more:
         since = listed.cursor
         listing = connector.list(since=since)
@@ -1094,6 +1107,9 @@ def _articles(connector: Connector, listed: _Listed, name: str, result: PassResu
         listed.removed += listing.removed
         listed.cursor, listed.moved = listing.cursor, True
         more = listing.more and listing.cursor is not None
+        if more and result.on is None and (now := workspace.clock()) >= told + SAID_EVERY:
+            told = now
+            result.tell(f"list      sources/{name}: {_n(result.listed[name], 'record')} listed so far")
 
 
 def _taken_again(workspace: Cerebro, listed: _Listed, name: str, result: PassResult) -> None:
@@ -1555,8 +1571,7 @@ SAID_EVERY = timedelta(minutes=1)  # how often a read under way says how far it 
 
 def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
                  compiles: bool) -> list[tuple[Fact, Record]]:
-    """Retract what each source removed, then read every source's records as one queue, newest first, each as `decide`
-    says, and keep each source's cursor and what is left unread: a record nothing the pass reads reaches, one that
+    """Read every source's records as one queue, newest first, each as `decide` says, and keep each source's cursor and what is left unread: a record nothing the pass reads reaches, one that
     waits for the extraction cap, and one whose read failed, which goes on `failed:<source>` too. With `compiles`, as
     in a pass that compiles next, the read gives way to compile once it has run for `schedule.sources`, so articles
     refresh while a long read goes on: the rest waits unread, and the next pass reads on, its source due or not. A
@@ -1567,12 +1582,11 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
     result.step("distill", "open", total=len(sources))
     for listed in sources:
         result.step("distill", "start", listed.connector.name)
-        for id in dict.fromkeys(listed.removed):
-            _retract(workspace, listed.connector.name, id, result)
     queue, totals, aged = queue_of(workspace, sources, reach)
     names = [listed.connector.name for listed in sources]
     read: dict[str, set[str]] = {name: set() for name in names}
     failed: dict[str, list[str]] = {name: [] for name in names}
+    failed_before = {name: set(workspace.store.state(f"failed:{name}") or []) for name in names}
     counts = {name: [0, *totals[name], 0, 0] for name in names}
     result.unread |= dict.fromkeys(names, 0)
     early = _Early(workspace)  # what is asked ahead is let go however the turns end
@@ -1587,6 +1601,7 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
             upcoming.extend(islice(queue, early.lead + 1 - len(upcoming)))
             name, before = listed.connector.name, (result.read, result.extracted)
             count = counts[name]  # done, total, with text, read and facts of its source, for its row while it runs
+            failures = len(result.failed)
             if reach.reads(record):
                 if result.on is not None:
                     result.step("distill", "count", name, total=count[1], done=count[0],
@@ -1597,7 +1612,18 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
             if ended == READ:  # its row goes as its facts are kept, so sources check counts down as the read goes on
                 read[name].add(record.id)
                 workspace.store.keep_unread(name, [], [record.id])
-            failed[name] += [record.id] if ended == NOT_READ else []
+                if record.id in failed_before[name]:  # read whole: a failure before it no longer stands
+                    failed_before[name].discard(record.id)
+                    update_state(workspace.store, f"failed:{name}",
+                                 lambda now, id=record.id: [other for other in now or [] if other != id])
+            if ended == NOT_READ:  # kept and said now, so a pass stopped or ended by a crash before its end loses neither
+                failed[name].append(record.id)
+                update_state(workspace.store, f"failed:{name}",
+                             lambda now, id=record.id: list(dict.fromkeys([*(now or []), id])))
+                for key, why in list(result.failed.items())[failures:]:
+                    if result.say is not None:
+                        result.told.add(key)
+                        result.tell(f"failed    {key}: {why}")
             result.unread[name] += ended == WAITS
             count[3], count[4] = count[3] + result.read - before[0], count[4] + result.extracted - before[1]
             if result.on is None and (now := workspace.clock()) >= said + SAID_EVERY:  # off a drawn screen, whose
@@ -1623,8 +1649,8 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
 def _read_one(workspace: Cerebro, record: Record, listed: _Listed, upcoming: Collection[tuple[Record, _Listed]],
               reach: Reach, early: _Early, result: PassResult, landed: list[tuple[Fact, Record]]) -> str:
     """Read one record of the queue as `decide` says, adding its facts to `landed`: READ; LEFT when no floor or line
-    reaches it, or serve is stopping, so none is fetched; WAITS when it waits for the extraction cap, as every record
-    after it does; or NOT_READ when its read failed."""
+    reaches it, or serve is stopping, so none is fetched or its read is cut off; WAITS when it waits for the extraction
+    cap, as every record after it does; or NOT_READ when its read failed."""
     name = listed.connector.name
     decision = decide(workspace, record, reach)
     if decision.act == HOLD or stopping(workspace.store):
@@ -1638,7 +1664,7 @@ def _read_one(workspace: Cerebro, record: Record, listed: _Listed, upcoming: Col
     else:
         early.ahead([(record, listed), *upcoming], reach)  # this record first, so the records are got in turn
         done = _extract(workspace, listed.connector, record.id, result, landed, early)
-    return READ if done else WAITS if "extraction" in result.stopped else NOT_READ
+    return READ if done else WAITS if "extraction" in result.stopped else LEFT if stopping(workspace.store) else NOT_READ
 
 
 def _keep_extracted(workspace: Cerebro, listed: _Listed, read: set[str], aged: set[str], failed: list[str]) -> None:
@@ -1831,7 +1857,6 @@ def _retry_told(workspace: Cerebro, result: PassResult) -> None:
     """Extract each told record whose facts did not come out when it was told, such as one the cap stopped. One
     that fails again waits for the next pass."""
     done = set()
-    result.failed.update(settle_told(workspace.store, workspace.lookup.extraction, workspace.clock()))  # type: ignore[arg-type]
     result.tried[RETRY] = list(workspace.store.state(RETRY) or [])
     for id in result.tried[RETRY]:
         record = workspace.store.record(id)
@@ -2136,14 +2161,15 @@ def _compile(workspace: Cerebro, result: PassResult, served: bool = False,
     _going(workspace)
     due = writers_due(workspace, result)
     with _holding(workspace, [agent for agent, _ in due], result.token):
-        _compile_due(workspace, due, result, served, articles)
+        _compile_due(workspace, due, result, served, articles, unread_keys(workspace) if due else {})
 
 
 def _compile_due(workspace: Cerebro, due: list[tuple[Agent, str | None]], result: PassResult,
-                 served: bool = False, articles: Collection[str] | None = None) -> None:
+                 served: bool = False, articles: Collection[str] | None = None,
+                 waiting: dict[str, set[tuple[str, str]]] | None = None) -> None:
     """Compile each article of each due writer, or each of `articles` alone, side by side, one collection at a time,
     then keep each writer's turn as its heartbeat. `served` hands each change's compile the cooldown's hold, as
-    `_hold` gives it."""
+    `_hold` gives it, and `waiting` is what waits unread, as `unread_keys` found it."""
     plan, changes = _plan(workspace, due, result, articles)
     for agent, _, article in plan:
         if fixed(agent) and workspace.store.article(article) is None:
@@ -2161,8 +2187,9 @@ def _compile_due(workspace: Cerebro, due: list[tuple[Agent, str | None]], result
         jobs = []
         for agent, word, article in (plan[n] for n in group):
             change = word is None or (agent.id, article) in changes
-            jobs.append(partial(_compile_one, workspace, result, agent, word, article, change=change, served=served))
-        for n, outcome in zip(group, _side_by_side(workspace, jobs)):
+            jobs.append(partial(_compile_one, workspace, result, agent, word, article, change=change, served=served,
+                                waiting=waiting))
+        for n, outcome in zip(group, side_by_side(workspace, jobs)):
             outcomes[n] = outcome
     turns: dict[str, _Turn] = {}
     for (agent, word, article), (compiled, error) in zip(plan, outcomes):
@@ -2239,7 +2266,7 @@ def _plan(workspace: Cerebro, due: list[tuple[Agent, str | None]], result: PassR
 
 
 def _compile_one(workspace: Cerebro, result: PassResult, agent: Agent, word: str | None, article: str, *, change: bool,
-                 served: bool) -> Any:
+                 served: bool, waiting: dict[str, set[tuple[str, str]]] | None) -> Any:
     """Compile one article, counting what grounding does on it, and say how it ended. A run for a `change` is held to
     the cooldown."""
     key = _key(agent, article)
@@ -2248,7 +2275,8 @@ def _compile_one(workspace: Cerebro, result: PassResult, agent: Agent, word: str
         taken = article in result.taken_back.get(agent.id, [])  # it runs at once, its cooldown or not
         compiled = workspace.compile(agent, this=article, scheduled=not change,
                                  hold=_hold(workspace, agent, article, served) if change and not taken else None,
-                                 taken_back=taken, since="" if change else period_start(workspace, agent))
+                                 taken_back=taken, since="" if change else period_start(workspace, agent),
+                                 waiting=waiting)
     except Stopped:
         result.step("compile", "end", article, mark="skipped", text="serve stopped before it ended")
         raise
@@ -2359,20 +2387,39 @@ def _settle_ran(workspace: Cerebro, turn: _Turn, article: str, compiled: Any, re
         turn.failed, turn.left[article] = True, "failed"
 
 
-def _side_by_side(workspace: Cerebro, jobs: list[Callable[[], Any]]) -> list[tuple[Any, BaseException | None]]:
-    """Run each job from a thread pool, as wide as `compile.concurrency`, and give each outcome in order."""
+def side_by_side(workspace: Cerebro, jobs: list[Callable[[], Any]]) -> Iterator[tuple[Any, BaseException | None]]:
+    """Run each job from a thread pool, as wide as `compile.concurrency`, in the caller's context, and give each
+    outcome in order, once it and those before it end. When the caller stops reading, as on Ctrl-C, a job not yet
+    started never starts, and each under way is cancelled, as serve's stop cancels it, and ends before the caller
+    goes on, so none lands once the caller's leases are given back."""
     if not jobs:
-        return []
-    width = (workspace.settings.get("compile") or {}).get("concurrency", 8)
-    with ThreadPoolExecutor(max_workers=width) as pool:
-        futures = [pool.submit(job) for job in jobs]
-    out: list[tuple[Any, BaseException | None]] = []
-    for future in futures:
-        try:
-            out.append((future.result(), None))
-        except (Exception, Stopped) as error:  # noqa: BLE001 - a pass reports each failure and goes on
-            out.append((None, error))
-    return out
+        return
+    pool = ThreadPoolExecutor(max_workers=(workspace.settings.get("compile") or {}).get("concurrency", 8))
+    futures: list[Future[Any]] = [Future() for _ in jobs]  # ours, so a Ctrl-C inside a submit loses none
+
+    def run(future: Future[Any], job: Callable[[], Any]) -> None:
+        if future.set_running_or_notify_cancel():
+            try:
+                future.set_result(job())
+            except BaseException as error:  # noqa: BLE001 - the caller says it, or raises it
+                future.set_exception(error)
+
+    try:
+        for future, job in zip(futures, jobs, strict=True):
+            pool.submit(contextvars.copy_context().run, run, future, job)
+        for future in futures:
+            while not wait([future], WAKE).done:  # a Ctrl-C another thread took is raised here, not when the run ends
+                pass
+            try:
+                yield future.result(), None
+            except (Exception, Stopped) as error:  # noqa: BLE001 - a pass reports each failure and goes on
+                yield None, error
+    finally:
+        running = [future for future in futures if not future.cancel() and not future.done()]
+        if running:
+            stop_calls(workspace.store)
+        pool.shutdown(wait=False, cancel_futures=True)
+        wait(running)
 
 
 def refusal(workspace: Cerebro, who: str) -> BudgetSpent | None:

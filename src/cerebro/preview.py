@@ -70,6 +70,7 @@ from .evidence import DecisionKeepJudge, Evidence, Finished, Item, KeepScores, L
 from .facts import Extracted
 from .held import BUILDING
 from .models import INCLUDED, PROVIDERS
+from .reach import unread_first, unread_keys
 from .run import DECIDE_NOTE, LEFT_OUT, NOTHING, _Room, hand_in, instructions, opening
 from .runner import (
     COOLING,
@@ -100,8 +101,8 @@ __all__ = ["DRY_END", "NEXT_PASS", "SHOWN_END", "Archived", "Chosen", "Shown", "
 
 SHOWN_END = "no model called, nothing written"
 DRY_END = "Nothing was run or written."
-UNSEARCHED = ("a search by meaning on facts was not made, since it embeds its words with a model: the facts come "
-              "here newest first, and a run ranks them best match first")
+UNSEARCHED = ("a search by meaning on facts was not made, since it embeds its words with a model: the facts below "
+              "come newest first, and a run reads the best matches in their place")
 UNJUDGED = ("an articles line with keep was not cut, since its judge asks the decision model: it loads whole here, "
             "and a run cuts it")
 UNRANKED = ("a search was left in its own order, since the re-ranker asks the decision model: a run's order may "
@@ -283,6 +284,13 @@ class _Reading:
         self.unread = ""  # why a run's evidence may change before it runs, which a dry run cannot read, or empty
         self.first_build = False  # the rows are a first run's build's, where a writer with nothing read yet waits
         self.taken_back: dict[str, list[str]] = {}  # as the next pass's `writers_due` finds it
+        self.waiting: dict[str, set[tuple[str, str]]] = {}  # what waits unread, as the next pass's `unread_keys` finds it
+
+    def waits_unread(self, agent: Agent, article: str, by_hand: bool) -> bool:
+        """Whether a writer with nothing read yet waits on `article`, as compile has it: at a first run's build, or
+        in a pass when no agent wrote it and records its own lines reach wait unread."""
+        return self.first_build or not by_hand and unread_first(self.overlay, agent, article,  # type: ignore[arg-type]
+                                                                 self.waiting)
 
     def _unstarted(self, launch: Launch) -> Finished:
         self.unrun = True
@@ -499,15 +507,15 @@ def _clean(text: str) -> list[str]:
 
 
 def shown_lines(out: Shown) -> list[str]:
-    """What `agents run --show-prompt` prints, each line with any control character in it
+    """What `agents run --show-prompt` prints, its notes first, each line with any control character in it
     written as a visible escape."""
-    lines = ["=== system", "", *_clean(out.system.rstrip("\n")), "", "=== tools", "", shown(", ".join(out.tools), None),
+    lines = [*(f"note     {shown(line, None)}" for line in out.notes), *([""] if out.notes else []),
+             "=== system", "", *_clean(out.system.rstrip("\n")), "", "=== tools", "", shown(", ".join(out.tools), None),
              *(["", out.no_tool] if out.no_tool else []), "", "=== opening message", "", *_clean(out.opening.rstrip("\n"))]
     if out.files:
         lines += ["", "=== files sent beside it", "", *(shown(name, None) for name in out.files)]
     for text in out.then:
         lines += ["", THEN, "", *_clean(text)]
-    lines += ["", *(f"note     {shown(line, None)}" for line in out.notes)] if out.notes else []
     return [*lines, "", f"=== evidence digest {out.digest} · {SHOWN_END}"]
 
 
@@ -589,7 +597,7 @@ def _single_stale(reading: _Reading, agent: Agent, article: str, by_hand: bool, 
     evidence = reading.gather(agent, article, [agent.id]) + _inbox(store, agent, article)
     if (unknown := _unknown(reading, article, [agent.id])) is not None:
         return unknown
-    if reading.first_build and unread_yet(evidence):
+    if reading.waits_unread(agent, article, by_hand) and unread_yet(evidence):
         return [Row(article, "waiting", agent.id, UNREAD_YET)]
     read = digest(agent, evidence + _read_before(reading.lookup, store, agent, article))
     taken = article in reading.taken_back.get(agent.id, [])
@@ -616,7 +624,7 @@ def _composer_stale(reading: _Reading, composer: Agent, article: str, by_hand: b
     parts = [reading.gather(sub, article, writers) + _inbox(store, sub, article) for sub in subs]
     if (unknown := _unknown(reading, article, [*(sub.id for sub in subs), *([composer.id] if instructed else [])])):
         return unknown
-    if reading.first_build and all(unread_yet(read) for read in [lead, *parts]):
+    if reading.waits_unread(composer, article, by_hand) and all(unread_yet(read) for read in [lead, *parts]):
         return [Row(article, "waiting", composer.id, UNREAD_YET)]
     files = _files(composer, subs)
     stamps = [_stamp_of(digest(sub, read + _read_before(reading.lookup, store, sub, article)), files)
@@ -795,7 +803,7 @@ def _next_pass(reading: _Reading, out: Stale, curators: bool = True) -> None:
         writers = writers_due(overlay, result)  # type: ignore[arg-type]
     finally:
         _release(overlay, list(workspace.agents), result.token)  # type: ignore[arg-type]
-    reading.taken_back = result.taken_back
+    reading.taken_back, reading.waiting = result.taken_back, unread_keys(overlay)  # type: ignore[arg-type]
     for agent, word in due:
         reading.begin()
         try:

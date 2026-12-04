@@ -41,6 +41,7 @@ from . import trust as trusting
 from .agent import Agent, refusal_of, refused_ids
 from .app import Cerebro, PassResult
 from .budget import LAYERS, Approval, BudgetSpent, UnpricedModel, approve_line, overage, spend_digits, waits_for
+from .budget import stop as stop_calls
 from .caller import KIND_WORDS, Caller
 from .compile import Compiled, could_not_show, fixed, keep_grounding, left_alone, out_of_working_set, targets
 from .connector import one_line
@@ -58,6 +59,7 @@ from .runner import (
     ran_by_hand,
     refusal,
     run_forever,
+    side_by_side,
     waiting_runs,
     waits_by_hand,
 )
@@ -276,7 +278,8 @@ def _print(result: PassResult, said: set[str] | None = None, agents: bool = True
     for agent, why in result.ran.items():  # no failure: it runs again once what it reads moves
         _echo(f"ran       {agent}: wrote nothing: {why}")
     for agent, why in result.failed.items():
-        _echo(f"failed    {agent}: {why}")
+        if agent not in result.told:
+            _echo(f"failed    {agent}: {why}")
     for line in result.stops:  # a daily cap reached kept work from starting: it waits, and none of it failed
         if said is None or line not in said:  # serve says a stop once, until it changes
             _echo(line)
@@ -794,8 +797,14 @@ def _prove_on(root: Path) -> Callable[[Any, str], None]:
 
 
 def _claude() -> Callable[[Sequence[str]], tuple[int, str]] | None:
-    """What runs Claude Code's own `claude mcp add`, or None when claude is not on the PATH."""
-    return _run_tool if shutil.which("claude") else None
+    """What runs Claude Code's own `claude mcp add`: the claude a plan's calls run, or None when there is none."""
+    from .subscription import ProgramMissing, find
+
+    try:
+        program = find("claude-code")
+    except ProgramMissing:
+        return None
+    return lambda argv: _run_tool([program, *argv[1:]])
 
 
 def _created(printer: Any, done: Any) -> None:
@@ -1253,7 +1262,7 @@ def _failing_lines(data: dict[str, Any]) -> None:
                   f"after {run['until']}" + (f": {run['reason']}" if run["reason"] else ""))
     if records := data["failed_records"]:
         one = len(records) == 1
-        _echo(f"failed    {_count(len(records), 'record')} gave no facts on {'its' if one else 'their'} last try, and "
+        _echo(f"failed    {_count(len(records), 'record')} failed on {'its' if one else 'their'} last try, and "
               f"each pass tries {'it' if one else 'them'} again")
         by_source: dict[str, list[str]] = {}
         for record in records:
@@ -1830,8 +1839,9 @@ def compile(article: str | None, root: Path | None, dry_run: bool, approve_overa
         counts = dict.fromkeys(("written", "ran", "fresh", "failed", "waiting", "alone"), 0)
         capped: list[str] = []  # the cap's own line, once a daily cap stopped a run
         paid = False  # whether any run of this command was paid for, or wrote
-        for agent, articles in picked.jobs:
-            with contextlib.ExitStack() as held:
+        with contextlib.ExitStack() as held:
+            runs: list[tuple[Agent, str]] = []
+            for agent, articles in picked.jobs:
                 try:
                     held.enter_context(workspace.hold(agent))
                     workspace.ready_by_hand(agent, articles)
@@ -1839,18 +1849,18 @@ def compile(article: str | None, root: Path | None, dry_run: bool, approve_overa
                     for article_id in articles:
                         counts[_by_hand_failed(workspace, agent, article_id, error)] += 1
                     continue
-                for article_id in articles:  # one article that fails or waits is its own line, and the others go on
-                    try:
-                        compiled = workspace.compile(agent, this=article_id, scheduled=True, by_hand=True)  # though fresh
-                    except UnpricedModel as error:  # no cap reached: it fails, as a pass's run does
-                        counts[_by_hand_failed(workspace, agent, article_id, error)] += 1
-                        continue
-                    except BudgetSpent as error:  # the cap refused its model call: it waits
-                        counts[_capped(workspace, agent, article_id, error, preview.said(workspace, error), capped)] += 1
-                        continue
-                    except Exception as error:  # noqa: BLE001
-                        counts[_by_hand_failed(workspace, agent, article_id, error)] += 1
-                        continue
+                runs += [(agent, article_id) for article_id in articles]
+            jobs = [functools.partial(workspace.compile, agent, this=article_id, scheduled=True, by_hand=True)
+                    for agent, article_id in runs]  # though fresh
+            # one article that fails or waits is its own line, and the others go on
+            for (agent, article_id), (compiled, error) in zip(runs, side_by_side(workspace, jobs)):
+                if isinstance(error, UnpricedModel):  # no cap reached: it fails, as a pass's run does
+                    counts[_by_hand_failed(workspace, agent, article_id, error)] += 1
+                elif isinstance(error, BudgetSpent):  # the cap refused its model call: it waits
+                    counts[_capped(workspace, agent, article_id, error, preview.said(workspace, error), capped)] += 1
+                elif error is not None:
+                    counts[_by_hand_failed(workspace, agent, article_id, error)] += 1
+                else:
                     if (done := _by_hand(workspace, agent, article_id, compiled, capped)) == "written" and approval:
                         ran_by_hand(workspace, agent, workspace.clock(), article_id)  # it waits for the cap no more
                     counts[done] += 1
@@ -1969,7 +1979,7 @@ def _by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Compiled,
     return "failed"
 
 
-def _by_hand_failed(workspace: Cerebro, agent: Agent, article: str, error: Exception) -> str:
+def _by_hand_failed(workspace: Cerebro, agent: Agent, article: str, error: BaseException) -> str:
     why = error.message if isinstance(error, click.ClickException) else preview.said(workspace, error)
     _echo(f"failed   {article}  {agent.id}: {workspace.mask_every()(' '.join(why.split()))}")
     return "failed"
@@ -3692,6 +3702,7 @@ def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[
     `_print_end` ends it, with the pass that built."""
     root = workspace.root if workspace is not None else None
     if out.result is not None and workspace is not None:
+        out.result.told.difference_update(failures or {})  # held back as it happened, so said here
         for what, why in (failures or {}).items():
             if what in out.result.failed or failing(workspace, what):
                 out.result.failed.setdefault(what, why)
@@ -3912,7 +3923,6 @@ def _stopped(screen: Any, workspace: Cerebro) -> None:
     leases this process holds are given back, so nothing of the run keeps it going; what is live is left whole, as
     it stood, and one line says it stopped and how to go on, then the command exits 130.
     Nothing else is said: no traceback."""
-    from .budget import stop as stop_calls
     from .runner import let_go
 
     stop_calls(workspace.store)
@@ -4075,7 +4085,6 @@ def _serving(workspace: Cerebro, holder: list[Any], host: str | None, port: int 
     every model call of the pass under way is cancelled at once and the pass ends by its own road, each open
     request has `STOP_WAIT` seconds to answer, and past `JOIN` seconds from the signal the process ends whatever is
     left. A second signal ends the process by that signal, and the next start takes over the leases it held."""
-    from .budget import stop as stop_calls
     from .mcp import STOP_WAIT, addresses, take_port
     from .mcp import serve as serve_mcp
     from .tokens import LOOPBACK_NAMES, allowed_hosts, allowed_origins, is_loopback
@@ -4132,7 +4141,7 @@ def _serving(workspace: Cerebro, holder: list[Any], host: str | None, port: int 
             workspace.close()
 
         threading.Thread(target=hold, name="cerebro-ending", daemon=True).start()
-        done.wait(max(0.3, left()))
+        done.wait(max(1.0, left()))  # a give-back slowed by load lands: JOIN and this end inside a supervisor's 10
         if under_way and gave:
             said = (f"stopped   a pass was still under way after {JOIN:g} seconds: cerebro "
                     + (f"gave back its {_count(gave[0], 'lease')} and " if gave[0] else "")
@@ -4398,7 +4407,7 @@ def distill(source: str | None, root: Path | None) -> None:
         _echo(f"workspace {workspace.root}", cap=None)
         from .first_run import distill_line
 
-        result = workspace.run_once(only=source, agents=False)
+        result = workspace.run_once(only=source, agents=False, say=_echo)
         _print(_masked(result, workspace.root), agents=False)
         if waiting := distill_line(workspace):
             _echo(f"waiting   {waiting}")

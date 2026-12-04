@@ -81,7 +81,7 @@ from .models import PROVIDERS, Decider, HttpDecider, ModelSpec, Question, TokenC
 from .models import Decision as Decided
 from .private import SIDE_FILES, tighten
 from .project import Project, WorkspaceError, agent_notices, fiscal_now, load, min_grounding, read_fiscal, read_ours
-from .reach import depth_of, reach_of, reads_of
+from .reach import depth_of, reach_of, reads_of, unread_first
 from .records import SLUG_MOST, TOLD, Proposal, Review, proposals, review, told_waiting
 from .rendered import descriptions
 from .reply import outside
@@ -244,6 +244,10 @@ class Masked(Connector):
         listing.notices, listing.again = [*listing.notices, *said], bool(said)
         self._next = listing.cursor if listing.more else _FRESH
         return listing
+
+    def skipped(self) -> list[str]:
+        mask = self._masks()
+        return [mask(line) for line in self.inner.skipped()]
 
     def get(self, id: str) -> Record:
         if self._ready is not None:
@@ -528,8 +532,8 @@ class Cerebro:
     def _lookup(self, kinds: list[str]) -> StoreLookup:
         """What the six operations read and write through: the store and its index, the facts layer metered against
         its cap, the decision model, and a re-rank of `matching` when settings ask for one."""
-        metered = Metered(self.extraction, self.ledger, self.models["extraction"], self.clock) \
-            if self.extraction is not None else None
+        metered = Metered(self.extraction, self.ledger, self.models["extraction"], self.clock,
+                          lacking=self.keys_lacking) if self.extraction is not None else None
         return StoreLookup(self.store, metered, kinds, self.index, clock=self.clock, zone=self.zone,
                            fiscal=lambda: fiscal_now(self.root), decider=self.decider, ledger=self.ledger,
                            decision_model=self.models["decision"], root=self.root, rerank=self._reranker(metered),
@@ -735,13 +739,15 @@ class Cerebro:
 
     def compile(self, agent: Agent, this: str | None = None, scheduled: bool = False, only: str = "",
                 hold: Callable[[], str] | None = None, by_hand: bool = False,
-                taken_back: bool = False, since: str = "") -> Compiled:
+                taken_back: bool = False, since: str = "",
+                waiting: dict[str, set[tuple[str, str]]] | None = None) -> Compiled:
         """Run one agent on `this`, the article it writes, if anything it reads has moved or the run is scheduled.
         `by_hand` is a person's ask, as `compile --article`: it runs what moved, a failed run's wait or not.
         `compile.targets` lists the articles an agent writes. Its runs' transcripts and its lines come masked. With
         no key for its model, it is refused in one line before anything runs. `hold` is the cooldown, `taken_back` says
         the article cites what a caller took back, and `since` is when a scheduled run's period began, as
-        `compile_article` takes them. A run that lands, or that ran and wrote nothing, moves the article's clock, by
+        `compile_article` takes them. `waiting` is what a pass found waiting unread, as `reach.unread_keys` gives
+        it: an article no agent wrote yet, with nothing read of its own, waits for those records. A run that lands, or that ran and wrote nothing, moves the article's clock, by
         hand or in a pass; one that fails does not. What grounding did on it is counted in its `grounding`."""
         self.files_read()
         self.need_key(agent)
@@ -759,7 +765,9 @@ class Cerebro:
                                            zone=self.zone, starter=self.start_script, sources=self.connectors,
                                            descriptions=descriptions(self.settings), only=only, hold=hold,
                                            by_hand=by_hand, min_grounding=min_grounding(self.settings),
-                                           taken_back=taken_back, since=since)
+                                           taken_back=taken_back, since=since,
+                                           unread=bool(waiting) and unread_first(self, agent, this or agent.target,
+                                                                                 waiting or {}))
         finally:
             TALLY.reset(counting)
         compiled.grounding = dict(tally)
@@ -845,6 +853,18 @@ class Cerebro:
         if self.gateway.route(spec.provider).base_url or known is not None and not known.variable:
             return lambda: NO_KEY
         return model_key(self.secrets, spec, seen=self.mask.add)
+
+    def keys_lacking(self) -> str:
+        """Why extraction makes no call now, when a model the facts layer calls has no key, else empty. Factoid checks
+        a model's key only at that model's call, after the calls ahead of it are paid for."""
+        from .scaffold import missing_keys
+
+        needed = {spec.provider: spec for spec in self._needs()}
+        lacking = missing_keys(needed, lambda spec: self.model_key(spec)())
+        names = [provider for provider, spec in needed.items() if spec.variable in lacking]
+        return (f"no key for {' and '.join(names)} is kept or set, so no fact is extracted: run "
+                f"{' and '.join(f'cerebro secrets set {name}' for name in names)}, or export {' and '.join(lacking)}"
+                if names else "")
 
     def _compile_key(self, provider: str) -> str:
         """A model's key by its provider's name, for a compile or for the facts layer: the secrets store first, then
@@ -1238,9 +1258,8 @@ class Cerebro:
         waits = [a.identity for c in self.store.collections() for a in self.store.query(c) if pending(a)]
         working = working_set(self.store)
         filed = {p.target for p in proposals(self.store, "accepted") if not carried_out(p)}  # for a curator to carry out
-        counted = {c: self.lookup.query(you, c, limit=0).count for c in self.store.collections()}
-        waiting = {c: sum(1 for who in waits if who.collection == c) for c in counted}
-        articles = {c: n - waiting[c] for c, n in counted.items() if n - waiting[c]}  # the written: pending is apart
+        apart = {who.id for who in waits}
+        articles = dict(Counter(who.collection for who in working if who.id not in apart))  # the working set, written
         needed = {**self.models, **{f"facts {n}": spec for n, spec in enumerate(self._needs())}}
         last = {row.data.get("agent"): row.data for row in self.store.latest("agent-runs", key="agent")}
         reach = reach_of(self)
@@ -1295,13 +1314,13 @@ class Cerebro:
         """The facts that stand, the current and any contradicted apart, how many records gave them and by source,
         and, when the facts layer's checks dropped any candidate facts, how many, from how many records, and why, the
         commonest reason first."""
-        held = self.extraction.facts() if self.extraction is not None else []
-        by_source: dict[str, int] = {}
-        for fact in held:
-            by_source[fact.source or "unknown"] = by_source.get(fact.source or "unknown", 0) + 1
-        disputed = sum(f.status == "contradicted" for f in held)
-        facts: dict[str, Any] = {"current": len(held) - disputed, **({"contradicted": disputed} if disputed else {}),
-                                 "records": len({(f.source, f.record) for f in held}),
+        held = self.extraction.counts() if self.extraction is not None else Counter()
+        by_source: Counter[str] = Counter()
+        for (source, _, _, _), n in held.items():
+            by_source[source or "unknown"] += n
+        disputed = sum(n for (_, _, _, status), n in held.items() if status == "contradicted")
+        facts: dict[str, Any] = {"current": held.total() - disputed, **({"contradicted": disputed} if disputed else {}),
+                                 "records": len({(source, record) for source, record, _, _ in held}),
                                  "by_source": dict(sorted(by_source.items()))}
         if dropped := self.extraction.dropped() if self.extraction is not None else {}:
             why: dict[str, int] = {}
@@ -1341,7 +1360,7 @@ class Cerebro:
         return missing
 
     def _needs(self) -> list[ModelSpec]:
-        """The models the facts layer calls beyond the extraction model, as it says."""
+        """The models the facts layer calls, as it says."""
         needs = getattr(self.extraction, "needs", None)
         return list(needs()) if callable(needs) else []
 
@@ -1352,9 +1371,9 @@ class Cerebro:
         workspace no longer defines, as `facts.kind_notices` says. None with no facts layer."""
         if self.extraction is None:
             return []
-        held: dict[str, int] = {}
-        for fact in self.extraction.facts():
-            held[fact.kind] = held.get(fact.kind, 0) + 1
+        held: Counter[str] = Counter()
+        for (_, _, kind, _), n in self.extraction.counts().items():
+            held[kind] += n
         wanted: dict[str, list[str]] = {}
         for agent in self.agents:
             kinds: list[str] = []

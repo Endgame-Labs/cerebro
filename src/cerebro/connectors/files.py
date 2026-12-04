@@ -3,11 +3,15 @@
 Each `select:` entry of a `kind: files` source file names files by a glob, and each file it matches is one record:
 its id and url are its path, relative to the workspace's folder or `~/` under the home folder, so no path that belongs
 to one machine lands in a fact. Its revision is a hash of its bytes, so it changes when the content does and not
-when a sync client touches the file. Its time is its `Date:` line, or the entry's `at:`, never the file's
-modification time. Its keys are its header lines, such as `Topic: Apollo` near the top, each under its own word,
-lower case, as written, its entry's `identity:` keys, and its `{path}` under `file`, a row's its file's: an article
-with one of them reads its facts. Its body is the file's text without those header lines, since they give its time and keys and say nothing of their own: a fact is never made of them. A record moves
-when its file moves.
+when a sync client touches the file. Its time is its `date`, or the entry's `at:`, never the file's modification
+time. Its keys are its frontmatter's and its header lines', each under its own word, lower case, as written, its
+entry's `identity:` keys, and its `{path}` under `file`, a row's its file's: an article with one of them reads its
+facts. Frontmatter is the YAML between a first line `---` and the next `---` line, every value as written: a key
+whose value is text, or a list of text, gives its values, and any other key gives none, and frontmatter that does
+not read as a map gives no keys and stays in the text, with a notice when it is no YAML. Header lines are plain `Word: value` lines, such as `Topic: Apollo`, at the
+top or after a title heading or the frontmatter, up to a blank line or any other line, and a line whose word is bold
+or italic is text. Its body is the file's text without its frontmatter and header lines, since they give its time
+and keys and say nothing of their own: a fact is never made of them. A record moves when its file moves.
 
 An entry with `rows: csv`, `jsonl` or `json` makes one record of each row of each file it matches:
 a csv file's first line names its columns, a jsonl file holds one JSON object a line, and a json file one array
@@ -24,8 +28,9 @@ never run.
 Only text and markdown are read, and any file at all for an entry with `rows`. A file of another type, a file read
 whole that is over the size cap, which a file read by rows has not, and a link that points outside the folder its
 glob searches are skipped with a notice that names them. A hidden file or folder, one whose name starts with a dot,
-does not count as a file. An id given to `get` is looked up among the files the globs match, so it can never reach
-outside them.
+is matched only by a part of the glob that starts with a dot, so a listing walks no hidden folder the glob does
+not name, and only a check, by `skipped`, names each hidden file a glob would match but for that. An id given to
+`get` is looked up among the files the globs match, so it can never reach outside them.
 
 The connector keeps no copy of a file's text. A listing's cursor carries what it needs to know a file changed,
 each record's id and a short hash of its revision, so a pass over an unchanged folder lists nothing, a file gone
@@ -57,6 +62,8 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, quote_plus
+
+import yaml
 
 from ..clock import system_clock
 from ..connector import (
@@ -90,7 +97,7 @@ PAGE_SIZE = 100
 MAX_PAGES = 10  # a listing's pages at most, however many records it holds: each page carries the whole cursor
 HEADER_LINES = 20
 _CURSOR = "files1."
-_HEADER = re.compile(r"^[*_]*([A-Za-z][A-Za-z0-9 _-]{0,40}?)[*_]*:[*_ \t]*(.*)$")
+_HEADER = re.compile(r"^([A-Za-z][A-Za-z0-9 _-]{0,40}?):[ \t]*(.*)$")
 _TIME_KEYS = ("date",)
 _TEMPLATE = re.compile(r"\{([^{}]*)\}")
 _PATH_SAFE = "$&+:=@"  # what a path segment of a url keeps unescaped, past letters, digits and -._~
@@ -136,18 +143,44 @@ def _files(source: SourceFile) -> dict[str, str]:
     return words
 
 
-def _header(text: str, masked: bool = False) -> tuple[dict[str, list[str]], list[int]]:
-    """The header lines of a note by word, and the numbers of the lines they stand on. In a `masked` text, a header
-    line whose word held a stored value is no header line, so it stays in the content, and the header goes on."""
+def _frontmatter(lines: list[str], masked: bool) -> tuple[int, Any, str]:
+    """How many lines a note's frontmatter takes, its two `---` lines with it: none unless its first line is `---`, a
+    later one closes it, and what is between reads as a YAML map, or as nothing. Then that map, every value as
+    written, or why the block does not read as YAML. In a `masked` text, a line that holds a stored value is left out, so the mask is never a key and never breaks it."""
+    if lines[0].strip() != "---":
+        return 0, None, ""
+    end = next((n for n, line in enumerate(lines) if n and line.strip() == "---"), 0)
+    if not end:
+        return 0, None, ""
+    try:
+        read = ("" if masked and MARK in line else line for line in lines[1:end])
+        data = yaml.load("\n".join(read), Loader=yaml.BaseLoader)
+    except yaml.YAMLError as error:
+        mark = getattr(error, "problem_mark", None)
+        problem = getattr(error, "problem", None) or "it does not parse"
+        return 0, None, f"line {mark.line + 2}: {problem}" if mark is not None else problem
+    return (end + 1, data or {}, "") if data is None or isinstance(data, dict) else (0, None, "")
+
+
+def _header(text: str, masked: bool = False) -> tuple[dict[str, list[str]], list[int], int, str]:
+    """A note's keys by word, from its frontmatter and its header lines; the numbers of the lines its header lines
+    stand on; how many lines its frontmatter takes; and why that does not read, if it does not. In a `masked` text, a
+    header line whose word held a stored value is no header line, so it stays in the content, and the header goes
+    on."""
     found: dict[str, list[str]] = {}
+    lines = text.split("\n")
+    front, data, problem = _frontmatter(lines, masked)
+    for word, value in (data or {}).items():
+        values = value if isinstance(value, list) else [value]
+        if all(isinstance(v, str) for v in values):
+            found.setdefault(_word(word), []).extend(v.strip() for v in values if v.strip())
     at: list[int] = []
-    lines = text.split("\n", HEADER_LINES)[:HEADER_LINES]
     started = False
-    for n, line in enumerate(lines):
+    for n, line in enumerate(lines[front:front + HEADER_LINES], front):
         line = line.strip()
         if started and not line:
             break
-        if not line or line == "---" or (line.startswith("#") and not started):
+        if not line or (line.startswith("#") and not started):
             continue
         match = _HEADER.match(line)
         if match is None and masked and MARK in line and _HEADER.match(line.replace(MARK, "x")):
@@ -157,38 +190,39 @@ def _header(text: str, masked: bool = False) -> tuple[dict[str, list[str]], list
             break
         started = True
         at.append(n)
-        word, value = match.group(1).strip().lower().replace(" ", "_"), match.group(2).strip()
-        if value:
-            found.setdefault(word, []).append(value)
-    return found, at
+        if value := match.group(2).strip():
+            found.setdefault(_word(match.group(1)), []).append(value)
+    return {word: values for word, values in found.items() if values}, at, front, problem
 
 
 def header_lines(text: str, masked: bool = False) -> dict[str, list[str]]:
-    """The header lines at the top of a note, each under its word in lower case, every value as written.
+    """The keys at the top of a note, each under its word in lower case, every value as written.
 
-    The header is the run of `Word: value` lines among the first lines, after any front matter fence, title
-    heading or blank line, and it ends at a blank line or the first line of anything else. Marks of bold or italic around a word
-    are dropped, and each line is its own value, never split or joined. `masked` reads a masked text, as `_header` does.
+    Frontmatter is the YAML between a first line `---` and the next `---` line: each top-level key whose value is
+    text, or a list of text, gives its values, and any other key gives none. The header lines are the run of plain
+    `Word: value` lines among the first lines after any frontmatter, title heading or blank line, and they end at a
+    blank line or the first line of anything else, such as one whose word is marked bold or italic. Each line is its
+    own value, never split or joined. `masked` reads a masked text, as `_header` does.
     """
     return _header(text, masked)[0]
 
 
 def content(text: str, masked: bool = False) -> str:
-    """A note's text without its header lines, trimmed: what it says, for the facts layer to read. The header lines
-    give the record its time and keys, and are no content. A note that is header lines and nothing else keeps them,
-    since then they are all it says."""
-    _, at = _header(text, masked)
-    lines = text.split("\n")
-    rest = "\n".join(line for n, line in enumerate(lines) if n not in set(at)).strip()
-    return rest or text.strip()
+    """A note's text without its frontmatter and header lines, trimmed: what it says, for the facts layer to read.
+    They give the record its time and keys, and are no content. A note that is header lines and nothing else keeps
+    them, since then they are all it says."""
+    _, at, front, _ = _header(text, masked)
+    lines = text.split("\n")[front:]
+    rest = "\n".join(line for n, line in enumerate(lines, front) if n not in set(at)).strip()
+    return rest or "\n".join(lines).strip()
 
 
 def masked_note(text: str, mask: Callable[[str], str]) -> str:
-    """A note's text masked before it is cut into header lines and content, its lines kept as lines: each header line
-    is masked alone, as the line it is, and every other run of lines whole, with the header line before it. So a
-    value wrapped from a header line onto a line that is no header line, as a front matter's `title:` wraps, is found
-    whole, and no two header lines are read as one, so a line's end and the next line's word never spell a value."""
-    _, at = _header(text)
+    """A note's text masked before it is cut into keys and content, its lines kept as lines: each header line is
+    masked alone, as the line it is, and every other run of lines whole, frontmatter too, with the header line
+    before it. So a value wrapped onto a later line, as a frontmatter's `title:` wraps, is found whole, and no two
+    header lines are read as one, so a line's end and the next line's word never spell a value."""
+    _, at, _, _ = _header(text)
     lines = text.split("\n")
     held = set(at)
     out, start = [], 0
@@ -241,18 +275,26 @@ def _stamp(when: datetime) -> str:
     return when.isoformat().replace("+00:00", "Z")
 
 
-def _segments_match(pattern: list[str], name: list[str]) -> bool:
-    """Whether a path's segments match a glob's, where `**` stands for any number of segments. Runs of `**`
-    collapse, and each pair of places is tried once, so it takes time in proportion to their product."""
+def _segments_match(pattern: list[str], name: list[str], *, within: bool = False, hidden: bool = False) -> bool:
+    """Whether a path's segments match a glob's, where `**` stands for any number of segments, and a segment that
+    starts with a dot only a part of the glob that does, unless `hidden`. With `within`, whether the glob may reach
+    under the folder `name`. Runs of `**` collapse, and each pair of places is tried once, so it takes time in
+    proportion to their product."""
     pattern = [p for n, p in enumerate(pattern) if not (p == "**" and n and pattern[n - 1] == "**")]
+
+    def reaches(glob_part: str, segment: str) -> bool:
+        return hidden or not segment.startswith(".") or glob_part.startswith(".")
 
     @functools.cache
     def match(i: int, j: int) -> bool:
+        if within and j == len(name):
+            return True
         if i == len(pattern):
             return j == len(name)
         if pattern[i] == "**":
-            return match(i + 1, j) or (j < len(name) and match(i, j + 1))
-        return j < len(name) and fnmatch.fnmatchcase(name[j], pattern[i]) and match(i + 1, j + 1)
+            return match(i + 1, j) or (j < len(name) and reaches("", name[j]) and match(i, j + 1))
+        return (j < len(name) and reaches(pattern[i], name[j]) and fnmatch.fnmatchcase(name[j], pattern[i])
+                and match(i + 1, j + 1))
 
     return match(0, 0)
 
@@ -821,23 +863,27 @@ class FilesConnector(Connector):
 
         return _TEMPLATE.sub(one, template)
 
-    def _matched(self, index: int, entry: Select, said: _Said) -> list[_File]:
+    def _split(self, entry: Select) -> tuple[Path, list[str]]:
+        """The folder an entry's glob searches, the path before its first wildcard, and the parts of the glob below."""
         segments = self._absolute(entry.glob).split("/")
         first = next((i for i, s in enumerate(segments) if any(c in s for c in "*?[")), len(segments) - 1)
-        base, pattern = Path("/".join(segments[:first]) or "/"), segments[first:]
+        return Path("/".join(segments[:first]) or "/"), segments[first:]
+
+    def _matched(self, index: int, entry: Select, said: _Said) -> list[_File]:
+        base, pattern = self._split(entry)
         if not base.is_dir():
             self._missing.append(self._path(base))
             return []
         folder = base.resolve()
         found, any_file, matched = [], False, False
         for here, dirs, names in os.walk(base, followlinks=False):
-            dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+            at = Path(here).relative_to(base).parts
+            dirs[:] = sorted(d for d in dirs
+                             if not d.startswith(".") or _segments_match(pattern, [*at, d], within=True))
             for name in sorted(names):
-                if name.startswith("."):
-                    continue
-                any_file = True
                 file = Path(here, name)
-                if not _segments_match(pattern, file.relative_to(base).as_posix().split("/")):
+                any_file = any_file or not name.startswith(".")
+                if not _segments_match(pattern, [*at, name]):
                     continue
                 matched = True
                 path = self._path(Path(os.path.normpath(file)))
@@ -848,7 +894,8 @@ class FilesConnector(Connector):
                     continue
                 if "\n" in name or "\r" in name:
                     said.line(f"{path!r}: a file name with a line break, not read: rename it")
-                elif not _inside(folder, real) or any(p.startswith(".") for p in real.relative_to(folder).parts):
+                elif not _inside(folder, real) or (real.relative_to(folder).parts != (*at, name) and any(
+                        part.startswith(".") for part in real.relative_to(folder).parts)):
                     said.line(f"{path}: a link that points outside {self._path(folder)}, not read")
                 elif size < 0:
                     continue
@@ -863,6 +910,22 @@ class FilesConnector(Connector):
         if any_file and not matched:
             said.line(f"select[{index}]: glob {entry.glob} matched no files")
         return found
+
+    def skipped(self) -> list[str]:
+        out = []
+        for index, entry in enumerate(self.source.select):
+            base, pattern = self._split(entry)
+            hidden: list[tuple[str, int | None]] = []
+            for here, dirs, names in os.walk(base, followlinks=False):
+                dirs.sort()
+                at = Path(here).relative_to(base).parts
+                hidden += [(self._path(Path(os.path.normpath(Path(here, name)))), None) for name in sorted(names)
+                           if _segments_match(pattern, [*at, name], hidden=True)
+                           and not _segments_match(pattern, [*at, name])]
+            if hidden:
+                out.append(f"select[{index}]: glob {entry.glob} skipped {_named(hidden)}: a wildcard never matches "
+                           "a name that starts with a dot, so name one in the glob to read it")
+        return out
 
     def _files(self, said: _Said) -> list[_File]:
         """The files to read, in the order of their entries and paths."""
@@ -946,13 +1009,16 @@ class FilesConnector(Connector):
     def _record(self, file: _File, text: str, revision: str, said: _Said,
                 mask: Callable[[str], str]) -> Record | None:
         """A file read whole as one record, or None when its id holds a value the secrets store keeps. The text is
-        masked before it is cut into header lines and content, as `masked_note` masks it, so a value wrapped from a
-        header line onto the next is found whole, and a header word never holds one."""
+        masked before it is cut into keys and content, as `masked_note` masks it, so a value wrapped onto a later
+        line is found whole, and a key's word never holds one."""
         if mask(file.id) != file.id:
             said.bad(file.path, None, "its id holds a value the secrets store keeps, and the id is never shown")
             return None
         text = masked_note(text, mask)
-        headers = header_lines(text, masked=True)
+        headers, _, _, problem = _header(text, masked=True)
+        if problem:
+            said.line(f"{file.path}: the frontmatter does not read as YAML ({problem}), so the record has no keys "
+                      "from it")
         written = self._fill(file.entry.at, file.path) if file.entry.at else (headers.get("date") or [""])[0]
         keys = {word: values for word, values in headers.items() if word not in _TIME_KEYS}
         for key, template in file.entry.identity.items():

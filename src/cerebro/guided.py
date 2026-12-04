@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,6 +33,7 @@ from .article import joined
 from .errors import CerebroError
 from .held import PREVIEW_DAYS
 from .models import (
+    DEFAULTS,
     INCLUDED,
     JOBS,
     PRICES,
@@ -43,6 +44,7 @@ from .models import (
     price_of,
     read_model,
     read_models,
+    setup,
 )
 from .project import _identity_list
 from .shown import shown
@@ -180,6 +182,10 @@ class TerminalScreen:
         """A step's lobby and its views on the alternate screen, and the main screen as it was
         once the step ends, by any way out; its summary then follows on the main screen. Nothing of it where
         the terminal does not draw."""
+        if _modes() is not None:  # a key typed ahead at the questions before answers no screen of the step unseen
+            import termios
+
+            termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
         try:
             self.alt.take()
             yield
@@ -437,9 +443,9 @@ def _named(spec: ModelSpec) -> str:
 
 
 def models_menu(specs: Mapping[str, ModelSpec], status: Sequence[str] = (),
-                mark: Callable[[Any], str] = lambda m: m.symbol(False)) -> MenuList:
-    """Model selection: one row a job, its title, the provider and model it runs on, and what the job does, then
-    Done. Enter changes a job's model."""
+                mark: Callable[[Any], str] = lambda m: m.symbol(False), ready: Collection[str] = ()) -> MenuList:
+    """Model selection: one row a job, its title, the provider and model it runs on, marked done once that provider
+    is in `ready`, and what the job does, then Done. Enter changes a job's model."""
     from .checklist import MenuList, MenuRow
     from .facts import facts_decision
     from .output import Mark
@@ -450,18 +456,26 @@ def models_menu(specs: Mapping[str, ModelSpec], status: Sequence[str] = (),
     also = (() if (theirs.provider, theirs.model) == (ours.provider, ours.model) else
             (f"and {ours.provider} {ours.model}, which decides on the facts it finds",))
     rows = [MenuRow(ACTIVITIES[job][0], f"{specs[job].provider} {shown(specs[job].model, CAP)}", ACTIVITIES[job][1],
-                    mark=mark(Mark.DONE), below=also if job == "extraction" else ()) for job in JOBS]
-    return MenuList(rows, ["Model selection", "Choose providers and models for the following processes.", *status],
-                    end="Done", open="select")
+                    mark=mark(Mark.DONE) if specs[job].provider in ready else "",
+                    below=also if job == "extraction" else ()) for job in JOBS]
+    return MenuList(rows, ["Model selection", "Choose a provider and model for each task.", *status],
+                    end="Done", open="select", end_takes=True)
+
+
+def _usual(provider: str, job: str) -> ModelSpec | None:
+    """The model `init --provider` gives a job on this provider, or None where it gives the job another provider's.
+    Fireworks and Typesafe together are `DEFAULTS`."""
+    spec = (setup(provider) if PROVIDERS[provider].large else DEFAULTS)[job]
+    return spec if spec.provider == provider else None
 
 
 def _models_of(provider: str, job: str) -> list[ModelSpec]:
     """The models of a provider's list prices that can run a job, by the name settings.yaml takes: a subscription's
-    are those of the API it is priced as."""
+    are those of the API it is priced as. A provider priced as a whole, as Typesafe is, lists the job's own model."""
+    usual = _usual(provider, job)
+    priced = [model for p, model in PRICES if p == (PROVIDERS[provider].priced_as or provider)]
     out = []
-    for p, model in PRICES:
-        if p != (PROVIDERS[provider].priced_as or provider):
-            continue
+    for model in [*priced, *([usual.model] if usual else [])]:
         name = model.removeprefix(SHORT)
         if _is_rune(name) != (job == "decision") and provider == "fireworks":
             continue  # Rune decides, and decides only
@@ -490,6 +504,30 @@ def model_menu(provider: str, job: str) -> tuple[MenuList, list[ModelSpec]]:
     title, _, line = ACTIVITIES[job]
     return MenuList([MenuRow(shown(s.model, CAP), _price(s)) for s in specs], [f"{title} model", line], end="Done",
                     open="select", end_takes=True), specs
+
+
+PLAN_SECONDS = 5  # how long the step waits for a plan's program to say whether it is signed in
+# The step that runs every job on one provider, `init --provider`'s setup of each, in its group, before Model selection.
+SETUPS = {"Subscription": {"claude-code": "Claude", "codex": "ChatGPT"},
+          "API key": {"fireworks": "Fireworks + Typesafe", "anthropic": "Claude API", "openai": "OpenAI API"}}
+
+
+def setups_menu(states: Mapping[str, tuple[bool, str]],
+                mark: Callable[[Any], str] = lambda m: m.symbol(False)) -> tuple[MenuList, list[str]]:
+    """Model provider: each group's label, which the cursor skips, then a row a setup with its state from `states`,
+    ready or not and in what words, and a blank line between groups. Gives the menu and the provider of each row,
+    "" for a label. Escape changes nothing."""
+    from .checklist import MenuList, MenuRow
+    from .output import Mark
+
+    rows, picks = [], []
+    for n, (group, titles) in enumerate(SETUPS.items()):
+        labels = [MenuRow("", inert=True)] * bool(n) + [MenuRow(group, inert=True)]
+        rows += labels + [MenuRow(title, states[p][1], mark=mark(Mark.DONE if states[p][0] else Mark.FAILED))
+                          for p, title in titles.items()]
+        picks += [""] * len(labels) + list(titles)
+    head = ["Model provider", "Choose how Cerebro runs its models. Change it any time by running cerebro init again."]
+    return MenuList(rows, head, open="select"), picks
 
 
 def clients_menu(rows: Sequence[tuple[str, str, str]], status: Sequence[str] = (),
@@ -719,35 +757,95 @@ class Walk:
             yield
 
     def models(self) -> None:
-        """Model selection: a row a job, Enter on one opens its provider, then that provider's models with their
-        prices. Done in a picker goes back to the list with no change, and Escape steps back one picker. A pick is
-        written to settings.yaml as it is made; Escape at a pick writes nothing."""
+        """The provider every job runs on, as `init --provider` sets it; then Model selection, open on Done, showing
+        those models: a row a job, Enter on one opens its provider, then that provider's models with their prices. Done
+        writes the provider's models; Escape writes none. Done in a picker goes back to the list with no change, and
+        Escape steps back one picker. A job picked is written to settings.yaml as it is picked; Escape at a pick writes
+        nothing."""
         status: list[str] = []
-        cursor = 0
+        cursor = len(JOBS)  # Done: Enter takes the models as they stand
         mark = self.mark or (lambda m: m.symbol(False))
+        plans: dict[str, bool] = {}
         with self._apart():
-            while self._asking():
-                specs = self._specs()
-                got = self.screen.menu(models_menu(specs, status, mark), cursor)
+            held = self._one_setup(plans) if self._asking() else None
+            while held is not None and self._asking():
+                specs = {**self._specs(), **held}
+                got = self.screen.menu(models_menu(specs, status, mark, self._taking(specs, plans)), cursor)
                 if got is None or got >= len(JOBS):
+                    for job, spec in held.items() if got is not None else ():  # Done
+                        self._write(job, lambda job=job, spec=spec: scaffold.set_model(self.root, job, spec))
                     break
                 cursor, job = got, JOBS[got]
                 status = []
                 picked = self._pick_model(job, specs[job])
                 if picked is None:
                     continue
+                held.pop(job, None)
                 self._write(job, lambda spec=picked, job=job: scaffold.set_model(self.root, job, spec))  # its row says it
         specs = self._specs()
         if self._drawn():
-            from .output import Mark
+            from .output import Mark, visible_width
 
+            p = self.screen.printer  # type: ignore[attr-defined]
             self.screen.styled("")  # type: ignore[attr-defined]
-            self.screen.styled(self.screen.printer.bold("Model selection"))  # type: ignore[attr-defined]
+            self.screen.styled(p.bold("Model selection"))  # type: ignore[attr-defined]
+            ready, done = self._taking(specs, plans), p.mark(Mark.DONE)
             for job in JOBS:
-                self.screen.printer.item(1, Mark.DONE, f"{ACTIVITIES[job][0]}: {specs[job].provider} "  # type: ignore[attr-defined]
-                                                       f"{shown(specs[job].model, CAP)}")
+                p.line(f"  {done if specs[job].provider in ready else ' ' * visible_width(done)} "
+                       f"{ACTIVITIES[job][0]}: {specs[job].provider} {shown(specs[job].model, CAP)}")
             return
         self.screen.say("models    " + "; ".join(f"{job} {_named(spec)}" for job, spec in specs.items()))
+
+    def _one_setup(self, plans: dict[str, bool]) -> dict[str, ModelSpec] | None:
+        """Model provider, open on the setup that puts the most jobs on the providers they run on now. Gives the models
+        another row sets, as `init --provider` does, nothing for that row, which leaves the models as they are, and None
+        for Escape. Each plan's program is asked once, its answer kept in `plans`."""
+        specs = self._specs()
+        menu, picks = setups_menu(self._setup_states(plans), self.mark or (lambda m: m.symbol(False)))
+        at = max(range(len(picks)), key=lambda i: sum(setup(picks[i])[job].provider == specs[job].provider
+                                                      for job in JOBS) if picks[i] else -1)
+        got = self.screen.menu(menu, at)
+        return None if got is None else {} if got == at else dict(setup(picks[got]))
+
+    def _setup_states(self, plans: dict[str, bool]) -> dict[str, tuple[bool, str]]:
+        """Each setup's state, ready or not and in what words: a plan's program signed in, not signed in or not
+        installed, the programs asked side by side, and one that has not said within `PLAN_SECONDS` not signed in; a
+        key set or not, or which of a setup's keys is missing."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        from .subscription import ProgramMissing, find, unready
+
+        with self.open_workspace(self.root) as workspace:
+            kept = workspace.secrets.names() if workspace.secrets is not None else []
+        setups = [p for titles in SETUPS.values() for p in titles]
+        programs = [p for p in setups if PROVIDERS[p].program]
+
+        def said(p: str) -> str:
+            try:
+                find(p)
+            except ProgramMissing:
+                return "not installed"
+            return "not signed in" if unready([ModelSpec(p, "")], timeout=PLAN_SECONDS) else "signed in"
+
+        with ThreadPoolExecutor(len(programs)) as pool:
+            out = {p: (word == "signed in", word) for p, word in zip(programs, pool.map(said, programs), strict=True)}
+        plans.update({p: ready for p, (ready, _) in out.items()})
+        for p in (p for p in setups if not PROVIDERS[p].program):
+            rows = key_lobby.key_rows(setup(p), kept, self.environ)
+            missing = [row.title for row in rows if not row.set]
+            out[p] = (not missing, ("keys set" if len(rows) > 1 else "key set") if not missing else
+                      f"no {missing[0]} key" if len(missing) < len(rows) else
+                      "no keys" if len(rows) > 1 else "no key")
+        return out
+
+    def _taking(self, specs: Mapping[str, ModelSpec], plans: dict[str, bool]) -> set[str]:
+        """The providers of `specs` whose calls can start now: a key kept or in the environment, or a plan's program
+        signed in. `plans` keeps each program's answer, so a step asks each once: it can take seconds."""
+        from .subscription import unready
+
+        for provider in {spec.provider for spec in specs.values() if PROVIDERS[spec.provider].program} - plans.keys():
+            plans[provider] = not unready([ModelSpec(provider, "")])
+        return {row.provider for row in self._key_session().read() if row.set} | {p for p, ok in plans.items() if ok}
 
     def _pick_model(self, job: str, current: ModelSpec) -> ModelSpec | None:
         """The provider, then one of its models: Done goes back to the list with no change, and
@@ -760,14 +858,18 @@ class Walk:
                 return None
             provider = providers[at]
             models, choices = model_menu(provider, job)
-            pick = self.screen.menu(models, next((i for i, c in enumerate(choices) if c.model == current.model), 0))
+            usual = _usual(provider, job)
+            wanted = current if provider == current.provider else usual
+            pick = self.screen.menu(models, next((i for i, c in enumerate(choices) if wanted and c.model == wanted.model),
+                                                 0))
             if pick is None:
                 continue
             if pick >= len(choices):
                 return None
             chosen = choices[pick]
-            return ModelSpec(chosen.provider, chosen.model,
-                             current.effort if chosen.provider == current.provider else "", job)
+            effort = current.effort if provider == current.provider else (
+                usual.effort if usual and chosen.model == usual.model else "")  # an effort goes with its own model
+            return ModelSpec(chosen.provider, chosen.model, effort, job)
 
     def _key_session(self) -> key_lobby.KeySession:
         """The keys step's session on this workspace: rows read afresh from the models and the store, each key proven

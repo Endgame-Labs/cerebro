@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import slow_models
 from click.testing import CliRunner, Result
 from conftest import keyed
 from test_thin_path import WEEKLY
@@ -24,6 +25,7 @@ from cerebro import Cerebro, cli, scaffold
 from cerebro.agent import Agent, Budget
 from cerebro.cli import main
 from cerebro.evidence import Evidence
+from cerebro.facts import FactoidExtraction
 from cerebro.fakes import FakeExtraction, FakeSecrets, ScriptedRun
 from cerebro.run import AgentRun, Run
 from cerebro.shown import shown
@@ -201,6 +203,57 @@ def test_serve_once_with_every_agent_file_refused_says_the_refusals_and_not_to_w
     assert "write one" not in passed.output
 
 
+def _on_factoid(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, int]]:
+    """Each command's workspace runs Factoid as it ships, its models stood in for at HTTP: what each counted."""
+    calls: list[dict[str, int]] = []
+
+    def opened(root: Path | None) -> Cerebro:
+        workspace = Cerebro(root)
+        calls.append(slow_models.install(workspace, 0))
+        return workspace
+
+    monkeypatch.setattr("cerebro.app.FactoidExtraction", FactoidExtraction)
+    monkeypatch.setattr(cli, "open_workspace", opened)
+    return calls
+
+
+def test_with_no_decision_key_a_pass_and_a_tell_make_no_model_call_and_say_so_once_and_a_facts_search_runs(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace = tmp_path / "workspace"
+    assert run("init", str(workspace), "--extraction-daily-usd", "5").exit_code == 0
+    for name in ("kickoff", "review"):
+        (workspace / "local" / f"{name}.md").write_text(NOTE)
+    calls = _on_factoid(monkeypatch)
+    monkeypatch.setenv("FIREWORKS_API_KEY", "fw-test-key")  # the extraction model's key, and none for the decision's
+    distilled = run("distill", "--workspace", str(workspace))
+    assert distilled.output.count("cerebro secrets set typesafe") == 1, distilled.output
+    told = run("tools", "tell", "--json", '{"text": "Vega leads the review.", "as": "fact"}', "--workspace",
+               str(workspace))
+    assert told.exit_code == 0 and "cerebro secrets set typesafe" in told.output, told.output
+    assert sum(c["n"] for c in calls) == 0
+    searched = run("tools", "query", "--json", '{"from": "facts", "matching": "launch date"}', "--workspace",
+                   str(workspace))  # a search embeds its words, and needs no decision model
+    assert searched.exit_code == 0, searched.output
+
+
+def test_a_key_kept_in_the_secrets_store_counts_and_with_the_extraction_key_gone_a_removed_record_is_withdrawn(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CEREBRO_SECRETS_STORE", "file")
+    workspace = tmp_path / "workspace"
+    assert run("init", str(workspace), "--extraction-daily-usd", "5").exit_code == 0
+    (workspace / "local" / "kickoff.md").write_text(NOTE)
+    kept = CliRunner().invoke(main, ["secrets", "set", "typesafe", "--workspace", str(workspace)], input="ts-test\n")
+    assert kept.exit_code == 0, kept.output
+    _on_factoid(monkeypatch)
+    monkeypatch.setenv("FIREWORKS_API_KEY", "fw-test-key")
+    assert "facts extracted" in run("distill", "--workspace", str(workspace)).output
+    (workspace / "local" / "kickoff.md").unlink()
+    monkeypatch.delenv("FIREWORKS_API_KEY")
+    distilled = run("distill", "--workspace", str(workspace)).output
+    assert "facts withdrawn" in distilled, distilled
+    assert "failed    extraction: no key for fireworks is kept or set, so no fact is extracted" in distilled
+
+
 def test_init_says_a_key_set_blank_in_the_environment_is_not_set(tmp_path: Path,
                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
     from cerebro.models import DEFAULTS
@@ -275,7 +328,7 @@ def test_a_new_gtm_workspaces_first_serve_once_off_a_terminal_prints_the_list_wr
     waits = run("serve", "--once", "--workspace", str(root))
     assert waits.exit_code == 2, waits.output
     assert "Working set proposal" in waits.output and "    [ ] Acme Corp  accounts" in waits.output.splitlines()
-    assert waits.output.splitlines()[-1].startswith("waiting   the first run's list: 1 admit proposal awaiting review")
+    assert waits.output.splitlines()[-1].startswith("waiting   the first run's list: 1 admit proposal for 1 article awaiting review")
     with cli.open_workspace(root) as workspace:
         assert not any(workspace.store.query(c) for c in workspace.store.collections())  # no article written or admitted
         waiting = workspace.review()
@@ -283,6 +336,20 @@ def test_a_new_gtm_workspaces_first_serve_once_off_a_terminal_prints_the_list_wr
         curators = {a.id for a in workspace.agents if a.role == "curator"}
         assert {row.data["agent"] for row in workspace.store.rows("agent-runs")} <= curators  # nothing spent on writing
     assert not (root / "articles" / "accounts").exists()
+
+
+def test_status_counts_the_articles_written_in_the_working_set_and_not_the_first_runs_proposals(
+        tmp_path: Path, stand_ins: None) -> None:
+    root = tmp_path / "team-wiki"
+    assert run("init", str(root), "--template", "gtm").exit_code == 0
+    (root / "local" / "kickoff.md").write_text("Domain: acme.example\n" + NOTE)
+    assert run("serve", "--once", "--workspace", str(root)).exit_code == 2  # the list waits, Acme Corp on it
+    admitted = run("admit", "accounts/globex", "--title", "Globex", "--workspace", str(root))
+    assert admitted.exit_code == 0, admitted.output
+    status = run("status", "--workspace", str(root)).output
+    assert "articles  none yet\n" in status and "pending   1 article not yet written" in status, status
+    assert run("compile", "--article", "accounts/globex", "--workspace", str(root)).exit_code == 0
+    assert "articles  accounts: 1\n" in run("status", "--workspace", str(root)).output
 
 
 def test_each_command_runs_on_a_new_workspace(tmp_path: Path, stand_ins: None) -> None:
