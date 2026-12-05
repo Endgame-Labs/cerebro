@@ -5,10 +5,12 @@ What changed in each release, newest first.
 ## 0.1.10
 
 - **No agent can read a fact a later one superseded, ended or corrected, though `docs/agents.md` says `window: all` reads every fact.** A facts line or `query` with `latest: false` now reads them too, beside what each record's earlier saves gave. Each is marked with what retired it, as `[superseded by [^fact_...] ...]` in a writer's evidence and `[superseded by fact_...]` in a reply, with `retired_by` in JSON. A line without `latest` reads what it read before.
+- **A workspace that decides with Rune flags almost no contradictions.** Cerebro now runs on Factoid 0.1.37. On a long made-up call, such a workspace flagged 14 and 29 facts as contradicted in two tries, where it flagged none, and one that decides with Jev flagged about 100. Near misses close together now share one repair call, about 70 calls on that call in place of about 285. A repair keeps a part with its whole, so "handled 80 of 118 requests" stays one fact. When a record changes, a fact whose new wording drops one of the old fact's numbers gets a new id, where a piece of a split fact could take the old id and say less under it.
 
 ### Upgrading
 
 - Every agent with a `latest: false` line runs once more after the upgrade, on the first pass its cooldown allows, since that line's heading changed.
+- 0.1.10 needs Factoid 0.1.37, which `uv tool install .` brings in. Facts keep their ids, and no record is read again for it.
 
 ## 0.1.9
 
