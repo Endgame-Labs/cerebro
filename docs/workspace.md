@@ -55,7 +55,7 @@ Each model has one job:
 
 Every job also runs on Anthropic, OpenAI, or a Claude or ChatGPT plan, as [Run everything on one provider](#run-everything-on-one-provider) shows. Change that job's `provider` and `model`, then keep the key with `cerebro secrets set openai` or `cerebro secrets set anthropic`.
 
-With `decision` on Typesafe, extraction decides on the facts it finds with Typesafe's `jev-1.13.0`. With `decision` on Fireworks, it decides with Rune, so it needs no Typesafe key. Until Factoid is tuned for Rune, a workspace that decides with Rune flags far fewer contradictions between sources and keeps somewhat fewer facts.
+With `decision` on Typesafe, extraction decides on the facts it finds with Typesafe's `jev-1.13.0`. With `decision` on Fireworks, extraction decides with Rune, so it needs no Typesafe key. Until Factoid is tuned for Rune, a workspace that decides with Rune flags far fewer contradictions between sources and keeps somewhat fewer facts.
 
 ### Run everything on one provider
 
