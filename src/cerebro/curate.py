@@ -300,38 +300,59 @@ def turned_down(store: Store, extraction: Extraction | None, kind: str, target: 
         return ""
     named = list(named)
     act = KEEP if kind == "article.merge" and payload.get("distinct") else kind
+    moved = redirects(store)
+    thing = _thing(moved, act, target, payload)
+    if any(_alike(_thing(moved, _act(q), q.target, q.payload), thing) for q in named):
+        return ""
+    found = [(_undone(store, extraction, act, thing, named), "")]
+    if act == "article.merge":  # a merge archives what it folds away, and brings back one archived beside an active one
+        gone = frozenset({follow(str(payload["with"]), moved)})
+        found.append((_undone(store, extraction, "article.archive", gone, named), "a merge that folds it away"))
+        archived = [id for id in sorted(thing) if (a := store.article(id)) and a.identity.status == "archived"]
+        if len(archived) == 1:
+            back = _undone(store, extraction, "article.admit", frozenset(archived), named)
+            found.append((back, "a merge that brings it back"))
+    latest, undo = next(((p, undo) for p, undo in found if p is not None), (None, ""))
+    if latest is None:
+        return ""
+    asks = "" if not named else (f". The request this act carries out, {', '.join(q.id for q in named)}, stays "
+                                 f"accepted until then, or until a caller asks for {' and '.join(sorted(thing))} itself")
+    return _refusal(store, latest, act, undo) + asks
+
+
+def _undone(store: Store, extraction: Extraction | None, act: str, thing: frozenset[str],
+            named: list[Proposal]) -> Proposal | None:
+    """The caller's latest word on the act and its opposite for `thing`, when the act would undo it and nothing new
+    has arrived since, or None."""
+    kind = "article.merge" if act == KEEP else act
     rows = [replace(p, target=str(p.applied.get("article") or p.target))  # a yes carried out is of the article it landed on
             for p in proposals(store) if p.decided_by is not None and p.decided_by.kind == "person"
             and p.status in ("accepted", "rejected") and p.kind in (kind, OPPOSITE[kind])
             and all(p.id != q.id for q in named)]
     moved = redirects(store)
-    thing = _thing(moved, act, target, payload)
-    if any(_alike(_thing(moved, _act(q), q.target, q.payload), thing) for q in named):
-        return ""
     latest = _latest(p for p in rows if _alike(_thing(moved, _act(p), p.target, p.payload), thing))
     if latest is None or not _undoes(act, latest) or _news(store, extraction, sorted(thing), latest.payload,
                                                            _when(latest)):
-        return ""
-    asks = "" if not named else (f". The request this act carries out, {', '.join(q.id for q in named)}, stays "
-                                 f"accepted until then, or until a caller asks for {' and '.join(sorted(thing))} itself")
-    return _refusal(store, latest, act) + asks
+        return None
+    return latest
 
 
-def _refusal(store: Store, p: Proposal, act: str) -> str:
-    """The line that names the caller's decision an act would undo, its reason, and what lifts it. It says "a caller",
-    never a name: a curator reads its own refusal."""
+def _refusal(store: Store, p: Proposal, act: str, undo: str = "") -> str:
+    """The line that names the caller's decision an act would undo, its reason, and what lifts it, with `undo` saying
+    what is held where the act is no opposite of the decision. It says "a caller", never a name: a curator reads its
+    own refusal."""
     told = next((r.body for id in p.cites if (r := store.record(id)) is not None), "")
     why = " ".join((p.decision_reason or p.reason or told).split())
     why = f": {why}" if why else ""
     pair = " and ".join(sorted(_thing({}, _act(p), p.target, p.payload)))
     if p.status == "rejected":
         verb = "keep-apart" if _act(p) == KEEP else p.kind.partition(".")[2]
-        return (f"a caller rejected {verb} of {pair} in {p.id}{why}: it is not done again until a new fact or record "
-                "about it arrives")
+        held = f"{undo} is not done" if undo else "it is not done again"
+        return f"a caller rejected {verb} of {pair} in {p.id}{why}: {held} until a new fact or record about it arrives"
     did = {"article.admit": f"admitted {p.target}", "article.archive": f"archived {p.target}",
            "article.merge": f"merged {pair}", KEEP: f"kept {pair} apart", "article.split": f"split {pair}"}[_act(p)]
-    undo = {"article.admit": "an admit of it", "article.archive": "an archive of it",
-            "article.merge": "a merge of them", "article.split": "a split of them"}[act]
+    undo = undo or {"article.admit": "an admit of it", "article.archive": "an archive of it",
+                    "article.merge": "a merge of them", "article.split": "a split of them"}[act]
     return f"a caller {did} in {p.id}{why}: {undo} is not done until a new fact or record about it arrives"
 
 
