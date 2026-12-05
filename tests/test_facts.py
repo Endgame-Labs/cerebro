@@ -218,7 +218,7 @@ def test_one_records_facts_read_by_its_source_and_id_are_its_text_and_field_fact
     handler.close()
 
 
-def test_a_fact_shows_factoids_status_and_a_contradicted_one_names_the_fact_it_disagrees_with_while_that_one_stands(
+def test_a_fact_shows_factoids_status_a_contradicted_one_the_fact_it_disagrees_with_and_a_retired_one_what_retired_it(
         tmp_path: Path) -> None:
     from cerebro.evidence import _item
     from cerebro.ground import fields_of
@@ -246,6 +246,8 @@ def test_a_fact_shows_factoids_status_and_a_contradicted_one_names_the_fact_it_d
     models.pairs = "supersedes"
     third = said("c", "03", "Vega now chairs the review.")
     assert {f.id: f.status for f in handler.facts(ids=[first, third])} == {first: "superseded", third: "current"}
+    assert [f.id for f in handler.facts()] == [third]  # a read that does not ask leaves the retired fact out
+    assert {f.id: [o.id for o in f.retired_by] for f in handler.facts(latest=False)} == {first: [third], third: []}
     handler.close()
 
 

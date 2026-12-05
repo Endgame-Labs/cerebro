@@ -1,7 +1,7 @@
 ---
 evidence:
   - facts: { about: this }                  # the facts of the topic's document and of its keys, as far back as each source reads by default, each document as its latest revision gives it
-  - facts: { about: this, latest: false }   # then what the earlier saves of those documents gave that their latest save no longer does
+  - facts: { about: this, latest: false }   # then what the earlier saves of those documents gave that their latest save no longer does, and each fact a later one retired
   # a run may also call query with source facts and filters { record: <a document's citation source>, latest: false } for every revision of one document it cites, where read gives its latest revision alone
 heartbeat: [change, weekly]
 ---

@@ -356,11 +356,11 @@ def _item(thing: Any) -> Item:
             text += f" [last said {said}]"
         if thing.status != "current":  # an earlier save is history only, as the judge holds it
             label = earlier_save(thing) if thing.status == REPLACED else thing.status
-            if thing.disputed_by:  # the other side, citable here though no line of the run reads it
-                label += " by " + "; ".join(f"[^{o.id}] {o.text}" + quote_line(o) for o in thing.disputed_by)
+            if by := thing.disputed_by or thing.retired_by:  # citable here though no line of the run reads it
+                label += " by " + "; ".join(f"[^{o.id}] {o.text}" + quote_line(o) for o in by)
             text += f" [{label}]"
-        return Item(f"fact:{thing.id}", text, [citation_of(f) for f in (thing, *thing.disputed_by)], thing.at,
-                    thing.record)
+        return Item(f"fact:{thing.id}", text, [citation_of(f) for f in (thing, *thing.disputed_by, *thing.retired_by)],
+                    thing.at, thing.record)
     if isinstance(thing, Article):
         id = thing.identity.id
         text = f"- [^{id}] {thing.identity.title}: {json.dumps(_front(thing), sort_keys=True, default=str)}"
@@ -1212,7 +1212,7 @@ class _Gatherer:
         every = args.get("latest") is False or str(args.get("latest")).strip().lower() == "false"
         shown = {k: v for k, v in args.items() if not (k == "latest" and every)}
         spelled = "facts" + (f", {_describe(shown)}" if shown else "") + (
-            ", every revision of each record" if every else "")
+            ", every revision of each record and every retired fact" if every else "")
         entry = self.query(n, line, "facts", args, spelled)
         if args.get("about") == "this" and self.this is not None:
             entry.notes += self.retired(self.this)
