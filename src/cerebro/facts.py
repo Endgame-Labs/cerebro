@@ -1056,7 +1056,8 @@ class FactoidExtraction(Extraction):
     provider's own variable in the environment alone, never a key file of Factoid's. `client` stands in for Factoid's
     model client, as in Factoid's own tests, so a test makes no model call. `kinds` is the workspace's kinds of fact,
     as `load_kinds` gives them, read from its `facts/` folder if None. `gateway` sends each model call to the host
-    settings name for its provider, with their headers. `mask` masks a model's error reply. `speakers` gives the
+    settings name for its provider, with their headers. `mask` masks a model's error reply, and `masks` gives the
+    mask of every value the secrets store holds, for each request sent and each reply kept. `speakers` gives the
     speaker pattern a source's connector declares, by the source's name, and empty for one that declares none.
     `decision` is the workspace's decision model, and `bridge` answers for the models Factoid has no client for (see
     `factoid_models`)."""
@@ -1064,12 +1065,13 @@ class FactoidExtraction(Extraction):
     def __init__(self, root: Path, model: ModelSpec | None = None, *, store: Any, client: Any = None,
                  key: Callable[[str], str] | None = None, kinds: list[type] | None = None,
                  gateway: Gateway | None = None, mask: Callable[[str], str] | None = None,
+                 masks: Callable[[], Callable[[str], str]] | None = None,
                  speakers: Callable[[str], str] = lambda source: "", decision: ModelSpec | None = None,
                  bridge: Bridge | None = None):
         from factoid import Factoid, Settings
 
         self.root, self.store, self.bridge, self.decision = Path(root), store, bridge, decision
-        self.speakers, self.gateway = speakers, gateway
+        self.speakers, self.gateway, self.masks = speakers, gateway, masks
         self.classes = list(kinds) if kinds is not None else load_kinds(self.root)
         self._kinds = [kind_name(k) for k in self.classes] or ["fact"]
         self.data = self.root / STATE
@@ -1109,12 +1111,16 @@ class FactoidExtraction(Extraction):
 
     def _checked(self, post: Callable[..., Any]) -> Callable[..., Any]:
         """Factoid's client's `_post`, through which every model call goes, made to run the hooks of a call asked
-        ahead of a record's turn, and to send a request only once no identical one is under way."""
+        ahead of a record's turn, to send a request only once no identical one is under way, and to mask each request
+        and each reply it keeps with `masks`."""
+        from .run import masked  # here, since run imports what imports this module
 
         def checked(workload: str, model: Any, url_path: str, body: dict[str, Any],
                     cache_kind: str | None = None, check: Callable[[dict[str, Any]], None] | None = None) -> Any:
             from factoid.models import CallLog
 
+            mask = self.masks() if self.masks is not None else None
+            body = masked(body, mask) if mask is not None else body
             hooks = _PREPARING.get()
             if hooks is not None and hooks.hold is not None:
                 hooks.hold(body)  # checked against the cap before it starts
@@ -1124,6 +1130,10 @@ class FactoidExtraction(Extraction):
                 """Factoid runs this on each reply it metered, a replayed one never, before its own check."""
                 nonlocal billed, replied
                 billed, replied = _billed(data), True
+                if mask is not None:  # in place: Factoid keeps and reads the very reply it hands here
+                    fresh = masked(data, mask)
+                    data.clear()
+                    data.update(fresh)
                 if check is not None:
                     check(data)
 

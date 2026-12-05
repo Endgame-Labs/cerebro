@@ -120,7 +120,7 @@ from .secrets import (
 )
 from .source import SourceError, SourceFile, Sources, load_sources, read_source
 from .store import DEFAULT_PATH, SQLiteIndex, SQLiteStore, Store, open_store, scrubbed
-from .subscription import unready
+from .subscription import SIGN_IN, unready
 from .tokens import Tokens
 from .workspace import Workspace
 
@@ -408,7 +408,8 @@ class Cerebro:
         self._own_extraction = extraction is None
         own_id = self.settings.get("id")
         self.secrets = secrets if secrets is not None or not own_id else open_secrets(str(own_id), root=self.root)
-        self.mask = Mask()
+        self.mask = Mask()  # each key Cerebro can take from the environment, a plan's sign-in too, before any is read
+        self.mask.add(*(os.environ.get(name, "") for name in [*(p.variable for p in PROVIDERS.values()), SIGN_IN]))
         self.every = EveryValue(self.secrets) if self.secrets is not None else None  # this workspace's alone
         try:
             self.ours: Ours = read_ours(self.root)
@@ -453,6 +454,7 @@ class Cerebro:
         self.extraction = extraction or FactoidExtraction(self.root, self.models["extraction"], store=self.store,
                                                           key=self._compile_key, kinds=project.kinds,
                                                           gateway=self.gateway, mask=self.mask_quoted,
+                                                          masks=self.mask_every,
                                                           speakers=lambda source: getattr(
                                                               self.connectors.get(source), "speaker_pattern", ""),
                                                           decision=self.models["decision"], bridge=self._bridge())

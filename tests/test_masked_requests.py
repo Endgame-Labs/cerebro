@@ -192,3 +192,40 @@ def test_a_text_file_or_a_map_key_a_tool_returns_reaches_the_model_masked_and_an
         text = text.replace(json.dumps(repr(data))[1:-1], "")
     assert KEY not in text and "[secret]" in text
     assert b'{"deploy key": "[secret]"}' in files and b"\x89PNG" + KEY.encode() in files
+
+
+def test_the_facts_layers_requests_and_what_it_keeps_of_a_reply_are_masked_of_a_value_saved_after_it_was_kept(
+        tmp_path: Path, monkeypatch: Any) -> None:
+    import httpx
+    import slow_models
+
+    from cerebro.connector import Record
+    from cerebro.facts import FactoidExtraction
+    from cerebro.fakes import FakeConnector
+
+    monkeypatch.setattr("cerebro.app.FactoidExtraction", FactoidExtraction)  # the workspace's own facts layer
+    monkeypatch.setenv("FIREWORKS_API_KEY", "fw-test-key")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "ts-test-key")
+    sent: list[str] = []
+    answer = slow_models.handler(0.0, {"n": 0, "open": 0, "most": 0})
+
+    def model(request: httpx.Request) -> httpx.Response:  # its reply says the value where the record said Friday
+        sent.append(request.content.decode())
+        return httpx.Response(200, content=answer(request).content.replace(b"Friday", KEY.encode()))
+
+    root = tmp_path / "ws"
+    root.mkdir()
+    (root / "settings.yaml").write_text("timezone: UTC\n")
+    secrets, notes = FakeSecrets(), FakeConnector("notes", [
+        Record(id="r1", source="notes", revision="1", body=f"Vega keeps the vault code {KEY} for staging.")])
+    with Cerebro(root, trusted=True, connectors=[notes], secrets=secrets) as workspace:
+        workspace.extraction.app.client._http = httpx.Client(transport=httpx.MockTransport(model))
+        workspace.run_once(agents=False)
+        secrets.set("vault", KEY)  # saved after the fact that holds it was kept, which no mask can take back
+        sent.clear()
+        notes.add(Record(id="r2", source="notes", revision="1", body="Vega moved the vault review to Friday."))
+        workspace.run_once(agents=False)
+        kept = [f.text for f in workspace.extraction.facts() if f.record == "r2"]
+    assert any('"stored_facts"' in s and "vault code [secret]" in s for s in sent)  # the fact kept before, masked
+    assert not [s for s in sent if KEY in s]
+    assert kept and all(KEY not in text for text in kept) and any("[secret]" in text for text in kept)
