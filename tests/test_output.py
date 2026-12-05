@@ -217,8 +217,8 @@ def test_the_background_is_the_terminals_answer_else_colorfgbg_else_dark() -> No
 
 
 def test_the_marks_and_the_spinner_have_their_glyphs_and_ascii_forms() -> None:
-    assert [m.symbol(True) for m in Mark] == ["•", "✓", "✗", "!", "·", "~"]
-    assert [m.symbol(False) for m in Mark] == ["[..]", "[ok]", "[x]", "[!]", "[-]", "[~]"]
+    assert [m.symbol(True) for m in Mark] == ["•", "✓", "✗", "!", "·", "→"]
+    assert [m.symbol(False) for m in Mark] == ["[..]", "[ok]", "[x]", "[!]", "[-]", "[>]"]
     assert SPINNER == ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
     assert spinner(0) == "⠋" and spinner(0.35) == "⠸" and spinner(1.0) == "⠋" and spinner(-1) == "⠋"
 
@@ -274,6 +274,25 @@ def test_a_link_is_an_osc_8_hyperlink_in_the_accent_and_a_path_is_a_file_address
     p, _ = styled()
     assert p.link("notes", "/tmp/a b.md") == "\x1b]8;;file:///tmp/a%20b.md\x1b\\\x1b[38;5;39mnotes\x1b[0m\x1b]8;;\x1b\\"
     assert p.link("site", "https://example.com").startswith("\x1b]8;;https://example.com\x1b\\")
+
+
+def test_a_pass_progress_hides_the_cursor_while_it_draws_and_a_fault_of_the_display_shows_it_again(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro import output
+    from cerebro.progress import FirstRunScreen, LiveProgress
+
+    monkeypatch.setattr(output, "_HIDDEN", [])
+    stream = Terminal()
+    p = Printer(stream, stream, getenv=env(TERM="xterm-256color").get, dark=True, width=lambda: 80, tick=3600)
+    region = LiveProgress(p, ticking=False)
+    region.begin()
+    assert stream.getvalue().count("\x1b[?25l") == 1 and "\x1b[?25h" not in stream.getvalue()
+    region.finish()
+    assert stream.getvalue().endswith("\x1b[?25h")
+    screen = FirstRunScreen(p, ticking=False)
+    screen.p.step("Listing sources")
+    screen._break(RuntimeError("a fault of the drawing"))
+    assert stream.getvalue().rfind("\x1b[?25h") > stream.getvalue().rfind("\x1b[?25l")
 
 
 def test_a_step_shows_a_spinner_and_resolves_to_its_mark_and_time_with_its_sub_lines(monkeypatch: pytest.MonkeyPatch) -> None:

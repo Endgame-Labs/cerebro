@@ -196,7 +196,7 @@ class LiveProgress:
                 out.append("")
             out.append(self.p.label(header) + (" " + self.p.dim(muted) if muted else ""))
             columns = None
-            if stage not in ("distill", "compile"):  # a warning's long words run past the column, so the other rows keep their cost
+            if stage not in ("distill", "compile"):  # a warning's words run past the column: the others keep theirs
                 worded = [row for row in done if row.mark != "warning"]
                 columns = (max(visible_width(shown(row.key, NAME_CAP)) for row in [*done, *flying[:self.limit]]),
                            max((visible_width(shown(row.text, NAME_CAP)) for row in worded), default=0),
@@ -443,8 +443,9 @@ class FirstRunScreen:
     what it listed, 0 until it lists, which resolves to `Listed 239 records from 3 sources`, or with the warning mark
     and what failed. Discovery is a block in the region's Agents format, headed Discovery and then Discovery round 2:
     a row a curator by its id, its spinner and clock while it runs, then what it proposed, `proposed 18` or `proposed
-    nothing`, what it spent and how long it took, or `budget reached`, or `did not finish` with why under it. The list is arranged on `Reviewing 12 proposals`, which resolves to
-    `Reviewed 12 proposals`. An approval is recorded on `Recording 6 approvals`, which resolves to what it admitted.
+    nothing`, what it spent and how long it took, or `budget reached`, or `did not finish` with why under it. The
+    list is arranged on `Reviewing 12 proposals`, which resolves to `Reviewed 12 proposals`. An approval is recorded
+    on `Recording 6 approvals`, which resolves to what it admitted.
     The build is the pass's region. `sources` are the workspace's sources,
     each counted from the start."""
 
@@ -556,7 +557,8 @@ class FirstRunScreen:
                 self.discovery = LiveProgress(self.p, now=self._now, limit=self.limit, height=self._height,
                                               ticking=self._ticking, above=self.read > 0)
                 self.discovery.groups = []
-            self.discovery.groups.append((self._round(), "Discovery", f"round {self.rounds}" if self.rounds > 1 else ""))
+            muted = f"round {self.rounds}" if self.rounds > 1 else ""
+            self.discovery.groups.append((self._round(), "Discovery", muted))
         elif event.kind == "start" and self.discovery is not None:
             self.discovery(replace(event, stage=self._round()))
             if not self.discovery._open:  # its first frame holds the row that opened it

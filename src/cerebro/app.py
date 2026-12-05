@@ -903,6 +903,12 @@ class Cerebro:
         return (f"models.decision has no key: {spec.key_name} is not in the secrets store and {spec.variable} is not "
                 "set, so grounding scores no sentence: set the key, or name another decision model")
 
+    def keyless_said(self, notices: list[str], keys: Collection[str]) -> list[str]:
+        """`notices`, less the decision model's notice of no key when `keys`, a line's names of the keys not kept or
+        set, name its key: that line says it already."""
+        said = self.models["decision"].variable in keys
+        return [line for line in notices if not (said and line == self.keyless_decision)]
+
     def _decider(self) -> Decider | None:
         """The decision model's client, built from settings and its key, or None with one notice that says why."""
         spec = self.models["decision"]

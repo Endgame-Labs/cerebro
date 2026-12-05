@@ -427,7 +427,7 @@ def test_what_waits_for_the_person_is_what_the_last_line_names_and_nothing_follo
     assert any(line.startswith("notice    p_") and line.endswith(" is already rejected") for line in shown[:-2]), shown
     assert "cerebro: warning: sources/crm: noted" in shown and sum("waiting for your review" in line for line in shown) == 1
     assert shown[-3:] == ["! Done with warnings. Check: sources/crm", "",  # the run's own warning first
-                          ("~ 1 proposed article is waiting for your review. Run cerebro review, or ask your agent what "
+                          ("→ 1 proposed article is waiting for your review. Run cerebro review, or ask your agent what "
                           "is waiting.")], shown[-4:]
     assert screen.p.key("cerebro review") in out.getvalue() and capsys.readouterr().out == ""
     screen, out, _ = still()  # a run that fails names what to run last, so what waits is said above it

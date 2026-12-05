@@ -343,11 +343,12 @@ def test_init_model_selection_is_a_lobby_with_its_done_row_and_legend() -> None:
 def test_init_provider_and_model_pickers_have_a_done_row_that_goes_back_with_no_change() -> None:
     from cerebro import guided
     from cerebro.checklist import Key
+    from cerebro.models import PROVIDERS
 
     menu, providers = guided.providers_menu("compilation")
     lines = plain(Menu(menu).render(100, 30))
     assert lines[:3] == ["Compilation model provider", "The compilation model compiles facts into articles.", ""]
-    assert [line.strip("> ") for line in lines[3:3 + len(providers)]] == [guided.NAMES[p] for p in providers]
+    assert [line.strip("> ") for line in lines[3:3 + len(providers)]] == [PROVIDERS[p].label for p in providers]
     assert lines[-4:] == ["", "  Done", "", "↑↓ move   ⏎ select   esc done"]
     picker = Menu(menu)
     for _ in providers:
@@ -613,6 +614,46 @@ def test_a_signal_while_the_screen_is_apart_ends_the_command_with_the_main_scree
     assert signal.getsignal(signal.SIGTERM) == kept
 
 
+def test_a_frame_apart_erases_each_row_before_its_text_and_a_line_said_before_a_wait_ends_it(
+        capsys: pytest.CaptureFixture[str]) -> None:
+    from cerebro import cli
+    from cerebro.connect_screen import Apart
+
+    p = styled()
+    p.styled_err = True
+    apart = Apart(p)
+    apart.take()
+    p.err.write("x" * 80 + "\n")  # a row the text fills: an erase after it would take its last column on xterm
+    cli._said_before_a_wait("Opening your browser to sign in.")  # then the browser is waited for
+    drawn = p.err.getvalue()  # type: ignore[attr-defined]
+    assert "x" * 80 + "\n\x1b[K" in drawn and "\x1b[K\n" not in drawn
+    assert drawn.endswith("\x1b[J\x1b[?2026l")  # the old rows under it go, and the frame shows, for the wait
+    apart.leave()
+
+
+def test_a_command_that_exits_under_a_live_step_gives_the_cursor_back() -> None:
+    from test_output import on_a_pty
+
+    got = on_a_pty("from cerebro.output import Printer\nPrinter().step('Listing sources')\nraise SystemExit(1)\n",
+                   {"TERM": "xterm-256color", "COLORTERM": "truecolor"}, answer=b"\x1b]11;rgb:0000/0000/0000\x1b\\")
+    assert 0 < got.rfind(b"\x1b[?25l") < got.rfind(b"\x1b[?25h"), got[-200:]
+
+
+def test_on_a_screen_apart_a_menus_last_frame_stays_and_a_prompts_goes(monkeypatch: pytest.MonkeyPatch) -> None:
+    from textual.app import App
+
+    from cerebro import checklist, output
+    from cerebro.checklist import FieldAsk, FieldView, MenuApp, MenuList, MenuRow, _InlineApp
+
+    taken: list[object] = []
+    monkeypatch.setattr(App, "run", lambda self, *a, **k: taken.append(k.get("inline_no_clear")))
+    monkeypatch.setattr(checklist, "_unechoed", lambda: None)
+    for app in (MenuApp(MenuList([MenuRow("one")], ["Head"])), _InlineApp(FieldView(FieldAsk("Key", hidden=True)))):
+        output.FRAME[:] = [lambda lines: output.FRAME.clear()]
+        app.run(inline=True)
+    assert taken == [True, False]  # the menu's frame stays while the work it started runs
+
+
 def test_a_view_taller_than_the_screen_apart_is_drawn_on_the_main_screen_to_scroll_and_copy(
         monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     import os
@@ -838,7 +879,7 @@ def test_inits_lines_with_flags_at_a_terminal_wrap_at_their_spaces_under_their_w
             "'--domain', 'quillmoor.example', "
             "'--template', 'gtm'], prog_name='cerebro')\n")
     env = {"HOME": str(tmp_path), "TMPDIR": os.environ.get("TMPDIR", "/tmp"), "TERM": "xterm-256color",
-           "XDG_CONFIG_HOME": str(tmp_path / "config"), "CEREBRO_SECRETS_STORE": "file", "NO_COLOR": "1",
+           "XDG_CONFIG_HOME": str(tmp_path / "config"), "CEREBRO_SECRETS_STORE": "file",
            "PYTHON_KEYRING_BACKEND": "keyring.backends.fail.Keyring"}
     rows = on_a_pty(code, env, seconds=30).decode().replace("\r\n", "\n").splitlines()
     keyed = [i for i, row in enumerate(rows) if row.startswith("key       ")]

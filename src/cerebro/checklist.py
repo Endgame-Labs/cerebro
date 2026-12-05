@@ -401,7 +401,8 @@ class Model:
         draw = _Draw(styles)
         lst = self.list
         head = [draw("title", part) if i == 0 else draw("muted", accent_commands(lambda c: draw("key", c), part))
-                for i, h in enumerate(lst.head) for part in (wrap_head(h, width) if i < 2 and width > 1 else [h])] + [""]
+                for i, h in enumerate(lst.head)
+                for part in (wrap_head(h, width) if i < 2 and width > 1 else [h])] + [""]
         foot = self._foot(draw, width)
 
         def is_note(i: int) -> bool:
@@ -618,7 +619,8 @@ class Menu:
         draw = _Draw(styles)
         lst = self.list
         head = [draw("title", part) if i == 0 else draw("muted", accent_commands(lambda c: draw("key", c), part))
-                for i, h in enumerate(lst.head) for part in (wrap_head(h, width) if i < 2 and width > 1 else [h])] + [""]
+                for i, h in enumerate(lst.head)
+                for part in (wrap_head(h, width) if i < 2 and width > 1 else [h])] + [""]
         foot = ["", legend(styles, ("↑↓", "move"), ("⏎", lst.open), ("esc", lst.done))]
         end: list[str] = []
         if lst.end:
@@ -1144,13 +1146,6 @@ def _unechoed() -> list[Any] | None:
     return modes
 
 
-def _restored(modes: list[Any]) -> None:
-    with contextlib.suppress(ImportError, OSError, ValueError, AttributeError):
-        import termios
-
-        termios.tcsetattr(sys.stdin.fileno(), termios.TCSANOW, modes)
-
-
 class _InlineApp[T](App[T]):
     """An app that hosts one view inline, under the prompt, on the terminal's own colors."""
 
@@ -1209,17 +1204,17 @@ class _InlineApp[T](App[T]):
 
         driver_class.write = write  # type: ignore[method-assign]
 
-        typed = _unechoed() if FRAME else None  # a key typed at the frame drawn before the view reads keys stays unseen
-        if FRAME:  # on a screen apart, the view's first frame ends the one open, drawn over it in place
-            import shutil
-
-            end_frame(self.view._render_lines(*shutil.get_terminal_size(), True))
-            kwargs["inline_no_clear"] = kwargs.get("inline_no_clear") or self.view.KEEP
-        kept = {}
-        with contextlib.suppress(ValueError):  # not the main thread, where no signal comes
-            for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
-                kept[sig] = signal.signal(sig, stop)
+        kept, typed = {}, None
         try:
+            with contextlib.suppress(ValueError):  # not the main thread, where no signal comes
+                for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
+                    kept[sig] = signal.signal(sig, stop)
+            if FRAME:  # on a screen apart, the view's first frame ends the one open, drawn over it in place
+                import shutil
+
+                typed = _unechoed()  # a key typed at the frame drawn before the view reads keys stays unseen
+                end_frame(self.view._render_lines(*shutil.get_terminal_size(), True))
+                kwargs["inline_no_clear"] = kwargs.get("inline_no_clear") or self.view.KEEP
             got = super().run(*args, **kwargs)
         finally:
             driver_class.write = driver_write  # type: ignore[method-assign]
@@ -1227,7 +1222,10 @@ class _InlineApp[T](App[T]):
             for sig, handler in kept.items():
                 signal.signal(sig, handler)
             if typed is not None:
-                _restored(typed)
+                with contextlib.suppress(ImportError, OSError, ValueError, AttributeError):
+                    import termios
+
+                    termios.tcsetattr(sys.stdin.fileno(), termios.TCSANOW, typed)
         if caught:
             raise SystemExit({signal.SIGTERM: 130, signal.SIGHUP: 129}.get(caught[0], 128 + caught[0]))
         if self.return_code and self._exception is not None:

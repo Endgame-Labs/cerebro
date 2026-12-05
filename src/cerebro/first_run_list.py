@@ -161,8 +161,9 @@ def checklist(pile: Pile, reject: Callable[[int], None] | None = None) -> tuple[
 
 def draw(pile: Pile, printer: Printer | None = None,
          reject: Callable[[Group, str], bool] | None = None) -> Choices | None:
-    """Show the pile and give the choices, or None for Escape, and leave none of its lines on the screen. With `reject`, `r` on a row asks for a reason on a
-    prompt, and Escape there goes back, rejecting nothing; `reject` gives whether it was rejected, and the list
+    """Show the pile and give the choices, or None for Escape, and leave none of its lines on the screen. With
+    `reject`, `r` on a row asks for a reason on a prompt, and Escape there goes back, rejecting nothing; `reject`
+    gives whether it was rejected, and the list
     opens again without it. It raises the widget's NoRawKeys where the terminal cannot take raw keys, or plain text
     was asked for, so the caller shows the plain list."""
     from .checklist import FieldAsk, FieldBack, ask, field

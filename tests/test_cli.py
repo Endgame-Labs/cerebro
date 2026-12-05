@@ -926,12 +926,20 @@ def test_at_a_terminal_a_labelled_line_wraps_at_its_spaces_under_its_words_its_c
         monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     import os
 
+    import click
+
     monkeypatch.setattr(cli, "_terminal_out", lambda: True)
-    monkeypatch.setattr("shutil.get_terminal_size", lambda *a, **k: os.terminal_size((60, 24)))
+    monkeypatch.setattr("shutil.get_terminal_size", lambda *a, **k: os.terminal_size((42, 24)))
     cli._echo(LONG)
-    assert capsys.readouterr().out.splitlines() == ["notice     models.decision has no key: typesafe is not in",
-                                                    "           the secrets store, so grounding scores no",
-                                                    "           sentence: run cerebro secrets set typesafe"]
+    assert capsys.readouterr().out.splitlines() == ["notice     models.decision has no key:",
+                                                    "           typesafe is not in the secrets",
+                                                    "           store, so grounding scores no",
+                                                    "           sentence: run",
+                                                    "           cerebro secrets set typesafe"]  # never split
+    with click.Context(cli.status).scope() as ctx:  # with --plain, one line
+        ctx.meta[cli.PLAIN] = True
+        cli._echo(LONG)
+    assert capsys.readouterr().out == LONG + "\n"
 
 
 def test_off_a_terminal_a_labelled_line_stays_one_line(monkeypatch: pytest.MonkeyPatch,

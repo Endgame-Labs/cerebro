@@ -162,7 +162,7 @@ def test_a_first_run_that_proposes_nothing_says_what_comes_next_unlabelled_and_e
     printed = [*said, *capsys.readouterr().out.splitlines()]  # as --plain says it
     assert ("Nothing to propose yet. The next pass reads your sources, and your curators propose from them: run "
             "cerebro serve, then cerebro review.") in printed  # no warning: it says what comes next
-    assert printed.count("Set aside 2 potential articles, run cerebro status for more.") == 1
+    assert printed.count("[-] Set aside 2 potential articles, run cerebro status for more.") == 1
     assert not any(line.startswith(("Built", "Nothing approved")) for line in printed)  # nothing was built
     assert out is not None and not any("older record" in line for line in out.result.notices)  # no article to rewrite
 
@@ -658,12 +658,13 @@ def test_a_list_that_would_make_an_article_while_its_collection_compiles_decides
         assert sorted((p.id, p.status) for p in proposals(workspace.store)) == before  # nothing decided
 
 
-def test_status_and_review_end_with_what_the_curators_set_aside_and_status_json_holds_it(tmp_path: Path) -> None:
+def test_status_and_review_end_with_what_the_curators_set_aside_while_their_list_waits_and_json_holds_none(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import json
 
     from click.testing import CliRunner
 
-    from cerebro import cli
+    from cerebro import cli, first_run
     from cerebro.app import Cerebro
 
     root = tmp_path / "w"
@@ -671,7 +672,12 @@ def test_status_and_review_end_with_what_the_curators_set_aside_and_status_json_
                                          "--timezone", "UTC"]).exit_code == 0
     with Cerebro(root, trusted=True) as workspace:
         workspace.store.set_state(KEY, {"status": "done", "lists": {"calls/curator": {"left_out": [[2, "older calls"]]}}})
-    said = [CliRunner().invoke(cli.main, [*command, "--workspace", str(root)]).output
-            for command in (["status"], ["review"], ["status", "--json"])]
-    assert all("[-] Set aside 2 potential articles\n    calls: 2\n      2  older calls\n" in out for out in said[:2]), said
-    assert json.loads(said[2])["set_aside"] == {"calls": [[2, "older calls"]]}
+    def said() -> list[str]:
+        return [CliRunner().invoke(cli.main, [*command, "--workspace", str(root)]).output
+                for command in (["status"], ["review"], ["status", "--json"])]
+
+    assert not any("Set aside" in out for out in said())  # nothing of its list waits
+    monkeypatch.setattr(first_run, "first_list", lambda workspace, agent: ["p_1"])  # its list awaits review
+    out = said()
+    assert all("[-] Set aside 2 potential articles\n    calls: 2\n      2  older calls\n" in each for each in out[:2])
+    assert "set_aside" not in json.loads(out[2])

@@ -105,9 +105,9 @@ Add keys for the following model providers to continue. Cerebro looks for keys i
 and in this terminal's environment. Model selection can also be configured by editing settings.yaml
 in your workspace and running cerebro secrets to add the required provider credentials.
 
-> Fireworks   [x]  not added            extraction
-  Typesafe    [ok] in the environment   extraction and decision
-  Anthropic   [x]  not added            compilation
+> Fireworks    [x]  not added            extraction
+  Typesafe     [ok] in the environment   extraction and decision
+  Claude API   [x]  not added            compilation
 
   Done
 
@@ -124,16 +124,16 @@ and in this terminal's environment. Model selection can also be configured by ed
 in your workspace and running cerebro secrets to add the required provider credentials.
 [ok] Fireworks connection verified, key added to secrets store
 
-> Fireworks   [ok] connected            extraction
-  Typesafe    [ok] in the environment   extraction and decision
-  Anthropic   [x]  not added            compilation
+> Fireworks    [ok] connected            extraction
+  Typesafe     [ok] in the environment   extraction and decision
+  Claude API   [x]  not added            compilation
 
   Done
 
 ↑↓ move   ⏎ select   esc done
 
 -- asked --
-Anthropic API key: 
+Claude API key: 
 
 -- Model keys --
 
@@ -141,18 +141,18 @@ Model keys
 Add keys for the following model providers to continue. Cerebro looks for keys in its secrets store
 and in this terminal's environment. Model selection can also be configured by editing settings.yaml
 in your workspace and running cerebro secrets to add the required provider credentials.
-[x] Anthropic did not verify: Anthropic answered 401: the key was not accepted
+[x] Claude API did not verify: Claude API answered 401: the key was not accepted
 
-  Fireworks   [ok] connected            extraction
-  Typesafe    [ok] in the environment   extraction and decision
-> Anthropic   [x]  not added            compilation
+  Fireworks    [ok] connected            extraction
+  Typesafe     [ok] in the environment   extraction and decision
+> Claude API   [x]  not added            compilation
 
   Done
 
 ↑↓ move   ⏎ select   esc done
 
 -- asked --
-Anthropic API key: 
+Claude API key: 
 
 -- Model keys --
 
@@ -160,11 +160,11 @@ Model keys
 Add keys for the following model providers to continue. Cerebro looks for keys in its secrets store
 and in this terminal's environment. Model selection can also be configured by editing settings.yaml
 in your workspace and running cerebro secrets to add the required provider credentials.
-[ok] Anthropic connection verified, key added to secrets store
+[ok] Claude API connection verified, key added to secrets store
 
-  Fireworks   [ok] connected            extraction
-  Typesafe    [ok] in the environment   extraction and decision
-> Anthropic   [ok] connected            compilation
+  Fireworks    [ok] connected            extraction
+  Typesafe     [ok] in the environment   extraction and decision
+> Claude API   [ok] connected            compilation
 
   Done
 

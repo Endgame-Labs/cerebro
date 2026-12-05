@@ -64,8 +64,8 @@ ANSWERS = [
     row("Fireworks + Typesafe"),                                       # models: Fireworks, then
     row("Compilation"), row("Claude API"), row("claude-sonnet-5-5"), None,  # compilation on Claude API
     row("Fireworks"), "ok-6666-7777-8888",                        # keys: Fireworks proven and kept,
-    row("Anthropic"), "bad-0000-1111-2222",                             # Anthropic's first key refused,
-    row("Anthropic"), "ok-3333-4444-5555", None,                  # its second kept; Typesafe's is in the env
+    row("Claude API"), "bad-0000-1111-2222",                             # the Claude API's first key refused,
+    row("Claude API"), "ok-3333-4444-5555", None,                  # its second kept; Typesafe's is in the env
     row("Claude Desktop"), row("Install for me"),                      # clients: Claude Desktop written,
     row("Codex"), None, None,                                          # Codex, held for another folder, left
     "",                                                                # the first run's preview days by default

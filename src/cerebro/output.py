@@ -372,7 +372,8 @@ class Mark(IntEnum):
 
     def symbol(self, styled: bool) -> str:
         """The mark's glyph as a styled stream shows it, before its color, or its ASCII form."""
-        return ("•", "✓", "✗", "!", "·", "~")[self] if styled else ("[..]", "[ok]", "[x]", "[!]", "[-]", "[~]")[self]
+        glyphs = ("•", "✓", "✗", "!", "·", "→") if styled else ("[..]", "[ok]", "[x]", "[!]", "[-]", "[>]")
+        return glyphs[self]
 
     @property
     def style(self) -> str:
@@ -426,12 +427,17 @@ _STOPS = frozenset(["to", "again", "for", "or", "and", "then", "with", "in", "on
 
 
 def commands_at(line: str) -> list[tuple[int, int]]:
-    """Where each command of this program a line names stands, as spans: the program's name, up to three words
-    after it, and its flags, their values, its paths and its <placeholders>. A word such as to, again or for, a word
-    after a path or a flag, and a comma, semicolon or colon end it, and so does a full stop."""
+    """Where each command of this program a line names stands, as spans: the program's name and one of its
+    commands, up to two words after it, and its flags, their values, its paths and its <placeholders>. A word such as
+    to, again or for, a word after a path or a flag, and a comma, semicolon or colon end it, and so does a full
+    stop."""
+    from .cli import main  # the program's commands, loaded by the time a line names one
+
     spans = []
-    for found in re.finditer(rf"\b{NAME}(?= [a-z])", line):
-        end, words, closed = found.end(), 0, False
+    for found in re.finditer(rf"\b{NAME} ([a-z-]+)", line):
+        if found.group(1) not in main.commands:
+            continue
+        end, words, closed = found.end(), 1, False
         while (token := _TOKEN.match(line, end)) is not None:
             word = token.group(1).rstrip(".)")
             if word.startswith(("-", "<")) or "/" in word or "=" in word:

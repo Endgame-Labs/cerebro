@@ -86,7 +86,7 @@ def test_one_row_a_provider_in_job_order_a_provider_serving_two_jobs_on_one_row(
     rows = keys.key_rows(models, [], {"TYPESAFE_API_KEY": "  "})
     assert [(r.title, r.state, r.job_words()) for r in rows] == [
         ("Fireworks", "not added", "extraction"), ("Typesafe", "not added", "extraction and decision"),
-        ("Anthropic", "not added", "compilation")]
+        ("Claude API", "not added", "compilation")]
     assert keys.summary(rows) == ("0 of 3 model keys set", "cerebro secrets set fireworks")
 
 

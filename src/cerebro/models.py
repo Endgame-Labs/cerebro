@@ -77,8 +77,9 @@ class Provider:
     """A provider: its name, the URL of its decision API if it has one, the environment variable that may hold its
     key, the jobs it can run, and the page where a person makes its key. Its key is kept in the secrets store under
     its name. `small` are the models of the tier extraction and decision run on, the first the one a workspace on this
-    provider alone runs and judging where there is no decision API, and `large` is that workspace's compilation model. A provider with a `program` runs each call through that program, signed in on the person's
-    `plan`, with no key and no such page: `login` says how to sign it in, `places` are where its installers put it,
+    provider alone runs and judging where there is no decision API, and `large` is that workspace's compilation
+    model. A provider with a `program` runs each call through that program, signed in on the person's `plan`, with
+    no key and no such page: `login` says how to sign it in, `places` are where its installers put it,
     `kept` is what of the environment it reads of its own, and its calls are priced as `priced_as` prices the same
     model (see `subscription`). `at_once` is how many of its calls run at once."""
 
@@ -103,19 +104,20 @@ PROVIDERS: dict[str, Provider] = {
     "fireworks": Provider("fireworks", "Fireworks", "FIREWORKS_API_KEY", JOBS,
                           "https://app.fireworks.ai/settings/users/api-keys",
                           "https://api.fireworks.ai/inference/v1/systemone"),
-    "openai": Provider("openai", "OpenAI", "OPENAI_API_KEY", JOBS, "https://platform.openai.com/api-keys",
+    "openai": Provider("openai", "OpenAI API", "OPENAI_API_KEY", JOBS, "https://platform.openai.com/api-keys",
                        small=("gpt-6-luna",), large="gpt-6-sol"),
-    "anthropic": Provider("anthropic", "Anthropic", "ANTHROPIC_API_KEY", JOBS, "https://platform.claude.com/settings/keys",
+    "anthropic": Provider("anthropic", "Claude API", "ANTHROPIC_API_KEY", JOBS,
+                          "https://platform.claude.com/settings/keys",
                           small=("claude-haiku-5-5", "claude-haiku-4-5"), large="claude-opus-5-5"),
     "typesafe": Provider("typesafe", "Typesafe", "TYPESAFE_API_KEY", ("decision",), "https://console.typesafe.ai/keys",
                          "https://api.typesafe.ai/v1/systemone"),
     # a plan's program: more calls at once only meet the plan's rate limit sooner
-    "claude-code": Provider("claude-code", "Claude Code", "", JOBS, "", small=("claude-haiku-5-5", "claude-haiku-4-5"),
+    "claude-code": Provider("claude-code", "Claude", "", JOBS, "", small=("claude-haiku-5-5", "claude-haiku-4-5"),
                             large="claude-opus-5-5", program="claude", plan="Claude",
                             login="run claude, then /login, once",
                             places=("~/.local/bin", "~/.claude/local", "/opt/homebrew/bin", "/usr/local/bin"),
                             kept=("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"), priced_as="anthropic", at_once=8),
-    "codex": Provider("codex", "Codex", "", JOBS, "", small=("gpt-6-luna",), large="gpt-6-sol", program="codex",
+    "codex": Provider("codex", "ChatGPT", "", JOBS, "", small=("gpt-6-luna",), large="gpt-6-sol", program="codex",
                       plan="ChatGPT", login="run codex login, once", places=("/opt/homebrew/bin", "/usr/local/bin"),
                       kept=("CODEX_HOME",), priced_as="openai", at_once=4),
 }
@@ -189,7 +191,8 @@ DEFAULTS: dict[str, ModelSpec] = {
 
 
 def setup(provider: str) -> dict[str, ModelSpec]:
-    """The models `init --provider` writes: `DEFAULTS` on Fireworks, else the provider's first `small` and its `large`."""
+    """The models `init --provider` writes: `DEFAULTS` on Fireworks, else the provider's first `small` and its
+    `large`."""
     small, large = (*PROVIDERS[provider].small, "")[0], PROVIDERS[provider].large
     return DEFAULTS if provider == "fireworks" else {"extraction": ModelSpec(provider, small, "", "extraction"),
                                                      "decision": ModelSpec(provider, small, "", "decision"),

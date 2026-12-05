@@ -513,12 +513,12 @@ def set_aside_line(pile: Pile) -> str:
 
 
 def set_aside(workspace: Cerebro) -> dict[str, list[tuple[int, str]]]:
-    """By collection, what its curator set aside in its last run of the first run, counted by reason: none for a
-    workspace past it with no session, or whose curators set nothing aside."""
+    """By collection, what its curator set aside in its last run of the first run, counted by reason, while the list
+    it proposed awaits review: none for a workspace past it, or whose curators set nothing aside."""
     lists = (_state(workspace) or {}).get("lists") or {}
     found = {a.id: a.target for a in _curators(workspace)}
     return {found[agent]: counts for agent, state in lists.items() if agent in found and isinstance(state, dict)
-            if (counts := _counts(state.get("left_out")))}
+            if (counts := _counts(state.get("left_out"))) and first_list(workspace, agent)}
 
 
 def _counts(kept: Any) -> list[tuple[int, str]]:
@@ -813,19 +813,6 @@ def _discover(workspace: Cerebro, session: dict[str, Any], tell: Callable[[str],
     _save(workspace, session)
 
 
-def _row(agent: str, words: str, cost: str, result: PassResult) -> str:
-    """A curator's row of discovery, plain: its mark, its id, what it did, what it spent and how long it ran."""
-    from datetime import datetime
-
-    from .output import Mark  # status and mcp load no output module
-    from .progress import minutes
-
-    runs = [run for run in result.runs if run.agent == agent and run.started_at and run.ended_at]
-    took = sum((datetime.fromisoformat(run.ended_at) - datetime.fromisoformat(run.started_at)).total_seconds()
-               for run in runs)
-    return f"{Mark.DONE.symbol(False)} {agent}  {words}  {cost}  {minutes(took)}"
-
-
 REVIEWING = "reviewing sources for"  # what a curator does in each round of discovery, said before its collection
 ANSWERING = "answering what other curators proposed for"
 
@@ -1018,7 +1005,14 @@ def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Call
         state.update(state="empty" if empty else "nothing", note="")
     _emit(workspace, "discover", "end", agent.id, mark="done", text=words, cost=cost)
     if _heard(workspace) is None:  # plain, its row as the drawn block shows it, once it lands
-        tell(_row(agent.id, words, cost, result))
+        from datetime import datetime
+
+        from .output import Mark  # status and mcp load no output module
+        from .progress import minutes
+
+        took = sum((datetime.fromisoformat(run.ended_at) - datetime.fromisoformat(run.started_at)).total_seconds()
+                   for run in result.runs if run.agent == agent.id and run.started_at and run.ended_at)
+        tell(f"{Mark.DONE.symbol(False)} {agent.id}  {words}  {cost}  {minutes(took)}")
 
 
 def _keep_left_out(workspace: Cerebro, state: dict[str, Any], agent: str, result: PassResult) -> None:
@@ -1130,8 +1124,9 @@ def _run(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None, sa
             said = "Nothing approved" if declined or shown else "Nothing to propose"
             return replace(out, lines=[*out.lines, f"{said}: the wiki starts empty; add with {form}.",
                                        *held_lines(workspace)], next=form)
+        _say_set_aside(workspace, pile, say)  # marked as under an approval
         out.ending = [("Nothing to propose yet. The next pass reads your sources, and your curators propose from "
-                       "them: run cerebro serve, then cerebro review."), *filter(None, [set_aside_line(pile)])]
+                       "them: run cerebro serve, then cerebro review.")]
     out.lines += failures  # a curator that failed beside a list that went on: each a line to check
     out.result = _build(workspace, say)
     if out.result.compiled or out.result.unread_yet:

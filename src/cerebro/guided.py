@@ -462,7 +462,7 @@ def _short(provider: str, model: str) -> str:
 
 def _shown(spec: ModelSpec) -> str:
     """A job's model as the walk shows it: its provider's name and the model's, as in `Fireworks glm-5p3-flash`."""
-    return f"{NAMES[spec.provider]} {shown(_short(spec.provider, spec.model), CAP)}"
+    return f"{PROVIDERS[spec.provider].label} {shown(_short(spec.provider, spec.model), CAP)}"
 
 
 def _named(spec: ModelSpec) -> str:
@@ -521,8 +521,8 @@ def providers_menu(job: str) -> tuple[MenuList, list[str]]:
 
     names = [p for p, v in PROVIDERS.items() if job in v.jobs and _models_of(p, job)]
     title, _, line = ACTIVITIES[job]
-    return MenuList([MenuRow(NAMES[p]) for p in names], [f"{title} model provider", line], end="Done", open="select",
-                    end_takes=True), names
+    return MenuList([MenuRow(PROVIDERS[p].label) for p in names], [f"{title} model provider", line], end="Done",
+                    open="select", end_takes=True), names
 
 
 def model_menu(provider: str, job: str) -> tuple[MenuList, list[ModelSpec]]:
@@ -536,10 +536,6 @@ def model_menu(provider: str, job: str) -> tuple[MenuList, list[ModelSpec]]:
 
 
 PLAN_SECONDS = 5  # how long the step waits for a plan's program to say whether it is signed in
-# What the walk calls each provider. A setup on Model provider is named by its providers' names, as in
-# `Fireworks + Typesafe`.
-NAMES = {"claude-code": "Claude", "codex": "ChatGPT", "fireworks": "Fireworks", "typesafe": "Typesafe",
-         "anthropic": "Claude API", "openai": "OpenAI API"}
 ON_FIREWORKS = {**DEFAULTS, "decision": ModelSpec("fireworks", "rune", "", "decision")}  # no `init --provider` gives it
 # The step that runs every job on one provider, `init --provider`'s setup of each, in its group, before Model selection.
 SETUPS = {"Subscription": (setup("claude-code"), setup("codex")),
@@ -547,7 +543,7 @@ SETUPS = {"Subscription": (setup("claude-code"), setup("codex")),
 
 
 def _title(models: Mapping[str, ModelSpec]) -> str:
-    return " + ".join(dict.fromkeys(NAMES[spec.provider] for spec in models.values()))
+    return " + ".join(dict.fromkeys(PROVIDERS[spec.provider].label for spec in models.values()))
 
 
 def setups_menu(states: Mapping[str, tuple[bool, str]], mark: Callable[[Any], str] = lambda m: m.symbol(False)
@@ -830,8 +826,8 @@ class Walk:
             self.screen.styled(p.bold("Model selection"))  # type: ignore[attr-defined]
             ready, done = self._taking(specs, plans), p.mark(Mark.DONE)
             for job in JOBS:
-                self.screen.styled(f"  {done if specs[job].provider in ready else ' ' * visible_width(done)} "  # type: ignore[attr-defined]
-                                   f"{ACTIVITIES[job][0]}: {_shown(specs[job])}")
+                mark = done if specs[job].provider in ready else " " * visible_width(done)
+                self.screen.styled(f"  {mark} {ACTIVITIES[job][0]}: {_shown(specs[job])}")  # type: ignore[attr-defined]
             return
         self.screen.say("models    " + "; ".join(f"{job} {_named(spec)}" for job, spec in specs.items()))
 

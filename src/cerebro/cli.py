@@ -227,36 +227,42 @@ def _print_json(value: Any) -> None:
 def _echo(message: Any = "", err: bool = False, cap: int | None = LINE_CAP) -> None:
     """Print a line, with any control character in it, which a workspace's files may hold, shown as an escape. A line
     that names a folder passes `cap=None`, and caps any part from a workspace's files itself. At a terminal a
-    `label     words` line wraps at its spaces to the terminal's width under its words, a command to run kept whole;
-    off one, as a pipe or a log reads it, it stays one line."""
+    `label     words` line wraps at its spaces to the terminal's width under its words, a command to run kept whole,
+    unless it names a folder, whose path may hold spaces; with --plain, or off a terminal, as a pipe or a log reads it,
+    it stays one line."""
     said = shown(message, cap)
-    if not (sys.stderr.isatty() if err else _terminal_out()):
+    ctx = click.get_current_context(silent=True)
+    if not (sys.stderr.isatty() if err else _terminal_out()) or ctx is not None and ctx.meta.get(PLAIN) or \
+            os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
         click.echo(said, err=err)
         return
     import shutil
 
     from .output import accent_commands, commands_at, fold
 
-    key = _key()
+    st = _styles()
     label = re.match(r"[a-z]+ +(?=\S)", said)
-    if label is None:
-        click.echo(accent_commands(key, said), err=err)
+    if label is None or cap is None:
+        click.echo(accent_commands(lambda command: st.paint("key", command), said), err=err)
         return
     lead, words = said[:label.end()], said[label.end():]
     for start, end in reversed(commands_at(words)):  # a command is never broken across rows, as code is not
         words = words[:start] + words[start:end].replace(" ", "\x00") + words[end:]
     rows = [row.replace("\x00", " ") for row in fold(words, shutil.get_terminal_size().columns - 1 - len(lead))]
     for n, row in enumerate(rows):
-        click.echo((" " * len(lead) if n else lead) + accent_commands(key, row), err=err)
+        click.echo((" " * len(lead) if n else lead) + accent_commands(lambda c: st.paint("key", c), row), err=err)
+
+
+def _said_before_a_wait(line: str) -> None:
+    """A line said on standard error before a wait, as a sign-in's: a frame drawn apart ends with it, so it is shown
+    whole and no row of the last frame stays under it while the wait lasts."""
+    from .output import end_frame
+
+    _echo(line, err=True)
+    end_frame()
 
 
 ACCENT = "cerebro.accent"  # in the context's meta: this command's lines accent each command they name
-
-
-def _key() -> Callable[[str], str]:
-    """The accent a command named in a line takes, as `_styles` gives it."""
-    st = _styles()
-    return lambda command: st.paint("key", command)
 
 
 def _styles() -> Any:
@@ -1114,12 +1120,11 @@ def status(root: Path | None, as_json: bool) -> None:
         data |= standing.gather(workspace, data)
         data["waits"] = waiting_runs(workspace) + reviewing.held_lines(workspace)
         data |= {"calls_go_to": hosts} if (hosts := calls_go_to(workspace.settings)) else {}
-        data |= {"set_aside": aside} if (aside := first_run.set_aside(workspace)) else {}
+        aside = workspace.masked(first_run.set_aside(workspace))
         if (reading := workspace.store.state(DISTILLING)) and not _gone(workspace, reading):  # its serve runs
             data["distilling"] = {k: v for k, v in reading.items() if k != "holder"}
         stops = {name: workspace.key_stops(name) for name in data["missing_keys"]}
-        if workspace.models["decision"].variable in stops:  # the key's own line says what it stops
-            data["notices"] = [line for line in data["notices"] if line != workspace.keyless_decision]
+        data["notices"] = workspace.keyless_said(data["notices"], stops)
         data = workspace.masked(data)
         zone, held_to, routes = zone_of(workspace.settings), workspace.ledger.caps, route_lines(workspace.settings)
         resets = workspace.ledger.day_ends(workspace.clock())
@@ -1211,7 +1216,7 @@ def status(root: Path | None, as_json: bool) -> None:
         waiting = data["waiting"]
         _echo(f"review     {waiting} proposal{'' if waiting == 1 else 's'} {'is' if waiting == 1 else 'are'} "
                    f"awaiting review: decide {'it' if waiting == 1 else 'them'} with cerebro review")
-    _print_set_aside(data.get("set_aside") or {})
+    _print_set_aside(aside)
     for said in data["instructions"]:  # every instruction that stands for an article's writers, a person's first
         who = (f"{said['by']} instructs its writers, until a person gives theirs" if said["kind"] == "agent" else
                f"{said['by']}, {KIND_WORDS.get(said['kind'], said['kind'])}, instructs its writers")
@@ -2849,7 +2854,7 @@ def _connect_one(root: Path | None, source: str, given: str | None, replace: boo
 
         try:
             done = connect(workspace, source, given=given, ask=ask if _asking() else None, replace=replace,
-                           open_browser=webbrowser.open, say=lambda line: _echo(line, err=True),
+                           open_browser=webbrowser.open, say=_said_before_a_wait,
                            source=new_source(source) if adding else None,
                            tell=tell, write=write, step=step)
         except NotATerminal as error:
@@ -4044,7 +4049,8 @@ def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = fr
         for line in lines:
             p.line(accent_commands(p.key, f"{kind:<9} " + _wrap(line, 10, width)))
     if result.held:
-        p.line(f"held: {len(result.held)} agent run{'' if len(result.held) == 1 else 's'} · " + p.key("cerebro status"))
+        runs = f"{len(result.held)} agent run{'' if len(result.held) == 1 else 's'}"
+        p.line(f"held: {runs} · " + p.key("cerebro status"))
     for line in result.stops:
         p.line(accent_commands(p.key, _wrap(line, 0, width)))
     # a warning no row threads is said on stderr, once, so the last line names the first by its path alone

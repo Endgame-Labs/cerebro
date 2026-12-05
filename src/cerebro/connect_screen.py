@@ -52,9 +52,9 @@ class Place:
 class Apart:
     """The terminal's alternate screen, where lobbies and views of more than one screen draw: `take` moves there, or
     once there begins a frame over the last, from the top; `leave` brings the main screen back as it was. A frame is
-    never cleared before it draws: each line it writes is erased to its row's end, the next view or live step drawn
-    ends it with the rows under it erased, and the terminal shows it whole once it ends. Nothing of it where standard
-    error draws no styles."""
+    never cleared before it draws: each row is erased as it starts, before its text, so a full row keeps its last
+    column; the next view or live step drawn, or a wait, ends it with the rows under it erased, and the terminal shows
+    it whole once it ends. Nothing of it where standard error draws no styles."""
 
     def __init__(self, printer: Printer | None) -> None:
         self.printer = printer
@@ -85,7 +85,7 @@ class Apart:
             self._streams = [(owner, name, getattr(owner, name)) for owner, name in places]
             for owner, name, stream in self._streams:
                 setattr(owner, name, _Erasing(stream))
-        self._write(output.SYNC_ON + "\x1b[H")
+        self._write(output.SYNC_ON + "\x1b[H\x1b[K")
         output.FRAME[:] = [self._end]
 
     def _end(self, lines: Sequence[str] = ()) -> None:
@@ -98,7 +98,7 @@ class Apart:
             setattr(owner, name, stream)
         self._streams = []
         up = f"\x1b[{len(lines) - 1}A" if len(lines) > 1 else ""
-        self._write("\x1b[K\n".join(lines) + "\x1b[J" + up + "\r" * bool(lines) + output.SYNC_OFF)
+        self._write("\n\x1b[K".join(lines) + "\x1b[J" + up + "\r" * bool(lines) + output.SYNC_OFF)
 
     def leave(self) -> None:
         if self._streams:
@@ -138,14 +138,14 @@ class Apart:
 
 
 class _Erasing:
-    """A stream whose every line is erased to its row's end as it is written, so a frame drawn over a longer line
-    leaves nothing of it."""
+    """A stream whose every new row is erased before its text, so a frame drawn over a longer line leaves nothing of
+    it, and a row the text fills keeps its last column."""
 
     def __init__(self, stream: Any) -> None:
         self._stream = stream
 
     def write(self, s: str) -> int:
-        return self._stream.write(s.replace("\n", "\x1b[K\n"))
+        return self._stream.write(s.replace("\n", "\n\x1b[K"))
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._stream, name)
