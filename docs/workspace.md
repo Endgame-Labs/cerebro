@@ -180,7 +180,7 @@ Cerebro fills three placeholders on each call. A placeholder with nothing to fil
 Any change to the `providers:` block means you trust the workspace again with `cerebro trust`. `cerebro status` shows where calls go:
 
 ```text
-models    fireworks, openai, anthropic, typesafe calls go to http://gateway.example.internal:8769
+models     fireworks, openai, anthropic, typesafe calls go to http://gateway.example.internal:8769
 ```
 
 If the gateway refuses a call with 401, 402 or 403, the pass stops and says why, and the next pass tries again. Any other error fails that call alone. If every call fails with 400, check `base_url` and the headers in `providers:`. Your daily caps still apply.

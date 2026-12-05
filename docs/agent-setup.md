@@ -72,7 +72,7 @@ cerebro init <folder> --provider <provider> --timezone <zone> --extraction-daily
 
 `<provider>` is their answer to question 2: `claude-code`, `codex`, `anthropic`, `openai` or `fireworks`. With these options, and `</dev/null` so it reads no terminal, `init` asks nothing. Save its output now. The `claude mcp add` line and the JSON block under it are what step 8 needs, and Cerebro does not print them again. `init` refuses a folder that is already a workspace, but not a folder that holds other files, so check first that `<folder>` is new or empty.
 
-**Check:** `cerebro status --workspace <folder>` prints `workspace`, `agents` and `sources    local` lines. Until step 4 it also prints a `key ... is not set` line for each key, may print `notice` lines, and ends `[!] Done with warnings`. On a plan it prints a `plan` line in place of the key lines while the program is missing or not signed in, and ends the same way. That is expected. `init` trusts the folder it makes, so `cerebro trust` is not needed.
+**Check:** `cerebro status --workspace <folder>` prints `workspace`, `agents` and `sources    local` lines. Until step 4 it also prints a `key` line for each key, as `key        TYPESAFE_API_KEY required for fact extraction and grounding: ...`, may print `notice` lines, and ends `[!] Done with warnings`. On a plan it prints a `plan` line in place of the key lines while the program is missing or not signed in, and ends the same way. That is expected. `init` trusts the folder it makes, so `cerebro trust` is not needed.
 
 ## 4. The person adds the model keys
 
