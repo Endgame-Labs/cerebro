@@ -348,7 +348,6 @@ def every_piece(p: Printer) -> None:
     step = p.step("Reading sources")
     step.lines("local: 3 records")
     step.done()
-    p.step_along("Beside it").warn()
     p.note("a note")
     p.warn("a warning: run cerebro status")
     p.err_line("cerebro: warning: a warning line")

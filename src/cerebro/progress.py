@@ -461,7 +461,6 @@ class FirstRunScreen:
         self.read = 0  # the sources whose check ended done
         self.discovery: LiveProgress | None = None  # discovery's block, a group a round
         self.rounds = 0
-        self.collections: dict[str, str] = {}  # each curator's collection, by its id
         self.ended = False  # a curator's step resolved: what follows stands apart from them
         self.recording: Step | None = None
         self.arranging: Step | None = None
@@ -576,9 +575,6 @@ class FirstRunScreen:
     def _fit(self, text: str) -> str:
         """A step's resolved words, which the step breaks at a space where they would pass the terminal's width."""
         return text
-
-    def _of(self, id: str) -> str:
-        return shown(self.collections.get(id, ""), NAME_CAP)
 
     def _approve(self, event: Any) -> None:
         if event.kind == "start":

@@ -711,20 +711,13 @@ class Printer:
     def step(self, label: str, level: int = 0) -> Step:
         """Start a step named label, indented by level steps of two spaces. It takes the live line over from any
         step still running there."""
-        return self._start(label, level, along=False)
-
-    def step_along(self, label: str) -> Step:
-        """Start a step beside the steps still running: each keeps a live row until it resolves."""
-        return self._start(label, 0, along=True)
-
-    def _start(self, label: str, level: int, along: bool) -> Step:
         step = Step(self, label, "  " * level)
         if not self.styled_out:
             return step
         end_frame()
         with self._lock:
             unlive = self._unlive()
-            self._steps = [*self._steps, step] if along else [step]
+            self._steps = [step]
             if not self._open:
                 hide_cursor(self.out)
             self._open = True
@@ -964,13 +957,6 @@ class Step:
         """Put lines under the step as its sub-lines, in place of those it had."""
         with self.p._lock:
             self.subs = list(lines)
-            if self in self.p._steps:
-                self.p._redraw()
-
-    def relabel(self, label: str) -> None:
-        """Name the running step label from now on."""
-        with self.p._lock:
-            self.label = label
             if self in self.p._steps:
                 self.p._redraw()
 

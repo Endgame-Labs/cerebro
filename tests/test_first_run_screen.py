@@ -452,11 +452,11 @@ def test_live_steps_taller_than_the_screen_show_their_tail_so_no_redraw_leaves_a
     stream = Terminal()
     p = Printer(stream, stream, getenv=env(TERM="xterm-256color").get, dark=True, width=lambda: 100,
                 now=lambda: 0.0, tick=3600, height=lambda: 5)
-    steps = [p.step_along(f"Queued for part{n} collection") for n in range(12)]
+    step = p.step("Listing sources")
+    step.lines(*(f"part{n}: 3 records" for n in range(12)))
     drawn = stream.getvalue().split("\r\x1b[K")[-1]
-    assert len(drawn.split("\n")) == 4 and "part11" in drawn and "part7 " not in drawn  # the tail, a row to spare
-    for step in steps:
-        step.clear()
+    assert len(drawn.split("\n")) == 4 and "part11" in drawn and "part7:" not in drawn  # the tail, a row to spare
+    step.clear()
 
 
 def test_a_terminal_narrowed_under_live_steps_keeps_the_lines_above_them() -> None:
@@ -468,10 +468,10 @@ def test_a_terminal_narrowed_under_live_steps_keeps_the_lines_above_them() -> No
     stream = Terminal()
     p = Printer(stream, stream, getenv=env(TERM="xterm-256color").get, dark=True, width=lambda: width[0],
                 now=lambda: 0.0, tick=3600)
-    p.line("Running discovery for parts and things collections.")
-    step = p.step_along("Reviewing sources for parts collection, which takes a while to read")
+    p.line("Listed 3 records from 1 source.")
+    step = p.step("Listing sources, which takes a while to read")
     width[0] = 30
-    step.relabel("Reviewing sources for parts collection")
+    step.lines()
     assert stream.getvalue().count("\x1b[A") == 0  # one live row: it climbs none, and the line above stays
     step.clear()
 
