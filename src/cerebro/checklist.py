@@ -1271,12 +1271,12 @@ def _raw_keys(printer: Printer) -> None:
         raise NoRawKeys("the terminal cannot take raw keys: print the list with write_plain and ask on a plain line")
 
 
-def ask(checklist: Checklist, printer: Printer) -> list[bool] | None:
+def ask(checklist: Checklist, printer: Printer, keep: bool = True) -> list[bool] | None:
     """Show the list inline under the prompt and return every row's check once Enter is pressed, by its place in the
     rows, or None for Escape. It raises NoRawKeys off a terminal and when plain text was asked for. The list's last
-    frame stays on the screen."""
+    frame stays on the screen, unless not `keep`: then every line it drew is gone once it ends."""
     _raw_keys(printer)
-    return ChecklistApp(checklist, printer.st if printer.styled_out else None).run(inline=True, inline_no_clear=True)
+    return ChecklistApp(checklist, printer.st if printer.styled_out else None).run(inline=True, inline_no_clear=keep)
 
 
 def choose(menu: MenuList, printer: Printer, cursor: int = 0) -> int:

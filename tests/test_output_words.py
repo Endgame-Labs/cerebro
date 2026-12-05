@@ -1390,7 +1390,7 @@ def test_a_passs_last_line_and_the_first_runs_left_out_block_say_no_section_brai
     pile = Pile([Listed("things/curator", "things", [Row("p_1", "things/curator", "things", "Alder", "Named.")],
                         said="Left out 2: 2 named once.")])
     monkeypatch.setattr(first_run_list, "draw", lambda p: None)
-    cli._checklist(pile)
+    cli._checklist(pile, None)
     cli._print(PassResult(lost={"things/a": 2}))
     said = [printer.err.getvalue(), capsys.readouterr().out]
     assert "Check: things/b failed (and 1 more above)" in said[0] and "What the curators left out:" in said[1]

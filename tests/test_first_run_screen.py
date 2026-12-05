@@ -560,13 +560,13 @@ def test_the_builds_region_drawn_a_last_time_keeps_its_own_warnings_under_its_ro
 
 
 
-def test_inside_init_the_approval_goes_under_the_lists_last_frame_and_leaves_it_whole(
+def test_inside_init_the_approval_stands_a_blank_line_under_the_curators_once_the_list_is_gone(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # the list stays where it stood as its last frame, which its own screen prints past the printer
+    # the drawn list leaves no line, so the blank line under the curators' steps stays the only one
     import click
     from click.testing import CliRunner
 
-    from cerebro import cli, first_run
+    from cerebro import cli, first_run, first_run_list
     from cerebro.app import Cerebro
     from cerebro.first_run import Listed, Pile
     from cerebro.tree import Group, Row
@@ -579,8 +579,7 @@ def test_inside_init_the_approval_goes_under_the_lists_last_frame_and_leaves_it_
                 now=lambda: 0.0, tick=3600, height=lambda: 40)
     monkeypatch.setattr(cli, "_first_run_screen", lambda workspace, plain: FirstRunScreen(p, ticking=False,
                                                                                          height=lambda: 40))
-    frame = "Working set proposal\n\n> [x] Thing\n\n1 of 1 selected\n↑↓ move   ⏎ Approve all\n"
-    monkeypatch.setattr(cli, "_checklist", lambda pile: stream.write(frame))
+    monkeypatch.setattr(first_run_list, "draw", first_run.Choices.starter)
 
     def running(workspace: object, *, choose: Any, on: Any, **kwargs: object) -> None:
         on(Progress("discover", "start", "things/curator", text="things", why=REVIEWING))
@@ -596,7 +595,7 @@ def test_inside_init_the_approval_goes_under_the_lists_last_frame_and_leaves_it_
     with pytest.raises(click.exceptions.Exit):
         click.Context(cli.serve).invoke(cli.serve, root=root, once=True, port=None, host=None, allowed=(),
                                         under_init=True)
-    assert f"things collection  0.0s\n\n{frame}\n✓ Admitted 1 article" in screen_of(stream.getvalue())
+    assert "things collection  0.0s\n\n✓ Admitted 1 article" in screen_of(stream.getvalue())
 
 
 def test_a_curator_of_no_collection_with_nothing_to_propose_keeps_the_bare_line() -> None:

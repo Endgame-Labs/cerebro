@@ -3565,11 +3565,11 @@ def eval_command(suite: Path, root: Path | None, group: str, workers: int, no_mo
 
 # -- the first run's list -------------------------------------------------------------------------------------------
 
-def _screen(approve_suggested: bool, plain: bool) -> Callable[[Any], Any] | None:
+def _screen(approve_suggested: bool, plain: bool, screen: Any) -> Callable[[Any], Any] | None:
     """The screen a first run's list is shown on: with --approve-suggested it is printed and what it ticks approved;
     at a terminal the checkbox list, or with --plain the plain list and its accept line; off a terminal none, and the
     list waits. It sees the list and gives the choices, and the engine applies them: it reads nothing of the
-    workspace."""
+    workspace. `screen` is the first run's live screen, if it draws one."""
     from .first_run import Choices, lines
 
     if not (approve_suggested or plain or _asking()):
@@ -3590,7 +3590,7 @@ def _screen(approve_suggested: bool, plain: bool) -> Callable[[Any], Any] | None
                       "review")
             return choices
         if not plain and _asking():
-            return _checklist(pile)
+            return _checklist(pile, screen)
         for line in lines(pile):
             _echo(line)
         return _accept_line(pile)
@@ -3598,8 +3598,9 @@ def _screen(approve_suggested: bool, plain: bool) -> Callable[[Any], Any] | None
     return choose
 
 
-def _checklist(pile: Any) -> Any:
-    """The checkbox list, at a terminal that takes raw keys: the choices once Enter is pressed, or None for Escape.
+def _checklist(pile: Any, screen: Any) -> Any:
+    """The checkbox list, at a terminal that takes raw keys: the choices once Enter is pressed, or None for Escape,
+    and no line of it left on the live `screen`.
     Where the terminal refuses raw keys, or NO_COLOR asks for plain text, or the list holds no row, the plain list
     and its accept line stand in. The widget and Textual load here, only when a list is drawn."""
     from .first_run import lines, said_lines
@@ -3613,6 +3614,8 @@ def _checklist(pile: Any) -> Any:
         except NoRawKeys:
             pass
         else:
+            if screen is not None:
+                screen.erased = True
             if said := said_lines(pile):
                 for line in ["", "What the curators left out:", *(f"  {line}" for line in said)]:
                     _echo(line)
@@ -3870,7 +3873,7 @@ def _serve_once(workspace: Cerebro, approve_suggested: bool, plain: bool, under_
     if screen is not None and under_init:  # a blank line under the Ready block sets the run apart
         screen.p.line("")
     told, failures = _first_failures(_echo if screen is None else screen.say)
-    choose, ask_more = _screen(approve_suggested, plain), _ask_more if asking else None
+    choose, ask_more = _screen(approve_suggested, plain, screen), _ask_more if asking else None
     if screen is not None:  # a list or a question takes the screen once what is live there has gone
         choose = _settled(screen, choose)
         ask_more = _settled(screen, ask_more)

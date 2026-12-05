@@ -614,7 +614,7 @@ def test_each_own_line_names_its_collections_once_is_cut_to_its_cap_and_prints_u
     drawn: list[str] = []
     monkeypatch.setattr(first_run_list, "draw", lambda p: drawn.extend(Model(first_run_list.checklist(p)[0]).render(
         80, 24)))
-    assert cli._checklist(pile) is None
+    assert cli._checklist(pile, None) is None
     assert drawn and not any("Left out" in line for line in drawn)  # the screen shows only what a person chooses
     assert capsys.readouterr().out.splitlines() == ["", "What the curators left out:", *(
         line for line in shown if "Left out" in line)]

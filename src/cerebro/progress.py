@@ -460,6 +460,7 @@ class FirstRunScreen:
         self.said: set[str] = set()  # the curators whose failure a step said
         self.lines_said: set[str] = set()  # and each such failure as the run's lines say it
         self.broken = ""  # why the live display stopped, after a fault of its own: the rest prints plain
+        self.erased = False  # the list was drawn and left no line, so the screen stands as the printer left it
         self.handled: set[str] = set()  # the warnings a build's own region took, and those it showed
         self.threaded: set[str] = set()
 
@@ -620,9 +621,11 @@ class FirstRunScreen:
             self.handled.update(lines)
 
     def list_shown(self) -> None:
-        """A list was shown: its last frame stays where it stood, printed past the printer, so the printer's blank
-        line is said afresh."""
-        self.p._tail = ""
+        """A list or a question was shown: what it left stands past the printer, so the printer's blank line is said
+        afresh. A drawn list leaves nothing."""
+        if not self.erased:
+            self.p._tail = ""
+        self.erased = False
 
     def _region(self) -> LiveProgress:
         """The build's region, opened as its first event comes, or again after a question took the screen."""
