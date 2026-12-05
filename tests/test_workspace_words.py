@@ -314,7 +314,7 @@ def test_every_line_the_first_run_and_its_meter_spell_and_a_declined_runs_lines_
     from test_first_run import ADMITS, Script, lay_out_workspace, open_it
 
     from cerebro.compile import KEPT, KEPT_LAST, NONE_LEFT
-    from cerebro.first_run import PLAIN, Listed, Pile, Row, lines, run
+    from cerebro.first_run import PLAIN, Listed, Pile, Row, lines, run, set_aside_line
     from cerebro.run import REFUSED_CALL
     from cerebro.tree import Group
 
@@ -334,19 +334,18 @@ def test_every_line_the_first_run_and_its_meter_spell_and_a_declined_runs_lines_
         out = run(workspace, choose=review_rest(workspace))  # declined whole in cerebro review
     assert out is not None and out.next
     bound = Row("p_1", "things/curator", "things", "Alder Works", "Named twice.")
-    pile = Pile([Listed("things/curator", "things", [bound], said="Left out 1: 1 named once."),
-                 Listed("parts/curator", "parts", [], said="Found nothing to weigh, so nothing was admitted."),
+    pile = Pile([Listed("things/curator", "things", [bound], left_out=[(1, "named once")]),
+                 Listed("parts/curator", "parts", [], left_out=[(2, "found nothing to weigh")]),
                  *(Listed("bits/curator", "bits", [], state="failed", note=f"discovery for bits collection did not finish: "
                           f"{why}") for why in ("after a bad call to admit", "after 50 requests without finishing",
                                                 f"because {REFUSED_CALL}", *(why.format("status_code: 503")
                                                                              for why in PLAIN.values())))],
                 groups=[Group([bound], why="named once, in one record")])
-    from cerebro import cli, first_run_list
+    from cerebro import cli
 
-    monkeypatch.setattr(first_run_list, "draw", lambda pile: None)
-    cli._checklist(pile)  # the curators' lines, printed once the drawn list closes
+    cli._print_set_aside({"things": [(1, "named once")], "parts": [(2, "found nothing to weigh")]})
     text = "\n".join([*out.lines, out.next, KEPT, NONE_LEFT, KEPT_LAST, *lines(pile), *lines(Pile(pile.lists, late=True)),
-                      capsys.readouterr().out])
+                      set_aside_line(pile), capsys.readouterr().out])
     assert not words.search(text), words.findall(text)
 
 
@@ -372,7 +371,7 @@ def test_the_line_after_a_first_runs_summary_never_says_brain_page_or_section(tm
 
     with open_it(lay_out_workspace(tmp_path), Script({"things/curator": list(ADMITS)})) as workspace:
         out = run(workspace, choose=lambda pile: settled(pile, {r.id for r in pile.rows() if r.name == "Alder Works"}))
-    assert out is not None and out.after and out.after[0].startswith("1 more is waiting")
+    assert out is not None and out.after and out.after[0].startswith("1 proposed article is waiting for your review")
     assert not re.search(r"\b(brain|pages?|sections?|accounts?)\b", " ".join(out.after), re.IGNORECASE)
 
 

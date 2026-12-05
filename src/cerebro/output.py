@@ -14,6 +14,7 @@ Nothing here knows what a screen is about: it takes text and returns or prints t
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import select
@@ -367,15 +368,17 @@ class Mark(IntEnum):
     FAILED = 2
     WARNING = 3
     QUIET = 4
+    WAITING = 5  # waiting for the person
 
     def symbol(self, styled: bool) -> str:
         """The mark's glyph as a styled stream shows it, before its color, or its ASCII form."""
-        return ("•", "✓", "✗", "!", "·")[self] if styled else ("[..]", "[ok]", "[x]", "[!]", "[-]")[self]
+        glyphs = ("•", "✓", "✗", "!", "·", "→") if styled else ("[..]", "[ok]", "[x]", "[!]", "[-]", "[>]")
+        return glyphs[self]
 
     @property
     def style(self) -> str:
         """The named style the mark shows in."""
-        return ("key", "success", "failure", "strong_warning", "muted")[self]
+        return ("key", "success", "failure", "strong_warning", "muted", "key")[self]
 
 
 SPINNER: tuple[str, ...] = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
@@ -418,6 +421,48 @@ def command_in(message: str) -> str:
     return ""
 
 
+_TOKEN = re.compile(r" ([^\s,;:]+)")
+_STOPS = frozenset(["to", "again", "for", "or", "and", "then", "with", "in", "on", "at", "if", "once", "from", "is",
+                    "are", "the", "a", "an", "that", "which", "when", "so", "it", "them", "this"])
+
+
+def commands_at(line: str) -> list[tuple[int, int]]:
+    """Where each command of this program a line names stands, as spans: the program's name and one of its
+    commands, up to two words after it, and its flags, their values, its paths and its <placeholders>. A word such as
+    to, again or for, a word after a path or a flag, and a comma, semicolon or colon end it, and so does a full
+    stop."""
+    from .cli import main  # the program's commands, loaded by the time a line names one
+
+    spans = []
+    for found in re.finditer(rf"\b{NAME} ([a-z-]+)", line):
+        if found.group(1) not in main.commands:
+            continue
+        end, words, closed = found.end(), 1, False
+        while (token := _TOKEN.match(line, end)) is not None:
+            word = token.group(1).rstrip(".)")
+            if word.startswith(("-", "<")) or "/" in word or "=" in word:
+                closed = not word.startswith("-")  # a flag takes its value after it
+            elif closed or words == 3 or word in _STOPS or not re.fullmatch(r"[a-z0-9][a-z0-9_.@-]*", word):
+                break
+            else:
+                words += 1
+            end = token.start(1) + len(word)
+            if word != token.group(1):  # a full stop or a bracket after it ends the command
+                break
+        if words:
+            spans.append((found.start(), end))
+    return spans
+
+
+def accent_commands(paint: Callable[[str], str], line: str) -> str:
+    """`line` with each command of this program it names painted, as `p.key` paints a command to run."""
+    out, at = [], 0
+    for start, end in commands_at(line):
+        out += [line[at:start], paint(line[start:end])]
+        at = end
+    return "".join([*out, line[at:]])
+
+
 def _commands(st: Styles, s: str) -> str:
     """s with each command it names to run in the key style, and the dot before a command that ends it muted."""
     if not st.on or "\x1b" in s:
@@ -435,6 +480,17 @@ def _commands(st: Styles, s: str) -> str:
 
 
 # ---- the printer ---------------------------------------------------------------------------------------------------
+
+
+SYNC_ON, SYNC_OFF = "\x1b[?2026h", "\x1b[?2026l"  # a terminal shows what is written between them at once
+FRAME: list[Callable[[Sequence[str]], None]] = []  # ends the frame open on a screen apart, as `connect_screen.Apart`
+
+
+def end_frame(lines: Sequence[str] = ()) -> None:
+    """End the frame open on a screen apart, if one is, before a view or a live step draws: `lines` are the view's
+    first frame, drawn in its place."""
+    if FRAME:
+        FRAME[0](lines)
 
 
 @dataclass
@@ -699,19 +755,15 @@ class Printer:
     def step(self, label: str, level: int = 0) -> Step:
         """Start a step named label, indented by level steps of two spaces. It takes the live line over from any
         step still running there."""
-        return self._start(label, level, along=False)
-
-    def step_along(self, label: str) -> Step:
-        """Start a step beside the steps still running: each keeps a live row until it resolves."""
-        return self._start(label, 0, along=True)
-
-    def _start(self, label: str, level: int, along: bool) -> Step:
         step = Step(self, label, "  " * level)
         if not self.styled_out:
             return step
+        end_frame()
         with self._lock:
             unlive = self._unlive()
-            self._steps = [*self._steps, step] if along else [step]
+            self._steps = [step]
+            if not self._open:
+                hide_cursor(self.out)
             self._open = True
             self.out.write(unlive + self._live_text())
             self.out.flush()
@@ -742,6 +794,7 @@ class Printer:
         if not self._steps and self._open:
             self.out.write(self._unlive())
             self._open, self._drawn = False, []
+            show_cursor()
 
     # -- the last line
 
@@ -757,8 +810,8 @@ class Printer:
         """Count n warnings said above, so the command ends done with warnings and names none of them again."""
         self._state.above += n
 
-    def last_line(self, *, failed: bool = False, run: str = "") -> str:
-        """The command's last line: done and what's next, done with warnings and what to check, or failed and the
+    def last_line(self, *, failed: bool = False, run: str = "", done: str = "Done.") -> str:
+        """The command's last line: `done` and what's next, done with warnings and what to check, or failed and the
         one command to run. It is styled when stderr takes escape codes."""
         st = self.st if self.styled_err else Styles(None)
 
@@ -777,7 +830,7 @@ class Printer:
             if checks and (n := len(checks) - 1 + above) > 0:
                 check += st.paint("muted", f" (and {n} more above)")
             return state(Mark.WARNING, "Done with warnings.") + " " + st.paint("hint", "Check:") + " " + check
-        line = state(Mark.DONE, "Done.")
+        line = state(Mark.DONE, done)
         if self._state.next:
             nxt = " ".join(self._state.next.split("\n"))
             nxt = st.paint("key", nxt) if nxt.startswith(NAME + " ") else _commands(st, nxt)
@@ -838,6 +891,64 @@ def _loud_input(all_: bool = False) -> None:
         pass
 
 
+_HIDDEN: list[Any] = []  # while a live display draws: the stream its cursor is hidden on, how many draw, kept handlers
+
+
+def hide_cursor(stream: IO[str]) -> None:
+    """A live display starts: the terminal's cursor is hidden until the last one ends, or the command ends, whatever
+    way. At exit it comes back with the terminal's echo, and on SIGTERM, SIGHUP or SIGQUIT nothing else takes, before
+    the signal ends the command as it would."""
+    if _HIDDEN:
+        _HIDDEN[1] += 1
+        return
+    import signal
+
+    kept: dict[int, Any] = {}
+    with contextlib.suppress(ValueError):  # not the main thread, where no signal comes
+        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
+            if signal.getsignal(sig) == signal.SIG_DFL:
+                kept[sig] = signal.signal(sig, _cursor_then_end)
+    _HIDDEN[:] = [stream, 1, kept]
+    _cursor(stream, "\x1b[?25l")
+    if not getattr(hide_cursor, "registered", False):
+        import atexit
+
+        atexit.register(show_cursor, True)
+        hide_cursor.registered = True  # type: ignore[attr-defined]
+
+
+def show_cursor(all_: bool = False) -> None:
+    """A live display ended: the last one, or `all_`, shows the cursor again."""
+    if not _HIDDEN:
+        return
+    _HIDDEN[1] = 0 if all_ else _HIDDEN[1] - 1
+    if _HIDDEN[1] > 0:
+        return
+    import signal
+
+    stream, _, kept = _HIDDEN
+    _HIDDEN.clear()
+    with contextlib.suppress(ValueError):
+        for sig, handler in kept.items():
+            signal.signal(sig, handler)
+    _cursor(stream, "\x1b[?25h")
+
+
+def _cursor(stream: IO[str], code: str) -> None:
+    with contextlib.suppress(OSError, ValueError):  # the terminal is gone
+        stream.write(code)
+        stream.flush()
+
+
+def _cursor_then_end(signum: int, frame: Any) -> None:
+    import signal
+
+    _loud_input(True)
+    show_cursor(True)
+    signal.signal(signum, signal.SIG_DFL)
+    os.kill(os.getpid(), signum)
+
+
 class Step:
     """One piece of work a command shows while it runs. On a styled stdout it is a live line with a spinner and the
     time so far, redrawn every tenth of a second, and it resolves to a line with a mark and the time it took. Elsewhere
@@ -890,13 +1001,6 @@ class Step:
         """Put lines under the step as its sub-lines, in place of those it had."""
         with self.p._lock:
             self.subs = list(lines)
-            if self in self.p._steps:
-                self.p._redraw()
-
-    def relabel(self, label: str) -> None:
-        """Name the running step label from now on."""
-        with self.p._lock:
-            self.label = label
             if self in self.p._steps:
                 self.p._redraw()
 

@@ -183,9 +183,9 @@ def test_a_first_runs_live_steps_and_its_region_say_no_section_brain_or_page() -
               Progress("discover", "open", total=4)]
     events += [Progress("discover", "queue", f"{c}/curator", text=c) for c in ("parts", "things", "places", "kinds")]
     events += [Progress("discover", "start", "parts/curator", text="parts", why=REVIEWING),
-               Progress("discover", "end", "parts/curator", mark="done", text="2 articles to parts collection"),
+               Progress("discover", "end", "parts/curator", mark="done", text="proposed 2", cost="$0.0126"),
                Progress("discover", "start", "things/curator", text="things", why=ANSWERING),
-               Progress("discover", "end", "things/curator", mark="nothing"),
+               Progress("discover", "end", "things/curator", mark="done", text="proposed nothing"),
                Progress("discover", "end", "places/curator", mark="budget"),
                Progress("discover", "end", "kinds/curator", mark="failed", why="Discovery for kinds collection did not "
                         "finish: TimeoutError: no answer"),
@@ -202,10 +202,8 @@ def test_a_first_runs_live_steps_and_its_region_say_no_section_brain_or_page() -
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     drawn = strip_escapes(out.getvalue())
     for line in ("Listing sources", "Listed 3 records from 1 source",
-                 "Running discovery for kinds, parts, places and things collections.", "Queued for parts collection", "Reviewing sources for parts collection",
-                 "Answering what other curators proposed for things collection",
-                 "Proposed 2 articles", "Nothing new for things collection",
-                 "Budget reached for places collection", "Reviewed 2 proposals", "Recording 2 approvals",
+                 "Discovery", "parts/curator", "proposed 2", "proposed nothing", "did not finish",
+                 "Reviewed 2 proposals", "Recording 2 approvals",
                  "Approved 2 articles for 2 collections", "Distilling", "1 of 3 records • 1 with text • 2 facts"):
         assert line in drawn, line
     assert not words.search(drawn) and not WORDS.search(drawn)
@@ -635,9 +633,6 @@ NOT_ENGINE = {
 SALES_KEPT: dict[str, dict[str, str]] = {
     "cli.py": {
         "other accounts on this machine": "an operating system's account, not a sales one",
-    },
-    "guided.py": {
-        "accounts/fireworks/models/": "a provider's own path",
     },
     "connectors/__init__.py": {
         "from .salesforce import": "the Salesforce connector's module",
@@ -1166,18 +1161,19 @@ def test_the_first_runs_nothing_to_propose_row_and_its_build_line_say_no_section
     out = Tty()
     p = Printer(out, out, getenv={"TERM": "xterm-256color"}.get, dark=True, width=lambda: 100, tick=3600)
     screen = FirstRunScreen(p, ticking=False, height=lambda: 60)
+    screen(Progress("discover", "open", total=1))
     screen(Progress("discover", "start", "parts/curator", text="parts", why=REVIEWING))
-    screen(Progress("discover", "end", "parts/curator", mark="nothing"))
+    screen(Progress("discover", "end", "parts/curator", mark="nothing", text="proposed nothing"))
     drawn = strip_escapes(out.getvalue())
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
-    for line in ("Nothing new for parts collection", built_line(1, 0), built_line(12, 0), built_line(12, 3),
+    for line in ("[ok] parts/curator  proposed nothing  $0.0048  0m 34s", built_line(1, 0), built_line(12, 0),
+                 built_line(12, 3),
                  built_line(0, 1), f"skipped   accounts/acme: {UNREAD_YET}",
                  f"skipped   accounts/acme at 2026-11-18T09:00:00Z: {UNREAD_YET}",
                  f"stage     discover: {ANSWERING} accounts collection",
-                 "answered  1 proposal of other curators for accounts collection, by agents/accounts/curator.md",
                  "  resolves p_1 admit of accounts/acme, by people/curator, a context agent: Named on a call."):
         assert not words.search(line) and not WORDS.search(line), line
-    assert "Nothing new for parts collection" in drawn
+    assert "proposed nothing" in drawn
 
 
 def test_the_pending_mark_in_find_query_read_a_search_and_status_says_no_section_brain_or_page(tmp_path: Path) -> None:
@@ -1321,7 +1317,8 @@ def test_what_each_source_reads_the_preview_and_the_checks_ranges_say_no_section
     with Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction()) as workspace:
         listed = sources_check.check(workspace, "notes").lines()
     assert listed[0].startswith("listed    notes: ") and any("notes/.draft.md: a wildcard" in line for line in listed)
-    lines = [guided.PREVIEW, *guided.READY, sources_check.FACTS, sources_check.TRIED, sources_check.UNHELD, sources_check.REFUSED,
+    lines = [guided.PREVIEW, *guided.READY, guided.WRITING.format(app="Claude Code"), sources_check.FACTS,
+             sources_check.TRIED, sources_check.UNHELD, sources_check.REFUSED,
              *(reads_line("notes", reads) for reads in ({"floor": "all", "evidence": "all"},
                                                          {"evidence": "2026-09-01"},
                                                          {"floor": "2026-09-01", "evidence": "2025-11-30"})), *listed]
@@ -1402,13 +1399,12 @@ def test_what_a_workspace_on_a_plan_says_of_its_program_keys_cost_and_limit_says
     for line in lines:
         assert not WORDS.search(line) and not re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE), line
 
-def test_a_passs_last_line_and_the_first_runs_left_out_block_say_no_section_brain_or_page(
-        monkeypatch: Any, capsys: Any) -> None:
+def test_a_passs_last_line_and_what_the_curators_set_aside_say_no_section_brain_or_page(capsys: Any) -> None:
     import io
     from types import SimpleNamespace
 
-    from cerebro import cli, first_run_list
-    from cerebro.first_run import Listed, Pile, Row
+    from cerebro import cli
+    from cerebro.first_run import Listed, Pile, set_aside_line
     from cerebro.output import Printer
     from cerebro.runner import PassResult
 
@@ -1416,13 +1412,11 @@ def test_a_passs_last_line_and_the_first_runs_left_out_block_say_no_section_brai
     screen = SimpleNamespace(p=printer, broken="", close=lambda lines: set(), shown_keys=set)
     cli._print_end(screen, PassResult(warnings=["things/a: dropped one: it cites nothing"],
                                       failed={"things/b": "a model error"}), fails=False)
-    pile = Pile([Listed("things/curator", "things", [Row("p_1", "things/curator", "things", "Alder", "Named.")],
-                        said="Left out 2: 2 named once.")])
-    monkeypatch.setattr(first_run_list, "draw", lambda p: None)
-    cli._checklist(pile)
+    cli._print_set_aside({"things": [(2, "named once")]})
     cli._print(PassResult(lost={"things/a": 2}))
-    said = [printer.err.getvalue(), capsys.readouterr().out]
-    assert "Check: things/b failed (and 1 more above)" in said[0] and "What the curators left out:" in said[1]
+    said = [printer.err.getvalue(), capsys.readouterr().out,
+            set_aside_line(Pile([Listed("things/curator", "things", left_out=[(2, "named once")])]))]
+    assert "Check: things/b failed (and 1 more above)" in said[0] and "Set aside 2 potential articles" in said[1]
     assert "markup    things/a: dropped 2 spots that could not show" in said[1]
     assert not [line for line in said if re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE)], said
 

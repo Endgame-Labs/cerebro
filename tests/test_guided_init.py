@@ -13,6 +13,7 @@ import shutil
 import stat
 import sys
 import tomllib
+from collections import defaultdict
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -473,7 +474,7 @@ class Script:
 
 
 ENTER = object()  # Enter on the row the cursor opened on
-PICKS = guided.setups_menu(dict.fromkeys((p for titles in guided.SETUPS.values() for p in titles), (False, "")))[1]
+PICKS = ["" if row.inert else row.title for row in guided.setups_menu(defaultdict(lambda: (False, "")))[0].rows]
 
 
 def walk(root: Path, home: Path, answers: list[Any], claude: Claude | None = None,
@@ -550,19 +551,24 @@ def test_escape_or_input_that_ends_at_any_step_writes_nothing_and_the_first_run_
     assert (root / "settings.yaml").read_bytes() == files["settings.yaml"]
 
 
-@pytest.mark.parametrize("provider", [p for p in PICKS if p])
-def test_the_walks_one_step_for_every_job_writes_the_models_init_provider_writes(tmp_path: Path, provider: str) -> None:
-    def models(root: Path) -> list[str]:
-        lines = (root / "settings.yaml").read_text().splitlines()
-        return lines[lines.index("models:"):lines.index("models:") + 4]
+@pytest.mark.parametrize(("title", "provider"), [("Claude", "claude-code"), ("ChatGPT", "codex"), ("Fireworks", ""),
+                                               ("Fireworks + Typesafe", "fireworks"), ("Claude API", "anthropic"),
+                                               ("OpenAI API", "openai")])
+def test_the_walks_one_step_for_every_job_writes_the_models_init_provider_writes_and_opens_on_them_again(
+        tmp_path: Path, title: str, provider: str) -> None:
+    def models(root: Path) -> dict[str, ModelSpec]:
+        return read_models(yaml.safe_load((root / "settings.yaml").read_text()))
 
     other = "fireworks" if provider == "anthropic" else "anthropic"
     root, home = scaffold.init(tmp_path / "wiki", timezone="UTC", provider=other).root, tmp_path / "home"
-    w, screen, _ = walk(root, home, [PICKS.index(provider), ENTER])  # Enter on Done takes them
+    w, screen, _ = walk(root, home, [PICKS.index(title), ENTER, None])  # Enter on Done takes them; then again
     w.models()
     assert [head[0] for head, _ in screen.menus] == ["Model provider", "Model selection"]
     assert screen.opened[1][1] == len(screen.opened[1][0].rows)  # it opens on Done
-    assert models(root) == models(scaffold.init(tmp_path / "given", timezone="UTC", provider=provider).root)
+    given = models(scaffold.init(tmp_path / "given", timezone="UTC", provider=provider or "fireworks").root)
+    assert models(root) == (given if provider else {**given, "decision": ModelSpec("fireworks", "rune", "", "decision")})
+    w.models()
+    assert PICKS[screen.opened[2][1]] == title
 
 
 def test_each_jobs_model_list_opens_on_the_jobs_own_model_and_takes_its_effort(tmp_path: Path) -> None:
@@ -583,12 +589,23 @@ def test_each_jobs_model_list_opens_on_the_jobs_own_model_and_takes_its_effort(t
     assert read_models(yaml.safe_load((root / "settings.yaml").read_text()))["compilation"].effort == ""
 
 
+def test_extraction_and_decision_list_only_the_providers_small_models_and_compilation_lists_every_one() -> None:
+    def listed(provider: str, job: str) -> list[str]:
+        return [spec.model for spec in guided.model_menu(provider, job)[1]]
+
+    for provider in ("anthropic", "claude-code"):
+        assert listed(provider, "extraction") == listed(provider, "decision") == ["claude-haiku-5-5", "claude-haiku-4-5"]
+    assert listed("openai", "extraction") == listed("codex", "decision") == ["gpt-6-luna"]
+    assert listed("fireworks", "decision") == ["rune"]  # by the short name settings.yaml takes
+    assert {"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"} <= set(listed("claude-code", "compilation"))
+
+
 def test_the_decision_providers_list_typesafe_and_open_on_it(tmp_path: Path) -> None:
     root, home = new(tmp_path), tmp_path / "home"
     w, screen, _ = walk(root, home, [ENTER, 1, ENTER, ENTER, None])
     w.models()
     menu, at = screen.opened[2]
-    assert menu.head[0] == "Decision model provider" and menu.rows[at].title == "typesafe"
+    assert menu.head[0] == "Decision model provider" and menu.rows[at].title == "Typesafe"
     assert read_models(yaml.safe_load((root / "settings.yaml").read_text()))["decision"].provider == "typesafe"
 
 
@@ -617,8 +634,8 @@ def test_a_jobs_row_and_its_summary_are_marked_only_once_its_provider_can_take_c
         (tmp_path / name).chmod(0o755)
         monkeypatch.setenv(f"CEREBRO_{name.upper()}", str(tmp_path / name))
     root, home = new(tmp_path), tmp_path / "home"
-    w, screen, _ = walk(root, home, [ENTER, None, PICKS.index("claude-code"), 0, None, None,
-                                     PICKS.index("codex"), None])
+    w, screen, _ = walk(root, home, [ENTER, None, PICKS.index("Claude"), 0, None, None,
+                                     PICKS.index("ChatGPT"), None])
     w.screen = screen = Drawn(screen.answers)
     w.environ = {"FIREWORKS_API_KEY": "set"}
     for _ in range(3):
@@ -628,8 +645,8 @@ def test_a_jobs_row_and_its_summary_are_marked_only_once_its_provider_can_take_c
     assert [bool(row.mark) for row in first.rows] == [True, False, True]  # no Typesafe key yet
     assert all(row.mark for row in signed.rows) and not any(row.mark for row in unsigned.rows)
     summary = screen.printer.out.getvalue().split("Model selection\n")[1].splitlines()[:3]
-    assert summary == ["  [ok] Extraction: fireworks glm-5p3-flash", "       Decision: typesafe jev-1.13.0",
-                       "  [ok] Compilation: fireworks glm-5p3"]
+    assert summary == ["  [ok] Extraction: Fireworks glm-5p3-flash", "       Decision: Typesafe jev-1.13.0",
+                       "  [ok] Compilation: Fireworks glm-5p3"]
     assert sorted(asked.read_text().split()) == ["claude"] * 3 + ["codex"] * 3  # once a step, as it redraws
 
 
@@ -638,7 +655,7 @@ def test_the_one_steps_cursor_skips_its_group_labels() -> None:
 
     menu = Menu(guided.setups_menu(dict.fromkeys(PICKS, (True, "")))[0])
     seen = [menu.cursor] + [(menu.press(key), menu.cursor)[1] for key in (Key.UP, Key.DOWN, Key.DOWN, Key.UP)]
-    assert [PICKS[at] for at in seen] == ["claude-code", "claude-code", "codex", "fireworks", "codex"]
+    assert [PICKS[at] for at in seen] == ["Claude", "Claude", "ChatGPT", "Fireworks", "ChatGPT"]
 
 
 def test_the_one_step_says_where_each_setup_stands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -658,20 +675,20 @@ def test_the_one_step_says_where_each_setup_stands(tmp_path: Path, monkeypatch: 
         claude.with_name("codex").write_text("#!/bin/sh\nexit 1\n")
         claude.with_name("codex").chmod(0o755)
     assert shown[0] == [("Claude", "signed in", "[ok]"), ("ChatGPT", "not installed", "[x]"),
-                        ("Fireworks + Typesafe", "no Typesafe key", "[x]"), ("Claude API", "key set", "[ok]"),
-                        ("OpenAI API", "no key", "[x]")]
-    assert [row[1] for row in shown[1][1:3]] == ["not signed in", "keys set"]
-    assert [row[1] for row in shown[2][2:]] == ["no keys", "no key", "no key"]
+                        ("Fireworks", "key set", "[ok]"), ("Fireworks + Typesafe", "no Typesafe key", "[x]"),
+                        ("Claude API", "key set", "[ok]"), ("OpenAI API", "no key", "[x]")]
+    assert [row[1] for row in shown[1][1:4]] == ["not signed in", "key set", "keys set"]
+    assert [row[1] for row in shown[2][2:]] == ["no key", "no keys", "no key", "no key"]
 
 
 def test_a_rows_models_are_shown_then_written_only_on_done(tmp_path: Path) -> None:
     root, home = scaffold.init(tmp_path / "wiki", timezone="UTC", provider="codex").root, tmp_path / "home"
     scaffold.set_model(root, "compilation", ModelSpec("anthropic", "claude-sonnet-5-5", "", "compilation"))
     before = (root / "settings.yaml").read_text()
-    w, screen, _ = walk(root, home, [PICKS.index("anthropic"), None])  # another row, then Escape
+    w, screen, _ = walk(root, home, [PICKS.index("Claude API"), None])  # another row, then Escape
     w.models()
-    assert [row.state for row in screen.opened[1][0].rows] == ["anthropic claude-haiku-5-5"] * 2 + [
-        "anthropic claude-opus-5-5"]
+    assert [row.state for row in screen.opened[1][0].rows] == ["Claude API claude-haiku-5-5"] * 2 + [
+        "Claude API claude-opus-5-5"]
     assert (root / "settings.yaml").read_text() == before
 
 
@@ -715,6 +732,24 @@ def test_the_clients_step_runs_the_claude_a_plans_calls_run(tmp_path: Path, monk
     run = cli._claude()
     assert run is not None and run(["claude", "mcp", "get", "cerebro-wiki"])[0] == 0
     assert (tmp_path / "ran").read_text() == "mcp get cerebro-wiki\n"
+
+
+def test_init_that_starts_the_first_run_ends_with_the_first_runs_last_line_alone(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import click
+
+    from cerebro.output import Printer
+
+    root = new(tmp_path)
+    monkeypatch.setattr(cli, "_checked_workspace", lambda target: None)
+    monkeypatch.setattr(cli, "_client_home", lambda: tmp_path / "home")
+    monkeypatch.setattr(guided.Walk, "all", lambda w: (w.first_run(14), (w.checks, ""))[1])
+    monkeypatch.setattr(cli, "serve", click.Command("serve", params=[click.Option([f"--{n}"]) for n in (
+        "root", "once", "port", "host", "allowed", "under-init")], callback=lambda **_: click.echo("! Done with "
+                                                                                                    "warnings.", err=True)))
+    with click.Context(cli.init).scope():
+        cli._guided_init(root, Printer(plain=True), asking=False)
+    assert capsys.readouterr().err.splitlines()[-1:] == ["! Done with warnings."]  # no Done. of init's after it
 
 
 def test_with_its_keys_kept_and_nothing_to_read_the_first_run_says_so_and_waits(tmp_path: Path) -> None:

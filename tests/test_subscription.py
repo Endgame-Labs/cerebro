@@ -153,7 +153,7 @@ def test_a_failed_call_is_tried_again_and_only_a_plans_usage_limit_stops_its_pro
     with pytest.raises(PlanLimited, match="try again in 4 hours"):  # Codex says it in words alone
         ask(CODEX, "s", "p", run=limited, environ=programs, route=gateway.route("codex"), tried=told("extraction"))
     assert len(limited.calls) == 1 and told.spent == []  # refused, so not tried again and counted at nothing
-    with pytest.raises(CallRefused, match="Codex refused a call for the plan's limit"):
+    with pytest.raises(CallRefused, match="ChatGPT refused a call for the plan's limit"):
         gateway.check("codex")
 
 

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import atexit
+import contextlib
 import io
 import json
 import os
@@ -61,10 +62,10 @@ ANSWERS = [
     "Rowan Vale", "rowan@quillmoor.example", "", "",                   # you, the company and its domain by default
     "5", "5", "",                                                      # the budgets, and the time zone by default
     row("Fireworks + Typesafe"),                                       # models: Fireworks, then
-    row("Compilation"), row("anthropic"), row("claude-sonnet-5-5"), None,  # compilation on Anthropic
+    row("Compilation"), row("Claude API"), row("claude-sonnet-5-5"), None,  # compilation on Claude API
     row("Fireworks"), "ok-6666-7777-8888",                        # keys: Fireworks proven and kept,
-    row("Anthropic"), "bad-0000-1111-2222",                             # Anthropic's first key refused,
-    row("Anthropic"), "ok-3333-4444-5555", None,                  # its second kept; Typesafe's is in the env
+    row("Claude API"), "bad-0000-1111-2222",                             # the Claude API's first key refused,
+    row("Claude API"), "ok-3333-4444-5555", None,                  # its second kept; Typesafe's is in the env
     row("Claude Desktop"), row("Install for me"),                      # clients: Claude Desktop written,
     row("Codex"), None, None,                                          # Codex, held for another folder, left
     "",                                                                # the first run's preview days by default
@@ -107,6 +108,14 @@ class Recording:
 
     def styled(self, line: str, indent: str = "") -> None:
         self.shown.append(("styled", line))
+
+    @contextlib.contextmanager
+    def step_apart(self):
+        """The steps apart, as the terminal draws them: the lines they draw for the main screen follow their screens."""
+        at = len(self.shown)
+        yield
+        rest = self.shown[at:]
+        self.shown[at:] = [s for s in rest if s[0] != "styled"] + [s for s in rest if s[0] == "styled"]
 
     def summary(self, mark, line: str, hint: str = "") -> None:
         pass

@@ -78,4 +78,4 @@ When your budget is nearly spent, you are told, and only deciding acts still wor
 
 ## When you are done
 
-End your run with left_out, once, last: count what you left out, by reason, such as 2 named once and 1 already in the wiki. Write every reason in a few plain words, in a neutral voice with no first person. Give it an empty list when you left out nothing.
+End your run with left_out, once, last: count what you left out, by reason, such as 2 named once and 1 already in the wiki. Write every reason in a few plain words, in a neutral voice with no first person, saying what was left out, never what a later run does with it. Give it an empty list when you left out nothing.

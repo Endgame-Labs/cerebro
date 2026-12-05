@@ -865,9 +865,16 @@ class Cerebro:
         needed = {spec.provider: spec for spec in self._needs()}
         lacking = missing_keys(needed, lambda spec: self.model_key(spec)())
         names = [provider for provider, spec in needed.items() if spec.variable in lacking]
-        return (f"no key for {' and '.join(names)} is kept or set, so no fact is extracted: run "
+        return (f"{' and '.join(names)} API key{'s' if len(names) > 1 else ''} required: run "
                 f"{' and '.join(f'cerebro secrets set {name}' for name in names)}, or export {' and '.join(lacking)}"
                 if names else "")
+
+    def key_stops(self, variable: str) -> list[str]:
+        """The jobs a key not kept or set in `variable` stops, by the names a line about it says them."""
+        extraction = [self.models["extraction"], *self._needs()]
+        return [words for words, specs in (("fact extraction", extraction), ("grounding", [self.models["decision"]]),
+                                           ("article compilation", [self.models["compilation"]]))
+                if any(PROVIDERS.get(spec.provider) and spec.variable == variable for spec in specs)]
 
     def _compile_key(self, provider: str) -> str:
         """A model's key by its provider's name, for a compile or for the facts layer: the secrets store first, then
@@ -888,14 +895,25 @@ class Cerebro:
         self.mask.add(value)
         return value
 
+    @property
+    def keyless_decision(self) -> str:
+        """The notice of a decision model with no key, which a command that says the key's line already leaves out."""
+        spec = self.models["decision"]
+        return (f"models.decision has no key: {spec.key_name} is not in the secrets store and {spec.variable} is not "
+                "set, so grounding scores no sentence: set the key, or name another decision model")
+
+    def keyless_said(self, notices: list[str], keys: Collection[str]) -> list[str]:
+        """`notices`, less the decision model's notice of no key when `keys`, a line's names of the keys not kept or
+        set, name its key: that line says it already."""
+        said = self.models["decision"].variable in keys
+        return [line for line in notices if not (said and line == self.keyless_decision)]
+
     def _decider(self) -> Decider | None:
         """The decision model's client, built from settings and its key, or None with one notice that says why."""
         spec = self.models["decision"]
         key = self.model_key(spec)
         if not key():
-            self.notices.append(f"models.decision has no key: {spec.key_name} is not in the secrets store and "
-                                f"{spec.variable} is not set, so grounding scores no sentence: set the key, or name "
-                                "another decision model")
+            self.notices.append(self.keyless_decision)
             return None
         if PROVIDERS[spec.provider].decision_url:
             return HttpDecider(spec, key=key, route=self.gateway.route(spec.provider), mask=self.mask_quoted)

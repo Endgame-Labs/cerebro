@@ -308,6 +308,7 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
                     _retract(workspace, listed.connector.name, id, result)
             if lacking := workspace.keys_lacking():  # what the sources listed is listed again next pass
                 result.failed["extraction"] = lacking
+                result.notices = workspace.keyless_said(result.notices, lacking)
             else:
                 if workspace.lookup.extraction is not None:  # tells and app records first, then the sources' queue
                     _retry_told(workspace, result)

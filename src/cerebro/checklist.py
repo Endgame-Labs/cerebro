@@ -37,7 +37,7 @@ from textual.theme import Theme
 from textual.widget import Widget
 
 from cerebro.errors import CerebroError
-from cerebro.output import Printer, Styles, cut, is_terminal, visible_width
+from cerebro.output import FRAME, Printer, Styles, accent_commands, cut, end_frame, is_terminal, visible_width
 
 __all__ = [
     "DETAIL_INDENT",
@@ -400,7 +400,8 @@ class Model:
         rows above or below the view, and the foot pinned under it. A note's line may wrap; every other is cut."""
         draw = _Draw(styles)
         lst = self.list
-        head = [draw("title" if i == 0 else "muted", part) for i, h in enumerate(lst.head)
+        head = [draw("title", part) if i == 0 else draw("muted", accent_commands(lambda c: draw("key", c), part))
+                for i, h in enumerate(lst.head)
                 for part in (wrap_head(h, width) if i < 2 and width > 1 else [h])] + [""]
         foot = self._foot(draw, width)
 
@@ -617,7 +618,8 @@ class Menu:
         below it, a line for the rows out of view, the end row after a blank line, and the keys."""
         draw = _Draw(styles)
         lst = self.list
-        head = [draw("title" if i == 0 else "muted", part) for i, h in enumerate(lst.head)
+        head = [draw("title", part) if i == 0 else draw("muted", accent_commands(lambda c: draw("key", c), part))
+                for i, h in enumerate(lst.head)
                 for part in (wrap_head(h, width) if i < 2 and width > 1 else [h])] + [""]
         foot = ["", legend(styles, ("↑↓", "move"), ("⏎", lst.open), ("esc", lst.done))]
         end: list[str] = []
@@ -908,6 +910,7 @@ class _KeysView[T](Widget, can_focus=True):
     _KeysView { height: auto; }
     """
     BINDINGS: ClassVar[list[BindingType]] = _KEYS
+    KEEP = True  # on a screen apart its last frame stays when it ends, for the next frame to draw over
 
     def __init__(self, model: Any, styles: Styles | None = None, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -1016,6 +1019,7 @@ class FieldView(_KeysView[str], inherit_bindings=False):
 
     DEFAULT_CSS = "FieldView { height: auto; }"
     BINDINGS: ClassVar[list[BindingType]] = []  # every key is read in order in on_key: a binding would jump the queue
+    KEEP = False  # its line is written again with the answer once it ends
     _KEYS: ClassVar[dict[str, str]] = {"enter": "enter", "ctrl+j": "enter", "ctrl+m": "enter", "escape": "back",
                                        "ctrl+c": "cancel", "backspace": "erase", "ctrl+h": "erase", "ctrl+u": "kill"}
 
@@ -1127,6 +1131,21 @@ class _Reading:
         return data
 
 
+def _unechoed() -> list[Any] | None:
+    """Stdin's terminal with no echo and no line editing until the view reads its keys raw, and its modes as they
+    were; None off a terminal."""
+    try:
+        import termios
+
+        modes = termios.tcgetattr(sys.stdin.fileno())
+        quiet = list(modes)
+        quiet[3] &= ~(termios.ECHO | termios.ICANON)
+        termios.tcsetattr(sys.stdin.fileno(), termios.TCSANOW, quiet)
+    except (ImportError, OSError, ValueError, AttributeError):
+        return None
+    return modes
+
+
 class _InlineApp[T](App[T]):
     """An app that hosts one view inline, under the prompt, on the terminal's own colors."""
 
@@ -1185,17 +1204,28 @@ class _InlineApp[T](App[T]):
 
         driver_class.write = write  # type: ignore[method-assign]
 
-        kept = {}
-        with contextlib.suppress(ValueError):  # not the main thread, where no signal comes
-            for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
-                kept[sig] = signal.signal(sig, stop)
+        kept, typed = {}, None
         try:
+            with contextlib.suppress(ValueError):  # not the main thread, where no signal comes
+                for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
+                    kept[sig] = signal.signal(sig, stop)
+            if FRAME:  # on a screen apart, the view's first frame ends the one open, drawn over it in place
+                import shutil
+
+                typed = _unechoed()  # a key typed at the frame drawn before the view reads keys stays unseen
+                end_frame(self.view._render_lines(*shutil.get_terminal_size(), True))
+                kwargs["inline_no_clear"] = kwargs.get("inline_no_clear") or self.view.KEEP
             got = super().run(*args, **kwargs)
         finally:
             driver_class.write = driver_write  # type: ignore[method-assign]
             linux_inline_driver.os = os  # type: ignore[attr-defined]
             for sig, handler in kept.items():
                 signal.signal(sig, handler)
+            if typed is not None:
+                with contextlib.suppress(ImportError, OSError, ValueError, AttributeError):
+                    import termios
+
+                    termios.tcsetattr(sys.stdin.fileno(), termios.TCSANOW, typed)
         if caught:
             raise SystemExit({signal.SIGTERM: 130, signal.SIGHUP: 129}.get(caught[0], 128 + caught[0]))
         if self.return_code and self._exception is not None:
@@ -1239,12 +1269,12 @@ def _raw_keys(printer: Printer) -> None:
         raise NoRawKeys("the terminal cannot take raw keys: print the list with write_plain and ask on a plain line")
 
 
-def ask(checklist: Checklist, printer: Printer) -> list[bool] | None:
+def ask(checklist: Checklist, printer: Printer, keep: bool = True) -> list[bool] | None:
     """Show the list inline under the prompt and return every row's check once Enter is pressed, by its place in the
     rows, or None for Escape. It raises NoRawKeys off a terminal and when plain text was asked for. The list's last
-    frame stays on the screen."""
+    frame stays on the screen, unless not `keep`: then every line it drew is gone once it ends."""
     _raw_keys(printer)
-    return ChecklistApp(checklist, printer.st if printer.styled_out else None).run(inline=True, inline_no_clear=True)
+    return ChecklistApp(checklist, printer.st if printer.styled_out else None).run(inline=True, inline_no_clear=keep)
 
 
 def choose(menu: MenuList, printer: Printer, cursor: int = 0) -> int:

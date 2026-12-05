@@ -327,24 +327,28 @@ def specs() -> dict:
 
 def test_init_model_selection_is_a_lobby_with_its_done_row_and_legend() -> None:
     from cerebro import guided
+    from cerebro.models import ModelSpec
 
     lines = plain(Menu(guided.models_menu(specs(), ready={"fireworks", "typesafe"})).render(100, 30))
     assert lines == [
         "Model selection", "Choose a provider and model for each task.", "",
-        "> Extraction    [ok] fireworks glm-5p3-flash   extracts facts from source records",
-        "  Decision      [ok] typesafe jev-1.13.0       scores sentences and answers yes or no questions",
-        "  Compilation   [ok] fireworks glm-5p3         compiles facts into articles",
+        "> Extraction    [ok] Fireworks glm-5p3-flash   extracts facts from source records",
+        "  Decision      [ok] Typesafe jev-1.13.0       scores sentences and answers yes or no questions",
+        "  Compilation   [ok] Fireworks glm-5p3         compiles facts into articles",
         "", "  Done", "", "↑↓ move   ⏎ select   esc done"]
+    rune = {**specs(), "decision": ModelSpec("fireworks", "accounts/fireworks/routers/rune", "", "decision")}
+    assert guided.models_menu(rune).rows[1].state == "Fireworks rune"  # Rune by its short name, written either way
 
 
 def test_init_provider_and_model_pickers_have_a_done_row_that_goes_back_with_no_change() -> None:
     from cerebro import guided
     from cerebro.checklist import Key
+    from cerebro.models import PROVIDERS
 
     menu, providers = guided.providers_menu("compilation")
     lines = plain(Menu(menu).render(100, 30))
     assert lines[:3] == ["Compilation model provider", "The compilation model compiles facts into articles.", ""]
-    assert [line.strip("> ") for line in lines[3:3 + len(providers)]] == providers
+    assert [line.strip("> ") for line in lines[3:3 + len(providers)]] == [PROVIDERS[p].label for p in providers]
     assert lines[-4:] == ["", "  Done", "", "↑↓ move   ⏎ select   esc done"]
     picker = Menu(menu)
     for _ in providers:
@@ -412,6 +416,9 @@ class Drawn:
     def _count(self, line: str) -> None:
         pass
 
+    def _said(self, write: object, line: str) -> None:
+        write(line)  # type: ignore[operator]
+
     def echo(self, line: str) -> None:
         self.out.write(line + "\n")
 
@@ -456,8 +463,8 @@ def test_init_at_a_terminal_takes_its_questions_off_the_screen_draws_each_step_a
         tmp_path: Path) -> None:
     """The whole walk on a pseudo-terminal, every step passed over with Escape, an Enter typed ahead at the last
     question answering nothing: each question is asked on its line,
-    then taken off the screen where its summary takes its place; each step's lobby draws on the alternate screen and
-    is gone once it ends; the main screen ends with the summaries alone."""
+    then taken off the screen where its summary takes its place; the steps' lobbies draw on one alternate screen,
+    each frame over the last, gone once the last ends; the main screen ends with the summaries alone."""
     import os
 
     from test_output import on_a_pty
@@ -483,6 +490,9 @@ def test_init_at_a_terminal_takes_its_questions_off_the_screen_draws_each_step_a
     for title in ("Model provider", "Add keys for", "Pick one to connect", "MCP clients"):
         at = text.find(title)
         assert text.rfind("\x1b[?1049h", 0, at) > text.rfind("\x1b[?1049l", 0, at), title  # drawn apart
+    first = text.find("Model provider")
+    back = text.find("\x1b[?1049l", first)  # one screen apart for every step, each frame drawn over the last
+    assert first < text.find("MCP clients", first) < back and "\x1b[2J" not in text[first:back]
     end = strip_escapes(re.sub(r"\x1b\[\?1049h.*?\x1b\[\?1049l", "", text[created:], flags=re.DOTALL))  # main screen
     for line in ("Model selection", "✗ No model keys set", "✓ Connected 1 source: Local files",
                  "✗ No MCP clients installed", "Done with warnings."):
@@ -604,6 +614,46 @@ def test_a_signal_while_the_screen_is_apart_ends_the_command_with_the_main_scree
     assert signal.getsignal(signal.SIGTERM) == kept
 
 
+def test_a_frame_apart_erases_each_row_before_its_text_and_a_line_said_before_a_wait_ends_it(
+        capsys: pytest.CaptureFixture[str]) -> None:
+    from cerebro import cli
+    from cerebro.connect_screen import Apart
+
+    p = styled()
+    p.styled_err = True
+    apart = Apart(p)
+    apart.take()
+    p.err.write("x" * 80 + "\n")  # a row the text fills: an erase after it would take its last column on xterm
+    cli._said_before_a_wait("Opening your browser to sign in.")  # then the browser is waited for
+    drawn = p.err.getvalue()  # type: ignore[attr-defined]
+    assert "x" * 80 + "\n\x1b[K" in drawn and "\x1b[K\n" not in drawn
+    assert drawn.endswith("\x1b[J\x1b[?2026l")  # the old rows under it go, and the frame shows, for the wait
+    apart.leave()
+
+
+def test_a_command_that_exits_under_a_live_step_gives_the_cursor_back() -> None:
+    from test_output import on_a_pty
+
+    got = on_a_pty("from cerebro.output import Printer\nPrinter().step('Listing sources')\nraise SystemExit(1)\n",
+                   {"TERM": "xterm-256color", "COLORTERM": "truecolor"}, answer=b"\x1b]11;rgb:0000/0000/0000\x1b\\")
+    assert 0 < got.rfind(b"\x1b[?25l") < got.rfind(b"\x1b[?25h"), got[-200:]
+
+
+def test_on_a_screen_apart_a_menus_last_frame_stays_and_a_prompts_goes(monkeypatch: pytest.MonkeyPatch) -> None:
+    from textual.app import App
+
+    from cerebro import checklist, output
+    from cerebro.checklist import FieldAsk, FieldView, MenuApp, MenuList, MenuRow, _InlineApp
+
+    taken: list[object] = []
+    monkeypatch.setattr(App, "run", lambda self, *a, **k: taken.append(k.get("inline_no_clear")))
+    monkeypatch.setattr(checklist, "_unechoed", lambda: None)
+    for app in (MenuApp(MenuList([MenuRow("one")], ["Head"])), _InlineApp(FieldView(FieldAsk("Key", hidden=True)))):
+        output.FRAME[:] = [lambda lines: output.FRAME.clear()]
+        app.run(inline=True)
+    assert taken == [True, False]  # the menu's frame stays while the work it started runs
+
+
 def test_a_view_taller_than_the_screen_apart_is_drawn_on_the_main_screen_to_scroll_and_copy(
         monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     import os
@@ -692,9 +742,10 @@ def test_a_step_whose_terminal_goes_away_ends_the_command_at_once_with_no_hangup
         child.wait()
 
 
-def test_nothing_typed_while_a_step_runs_is_drawn_and_the_echo_comes_back_when_it_ends(tmp_path: Path) -> None:
-    """A key pasted again while the first is checked never shows: the terminal's echo is off while a live step runs,
-    and back once the step ends."""
+def test_nothing_typed_while_a_step_runs_is_drawn_and_the_echo_and_cursor_come_back_when_it_ends(
+        tmp_path: Path) -> None:
+    """A key pasted again while the first is checked never shows: the terminal's echo and cursor are off while a live
+    step runs, and back once the step ends, or once SIGTERM ends the command under one."""
     import fcntl
     import os
     import pty
@@ -708,7 +759,8 @@ def test_nothing_typed_while_a_step_runs_is_drawn_and_the_echo_comes_back_when_i
             "def seen(at):\n    s = termios.tcgetattr(0)[3] & termios.ECHO\n    sys.stdout.write(f'{at}:{bool(s)}\\n')\n"
             "    sys.stdout.flush()\n"
             "p = Printer()\nseen('before')\nstep = p.step('Verifying Gong connection')\nseen('during')\n"
-            "time.sleep(1.5)\nstep.done('Gong connection verified')\nseen('after')\n")
+            "time.sleep(1.5)\nstep.done('Gong connection verified')\nseen('after')\n"
+            "import signal\np.step('Listing sources')\nos.kill(os.getpid(), signal.SIGTERM)\ntime.sleep(5)\n")
     leader, follower = pty.openpty()
     fcntl.ioctl(follower, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
 
@@ -738,6 +790,8 @@ def test_nothing_typed_while_a_step_runs_is_drawn_and_the_echo_comes_back_when_i
     text = got.decode("utf-8", "replace")
     assert "before:True" in text and "during:False" in text and "after:True" in text, text
     assert "pasted-again" not in text  # never drawn
+    shown, hidden = text.find("\x1b[?25h", text.find("after:")), text.find("\x1b[?25l", text.find("after:"))
+    assert 0 < hidden < shown and child.returncode == -15  # the cursor back as SIGTERM ends it, by that signal
 
 
 # ---- wrapping, and init's own lines ---------------------------------------------------------------------------------
@@ -789,12 +843,12 @@ def test_the_model_screen_says_extraction_needs_the_facts_layers_model_when_no_r
 
     lines = plain(Menu(guided.models_menu(specs())).render(120, 30))
     at = next(i for i, line in enumerate(lines) if "Extraction" in line)
-    assert "Decision" in lines[at + 1] and sum("typesafe jev-1.13.0" in line for line in lines) == 1
+    assert "Decision" in lines[at + 1] and sum("Typesafe jev-1.13.0" in line for line in lines) == 1
     other = {**specs(), "decision": ModelSpec("typesafe", "jev-1.14.0", "", "decision")}
     lines = plain(Menu(guided.models_menu(other)).render(120, 30))
     at = next(i for i, line in enumerate(lines) if "Extraction" in line)
-    assert lines[at + 1].strip() == "and typesafe jev-1.13.0, which decides on the facts it finds"
-    assert "typesafe jev-1.14.0" in lines[at + 2]
+    assert lines[at + 1].strip() == "and Typesafe jev-1.13.0, which decides on the facts it finds"
+    assert "Typesafe jev-1.14.0" in lines[at + 2]
     rows = keys.key_rows(specs(), [], {})
     assert next(r for r in rows if r.provider == "typesafe").job_words() == "extraction and decision"
 
@@ -825,7 +879,7 @@ def test_inits_lines_with_flags_at_a_terminal_wrap_at_their_spaces_under_their_w
             "'--domain', 'quillmoor.example', "
             "'--template', 'gtm'], prog_name='cerebro')\n")
     env = {"HOME": str(tmp_path), "TMPDIR": os.environ.get("TMPDIR", "/tmp"), "TERM": "xterm-256color",
-           "XDG_CONFIG_HOME": str(tmp_path / "config"), "CEREBRO_SECRETS_STORE": "file", "NO_COLOR": "1",
+           "XDG_CONFIG_HOME": str(tmp_path / "config"), "CEREBRO_SECRETS_STORE": "file",
            "PYTHON_KEYRING_BACKEND": "keyring.backends.fail.Keyring"}
     rows = on_a_pty(code, env, seconds=30).decode().replace("\r\n", "\n").splitlines()
     keyed = [i for i, row in enumerate(rows) if row.startswith("key       ")]
