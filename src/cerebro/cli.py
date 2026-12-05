@@ -226,8 +226,25 @@ def _print_json(value: Any) -> None:
 
 def _echo(message: Any = "", err: bool = False, cap: int | None = LINE_CAP) -> None:
     """Print a line, with any control character in it, which a workspace's files may hold, shown as an escape. A line
-    that names a folder passes `cap=None`, and caps any part from a workspace's files itself."""
-    click.echo(shown(message, cap), err=err)
+    that names a folder passes `cap=None`, and caps any part from a workspace's files itself. At a terminal a
+    `label     words` line wraps at its spaces to the terminal's width under its words, a command to run kept whole;
+    off one, as a pipe or a log reads it, it stays one line."""
+    said = shown(message, cap)
+    label = re.match(r"[a-z]+ +(?=\S)", said)
+    if label is None or not (sys.stderr.isatty() if err else _terminal_out()):
+        click.echo(said, err=err)
+        return
+    import shutil
+
+    from .output import command_in, fold
+
+    lead, words = said[:label.end()], said[label.end():]
+    command = command_in(words)  # a command to run is never broken across rows, as code is not
+    if command:
+        words = words.replace(command, command.replace(" ", "\x00"), 1)
+    rows = [row.replace("\x00", " ") for row in fold(words, shutil.get_terminal_size().columns - 1 - len(lead))]
+    for n, row in enumerate(rows):
+        click.echo((" " * len(lead) if n else lead) + row, err=err)
 
 
 def _count(n: int, noun: str) -> str:
@@ -384,10 +401,12 @@ def _money(value: float | None, digits: int = 2) -> str:
     return f"${value:,.{digits}f}"
 
 
-def _key_line(variable: str) -> str:
+def _key_line(variable: str, stops: Sequence[str] = ()) -> str:
+    """A key not kept or set, with what it stops where the workspace's models say it."""
     provider = next((p.name for p in PROVIDERS.values() if p.variable == variable), variable)
-    return (f"{variable} is not set: keep the key in the workspace's secrets store with cerebro secrets set "
-            f"{provider}, or export {variable}=<your key> in the shell that runs cerebro")
+    return (f"{variable} is not set{', so ' + ' and '.join(stops) if stops else ''}: keep the key in the workspace's "
+            f"secrets store with cerebro secrets set {provider}, or export {variable}=<your key> in the shell that "
+            "runs cerebro")
 
 
 # -- the root: what every command takes ----------------------------------
@@ -735,7 +754,7 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
         from . import first_run
 
         for line in checks:  # the first run's last line ends the command, so what still waits of init's is said first
-            _labelled(f"check     {line}")
+            _echo(f"check     {line}")
         ran.append(True)
         with open_workspace(target) as workspace:
             first_run.begin(workspace, days)
@@ -838,36 +857,9 @@ def _created(printer: Any, done: Any) -> None:
             printer.line(row)
 
 
-def _labelled(line: str, cap: int | None = LINE_CAP) -> None:
-    """A `label     words` line of init's, wrapped at its spaces to the terminal's width under its words at a
-    terminal, so a word is never cut in two; off a terminal one line."""
-    from .output import fold
-
-    if not _terminal_out():
-        _echo(line, cap=cap)
-        return
-    import shutil
-
-    from .output import command_in
-
-    said = shown(line, cap)
-    label, words = said[:10], said[10:]
-    if not label.endswith(" ") or not words:  # no label of its own: the line as it is
-        click.echo(said)
-        return
-    command = command_in(words)  # a command to run is never broken across rows, as code is not
-    if command:
-        words = words.replace(command, command.replace(" ", "\x00"), 1)
-    rows = [row.replace("\x00", " ") for row in fold(words, shutil.get_terminal_size().columns - 1 - len(label))]
-    click.echo(label + rows[0])  # the label keeps its first word with it, a path among them
-    for row in rows[1:]:
-        click.echo(" " * len(label) + row)
-
-
 def _init_summary(done: Any, timezone: str | None) -> None:
     """What init made: the folder, whether it is trusted, what it wrote, its zone and anything to notice. At a
     terminal each line wraps at its spaces under its words, never mid-word; off one each is one line."""
-    _echo = _labelled  # the wrapping echo, under the name the lines below use
     _echo(f"workspace {done.root}", cap=None)
     if done.held:
         for line in done.held:
@@ -988,14 +980,14 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
             first_run.begin(workspace, days)
     _init_summary(done, timezone)
     if line := _public_mail(email, org, domains):
-        _labelled(f"check     {line}")
+        _echo(f"check     {line}")
     for name in done.missing_keys:
-        _labelled(f"key       {_key_line(name)}")
+        _echo(f"key       {_key_line(name)}")
     if PROVIDERS[provider].program:
         from .subscription import unready
 
         for line in unready([ModelSpec(provider, "")]):
-            _labelled(f"plan      {line}")
+            _echo(f"plan      {line}")
     entry = done.mcp
     command = " ".join(shell_path(word) for word in [entry["command"], *entry["args"]])
     _echo("mcp       add the workspace to an MCP client. For Claude Code:")
@@ -1006,11 +998,11 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
         _echo(f"            {line}", cap=None)
     where = "" if done.root == Path.cwd().resolve() else f" --workspace {shell_path(done.root)}"
     if template is None:
-        _labelled(f"next      write a first context agent: cerebro agents new <collection>/<name>{where}", cap=None)
-        _labelled("next      or start from the gtm template: cerebro init --template gtm <a new folder>")
+        _echo(f"next      write a first context agent: cerebro agents new <collection>/<name>{where}", cap=None)
+        _echo("next      or start from the gtm template: cerebro init --template gtm <a new folder>")
     else:
-        _labelled(f"next      put notes as .md files in local/, then cerebro serve --once{where}", cap=None)
-    _labelled(f"next      to read a source that needs a login, write sources/<name>.yaml, then cerebro connect <name>"
+        _echo(f"next      put notes as .md files in local/, then cerebro serve --once{where}", cap=None)
+    _echo(f"next      to read a source that needs a login, write sources/<name>.yaml, then cerebro connect <name>"
                f"{where}", cap=None)
 
 
@@ -1099,6 +1091,9 @@ def status(root: Path | None, as_json: bool) -> None:
         data |= {"ignored": ignored} if (ignored := first_run.ignored(workspace)) else {}
         if (reading := workspace.store.state(DISTILLING)) and not _gone(workspace, reading):  # its serve runs
             data["distilling"] = {k: v for k, v in reading.items() if k != "holder"}
+        stops = {name: workspace.key_stops(name) for name in data["missing_keys"]}
+        if workspace.models["decision"].variable in stops:  # the key's own line says what it stops
+            data["notices"] = [line for line in data["notices"] if line != workspace.keyless_decision]
         data = workspace.masked(data)
         zone, held_to, routes = zone_of(workspace.settings), workspace.ledger.caps, route_lines(workspace.settings)
         resets = workspace.ledger.day_ends(workspace.clock())
@@ -1217,7 +1212,7 @@ def status(root: Path | None, as_json: bool) -> None:
     _echo(f"spent      today {_money(spent['total'], digits)}: {', '.join(layers)}. Daily budgets reset at "
           f"{resets:%H:%M %Z}.")
     for name in data["missing_keys"]:
-        _echo(f"key        {_key_line(name)}")
+        _echo(f"key        {_key_line(name, stops[name])}")
     for own in data["agent_keys"]:
         _echo(f"key        agents/{own['agent']}.md runs on {own['provider']} {own['model']}, and no key for it is kept "
               f"or set: run cerebro secrets set {own['provider']}, or export {own['variable']}")

@@ -254,6 +254,26 @@ def test_a_key_kept_in_the_secrets_store_counts_and_with_the_extraction_key_gone
     assert "failed    extraction: no key for fireworks is kept or set, so no fact is extracted" in distilled
 
 
+def test_a_missing_decision_key_is_said_once_by_status_and_by_distill_with_every_job_it_stops(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CEREBRO_SECRETS_STORE", "file")
+    monkeypatch.setenv("FIREWORKS_API_KEY", "fw-test-key")
+    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
+    workspace = tmp_path / "workspace"
+    assert run("init", str(workspace), "--extraction-daily-usd", "5").exit_code == 0
+    settings = workspace / "settings.yaml"
+    settings.write_text(settings.read_text().replace("model: jev-1.13.0", "model: jev-1.14.0"))
+    (workspace / "local" / "kickoff.md").write_text(NOTE)
+    _on_factoid(monkeypatch)
+    for command, line in (("status", ("key        TYPESAFE_API_KEY is not set, so no fact is extracted and grounding "
+                                     "scores no sentence: keep the key")),
+                          ("distill", ("failed    extraction: no key for typesafe is kept or set, so no fact is "
+                                      "extracted and grounding scores no sentence: run cerebro secrets set typesafe"))):
+        said = run(command, "--workspace", str(workspace)).output
+        assert line in said and sum("TYPESAFE_API_KEY" in each for each in said.splitlines()) == 1, said
+        assert "models.decision has no key" not in said, said
+
+
 def test_init_says_a_key_set_blank_in_the_environment_is_not_set(tmp_path: Path,
                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
     from cerebro.models import DEFAULTS
@@ -898,3 +918,26 @@ def test_status_names_each_pending_article_on_a_line_of_its_own_up_to_five_and_c
     assert not lines[at + len(said)].startswith("           "), shown.output  # nothing more under it
     assert json.loads(run("status", "--json", "--workspace", str(tmp_path)).output)["pending"] == [
         f"things/t{n:02d}" for n in range(many)]
+
+
+LONG = ("notice     models.decision has no key: typesafe is not in the secrets store, so grounding scores no sentence: "
+        "run cerebro secrets set typesafe")
+
+
+def test_at_a_terminal_a_labelled_line_wraps_at_its_spaces_under_its_words_its_command_whole(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import os
+
+    monkeypatch.setattr(cli, "_terminal_out", lambda: True)
+    monkeypatch.setattr("shutil.get_terminal_size", lambda *a, **k: os.terminal_size((60, 24)))
+    cli._echo(LONG)
+    assert capsys.readouterr().out.splitlines() == ["notice     models.decision has no key: typesafe is not in",
+                                                    "           the secrets store, so grounding scores no",
+                                                    "           sentence: run cerebro secrets set typesafe"]
+
+
+def test_off_a_terminal_a_labelled_line_stays_one_line(monkeypatch: pytest.MonkeyPatch,
+                                                       capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(cli, "_terminal_out", lambda: False)
+    cli._echo(LONG)
+    assert capsys.readouterr().out == LONG + "\n"

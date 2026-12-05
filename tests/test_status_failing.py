@@ -380,8 +380,8 @@ def test_an_agents_own_key_already_named_by_a_job_is_not_named_twice(
                                "made-up-9 }\n", OWN_MODEL)
     result = status(monkeypatch, root, MemoryStore())
     assert [line for line in result.output.splitlines() if line.startswith("key        ")] == [
-        ("key        OPENAI_API_KEY is not set: keep the key in the workspace's secrets store with cerebro secrets set "
-         "openai, or export OPENAI_API_KEY=<your key> in the shell that runs cerebro")]
+        ("key        OPENAI_API_KEY is not set, so no article is compiled: keep the key in the workspace's secrets store "
+         "with cerebro secrets set openai, or export OPENAI_API_KEY=<your key> in the shell that runs cerebro")]
     assert result.output.splitlines()[-1] == CLOSING + "1 model key not set: see the key lines"
 
 
