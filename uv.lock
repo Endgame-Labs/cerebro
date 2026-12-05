@@ -65,6 +65,7 @@ dependencies = [
     { name = "click" },
     { name = "factoid" },
     { name = "httpx" },
+    { name = "jsonschema" },
     { name = "keyring" },
     { name = "markdown-it-py" },
     { name = "mcp" },
@@ -92,8 +93,9 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "click", specifier = "==8.5.1" },
-    { name = "factoid", specifier = "==0.1.36" },
+    { name = "factoid", specifier = "==0.1.37" },
     { name = "httpx", specifier = ">=0.28.1" },
+    { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "keyring", specifier = ">=25.7.0" },
     { name = "markdown-it-py", specifier = "==4.3.0" },
     { name = "mcp", specifier = "==2.3.0" },
@@ -541,7 +543,7 @@ wheels = [
 
 [[package]]
 name = "factoid"
-version = "0.1.36"
+version = "0.1.37"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -550,9 +552,9 @@ dependencies = [
     { name = "numpy" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/67/66/7f0eac0c488c15fa773744e94636edc75993a70618e48df735622e4bfcff/factoid-0.1.36.tar.gz", hash = "sha256:e737dcf11bc27e9f863110c391e5ba708196d385a96bd7f91dcbc872848a3452", size = 245018, upload-time = "2026-12-03T20:42:51.137Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/92/ef/342bc01b2b84b6aa48aac041433e542e3f90fc58be3c627d055339137795/factoid-0.1.37.tar.gz", hash = "sha256:5504a44b857fcabbf2e20f0a8175dbe74d2d24e774395653fbdc7ea605abb734", size = 251345, upload-time = "2026-12-05T17:00:05.696Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9d/46/d133990929d9bff090bc68fe1dd5219bbaaa06a379dcc2f5fa05f447d7d7/factoid-0.1.36-py3-none-any.whl", hash = "sha256:76fef9073aa831d4a5c291ddf5951c97a998ea07b6691ec8a6cc508ed4c77538", size = 181308, upload-time = "2026-12-03T20:42:49.725Z" },
+    { url = "https://files.pythonhosted.org/packages/de/6d/89596f7ec74e7bc25f11df5f994e7aa2ce24f99632f9982efee7ae859c2a/factoid-0.1.37-py3-none-any.whl", hash = "sha256:0c50d1571800d2c5589cdc86ce43cdde179e539902e64d1a3279d0c03b874034", size = 186370, upload-time = "2026-12-05T17:00:04.043Z" },
 ]
 
 [[package]]

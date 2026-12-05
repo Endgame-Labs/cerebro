@@ -161,8 +161,9 @@ def agent_surface(lookup: Lookup, caller: Caller, seen: list[Fact | Article] | N
     def query(source: str, filters: dict[str, Any] | None = None, limit: int = 50) -> dict[str, Any]:
         """Search or filter the articles of a collection, the facts, or a log, by their fields. On facts, about names
         what they are about: an article's path, a list or a glob of paths, or keys such as {"project": "Atlas"}, and
-        source one source or a list. matching ranks what the filters keep by what it discusses, best first, and
-        drops nothing. A fact or an article it returns may be cited by its id, as evidence is."""
+        source one source or a list. latest: false on facts also gives what earlier saves said and the facts a later
+        fact retired, each marked. matching ranks what the filters keep by what it discusses, best first, and drops
+        nothing. A fact or an article it returns may be cited by its id, as evidence is."""
         filters = dict(filters or {})
         matching = filters.pop("matching", None)
         result = lookup.query(caller, source, filters, matching=None if matching is None else str(matching),

@@ -21,6 +21,8 @@ Your opening holds your evidence and, when they hold anything:
 
 Your evidence shows the facts only of the records Cerebro reads: what each source reads unasked, and what agents' evidence lines reach. Find the others with fetch, where your file says, and give an article the keys of what it is about.
 
+When your evidence holds history, each fact marked as an earlier save or as superseded, ended or corrected says only what held before: never admit or keep an article on history alone.
+
 On a scheduled run or one asked for by hand, work through your whole file. On a change wake, weigh what is new. When only an accepted proposal woke you, carry it out, and weigh only what is new. Then tend what you keep.
 
 ## Carrying out what a caller accepted
