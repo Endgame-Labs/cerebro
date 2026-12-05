@@ -123,7 +123,7 @@ UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 SETTINGS_KEYS: dict[str, Any] = {
     "id": None, "port": None, "timezone": None, "schedule": dict.fromkeys(SCHEDULE_KEYS),
     "compile": {"concurrency": None}, "serve": dict.fromkeys(("host", "port", "interval", *SERVE_LIMITS)),
-    "min_grounding": None, "collections": {"*": {"description": None}},  # "*" is any collection's name
+    "min_grounding": None, "collections": None,  # read by nothing, and named in a notice to delete it
 }
 
 
@@ -840,7 +840,7 @@ LATER = ("sources", "settle")  # schedule keys whose list or map is refused afte
 DUPLICATE_CHECKED = {(), ("id",), ("port",), ("schedule",), *(("schedule", key) for key in ("sources", "settle")),
            ("models",), *(("models", job) for job in JOBS), ("budget",), ("compile",),
            *(("models", job, part) for job in JOBS for part in ("provider", "model", "effort"))}
-OWN = ("store", "serve", "search", "collections", "providers")  # blocks refused for a key twice at any depth
+OWN = ("store", "serve", "search", "providers")  # blocks refused for a key twice at any depth
 
 
 def check_settings(settings: dict[str, Any], lines: dict[tuple[Any, ...], int] | None = None, *,
@@ -1023,17 +1023,6 @@ def _serve(settings: dict[str, Any]) -> None:
         raise WorkspaceError(str(error)) from None
 
 
-def _collections(settings: dict[str, Any]) -> None:
-    raw = settings.get("collections")
-    if raw is not None and not isinstance(raw, dict):
-        raise WorkspaceError("settings.yaml collections is not a map: write collections: then a line such as "
-                             "things: { description: What the team tracks. }")
-    for name, value in (raw or {}).items():
-        if not isinstance(value, dict) or not isinstance(value.get("description", ""), str) or set(value) - {"description"}:
-            raise WorkspaceError(f"settings.yaml collections.{name} takes description alone: write "
-                                 f"{name}: {{ description: <one line> }}")
-
-
 def _port(settings: dict[str, Any]) -> None:
     port = settings.get("port")
     if port is not None and (isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535):
@@ -1061,7 +1050,7 @@ def _store(settings: dict[str, Any]) -> None:
 # The check of each top-level key's value. A store's own keys are checked when it opens, by its class.
 CHECKS: dict[str, Callable[[dict[str, Any]], object]] = {
     "models": read_models, "budget": _budget, "schedule": _schedule, "timezone": zone_of, "search": _search,
-    "compile": _compile, "serve": _serve, "collections": _collections, "port": _port, "id": _id,
+    "compile": _compile, "serve": _serve, "port": _port, "id": _id,
     "store": _store, "providers": read_providers, "min_grounding": min_grounding,
 }
 
@@ -1143,6 +1132,8 @@ def load(root: Path | None = None, *, trusted: bool | None = None) -> Project:
     agents, refused = load_agents(found / "agents")
     functions, apps = _extensions(found)
     notices = agent_notices(agents)
+    if "collections" in settings:
+        notices.insert(0, f"settings.yaml: the {_shown('collections')} key can be deleted")
     return Project(root=found, settings=settings, agents=agents, refused=refused, notices=notices,
                    extensions=functions, apps=apps, models=read_models(settings), caps=read_caps(settings),
                    zone=zone_of(settings), kinds=load_kinds(found))

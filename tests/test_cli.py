@@ -690,7 +690,7 @@ def test_a_workspaces_own_text_prints_with_its_control_characters_shown_and_its_
     printed = [CliRunner().invoke(main, [*command, "--workspace", str(root)]).output
                for command in (["status"], ["serve", "--once"])]
     printed.append(CliRunner().invoke(main, ["trust", str(root)]).output)
-    (root / "settings.yaml").write_text(json.dumps({"collections": {payload: {"description": "x", "other": 1}}}))
+    (root / "settings.yaml").write_text(json.dumps({payload: 1}))
     printed.append(CliRunner().invoke(main, ["trust", str(root)]).output)
     printed += [CliRunner().invoke(main, [*command, "--workspace", str(root)]).output
                 for command in (["status"], ["agents", "list"])]
