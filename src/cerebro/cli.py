@@ -601,16 +601,16 @@ def _not_a_zone(name: str) -> str:
             "Europe/Berlin or UTC")
 
 
-def _budget_and_zone(extraction_usd: float | None, compilation_usd: float | None, no_cap: bool, timezone: str | None,
-                     local: str | None, screen: Any) -> tuple[float | None, float | None, str | None]:
-    """Each job's daily budget and the time zone, asked on `screen`'s lines at a terminal where no option gave them.
+def _budget_and_zone(local: str | None, screen: Any) -> tuple[float | None, float | None, str | None]:
+    """Each job's daily budget and the time zone, asked on `screen`'s lines at a terminal where no option answers one.
     Once the input has ended, as with Ctrl-D, nothing more is asked and each takes its default;
     Ctrl-C ends init with 130, as at every line of the walk."""
     from .budget import BudgetError, read_caps
 
-    caps = [extraction_usd, compilation_usd]
+    caps: list[float | None] = [None, None]
+    timezone: str | None = None
     for n, (layer, job) in enumerate(scaffold.CAPPED):
-        while caps[n] is None and not no_cap:
+        while caps[n] is None:
             said = None if getattr(screen, "ended", False) else screen.text(f"Daily budget in dollars for {job}",
                                                                             default=f"{float(DAILY_USD)}")
             if said is None:
@@ -698,7 +698,7 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
         target = scaffold.check_init(target, template=template)
         you = guided.ask_you(screen)
         local = clock.local_zone()
-        extraction_usd, compilation_usd, timezone = _budget_and_zone(None, None, False, None, local, screen)
+        extraction_usd, compilation_usd, timezone = _budget_and_zone(local, screen)
         done = scaffold.init(target, template=template, extraction_usd=extraction_usd,
                              compilation_usd=compilation_usd, timezone=timezone or local,
                              environ=os.environ, command=_own_command(), name=you.name,
@@ -958,15 +958,14 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
     if days is not None and not scaffold.has_curator(template):
         raise click.ClickException("--preview-days sets the days a first run previews, and only a workspace with a "
                                    "curator has a first run: add --template gtm, or drop --preview-days")
-    if _asking():
+    if _asking() and not _answered(click.get_current_context()):
         from . import guided
 
-        # one question at a time, on a plain line, for what no flag gave
+        # one question at a time, on a plain line
         screen = guided.TerminalScreen(None, _echo)
-        you = guided.ask_you(screen, guided.You(your_name, email, org, domains))
+        you = guided.ask_you(screen)
         your_name, email, org, domains = you.name, you.email, you.org, you.domains
-        extraction_usd, compilation_usd, timezone = _budget_and_zone(extraction_usd, compilation_usd, no_cap, timezone,
-                                                                     local, screen)
+        extraction_usd, compilation_usd, timezone = _budget_and_zone(local, screen)
     timezone = timezone or local
     caps = [None if no_cap else DAILY_USD if usd is None else usd for usd in (extraction_usd, compilation_usd)]
     done = scaffold.init(target, template=template, extraction_usd=caps[0], compilation_usd=caps[1],
