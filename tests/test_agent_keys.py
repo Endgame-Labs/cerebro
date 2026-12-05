@@ -157,7 +157,7 @@ REFUSED = [
     ("reports/a.md", "rendered:\n  Contents: { kind: collections, stile: headings }\n",
      "line 3: rendered: Contents takes kind, style, show and place, not stile"),
     ("reports/a.md", "evidence:\n  - facts:\n      window: last_90_days\n      articles: this\n",
-     "line 5: evidence 1, facts takes about, source, window, matching, classes, latest, not articles"),
+     "line 5: evidence 1, facts takes about, source, window, matching, classes, not articles"),
     ("reports/a.md", "evidence:\n  - sql:\n      source: warehouse\n      query: select 1\n      host: db.example\n",
      "line 6: evidence 1, sql: it names host"),
     ("reports/a.md", "evidence:\n  - script:\n      run: scripts/a.sh\n      args: [1]\n",

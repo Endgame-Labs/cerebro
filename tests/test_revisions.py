@@ -1,6 +1,6 @@
 """Earlier saves of a record and retired facts: the facts a revision gave and the next one no longer does read as the
 facts layer's `replaced`, and those a later fact superseded, ended or corrected as that status, out of every read
-unless a query of facts says `latest: false`, and an article cites them only as history."""
+but a facts line, which reads them after the facts that stand, and a query of facts that says `latest: false`."""
 
 from __future__ import annotations
 
@@ -130,7 +130,7 @@ def workspace_with_a_note(root: Path, run: ScriptedRun | None = None) -> tuple[C
     (root / "agents" / "knowledge").mkdir(parents=True, exist_ok=True)
     (root / "settings.yaml").write_text("schedule: { articles: 0 }\n")  # a changed article is rewritten at once
     (root / "agents" / "knowledge" / "discounts.md").write_text(
-        "---\nevidence:\n  - facts: { about: this }\n  - facts: { about: this, latest: false }\n"
+        "---\nevidence:\n  - facts: { about: this }\n"
         "heartbeat: [change]\n---\n\n# Output\n\n## Current\n\n## Versions\n")
     notes = FakeConnector("local", [V1])
     store = MemoryStore()
@@ -179,7 +179,7 @@ def write_both(prompt: str) -> dict[str, str]:
                         f"| 2026-09-01 | current [^{old.group(1)}] |"}
 
 
-def test_a_line_with_latest_false_reads_earlier_saves_and_retired_facts_each_marked_and_a_line_without_reads_neither(
+def test_a_facts_line_reads_earlier_saves_and_retired_facts_after_the_facts_that_stand_each_marked(
         tmp_path: Path) -> None:
     seen: list[str] = []
     workspace, notes = workspace_with_a_note(tmp_path, ScriptedRun(lambda p: seen.append(p) or write_both(p),
@@ -189,11 +189,12 @@ def test_a_line_with_latest_false_reads_earlier_saves_and_retired_facts_each_mar
     notes.add(V2)
     notes.add(MAST_DONE)
     workspace.run_once()
-    plain, every = seen[-1].split("Facts, about this, every revision of each record and every retired fact")
-    assert "The phase of Mast is done." in plain and "draft" not in plain and "10%" not in plain
-    assert "an earlier save, stated on Sep 1, 2026, replaced on Nov 10, 2026 by a later save of " + DOC in every
+    lines = [line for line in seen[-1].split("## Facts, about this")[1].splitlines() if line.startswith("- [^")]
+    assert ["draft" in line or "10%" in line for line in lines] == [False] * 4 + [True] * 2
+    history = "".join(lines[4:])
+    assert "an earlier save, stated on Sep 1, 2026, replaced on Nov 10, 2026 by a later save of " + DOC in history
     assert re.search(r"The phase of Mast is draft\..*\[superseded by \[\^f[a-z]*_[0-9a-z]+\] The phase of Mast is "
-                     r"done\.", every)
+                     r"done\.", history)
 
 
 def test_latest_false_reaches_an_outside_agent_over_mcp_and_the_json_api_alike(tmp_path: Path) -> None:
