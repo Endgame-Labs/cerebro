@@ -139,7 +139,8 @@ class Fact:
     save of its record gave and a later one no longer does, or `retracted`. A replaced fact carries `replaced_at`, the
     time of the save that replaced it, or when that save was taken in if it gives no time, and `taken_back` when no
     save replaced it, as its record was taken back at its source. A contradicted fact carries
-    `disputed_by`, the standing facts the facts layer pairs with it as contradicting it, each without its own.
+    `disputed_by`, the standing facts the facts layer pairs with it as contradicting it, each without its own. A
+    superseded, ended or corrected fact carries `retired_by`, the facts that retired it, where the facts layer says.
     `field` is the field a `field_value` fact states, by its name in the record, and empty for any other fact.
     """
 
@@ -153,6 +154,7 @@ class Fact:
     quotes: list[Quote] = field(default_factory=list)
     mentions: list[Mention] = field(default_factory=list)
     disputed_by: list[Fact] = field(default_factory=list)
+    retired_by: list[Fact] = field(default_factory=list)
     status: str = "current"
     replaced_at: str = ""
     taken_back: bool = False
@@ -216,8 +218,9 @@ class Extraction:
         gives it, that meet every filter given. `since` keeps facts last said at or after it. `keys` keeps the facts
         that carry any of these keys, by name and value: those that name what a key names, and those whose record
         carries it. Facts asked for by `ids` come whatever their status. With `latest` false, the `replaced` facts of
-        each record's earlier saves come too, where the layer keeps them, and with None every status does. A fact of
-        a read under way, or of one that did not finish, never stood, and comes only by its id."""
+        each record's earlier saves come too, where the layer keeps them, and those a later fact retired, as `RETIRED`
+        names them, and with None every status does. A fact of a read under way, or of one that did not finish, never
+        stood, and comes only by its id."""
         raise NotImplementedError
 
     def counts(self) -> Counter[tuple[str, str, str, str]]:
@@ -279,6 +282,8 @@ def _meets(fact: Fact, source: str | None, record: str | None, since: str | None
 LIVE = ("current", "contradicted")
 #: Factoid's status of a fact an earlier save of its record gave and a later save no longer states.
 REPLACED = "replaced"
+#: Factoid's statuses of a fact a later fact retired, each with the relation Factoid keeps from that later fact.
+RETIRED = {"superseded": "supersedes", "ended": "ends", "corrected": "corrects"}
 #: Why Factoid replaced a fact whose record was taken back, as `withdraw` tells it and a read finds it again.
 _TAKEN_BACK = "its record was taken back"
 #: How Factoid's reason ends for the facts it replaced because their ingest did not finish, which never stood.
@@ -308,7 +313,7 @@ def stated_on(at: str) -> str:
 
 def statuses(latest: bool | None) -> tuple[str, ...] | None:
     """The statuses a read with this `latest` keeps, as `Extraction.facts` takes it: None for every status."""
-    return None if latest is None else LIVE if latest else (*LIVE, REPLACED)
+    return None if latest is None else LIVE if latest else (*LIVE, REPLACED, *RETIRED)
 
 
 def said_last(fact: Fact) -> str:
@@ -1394,8 +1399,16 @@ class FactoidExtraction(Extraction):
 
     def _read(self, app: Any, fact: Any) -> Fact:
         """A Factoid fact as Cerebro's, and a replaced one with when it was replaced, as Factoid's `fact.replaced`
-        event tells it: the replacing save's own time, or when its documents were withdrawn."""
+        event tells it: the replacing save's own time, or when its documents were withdrawn. A retired one comes with
+        the facts that retired it, as Factoid relates them, each with its own status, leaving out one a person
+        retracted, since Factoid undid what it did."""
         read = _fact(fact, self._origin, self._kind(app, fact))
+        if fact.status in RETIRED:
+            by = [r["fact_id"] for r in app.store.relations(fact.id)
+                  if r["other_id"] == fact.id and r["relation"] == RETIRED[fact.status]]
+            return replace(read, retired_by=[_fact(f, self._origin, self._kind(app, f)) for f in
+                                             (app.load_fact(id) for id in dict.fromkeys(by))
+                                             if f is not None and f.status != "retracted"])
         if fact.status == "contradicted":  # the other side of each contradiction Factoid paired it in
             pairs = [r["other_id"] if r["fact_id"] == fact.id else r["fact_id"] for r in app.store.relations(fact.id)
                      if r["relation"] == "contradicts"]

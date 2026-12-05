@@ -83,7 +83,7 @@ Each line under `evidence:` gathers one thing, in order. The agent cites what it
 
 | Line | What it gathers |
 |---|---|
-| `- facts: { about: this, window: last_90_days }` | Facts. `about` says what they are about, `source` which sources they come from, `window` how far back they reach, `matching` ranks them by what they discuss, `classes` keeps some kinds, and `latest: false` adds what a record's earlier saves gave |
+| `- facts: { about: this, window: last_90_days }` | Facts. `about` says what they are about, `source` which sources they come from, `window` how far back they reach, `matching` ranks them by what they discuss, `classes` keeps some kinds, and `latest: false` adds the facts that no longer stand |
 | `- query: { from: facts, about: this, window: last_30_days }` | What a `query` returns, as [MCP](mcp.md#query) describes it |
 | `- articles: [projects/atlas]` | Other articles, whole. A collection's name reads all of it. |
 | `- files: [workspace.md]` | Files from the workspace, whole |
@@ -142,7 +142,14 @@ rendered:
 
 With no `about:`, a line reads every fact of its sources. In any other value, `this` means the article being written, as in `linked: this`, and `this.<field>` the articles a field of it names.
 
-A time range such as `last_30_days`, `next_14_days`, `last_12_weeks` or `this_quarter` works in `window:` on facts, and on any date field your articles have. A facts line with no `window:` reaches each source's `default_window:`. Each kind has its own, such as all time for files and the last 90 days for most services, and [Sources](sources.md#common-settings) lists them. A line that names a window reads that far for itself alone, and `window: all` reads every fact.
+A time range such as `last_30_days`, `next_14_days`, `last_12_weeks` or `this_quarter` works in `window:` on facts, and on any date field your articles have. A facts line with no `window:` reaches each source's `default_window:`. Each kind has its own, such as all time for files and the last 90 days for most services, and [Sources](sources.md#common-settings) lists them. A line that names a window reads that far for itself alone, and `window: all` reads every fact that stands, whatever its date.
+
+A facts line reads only the facts that stand. Add `latest: false` to read what changed as well: what a record's earlier saves gave, and each fact a later one superseded, ended or corrected. Each comes marked, as `[an earlier save, ...]` or `[superseded by [^fact_...] ...]`, so the agent can tell an old value from the one that holds now.
+
+```yaml
+evidence:
+  - facts: { about: this, window: all, latest: false }
+```
 
 `matching:` ranks what a line gives by what it discusses, best match first, as `- facts: { about: this, matching: "pricing" }`. It drops nothing: what the search does not find comes after.
 

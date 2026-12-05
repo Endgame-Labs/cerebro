@@ -49,7 +49,8 @@ def article_text(article: Article) -> str:
 def _fact(fact: Fact, stale: dict[str, str], quote: bool = True, own: dict[str, str] | None = None) -> dict[str, Any]:
     return {"id": fact.id, "text": fact.text, "kind": fact.kind if fact.kind != PLAIN_KIND else None,
             OWN_SIDE: (own or {}).get(fact.id), "at": fact.at, "source": fact.source, "record": fact.record,
-            "quote": quote_named(fact) if quote else None, "status": fact.status, "out_of_date": stale.get(fact.id),
+            "quote": quote_named(fact) if quote else None, "status": fact.status,
+            "retired_by": [o.id for o in fact.retired_by], "out_of_date": stale.get(fact.id),
             **({"replaced_at": fact.replaced_at} if fact.status == REPLACED else {})}
 
 

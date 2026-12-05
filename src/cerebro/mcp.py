@@ -554,7 +554,7 @@ def _fact_line(fact: Fact) -> str:
     quote = (f' "{said}"' if said and said != fact.text else "") if own else f" {said}"
     return f"- {fact.id} [{fact.at}, {fact.record}] {fact.text}{quote}" + (
         "" if fact.status == "current" else f" [{earlier_save(fact)}]" if fact.status == REPLACED
-        else f" [{fact.status}]")
+        else f" [{fact.status}{' by ' + ', '.join(o.id for o in fact.retired_by) if fact.retired_by else ''}]")
 
 
 def _found_fact(fact: Fact) -> str:
