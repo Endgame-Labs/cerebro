@@ -37,7 +37,6 @@ def _refused(tmp_path: Path, text: str) -> str:
     ("budget: {dialy_usd: 5}\n", 'settings.yaml: line 1: unknown key "dialy_usd": delete it, or fix its spelling'),
     (MODELS.replace("effort: low", "efort: low"), 'settings.yaml: line 2: unknown key "efort": delete it, or fix its spelling'),
     ("serve:\n  host: 127.0.0.1\n  intreval: 60\n", 'settings.yaml: line 3: unknown key "intreval": delete it, or fix its spelling'),
-    ("collections:\n  things:\n    descripton: x\n", 'settings.yaml: line 3: unknown key "descripton": delete it, or fix its spelling'),
     ("store:\n  paht: x.db\n", 'settings.yaml: line 2: unknown key "paht": delete it, or fix its spelling'),
     ("store:\n  class: sqlite\n  path: x.db\n  shards: 2\n", 'settings.yaml: line 4: unknown key "shards": delete it, or fix its spelling'),
     ("id: w-1\nfacts:\n  revisions_kept: 3\n", 'settings.yaml: line 2: unknown key "facts": delete it, or fix its spelling'),
@@ -71,8 +70,6 @@ def test_a_store_of_another_class_takes_the_keys_its_class_takes(tmp_path: Path)
     ("compile:\n  concurrency: lots\n", ("settings.yaml: line 2: compile.concurrency is 'lots': write a whole number "
                                         "from 1 to 64")),
     ("search:\n  rerank: yes please\n", "settings.yaml: line 2: search.rerank is 'yes please': write true or false"),
-    ("collections:\n  things: What we keep.\n", ("settings.yaml: line 2: collections.things takes description alone: "
-                                                "write things: { description: <one line> }")),
     ("id: [a]\n", "settings.yaml: line 1: id is ['a']: write the id cerebro init wrote, a word such as notes-wiki-36fe74"),
     (MODELS.replace("effort: low", "effort: extreme"),
      ("settings.yaml: line 2: models.extraction.effort is 'extreme': use none, low, medium, high, xhigh, max, or "
@@ -85,6 +82,13 @@ def test_a_value_of_the_wrong_kind_names_its_line_and_its_key(tmp_path: Path, te
 @pytest.mark.parametrize("zero", ["0", "0m", "0s", "00h", "0d"])
 def test_zero_with_or_without_a_unit_turns_the_articles_cooldown_off(zero: str) -> None:
     assert read_schedule({"schedule": {"articles": zero, "settle": zero}}).articles == timedelta(0)
+
+
+def test_collections_in_settings_is_ignored_with_a_notice_to_delete_it(tmp_path: Path) -> None:
+    (tmp_path / "settings.yaml").write_text("collections:\n  things: What we keep.\n  parts: [1, 2]\n")
+    result = CliRunner().invoke(main, ["status", "--workspace", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert 'notice     settings.yaml: the "collections" key can be deleted' in result.output.splitlines()
 
 
 def test_every_read_command_stops_at_an_unknown_key_with_exit_1(tmp_path: Path) -> None:
@@ -150,7 +154,7 @@ def _unseen() -> set[tuple[str, ...]]:
 
 
 class _Reads(ast.NodeVisitor):
-    """Every settings key read by a string in one file: `settings.get("k")`, `x.settings["k"]`, and the same on a
+    """Every settings key read by a string in one file: `settings.get("k")`, `x.settings["k"]`, `"k" in settings`, and the same on a
     name bound to a block read that way, as `block = settings.get("budget")`, then `block.get("extraction_daily_usd")`."""
 
     def __init__(self, file: str) -> None:
@@ -173,7 +177,7 @@ class _Reads(ast.NodeVisitor):
                             and isinstance(child.target.elts[1], ast.Name):
                         bound[child.target.elts[1].id] = (*path, "*")
         for child in ast.walk(node):
-            if isinstance(child, (ast.Call, ast.Subscript)):
+            if isinstance(child, (ast.Call, ast.Subscript, ast.Compare)):
                 path = self._path(child, bound)
                 if path:
                     self.found.add(path)
@@ -205,6 +209,8 @@ class _Reads(ast.NodeVisitor):
             key, inner = node.args[0], node.func.value
         elif isinstance(node, ast.Subscript):
             key, inner = node.slice, node.value
+        elif isinstance(node, ast.Compare) and isinstance(node.ops[0], ast.In):
+            key, inner = node.left, node.comparators[0]
         if isinstance(key, ast.Constant) and isinstance(key.value, str):
             base = self._path(inner, bound)
             return None if base is None else (*base, key.value)
