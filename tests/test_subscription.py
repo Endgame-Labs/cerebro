@@ -215,7 +215,7 @@ def test_status_says_when_a_plans_program_is_signed_in_with_an_api_key(
     claude = program(tmp_path, "claude", f"echo '{said}'\n")
     monkeypatch.setenv("CEREBRO_CLAUDE", claude)
     status = CliRunner().invoke(main, ["--workspace", str(root), "status"])
-    assert f"plan      {claude} is signed in with an API key, which bills by the token and not your plan: run claude, " \
+    assert f"plan       {claude} is signed in with an API key, which bills by the token and not your plan: run claude, " \
         "then /login, once, and sign in with your plan" in status.output
     assert "1 program the models run on is not ready: see the plan lines" in status.output
     keyed = "echo 'API key configured - sk-proj-***' >&2\necho 'Authentication is checked when you send a request.' >&2\n"

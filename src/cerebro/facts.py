@@ -89,6 +89,7 @@ __all__ = [
     "factoid_models",
     "field_rows",
     "field_sentence",
+    "hearing",
     "held_calls",
     "kind_name",
     "kind_notices",
@@ -97,6 +98,7 @@ __all__ = [
     "said_last",
     "saved_revision",
     "statuses",
+    "told",
 ]
 
 
@@ -848,6 +850,7 @@ class _Bounded(httpx.BaseTransport):
         try:
             response = inner.handle_request(request)
         except httpx.TransportError as error:
+            told(_ASKING.get())
             self._failed(type(error).__name__)
             raise
         if self.gateway is not None:
@@ -864,6 +867,10 @@ class _Bounded(httpx.BaseTransport):
             kept = [(k, v) for k, v in response.headers.items() if k.lower() not in ("content-encoding", "content-length")]
             response = httpx.Response(response.status_code, headers=kept, content=said, request=request)
         if response.status_code in (429, 500, 502, 503, 504, 529):  # what Factoid tries again
+            words = None  # the bridge answers in its own words, not its program's
+            if inner is not self.loopback:  # its status and reason alone, masked as the rest of the reply is
+                words = (self.mask or str)(f"{response.status_code} {response.reason_phrase}".strip())
+            told(_ASKING.get(), words)
             self._failed(f"HTTP {response.status_code}")
             return response
         self._local.tries = 0
@@ -874,6 +881,27 @@ class _Bounded(httpx.BaseTransport):
 
 
 _PREPARING: contextvars.ContextVar[_Hooks | None] = contextvars.ContextVar("cerebro_preparing", default=None)
+_HEARD: contextvars.ContextVar[Callable[[str, str | None, bool], None] | None] = contextvars.ContextVar(
+    "cerebro_heard", default=None)
+_ASKING: contextvars.ContextVar[str] = contextvars.ContextVar("cerebro_asking", default="")  # the call's model
+
+
+@contextmanager
+def hearing(heard: Callable[[str, str | None, bool], None]) -> Iterator[None]:
+    """Tell `heard` of each model call of the facts layer the block makes, as `told` says, on any thread that runs
+    in a copy of its context, as Factoid's pool does."""
+    token = _HEARD.set(heard)
+    try:
+        yield
+    finally:
+        _HEARD.reset(token)
+
+
+def told(model: str, said: str | None = None, landed: bool = False) -> None:
+    """Tell the block `hearing` runs, if any, that a call to `model`, as `provider/model`, landed: it gave its reply,
+    or that a try of it that the facts layer tries again failed, with the reply's words, or None when no reply came."""
+    if (heard := _HEARD.get()) is not None:
+        heard(model, said, landed)
 
 
 @dataclass(eq=False)
@@ -1072,22 +1100,26 @@ class FactoidExtraction(Extraction):
             hooks = _PREPARING.get()
             if hooks is not None and hooks.hold is not None:
                 hooks.hold(body)  # checked against the cap before it starts
-            billed = (0, 0)
+            billed, replied = (0, 0), False
 
             def kept(data: dict[str, Any]) -> None:
                 """Factoid runs this on each reply it metered, a replayed one never, before its own check."""
-                nonlocal billed
-                billed = _billed(data)
+                nonlocal billed, replied
+                billed, replied = _billed(data), True
                 if check is not None:
                     check(data)
 
+            asking = _ASKING.set(model.name)  # each of its tries runs on this thread
             try:
                 key = CallLog.key(cache_kind or workload, model.name, body)
                 with self._alone(key):  # an identical request under way is waited for, then replayed
                     return post(workload, model, url_path, body, cache_kind, kept)
             finally:
+                _ASKING.reset(asking)
                 if hooks is not None and hooks.settle is not None:
-                    hooks.settle(model.name, *billed)  # what it billed is kept the moment it ends
+                    hooks.settle(model.name, *billed)  # what it billed is kept the moment it ends, whatever follows
+                if replied and model.name != EMBEDDING:  # the bridge makes its embeddings here: no model gave them
+                    told(model.name, landed=True)
 
         return checked
 

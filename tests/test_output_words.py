@@ -315,7 +315,7 @@ def test_the_admit_lines_the_review_and_connect_waits_the_cooldown_and_the_compi
         monkeypatch.setattr(runner, "_cited", lambda *_: extraction.facts(ids=[cited.id]))  # as if its text cites it
         seen.append(_at_once(workspace, agent, article, gone))
     assert any("no longer stands" in line for line in seen), seen
-    assert any("facts     0 current, 1 contradicted, from 1 record" in line for line in seen), seen
+    assert any("facts      0 current, 1 contradicted, from 1 record" in line for line in seen), seen
     assert any("compile order: places <-> projects" in line for line in seen), seen
     assert any("is in the working set already: edit changes it" in line for line in seen), seen
     assert any("is already accepted, nothing to do" in line for line in seen), seen
@@ -855,7 +855,20 @@ def test_the_lines_a_long_read_and_status_after_it_say_as_it_reads_and_gives_way
                     "extraction paused for article compilation: 2 records wait",
                     "3 of 5 records • 3 facts"):
         assert any(wording in line for line in seen), (wording, seen)
-    assert "unread    2 records wait to be read" in seen  # one source: not named again
+    assert "unread     2 records wait to be read" in seen  # one source: not named again
+    assert not [line for line in seen if re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE)
+                or WORDS.search(line)], seen
+
+
+def test_the_lines_status_and_the_screen_show_of_a_stalled_read_say_no_section_brain_or_page(
+        tmp_path: Path, monkeypatch: Any) -> None:
+    """A read's row in status, and the line under its source on the screen once it stalled, with the provider's
+    words and with none."""
+    from test_live_progress import stalled_read
+
+    seen = [line for said in ("429 Too Many Requests", None)
+            for lines in stalled_read(tmp_path / str(said), monkeypatch, said) for line in lines]
+    assert any("no reply from Fireworks" in line for line in seen) and any("replied" in line for line in seen), seen
     assert not [line for line in seen if re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE)
                 or WORDS.search(line)], seen
 
@@ -1178,7 +1191,7 @@ def test_the_pending_mark_in_find_query_read_a_search_and_status_says_no_section
         for n in range(7):
             store.create(Identity(f"calls/c{n}", "calls", f"Kickoff {n}"))
     said = [line for line in CliRunner().invoke(main, ["status", "--workspace", str(tmp_path)]).output.splitlines()
-            if line.startswith(("pending ", " " * 10))]
+            if line.startswith(("pending ", " " * 11))]
     workspace = Cerebro(tmp_path)
     try:
         you = Caller("you", "person")
@@ -1189,7 +1202,7 @@ def test_the_pending_mark_in_find_query_read_a_search_and_status_says_no_section
     finally:
         workspace.close()
     text = "\n".join(said)
-    assert "pending   7 articles not yet written:" in text and "and 2 more" in text and PENDING in text
+    assert "pending    7 articles not yet written:" in text and "and 2 more" in text and PENDING in text
     assert "[pending]" in text and '"pending": true' in text
     assert not words.search(text), words.findall(text)
 
@@ -1425,7 +1438,7 @@ def test_the_lines_a_failed_read_says_in_a_pass_and_in_status_say_no_section_bra
             *CliRunner().invoke(main, ["status", "--workspace", str(tmp_path)]).output.splitlines(),
             *json.loads(CliRunner().invoke(main, ["status", "--json", "--workspace", str(tmp_path)]).output)["check"]]
     for wording in ("failed    sources/notes/r2: RuntimeError: the model went away",
-                    "failed    2 records failed on their last try, and each pass tries them again",
+                    "failed     2 records failed on their last try, and each pass tries them again",
                     "2 records failed on their last try: see the failed line"):
         assert any(wording in line for line in seen), (wording, seen)
     assert not [line for line in seen if re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE)]

@@ -83,7 +83,7 @@ def test_a_workspace_open_to_others_is_tightened_on_open_and_says_so_once(tmp_pa
     os.chmod(state / "factoid" / "store.db", 0o400)  # narrower than 0600 already: never widened
     first = CliRunner().invoke(main, ["status", "--workspace", str(root)])
     said = [line for line in first.output.splitlines() if "modes:" in line]
-    assert said == [("notice    modes: .cerebro could be read by other accounts on this machine, so cerebro made "
+    assert said == [("notice     modes: .cerebro could be read by other accounts on this machine, so cerebro made "
                     "them readable by you alone")]
     found = modes(state)
     assert found["."] == found["factoid"] == 0o700 and found["cerebro.sqlite"] == 0o600

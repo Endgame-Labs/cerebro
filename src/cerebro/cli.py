@@ -51,6 +51,8 @@ from .models import INCLUDED, PROVIDERS, ModelSpec
 from .reach import reads_line
 from .run import WROTE_NOTHING
 from .runner import (
+    DISTILLING,
+    _gone,
     _shown,
     failing,
     failure,
@@ -60,6 +62,8 @@ from .runner import (
     refusal,
     run_forever,
     side_by_side,
+    stall_line,
+    stalled,
     waiting_runs,
     waits_by_hand,
 )
@@ -382,7 +386,7 @@ def _money(value: float | None, digits: int = 2) -> str:
 
 def _key_line(variable: str) -> str:
     provider = next((p.name for p in PROVIDERS.values() if p.variable == variable), variable)
-    return (f"key       {variable} is not set: keep the key in the workspace's secrets store with cerebro secrets set "
+    return (f"{variable} is not set: keep the key in the workspace's secrets store with cerebro secrets set "
             f"{provider}, or export {variable}=<your key> in the shell that runs cerebro")
 
 
@@ -981,7 +985,7 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
     if line := _public_mail(email, org, domains):
         _labelled(f"check     {line}")
     for name in done.missing_keys:
-        _labelled(_key_line(name))
+        _labelled(f"key       {_key_line(name)}")
     if PROVIDERS[provider].program:
         from .subscription import unready
 
@@ -1087,9 +1091,12 @@ def status(root: Path | None, as_json: bool) -> None:
         data |= standing.gather(workspace, data)
         data["waits"] = waiting_runs(workspace) + reviewing.held_lines(workspace)
         data |= {"calls_go_to": hosts} if (hosts := calls_go_to(workspace.settings)) else {}
+        if (reading := workspace.store.state(DISTILLING)) and not _gone(workspace, reading):  # its serve runs
+            data["distilling"] = {k: v for k, v in reading.items() if k != "holder"}
         data = workspace.masked(data)
         zone, held_to, routes = zone_of(workspace.settings), workspace.ledger.caps, route_lines(workspace.settings)
         resets = workspace.ledger.day_ends(workspace.clock())
+        now = workspace.clock()
         plan = {layer for layer in LAYERS if workspace.ledger.on_plan(workspace.clock(), layer)}
     data["refused"] = list(map(_masking(data["refused"], root), data["refused"]))
     if as_json:
@@ -1097,88 +1104,99 @@ def status(root: Path | None, as_json: bool) -> None:
         return
     for reached in data["caps_reached"]:
         _echo(standing.cap_line(reached, zone))
-    _echo(f"workspace {data['root']}", cap=None)
+    _echo(f"workspace  {data['root']}", cap=None)
     if data["id"]:
-        _echo(f"id        {data['id']}")
-    _echo(f"timezone  {data['timezone']}")
+        _echo(f"id         {data['id']}")
+    _echo(f"timezone   {data['timezone']}")
     for line in routes:
-        _echo(line)
-    _echo(f"agents    {data['agents']} loaded")
-    _echo(f"sources   {', '.join(data['sources']) or 'none'}")
+        _echo(f"models     {line}")
+    _echo(f"agents     {data['agents']} loaded")
+    _echo(f"sources    {', '.join(data['sources']) or 'none'}")
     for name, check in data["checks"].items():
         if not check:
-            _echo(f"checked   {name}: never, so the next pass checks it")
+            _echo(f"checked    {name}: never, so the next pass checks it")
             continue
         stopped = "" if check.get("finished") else ", and it did not finish"
-        _echo(f"checked   {name}: last at {check['at']}{stopped}, next due at {check['next']} under serve")
+        _echo(f"checked    {name}: last at {check['at']}{stopped}, next due at {check['next']} under serve")
     for name, cursor in data["cursors"].items():
-        _echo(f"cursor    {name}: {_cursor_line(cursor)}")
+        _echo(f"cursor     {name}: {_cursor_line(cursor)}")
     for name, reads in data["reads"].items():
-        _echo(f"reads     {reads_line(name, reads)}")
+        _echo(f"reads      {reads_line(name, reads)}")
     if not data["facts_layer"]:
-        _echo("facts     no facts layer is plugged in, so no source's records are read yet")
+        _echo("facts      no facts layer is plugged in, so no source's records are read yet")
     else:
         facts = data["facts"]
         where = ", ".join(f"{n} from {source}" for source, n in facts["by_source"].items())
         disputed = f", {facts['contradicted']} contradicted" if facts.get("contradicted") else ""
-        _echo(f"facts     {facts['current']} current{disputed}, from {_count(facts['records'], 'record')}"
+        _echo(f"facts      {facts['current']} current{disputed}, from {_count(facts['records'], 'record')}"
                    + (f": {where}" if where else ": a pass reads the sources, as cerebro serve --once"))
         if dropped := facts.get("dropped"):
             why = ", ".join(f"{name} {n}" for name, n in dropped["why"].items())
-            _echo(f"dropped   {_count(dropped['candidates'], 'candidate fact')} from "
+            _echo(f"dropped    {_count(dropped['candidates'], 'candidate fact')} from "
                   f"{_count(dropped['records'], 'record')} did not pass the facts layer's checks, so "
                   f"{'it was' if dropped['candidates'] == 1 else 'they were'} not kept" + (f": {why}" if why else ""))
+    if reading := data.get("distilling"):  # once no call landed for as long as one may take, what was last heard
+        from datetime import datetime
+
+        from .progress import elapsed
+
+        since = datetime.fromisoformat(reading["since"])
+        quiet = (now - max(since, datetime.fromisoformat(reading["landed"]))).total_seconds()
+        _echo(f"distilling {reading['source']}: 1 record, in progress for {elapsed((now - since).total_seconds())}"
+              + (f", stalled for {elapsed(quiet)}" if stalled(quiet) else ""))
+        if stalled(quiet):
+            _echo(f"{_GOES_ON}{stall_line(reading['provider'], reading.get('said'))}")
     if unread := data["unread"]:
         n = sum(unread.values())
         by = ": " + ", ".join(f"{count} from {source}" for source, count in unread.items()) if len(unread) > 1 else ""
-        _echo(f"unread    {_count(n, 'record')} {'waits' if n == 1 else 'wait'} to be read{by}")
+        _echo(f"unread     {_count(n, 'record')} {'waits' if n == 1 else 'wait'} to be read{by}")
     if waiting := data["tells_waiting_ids"]:  # every id is named, not only a count
-        _echo(f"underived {_count(len(waiting), 'tell')} whose facts have not derived yet: {', '.join(waiting)}. The "
+        _echo(f"underived  {_count(len(waiting), 'tell')} whose facts have not derived yet: {', '.join(waiting)}. The "
               "next pass tries again.", cap=None)
     shown = ", ".join(f"{c}: {n}" for c, n in data["articles"].items())
-    _echo(f"articles  {shown or 'none yet'}")
+    _echo(f"articles   {shown or 'none yet'}")
     if waits := data["pending"]:
-        _echo(f"pending   {_count(len(waits), 'article')} not yet written:")
+        _echo(f"pending    {_count(len(waits), 'article')} not yet written:")
         for id in waits[:PENDING_SHOWN]:
             _echo(f"{_GOES_ON}{id}")
         if len(waits) > PENDING_SHOWN:
             _echo(f"{_GOES_ON}and {len(waits) - PENDING_SHOWN} more")
     if data["requests"]["total"]:
-        _echo(f"requests  {_rates(data['requests'])}")
-    _echo(f"working   {_count(data['working_set'], 'article')} in the working set")
+        _echo(f"requests   {_rates(data['requests'])}")
+    _echo(f"working    {_count(data['working_set'], 'article')} in the working set")
     if data["archived"]:
-        _echo(f"archived  {_count(data['archived'], 'article')} out of the working set")
+        _echo(f"archived   {_count(data['archived'], 'article')} out of the working set")
     for id in data["leftover"]:
-        _echo(f"leftover  {id}: agents/{id}.md is gone, so no agent writes it. It stays in the working set until you "
+        _echo(f"leftover   {id}: agents/{id}.md is gone, so no agent writes it. It stays in the working set until you "
               f"run cerebro archive {id}")
     if data["compile_order"]:
-        _echo(f"order     {data['compile_order']}")
+        _echo(f"order      {data['compile_order']}")
     for agent, run in data["last_runs"].items():
         why = f": {run['note']}" if run.get("note") else ""
         if run["status"] == "skipped":  # no model ran on the article, which the next pass runs
-            _echo(f"skipped   {run['target']} at {run['ended_at']}{why}")
+            _echo(f"skipped    {run['target']} at {run['ended_at']}{why}")
         else:
-            _echo(f"ran       {agent}: {run['status']} at {run['ended_at']} on {run['model']}{why}")
+            _echo(f"ran        {agent}: {run['status']} at {run['ended_at']} on {run['model']}{why}")
     _failing_lines(data)
     for line in data["waits"]:  # a run that waits after it failed or stopped at its budget, and until when
-        _echo(f"waiting   {line}")
+        _echo(f"waiting    {line}")
     if data["waiting"]:
         waiting = data["waiting"]
-        _echo(f"review    {waiting} proposal{'' if waiting == 1 else 's'} {'is' if waiting == 1 else 'are'} "
+        _echo(f"review     {waiting} proposal{'' if waiting == 1 else 's'} {'is' if waiting == 1 else 'are'} "
                    f"awaiting review: decide {'it' if waiting == 1 else 'them'} with cerebro review")
     for said in data["instructions"]:  # every instruction that stands for an article's writers, a person's first
         who = (f"{said['by']} instructs its writers, until a person gives theirs" if said["kind"] == "agent" else
                f"{said['by']}, {KIND_WORDS.get(said['kind'], said['kind'])}, instructs its writers")
-        _echo(f"instruct  {said['article']}: {who}: {one_line(said['text'], 200)}")
+        _echo(f"instruct   {said['article']}: {who}: {one_line(said['text'], 200)}")
     for expire in data["expires"]:
-        _echo(f"expire    {expire['id']} flags \"{expire['title']}\" ({expire['target']}) as out of date, awaiting "
+        _echo(f"expire     {expire['id']} flags \"{expire['title']}\" ({expire['target']}) as out of date, awaiting "
               f"review: {expire['reason'] or 'no reason given'}")
     spent, caps = data["spent_today"], data["caps"]
     rerank = data["rerank"]
     if rerank["on"]:
-        click.echo(f"search    matching re-ranks its best {rerank['top']} hits on {rerank['model']}")
+        click.echo(f"search     matching re-ranks its best {rerank['top']} hits on {rerank['model']}")
     elif rerank["asked"]:
-        click.echo("search    search.rerank is on, and with no decision model matching keeps its search order")
+        click.echo("search     search.rerank is on, and with no decision model matching keeps its search order")
     shown = ["extraction", "compilation"] + (["evaluation"] if spent.get("evaluation") else []) + (
         ["rerank"] if rerank["on"] or spent.get("rerank") else [])  # evals when run, re-ranking when on
     decided = spent["decisions"]  # each job's share that went to decision model calls, which count toward it
@@ -1189,25 +1207,25 @@ def status(root: Path | None, as_json: bool) -> None:
                                                             else "")
               + (f" (decisions {_money(decided[layer], digits)})" if layer in decided else f" ({INCLUDED})"
                  if layer in plan else "") for layer in shown]
-    _echo(f"spent     today {_money(spent['total'], digits)}: {', '.join(layers)}. Daily budgets reset at "
+    _echo(f"spent      today {_money(spent['total'], digits)}: {', '.join(layers)}. Daily budgets reset at "
           f"{resets:%H:%M %Z}.")
     for name in data["missing_keys"]:
-        _echo(_key_line(name))
+        _echo(f"key        {_key_line(name)}")
     for own in data["agent_keys"]:
-        _echo(f"key       agents/{own['agent']}.md runs on {own['provider']} {own['model']}, and no key for it is kept "
+        _echo(f"key        agents/{own['agent']}.md runs on {own['provider']} {own['model']}, and no key for it is kept "
               f"or set: run cerebro secrets set {own['provider']}, or export {own['variable']}")
     for model in data["unpriced"]:
-        _echo(f"price     {standing.price_line(model, held_to)}")
+        _echo(f"price      {standing.price_line(model, held_to)}")
     for line in data["kinds"]:
-        _echo(f"notice    {line}")
+        _echo(f"notice     {line}")
     for name in data["missing_logins"]:
-        _echo(f"login     sources/{name}.yaml needs a login, and none is kept: run cerebro connect {name}")
+        _echo(f"login      sources/{name}.yaml needs a login, and none is kept: run cerebro connect {name}")
     for line in data["plans"]:
-        _echo(f"plan      {line}")
+        _echo(f"plan       {line}")
     for line in data["refused"]:
-        _echo(f"refused   {line}")
+        _echo(f"refused    {line}")
     for line in data["notices"]:
-        _echo(f"notice    {line}")
+        _echo(f"notice     {line}")
     if data["grounding"]:  # a total, then a line an article, counts alone
         from .ground import counted
 
@@ -1215,7 +1233,7 @@ def status(root: Path | None, as_json: bool) -> None:
         for tally in data["grounding"].values():
             total.update(tally)
         n = len(data["grounding"])
-        _echo(f"grounding {n} article{'' if n == 1 else 's'}: {counted(total)}")
+        _echo(f"grounding  {n} article{'' if n == 1 else 's'}: {counted(total)}")
         for target, tally in sorted(data["grounding"].items()):
             _echo(f"{_GOES_ON}{target}: {counted(tally)}")
     if data["check"]:
@@ -1223,7 +1241,7 @@ def status(root: Path | None, as_json: bool) -> None:
 
 
 
-_GOES_ON = " " * 10  # a line that goes on with the line above it, under its words
+_GOES_ON = " " * 11  # a line that goes on with the line above it, under its words
 _NAMED = 5  # records named on a source's line of the failed lines; the rest are counted
 PENDING_SHOWN = 5  # pending articles `status` names, one a line; the rest are counted
 
@@ -1248,21 +1266,21 @@ def _failing_lines(data: dict[str, Any]) -> None:
     """The failing, held and failed lines of `status`: each agent whose last run failed, each run held after failing
     and when it runs again, and the records each pass tries again, by source."""
     if failing := data["failing"]:
-        _echo(f"failing   {_count(len(failing), 'agent')} whose last run failed, each tried again when next due or "
+        _echo(f"failing    {_count(len(failing), 'agent')} whose last run failed, each tried again when next due or "
               "by cerebro agents run <id>")
         for agent in failing:
             since = f", failing since {agent['since']}" if agent["since"] != agent["at"] else ""
             why = f": {agent['reason']}" if agent["reason"] else ""
             _echo(f"{_GOES_ON}{agent['agent']} at {agent['at']}{since}{why}")
     if held := data["held_runs"]:
-        _echo(f"held      {_count(len(held), 'agent run')} held after failing, each until the time shown, its evidence "
+        _echo(f"held       {_count(len(held), 'agent run')} held after failing, each until the time shown, its evidence "
               "moves or its schedule comes")
         for run in held:
             _echo(f"{_GOES_ON}{run['agent']} on {run['article']}: failed {_count(run['times'], 'time')}, runs again "
                   f"after {run['until']}" + (f": {run['reason']}" if run["reason"] else ""))
     if records := data["failed_records"]:
         one = len(records) == 1
-        _echo(f"failed    {_count(len(records), 'record')} failed on {'its' if one else 'their'} last try, and "
+        _echo(f"failed     {_count(len(records), 'record')} failed on {'its' if one else 'their'} last try, and "
               f"each pass tries {'it' if one else 'them'} again")
         by_source: dict[str, list[str]] = {}
         for record in records:

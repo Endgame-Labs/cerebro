@@ -293,15 +293,15 @@ def test_init_then_a_note_then_serve_once_then_status(tmp_path: Path, stand_ins:
     assert "facts     1 record read, 2 facts extracted" in passed.output, passed.output  # a first run in its build
     status = run("status", "--workspace", str(workspace))
     assert status.exit_code == 0, status.output
-    spent = (r"^spent     today \$\d+\.\d+: extraction \$\d+\.\d+ of \$20\.00, compilation \$\d+\.\d+ of \$25\.00\. "
+    spent = (r"^spent      today \$\d+\.\d+: extraction \$\d+\.\d+ of \$20\.00, compilation \$\d+\.\d+ of \$25\.00\. "
              r"Daily budgets reset at 00:00 \S+\.$")  # the flag's cap, and the default of the other
     assert re.search(spent, status.output, re.MULTILINE), status.output
-    assert "facts     2 current, from 1 record: 2 from local\n" in status.output
+    assert "facts      2 current, from 1 record: 2 from local\n" in status.output
     if template is None:
         assert "agents    none: write one with cerebro agents new <collection>/<name>" in passed.output
         assert passed.exit_code == 0 and passed.output.splitlines()[-1] == "Done."
-        assert "agents    0 loaded" in status.output and "articles  none yet" in status.output
-        assert "working   0 articles in the working set" in status.output
+        assert "agents     0 loaded" in status.output and "articles   none yet" in status.output
+        assert "working    0 articles in the working set" in status.output
         (workspace / "local" / "kickoff.md").unlink()  # its source no longer holds the note, so its facts go
         assert "facts     2 facts withdrawn\n" in run("distill", "--workspace", str(workspace)).output
     else:
@@ -309,15 +309,15 @@ def test_init_then_a_note_then_serve_once_then_status(tmp_path: Path, stand_ins:
         assert "wrote     accounts/acme-corp  articles/accounts/acme-corp.md" in passed.output
         assert "Vega leads the review" in (workspace / "articles" / "accounts" / "acme-corp.md").read_text()
         # each fixed article that was due is born before its first run, and holds nothing until a run lands a part
-        assert re.search(r"^ran       accounts/subagents/overview: done at \S+Z on ", status.output, re.MULTILINE), status.output
+        assert re.search(r"^ran        accounts/subagents/overview: done at \S+Z on ", status.output, re.MULTILINE), status.output
         # the report has nothing to read at the build, so it waits for the next pass, and status says why
-        assert "agents    29 loaded" in status.output and "articles  accounts: 1, digests: 1\n" in status.output
+        assert "agents     29 loaded" in status.output and "articles   accounts: 1, digests: 1\n" in status.output
         assert "skipped   reports/pipeline: compiles once its sources are distilled" in passed.output
-        assert re.search(r"^skipped   reports/pipeline at \S+Z: compiles once its sources are distilled$",
+        assert re.search(r"^skipped    reports/pipeline at \S+Z: compiles once its sources are distilled$",
                          status.output, re.MULTILINE), status.output
         index = (workspace / "articles" / "digests" / "index.md").read_text()
         assert "](../accounts/)" in index
-        assert "working   3 articles in the working set" in status.output
+        assert "working    3 articles in the working set" in status.output
 
 
 def test_a_new_gtm_workspaces_first_serve_once_off_a_terminal_prints_the_list_writes_nothing_and_exits_2(
@@ -347,9 +347,9 @@ def test_status_counts_the_articles_written_in_the_working_set_and_not_the_first
     admitted = run("admit", "accounts/globex", "--title", "Globex", "--workspace", str(root))
     assert admitted.exit_code == 0, admitted.output
     status = run("status", "--workspace", str(root)).output
-    assert "articles  none yet\n" in status and "pending   1 article not yet written" in status, status
+    assert "articles   none yet\n" in status and "pending    1 article not yet written" in status, status
     assert run("compile", "--article", "accounts/globex", "--workspace", str(root)).exit_code == 0
-    assert "articles  accounts: 1\n" in run("status", "--workspace", str(root)).output
+    assert "articles   accounts: 1\n" in run("status", "--workspace", str(root)).output
 
 
 def test_each_command_runs_on_a_new_workspace(tmp_path: Path, stand_ins: None) -> None:
@@ -388,7 +388,7 @@ def test_each_command_runs_on_a_new_workspace(tmp_path: Path, stand_ins: None) -
     assert status["caps"]["extraction"] == 5 and status["spent_today"]["compilation"] >= 0
     assert status["missing_keys"] == ["FIREWORKS_API_KEY", "TYPESAFE_API_KEY"]  # the default decision model is Jev
     shown = run("status", "--workspace", workspace).output
-    assert "articles  reports: 1" in shown and "FIREWORKS_API_KEY is not set" in shown
+    assert "articles   reports: 1" in shown and "FIREWORKS_API_KEY is not set" in shown
     parts = tmp_path / "agents" / "projects" / "subagents"
     parts.mkdir(parents=True)
     (parts.parent / "article.md").write_text("---\nsubagents: [risks]\nheartbeat: [manual]\n---\nS.\n")
@@ -530,7 +530,7 @@ def test_connect_keeps_a_login_given_on_standard_input_and_off_a_terminal_asks_n
     assert run("init", str(workspace), "--extraction-daily-usd", "20").exit_code == 0
     (workspace / "sources" / "calls.yaml").write_text("kind: gong\n")
     status = run("status", "--workspace", str(workspace)).output
-    assert "login     sources/calls.yaml needs a login, and none is kept: run cerebro connect calls\n" in status
+    assert "login      sources/calls.yaml needs a login, and none is kept: run cerebro connect calls\n" in status
     asked = run("connect", "calls", "--workspace", str(workspace))
     assert asked.exit_code == 2 and "input is not a terminal, so nothing is asked: pass the gong access key and its " \
         "secret with --stdin or --from-env NAME" in asked.output
@@ -538,7 +538,7 @@ def test_connect_keeps_a_login_given_on_standard_input_and_off_a_terminal_asks_n
     assert kept.exit_code == 0 and kept.output.splitlines()[0] == "[ok] Gong connection verified", kept.output
     assert kept.output.splitlines()[1].startswith("Connected to Gong. The key is kept under gong in ")
     assert "secret-test" not in kept.output
-    assert "login     " not in run("status", "--workspace", str(workspace)).output
+    assert "login      " not in run("status", "--workspace", str(workspace)).output
 
 
 def test_a_days_spend_reads_as_parts_that_add_up_to_its_total() -> None:
@@ -719,7 +719,7 @@ def test_a_sources_name_in_the_cursor_lines_of_status_prints_with_its_control_ch
     printed = CliRunner().invoke(main, ["status", "--workspace", str(root)]).output
     as_json = CliRunner().invoke(main, ["status", "--json", "--workspace", str(root)]).output
     assert "\x1b" not in printed and "\r" not in printed and "\x1b" not in as_json
-    assert "cursor    notes\\x1b[2K\\rcursor    forged: " in printed
+    assert "cursor     notes\\x1b[2K\\rcursor    forged: " in printed
     assert not any(line.startswith("cursor    forged") for line in printed.splitlines())
 
 
@@ -739,7 +739,7 @@ def test_a_workspace_at_a_long_path_shows_it_whole_and_the_trust_command_it_prin
                            lines[1])
     assert command is not None
     assert run(*shlex.split(command.group(1))).exit_code == 0 and cerebro.trust.trusted(root)
-    assert run("status", "--workspace", str(root)).output.splitlines()[0] == f"workspace {root}"
+    assert run("status", "--workspace", str(root)).output.splitlines()[0] == f"workspace  {root}"
 
 
 @pytest.mark.untrusted
@@ -873,10 +873,10 @@ def test_init_outside_any_git_working_tree_or_at_the_top_of_its_own_says_nothing
 
 
 @pytest.mark.parametrize(("many", "said"), [
-    (1, ["pending   1 article not yet written:", "          things/t00"]),
-    (3, ["pending   3 articles not yet written:", "          things/t00", "          things/t01", "          things/t02"]),
-    (60, ["pending   60 articles not yet written:", *[f"          things/t0{n}" for n in range(5)],
-          "          and 55 more"]),
+    (1, ["pending    1 article not yet written:", "           things/t00"]),
+    (3, ["pending    3 articles not yet written:", "           things/t00", "           things/t01", "           things/t02"]),
+    (60, ["pending    60 articles not yet written:", *[f"           things/t0{n}" for n in range(5)],
+          "           and 55 more"]),
 ])
 def test_status_names_each_pending_article_on_a_line_of_its_own_up_to_five_and_counts_the_rest(
         tmp_path: Path, many: int, said: list[str]) -> None:
@@ -895,6 +895,6 @@ def test_status_names_each_pending_article_on_a_line_of_its_own_up_to_five_and_c
     lines = shown.output.splitlines()
     at = lines.index(said[0])
     assert lines[at:at + len(said)] == said and "things/written" not in shown.output and "things/gone" not in shown.output
-    assert not lines[at + len(said)].startswith("          "), shown.output  # nothing more under it
+    assert not lines[at + len(said)].startswith("           "), shown.output  # nothing more under it
     assert json.loads(run("status", "--json", "--workspace", str(tmp_path)).output)["pending"] == [
         f"things/t{n:02d}" for n in range(many)]

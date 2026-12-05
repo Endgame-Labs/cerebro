@@ -286,7 +286,7 @@ def test_status_names_the_host_each_provider_calls_only_when_settings_move_it(tm
     """Break caught: `status`, as text or `--json`, silent on where model calls go, or naming a provider's own host."""
     root = _workspace(tmp_path, f"providers:\n  typesafe:\n    base_url: {HOST}\n")
     shown = CliRunner().invoke(cli.main, ["status", "--workspace", str(root)]).output.splitlines()
-    assert [line for line in shown if line.startswith("models ")] == [f"models    typesafe calls go to {HOST}"]
+    assert [line for line in shown if line.startswith("models ")] == [f"models     typesafe calls go to {HOST}"]
     data = json.loads(CliRunner().invoke(cli.main, ["status", "--json", "--workspace", str(root)]).output)
     assert data["calls_go_to"] == {HOST: ["typesafe"]}
     plain = _workspace(tmp_path / "plain", "")
