@@ -72,7 +72,7 @@ cerebro init <folder> --provider <provider> --timezone <zone> --extraction-daily
 
 `<provider>` is their answer to question 2: `claude-code`, `codex`, `anthropic`, `openai` or `fireworks`. With these options, and `</dev/null` so it reads no terminal, `init` asks nothing. Save its output now. The `claude mcp add` line and the JSON block under it are what step 8 needs, and Cerebro does not print them again. `init` refuses a folder that is already a workspace, but not a folder that holds other files, so check first that `<folder>` is new or empty.
 
-**Check:** `cerebro status --workspace <folder>` prints `workspace`, `agents` and `sources   local` lines. Until step 4 it also prints a `key ... is not set` line for each key, may print `notice` lines, and ends `[!] Done with warnings`. On a plan it prints a `plan` line in place of the key lines while the program is missing or not signed in, and ends the same way. That is expected. `init` trusts the folder it makes, so `cerebro trust` is not needed.
+**Check:** `cerebro status --workspace <folder>` prints `workspace`, `agents` and `sources    local` lines. Until step 4 it also prints a `key ... is not set` line for each key, may print `notice` lines, and ends `[!] Done with warnings`. On a plan it prints a `plan` line in place of the key lines while the program is missing or not signed in, and ends the same way. That is expected. `init` trusts the folder it makes, so `cerebro trust` is not needed.
 
 ## 4. The person adds the model keys
 
@@ -89,7 +89,7 @@ models:
 
 [Workspace](https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/workspace.md) says which providers each job can run on. The model ids above are examples: use the ones the person picks. Then `cerebro status --workspace <folder>` prints a `key` line for each key the models still need, and a `price` line for a model Cerebro has no price for, which a daily cap refuses.
 
-Cerebro's default models need a Fireworks key and a Typesafe key. The Typesafe key is needed while `decision` is on Typesafe or Fireworks. With other providers, use their names, such as `openai` or `anthropic`, in place of `fireworks`, one command for each.
+Cerebro's default models need a Fireworks key and a Typesafe key. The Typesafe key is needed while `decision` is on Typesafe. With other providers, use their names, such as `openai` or `anthropic`, in place of `fireworks`, one command for each.
 
 Hand the person these for their own terminal. Each one asks for the key and hides what they type:
 
@@ -154,7 +154,7 @@ cerebro serve --once --workspace <folder>
 
 It ends with `wrote     projects/atlas  articles/projects/atlas.md` and `Done: 1 written.`
 
-**Check:** `cerebro status --workspace <folder>` shows `articles` with a count and a `spent     today $...` line. Each article is a Markdown file under `<folder>/articles/`.
+**Check:** `cerebro status --workspace <folder>` shows `articles` with a count and a `spent      today $...` line. Each article is a Markdown file under `<folder>/articles/`.
 
 ## 8. Connect the person's agent
 

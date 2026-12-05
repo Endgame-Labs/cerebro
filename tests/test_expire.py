@@ -283,7 +283,7 @@ def test_status_and_review_show_a_waiting_expire_plainly_with_its_title_and_reas
     runner = CliRunner()
     status = runner.invoke(main, ["status", "--workspace", str(tmp_path / "workspace")])
     assert status.exit_code == 0, status.output
-    assert ('expire    p_5a10c0ffee00 flags "Discount policy 2025\\x1b[2J" (local/knowledge/discount-policy-2025.md) '
+    assert ('expire     p_5a10c0ffee00 flags "Discount policy 2025\\x1b[2J" (local/knowledge/discount-policy-2025.md) '
             "as out of date, awaiting review: replaced by the 2026 policy") in status.output
     assert "\x1b" not in status.output
     listed = runner.invoke(main, ["review", "--json", "--workspace", str(tmp_path / "workspace")])

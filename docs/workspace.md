@@ -53,7 +53,9 @@ Each model has one job:
 | `compilation` | Writes articles |
 | `decision` | Scores each sentence against its facts, and answers small yes or no questions |
 
-Every job also runs on Anthropic, OpenAI, or a Claude or ChatGPT plan, as [Run everything on one provider](#run-everything-on-one-provider) shows. Change that job's `provider` and `model`, then keep the key with `cerebro secrets set openai` or `cerebro secrets set anthropic`. With `decision` on Typesafe or Fireworks, extraction also needs a Typesafe key, since it decides on the facts it finds with Typesafe's `jev-1.13.0`.
+Every job also runs on Anthropic, OpenAI, or a Claude or ChatGPT plan, as [Run everything on one provider](#run-everything-on-one-provider) shows. Change that job's `provider` and `model`, then keep the key with `cerebro secrets set openai` or `cerebro secrets set anthropic`.
+
+With `decision` on Typesafe, extraction decides on the facts it finds with Typesafe's `jev-1.13.0`. With `decision` on Fireworks, extraction decides with Rune, so it needs no Typesafe key. Until Factoid is tuned for Rune, a workspace that decides with Rune flags far fewer contradictions between sources and keeps somewhat fewer facts.
 
 ### Run everything on one provider
 
@@ -95,6 +97,8 @@ With `claude-code` or `codex` you need no API key. Each model call runs the prog
 - **Where Cerebro looks for the program:** your `PATH`, then where its installers put it. For `claude`, that is `~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin` and `/usr/local/bin`. For `codex`, it is `/opt/homebrew/bin` and `/usr/local/bin`. Set `CEREBRO_CLAUDE` or `CEREBRO_CODEX` to its full path to choose one.
 
 `effort` sets how much a model thinks before it answers: `none`, `low`, `medium`, `high`, `xhigh` or `max`. Leave it out to keep the model's own default. On `claude-code`, the `claude` program ignores `none` and uses its own default.
+
+A reply's thinking counts toward the model's output limit, so a higher effort leaves less room for the text. A reply cut at that limit lands nothing. On Fireworks, `glm-5p3`, `glm-5p3-flash`, `deepseek-v4p1-flash` and `qwen3p8-max` hold a reply to 65,536 tokens, and a writer on one of them is told so.
 
 ### Write articles with Claude
 

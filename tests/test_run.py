@@ -76,6 +76,31 @@ def test_a_model_error_ends_the_run_as_failed_with_its_note() -> None:
     assert run.status == "failed" and "Invalid image" in run.note
 
 
+def test_each_writer_on_a_model_of_known_reply_limit_is_told_it_once_and_no_curator_or_other_model_is() -> None:
+    from dataclasses import replace
+
+    from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
+    from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+    from cerebro.models import REPLY_MOST
+
+    glm = "accounts/fireworks/models/glm-5p3"
+    told: list[str] = []
+
+    def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        told.append(info.instructions or "")
+        writes = any(t.name == "nothing_to_write" for t in info.output_tools)
+        return ModelResponse(parts=[ToolCallPart("nothing_to_write", {"reason": "none"}) if writes else
+                                    TextPart("Admitted none.")])
+
+    sub = replace(AGENT, id="reports/subagents/risks", role="subagent", output=["Risks"])
+    curator = replace(AGENT, id="things/curator", role="curator", target="things", output=[])
+    for agent, name in ((AGENT, f"fireworks:{glm}"), (sub, f"fireworks:{glm}"), (curator, f"fireworks:{glm}"),
+                        (AGENT, "fireworks:accounts/fireworks/models/kimi-k3"), (AGENT, "anthropic:claude-opus-5-5")):
+        PydanticRun(FunctionModel(reply, model_name=name)).run(agent, EVIDENCE, [], Budget())
+    assert [text.count(f"{REPLY_MOST['fireworks', glm]:,} tokens") for text in told] == [1, 1, 0, 0, 0]
+
+
 @pytest.mark.parametrize("call", ["an agent run", "a one-request call"])
 def test_a_model_call_ends_with_its_event_loop_closed_and_no_async_generator_left_open_in_it(
         monkeypatch: pytest.MonkeyPatch, call: str) -> None:
@@ -513,7 +538,7 @@ def test_a_run_holds_each_token_once_so_many_turns_do_not_count_the_conversation
         """One short note."""
         return f"note {id}"
 
-    turns = [[("note", {"id": str(n)})] for n in range(12)] + [BOTH]
+    turns = [[("note", {"id": str(n)})] for n in range(20)] + [BOTH]
     seen: list[int] = []
     whole = PydanticRun(_talker(turns, seen)).run(AGENT, EVIDENCE, [note], Budget(tokens_per_run=10**9))
     sent = whole.usage.input_tokens + whole.usage.output_tokens  # the conversation, sent again on each turn

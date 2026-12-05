@@ -138,11 +138,13 @@ def test_at_a_terminal_that_draws_nothing_init_asks_one_question_at_a_time_then_
     assert front(root / "workspace.md")["identity"]["name"] == "Quillmoor"
 
 
-@pytest.mark.parametrize("args", [["--plain"], ["--extraction-daily-usd", "7"]])
-def test_on_a_colour_terminal_an_option_or_plain_sends_no_byte_to_the_terminal_and_asks_on_plain_lines(
-        tmp_path: Path, args: list[str]) -> None:
+@pytest.mark.parametrize(("args", "name"), [(["--plain"], "plain-terminal"),
+                                            (["--extraction-daily-usd", "20"], "budget-only")])
+def test_on_a_colour_terminal_an_option_sends_no_byte_to_the_terminal_and_only_plain_asks(
+        tmp_path: Path, args: list[str], name: str) -> None:
     """A terminal that takes colour, with no NO_COLOR: an option, --plain among them, means plain lines, so init
-    queries nothing of the terminal and prints exactly what the plain terminal's recording holds."""
+    queries nothing of the terminal. --plain asks each question, and an option that answers one asks none, as the
+    help says, so each prints exactly what its recording holds."""
     root = in_a_repository(tmp_path)
     code = ("import cerebro.clock\ncerebro.clock.local_zone = lambda *a, **k: 'Europe/Berlin'\n"
             f"from cerebro.cli import main\nmain(['init', {str(root)!r}, *{args!r}], prog_name='cerebro')\n")
@@ -152,14 +154,10 @@ def test_on_a_colour_terminal_an_option_or_plain_sends_no_byte_to_the_terminal_a
     got = on_a_pty(code, env, seconds=30, keys=(
         (b"Your name", 1, b"Rowan Vale\r"), (b"Your work email", 1, b"rowan@quillmoor\r"),
         (b"Your work email", 2, b"rowan@quillmoor.example\r"), (b"Team or organization name", 1, b"\r"),
-        (b"Team or organization web domain", 1, b"\r"),
-        *(() if "--extraction-daily-usd" in args else ((b"for fact extraction", 1, b"7\r"),)),
+        (b"Team or organization web domain", 1, b"\r"), (b"for fact extraction", 1, b"7\r"),
         (b"for article compilation", 1, b"8\r"), (b"Time zone", 1, b"UTC\r")), size=(24, 500))  # no line wraps
     assert b"\x1b" not in got  # no query, no style: not one escape byte
-    want = recording("plain-terminal")
-    if "--extraction-daily-usd" in args:
-        want = want.replace("Daily budget in dollars for fact extraction [25.0]: 7\n", "")
-    assert said(got.decode().replace("\r\n", "\n"), root) == want
+    assert said(got.decode().replace("\r\n", "\n"), root) == recording(name).removeprefix("exit 0\n")
 
 
 # ---- the MCP clients' table and their files -------------------------------------------------------------------------
@@ -964,16 +962,12 @@ def test_a_flags_answer_that_does_not_do_is_refused_before_anything_is_asked_or_
 # ---- a plain terminal asks init's questions one at a time ---------------------------------------------------------
 
 
-def plain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answers: str, *args: str) -> tuple[Any, Path]:
+def plain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answers: str) -> tuple[Any, Path]:
     """init at a plain terminal, stood in: the terminal check says yes, and the answers are typed lines."""
     monkeypatch.setattr("cerebro.clock.local_zone", lambda *a, **k: "Europe/Berlin")
     monkeypatch.setattr(cli, "_asking", lambda: True)
     root = (tmp_path / "wiki").resolve()
-    return CliRunner().invoke(cli.main, ["init", str(root), *args], input=answers), root
-
-
-PROMPTS = ("Your name", "Your work email", "Team or organization name", "Team or organization web domain",
-           "Daily budget in dollars for fact extraction", "Daily budget in dollars for article compilation", "Time zone")
+    return CliRunner().invoke(cli.main, ["init", str(root)], input=answers), root
 
 
 def test_an_empty_answer_to_each_question_takes_its_default_or_none(tmp_path: Path,
@@ -1009,27 +1003,6 @@ def test_a_wrong_email_is_told_why_and_asked_again(tmp_path: Path, monkeypatch: 
     assert "Team or organization web domain [ourco.example, from your email's domain]: " in got.output
     assert read_ours(root) == Ours(("ann@ourco.example",), ("ourco.example",))
     assert front(root / "workspace.md")["identity"]["name"] == "Ourco" and "placeholder" not in (root / "workspace.md").read_text()
-
-
-@pytest.mark.parametrize(("flag", "value", "skipped"), [
-    ("--name", "Ann Lee", "Your name"), ("--email", "ann@ourco.example", "Your work email"),
-    ("--org", "Our Co", "Team or organization name"), ("--domain", "ourco.example", "Team or organization web domain"),
-    ("--extraction-daily-usd", "5", "Daily budget in dollars for fact extraction"), ("--timezone", "UTC", "Time zone")])
-def test_a_question_whose_flag_was_given_is_not_asked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str,
-                                                      value: str, skipped: str) -> None:
-    got, _ = plain(tmp_path, monkeypatch, "\n" * 6, flag, value)
-    assert got.exit_code == 0, got.output
-    assert skipped not in got.output.split("workspace ")[0]
-    assert all(p in got.output for p in PROMPTS if p != skipped)
-
-
-def test_with_every_answer_given_as_a_flag_init_asks_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    got, root = plain(tmp_path, monkeypatch, "", "--name", "Ann Lee", "--email", "ann@ourco.example", "--org",
-                      "Our Co", "--domain", "ourco.example", "--extraction-daily-usd", "5", "--compilation-daily-usd", "5",
-                      "--timezone", "UTC")
-    assert got.exit_code == 0, got.output
-    assert got.output.startswith("workspace ") and not any(p in got.output for p in PROMPTS)
-    assert front(root / "workspace.md")["identity"]["name"] == "Our Co"
 
 
 # ---- one rule for every path ---------------------------------------------------------------------------------------
@@ -1331,7 +1304,7 @@ def test_input_that_ends_at_inits_plain_lines_asks_nothing_more_and_lays_the_wor
     workspace down with what it has, each question unanswered taking its default, and exits 0."""
     plain_lines(monkeypatch)
     root = tmp_path / "wiki"
-    got = CliRunner().invoke(cli.main, ["init", str(root), "--template", "gtm"], input=given)
+    got = CliRunner().invoke(cli.main, ["init", str(root)], input=given)
     assert got.exit_code == 0, got.output
     assert "Aborted" not in got.output and (root / "settings.yaml").is_file()
     settings = (root / "settings.yaml").read_text()
@@ -1360,8 +1333,7 @@ def test_ctrl_c_at_inits_plain_lines_ends_init_with_130_and_writes_nothing(
 
     monkeypatch.setattr(click.termui, "_readline_prompt", prompt)
     root = tmp_path / "wiki"
-    got = CliRunner().invoke(cli.main, ["init", str(root), "--template", "gtm"],
-                             input="Ann Lee\nann@quillmoor.example\n\n\n5\nUTC\n")
+    got = CliRunner().invoke(cli.main, ["init", str(root)], input="Ann Lee\nann@quillmoor.example\n\n\n5\nUTC\n")
     assert got.exit_code == 130, got.output
     assert "Aborted" not in got.output and not (root / "settings.yaml").exists()
 
@@ -1379,9 +1351,9 @@ def test_input_that_ends_in_the_walk_asks_no_line_after_it(monkeypatch: pytest.M
         raise EOFError
 
     monkeypatch.setattr(click.termui, "_readline_prompt", ended)
-    assert guided.ask_you(screen, guided.You(name="Ann Lee")) == guided.You("Ann Lee", "", "", ())
-    assert screen.ended and cli._budget_and_zone(None, None, False, None, "Europe/Berlin", screen) == (25, 25, "Europe/Berlin")
-    assert asked == ["Your work email [Enter to skip]: "]
+    assert guided.ask_you(screen) == guided.You("", "", "", ())
+    assert screen.ended and cli._budget_and_zone("Europe/Berlin", screen) == (25, 25, "Europe/Berlin")
+    assert asked == ["Your name [Enter to skip]: "]
 
 
 def test_init_writes_a_daily_cap_of_25_dollars_for_each_job_unless_told_another(
@@ -1393,7 +1365,7 @@ def test_init_writes_a_daily_cap_of_25_dollars_for_each_job_unless_told_another(
     for folder in ("a", "b"):
         if folder == "b":
             plain_lines(monkeypatch)
-            asked = CliRunner().invoke(cli.main, ["init", str(tmp_path / "b"), "--template", "gtm"], input="\n" * 7)
+            asked = CliRunner().invoke(cli.main, ["init", str(tmp_path / "b")], input="\n" * 7)
             assert asked.exit_code == 0, asked.output
             assert ("Daily budget in dollars for fact extraction [25.0]: \nDaily budget in dollars for article "
                     "compilation [25.0]: \n") in asked.output

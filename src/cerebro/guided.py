@@ -416,8 +416,8 @@ def template_menu(names: Sequence[str]) -> MenuList:
 ACTIVITIES = {
     "extraction": ("Extraction", "extracts facts from source records",
                    "The extraction model extracts facts from source records."),
-    "decision": ("Decision", "classifies, decides, and evaluates",
-                 "The decision model supports classification and evaluation steps used throughout the system."),
+    "decision": ("Decision", "scores sentences and answers yes or no questions",
+                 "The decision model scores each sentence against its facts, and answers small yes or no questions."),
     "compilation": ("Compilation", "compiles facts into articles", "The compilation model compiles facts into articles."),
 }
 
@@ -447,14 +447,13 @@ def models_menu(specs: Mapping[str, ModelSpec], status: Sequence[str] = (),
     """Model selection: one row a job, its title, the provider and model it runs on, marked done once that provider
     is in `ready`, and what the job does, then Done. Enter changes a job's model."""
     from .checklist import MenuList, MenuRow
-    from .facts import facts_decision
+    from .facts import decides_apart
     from .output import Mark
 
-    # extraction decides on the facts it finds with the facts layer's own model, where the Decision row names one with
-    # a decision API, and the keys step asks for that provider's key: the row says so when no other row names that model
-    theirs, ours = specs["decision"], facts_decision(specs)
-    also = (() if (theirs.provider, theirs.model) == (ours.provider, ours.model) else
-            (f"and {ours.provider} {ours.model}, which decides on the facts it finds",))
+    # extraction decides on the facts it finds with the facts layer's own model, where the Decision row names another
+    # Typesafe model, and the keys step asks for its key: the row says so when no other row names that model
+    ours = decides_apart(specs)
+    also = (f"and {ours.provider} {ours.model}, which decides on the facts it finds",) if ours else ()
     rows = [MenuRow(ACTIVITIES[job][0], f"{specs[job].provider} {shown(specs[job].model, CAP)}", ACTIVITIES[job][1],
                     mark=mark(Mark.DONE) if specs[job].provider in ready else "",
                     below=also if job == "extraction" else ()) for job in JOBS]
@@ -598,10 +597,10 @@ def _front(path: Path) -> dict[str, Any]:
 class You:
     """Who you are and the team or organization the workspace is for, as a new workspace's first questions answer it."""
 
-    name: str = ""
-    email: str = ""
-    org: str = ""
-    domains: tuple[str, ...] = ()
+    name: str
+    email: str
+    org: str
+    domains: tuple[str, ...]
 
 
 GUESSED = "from your email's domain"
@@ -628,12 +627,11 @@ def ask(screen: Screen, prompt: str, check: Callable[[str], Any], default: str =
             screen.say(f"          {' '.join(str(error).split())}")
 
 
-def ask_you(screen: Screen, given: You = You()) -> You:
+def ask_you(screen: Screen) -> You:
     """A new workspace's first questions, in this order: your name and work email, then the team or
     organization's name and its web domain, each with the guess from the email's domain as its default, and none for an
-    address at a public mail service. What `given` holds, as init's flags give it, is not asked. Each answer is
-    checked as the flag's would be, by the same function, and asked again when it does not do. Once the input ends,
-    as with Ctrl-D, nothing more is asked, and each question left takes
+    address at a public mail service. Each answer is checked as the flag's would be, by the same function, and asked
+    again when it does not do. Once the input ends, as with Ctrl-D, nothing more is asked, and each question left takes
     no answer: the workspace is laid down with what it has."""
     ended = False
 
@@ -643,13 +641,10 @@ def ask_you(screen: Screen, given: You = You()) -> You:
         ended = ended or said is None or getattr(screen, "ended", False)
         return said or ""
 
-    name = given.name or asked("Your name", lambda v: scaffold.check_text("name", v))
-    email = given.email or asked("Your work email", scaffold.check_email)
+    name = asked("Your name", lambda v: scaffold.check_text("name", v))
+    email = asked("Your work email", scaffold.check_email)
     guessed, guess_domain = scaffold.org_guess(email)
-    org = given.org or asked("Team or organization name", lambda v: scaffold.check_text("team or organization", v),
-                             guessed, GUESSED)
-    if given.domains:
-        return You(name, scaffold.check_email(email), org, given.domains)
+    org = asked("Team or organization name", lambda v: scaffold.check_text("team or organization", v), guessed, GUESSED)
     web = asked("Team or organization web domain", scaffold.check_domain, guess_domain, GUESSED)
     if not web or web == guess_domain:  # the default taken changes nothing: the email's own domain is written
         return You(name, scaffold.check_email(email), org, ())

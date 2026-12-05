@@ -2,6 +2,16 @@
 
 What changed in each release, newest first.
 
+## 0.1.10
+
+- **No agent can read a fact a later one superseded, ended or corrected, though `docs/agents.md` says `window: all` reads every fact.** Every facts line now reads them, beside what each record's earlier saves gave, and so does `query` with `latest: false`. Each is marked with what retired it, as `[superseded by [^fact_...] ...]` in a writer's evidence and `[superseded by fact_...]` in a reply, with `retired_by` in JSON. In a writer's evidence this history loads after every fact that stands, newest change first, in at most a quarter of the evidence, so it never pushes one out. What does not fit is named at the top of the evidence, and the writer can query it with `latest: false`. A facts line no longer takes `latest:`, and a writer is told to give history only where its file asks what changed.
+
+### Upgrading
+
+- Every agent whose facts lines reach an earlier save or a retired fact runs once more after the upgrade, on the first pass its cooldown allows, since its evidence now holds them.
+- An agent file that still says `latest:` on a facts line loads and runs, with the notice `agents/knowledge/article.md: delete "latest: false" from - facts: { about: this, latest: false }. Every facts line reads history now, so it isn't needed.`
+- A gtm workspace made by 0.1.9 has a second facts line in `agents/knowledge/article.md`, `- facts: { about: this, latest: false }`. Delete it, and delete the words in its instructions about "a second heading that says every revision of each record", since the first line now reads that history.
+
 ## 0.1.9
 
 - **A pass with no key for one of extraction's models pays for calls that save no fact.** Before its first extraction call, a pass now checks the key of every model extraction calls. With one missing, it makes no extraction call and says once which key and how to set it, as `failed    extraction: no key for typesafe is kept or set, so no fact is extracted: run cerebro secrets set typesafe, or export TYPESAFE_API_KEY`. Search, writers, and withdrawing what a source removed go on. A tell checks the same keys.

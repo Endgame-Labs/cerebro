@@ -332,7 +332,7 @@ def test_init_model_selection_is_a_lobby_with_its_done_row_and_legend() -> None:
     assert lines == [
         "Model selection", "Choose a provider and model for each task.", "",
         "> Extraction    [ok] fireworks glm-5p3-flash   extracts facts from source records",
-        "  Decision      [ok] typesafe jev-1.13.0       classifies, decides, and evaluates",
+        "  Decision      [ok] typesafe jev-1.13.0       scores sentences and answers yes or no questions",
         "  Compilation   [ok] fireworks glm-5p3         compiles facts into articles",
         "", "  Done", "", "↑↓ move   ⏎ select   esc done"]
 
@@ -790,11 +790,11 @@ def test_the_model_screen_says_extraction_needs_the_facts_layers_model_when_no_r
     lines = plain(Menu(guided.models_menu(specs())).render(120, 30))
     at = next(i for i, line in enumerate(lines) if "Extraction" in line)
     assert "Decision" in lines[at + 1] and sum("typesafe jev-1.13.0" in line for line in lines) == 1
-    other = {**specs(), "decision": ModelSpec("fireworks", "rune", "", "decision")}
+    other = {**specs(), "decision": ModelSpec("typesafe", "jev-1.14.0", "", "decision")}
     lines = plain(Menu(guided.models_menu(other)).render(120, 30))
     at = next(i for i, line in enumerate(lines) if "Extraction" in line)
     assert lines[at + 1].strip() == "and typesafe jev-1.13.0, which decides on the facts it finds"
-    assert "fireworks rune" in lines[at + 2]
+    assert "typesafe jev-1.14.0" in lines[at + 2]
     rows = keys.key_rows(specs(), [], {})
     assert next(r for r in rows if r.provider == "typesafe").job_words() == "extraction and decision"
 

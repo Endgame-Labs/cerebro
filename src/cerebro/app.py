@@ -59,7 +59,7 @@ from .curate import (
 )
 from .errors import CerebroError
 from .evidence import BUILTIN, STDERR_BYTES, Finished, Launch, start
-from .facts import EMBED, Extraction, FactoidExtraction, bridged, kind_notices
+from .facts import EMBED, Extraction, FactoidExtraction, bridged, decides_apart, kind_notices
 from .facts import STATE as FACTS_STATE
 from .gateway import NO_KEY, Gateway, read_providers
 from .ground import TALLY
@@ -441,6 +441,10 @@ class Cerebro:
                    else "no keychain is usable here")
             self.notices.append(f"secrets: {why}, so this workspace's keys and logins are kept in plain text in "
                                 f"{self.secrets.where()}, which only your user can read")
+        if decides := decides_apart(self.models):
+            decision = self.models["decision"]
+            self.notices.append(f"models.decision is {decision.provider} {decision.model}, but extraction decides on "
+                                f"facts with {decides.provider} {decides.model}")
         found = decider if decider is not None else self._decider()
         self.decider = MaskedDecider(found, self.mask_every) if found is not None else None
         self.exposed, self.agents, refused, self.notices = self._agents_and_functions(project, self.notices)

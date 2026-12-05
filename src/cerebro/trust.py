@@ -177,7 +177,7 @@ def allows(root: Path) -> list[str]:
     lines.append(f"store     class {shown(store['class'], CAP)}" + (f", {where}" if where else ""))
     from .gateway import route_lines
 
-    lines += route_lines(_settings(root))
+    lines += [f"models    {line}" for line in route_lines(_settings(root))]
     agents = root / "agents"
     count = sum(1 for _ in agents.rglob("*.md")) if agents.is_dir() else 0
     lines.append(f"agents    {count} agent file{'' if count == 1 else 's'}, each instructions to a model")

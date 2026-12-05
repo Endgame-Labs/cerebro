@@ -108,6 +108,7 @@ each line says what it is, an article or a fact, then its id: read takes either 
 | `window` | On facts or a log, keeps a time range. With none, a query reads all time. | `"window": "last_30_days"` |
 | `about` | On facts, keeps the facts of an article, by its path: those on its keys, and those told to it. It also takes a list of paths, a glob such as `projects/*`, or keys. | `"about": { "project": "Atlas" }` |
 | `source` | On facts, keeps those of one source, or of a list | `"source": ["local", "gong"]` |
+| `latest` | On facts, `false` adds the facts that no longer stand: what a record's earlier saves gave, and each fact a later one superseded, ended or corrected, marked with the facts that retired it, as `[superseded by fact_...]`. In JSON, `retired_by` lists their ids. | `"latest": false` |
 | `linked` | On a collection, keeps the articles that [link to](agents.md#links-between-articles) one article, or to any of a list | `"linked": "projects/atlas"` |
 | Any other key | Filters by a field your articles have, such as one an agent sets | `"launch_date": "2026-12-09"` |
 | `limit`, `offset` | Pages through long results | `"limit": 10, "offset": 10` |

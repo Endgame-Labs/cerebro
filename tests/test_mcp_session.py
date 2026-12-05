@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from test_mcp import YOU, told, workspace_at
 from test_tokens import (
+    HEADERS,
     Session,
     _messages,
     no_network,  # noqa: F401  autouse: sockets reach 127.0.0.1 alone
@@ -72,6 +73,23 @@ def test_a_session_is_told_the_workspace_and_whom_it_is_for_and_what_each_tool_d
     with Cerebro(root, store=MemoryStore()) as workspace:
         assert told(workspace)[0] == f"{RULE}\n\n{opening('desk')}"
     assert not re.search(r"\b(brains?|pages?|sections?|accounts?|crm|calls?)\b", TOUR, re.IGNORECASE)
+
+
+def test_a_session_is_told_which_version_of_cerebro_answers_over_stdio_and_over_http(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from test_mcp_unreadable import over_stdio
+
+    from cerebro import __version__
+
+    workspace = workspace_at(tmp_path / "desk")
+    token = workspace.make_token("desk").token
+    hello = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+             "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                        "clientInfo": {"name": "t", "version": "1"}}}
+    piped = over_stdio(monkeypatch, workspace, [], {"hello"})["hello"]
+    with serving(workspace) as client:
+        served = _messages(client.post("/mcp", json=hello, headers=HEADERS | {"Authorization": f"Bearer {token}"}))[-1]
+    assert piped["result"]["serverInfo"]["version"] == served["result"]["serverInfo"]["version"] == __version__
 
 
 def test_a_session_is_told_each_collection_with_how_many_articles_query_finds_in_it(tmp_path: Path) -> None:

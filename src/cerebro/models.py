@@ -37,8 +37,8 @@ if TYPE_CHECKING:
     from .gateway import Route
 
 __all__ = [
-    "DECISION_MAX_BYTES", "DEFAULTS", "EFFORTS", "ENTRY_KEYS", "INCLUDED", "JOBS", "PRICES", "PROVIDERS", "RETRIES",
-    "RUNE_MAX_QUESTIONS", "SETTINGS_KEYS", "TRIES", "WAIT_MOST", "Answer", "Choice", "Decider", "Decision",
+    "DECISION_MAX_BYTES", "DEFAULTS", "EFFORTS", "ENTRY_KEYS", "INCLUDED", "JOBS", "PRICES", "PROVIDERS", "REPLY_MOST",
+    "RETRIES", "RUNE_MAX_QUESTIONS", "SETTINGS_KEYS", "TRIES", "WAIT_MOST", "Answer", "Choice", "Decider", "Decision",
     "DecisionError", "DecisionTooLarge", "DecisionUnread", "HttpDecider", "ModelSettingsError", "ModelSpec", "Price",
     "Provider", "Question", "Score", "TokenCount", "Tokens", "Tried", "YesNo", "advice_for", "cost", "price_of",
     "read_model", "read_models", "setup", "wire_id",
@@ -114,7 +114,7 @@ PROVIDERS: dict[str, Provider] = {
                             large="claude-opus-5-5", program="claude", plan="Claude",
                             login="run claude, then /login, once",
                             places=("~/.local/bin", "~/.claude/local", "/opt/homebrew/bin", "/usr/local/bin"),
-                            kept=("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"), priced_as="anthropic", at_once=4),
+                            kept=("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"), priced_as="anthropic", at_once=8),
     "codex": Provider("codex", "Codex", "", JOBS, "", small="gpt-6-luna", large="gpt-6-sol", program="codex",
                       plan="ChatGPT", login="run codex login, once", places=("/opt/homebrew/bin", "/usr/local/bin"),
                       kept=("CODEX_HOME",), priced_as="openai", at_once=4),
@@ -334,6 +334,11 @@ PRICES: dict[tuple[str, str], Price] = {
     ("openai", "gpt-4o"): Price(2.5, 10, 1.25),
     ("openai", "gpt-4o-mini"): Price(0.15, 0.6, 0.075),
 }
+
+# The tokens a model holds one reply to, thinking included, when a request names no limit, by its provider and the id
+# its API takes, for each model where a reply was seen cut there. A model not listed has no known limit.
+REPLY_MOST: dict[tuple[str, str], int] = {
+    ("fireworks", _F + model): 65_536 for model in ("glm-5p3", "glm-5p3-flash", "deepseek-v4p1-flash", "qwen3p8-max")}
 
 # Embedding models Factoid calls, priced apart from PRICES, which lists the models a job can run on. Fireworks
 # prices embeddings by parameter count and bills input tokens only.

@@ -1,11 +1,12 @@
-"""Earlier saves of a record: the facts a revision gave and the next one no longer does read as the facts layer's
-`replaced`, out of every read unless a query of facts says `latest: false`, and an article cites them only as
-history."""
+"""Earlier saves of a record and retired facts: the facts a revision gave and the next one no longer does read as the
+facts layer's `replaced`, and those a later fact superseded, ended or corrected as that status, out of every read
+but a facts line, which reads them after the facts that stand, and a query of facts that says `latest: false`."""
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,9 @@ V2 = Record(id=DOC, source="local", revision="sha256:bbb2", at="2026-11-10",
 V3 = Record(id=DOC, source="local", revision="sha256:ccc3", at="2026-11-12",
             body="The discount limit without approval is 20%.\n\nA deal over the limit needs the sales lead.",
             fields={"subject": "Discounts"}, keys=TOPIC)
+MAST = Record(id="local/things/mast.md", source="local", revision="1", at="2026-09-01", body="The mast is tall.",
+              fields={"subject": "Mast", "phase": "draft"}, keys=TOPIC)
+MAST_DONE = replace(MAST, revision="2", at="2026-11-10", fields={"subject": "Mast", "phase": "done"})  # supersedes
 NOW = datetime(2026, 11, 18, 9, tzinfo=UTC)
 
 
@@ -107,13 +111,26 @@ def test_a_replaced_fact_a_person_retracts_stays_retracted_through_later_saves(s
     assert [f.status for f in layer.facts(ids=[old.id])] == ["retracted"]
 
 
+def test_a_caller_reads_a_retired_fact_marked_with_its_status_and_the_facts_that_retired_it() -> None:
+    from cerebro.mcp import render_query
+    from cerebro.reply import outside
+
+    layer = FakeExtraction()
+    layer.extract_fields(MAST)
+    [done] = layer.extract_fields(MAST_DONE).facts
+    result = StoreLookup(MemoryStore(), layer).query(YOU, "facts", {"latest": False})
+    assert [(f["status"], f.get("retired_by")) for f in outside(result)["items"]] == [
+        ("current", None), ("superseded", [done.id])]
+    assert f"The phase of Mast is draft. \"draft\" [superseded by {done.id}]" in render_query(result)
+
+
 # -- through a pass, MCP and the JSON API ---------------------------------------------------------------------------
 
 def workspace_with_a_note(root: Path, run: ScriptedRun | None = None) -> tuple[Cerebro, FakeConnector]:
     (root / "agents" / "knowledge").mkdir(parents=True, exist_ok=True)
     (root / "settings.yaml").write_text("schedule: { articles: 0 }\n")  # a changed article is rewritten at once
     (root / "agents" / "knowledge" / "discounts.md").write_text(
-        "---\nevidence:\n  - facts: { about: this }\n  - facts: { about: this, latest: false }\n"
+        "---\nevidence:\n  - facts: { about: this }\n"
         "heartbeat: [change]\n---\n\n# Output\n\n## Current\n\n## Versions\n")
     notes = FakeConnector("local", [V1])
     store = MemoryStore()
@@ -162,15 +179,22 @@ def write_both(prompt: str) -> dict[str, str]:
                         f"| 2026-09-01 | current [^{old.group(1)}] |"}
 
 
-def test_a_writer_reads_an_earlier_save_beside_the_later_one_marked_as_replaced(tmp_path: Path) -> None:
+def test_a_facts_line_reads_earlier_saves_and_retired_facts_after_the_facts_that_stand_each_marked(
+        tmp_path: Path) -> None:
     seen: list[str] = []
     workspace, notes = workspace_with_a_note(tmp_path, ScriptedRun(lambda p: seen.append(p) or write_both(p),
                                                             clock=lambda: NOW))
+    notes.add(MAST)
     workspace.run_once()
     notes.add(V2)
+    notes.add(MAST_DONE)
     workspace.run_once()
-    assert "Facts, about this, every revision of each record" in seen[-1]
-    assert "an earlier save, stated on Sep 1, 2026, replaced on Nov 10, 2026 by a later save of " + DOC in seen[-1]
+    lines = [line for line in seen[-1].split("## Facts, about this")[1].splitlines() if line.startswith("- [^")]
+    assert ["draft" in line or "10%" in line for line in lines] == [False] * 4 + [True] * 2
+    history = "".join(lines[4:])
+    assert "an earlier save, stated on Sep 1, 2026, replaced on Nov 10, 2026 by a later save of " + DOC in history
+    assert re.search(r"The phase of Mast is draft\..*\[superseded by \[\^f[a-z]*_[0-9a-z]+\] The phase of Mast is "
+                     r"done\.", history)
 
 
 def test_latest_false_reaches_an_outside_agent_over_mcp_and_the_json_api_alike(tmp_path: Path) -> None:

@@ -41,6 +41,7 @@ from cerebro.article import MARK, Identity, passages
 from cerebro.clock import stamp
 from cerebro.evidence import CITE
 from cerebro.ground import split_sentences, unmarked
+from cerebro.held import pass_first_run
 from cerebro.runner import PassResult
 
 DOC = "local/knowledge/discount-policy.md"
@@ -124,9 +125,11 @@ def main() -> int:
         (root / DOC).write_text(FIRST, encoding="utf-8")
         shift = [timedelta()]
         with Cerebro(root, trusted=True, clock=lambda: datetime.now(UTC) + shift[0]) as workspace:
-            # The first pass curates before it extracts, so a person admits the topic, bound by the note's Topic line.
+            # The first pass curates before it extracts, so a person admits the topic, bound by the note's Topic line,
+            # and the pass runs past the first run, which a hand admit stands in for.
             workspace.store.create(Identity(TOPIC, "knowledge", "Discount policy", {"topic": ["Discount policy"]},
                                         admitted_by=Caller("you", "person"), admitted_at=stamp(workspace.clock())))
+            pass_first_run(workspace.store, stamp(workspace.clock()))
             show(1, workspace.run_once())
             first = workspace.extraction.facts(record=DOC)
             for fact in first:
