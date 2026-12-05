@@ -606,6 +606,39 @@ def test_factoid_reads_each_key_through_the_workspace_and_never_from_the_environ
     assert (os.environ.get("FIREWORKS_API_KEY"), os.environ.get("TYPESAFE_API_KEY")) == (None, None)
 
 
+@pytest.mark.parametrize("named", ["rune", "rune-9", "accounts/acme/routers/rune"])
+def test_rune_decides_on_facts_under_the_name_factoid_sets_runes_bars_for_and_asks_no_typesafe_key(named: str) -> None:
+    from types import SimpleNamespace
+
+    from factoid import Fact as FactoidFact
+    from factoid.fact import MODEL_RESOLVE
+
+    from cerebro.keys import key_rows
+    from cerebro.models import DEFAULTS
+
+    rune = ModelSpec("fireworks", named, "", "decision")
+    asked: list[str] = []
+    models = factoid_models(DEFAULTS["extraction"], key=lambda provider: asked.append(provider) or "k", decision=rune)
+    choose = models["choose"]
+    assert (choose.name, choose.wire_id(), choose.provider.headers()["authorization"]) == (
+        "fireworks/rune", rune.wire_id, "Bearer k")
+    app = SimpleNamespace(client=SimpleNamespace(models=models))  # where Factoid finds its decision model
+    assert FactoidFact.contradiction_bar(app) == MODEL_RESOLVE["fireworks/rune"]["contradiction"]
+    assert asked == ["fireworks"] and [r.provider for r in key_rows({**DEFAULTS, "decision": rune}, [], {})] == [
+        "fireworks"]
+
+
+@pytest.mark.parametrize(("decision", "named", "key"), [
+    (ModelSpec("typesafe", "jev-1.14.0", "", "decision"), "typesafe/jev-1.13.0", "typesafe"),
+    (ModelSpec("anthropic", "claude-haiku-5-5", "", "decision"), "anthropic/claude-haiku-5-5", "the bridge's")])
+def test_any_other_decision_model_decides_on_facts_as_it_did(decision: ModelSpec, named: str, key: str) -> None:
+    from types import SimpleNamespace
+
+    choose = factoid_models(ModelSpec("fireworks", "glm-5p3-flash", "low"), key=lambda provider: provider,
+                            decision=decision, bridge=SimpleNamespace(token="the bridge's", route=None))["choose"]
+    assert (choose.name, choose.provider.headers()["authorization"]) == (named, f"Bearer {key}")
+
+
 def test_factoid_asks_whether_a_key_is_ready_without_loading_its_own_key_files(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     import os

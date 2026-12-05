@@ -416,8 +416,8 @@ def template_menu(names: Sequence[str]) -> MenuList:
 ACTIVITIES = {
     "extraction": ("Extraction", "extracts facts from source records",
                    "The extraction model extracts facts from source records."),
-    "decision": ("Decision", "classifies, decides, and evaluates",
-                 "The decision model supports classification and evaluation steps used throughout the system."),
+    "decision": ("Decision", "scores sentences and answers yes or no questions",
+                 "The decision model scores each sentence against its facts, and answers small yes or no questions."),
     "compilation": ("Compilation", "compiles facts into articles", "The compilation model compiles facts into articles."),
 }
 
@@ -447,14 +447,13 @@ def models_menu(specs: Mapping[str, ModelSpec], status: Sequence[str] = (),
     """Model selection: one row a job, its title, the provider and model it runs on, marked done once that provider
     is in `ready`, and what the job does, then Done. Enter changes a job's model."""
     from .checklist import MenuList, MenuRow
-    from .facts import facts_decision
+    from .facts import decides_apart
     from .output import Mark
 
-    # extraction decides on the facts it finds with the facts layer's own model, where the Decision row names one with
-    # a decision API, and the keys step asks for that provider's key: the row says so when no other row names that model
-    theirs, ours = specs["decision"], facts_decision(specs)
-    also = (() if (theirs.provider, theirs.model) == (ours.provider, ours.model) else
-            (f"and {ours.provider} {ours.model}, which decides on the facts it finds",))
+    # extraction decides on the facts it finds with the facts layer's own model, where the Decision row names another
+    # Typesafe model, and the keys step asks for its key: the row says so when no other row names that model
+    ours = decides_apart(specs)
+    also = (f"and {ours.provider} {ours.model}, which decides on the facts it finds",) if ours else ()
     rows = [MenuRow(ACTIVITIES[job][0], f"{specs[job].provider} {shown(specs[job].model, CAP)}", ACTIVITIES[job][1],
                     mark=mark(Mark.DONE) if specs[job].provider in ready else "",
                     below=also if job == "extraction" else ()) for job in JOBS]

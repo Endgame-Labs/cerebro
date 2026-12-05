@@ -6,8 +6,8 @@ part of the test suite: it calls real models.
 It fails, and exits 1, on fewer than three facts, a fact that quotes nothing the note says, or no fact that holds the
 launch's new date.
 
-Factoid extracts on the workspace's default extraction model, embeds on Fireworks, and decides on Jev at Typesafe, the
-one decision model Factoid calls today, so it needs a key for both providers. The workspace is a
+Factoid extracts on the workspace's default extraction model, embeds on Fireworks, and decides on Jev at Typesafe, as
+on the default models, so it needs a key for both providers. The workspace is a
 temporary folder, so no call is replayed from an
 earlier run. It prints each fact, the tokens the extraction reports, and Factoid's own count of calls per workload.
 It never prints a key. With no Fireworks key set it says so and stops. When it fails, it still prints what Factoid
