@@ -1133,7 +1133,7 @@ def load(root: Path | None = None, *, trusted: bool | None = None) -> Project:
     functions, apps = _extensions(found)
     notices = agent_notices(agents)
     if "collections" in settings:
-        notices.insert(0, f"settings.yaml: the {_shown('collections')} key can be deleted")
+        notices.insert(0, "settings.yaml: the collections key is no longer used and can be deleted")
     return Project(root=found, settings=settings, agents=agents, refused=refused, notices=notices,
                    extensions=functions, apps=apps, models=read_models(settings), caps=read_caps(settings),
                    zone=zone_of(settings), kinds=load_kinds(found))

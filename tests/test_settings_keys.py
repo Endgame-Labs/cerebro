@@ -88,7 +88,7 @@ def test_collections_in_settings_is_ignored_with_a_notice_to_delete_it(tmp_path:
     (tmp_path / "settings.yaml").write_text("collections:\n  things: What we keep.\n  parts: [1, 2]\n")
     result = CliRunner().invoke(main, ["status", "--workspace", str(tmp_path)])
     assert result.exit_code == 0, result.output
-    assert 'notice     settings.yaml: the "collections" key can be deleted' in result.output.splitlines()
+    assert 'notice     settings.yaml: the collections key is no longer used and can be deleted' in result.output.splitlines()
 
 
 def test_every_read_command_stops_at_an_unknown_key_with_exit_1(tmp_path: Path) -> None:
