@@ -910,7 +910,8 @@ def _init_summary(done: Any, timezone: str | None) -> None:
               help="Run every job on one provider: an API key of anthropic, openai or fireworks (with typesafe), or "
                    "a Claude or ChatGPT plan, as claude-code or codex, through the claude or codex program, with no "
                    "key. The default is fireworks.")
-@click.option("--plain", is_flag=True, help="Ask on plain lines, one question at a time: no walk is drawn.")
+@click.option("--plain", is_flag=True, help="Ask on plain lines, one question at a time: no walk is drawn. With any "
+              "other option but --workspace, nothing is asked.")
 @_refusing
 def init(folder: Path | None, root: Path | None, template: str | None, extraction_usd: float | None,
          compilation_usd: float | None, no_cap: bool, timezone: str | None, domains: tuple[str, ...],
