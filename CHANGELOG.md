@@ -5,12 +5,14 @@ What changed in each release, newest first.
 ## 0.1.10
 
 - **No agent can read a fact a later one superseded, ended or corrected, though `docs/agents.md` says `window: all` reads every fact.** Every facts line now reads them, beside what each record's earlier saves gave, and so does `query` with `latest: false`. Each is marked with what retired it, as `[superseded by [^fact_...] ...]` in a writer's evidence and `[superseded by fact_...]` in a reply, with `retired_by` in JSON. In a writer's evidence this history loads after every fact that stands, newest change first, in at most a quarter of the evidence, so it never pushes one out. What does not fit is named at the top of the evidence, and the writer can query it with `latest: false`. A facts line no longer takes `latest:`, and a writer is told to give history only where its file asks what changed.
+- **A workspace that decides with Rune flags almost no contradictions.** Cerebro now runs on Factoid 0.1.37. On a long made-up call, such a workspace flagged 14 and 29 facts as contradicted in two tries, where it flagged none, and one that decides with Jev flagged about 100. Near misses close together now share one repair call, about 70 calls on that call in place of about 285. A repair keeps a part with its whole, so "handled 80 of 118 requests" stays one fact. When a record changes, a fact whose new wording drops one of the old fact's numbers gets a new id, where a piece of a split fact could take the old id and say less under it.
 
 ### Upgrading
 
 - Every agent whose facts lines reach an earlier save or a retired fact runs once more after the upgrade, on the first pass its cooldown allows, since its evidence now holds them.
 - An agent file that still says `latest:` on a facts line loads and runs, with the notice `agents/knowledge/article.md: delete "latest: false" from - facts: { about: this, latest: false }. Every facts line reads history now, so it isn't needed.`
 - A gtm workspace made by 0.1.9 has a second facts line in `agents/knowledge/article.md`, `- facts: { about: this, latest: false }`. Delete it, and delete the words in its instructions about "a second heading that says every revision of each record", since the first line now reads that history.
+- 0.1.10 needs Factoid 0.1.37, which `uv tool install .` brings in. Facts keep their ids, and no record is read again for it.
 
 ## 0.1.9
 
