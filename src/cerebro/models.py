@@ -37,8 +37,8 @@ if TYPE_CHECKING:
     from .gateway import Route
 
 __all__ = [
-    "DECISION_MAX_BYTES", "DEFAULTS", "EFFORTS", "ENTRY_KEYS", "INCLUDED", "JOBS", "PRICES", "PROVIDERS", "RETRIES",
-    "RUNE_MAX_QUESTIONS", "SETTINGS_KEYS", "TRIES", "WAIT_MOST", "Answer", "Choice", "Decider", "Decision",
+    "DECISION_MAX_BYTES", "DEFAULTS", "EFFORTS", "ENTRY_KEYS", "INCLUDED", "JOBS", "PRICES", "PROVIDERS", "REPLY_MOST",
+    "RETRIES", "RUNE_MAX_QUESTIONS", "SETTINGS_KEYS", "TRIES", "WAIT_MOST", "Answer", "Choice", "Decider", "Decision",
     "DecisionError", "DecisionTooLarge", "DecisionUnread", "HttpDecider", "ModelSettingsError", "ModelSpec", "Price",
     "Provider", "Question", "Score", "TokenCount", "Tokens", "Tried", "YesNo", "advice_for", "cost", "price_of",
     "read_model", "read_models", "setup", "wire_id",
@@ -80,8 +80,7 @@ class Provider:
     is no decision API. A provider with a `program` runs each call through that program, signed in on the person's
     `plan`, with no key and no such page: `login` says how to sign it in, `places` are where its installers put it,
     `kept` is what of the environment it reads of its own, and its calls are priced as `priced_as` prices the same
-    model (see `subscription`). `at_once` is how many of its calls run at once. `reply_most` is the tokens it holds
-    one reply to, thinking included, when a request names no limit, where that is known."""
+    model (see `subscription`). `at_once` is how many of its calls run at once."""
 
     name: str
     label: str
@@ -98,13 +97,12 @@ class Provider:
     kept: tuple[str, ...] = ()
     priced_as: str = ""
     at_once: int = 16
-    reply_most: int = 0
 
 
 PROVIDERS: dict[str, Provider] = {
     "fireworks": Provider("fireworks", "Fireworks", "FIREWORKS_API_KEY", JOBS,
                           "https://app.fireworks.ai/settings/users/api-keys",
-                          "https://api.fireworks.ai/inference/v1/systemone", reply_most=65_536),
+                          "https://api.fireworks.ai/inference/v1/systemone"),
     "openai": Provider("openai", "OpenAI", "OPENAI_API_KEY", JOBS, "https://platform.openai.com/api-keys",
                        small="gpt-6-luna", large="gpt-6-sol"),
     "anthropic": Provider("anthropic", "Anthropic", "ANTHROPIC_API_KEY", JOBS, "https://platform.claude.com/settings/keys",
@@ -336,6 +334,11 @@ PRICES: dict[tuple[str, str], Price] = {
     ("openai", "gpt-4o"): Price(2.5, 10, 1.25),
     ("openai", "gpt-4o-mini"): Price(0.15, 0.6, 0.075),
 }
+
+# The tokens a model holds one reply to, thinking included, when a request names no limit, by its provider and the id
+# its API takes, for each model where a reply was seen cut there. A model not listed has no known limit.
+REPLY_MOST: dict[tuple[str, str], int] = {
+    ("fireworks", _F + model): 65_536 for model in ("glm-5p3", "glm-5p3-flash", "deepseek-v4p1-flash", "qwen3p8-max")}
 
 # Embedding models Factoid calls, priced apart from PRICES, which lists the models a job can run on. Fireworks
 # prices embeddings by parameter count and bills input tokens only.

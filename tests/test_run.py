@@ -76,21 +76,29 @@ def test_a_model_error_ends_the_run_as_failed_with_its_note() -> None:
     assert run.status == "failed" and "Invalid image" in run.note
 
 
-def test_a_writer_is_told_the_limit_its_provider_holds_a_reply_to_and_nothing_where_none_is_known() -> None:
-    from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+def test_each_writer_on_a_model_of_known_reply_limit_is_told_it_once_and_no_curator_or_other_model_is() -> None:
+    from dataclasses import replace
+
+    from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
     from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-    from cerebro.run import instructions
+    from cerebro.models import REPLY_MOST
 
+    glm = "accounts/fireworks/models/glm-5p3"
     told: list[str] = []
 
     def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         told.append(info.instructions or "")
-        return ModelResponse(parts=[ToolCallPart("nothing_to_write", {"reason": "none"})])
+        writes = any(t.name == "nothing_to_write" for t in info.output_tools)
+        return ModelResponse(parts=[ToolCallPart("nothing_to_write", {"reason": "none"}) if writes else
+                                    TextPart("Admitted none.")])
 
-    for name in ("fireworks:accounts/fireworks/models/glm-5p3", "anthropic:claude-opus-5-5"):
-        PydanticRun(FunctionModel(reply, model_name=name)).run(AGENT, EVIDENCE, [], Budget())
-    assert f"{PROVIDERS['fireworks'].reply_most:,} tokens" in told[0] and told[1] == instructions(AGENT)
+    sub = replace(AGENT, id="reports/subagents/risks", role="subagent", output=["Risks"])
+    curator = replace(AGENT, id="things/curator", role="curator", target="things", output=[])
+    for agent, name in ((AGENT, f"fireworks:{glm}"), (sub, f"fireworks:{glm}"), (curator, f"fireworks:{glm}"),
+                        (AGENT, "fireworks:accounts/fireworks/models/kimi-k3"), (AGENT, "anthropic:claude-opus-5-5")):
+        PydanticRun(FunctionModel(reply, model_name=name)).run(agent, EVIDENCE, [], Budget())
+    assert [text.count(f"{REPLY_MOST['fireworks', glm]:,} tokens") for text in told] == [1, 1, 0, 0, 0]
 
 
 @pytest.mark.parametrize("call", ["an agent run", "a one-request call"])

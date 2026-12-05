@@ -96,7 +96,7 @@ With `claude-code` or `codex` you need no API key. Each model call runs the prog
 
 `effort` sets how much a model thinks before it answers: `none`, `low`, `medium`, `high`, `xhigh` or `max`. Leave it out to keep the model's own default. On `claude-code`, the `claude` program ignores `none` and uses its own default.
 
-A reply's thinking counts toward the model's output limit, so a higher effort leaves less room for the text. A reply cut at that limit lands nothing. On Fireworks the limit is 65,536 tokens, and a writer there is told so.
+A reply's thinking counts toward the model's output limit, so a higher effort leaves less room for the text. A reply cut at that limit lands nothing. On Fireworks, `glm-5p3`, `glm-5p3-flash`, `deepseek-v4p1-flash` and `qwen3p8-max` hold a reply to 65,536 tokens, and a writer on one of them is told so.
 
 ### Write articles with Claude
 
