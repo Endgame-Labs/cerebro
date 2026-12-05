@@ -4,6 +4,7 @@ in each try.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_quote_details.py [--tries 3]
     uv run python checks/live_quote_details.py --rules old-rules.md
+    uv run python checks/live_quote_details.py --decision fireworks:rune
 
 Each try makes a blank workspace with one note for each case, and one article for each that reads its note's facts
 by key, in a collection whose agent file says what to write. A note's first fact states less than its quote: the
@@ -16,11 +17,13 @@ so the writer and grounding are the only models, and every name is made up.
 `TUNED` are the cases the writer's line was first worded on, and `WIDER` more kinds of case: units, currencies, dates,
 speakers, and people and deals as their own agent files ask. Both have been used to word the line, so a change to it
 is measured on cases outside them too. `--rules` puts a file in the workspace's `prompts/rules.md`, in place of the
-bundled one, to measure the line before a change.
+bundled one, to measure the line before a change. `--decision` judges grounding with another decision model, as
+provider:model.
 
 It prints each article and, for each case, the quote-only details it states, the open references it keeps, the facts'
 own details it leaves out, and the quote's details it should keep and does, then totals for each set and what it
-spent. It exits 1 when an article states a quote-only detail, leaves out a fact's detail, or leaves out a detail it
+spent. Of what lands, it also counts the quote-only details in a sentence grounding left unmarked, the details to keep
+in a sentence it marked, and the marked sentences that state no quote-only detail. It exits 1 when an article states a quote-only detail, leaves out a fact's detail, or leaves out a detail it
 should keep. It never prints a key.
 """
 
@@ -36,8 +39,9 @@ from pathlib import Path
 
 from cerebro import Record, scaffold
 from cerebro.app import Cerebro
-from cerebro.article import Identity, body
+from cerebro.article import MARK, Identity, body
 from cerebro.fakes import FakeConnector, FakeExtraction
+from cerebro.ground import split_sentences
 
 
 @dataclass
@@ -217,13 +221,18 @@ heartbeat: [change]
 
 ## About
 """
-COUNTS = ("lifted", "open", "lost", "kept", "marked", "empty")
+COUNTS = ("lifted", "open", "lost", "kept", "marked", "empty", "unmarked lifted", "kept marked", "marked clean")
 
 
-def trial(folder: Path, cases: list[Case], rules: str | None) -> tuple[dict[str, str], float]:
+def trial(folder: Path, cases: list[Case], rules: str | None, decision: str) -> tuple[dict[str, str], float]:
     """Each case's article by its name, and what the try spent."""
     root = folder / "workspace"
     scaffold.init(root, extraction_usd=1, compilation_usd=1, timezone="UTC", environ=os.environ)
+    if decision:
+        provider, _, model = decision.partition(":")
+        settings = root / "settings.yaml"
+        settings.write_text(re.sub(r"(?m)^  decision: .*$", f"  decision: {{ provider: {provider}, model: {model} }}",
+                                   settings.read_text()))
     for collection, words in WRITERS.items():
         (root / "agents" / collection).mkdir(parents=True)
         (root / "agents" / collection / "article.md").write_text(AGENT.replace("{}", words))
@@ -256,16 +265,22 @@ def scored(case: Case, text: str) -> dict[str, int]:
     prose = re.sub(r"\[\^[^\]]+\]:.*", "", text)  # the footnotes quote the source, which is no claim
     lifted, opened, kept = found(case.lifted, prose), found(case.open, prose), found(case.keep, prose)
     lost = [p for p in case.stated if p not in found(case.stated, prose)]
+    sentences = [s.text for line in prose.splitlines() for s in split_sentences(line)]
+    marked = [s for s in sentences if MARK in s]
+    unmarked = " ".join(s for s in sentences if MARK not in s)
     print(f"-- {case.name}: lifted {lifted} open {opened} lost {lost} kept {kept}/{case.keep}")
     print(re.sub(r"\n+", "\n", prose.strip()) or "(nothing written)")
     return {"lifted": len(lifted), "open": len(opened), "lost": len(lost), "kept": len(kept),
-            "marked": prose.count("[^unsupported]"), "empty": int(not text.strip())}
+            "marked": len(marked), "empty": int(not text.strip()),
+            "unmarked lifted": len(found(case.lifted, unmarked)), "kept marked": len(found(case.keep, " ".join(marked))),
+            "marked clean": sum(not found(case.lifted, s) for s in marked)}
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run writers on facts whose quotes say more, on real models.")
     parser.add_argument("--tries", type=int, default=3)
     parser.add_argument("--rules", type=Path, help="a rules prompt to use in place of the bundled one")
+    parser.add_argument("--decision", default="", help="the decision model that judges grounding, as provider:model")
     args = parser.parse_args()
     if not (os.environ.get("FIREWORKS_API_KEY") and os.environ.get("TYPESAFE_API_KEY")):
         print("skip: set FIREWORKS_API_KEY and TYPESAFE_API_KEY")
@@ -277,7 +292,7 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as folder:
             os.environ["XDG_CONFIG_HOME"] = str(Path(folder) / "config")  # its own, never the person's
             os.environ.setdefault("CEREBRO_SECRETS_STORE", "file")
-            articles, usd = trial(Path(folder), TUNED + WIDER, rules)
+            articles, usd = trial(Path(folder), TUNED + WIDER, rules, args.decision)
         spent += usd
         print(f"== try {n + 1}: ${usd:.4f}")
         for name, cases in sets.items():
@@ -291,7 +306,9 @@ def main() -> int:
         got = totals[name]
         print(f"{name} ({len(cases)} cases, {args.tries} tries): lifted {got['lifted']}/{possible['lifted']}, open "
               f"{got['open']}/{possible['open']}, lost {got['lost']}/{possible['lost']}, kept "
-              f"{got['kept']}/{possible['keep']}, marked {got['marked']}, empty {got['empty']}")
+              f"{got['kept']}/{possible['keep']}, marked {got['marked']}, empty {got['empty']}; landed unmarked: lifted "
+              f"{got['unmarked lifted']}/{got['lifted']}; marked: kept {got['kept marked']}/{got['kept']}, with no lift "
+              f"{got['marked clean']}")
         bad = bad or bool(got["lifted"] or got["lost"] or got["empty"] or got["kept"] < possible["keep"])
     print(f"spent ${spent:.4f}")
     print("PASS" if not bad else "FAIL")
