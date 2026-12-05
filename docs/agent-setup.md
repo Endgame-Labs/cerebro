@@ -89,7 +89,7 @@ models:
 
 [Workspace](https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/workspace.md) says which providers each job can run on. The model ids above are examples: use the ones the person picks. Then `cerebro status --workspace <folder>` prints a `key` line for each key the models still need, and a `price` line for a model Cerebro has no price for, which a daily cap refuses.
 
-Cerebro's default models need a Fireworks key and a Typesafe key. The Typesafe key is needed while `decision` is on Typesafe or Fireworks. With other providers, use their names, such as `openai` or `anthropic`, in place of `fireworks`, one command for each.
+Cerebro's default models need a Fireworks key and a Typesafe key. The Typesafe key is needed while `decision` is on Typesafe. With other providers, use their names, such as `openai` or `anthropic`, in place of `fireworks`, one command for each.
 
 Hand the person these for their own terminal. Each one asks for the key and hides what they type:
 

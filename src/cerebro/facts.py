@@ -698,17 +698,17 @@ def _field_document() -> type:
 EMBED = {"fireworks": "fireworks/qwen3-embedding-8b", "openai": "openai/text-embedding-3-small"}
 #: What `{call}` holds in a header of each of Factoid's models' calls, by the model's workload.
 CALLS = {"generate": "extraction", "embed": "embedding", "choose": "extraction_decision"}
-#: Factoid's decision model: Jev on Typesafe, Factoid's default. Factoid can also decide with Fireworks' Rune or
-#: OpenAI's decisions API, and keeps them experimental: a workspace whose decision model has a decision API needs this
-#: one's key to extract.
+#: Factoid's decision model: Jev on Typesafe, Factoid's default, which a workspace that decides on Typesafe extracts
+#: with, whichever Typesafe model it names.
 FACTOID_DECISION = ModelSpec("typesafe", "jev-1.13.0", "", "decision")
 
 
 def facts_decision(models: Mapping[str, ModelSpec]) -> ModelSpec:
-    """The model the facts layer decides with while it extracts: `FACTOID_DECISION` when the workspace's decision
-    model has a decision API, else the workspace's decision model itself, through the bridge."""
+    """The model the facts layer decides with while it extracts: `FACTOID_DECISION` when the workspace decides on
+    Typesafe, else the workspace's decision model itself: Rune on Fireworks, or a model with no decision API, through
+    the bridge."""
     decision = models.get("decision")
-    return FACTOID_DECISION if decision is None or PROVIDERS[decision.provider].decision_url else decision
+    return FACTOID_DECISION if decision is None or decision.provider == FACTOID_DECISION.provider else decision
 
 
 def decides_apart(models: Mapping[str, ModelSpec]) -> ModelSpec | None:
@@ -726,10 +726,10 @@ def bridged(models: Mapping[str, ModelSpec]) -> bool:
 def factoid_models(spec: ModelSpec, key: Callable[[str], str] | None = None, gateway: Gateway | None = None,
                    decision: ModelSpec | None = None, bridge: Bridge | None = None) -> dict[str, Any]:
     """Factoid's models for a workspace whose extraction model is `spec`: it becomes Factoid's `generate` model, with
-    its effort, and Factoid searches with an embedding model on the same provider. Factoid's default decision model
-    decides, `FACTOID_DECISION`, with the floors Factoid sets for it, when `decision` has a decision API. On a
-    provider Factoid has no client for, or with a `decision` model that has no decision API, those models are asked
-    through `bridge`, which embeds on this machine.
+    its effort, and Factoid searches with an embedding model on the same provider. The model `facts_decision` gives
+    decides, with the floors Factoid sets for it: Rune goes to Factoid as `fireworks/rune`, the one name it sets Rune's
+    floors for, and still calls the Rune `decision` names. On a provider Factoid has no client for, or with a
+    `decision` model that has no decision API, those models are asked through `bridge`, which embeds on this machine.
 
     `key` reads a provider's key by its name, as the workspace reads its own models' keys: the secrets store first,
     then the environment. Without it, the key is the provider's own variable in the environment, and nothing else.
@@ -749,12 +749,14 @@ def factoid_models(spec: ModelSpec, key: Callable[[str], str] | None = None, gat
         return _keyed()(name, lambda provider: bridge.token, bridge.route, CALLS[workload], speaks=speaks)
 
     own = spec.provider in EMBED
-    decides = decision is None or PROVIDERS[decision.provider].decision_url
+    decides = facts_decision({"decision": decision} if decision is not None else {})
+    named = f"{decides.provider}/{decides.model}"
     return {"generate": make("generate", f"{spec.provider}/{spec.model}", **params) if own else
             through("generate", f"{spec.provider}/{spec.model}", "openai"),
             "embed": make("embed", EMBED[spec.provider]) if own else through("embed", EMBEDDING, "openai"),
-            "choose": make("choose", f"{FACTOID_DECISION.provider}/{FACTOID_DECISION.model}") if decides else
-            through("choose", f"{decision.provider}/{decision.model}", "fireworks")}
+            "choose": make("choose", "fireworks/rune" if decides.provider == "fireworks" else named,
+                           wire=decides.wire_id) if PROVIDERS[decides.provider].decision_url else
+            through("choose", named, "fireworks")}
 
 
 def _environment_key(provider: str) -> str:
@@ -797,18 +799,23 @@ def _keyed() -> Any:
                     f"{self.key_env}")
 
     class KeyedModel(Model):
-        """`speaks` names the provider of Factoid's whose API a bridged model's calls take, its name kept."""
+        """`speaks` names the provider of Factoid's whose API a bridged model's calls take, its name kept. `wire` is
+        the model id its calls send, where it is not the one its name gives."""
 
         def __init__(self, name: str, key: Callable[[str], str], route: Any, call: str, speaks: str = "",
-                     **params: Any):
+                     wire: str = "", **params: Any):
             super().__init__(name, **params)
             object.__setattr__(self, "_key", key)
             object.__setattr__(self, "_route", (route, call))
             object.__setattr__(self, "_speaks", speaks)
+            object.__setattr__(self, "_wire", wire)
 
         @property
         def provider_name(self) -> str:
             return self._speaks or super().provider_name
+
+        def wire_id(self) -> str:
+            return self._wire or super().wire_id()
 
         @property
         def provider(self) -> Any:

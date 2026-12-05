@@ -250,11 +250,11 @@ def test_the_workspace_builds_its_decider_from_the_stored_key_and_says_once_when
 
 
 def test_a_decision_model_extraction_does_not_decide_with_is_said_among_the_notices(tmp_path: Path) -> None:
-    rune = ("models:\n  extraction: { provider: fireworks, model: glm-5p3-flash }\n  decision: { provider: fireworks, "
-            "model: rune }\n  compilation: { provider: fireworks, model: glm-5p3 }\n")
-    with open_workspace(make_workspace(tmp_path, settings=rune)) as workspace:
+    other = ("models:\n  extraction: { provider: fireworks, model: glm-5p3-flash }\n  decision: { provider: typesafe, "
+             "model: jev-1.14.0 }\n  compilation: { provider: fireworks, model: glm-5p3 }\n")
+    with open_workspace(make_workspace(tmp_path, settings=other)) as workspace:
         said = [n for n in workspace.notices if n.startswith("models.decision is ")]
-    assert said == ["models.decision is fireworks rune, but extraction decides on facts with typesafe jev-1.13.0"]
+    assert said == ["models.decision is typesafe jev-1.14.0, but extraction decides on facts with typesafe jev-1.13.0"]
 
 
 # -- sources over MCP

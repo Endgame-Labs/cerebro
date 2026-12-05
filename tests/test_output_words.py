@@ -1442,7 +1442,7 @@ def test_the_line_said_when_extraction_lacks_a_key_and_the_decision_model_notice
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     (tmp_path / "settings.yaml").write_text("models:\n  extraction: { provider: fireworks, model: glm-5p3-flash }\n"
-                                            "  decision: { provider: fireworks, model: rune }\n"
+                                            "  decision: { provider: typesafe, model: jev-1.14.0 }\n"
                                             "  compilation: { provider: fireworks, model: glm-5p3 }\n")
     with Cerebro(tmp_path, trusted=True, extraction=AsFactoid()) as workspace:
         both = workspace.keys_lacking()

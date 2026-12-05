@@ -450,8 +450,8 @@ def models_menu(specs: Mapping[str, ModelSpec], status: Sequence[str] = (),
     from .facts import decides_apart
     from .output import Mark
 
-    # extraction decides on the facts it finds with the facts layer's own model, where the Decision row names one with
-    # a decision API, and the keys step asks for that provider's key: the row says so when no other row names that model
+    # extraction decides on the facts it finds with the facts layer's own model, where the Decision row names another
+    # Typesafe model, and the keys step asks for its key: the row says so when no other row names that model
     ours = decides_apart(specs)
     also = (f"and {ours.provider} {ours.model}, which decides on the facts it finds",) if ours else ()
     rows = [MenuRow(ACTIVITIES[job][0], f"{specs[job].provider} {shown(specs[job].model, CAP)}", ACTIVITIES[job][1],
