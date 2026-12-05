@@ -350,7 +350,7 @@ def test_a_curator_run_ends_on_left_out_with_its_last_act_and_its_count_reads_by
     from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
     from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-    from cerebro.first_run import left_out_line
+    from cerebro.first_run import left_out_counts
 
     admitted: list[str] = []
 
@@ -367,7 +367,7 @@ def test_a_curator_run_ends_on_left_out_with_its_last_act_and_its_count_reads_by
     curator = replace(AGENT, id="things/curator", role="curator", target="things", output=[])
     run = PydanticRun(FunctionModel(reply, model_name="curator")).run(curator, EVIDENCE, [admit], Budget())
     assert run.status == "done" and run.usage.requests == 1 and admitted == ["things/alder"]
-    assert left_out_line(run) == "Left out 2: 2 named once."
+    assert left_out_counts(run) == [(2, "named once")]
 
 
 
@@ -379,7 +379,7 @@ def test_a_curator_whose_count_never_reads_ends_done_its_acts_standing_and_shows
     from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
     from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-    from cerebro.first_run import left_out_line
+    from cerebro.first_run import left_out_counts
     from cerebro.run import UNCOUNTED
 
     admitted: list[str] = []
@@ -395,7 +395,7 @@ def test_a_curator_whose_count_never_reads_ends_done_its_acts_standing_and_shows
 
     curator = replace(AGENT, id="things/curator", role="curator", target="things", output=[])
     run = PydanticRun(FunctionModel(reply, model_name="curator")).run(curator, EVIDENCE, [admit], Budget())
-    assert (run.status, run.note, admitted, left_out_line(run)) == ("done", UNCOUNTED, ["things/alder"], "")
+    assert (run.status, run.note, admitted, left_out_counts(run)) == ("done", UNCOUNTED, ["things/alder"], [])
 
 
 def _talker(turns: list[list[tuple[str, dict[str, object]]] | str], seen: list[int],
