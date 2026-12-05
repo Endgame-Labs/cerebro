@@ -27,6 +27,7 @@ Choose how Cerebro runs its models. Change it any time by running cerebro init a
   ChatGPT                [x]  not installed
                               
   API key                     
+  Fireworks              [x]  no key
 > Fireworks + Typesafe   [x]  no Fireworks key
   Claude API             [x]  no key
   OpenAI API             [x]  no key
@@ -38,9 +39,9 @@ Choose how Cerebro runs its models. Change it any time by running cerebro init a
 Model selection
 Choose a provider and model for each task.
 
-  Extraction         fireworks glm-5p3-flash   extracts facts from source records
-  Decision      [ok] typesafe jev-1.13.0       scores sentences and answers yes or no questions
-  Compilation        fireworks glm-5p3         compiles facts into articles
+  Extraction         Fireworks glm-5p3-flash   extracts facts from source records
+  Decision      [ok] Typesafe jev-1.13.0       scores sentences and answers yes or no questions
+  Compilation        Fireworks glm-5p3         compiles facts into articles
 
 > Done
 
@@ -51,11 +52,11 @@ Choose a provider and model for each task.
 Compilation model provider
 The compilation model compiles facts into articles.
 
-> fireworks
-  openai
-  anthropic
-  claude-code
-  codex
+> Fireworks
+  OpenAI API
+  Claude API
+  Claude
+  ChatGPT
 
   Done
 
@@ -89,9 +90,9 @@ The compilation model compiles facts into articles.
 Model selection
 Choose a provider and model for each task.
 
-  Extraction         fireworks glm-5p3-flash       extracts facts from source records
-  Decision      [ok] typesafe jev-1.13.0           scores sentences and answers yes or no questions
-> Compilation        anthropic claude-sonnet-5-5   compiles facts into articles
+  Extraction         Fireworks glm-5p3-flash        extracts facts from source records
+  Decision      [ok] Typesafe jev-1.13.0            scores sentences and answers yes or no questions
+> Compilation        Claude API claude-sonnet-5-5   compiles facts into articles
 
   Done
 

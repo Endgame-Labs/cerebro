@@ -53,7 +53,7 @@ Each model has one job:
 | `compilation` | Writes articles |
 | `decision` | Scores each sentence against its facts, and answers small yes or no questions |
 
-Every job also runs on Anthropic, OpenAI, or a Claude or ChatGPT plan, as [Run everything on one provider](#run-everything-on-one-provider) shows. Change that job's `provider` and `model`, then keep the key with `cerebro secrets set openai` or `cerebro secrets set anthropic`.
+Every job also runs on Anthropic, OpenAI, or a Claude or ChatGPT plan, as [Run everything on one provider](#run-everything-on-one-provider) shows. Change that job's `provider` and `model`, then keep the key with `cerebro secrets set openai` or `cerebro secrets set anthropic`. `cerebro init` offers extraction and decision only each provider's small models, since they run once a record and once a fact. To use another, write it in `settings.yaml`.
 
 With `decision` on Typesafe, extraction decides on the facts it finds with Typesafe's `jev-1.13.0`. With `decision` on Fireworks, extraction decides with Rune, so it needs no Typesafe key. Until Factoid is tuned for Rune, a workspace that decides with Rune flags far fewer contradictions between sources and keeps somewhat fewer facts.
 
@@ -65,7 +65,7 @@ Pick one provider when you make the workspace, and every job runs on it:
 cerebro init team-wiki --provider anthropic --timezone UTC
 ```
 
-`cerebro init` at a terminal with no options asks the same as its first model question, Model provider, and writes the same models.
+`cerebro init` at a terminal with no options asks the same as its first model question, Model provider, and writes the same models. It also offers Fireworks alone: every job on Fireworks, with `rune` for decisions, so you need only a Fireworks key. No `--provider` writes that one.
 
 Pick it before the first read. Once a workspace holds facts, keep its extraction on the provider it has, or move it only among `anthropic`, `claude-code` and `codex`, which embed alike. After any other move, every new record fails to become facts, and search fails too. For that move, make a new workspace with `cerebro init --provider` and connect its sources there.
 

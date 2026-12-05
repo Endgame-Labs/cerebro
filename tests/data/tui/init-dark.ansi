@@ -27,6 +27,7 @@ Time zone [Europe/Berlin]:
   ChatGPT                [38;2;213;89;115m✗[0m [38;2;88;114;146mnot installed[0m
                            
   [38;2;88;114;146mAPI key[0m                  
+  Fireworks              [38;2;213;89;115m✗[0m [38;2;88;114;146mno key[0m
 [38;2;57;154;255m>[0m [1mFireworks + Typesafe[0m   [38;2;213;89;115m✗[0m [38;2;88;114;146mno Fireworks key[0m
   Claude API             [38;2;213;89;115m✗[0m [38;2;88;114;146mno key[0m
   OpenAI API             [38;2;213;89;115m✗[0m [38;2;88;114;146mno key[0m
@@ -38,9 +39,9 @@ Time zone [Europe/Berlin]:
 [1mModel selection[0m
 [38;2;88;114;146mChoose a provider and model for each task.[0m
 
-  Extraction      [38;2;88;114;146mfireworks glm-5p3-flash[0m   [38;2;88;114;146mextracts facts from source records[0m
-  Decision      [38;2;52;211;153m✓[0m [38;2;88;114;146mtypesafe jev-1.13.0[0m       [38;2;88;114;146mscores sentences and answers yes or no questions[0m
-  Compilation     [38;2;88;114;146mfireworks glm-5p3[0m         [38;2;88;114;146mcompiles facts into articles[0m
+  Extraction      [38;2;88;114;146mFireworks glm-5p3-flash[0m   [38;2;88;114;146mextracts facts from source records[0m
+  Decision      [38;2;52;211;153m✓[0m [38;2;88;114;146mTypesafe jev-1.13.0[0m       [38;2;88;114;146mscores sentences and answers yes or no questions[0m
+  Compilation     [38;2;88;114;146mFireworks glm-5p3[0m         [38;2;88;114;146mcompiles facts into articles[0m
 
 [38;2;57;154;255m>[0m [1mDone[0m
 
@@ -51,11 +52,11 @@ Time zone [Europe/Berlin]:
 [1mCompilation model provider[0m
 [38;2;88;114;146mThe compilation model compiles facts into articles.[0m
 
-[38;2;57;154;255m>[0m [1mfireworks[0m
-  openai
-  anthropic
-  claude-code
-  codex
+[38;2;57;154;255m>[0m [1mFireworks[0m
+  OpenAI API
+  Claude API
+  Claude
+  ChatGPT
 
   Done
 
@@ -89,9 +90,9 @@ Time zone [Europe/Berlin]:
 [1mModel selection[0m
 [38;2;88;114;146mChoose a provider and model for each task.[0m
 
-  Extraction      [38;2;88;114;146mfireworks glm-5p3-flash[0m       [38;2;88;114;146mextracts facts from source records[0m
-  Decision      [38;2;52;211;153m✓[0m [38;2;88;114;146mtypesafe jev-1.13.0[0m           [38;2;88;114;146mscores sentences and answers yes or no questions[0m
-[38;2;57;154;255m>[0m [1mCompilation[0m     [38;2;88;114;146manthropic claude-sonnet-5-5[0m   [38;2;88;114;146mcompiles facts into articles[0m
+  Extraction      [38;2;88;114;146mFireworks glm-5p3-flash[0m        [38;2;88;114;146mextracts facts from source records[0m
+  Decision      [38;2;52;211;153m✓[0m [38;2;88;114;146mTypesafe jev-1.13.0[0m            [38;2;88;114;146mscores sentences and answers yes or no questions[0m
+[38;2;57;154;255m>[0m [1mCompilation[0m     [38;2;88;114;146mClaude API claude-sonnet-5-5[0m   [38;2;88;114;146mcompiles facts into articles[0m
 
   Done
 

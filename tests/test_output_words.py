@@ -636,9 +636,6 @@ SALES_KEPT: dict[str, dict[str, str]] = {
     "cli.py": {
         "other accounts on this machine": "an operating system's account, not a sales one",
     },
-    "guided.py": {
-        "accounts/fireworks/models/": "a provider's own path",
-    },
     "connectors/__init__.py": {
         "from .salesforce import": "the Salesforce connector's module",
         "SalesforceConnector": "the Salesforce connector's class",
