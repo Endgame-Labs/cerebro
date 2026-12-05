@@ -1,7 +1,7 @@
 ---
 evidence:
   - facts: { about: this }                  # the facts of the topic's document and of its keys, as far back as each source reads by default, each document as its latest revision gives it
-  - facts: { about: this, latest: false }   # then what the earlier saves of those documents gave that their latest save no longer does
+  - facts: { about: this, latest: false }   # then what the earlier saves of those documents gave that their latest save no longer does, and each fact a later one retired
   # a run may also call query with source facts and filters { record: <a document's citation source>, latest: false } for every revision of one document it cites, where read gives its latest revision alone
 heartbeat: [change, weekly]
 ---
@@ -62,7 +62,10 @@ facts its earlier saves gave and its latest save no longer does, each
 marked as an earlier save with its own day and the day of the save that
 replaced it. Give each earlier save a row of its own, named by the document
 and the day its facts give, replaced by the save after it, and keep its
-claims out of Current.
+claims out of Current. The same heading holds each fact a later fact
+superseded, ended or corrected, marked with the fact that retired it. Keep
+its claims out of Current too, and give them only as what was: in a row of
+Versions, or beside the fact that retired it.
 Cite a fact of an earlier save only beside a fact of a later save of the
 same document, in a row of Versions or in a sentence that says what changed
 and when: a sentence that cites an earlier save alone backs only what was,

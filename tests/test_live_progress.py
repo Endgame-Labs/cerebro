@@ -311,12 +311,12 @@ def test_a_pass_hands_its_events_in_order_each_masked_and_draws_nothing_itself(
         result = workspace.run_once(on=events.append)
     assert [(e.stage, e.kind, e.key, e.mark) for e in events] == [
         ("check", "start", "local", ""), ("check", "end", "local", "done"),
-        ("distill", "open", "", ""), ("distill", "start", "local", ""), ("distill", "count", "local", ""),
-        ("distill", "end", "local", "done"),
+        ("distill", "open", "", ""), ("distill", "start", "local", ""), ("distill", "heard", "local", "moved"),
+        ("distill", "count", "local", ""), ("distill", "end", "local", "done"),
         ("compile", "open", "", ""), ("compile", "start", "digests/weekly", ""),
         ("compile", "end", "digests/weekly", "done"), ("compile", "note", "digests/weekly", "")]
-    assert (events[4].done, events[4].total, events[4].text) == (0, 1, "1 with text • 0 facts")  # as it goes
-    assert events[5].text == "1 record • 2 facts" and events[6].total == 1
+    assert (events[5].done, events[5].total, events[5].text) == (0, 1, "1 with text • 0 facts")  # as it goes
+    assert events[6].text == "1 record • 2 facts" and events[7].total == 1
     assert events[-2].text == "articles/digests/weekly.md" and result.compiled == ["digests/weekly"]
     with cli.open_workspace(root) as workspace:
         (root / "local" / "kickoff.md").write_text(NOTE + "\nThe kickoff note changed.\n")
@@ -354,3 +354,61 @@ def test_a_writer_given_no_heading_that_hands_in_nothing_shows_one_failure_line_
     screen.thread([f"{key}: {why}" for key, why in result.failed.items()])
     under = [strip_escapes(line).strip() for line in screen.frame() if "handed in nothing" in line]
     assert len(under) == 1 and "heading" not in under[0] and under[0].startswith("digests/weekly: run run_"), under
+
+
+def stalled_read(root: Path, monkeypatch: pytest.MonkeyPatch, said: str | None) -> list[list[str]]:
+    """A read whose model call is heard failing with `said`, then none lands for as long as one call may take, then
+    one lands: the lines status and the screen show of it just short of that bound, at it, once one landed, and once
+    the read ended. The provider's key, fw-vega-0123, is kept as a secret."""
+    from contextlib import nullcontext
+    from datetime import timedelta
+
+    from cerebro.facts import told
+    from cerebro.runner import SAID_EVERY
+    from cerebro.subscription import CALL_SECONDS
+
+    clock, seen = [0.0], []
+
+    def look() -> list[str]:
+        shown = CliRunner().invoke(cli.main, ["status", "--workspace", str(root)]).output.splitlines()
+        at = next((n for n, line in enumerate(shown) if line.startswith("distilling")), len(shown))
+        return [*shown[at:at + 1], *(line for line in shown[at + 1:at + 2] if line.startswith(" " * 11)),
+                *(strip_escapes(line) for line in screen.frame() if "stalled" in line)]
+
+    class Quiet(FakeExtraction):
+        def extract(self, record: Record) -> Any:
+            told("fireworks/glm-5p3", said)
+            for wait in (CALL_SECONDS + SAID_EVERY.total_seconds() - 1, 1):  # just short of the bound, then at it
+                clock[0] += wait
+                seen.append(look())
+            told("fireworks/glm-5p3", landed=True)
+            seen.append(look())
+            return super().extract(record)
+
+    root.mkdir(exist_ok=True)
+    (root / "settings.yaml").write_text("{}\n")
+    notes = FakeConnector("notes", [Record(id="n1", source="notes", revision="1", at="2026-11-17T09:00:00Z",
+                                           body="Alder asked for a quote.")])
+    workspace = Cerebro(root, extraction=Quiet(), connectors=[notes],
+                        secrets=FakeSecrets({"fireworks": "fw-vega-0123"}),
+                        clock=lambda: datetime(2026, 11, 18, 9, tzinfo=UTC) + timedelta(seconds=clock[0]))
+    screen = LiveProgress(printer(width=200), now=lambda: clock[0], ticking=False)
+    monkeypatch.setattr(cli, "open_workspace", lambda root: nullcontext(workspace))
+    with workspace:
+        workspace.run_once(agents=False, on=screen)
+        seen.append(look())
+    return seen
+
+
+def test_a_read_whose_model_calls_stop_landing_says_so_in_status_and_on_the_screen_from_its_bound_with_what_was_heard(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """From the time no call of a read landed for as long as one call may take, status and the screen say for how
+    long, and what the provider last said, masked. A call that lands again ends it, and the read's end takes its row."""
+    seen = stalled_read(tmp_path, monkeypatch, "429 Too Many Requests: key fw-vega-0123 is over its limit")
+    heard = ('Fireworks replied "429 Too Many Requests: key [secret] is over its limit": wait, or switch models with '
+             "cerebro init")
+    assert seen == [
+        ["distilling notes: 1 record, in progress for 15m 59s"],
+        ["distilling notes: 1 record, in progress for 16m 0s, stalled for 16m 0s", f"           {heard}",
+         f"    stalled 16m 0s • {heard}"],
+        ["distilling notes: 1 record, in progress for 16m 0s"], []]

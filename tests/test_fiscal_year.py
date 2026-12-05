@@ -202,7 +202,7 @@ def test_an_agent_whose_gather_fails_leaves_a_failed_run_that_status_shows_and_r
     assert REFUSED in result.failed["reports/yearly"]
     assert [(r["status"], r["note"]) for r in rows] == [("failed", f"gather: query: filter window: {REFUSED}")]
     status = CliRunner().invoke(main, ["status", "--workspace", str(root)]).output
-    assert any(line.startswith("ran       reports/yearly: failed at ") and line.endswith(f"gather: query: filter window: "
+    assert any(line.startswith("ran        reports/yearly: failed at ") and line.endswith(f"gather: query: filter window: "
                                                                                        f"{REFUSED}")
                for line in status.splitlines()), status
     with (root / "workspace.md").open("a", encoding="utf-8") as file:

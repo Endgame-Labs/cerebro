@@ -35,6 +35,7 @@ NOW = datetime(2026, 11, 17, 9, tzinfo=UTC)
 ESCAPE = "\x1b[2J\x1b[31mred\x07"
 WRITER = "---\nevidence:\n  - query: {{ from: facts, source: notes }}\n{front}---\n\nSum up {what}.\n\n# Output\n\n## Summary\n"
 CURATOR = "---\nevidence:\n  - query: { from: facts }\nheartbeat: [manual]\n---\n\nKeep the things.\n"
+GLM = "fireworks:accounts/fireworks/models/glm-5p3"  # the compilation model of a workspace whose settings name none
 
 
 class Hands:
@@ -53,13 +54,14 @@ class Refuses(AgentRun):
 
 
 class Records(AgentRun):
-    """A model that keeps what each run sends it, and writes a summary citing the first fact."""
+    """A model on glm-5p3, the test workspace's compilation model, that keeps what each run sends it, and writes a
+    summary citing the first fact."""
 
     def __init__(self, clock: Hands, root: Path):
         self.clock, self.root, self.sent = clock, root, []
 
     def run(self, agent: Agent, evidence: list[Evidence], tools: list[Callable[..., Any]], budget: Budget) -> Run:
-        self.sent.append((instructions(agent, self.root), opening(agent, evidence, self.clock(), self.root),
+        self.sent.append((instructions(agent, self.root, GLM), opening(agent, evidence, self.clock(), self.root),
                           [getattr(t, "__name__", "") for t in tools]))
         return ScriptedRun(cited, clock=self.clock).run(agent, evidence, tools, budget)
 
@@ -1047,9 +1049,11 @@ def as_shown(messages: list[Any], info: Any) -> str:
 
 TIGHT_WRITER = WRITER.format(front="budget: { tokens_per_run: 1500 }\n", what="the week")
 TIGHT_CURATOR = CURATOR.replace("heartbeat: [manual]\n", "heartbeat: [manual]\nbudget: { tokens_per_run: 20000 }\n")
+ELSEWHERE_WRITER = WRITER.format(front="model: { provider: openai, model: gpt-6-luna }\n", what="the week")
 
 
-@pytest.mark.parametrize("case", ["writer", "writer with its room filled", "curator", "curator short of room"])
+@pytest.mark.parametrize("case", ["writer", "writer with its room filled", "writer on another provider", "curator",
+                                  "curator short of room"])
 def test_show_prompt_prints_the_first_request_a_real_run_sends(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                                                                 case: str) -> None:
     from pydantic_ai.models.function import FunctionModel
@@ -1060,13 +1064,16 @@ def test_show_prompt_prints_the_first_request_a_real_run_sends(tmp_path: Path, m
     w = Workspace(tmp_path, monkeypatch, note("n1", "The launch moved to March 3."), *many)
     if case == "writer with its room filled":
         (tmp_path / "agents" / "reports" / "weekly.md").write_text(TIGHT_WRITER)
+    if case == "writer on another provider":
+        (tmp_path / "agents" / "reports" / "weekly.md").write_text(ELSEWHERE_WRITER)
     if case == "curator short of room":
         (tmp_path / "agents" / "things" / "curator.md").write_text(TIGHT_CURATOR)
     agent = "things/curator" if case.startswith("curator") else "reports/weekly"
     shown_ = w.run("agents", "run", agent, "--show-prompt")
     assert shown_.exit_code == 0, shown_.output
     model = FirstRequest()
-    w.model = PydanticRun(FunctionModel(model), clock=w.hands, root=tmp_path)
+    name = "openai:gpt-6-luna" if case == "writer on another provider" else GLM
+    w.model = PydanticRun(FunctionModel(model, model_name=name), clock=w.hands, root=tmp_path)
     w.run("agents", "run", agent)
     messages, info = model.requests[0]
     sent = as_shown(messages, info)

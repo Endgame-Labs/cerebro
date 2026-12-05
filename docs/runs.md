@@ -32,7 +32,9 @@ It runs a pass every 30 seconds and checks each source every 15 minutes. A chang
 
 `serve --once` reads every source now and skips the 4-hour wait, so a note you just saved reaches its article in that pass. During a long read, the pass may leave it for the next one.
 
-On a terminal, `serve --once` shows each article as it is written, with its time so far. Off a terminal, or with `--plain`, it prints a `stage` line as each step starts and a `ran` line as each agent's run ends. While it lists a source, and while it reads, it prints a line each minute, as `list      sources/code: 1200 records listed so far` and `extract   1200 records read, 4100 wait, 3050 facts kept`. To check on a long pass from another shell, run `cerebro status`: it shows when each agent's last run ended, which articles are not yet written, and how many records wait to be read, as `unread    4100 records wait to be read: 4000 from crm, 100 from gong`.
+On a terminal, `serve --once` shows each article as it is written, with its time so far. Off a terminal, or with `--plain`, it prints a `stage` line as each step starts and a `ran` line as each agent's run ends. While it lists a source, and while it reads, it prints a line each minute, as `list      sources/code: 1200 records listed so far` and `extract   1200 records read, 4100 wait, 3050 facts kept`. To check on a long pass from another shell, run `cerebro status`: it shows when each agent's last run ended, which articles are not yet written, and how many records wait to be read, as `unread     4100 records wait to be read: 4000 from crm, 100 from gong`.
+
+A long record's facts show only once its read ends, so while it is read `status` shows how long, as `distilling gong: 1 record, in progress for 41m 3s`. If no model call lands for 15 minutes, `status` and the screen of `serve` add `stalled for 16m 20s` and what the provider last replied, or that no reply came.
 
 ## What a pass does
 
@@ -197,7 +199,7 @@ cerebro compile --article projects/atlas --approve-overage
 `cerebro status` shows the day so far. Decision model calls count toward the job that asks them. Those to Typesafe, or to Rune on Fireworks, also show as `decisions`:
 
 ```text
-spent     today $0.007: extraction $0.003 of $25.00 (decisions $0.001), compilation $0.004 of $25.00. Daily budgets reset at 00:00 UTC.
+spent      today $0.007: extraction $0.003 of $25.00 (decisions $0.001), compilation $0.004 of $25.00. Daily budgets reset at 00:00 UTC.
 ```
 
 As each run in a pass ends, the pass prints a `ran` line that says what the run cost. Once the [checks](agents.md#how-cerebro-checks-what-an-agent-writes) of its sentences cost anything, that line splits the cost into writing and checks:

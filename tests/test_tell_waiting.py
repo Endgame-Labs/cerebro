@@ -213,8 +213,8 @@ def test_status_names_every_tell_whose_facts_wait(tmp_path: Path, n: int) -> Non
         ids = [workspace.tell(YOU, f"{SAID} Note {i}.", "projects/harbor", "fact").record for i in range(n)]
     printed = CliRunner().invoke(main, ["status", "--workspace", str(tmp_path)]).output
     as_json = json.loads(CliRunner().invoke(main, ["status", "--json", "--workspace", str(tmp_path)]).output)
-    rows = [line for line in printed.splitlines() if line.startswith("underived ")]
-    row = (f"underived {n} tell{'' if n == 1 else 's'} whose facts have not derived yet: {', '.join(ids)}. The next "
+    rows = [line for line in printed.splitlines() if line.startswith("underived  ")]
+    row = (f"underived  {n} tell{'' if n == 1 else 's'} whose facts have not derived yet: {', '.join(ids)}. The next "
            "pass tries again.")
     assert rows == ([] if n == 0 else [row])
     assert as_json["tells_waiting"] == n and as_json["tells_waiting_ids"] == ids
