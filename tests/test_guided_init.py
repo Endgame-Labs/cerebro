@@ -734,6 +734,24 @@ def test_the_clients_step_runs_the_claude_a_plans_calls_run(tmp_path: Path, monk
     assert (tmp_path / "ran").read_text() == "mcp get cerebro-wiki\n"
 
 
+def test_init_that_starts_the_first_run_ends_with_the_first_runs_last_line_alone(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import click
+
+    from cerebro.output import Printer
+
+    root = new(tmp_path)
+    monkeypatch.setattr(cli, "_checked_workspace", lambda target: None)
+    monkeypatch.setattr(cli, "_client_home", lambda: tmp_path / "home")
+    monkeypatch.setattr(guided.Walk, "all", lambda w: (w.first_run(14), (w.checks, ""))[1])
+    monkeypatch.setattr(cli, "serve", click.Command("serve", params=[click.Option([f"--{n}"]) for n in (
+        "root", "once", "port", "host", "allowed", "under-init")], callback=lambda **_: click.echo("! Done with "
+                                                                                                    "warnings.", err=True)))
+    with click.Context(cli.init).scope():
+        cli._guided_init(root, Printer(plain=True), asking=False)
+    assert capsys.readouterr().err.splitlines()[-1:] == ["! Done with warnings."]  # no Done. of init's after it
+
+
 def test_with_its_keys_kept_and_nothing_to_read_the_first_run_says_so_and_waits(tmp_path: Path) -> None:
     root, home = new(tmp_path), tmp_path / "home"
     w, screen, ran = walk(root, home, [])

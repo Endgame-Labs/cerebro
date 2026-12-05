@@ -728,21 +728,25 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
                          + printer.dim(" or ") + printer.link("profile.md", str(target / "profile.md"))
                          + printer.dim(" to set custom instructions."))
     ctx = click.get_current_context()
+    checks = [line] if new and (line := _public_mail(you.email, you.org, you.domains)) else []
+    ran: list[bool] = []
 
     def first(days: int) -> None:  # the first run's session begins with the days init asked it to preview
         from . import first_run
 
+        for line in checks:  # the first run's last line ends the command, so what still waits of init's is said first
+            _labelled(f"check     {line}")
+        ran.append(True)
         with open_workspace(target) as workspace:
             first_run.begin(workspace, days)
         ctx.invoke(serve, root=target, once=True, port=None, host=None, allowed=(), under_init=True)
 
     apart = getattr(screen, "alt", None) if drawn else None  # the walk's one screen apart, the lobby's too
-    checks, then = guided.Walk(target, screen, open_workspace, lobby=lambda: _lobby(target, printer, False, apart),
-                               first_run=first,
-                               home=_client_home(), command=_own_command(), environ=_client_environ(),
-                               run_tool=_claude(), prove=_prove_on(target), mark=printer.mark, new=new).all()
-    if new and (line := _public_mail(you.email, you.org, you.domains)):
-        checks.insert(0, line)
+    _, then = guided.Walk(target, screen, open_workspace, lobby=lambda: _lobby(target, printer, False, apart),
+                          first_run=first, home=_client_home(), command=_own_command(), environ=_client_environ(),
+                          run_tool=_claude(), prove=_prove_on(target), mark=printer.mark, new=new, checks=checks).all()
+    if ran:  # the first run ended the command with its own last line
+        return
     for line in checks:  # what still waits, as the command's last line says it
         printer.check(line)
     if then:

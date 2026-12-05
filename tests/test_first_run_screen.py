@@ -420,8 +420,8 @@ def test_what_waits_for_the_person_is_what_the_last_line_names_and_nothing_follo
         cli._print_first_run(run(workspace, on=screen, choose=choose), workspace, screen=screen)
     shown = screen_of(out.getvalue()).split("\n")
     assert any(line.startswith("notice    p_") and line.endswith(" is already rejected") for line in shown[:-2]), shown
-    assert "cerebro: warning: sources/crm: noted" in shown and sum("more is waiting" in line for line in shown) == 1
-    assert "Check: 1 more is waiting. Run cerebro review" in " ".join(shown[-2:]) and capsys.readouterr().out == ""
+    assert "cerebro: warning: sources/crm: noted" in shown and sum("more admit proposal for 1 article is waiting" in line for line in shown) == 1
+    assert "Check: 1 more admit proposal for 1 article is waiting. Run cerebro review" in " ".join(shown[-2:]) and capsys.readouterr().out == ""
     screen, out, _ = still()  # a run that fails names what to run last, so what waits is said above it
     screen(Progress("build", "start"))
     screen(Progress("build", "end"))
