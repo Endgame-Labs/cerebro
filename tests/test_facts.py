@@ -218,7 +218,7 @@ def test_one_records_facts_read_by_its_source_and_id_are_its_text_and_field_fact
     handler.close()
 
 
-def test_a_fact_shows_factoids_status_and_a_contradicted_one_names_the_fact_it_disagrees_with_while_that_one_stands(
+def test_a_fact_shows_factoids_status_a_contradicted_one_the_fact_it_disagrees_with_and_a_retired_one_what_retired_it(
         tmp_path: Path) -> None:
     from cerebro.evidence import _item
     from cerebro.ground import fields_of
@@ -246,6 +246,15 @@ def test_a_fact_shows_factoids_status_and_a_contradicted_one_names_the_fact_it_d
     models.pairs = "supersedes"
     third = said("c", "03", "Vega now chairs the review.")
     assert {f.id: f.status for f in handler.facts(ids=[first, third])} == {first: "superseded", third: "current"}
+    assert [f.id for f in handler.facts()] == [third]  # a read that does not ask leaves the retired fact out
+    handler.retract(third)  # taken back: the first stands again, until a later fact retires it
+    fourth = said("d", "04", "Vega now runs the review.")
+    fifth = said("e", "05", "Vega now hosts the review.")  # retires the fourth in turn
+    chain = {f.id: f for f in handler.facts(latest=False)}
+    assert {id: [o.id for o in f.retired_by] for id, f in chain.items()} == {first: [fourth], fourth: [fifth], fifth: []}
+    item = _item(chain[first])
+    assert (f'[superseded by [^{fourth}] Vega now runs the review. (quote: "Vega now runs the review.", d), itself '
+            "superseded]") in item.text and [c.id for c in item.citations] == [first, fourth]
     handler.close()
 
 
@@ -265,6 +274,23 @@ def test_taking_back_a_tell_brings_back_the_fact_it_corrected(tmp_path: Path) ->
     retract(store, handler, Caller("you", "person"), told.record)
     assert handler.facts(ids=[first.id])[0].status == "current"
     assert {f.status for f in handler.facts(ids=told.facts)} == {"retracted"}
+    handler.close()
+
+
+def test_taking_back_a_record_takes_back_the_fact_its_later_save_retired_so_none_stands_again(tmp_path: Path) -> None:
+    from cerebro.caller import Caller
+    from cerebro.records import retract
+
+    handler, models = on_factoid(tmp_path)
+    store = MemoryStore()
+    first = store.keep(Record(id="a", source="notes", revision="1", at="2026-11-01T09:00:00Z",
+                              body="Vega leads the review."))
+    [old] = handler.extract(first).facts
+    models.pairs = "supersedes"
+    handler.extract(replace(first, revision="2", at="2026-11-03T09:00:00Z",
+                            body="Vega leads the review.\n\nVega now chairs the review."))
+    retract(store, handler, Caller("you", "person"), "a")
+    assert handler.facts() == [] and [f.status for f in handler.facts(ids=[old.id])] == ["retracted"]
     handler.close()
 
 
@@ -580,6 +606,39 @@ def test_factoid_reads_each_key_through_the_workspace_and_never_from_the_environ
     assert (os.environ.get("FIREWORKS_API_KEY"), os.environ.get("TYPESAFE_API_KEY")) == (None, None)
 
 
+@pytest.mark.parametrize("named", ["rune", "rune-9", "accounts/acme/routers/rune"])
+def test_rune_decides_on_facts_under_the_name_factoid_sets_runes_bars_for_and_asks_no_typesafe_key(named: str) -> None:
+    from types import SimpleNamespace
+
+    from factoid import Fact as FactoidFact
+    from factoid.fact import MODEL_RESOLVE
+
+    from cerebro.keys import key_rows
+    from cerebro.models import DEFAULTS
+
+    rune = ModelSpec("fireworks", named, "", "decision")
+    asked: list[str] = []
+    models = factoid_models(DEFAULTS["extraction"], key=lambda provider: asked.append(provider) or "k", decision=rune)
+    choose = models["choose"]
+    assert (choose.name, choose.wire_id(), choose.provider.headers()["authorization"]) == (
+        "fireworks/rune", rune.wire_id, "Bearer k")
+    app = SimpleNamespace(client=SimpleNamespace(models=models))  # where Factoid finds its decision model
+    assert FactoidFact.contradiction_bar(app) == MODEL_RESOLVE["fireworks/rune"]["contradiction"]
+    assert asked == ["fireworks"] and [r.provider for r in key_rows({**DEFAULTS, "decision": rune}, [], {})] == [
+        "fireworks"]
+
+
+@pytest.mark.parametrize(("decision", "named", "key"), [
+    (ModelSpec("typesafe", "jev-1.14.0", "", "decision"), "typesafe/jev-1.13.0", "typesafe"),
+    (ModelSpec("anthropic", "claude-haiku-5-5", "", "decision"), "anthropic/claude-haiku-5-5", "the bridge's")])
+def test_any_other_decision_model_decides_on_facts_as_it_did(decision: ModelSpec, named: str, key: str) -> None:
+    from types import SimpleNamespace
+
+    choose = factoid_models(ModelSpec("fireworks", "glm-5p3-flash", "low"), key=lambda provider: provider,
+                            decision=decision, bridge=SimpleNamespace(token="the bridge's", route=None))["choose"]
+    assert (choose.name, choose.provider.headers()["authorization"]) == (named, f"Bearer {key}")
+
+
 def test_factoid_asks_whether_a_key_is_ready_without_loading_its_own_key_files(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     import os
@@ -724,28 +783,33 @@ def test_the_gtm_template_defines_every_kind_its_agent_files_filter_on(tmp_path:
 
 
 @pytest.mark.parametrize("down", ["refused", 529])
-def test_a_model_call_of_the_facts_layer_gives_up_after_its_models_retries_so_a_pass_always_ends(
+def test_a_model_call_of_the_facts_layer_gives_up_after_its_models_retries_so_a_pass_always_ends_and_tells_each_try(
         tmp_path: Path, down: Any) -> None:
+    """Each failed try is told as it happens, by its status alone, never its body, which may hold a secret, or as no
+    reply."""
     import httpx
 
-    from cerebro.facts import ModelUnreachable
+    from cerebro.facts import ModelUnreachable, hearing
 
     class Down(httpx.BaseTransport):
         def handle_request(self, request: httpx.Request) -> httpx.Response:
             if down == "refused":
                 raise httpx.ConnectError("refused")
-            return httpx.Response(down)
+            return httpx.Response(down, text="the key fw-vega-0123 is over its limit")
 
-    http = FactoidExtraction(tmp_path, ModelSpec("fireworks", "glm-5p3-flash", "low", retries=1),
-                             store=MemoryStore()).app.client._http
+    http = FactoidExtraction(tmp_path, ModelSpec("fireworks", "glm-5p3-flash", "low", retries=1), store=MemoryStore(),
+                             mask=lambda text: text.replace("fw-vega-0123", "[secret]")).app.client._http
     http._transport.inner = Down()
-    if down == "refused":  # what Factoid's own loop catches, or is answered, and tries again
-        with pytest.raises(httpx.ConnectError):
+    heard: list[str | None] = []
+    with hearing(lambda model, said, landed: heard.append(said)):
+        if down == "refused":  # what Factoid's own loop catches, or is answered, and tries again
+            with pytest.raises(httpx.ConnectError):
+                http.post("https://api.example/v1")
+        else:
+            assert http.post("https://api.example/v1").status_code == down
+        with pytest.raises(ModelUnreachable, match="did not answer after 2 tries"):
             http.post("https://api.example/v1")
-    else:
-        assert http.post("https://api.example/v1").status_code == down
-    with pytest.raises(ModelUnreachable, match="did not answer after 2 tries"):
-        http.post("https://api.example/v1")
+    assert heard == [None if down == "refused" else "529"] * 2
 
 
 class CountedModels(ScriptedModels):

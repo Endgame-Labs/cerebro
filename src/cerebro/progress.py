@@ -5,9 +5,10 @@ in a fixed order, Distilling, Compiling and Agents. Each group shows under its h
 ended, in the order it ended, then the work in flight with its spinner and its time. Under the groups come the line
 of the sources being checked and a footer. The footer counts what is complete of the stage under way and what is in
 flight, then the time since the pass started. A failure threads under the row of the work it is about, muted, wrapped
-at its spaces. A distill pass under way counts the records it is done with of those it reads. A line said to
-the person goes under the groups. When the pass ends, the region is drawn a last time, whole, with nothing in flight,
-and a blank line, so it stays above the summary.
+at its spaces. A distill pass under way counts the records it is done with of those it reads, and once no model
+call of its read landed for as long as one may take, says under its record's source how long, and what was last heard
+of its calls. A line said to the person goes under the groups. When the pass ends, the region is drawn a last time,
+whole, with nothing in flight, and a blank line, so it stays above the summary.
 
 A first run shows its discovery on live steps: `FirstRunScreen` lists the sources on a step whose
 sub-lines count what each source listed, gives each curator a step of its own, queued, then reviewing,
@@ -26,14 +27,26 @@ import os
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
-from .article import joined
-from .output import SPIN_EVERY, Mark, Printer, Step, _climb, _wrap, cut, spinner, visible_width
+from .output import (
+    SPIN_EVERY,
+    Mark,
+    Printer,
+    Step,
+    _climb,
+    accent_commands,
+    cut,
+    hide_cursor,
+    show_cursor,
+    spinner,
+    visible_width,
+)
+from .runner import stalled
 from .shown import shown
 
-GROUPS = (("distill", "Distilling"), ("compile", "Compiling"), ("agents", "Agents"))
+GROUPS = (("distill", "Distilling", ""), ("compile", "Compiling", ""), ("agents", "Agents", ""))  # stage, title, muted
 CHECKING = "Checking     "  # the live line of the sources checked, padded so what follows lines up
 MARKS = {"done": Mark.DONE, "failed": Mark.FAILED, "warning": Mark.WARNING, "skipped": Mark.QUIET, "ran": Mark.QUIET}
 NAME_CAP = 120  # a key or a line's words past this many characters are cut, with a note of how long they were
@@ -104,12 +117,16 @@ class LiveProgress:
         self.counting = ""  # the stage the footer counts: the one opened last
         self.said: list[str] = []  # the lines said to the person amid the progress
         self.fresh: dict[str, int] = {}  # by stage, the work done with nothing moved, which shows no line
+        self.reading = ""  # the source of the record a distill pass has at its turn
+        self.moved = self.start  # when its turn began, or a model call of its read last landed
+        self.heard = ""  # what a stall of the read says, as the pass words it
         self._lock = threading.RLock()
         self._drawn: list[int] = []
         self._drawn_at = 0  # the width the region was last drawn at
         self._open = False
         self._stop = threading.Event()
         self._ticker: threading.Thread | None = None
+        self.groups = list(GROUPS)  # each group's stage and its header's words, in the order they show
 
     # -- the pass's events
 
@@ -128,6 +145,8 @@ class LiveProgress:
             elif event.kind == "open":
                 self.totals[event.stage] = (event.total, self._complete(event.stage))
                 self.counting = event.stage
+                if event.stage == "distill":  # what an earlier read heard is not this one's
+                    self.moved, self.heard = now, ""
             elif event.kind == "start":
                 self.rows.append(_Row(event.stage, event.key, now))
             elif event.kind == "count":  # how far a distill pass is through its records
@@ -135,6 +154,10 @@ class LiveProgress:
                            None)
                 if row is not None:
                     row.done, row.total, row.facts = event.done, event.total, event.text
+            elif event.kind == "heard":  # a record's turn began, a model call of the read landed, or a try failed
+                self.reading, self.heard = event.key, event.text
+                if event.mark == "moved":
+                    self.moved = now
             elif event.kind == "note":  # what grounding did, as counts, on the row of the work that ended
                 row = next((r for r in reversed(self.order) if r.stage == event.stage and r.key == event.key), None)
                 if row is not None:
@@ -151,8 +174,8 @@ class LiveProgress:
                     self.fresh[event.stage] = self.fresh.get(event.stage, 0) + 1
                 else:
                     self.order.append(row)
-            if event.kind != "count" or not self.ticking:  # a record's count shows as the clock turns: the
-                self._redraw()                              # region draws on its tick, not on each record
+            if event.kind not in ("count", "heard") or not self.ticking:  # a record's count shows as the clock
+                self._redraw()                                              # turns: the region draws on its tick
 
     # -- the region
 
@@ -164,16 +187,16 @@ class LiveProgress:
     def _frame(self, now: float, final: bool) -> list[str]:
         width = self.p.width()
         out: list[str] = []
-        for stage, header in GROUPS:
+        for stage, header, muted in self.groups:
             done = [row for row in self.order if row.stage == stage]
             flying = [] if final else [row for row in self.rows if row.stage == stage and row.ended is None]
             if not done and not flying:
                 continue
             if out:
                 out.append("")
-            out.append(self.p.label(header))
+            out.append(self.p.label(header) + (" " + self.p.dim(muted) if muted else ""))
             columns = None
-            if stage == "agents":  # a warning's long words run past the column, so the other rows keep their cost
+            if stage not in ("distill", "compile"):  # a warning's words run past the column: the others keep theirs
                 worded = [row for row in done if row.mark != "warning"]
                 columns = (max(visible_width(shown(row.key, NAME_CAP)) for row in [*done, *flying[:self.limit]]),
                            max((visible_width(shown(row.text, NAME_CAP)) for row in worded), default=0),
@@ -184,9 +207,13 @@ class LiveProgress:
             for row in flying[:self.limit]:
                 counts = (f"{self.p.dim(self._counts(row))}  " if row.total else "")
                 name = self._name(row, flying=True)
-                name = _pad(name, columns[0]) + "  " if columns is not None else name
+                if columns is not None:  # its clock in the time column, under the ended rows' times
+                    name = "    ".join([_pad(name, columns[0]), *(" " * n for n in columns[1:] if n)]) + "  "
                 took = minutes(now - row.started) if columns is not None else elapsed(now - row.started)
                 out.append(cut(f"  {self._spin(now - row.started)} {name}  {counts}{self.p.dim(took)}", width - 1))
+                if stage == "distill" and row.key == self.reading and stalled(now - self.moved):
+                    said = f"stalled {elapsed(now - self.moved)} • {shown(self.heard, None)}"
+                    out.append(cut(THREAD + self.p.dim(said), width - 1))
             if len(flying) > self.limit:
                 out.append(self.p.dim(f"  … and {len(flying) - self.limit} more"))
         for line in self.said:
@@ -308,6 +335,7 @@ class LiveProgress:
         with self._lock:
             if self.above:
                 self.p.out.write("\n")
+            hide_cursor(self.p.out)
             self._open = True
             self._redraw()
         if self.ticking:
@@ -327,6 +355,7 @@ class LiveProgress:
             self.p._tail = "\n\n"  # it ends with a blank line, which what the printer says next does not double
             self.p.out.flush()
             self._open, self._drawn = False, []
+            show_cursor()
 
     def _tick(self) -> None:
         while not self._stop.wait(SPIN_EVERY):
@@ -412,13 +441,11 @@ class FirstRunScreen:
 
     The sources are listed on the step `Listing sources`, with a sub-line for each source in name order that counts
     what it listed, 0 until it lists, which resolves to `Listed 239 records from 3 sources`, or with the warning mark
-    and what failed. Discovery says `Running discovery for parts and things collections.` and gives each curator a
-    step, `Queued for things collection` until it starts. A curator's step then says what its start's `why` says it
-    does, `Reviewing sources for things collection`, or on its second run `Answering what other curators proposed for
-    things collection`, its spinner and its clock turning while it runs, resolved in the curators' order to `Proposed 4
-    articles to things collection`, `Nothing new for things collection`, `Budget reached for things collection`
-    or, with the failed mark, why it did not finish. The list is arranged on `Reviewing 12 proposals`, which resolves to
-    `Reviewed 12 proposals`. An approval is recorded on `Recording 6 approvals`, which resolves to what it admitted.
+    and what failed. Discovery is a block in the region's Agents format, headed Discovery and then Discovery round 2:
+    a row a curator by its id, its spinner and clock while it runs, then what it proposed, `proposed 18` or `proposed
+    nothing`, what it spent and how long it took, or `budget reached`, or `did not finish` with why under it. The
+    list is arranged on `Reviewing 12 proposals`, which resolves to `Reviewed 12 proposals`. An approval is recorded
+    on `Recording 6 approvals`, which resolves to what it admitted.
     The build is the pass's region. `sources` are the workspace's sources,
     each counted from the start."""
 
@@ -434,10 +461,8 @@ class FirstRunScreen:
         self.listed: dict[str, int] = {}  # what each source listed, as the listing goes
         self.failed: list[str] = []  # each source whose check failed, with why
         self.read = 0  # the sources whose check ended done
-        self.queued: list[str] = []  # the curators discovery asks, until each has its queued step
-        self.asking = 0  # how many discovery asks
-        self.collections: dict[str, str] = {}  # each curator's collection, by its id
-        self.steps: dict[str, Step] = {}  # each curator's step, while it is live
+        self.discovery: LiveProgress | None = None  # discovery's block, a group a round
+        self.rounds = 0
         self.ended = False  # a curator's step resolved: what follows stands apart from them
         self.recording: Step | None = None
         self.arranging: Step | None = None
@@ -446,6 +471,7 @@ class FirstRunScreen:
         self.said: set[str] = set()  # the curators whose failure a step said
         self.lines_said: set[str] = set()  # and each such failure as the run's lines say it
         self.broken = ""  # why the live display stopped, after a fault of its own: the rest prints plain
+        self.erased = False  # the list was drawn and left no line, so the screen stands as the printer left it
         self.handled: set[str] = set()  # the warnings a build's own region took, and those it showed
         self.threaded: set[str] = set()
 
@@ -467,14 +493,14 @@ class FirstRunScreen:
             if self.broken:
                 return
             self.broken = f"{type(error).__name__}: {error}"
-            for step in [*self.steps.values(), *(s for s in (self.reading, self.recording, self.arranging)
-                                                 if s is not None)]:
+            for step in (s for s in (self.reading, self.recording, self.arranging) if s is not None):
                 step._stop()
-            if self.region is not None:
-                self.region._stop.set()
-                self.region._open = False
+            for region in (r for r in (self.discovery, self.region) if r is not None):
+                region._stop.set()
+                region._open = False
             self.p._steps, self.p._open = [], False
-            self.steps, self.reading, self.recording, self.arranging, self.region = {}, None, None, None, None
+            show_cursor(True)
+            self.reading, self.recording, self.arranging, self.region, self.discovery = None, None, None, None, None
         with contextlib.suppress(Exception):
             self.p.out.write(f"\nThe live display stopped ({shown(self.broken, NAME_CAP)}); the rest prints as plain "
                              "lines.\n")
@@ -525,49 +551,33 @@ class FirstRunScreen:
             self.reading.lines(*(f"{shown(name, NAME_CAP)}: {_records(n)}" for name, n in sorted(self.listed.items())))
 
     def _discover(self, event: Any) -> None:
-        if event.kind == "open":
-            self.queued, self.asking = [], event.total
-        elif event.kind == "queue":
-            self.collections[event.key] = event.text
-            self.queued.append(event.key)
-            if len(self.queued) == self.asking:  # discovery's line, then a queued step for each curator
-                names = sorted(dict.fromkeys(shown(self.collections[id], NAME_CAP) for id in self.queued))
-                self.p.line(_wrap(f"Running discovery for {joined(names)} collection{'' if len(names) == 1 else 's'}.", 0,
-                                  self.p.width()))
-                for id in self.queued:
-                    self.steps[id] = self.p.step_along(f"Queued for {self._of(id)} collection")
-        elif event.kind == "start":
-            self.collections.setdefault(event.key, event.text)
-            label = f"{event.why.capitalize()} {self._of(event.key)} collection"
-            if (step := self.steps.get(event.key)) is not None:
-                step.relabel(label)
-            else:
-                self.steps[event.key] = self.p.step_along(label)
-        elif event.kind == "end":
-            step = self.steps.pop(event.key, None)
-            if step is None:
-                return
-            if event.mark == "done":
-                step.done(self._fit(f"Proposed {shown(event.text, NAME_CAP)}"))
-            elif event.mark == "budget":
-                step.fail(f"Budget reached for {self._of(event.key)} collection")
-            elif event.mark == "failed":  # why sits under the line, muted and wrapped at its spaces
-                room = max(self.p.width() - 1 - len(THREAD), 20)
-                step.lines(*_words(shown(event.why, None), room))
-                step.fail(self._fit(shown(event.text, NAME_CAP) or "Did not finish"))
+        if event.kind == "open":  # a round: its block under the last, headed Discovery, then Discovery round 2
+            self.rounds += 1
+            if self.discovery is None:
+                self.discovery = LiveProgress(self.p, now=self._now, limit=self.limit, height=self._height,
+                                              ticking=self._ticking, above=self.read > 0)
+                self.discovery.groups = []
+            muted = f"round {self.rounds}" if self.rounds > 1 else ""
+            self.discovery.groups.append((self._round(), "Discovery", muted))
+        elif event.kind == "start" and self.discovery is not None:
+            self.discovery(replace(event, stage=self._round()))
+            if not self.discovery._open:  # its first frame holds the row that opened it
+                self.discovery.begin()
+        elif event.kind == "end" and self.discovery is not None:
+            mark = {"budget": "warning", "nothing": "done"}.get(event.mark, event.mark)
+            text = {"budget": "budget reached", "failed": "did not finish"}.get(event.mark, event.text)
+            self.discovery(replace(event, stage=self._round(), mark=mark, text=text))
+            if event.mark == "failed":  # why sits under its row, muted and wrapped at its spaces
                 self.said.add(event.key)
                 self.lines_said.add(f"{event.text}: {event.why}")
-            else:  # names its collection: several curators resolve to it, and each must be told apart
-                of = self._of(event.key)
-                step.done(f"Nothing new for {of} collection" if of else "Nothing new")
             self.ended = True
+
+    def _round(self) -> str:
+        return "discover" if self.rounds <= 1 else f"discover {self.rounds}"
 
     def _fit(self, text: str) -> str:
         """A step's resolved words, which the step breaks at a space where they would pass the terminal's width."""
         return text
-
-    def _of(self, id: str) -> str:
-        return shown(self.collections.get(id, ""), NAME_CAP)
 
     def _approve(self, event: Any) -> None:
         if event.kind == "start":
@@ -576,6 +586,8 @@ class FirstRunScreen:
             n = event.total
             self.recording = self.p.step("Recording your answer" if n == 0 else
                                          f"Recording {thousands(n)} approval{'' if n == 1 else 's'}")
+        elif event.kind == "set aside":  # what the curators set aside, under the approval
+            self.p.line(self.p.mark(Mark.QUIET) + " " + accent_commands(self.p.key, event.text))
         elif event.kind == "end" and self.recording is not None:
             step, self.recording = self.recording, None
             if event.mark != "done":  # nothing approved: the line that says so comes after
@@ -587,6 +599,7 @@ class FirstRunScreen:
     def _arrange(self, event: Any) -> None:
         n = f"{thousands(event.total)} proposal{'' if event.total == 1 else 's'}"
         if event.kind == "start":
+            self.settle()  # discovery's block ends above it
             self.arranging = self.p.step(f"Reviewing {n}")
         elif self.arranging is not None:
             step, self.arranging = self.arranging, None
@@ -605,9 +618,11 @@ class FirstRunScreen:
             self.handled.update(lines)
 
     def list_shown(self) -> None:
-        """A list was shown: its last frame stays where it stood, printed past the printer, so the printer's blank
-        line is said afresh."""
-        self.p._tail = ""
+        """A list or a question was shown: what it left stands past the printer, so the printer's blank line is said
+        afresh. A drawn list leaves nothing."""
+        if not self.erased:
+            self.p._tail = ""
+        self.erased = False
 
     def _region(self) -> LiveProgress:
         """The build's region, opened as its first event comes, or again after a question took the screen."""
@@ -634,8 +649,8 @@ class FirstRunScreen:
             return
         try:
             with self._lock:
-                if self.region is not None:
-                    self.region.say(line)
+                if (region := self.region or self.discovery) is not None and region._open:
+                    region.say(line)
                 else:
                     self.p.line(line)
         except Exception as error:  # noqa: BLE001 - the run goes on whatever the screen does
@@ -654,10 +669,12 @@ class FirstRunScreen:
         """Leave the screen to a question, the list or a line of its own: each step still live goes, with no line,
         and the region is drawn a last time. What comes next stands apart from the curators' steps by a blank line."""
         with self._lock:
-            for step in [*self.steps.values(), *(s for s in (self.reading, self.recording, self.arranging)
-                                                 if s is not None)]:
+            for step in (s for s in (self.reading, self.recording, self.arranging) if s is not None):
                 step.clear()
-            self.steps, self.reading, self.recording, self.arranging = {}, None, None, None
+            self.reading, self.recording, self.arranging = None, None, None
+            if self.discovery is not None:
+                self.discovery.finish()
+                self.discovery = None
             self._close()
             if self.ended:
                 self.p.line("")

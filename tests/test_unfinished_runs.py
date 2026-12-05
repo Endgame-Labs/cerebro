@@ -461,5 +461,5 @@ def test_an_article_whose_parts_the_daily_cap_stopped_names_the_cap_not_their_ow
     space.clock.at = DAY + timedelta(hours=1)
     monkeypatch.setattr(space, "open", opener(space, Capped(space)))
     space.cli(monkeypatch, "agents", "run", COMPOSER)
-    [line] = [line for line in space.cli(monkeypatch, "status").output.splitlines() if line.startswith(f"ran       {COMPOSER}:")]
+    [line] = [line for line in space.cli(monkeypatch, "status").output.splitlines() if line.startswith(f"ran        {COMPOSER}:")]
     assert "the daily compilation budget stopped a subagent's run before it handed in text" in line, line

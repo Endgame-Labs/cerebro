@@ -36,14 +36,14 @@ from .store import LOGS
 from .window import ALL, is_window, shaped
 
 __all__ = [
-    "HEARTBEAT_WORDS", "Agent", "AgentFileError", "Authority", "Budget", "EvidenceLine", "Render",
+    "HEARTBEAT_WORDS", "Agent", "AgentFileError", "Authority", "Budget", "EvidenceLine",
     "cooldown_seconds", "heading_of", "load_agent", "load_agents", "read_yaml", "refusal_of", "refuse_unknown_kinds",
     "refuse_unknown_tools",
     "refused_ids",
 ]
 
-KEYS = ("evidence", "heartbeat", "tools", "budget", "model", "subagents", "authority", "rendered", "target",
-        "heading", "min_grounding")
+KEYS = ("evidence", "heartbeat", "tools", "budget", "model", "subagents", "authority", "target", "heading",
+        "min_grounding")
 KEEP_ACTED_ON = ("articles",)  # the lines keep and top act on; on any other they are read and not acted on
 HEARTBEAT_WORDS = ("change", "manual", "hourly", "daily", "weekly")
 MODEL_KEYS = ("evidence", "tools", "model", "budget", "min_grounding")  # what only a model's run reads
@@ -51,12 +51,10 @@ SCHEDULES = {"hourly": "1h", "daily": "1d", "weekly": "7d"}
 READ_TOOLS = ("query", "read")
 CURATOR_TOOLS = ("admit", "edit", "archive", "merge", "split", "fetch", "reject")
 EVIDENCE_OPTIONS = ("keep", "top", "keep_bar", "text_only")
-FACTS_KEYS = ("about", "source", "window", "matching", "classes", "latest")
+FACTS_KEYS = ("about", "source", "window", "matching", "classes")
 FILES = ("facts", *LOGS)  # what a query reads as lines, not articles
 SITE = ("collections",)
 AUTHORITY_KEYS = ("admit", "archive", "merge", "split")
-RENDER_KINDS, RENDER_STYLES, RENDER_SHOWS = ("collections",), ("outline", "headings"), ("count", "description")
-RENDER_PLACES = ("before", "after")
 ID = re.compile(r"[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)*")
 COOLDOWN = re.compile(r"(\d+(?:\.\d+)?)(h|m|s)")
 FRONT = re.compile(r"\A---[ \t]*\r?\n(.*?)^---[ \t]*\r?$\n?(.*)\Z", re.DOTALL | re.MULTILINE)
@@ -176,18 +174,6 @@ class Authority:
 
 
 @dataclass
-class Render:
-    """How code writes one part of an agent's article with no model, under its heading: `collections` lists every
-    collection the site shows, laid out as an `outline` or `headings`, each showing its `count` and `description` as
-    `show` says. It stands `before` the agent's own text, or `after` it."""
-
-    kind: str
-    style: str = "outline"
-    show: list[str] = field(default_factory=lambda: ["count"])
-    place: str = "before"
-
-
-@dataclass
 class EvidenceLine:
     """One entry under `evidence:`: its kind, such as `query`, its arguments, and options such as `keep`."""
 
@@ -206,9 +192,8 @@ class Agent:
     `target:` query matches). `target` is
     the collection a curator curates or an article agent writes, the article a writer writes, or a query target's
     collection. `prompt` is the whole body, `instructions` the body before `# Output`, and `headings` each heading
-    under `# Output` with what the file says of it. `output` is what the model writes: those headings less the ones
-    `rendered:` hands to code, or a subagent's one heading. `context` is what a composer says to every subagent: its
-    prompt up to its first level-one heading. `data` is the file as it was read, which is what a run reads though the
+    under `# Output` with what the file says of it. `output` is what the model writes: those headings, or a subagent's
+    one heading. `context` is what a composer says to every subagent: its prompt up to its first level-one heading. `data` is the file as it was read, which is what a run reads though the
     file changes after.
     `warnings` holds the lines a file loads with but likely did not
     mean. `own` is what an agent with subagents says to itself: its prompt after its first level-one heading, but for
@@ -238,7 +223,6 @@ class Agent:
     subagent_ids: list[str] = field(default_factory=list)
     composers: list[str] = field(default_factory=list)
     authority: Authority | None = None
-    rendered: dict[str, Render] = field(default_factory=dict)
     min_grounding: float | None = None
     data: bytes = b""
     warnings: list[str] = field(default_factory=list)
@@ -513,6 +497,8 @@ def _evidence(file: _File, value: Any, curates: bool) -> list[EvidenceLine]:
                             "field of it, such as this.linked: name a field this article holds")
         if kind == "facts":
             args = {} if args is None else args
+            if isinstance(args, dict) and "latest" in args:  # every facts line reads history: `load_agent` says so
+                args = {k: v for k, v in args.items() if k != "latest"}
             extra = sorted(set(args) - set(FACTS_KEYS), key=str) if isinstance(args, dict) else []
             if extra:
                 raise file.fail(f"evidence {n}, facts takes {', '.join(FACTS_KEYS)}, not {extra[0]}: write - facts: "
@@ -527,8 +513,6 @@ def _evidence(file: _File, value: Any, curates: bool) -> list[EvidenceLine]:
                 _on_facts(file, f"evidence {n}, facts", key, held)
             if "matching" in args:
                 _matching(file, f"evidence {n}, facts", args["matching"])
-            if "latest" in args and not isinstance(args["latest"], bool):
-                raise file.fail(f"evidence {n}, facts latest is {args['latest']!r}: write true or false")
         elif kind in ("articles", "files"):
             _paths(file, n, kind, args)
         elif kind in ("query", "left"):
@@ -650,42 +634,6 @@ def _authority(file: _File, value: Any) -> Authority | None:
     return Authority(**value)
 
 
-def _rendered(file: _File, value: Any) -> dict[str, Render]:
-    if value is None:
-        return {}
-    if not isinstance(value, dict):
-        raise file.fail("rendered: maps a heading to what renders it, such as rendered: { Contents: collections }")
-    out = {}
-    for heading, spec in value.items():
-        where = f"rendered: {heading}"
-        spec = {"kind": spec} if isinstance(spec, str) else spec
-        if not isinstance(spec, dict):
-            raise file.fail(f"{where} is a kind, such as collections, or a map of kind, style, show and place")
-        extra = sorted(set(spec) - {"kind", "style", "show", "place"}, key=str)
-        if extra:
-            raise file.fail(f"{where} takes kind, style, show and place, not {extra[0]}: delete it", "rendered",
-                            heading, extra[0])
-        place = spec.get("place", "before")
-        if place not in RENDER_PLACES:
-            raise file.fail(f"{where}: place {place!r}: write before, to put it ahead of the agent's own text, or "
-                            "after")
-        kind, style, show = str(spec.get("kind", "")).strip(), spec.get("style", "outline"), spec.get("show", ["count"])
-        if kind not in RENDER_KINDS:
-            raise file.fail(f"{where}: {kind!r} renders nothing: write kind: {' or '.join(RENDER_KINDS)}")
-        if style not in RENDER_STYLES:
-            raise file.fail(f"{where}: style {style!r}: write {' or '.join(RENDER_STYLES)}")
-        show = [show] if isinstance(show, str) else show
-        if not isinstance(show, list):
-            raise file.fail(f"{where}: show is a list, such as [count, description]")
-        for i, word in enumerate(show):
-            if word not in RENDER_SHOWS:
-                raise file.fail(f"{where}: show {word!r}: write {' or '.join(RENDER_SHOWS)}")
-            if word in show[:i]:
-                raise file.fail(f"{where}: show names {word} twice: name it once")
-        out[str(heading)] = Render(kind, style, list(show), place)
-    return out
-
-
 def _target(file: _File, value: Any) -> dict[str, Any] | None:
     if value is None:
         return None
@@ -791,6 +739,8 @@ def load_agent(path: Path, agents_dir: Path) -> Agent:
     if not isinstance(front, dict) and not (front is None and len(file.parts) == 3):
         raise file.fail("frontmatter is not a map of settings: write key: value lines")
     front = {_key(key): value for key, value in (front or {}).items()}
+    rendered = "rendered" in front
+    front.pop("rendered", None)
     for key in front:
         if key not in KEYS:
             raise file.fail(f"frontmatter key {key} is not one an agent file takes: use one of {', '.join(KEYS)}", key)
@@ -820,9 +770,6 @@ def load_agent(path: Path, agents_dir: Path) -> Agent:
                             "the subagents: key")
         if last == "curator":
             raise file.fail("a curator decides which articles exist and composes none: move subagents: to article.md")
-        if front.get("rendered") is not None:
-            raise file.fail("rendered: is for a file that writes its own article, and this one composes its article "
-                            "from subagents: delete the rendered: key", "rendered")
         if not own:
             for key in MODEL_KEYS:
                 if key in front:
@@ -868,8 +815,6 @@ def load_agent(path: Path, agents_dir: Path) -> Agent:
                         f"a part runs on its article's heartbeat: move this line to {where}", "heartbeat")
     heartbeat, cooldown = ([], None) if is_subagent else _heartbeat(file, front.get("heartbeat"), curates)
     evidence = _evidence(file, front.get("evidence"), curates)
-    file.at = ("rendered",)
-    rendered = _rendered(file, front.get("rendered"))
     file.at = ("heading",)
     heading = front.get("heading")
     if heading is not None and (not isinstance(heading, str) or not heading.strip()):
@@ -878,13 +823,10 @@ def load_agent(path: Path, agents_dir: Path) -> Agent:
         raise file.fail("heading: is a subagent's, and this file is not under subagents/: delete the heading: line")
     file.at = ()
     if is_subagent:
-        if rendered:
-            raise file.fail("rendered: is for a file that writes its own article, and a subagent returns one part of "
-                            "one: delete the rendered: key")
         heading = (heading or heading_of(last)).strip()
         output = [heading]
     else:
-        output = [h for h in headings if h not in rendered]
+        output = headings
     if not is_subagent and last not in ("article", "curator") and (path.parent / "article.md").is_file():
         raise file.fail(f"it sits beside agents/{collection}/article.md, which composes every article of the collection:"
                         f" move it to agents/{collection}/subagents/{last}.md and list it under subagents:, or to a "
@@ -904,6 +846,15 @@ def load_agent(path: Path, agents_dir: Path) -> Agent:
     # an article built from parts is judged with its parts' evidence, once `load_agents` has them
     warnings = [line] if role in ("writer", "article", "query") and (line := _rebuilt_unmoved(file.name, heartbeat,
                                                                                               evidence)) else []
+    lines = text.splitlines()
+    for n, e in enumerate(front.get("evidence") or []):
+        if isinstance(e, dict) and isinstance(e.get("facts"), dict) and "latest" in e["facts"]:
+            said = re.search(r"latest\s*:\s*[^\s,}]+", lines[file.line("evidence", n, "facts", "latest") - 1])
+            written = re.sub(r"\s+#.*", "", lines[file.line("evidence", n) - 1]).strip()  # the line, less its comment
+            warnings.append(f'{file.name}: delete "{said[0] if said else "latest:"}" from {written}. Every facts line '
+                            "reads history now, so it isn't needed.")
+    if rendered:
+        warnings.append(f"{file.name}: delete the rendered: key. The model now writes every heading under # Output.")
     file.at = ("model",)
     return Agent(
         id=file.id, path=path, role=role, target=target, prompt=body, output=output, evidence=evidence, tools=tools,
@@ -913,7 +864,7 @@ def load_agent(path: Path, agents_dir: Path) -> Agent:
         instructions=instructions, headings=by_heading, heading=heading or "", context=context if composes else "",
         own=own,
         subagent_ids=[f"{collection}/subagents/{name}" for name in names], authority=authority,
-        rendered=rendered, min_grounding=_floor(file, front.get("min_grounding")),
+        min_grounding=_floor(file, front.get("min_grounding")),
         data=data, warnings=warnings,
     )
 

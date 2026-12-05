@@ -217,8 +217,8 @@ def test_the_background_is_the_terminals_answer_else_colorfgbg_else_dark() -> No
 
 
 def test_the_marks_and_the_spinner_have_their_glyphs_and_ascii_forms() -> None:
-    assert [m.symbol(True) for m in Mark] == ["•", "✓", "✗", "!", "·"]
-    assert [m.symbol(False) for m in Mark] == ["[..]", "[ok]", "[x]", "[!]", "[-]"]
+    assert [m.symbol(True) for m in Mark] == ["•", "✓", "✗", "!", "·", "→"]
+    assert [m.symbol(False) for m in Mark] == ["[..]", "[ok]", "[x]", "[!]", "[-]", "[>]"]
     assert SPINNER == ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
     assert spinner(0) == "⠋" and spinner(0.35) == "⠸" and spinner(1.0) == "⠋" and spinner(-1) == "⠋"
 
@@ -276,7 +276,29 @@ def test_a_link_is_an_osc_8_hyperlink_in_the_accent_and_a_path_is_a_file_address
     assert p.link("site", "https://example.com").startswith("\x1b]8;;https://example.com\x1b\\")
 
 
-def test_a_step_shows_a_spinner_and_resolves_to_its_mark_and_time_with_its_sub_lines() -> None:
+def test_a_pass_progress_hides_the_cursor_while_it_draws_and_a_fault_of_the_display_shows_it_again(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro import output
+    from cerebro.progress import FirstRunScreen, LiveProgress
+
+    monkeypatch.setattr(output, "_HIDDEN", [])
+    stream = Terminal()
+    p = Printer(stream, stream, getenv=env(TERM="xterm-256color").get, dark=True, width=lambda: 80, tick=3600)
+    region = LiveProgress(p, ticking=False)
+    region.begin()
+    assert stream.getvalue().count("\x1b[?25l") == 1 and "\x1b[?25h" not in stream.getvalue()
+    region.finish()
+    assert stream.getvalue().endswith("\x1b[?25h")
+    screen = FirstRunScreen(p, ticking=False)
+    screen.p.step("Listing sources")
+    screen._break(RuntimeError("a fault of the drawing"))
+    assert stream.getvalue().rfind("\x1b[?25h") > stream.getvalue().rfind("\x1b[?25l")
+
+
+def test_a_step_shows_a_spinner_and_resolves_to_its_mark_and_time_with_its_sub_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro import output
+
+    monkeypatch.setattr(output, "_HIDDEN", [])  # no display another test left live hides the cursor already
     clock = {"now": 0.0}
     stream = Terminal()
     p = Printer(stream, stream, getenv=env(TERM="xterm-256color").get, dark=True, width=lambda: 80,
@@ -286,7 +308,7 @@ def test_a_step_shows_a_spinner_and_resolves_to_its_mark_and_time_with_its_sub_l
     clock["now"] = 3.2
     step.done("Read 3 records")
     drawn = stream.getvalue()
-    assert drawn.startswith("\r\x1b[K\x1b[38;5;39m⠋\x1b[0m Reading sources  \x1b[38;5;243m0.0s\x1b[0m")
+    assert drawn.startswith("\x1b[?25l\r\x1b[K\x1b[38;5;39m⠋\x1b[0m Reading sources  \x1b[38;5;243m0.0s\x1b[0m")  # no cursor
     assert drawn.endswith("\x1b[38;5;43m✓\x1b[0m Read 3 records  \x1b[38;5;243m3s\x1b[0m\n"
                           "    \x1b[38;5;243mlocal: 3 records\x1b[0m\n")
 
@@ -345,7 +367,6 @@ def every_piece(p: Printer) -> None:
     step = p.step("Reading sources")
     step.lines("local: 3 records")
     step.done()
-    p.step_along("Beside it").warn()
     p.note("a note")
     p.warn("a warning: run cerebro status")
     p.err_line("cerebro: warning: a warning line")

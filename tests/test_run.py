@@ -76,6 +76,31 @@ def test_a_model_error_ends_the_run_as_failed_with_its_note() -> None:
     assert run.status == "failed" and "Invalid image" in run.note
 
 
+def test_each_writer_on_a_model_of_known_reply_limit_is_told_it_once_and_no_curator_or_other_model_is() -> None:
+    from dataclasses import replace
+
+    from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
+    from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+    from cerebro.models import REPLY_MOST
+
+    glm = "accounts/fireworks/models/glm-5p3"
+    told: list[str] = []
+
+    def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        told.append(info.instructions or "")
+        writes = any(t.name == "nothing_to_write" for t in info.output_tools)
+        return ModelResponse(parts=[ToolCallPart("nothing_to_write", {"reason": "none"}) if writes else
+                                    TextPart("Admitted none.")])
+
+    sub = replace(AGENT, id="reports/subagents/risks", role="subagent", output=["Risks"])
+    curator = replace(AGENT, id="things/curator", role="curator", target="things", output=[])
+    for agent, name in ((AGENT, f"fireworks:{glm}"), (sub, f"fireworks:{glm}"), (curator, f"fireworks:{glm}"),
+                        (AGENT, "fireworks:accounts/fireworks/models/kimi-k3"), (AGENT, "anthropic:claude-opus-5-5")):
+        PydanticRun(FunctionModel(reply, model_name=name)).run(agent, EVIDENCE, [], Budget())
+    assert [text.count(f"{REPLY_MOST['fireworks', glm]:,} tokens") for text in told] == [1, 1, 0, 0, 0]
+
+
 @pytest.mark.parametrize("call", ["an agent run", "a one-request call"])
 def test_a_model_call_ends_with_its_event_loop_closed_and_no_async_generator_left_open_in_it(
         monkeypatch: pytest.MonkeyPatch, call: str) -> None:
@@ -325,7 +350,7 @@ def test_a_curator_run_ends_on_left_out_with_its_last_act_and_its_count_reads_by
     from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
     from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-    from cerebro.first_run import left_out_line
+    from cerebro.first_run import left_out_counts
 
     admitted: list[str] = []
 
@@ -342,7 +367,7 @@ def test_a_curator_run_ends_on_left_out_with_its_last_act_and_its_count_reads_by
     curator = replace(AGENT, id="things/curator", role="curator", target="things", output=[])
     run = PydanticRun(FunctionModel(reply, model_name="curator")).run(curator, EVIDENCE, [admit], Budget())
     assert run.status == "done" and run.usage.requests == 1 and admitted == ["things/alder"]
-    assert left_out_line(run) == "Left out 2: 2 named once."
+    assert left_out_counts(run) == [(2, "named once")]
 
 
 
@@ -354,7 +379,7 @@ def test_a_curator_whose_count_never_reads_ends_done_its_acts_standing_and_shows
     from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
     from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-    from cerebro.first_run import left_out_line
+    from cerebro.first_run import left_out_counts
     from cerebro.run import UNCOUNTED
 
     admitted: list[str] = []
@@ -370,7 +395,7 @@ def test_a_curator_whose_count_never_reads_ends_done_its_acts_standing_and_shows
 
     curator = replace(AGENT, id="things/curator", role="curator", target="things", output=[])
     run = PydanticRun(FunctionModel(reply, model_name="curator")).run(curator, EVIDENCE, [admit], Budget())
-    assert (run.status, run.note, admitted, left_out_line(run)) == ("done", UNCOUNTED, ["things/alder"], "")
+    assert (run.status, run.note, admitted, left_out_counts(run)) == ("done", UNCOUNTED, ["things/alder"], [])
 
 
 def _talker(turns: list[list[tuple[str, dict[str, object]]] | str], seen: list[int],
@@ -513,7 +538,7 @@ def test_a_run_holds_each_token_once_so_many_turns_do_not_count_the_conversation
         """One short note."""
         return f"note {id}"
 
-    turns = [[("note", {"id": str(n)})] for n in range(12)] + [BOTH]
+    turns = [[("note", {"id": str(n)})] for n in range(20)] + [BOTH]
     seen: list[int] = []
     whole = PydanticRun(_talker(turns, seen)).run(AGENT, EVIDENCE, [note], Budget(tokens_per_run=10**9))
     sent = whole.usage.input_tokens + whole.usage.output_tokens  # the conversation, sent again on each turn
@@ -676,26 +701,3 @@ def test_a_tool_that_fails_for_another_reason_than_what_it_was_sent_ends_the_run
 
     run = PydanticRun(_talker([[("broken", {"about": "Alder"})]], [])).run(AGENT, EVIDENCE, [broken], Budget())
     assert run.status == "failed" and "cannot be read" in run.note
-
-
-def test_a_run_is_told_to_leave_out_each_heading_its_rendered_key_hands_to_code(tmp_path: Path) -> None:
-    from cerebro.agent import load_agent
-    from cerebro.run import instructions
-
-    path = tmp_path / "agents" / "digests" / "index.md"
-    path.parent.mkdir(parents=True)
-    path.write_text("---\nrendered: { Contents: collections }\n---\n\nThe index.\n\n# Output\n\n## Contents\n\n"
-                    "## Accounts\n")
-    told = instructions(load_agent(path, tmp_path / "agents"))
-    assert "Use these headings, each a level-two heading, in this order: Accounts." in told
-    assert 'The wiki writes "Contents" itself, from its own settings: leave it out, and write nothing of it under your ' \
-           "other headings." in told
-    path.write_text("---\nheartbeat: [change]\n---\n\nThe index.\n\n# Output\n\n## Accounts\n")
-    assert "leave it out" not in instructions(load_agent(path, tmp_path / "agents"))  # nothing rendered, nothing to leave out
-    # a part placed by place: needs no heading under # Output, and a file that writes its whole body is told too
-    path.write_text("---\nrendered:\n  Contents: collections\n  Elsewhere: { kind: collections, place: after }\n---\n\n"
-                    "The index.\n\n# Output\n\n## Notes\n\n## Contents\n")
-    assert 'The wiki writes "Contents", "Elsewhere" itself' in instructions(load_agent(path, tmp_path / "agents"))
-    path.write_text("---\nrendered: { Contents: collections }\n---\n\nThe index.\n")
-    told = instructions(load_agent(path, tmp_path / "agents"))
-    assert 'The wiki writes "Contents" itself' in told and "Use these headings" not in told

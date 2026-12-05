@@ -162,7 +162,7 @@ def test_a_first_run_that_proposes_nothing_says_what_comes_next_unlabelled_and_e
     printed = [*said, *capsys.readouterr().out.splitlines()]  # as --plain says it
     assert ("Nothing to propose yet. The next pass reads your sources, and your curators propose from them: run "
             "cerebro serve, then cerebro review.") in printed  # no warning: it says what comes next
-    assert [sum(f"Left out 1: 1 {of} named once." in line for line in printed) for of in ("things", "parts")] == [1, 1]
+    assert printed.count("[-] Set aside 2 potential articles, run cerebro status for more.") == 1
     assert not any(line.startswith(("Built", "Nothing approved")) for line in printed)  # nothing was built
     assert out is not None and not any("older record" in line for line in out.result.notices)  # no article to rewrite
 
@@ -189,8 +189,7 @@ def test_the_curators_of_a_round_are_asked_side_by_side_and_land_in_the_order_of
         run(workspace, choose=None, say=said.append)
         lists = workspace.store.state(KEY)["lists"]
     assert {lists[id]["state"] for id in ("things/curator", "parts/curator")} == {"proposed"}
-    assert [line.split(", by agents/")[1] for line in said if line.startswith("proposed ")][:2] == [
-        "parts/curator.md", "things/curator.md"]
+    assert [line.split()[1] for line in said if line.startswith("[ok] ")][:2] == ["parts/curator", "things/curator"]
 
 
 # -- under the selection count, what each curator left out, counted by reason in its words, with every domain and
@@ -225,8 +224,8 @@ def test_a_left_out_line_names_no_domain_and_is_otherwise_the_curators_own() -> 
         assert without_domains(given) == want, given
 
 
-def test_under_its_collection_is_what_each_curator_left_out_by_reason_with_no_address(tmp_path: Path) -> None:
-    from cerebro.first_run import LocalApproval, lines
+def test_what_each_curator_set_aside_is_kept_by_collection_and_reason_with_no_address(tmp_path: Path) -> None:
+    from cerebro.first_run import set_aside
 
     class Says(Script):
         def run(self, agent, evidence, tools, budget):  # type: ignore[no-untyped-def]
@@ -239,18 +238,24 @@ def test_under_its_collection_is_what_each_curator_left_out_by_reason_with_no_ad
     script = Says({"things/curator": [by_record("T1"), by_record("T2")], "parts/curator": []})
     with open_it(lay_out_workspace(tmp_path), script) as workspace:
         run(workspace, choose=None, say=lambda line: None)
-        pile = LocalApproval(workspace).pile()
-    said = lines(pile)
-    own = said.index("  things: Left out 2: 1 cold pitch, 1 machine-sent invite.")
-    assert any(" selected" in line for line in said[:own])  # under the selection line, as the curator's own line
+        assert set_aside(workspace) == {"things": [(1, "cold pitch"), (1, "machine-sent invite")]}
 
 
-def test_a_curators_last_line_with_a_terminal_escape_is_printed_clean() -> None:
-    from cerebro.first_run import Listed, Pile, lines
+def test_status_shows_what_the_curators_set_aside_counts_aligned_reasons_wrapped_under_themselves_and_clean(
+        capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
 
-    said = lines(Pile(lists=[Listed("things/curator", "things", said="Left out 1: a\x1b[2J forged\x07 line")]))
-    assert not any("\x1b" in line or "\x07" in line for line in said)
-    assert any(line.strip().startswith("things: Left out 1: a") for line in said)
+    from cerebro import cli
+
+    monkeypatch.setattr(cli, "_terminal_out", lambda: True)  # wrapped to the terminal's width, here 61 columns
+    monkeypatch.setattr("shutil.get_terminal_size", lambda *a, **k: os.terminal_size((61, 24)))
+    long = "recent calls with companies it does not track, which the mandate's lines never reach"
+    cli._print_set_aside({"calls": [(22, "older calls of accounts with an open deal"), (4, long)],
+                        "notes": [(1, "a\x1b[2J forged\x07 line")]})
+    assert capsys.readouterr().out.splitlines() == [
+        "[-] Set aside 27 potential articles", "    calls: 26", "      22  older calls of accounts with an open deal",
+        "       4  recent calls with companies it does not track,", "          which the mandate's lines never reach",
+        "    notes: 1", "      1  a\\x1b[2J forged\\x07 line"]  # a terminal's escape shown as text, never sent
 
 
 # -- a curator that proposed nothing proposes at its own heartbeat
@@ -561,24 +566,24 @@ def test_a_paused_budget_stops_the_round_which_does_not_count_and_its_curators_a
 # -- the curator's own line, as the list takes it
 
 
-def test_the_line_counts_what_the_run_ended_with_by_reason_and_is_none_when_it_left_out_nothing() -> None:
-    from cerebro.first_run import left_out_line
+def test_the_counts_are_what_the_run_ended_with_by_reason_and_none_when_it_left_out_nothing() -> None:
+    from cerebro.first_run import left_out_counts
     from cerebro.run import Run
 
     def ran(*entries: Entry) -> Run:
         return Run(id="r", agent="things/curator", target="things", status="done", transcript=list(entries))
 
     said = Entry("model", "Admitted 2.\nLeft out 1: 1 named once.")
-    assert left_out_line(ran(Entry("call", tool="admit"), said)) == ""  # text is not read
-    assert left_out_line(ran(left_out(("named once", 0)), said)) == ""  # nothing left out: no line
+    assert left_out_counts(ran(Entry("call", tool="admit"), said)) == []  # text is not read
+    assert left_out_counts(ran(left_out(("named once", 0)), said)) == []  # nothing left out: no line
     refused = Entry("call", tool=LEFT_OUT, args={"reasons": [{"reason": "named once"}]})  # asked again
     below = left_out(("named once", -3), ("a vendor", 5))  # a count below 0 does not read either
-    assert left_out_line(ran(refused, below, left_out(("named once", 2), ("already in the wiki", 1), ("a vendor", 0)),
-                             left_out(("a later call", 4)))) == "Left out 3: 2 named once, 1 already in the wiki."
+    assert left_out_counts(ran(refused, below, left_out(("named once", 2), ("already in the wiki", 1), ("a vendor", 0)),
+                               left_out(("a later call", 4)))) == [(2, "named once"), (1, "already in the wiki")]
 
 
 def test_a_failed_or_cut_run_keeps_no_own_line() -> None:
-    from cerebro.first_run import _keep_said
+    from cerebro.first_run import _keep_left_out
     from cerebro.run import Run
     from cerebro.runner import PassResult
 
@@ -586,38 +591,24 @@ def test_a_failed_or_cut_run_keeps_no_own_line() -> None:
         def mask(self, text: str) -> str:
             return text
 
-    for status, kept in (("done", "Left out 1: 1 named once."), ("failed", ""), ("cut", ""), ("budget spent", "")):
+    for status, kept in (("done", [[1, "named once"]]), ("failed", None), ("cut", None), ("budget spent", None)):
         result = PassResult()
         result.runs.append(Run(id="r", agent="things/curator", target="things", status=status,
                                transcript=[left_out(("named once", 1))]))
-        state: dict[str, str] = {}
-        _keep_said(Masking(), state, "things/curator", result)  # type: ignore[arg-type]
-        assert state.get("said", "") == kept, status
+        state: dict[str, object] = {}
+        _keep_left_out(Masking(), state, "things/curator", result)  # type: ignore[arg-type]
+        assert state.get("left_out") == kept, status
 
 
-def test_each_own_line_names_its_collections_once_is_cut_to_its_cap_and_prints_under_the_drawn_list(
-        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    from cerebro import cli, first_run_list
-    from cerebro.checklist import Model
-    from cerebro.first_run import Listed, Pile, Row, lines
+def test_the_set_aside_line_counts_potential_articles_and_is_none_when_nothing_was() -> None:
+    from cerebro.first_run import Listed, Pile, set_aside_line
 
-    long = "Left out 9: " + ", ".join(f"{n} named once on note {n}" for n in range(1, 60)) + "."
-    pile = Pile([Listed("things/curator", "things", [Row("p_1", "things/curator", "things", "Alder Works", "Named.")],
-                        said="Left out 1: 1 named once."),
-                 Listed("parts/curator", "parts", [Row("p_2", "parts/curator", "parts", "Alder Gear", "Named.")],
-                        said="Left out 1: 1 named once."),
-                 Listed("members/curator", "members", [], said=long)])
-    shown = lines(pile)
-    assert [line for line in shown if "named once." in line] == ["  things, parts: Left out 1: 1 named once."]
-    [members] = [line for line in shown if "Left out 9" in line]
-    assert members.startswith("  members: Left out 9: 1 named once") and "… (" in members  # cut, saying how long
-    drawn: list[str] = []
-    monkeypatch.setattr(first_run_list, "draw", lambda p: drawn.extend(Model(first_run_list.checklist(p)[0]).render(
-        80, 24)))
-    assert cli._checklist(pile) is None
-    assert drawn and not any("Left out" in line for line in drawn)  # the screen shows only what a person chooses
-    assert capsys.readouterr().out.splitlines() == ["", "What the curators left out:", *(
-        line for line in shown if "Left out" in line)]
+    calls = Listed("calls/curator", "calls", left_out=[(22, "older calls"), (34, "calls of the most active")])
+    notes = Listed("notes/curator", "notes", left_out=[(3, "named once")])
+    assert set_aside_line(Pile([calls, Listed("parts/curator", "parts")])) == \
+        "Set aside 56 potential articles, run cerebro status for more."
+    assert set_aside_line(Pile([calls, notes])) == "Set aside 59 potential articles, run cerebro status for more."
+    assert set_aside_line(Pile([Listed("parts/curator", "parts")])) == ""
 
 
 def test_a_late_list_never_repeats_a_line_said_at_discovery(tmp_path: Path) -> None:
@@ -627,10 +618,10 @@ def test_a_late_list_never_repeats_a_line_said_at_discovery(tmp_path: Path) -> N
     with open_it(lay_out_workspace(tmp_path), script) as workspace:
         run(workspace, choose=None, say=lambda line: None)
         session = workspace.store.state(KEY)
-        session["lists"]["things/curator"]["said"] = "Left out 0."
+        session["lists"]["things/curator"]["left_out"] = [[3, "named once"]]
         workspace.store.set_state(KEY, session)
         late = LocalApproval(workspace, agents=["things/curator"], late=True).pile()
-        assert all(listed.said != "Left out 0." for listed in late.lists)  # its own, or a count of its own rows
+        assert not any(listed.left_out for listed in late.lists)  # what it set aside was said at discovery
 
 
 def test_an_address_inside_brackets_goes_and_the_brackets_other_words_stay() -> None:
@@ -665,3 +656,53 @@ def test_a_list_that_would_make_an_article_while_its_collection_compiles_decides
         with pytest.raises(FirstRunError, match="a compile of things collection runs now"):
             LocalApproval(workspace).apply(Choices(accept=[[alder]], leave=[birch]))
         assert sorted((p.id, p.status) for p in proposals(workspace.store)) == before  # nothing decided
+
+
+def test_status_and_review_end_with_what_the_curators_set_aside_while_their_list_waits_and_json_holds_none(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    from click.testing import CliRunner
+
+    from cerebro import cli, first_run
+    from cerebro.app import Cerebro
+
+    root = tmp_path / "w"
+    assert CliRunner().invoke(cli.main, ["init", str(root), "--template", "gtm", "--extraction-daily-usd", "1",
+                                         "--timezone", "UTC"]).exit_code == 0
+    with Cerebro(root, trusted=True) as workspace:
+        workspace.store.set_state(KEY, {"status": "done", "lists": {"calls/curator": {"left_out": [[2, "older calls"]]}}})
+    def said() -> list[str]:
+        return [CliRunner().invoke(cli.main, [*command, "--workspace", str(root)]).output
+                for command in (["status"], ["review"], ["status", "--json"])]
+
+    assert not any("Set aside" in out for out in said())  # nothing of its list waits
+    monkeypatch.setattr(first_run, "first_list", lambda workspace, agent: ["p_1"])  # its list awaits review
+    out = said()
+    assert all("[-] Set aside 2 potential articles\n    calls: 2\n      2  older calls\n" in each for each in out[:2])
+    assert "set_aside" not in json.loads(out[2])
+
+
+def test_a_review_that_decides_the_list_ends_with_no_set_aside_block(tmp_path: Path,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    from click.testing import CliRunner
+
+    from cerebro import cli, first_run
+    from cerebro.app import Cerebro
+
+    root = tmp_path / "w"
+    assert CliRunner().invoke(cli.main, ["init", str(root), "--template", "gtm", "--extraction-daily-usd", "1",
+                                         "--timezone", "UTC"]).exit_code == 0
+    with Cerebro(root, trusted=True) as workspace:
+        workspace.store.set_state(KEY, {"status": "done", "lists": {"calls/curator": {"left_out": [[2, "older calls"]]}}})
+    waiting = [["p_1"]]
+    monkeypatch.setattr(first_run, "first_list", lambda workspace, agent: waiting[0])
+
+    def walk(*args: object, **kwargs: object) -> list[object]:
+        waiting[0] = []  # the review decides the whole list
+        return []
+
+    monkeypatch.setattr(cli.reviewing, "walk", walk)
+    monkeypatch.setattr(cli.reviewing, "summary", lambda walked: "reviewed  every proposal")
+    said = CliRunner().invoke(cli.main, ["review", "--workspace", str(root)]).output
+    assert "reviewed  every proposal" in said and "Set aside" not in said, said

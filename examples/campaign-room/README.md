@@ -82,10 +82,10 @@ Three lines reach past that:
 `cerebro status` shows what each source reads:
 
 ```text
-reads     analytics: everything since 2026-08-29
-reads     briefs: everything since 2026-08-29
-reads     competitor-notes: everything since 2026-08-29, and what agent evidence reaches
-reads     slack: everything since 2026-10-28, and what agent evidence reaches since 2026-10-01
+reads      analytics: everything since 2026-08-29
+reads      briefs: everything since 2026-08-29
+reads      competitor-notes: everything since 2026-08-29, and what agent evidence reaches
+reads      slack: everything since 2026-10-28, and what agent evidence reaches since 2026-10-01
 ```
 
 A row of the analytics export is a record keyed by its campaign. Each field the source maps gives one fact, named by the row's `name:` field:

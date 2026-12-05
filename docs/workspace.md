@@ -53,7 +53,9 @@ Each model has one job:
 | `compilation` | Writes articles |
 | `decision` | Scores each sentence against its facts, and answers small yes or no questions |
 
-Every job also runs on Anthropic, OpenAI, or a Claude or ChatGPT plan, as [Run everything on one provider](#run-everything-on-one-provider) shows. Change that job's `provider` and `model`, then keep the key with `cerebro secrets set openai` or `cerebro secrets set anthropic`. With `decision` on Typesafe or Fireworks, extraction also needs a Typesafe key, since it decides on the facts it finds with Typesafe's `jev-1.13.0`.
+Every job also runs on Anthropic, OpenAI, or a Claude or ChatGPT plan, as [Run everything on one provider](#run-everything-on-one-provider) shows. Change that job's `provider` and `model`, then keep the key with `cerebro secrets set openai` or `cerebro secrets set anthropic`. On Anthropic, OpenAI and the Claude and ChatGPT plans, `cerebro init` offers extraction and decision only the small models, since they run once a record and once a fact. To use another, write it in `settings.yaml`.
+
+With `decision` on Typesafe, extraction decides on the facts it finds with Typesafe's `jev-1.13.0`. A workspace on Fireworks alone runs extraction on `glm-5p3-flash` and decisions on `rune`, and extraction decides on its facts with Rune too, so it needs no Typesafe key. A workspace that decides with Rune flags far fewer contradictions between sources than one that decides with Jev, and marks more facts superseded.
 
 ### Run everything on one provider
 
@@ -63,7 +65,7 @@ Pick one provider when you make the workspace, and every job runs on it:
 cerebro init team-wiki --provider anthropic --timezone UTC
 ```
 
-`cerebro init` at a terminal with no options asks the same as its first model question, Model provider, and writes the same models.
+`cerebro init` at a terminal with no options asks the same as its first model question, Model provider, and writes the same models. It also offers Fireworks alone: every job on Fireworks, with `rune` for decisions, so you need only a Fireworks key. No `--provider` writes that one.
 
 Pick it before the first read. Once a workspace holds facts, keep its extraction on the provider it has, or move it only among `anthropic`, `claude-code` and `codex`, which embed alike. After any other move, every new record fails to become facts, and search fails too. For that move, make a new workspace with `cerebro init --provider` and connect its sources there.
 
@@ -95,6 +97,8 @@ With `claude-code` or `codex` you need no API key. Each model call runs the prog
 - **Where Cerebro looks for the program:** your `PATH`, then where its installers put it. For `claude`, that is `~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin` and `/usr/local/bin`. For `codex`, it is `/opt/homebrew/bin` and `/usr/local/bin`. Set `CEREBRO_CLAUDE` or `CEREBRO_CODEX` to its full path to choose one.
 
 `effort` sets how much a model thinks before it answers: `none`, `low`, `medium`, `high`, `xhigh` or `max`. Leave it out to keep the model's own default. On `claude-code`, the `claude` program ignores `none` and uses its own default.
+
+A reply's thinking counts toward the model's output limit, so a higher effort leaves less room for the text. A reply cut at that limit lands nothing. On Fireworks, `glm-5p3`, `glm-5p3-flash`, `deepseek-v4p1-flash` and `qwen3p8-max` hold a reply to 65,536 tokens, and a writer on one of them is told so.
 
 ### Write articles with Claude
 
@@ -176,7 +180,7 @@ Cerebro fills three placeholders on each call. A placeholder with nothing to fil
 Any change to the `providers:` block means you trust the workspace again with `cerebro trust`. `cerebro status` shows where calls go:
 
 ```text
-models    fireworks, openai, anthropic, typesafe calls go to http://gateway.example.internal:8769
+models     fireworks, openai, anthropic, typesafe calls go to http://gateway.example.internal:8769
 ```
 
 If the gateway refuses a call with 401, 402 or 403, the pass stops and says why, and the next pass tries again. Any other error fails that call alone. If every call fails with 400, check `base_url` and the headers in `providers:`. Your daily caps still apply.

@@ -177,7 +177,7 @@ def test_a_starter_curators_act_waits_is_counted_shown_and_once_approved_lands_a
     assert space.state() == before  # nothing changed while it waits
 
     status = space.run("status")
-    assert "review    1 proposal is awaiting review: decide it with cerebro review" in status.output
+    assert "review     1 proposal is awaiting review: decide it with cerebro review" in status.output
 
     walked = space.run("review", input="a\n")
     assert walked.exit_code == 0, walked.output

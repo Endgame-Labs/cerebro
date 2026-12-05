@@ -1068,6 +1068,7 @@ def test_a_part_another_agent_writes_on_the_article_stays_when_a_composer_with_a
 
 
 def test_a_renamed_or_removed_subagents_part_and_material_go_when_the_article_lands(tmp_path: Path) -> None:
+    from cerebro.article import Compilation
     from cerebro.compile import material_key
 
     agents, store, _items, common = briefs(tmp_path, JOINED)
@@ -1075,22 +1076,27 @@ def test_a_renamed_or_removed_subagents_part_and_material_go_when_the_article_la
                    "briefs/subagents/people": ScriptedRun(lambda p: "P [^r0]."),
                    "briefs/subagents/threats": ScriptedRun(lambda p: "New risks [^r0].")})
     compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common)
+    store.write_compilation(Compilation("briefs/alder", "Contents", "- [Briefs](./)", by="mark:briefs/gone"))  # no agent's
+    store.write_compilation(Compilation("briefs/alder", "Notes", "Kept.", by="briefs/notes"))
     folder = tmp_path / "agents" / "briefs"
+    (folder / "notes.md").write_text("---\nheartbaet: [change]\n---\n\nNotes.\n")  # refused: its part stays
     (folder / "subagents" / "risks.md").rename(folder / "subagents" / "threats.md")
     (folder / "article.md").write_text(JOINED.replace("[risks, people]", "[threats, people]"))
-    agents = workspace(tmp_path, {})
+    agents = {a.id: a for a in load_agents(tmp_path / "agents")[0]}
     for _ in range(2):
         compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common,
                         subagents=list(agents.values()))
-    assert body(store.article("briefs/alder")) == "## Threats\n\nNew risks [^r0].\n\n## People\n\nP [^r0]."
+    assert body(store.article("briefs/alder")) == "## Notes\n\nKept.\n\n## Threats\n\nNew risks [^r0].\n\n## People\n\nP [^r0]."
     assert set(store.state(material_key("briefs/alder"))) == {"briefs/subagents/threats", "briefs/subagents/people"}
     (folder / "article.md").write_text(JOINED.replace("[risks, people]", "[people]"))  # the part it left out goes
-    agents = workspace(tmp_path, {})
+    agents = {a.id: a for a in load_agents(tmp_path / "agents")[0]}
     run.ran.clear()
     compiled = compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common,
                                subagents=list(agents.values()))
-    assert run.ran == ["briefs/subagents/people"] and body(compiled.article) == "## People\n\nP [^r0]."
+    assert run.ran == ["briefs/subagents/people"] and body(compiled.article) == "## Notes\n\nKept.\n\n## People\n\nP [^r0]."
     assert set(store.state(material_key("briefs/alder"))) == {"briefs/subagents/people"}
+    assert compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common,
+                           subagents=list(agents.values())).skipped  # a refused writer's part lands nothing again
 
 
 def test_an_agent_that_drops_subagents_and_writes_the_article_itself_takes_their_parts_and_material_with_it(

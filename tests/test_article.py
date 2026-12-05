@@ -114,7 +114,7 @@ def test_text_is_cut_at_its_headings_outside_fences_and_text_before_any_heading_
 def test_a_part_written_whole_reads_as_written_beside_parts_under_their_headings_and_cuts_into_passages() -> None:
     cited = [Citation("fact", "f_1", "local/a.md"), Citation("fact", "f_2", "local/b.md")]
     article = Article(Identity("calls/kickoff", "calls", "Kickoff"), [
-        Compilation("calls/kickoff", "Contents", "- [Calls](./)", "rendered:calls/article"),
+        Compilation("calls/kickoff", "Contents", "- [Calls](./)", "you"),
         Compilation("calls/kickoff", "calls/article", "They met [^f_1].\n\n## Decisions\n\nA pilot [^f_2].",
                 "calls/article", digest="d", citations=cited, whole=True)])
     assert body(article) == "## Contents\n\n- [Calls](./)\n\nThey met [^f_1].\n\n## Decisions\n\nA pilot [^f_2]."
@@ -122,7 +122,7 @@ def test_a_part_written_whole_reads_as_written_beside_parts_under_their_headings
         in markdown(article)
     shown = passages(article)
     assert [(p.heading, p.text, p.by, p.digest, [c.id for c in p.citations]) for p in shown] == [
-        ("Contents", "- [Calls](./)", "rendered:calls/article", "", []),
+        ("Contents", "- [Calls](./)", "you", "", []),
         ("", "They met [^f_1].", "calls/article", "d", ["f_1"]),
         ("Decisions", "A pilot [^f_2].", "calls/article", "d", ["f_2"])]
 

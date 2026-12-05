@@ -890,17 +890,17 @@ def test_a_curator_answers_what_another_curator_proposed_for_its_collection_befo
     theirs = {**HOOLI, "frontmatter": {"title": "Hooli Inc", "identity": {"name": ["Hooli Inc"]}}}
     script = Answers({"things/curator": [("admit", OWN_HOOLI)], "visits/curator": [("admit", theirs)]})
     events: list[Any] = []
-    told, say = said()
+    _, say = said()
     with open_it(root, script) as workspace:
         run(workspace, choose=None, say=say, on=events.append)
         assert sorted(script.ran) == ["things/curator", "things/curator", "visits/curator"]  # none proposed for visits
         assert [e.why for e in events if e.kind == "start" and e.key == "things/curator"][-1] == ANSWERING  # as drawn
-        assert [line for line in told if "by agents/things/curator.md" in line] == [
-            "proposed  1 article to things collection, by agents/things/curator.md",
-            "answered  1 proposal of other curators for things collection, by agents/things/curator.md"]
+        assert [e.text for e in events if e.stage == "discover" and e.kind == "end" and e.key == "things/curator"] == [
+            "proposed 1"] * 2  # each round's row
         # its answer shows what it resolves, and the row it resolves is no item of its own, nor counted
         left = run(workspace, choose=lambda pile: Choices(leave=[row.id for row in pile.rows()]))
-        assert left is not None and left.after == ["2 are waiting. Run cerebro review, or ask your agent what is waiting."]
+        assert left is not None and left.after == [  # two proposals for one article, as the list counts it
+            "1 proposed article is waiting for your review. Run cerebro review, or ask your agent what is waiting."]
         assert [[q.by.name for q in item.resolves] for item in workspace.review(YOU)] == [[], ["visits/curator"]]
         assert workspace.awaiting() == 2
         run(workspace, choose=lambda pile: Choices(accept=[[row.id] for row in sorted(  # each a line apart, theirs first

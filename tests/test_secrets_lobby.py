@@ -86,7 +86,7 @@ def test_one_row_a_provider_in_job_order_a_provider_serving_two_jobs_on_one_row(
     rows = keys.key_rows(models, [], {"TYPESAFE_API_KEY": "  "})
     assert [(r.title, r.state, r.job_words()) for r in rows] == [
         ("Fireworks", "not added", "extraction"), ("Typesafe", "not added", "extraction and decision"),
-        ("Anthropic", "not added", "compilation")]
+        ("Claude API", "not added", "compilation")]
     assert keys.summary(rows) == ("0 of 3 model keys set", "cerebro secrets set fireworks")
 
 
@@ -527,8 +527,8 @@ ALT_ON, ALT_OFF = b"\x1b[?1049h", b"\x1b[?1049l"
 
 
 def test_a_providers_view_is_styled_drawn_apart_and_gone_once_its_key_is_given(tmp_path: Path) -> None:
-    """Each provider's view is drawn on a cleared
-    alternate screen, its name a heading and its two lines muted with the keys page in the accent, and the
+    """Each provider's view is drawn over the lobby on the
+    alternate screen, never cleared first, its name a heading and its two lines muted with the keys page in the accent, and the
     main screen comes back once its key is given, so the lobby redraws alone and no view piles up above it."""
     root = made(tmp_path)
     code = ("import cerebro.cli\n"
@@ -544,11 +544,12 @@ def test_a_providers_view_is_styled_drawn_apart_and_gone_once_its_key_is_given(t
     views = [at for at in range(len(got)) if got.startswith(b"paste it here", at)]
     assert len(views) == 2, got[-800:]
     on, off = got.find(ALT_ON), got.rfind(ALT_OFF)
-    for at in views:  # the lobby and each view on the alternate screen, each view from a cleared screen
+    for at in views:  # the lobby and each view on the alternate screen, each view drawn over it from the top
         assert on < got.rfind(b" move", 0, at) < at < off, got[max(0, at - 300):at + 50]
-        assert b"\x1b[2J" in got[got.rfind(b" move", 0, at):at]  # cleared before it is drawn
+        drawn = got[got.rfind(b" move", 0, at):at]
+        assert b"\x1b[?2026h\x1b[H" in drawn and b"\x1b[2J" not in drawn
         assert b" submit" in got[at:] and b" back" in got[at:]  # its prompt's legend
-    view = got[got.rfind(b"\x1b[2J", 0, views[0]):views[0]]
+    view = got[got.rfind(b"\x1b[?2026h\x1b[H", 0, views[0]):views[0]]
     assert b"\x1b[1m" in view or b";1m" in view or b"\x1b[" in view.split(b"Fireworks")[0][-12:]  # styled heading
     page = b"https://app.fireworks.ai/settings/users/api-keys"  # where a Fireworks key is made, in the accent
     assert page in view and view.split(page)[0].endswith(b"m")

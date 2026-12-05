@@ -201,7 +201,7 @@ def test_off_a_terminal_and_in_status_the_latest_runs_counts_are_said(
         said = counted(next(iter(workspace.run_once().grounding.values()), {})) or None
     assert "grounding digests/weekly: marked " in passed.output, passed.output
     status = CliRunner().invoke(cli.main, ["status", "--workspace", str(root)])
-    assert "grounding 1 article: marked " in status.output and "digests/weekly: marked " in status.output
+    assert "grounding  1 article: marked " in status.output and "digests/weekly: marked " in status.output
     data = json.loads(CliRunner().invoke(cli.main, ["status", "--json", "--workspace", str(root)]).output)
     assert data["grounding"]["digests/weekly"]["marked"] == 2
     assert said is None or "marked" in said

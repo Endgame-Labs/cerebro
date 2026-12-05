@@ -247,10 +247,10 @@ def test_status_names_each_instruction_that_stands_for_the_writers_a_persons_fir
         propose(workspace.store, Proposal("p_j", "article.instruct", "risk-radar/globex", dana, "2026-11-17T10:00:00Z",
                                       {"text": "Lead with the budget sign-off."}, status="accepted", decided_by=dana))
     said = CliRunner().invoke(main, ["status", "--workspace", str(root)])
-    lines = [line for line in said.output.splitlines() if line.startswith("instruct  ")]
+    lines = [line for line in said.output.splitlines() if line.startswith("instruct   ")]
     assert lines == [
-        "instruct  risk-radar/globex: dana, a caller, instructs its writers: Lead with the budget sign-off.",
-        ("instruct  risk-radar/acme: risk-radar/curator instructs its writers, until a person gives theirs: Weigh "
+        "instruct   risk-radar/globex: dana, a caller, instructs its writers: Lead with the budget sign-off.",
+        ("instruct   risk-radar/acme: risk-radar/curator instructs its writers, until a person gives theirs: Weigh "
          "the\\x1b[2J open review first.")]
 
 

@@ -67,6 +67,11 @@ class KeyRow:
         return PROVIDERS[self.provider].label
 
     @property
+    def asked(self) -> str:
+        """The line its key is asked on: Fireworks API key, Claude API key."""
+        return self.title + (" key" if self.title.endswith(" API") else " API key")
+
+    @property
     def set(self) -> bool:
         return self.state != NOT_ADDED
 
@@ -209,7 +214,7 @@ class KeySession:
         title = row.title
         view(self.screen, row.provider, self.stored, drawn)
         while True:
-            line = self.screen.text(label or f"{title} API key", hidden=True)
+            line = self.screen.text(label or row.asked, hidden=True)
             if line is None:  # input that ends goes back with nothing stored or proven
                 return ""
             value, escaped = typed(line)
@@ -309,7 +314,7 @@ class KeySession:
         answer = ask(self.screen, "Set which? Names, with commas", names)
         for row in names(answer or ""):
             echo("")
-            self.open(row, f"{row.title} API key [Enter to skip]", skips=True, say=echo)
+            self.open(row, f"{row.asked} [Enter to skip]", skips=True, say=echo)
 
     def checks(self) -> list[str]:
         """One line for each provider still with no key: why its last key did not verify, or that it has none yet,

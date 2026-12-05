@@ -71,7 +71,7 @@ from .facts import Extracted
 from .held import BUILDING
 from .models import INCLUDED, PROVIDERS
 from .reach import unread_first, unread_keys
-from .run import DECIDE_NOTE, LEFT_OUT, NOTHING, _Room, hand_in, instructions, opening
+from .run import DECIDE_NOTE, LEFT_OUT, NOTHING, _Room, hand_in, instructions, model_name, opening
 from .runner import (
     COOLING,
     LeaseHeld,
@@ -433,7 +433,7 @@ def _sent(workspace: Cerebro, reading: _Reading, agent: Agent, evidence: list[Ev
     mask = workspace.mask_every()
     names = [getattr(t, "__name__", "") for t in tools] + ([hand_in(agent), NOTHING] if writes else [LEFT_OUT])
     text = opening(agent, evidence, workspace.clock().astimezone(workspace.zone), workspace.root)
-    told = instructions(agent, workspace.root)
+    told = instructions(agent, workspace.root, model_name(workspace.model_of(agent).block()))
     room = _Room(agent.budget.tokens_per_run, told + text, agent.budget.tool_calls, deciding=not writes)
     closed = "" if not room.closed() else HAND_IN_ONLY if writes else NO_TOOL
     return Shown(mask(told), names, mask(text), read, [mask(f.name) for entry in evidence for f in entry.files],

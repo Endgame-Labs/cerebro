@@ -1,4 +1,4 @@
-"""One pass over a workspace: list, curate, extract, compile, render. A pass runs what is due and nothing else.
+"""One pass over a workspace: list, curate, extract, compile, copy. A pass runs what is due and nothing else.
 
 - **List.** Each source lists what changed since the cursor the last pass kept for it, page by page. With no facts
   layer, no source is listed, so its cursor waits for one.
@@ -16,7 +16,8 @@
   over.
 - **Compile.** Each article a due writer writes compiles through the app, side by side up to `compile.concurrency`,
   one collection at a time in the order `collection_order` gives. One article's failure stops no other.
-- **Render.** Last, each writer's `rendered:` parts are written by code, with no model, and its copy is written.
+- **Copies.** Last, each copy in `articles/` that did not write before is written, and the copy of an article out of
+  the working set goes.
 
 What is due, in order:
 1. An agent on `manual` alone waits for a person.
@@ -62,7 +63,7 @@ from functools import partial
 from itertools import chain, islice
 from typing import TYPE_CHECKING, Any
 
-from . import rendered
+from . import subscription
 from .agent import Agent, cooldown_seconds, refused_ids
 from .article import Article, fields, holds_text_of, mirror
 from .budget import (
@@ -119,6 +120,7 @@ from .facts import (
     ExtractionFailed,
     Fact,
     _Hooks,
+    hearing,
     revision_of,
     saved_revision,
 )
@@ -149,7 +151,6 @@ from .records import (
     settle_told,
     was_retracted,
 )
-from .rendered import descriptions
 from .run import WROTE_NOTHING, Run, budget_key
 from .source import read_source, span
 from .store import Store, own_key, update_state
@@ -174,7 +175,9 @@ class Progress:
     after its key, `cost` what an agent's run spent, and `why` what went wrong, or for a curator's start in a first
     run's discovery what it does. A check's end carries in `total` how many records it listed, and a
     distill pass's `count` how many of the `total` records it reads it is `done` with, `text` how many of them it
-    reads with their text, and its facts."""
+    reads with their text, and its facts. Its `heard`, under the source of the record at its turn, gives in `text`
+    what a stall of the read says, as `stall_line` words it, with the `mark` moved when its turn began or a model
+    call landed."""
 
     stage: str
     kind: str
@@ -305,6 +308,7 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
                     _retract(workspace, listed.connector.name, id, result)
             if lacking := workspace.keys_lacking():  # what the sources listed is listed again next pass
                 result.failed["extraction"] = lacking
+                result.notices = workspace.keyless_said(result.notices, lacking)
             else:
                 if workspace.lookup.extraction is not None:  # tells and app records first, then the sources' queue
                     _retry_told(workspace, result)
@@ -317,7 +321,7 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
         session = workspace.store.state(FIRST_RUN_KEY)
         if (not isinstance(session, dict) or session.get("status") == "done") and not _first_waits(workspace):
             pass_first_run(workspace.store, stamp(workspace.clock()))  # nothing of a first run holds it or waits
-    _render(workspace, result)
+    _copies(workspace, result)
     _keep_stop(workspace, result, runs=agents)
     result.stops[:0] = map(str, workspace.gateway.stopped.values())  # each host that refused: no call went there after
     result.halted = len(workspace.gateway.stopped)
@@ -829,7 +833,8 @@ def _gone(workspace: Cerebro, held: dict[str, Any]) -> bool:
     whose file this one cannot lock, or of no holder, waits until it lapses. Only a sweep removes the file, so every
     lease of a process that ended is taken over this way."""
     holder = held.get("holder")
-    if not isinstance(holder, str) or len(holder) != 32 or not holder.isalnum() or holder == _holder(workspace):
+    if not isinstance(holder, str) or len(holder) != 32 or not holder.isalnum() or \
+            holder == _HOLDERS.get(str(workspace.root), ("", None))[0]:  # this process's: a reader makes none
         return False
     return _free(workspace.root / ".cerebro" / "holders" / f"{holder}.lock")
 
@@ -1465,7 +1470,8 @@ class _Early:
             if whole.extract == "records":
                 continue
             hooks = _Hooks(self._check, self.workspace.ledger.billed(self.workspace.clock, self.model, record.id))
-            self.started[key] = (whole, self.pool.submit(self.handler.prepare, whole, hooks))
+            self.started[key] = (whole, self.pool.submit(contextvars.copy_context().run, self.handler.prepare, whole,
+                                                         hooks))
 
     def _check(self, _: dict[str, Any]) -> None:
         """Before a call ahead: none starts once the pass stops or a cap is met."""
@@ -1491,7 +1497,8 @@ class _Early:
         self.started.pop((source, id), None)
 
     def close(self) -> None:
-        """Stop asking ahead, and wait for the calls under way, each of which keeps what it billed."""
+        """Stop asking ahead, and wait for each record's calls under way, but for those a record's failed call left
+        running in Factoid's pool, which end in it. Each keeps what it billed."""
         self.stopped = True
         if self.pool is not None:
             self.pool.shutdown(wait=True)
@@ -1567,6 +1574,64 @@ def _newest(pair: tuple[Record, _Listed]) -> str:
 
 
 SAID_EVERY = timedelta(minutes=1)  # how often a read under way says how far it is, as a plain line
+DISTILLING = own_key("distilling")  # the record a read has at its turn, and what its model calls last did, for status
+
+
+def stalled(quiet: float) -> bool:
+    """Whether a read quiet for `quiet` seconds since the landing it kept stalled: no call landed for as long as one
+    may take, `subscription.CALL_SECONDS`, past the `SAID_EVERY` a kept landing may lag behind the last."""
+    return quiet >= subscription.CALL_SECONDS + SAID_EVERY.total_seconds()
+
+
+def stall_line(provider: str, said: str | None) -> str:
+    """What a read whose model calls stopped landing last heard of them: the provider's own words, or that none came."""
+    label = PROVIDERS[provider].label if provider in PROVIDERS else provider
+    heard = f'{label} replied "{said}"' if said is not None else f"no reply from {label}"
+    return f"{heard}: wait, or switch models with cerebro init"
+
+
+class _Heard:
+    """What a read keeps under `DISTILLING` while it runs, and hands its screen: the record at its turn and since
+    when, when a model call last landed, kept at most once each `SAID_EVERY`, and the provider and words of the last
+    try that failed since, or the extraction model's provider with none. Its process's holder goes with it, so a
+    serve that was killed leaves no row. A call the facts layer's pool runs on once the read ends tells it nothing."""
+
+    def __init__(self, workspace: Cerebro, result: PassResult) -> None:
+        self.workspace, self.result, self._lock = workspace, result, threading.Lock()
+        self.provider, self.landed = workspace.models["extraction"].provider, workspace.clock()
+        self.kept: dict[str, Any] = {"landed": stamp(self.landed), "provider": self.provider,
+                                     "holder": _holder(workspace)}
+        self.ended = False
+
+    def turn(self, source: str, record: str) -> None:
+        with self._lock:
+            self.kept |= {"source": source, "record": record, "since": stamp(self.workspace.clock())}
+            line = self._keep()
+        self.result.step("distill", "heard", source, text=line, mark="moved")
+
+    def __call__(self, model: str, said: str | None, landed: bool) -> None:
+        with self._lock:
+            now = self.workspace.clock()
+            if self.ended or landed and "said" not in self.kept and now < self.landed + SAID_EVERY:
+                return
+            if landed:
+                self.landed = now
+                self.kept = {k: v for k, v in self.kept.items() if k != "said"} | {"landed": stamp(now),
+                                                                                   "provider": self.provider}
+            else:
+                self.kept |= {"provider": model.partition("/")[0], "said": said}
+            source, line = self.kept["source"], self._keep()
+        self.result.step("distill", "heard", source, text=line, mark="moved" if landed else "")
+
+    def _keep(self) -> str:
+        """Keep what the read last did, and give the line a stall of it says."""
+        self.workspace.store.set_state(DISTILLING, self.kept)
+        return stall_line(self.kept["provider"], self.kept.get("said"))
+
+    def close(self) -> None:
+        with self._lock:
+            self.ended = True
+            self.workspace.store.set_state(DISTILLING, None)
 
 
 def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
@@ -1592,7 +1657,7 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
     early = _Early(workspace)  # what is asked ahead is let go however the turns end
     upcoming = deque(islice(queue, early.lead + 1))
     ends = workspace.clock() + read_schedule(workspace.settings).sources if compiles and reach.preview is None else None
-    gave_way, said = False, workspace.clock()
+    gave_way, said, heard = False, workspace.clock(), _Heard(workspace, result)
     try:
         while upcoming:
             if gave_way := ends is not None and workspace.clock() >= ends:
@@ -1603,11 +1668,13 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
             count = counts[name]  # done, total, with text, read and facts of its source, for its row while it runs
             failures = len(result.failed)
             if reach.reads(record):
+                heard.turn(name, record.id)
                 if result.on is not None:
                     result.step("distill", "count", name, total=count[1], done=count[0],
                                 text=f"{count[2]:,} with text • {_n(count[4], 'fact')}")
                 count[0] += 1
-            ended = _read_one(workspace, record, listed, upcoming, reach, early, result, landed)
+            with hearing(heard):  # the calls it asks ahead hear it too
+                ended = _read_one(workspace, record, listed, upcoming, reach, early, result, landed)
             early.done(name, record.id)
             if ended == READ:  # its row goes as its facts are kept, so sources check counts down as the read goes on
                 read[name].add(record.id)
@@ -1632,6 +1699,7 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
                 result.tell(f"extract   {_n(kept, 'record')} read, {total - done} wait, {_n(facts, 'fact')} kept")
     finally:
         early.close()
+        heard.close()
     left = {name: count[1] - count[0] for name, count in counts.items() if gave_way and count[1] > count[0]}
     if n := sum(left.values()):
         result.notices.append(f"extraction paused for article compilation: {_n(n, 'record')} "
@@ -2333,9 +2401,6 @@ def _settle(workspace: Cerebro, turn: _Turn, article: str, compiled: Any, error:
         turn.skipped, turn.failed, turn.left[article] = False, True, "failed"
         return
     if compiled.skipped:
-        if compiled.rendered:
-            result.notices.append(f"{article}: wrote {', '.join(compiled.rendered)} with no model, as its rendered: "
-                                  "key says")
         if compiled.waiting == UNREAD_YET:  # its period stays due for it, as for a run a cap held
             result.unread_yet.append(article)
             result.skipped[article] = UNREAD_YET
@@ -2524,13 +2589,9 @@ def unmoved(workspace: Cerebro, agent: Agent, articles: list[str]) -> str:
     return f"nothing it reads has moved since its last run: {again}, whether or not anything moved"
 
 
-def _render(workspace: Cerebro, result: PassResult) -> None:
-    """Write each writer agent's `rendered:` parts on its article with no model, once curators and compiles have moved
-    what they list, and its copy in `articles/`, with a line for each article that changed."""
-    at = stamp(workspace.clock())
-    for article, headings in rendered.refresh(workspace.store, workspace.agents, at, descriptions(workspace.settings)).items():
-        result.notices.append(f"{article}: wrote {', '.join(headings)} with no model, as its rendered: key says")
-        _copy(workspace, article, result)
+def _copies(workspace: Cerebro, result: PassResult) -> None:
+    """Write each copy in `articles/` that did not write before, and take out the copy of each article out of the
+    working set."""
     for article in workspace.store.state(UNMIRRORED) or []:  # a copy that did not write before, due or not, with no model
         _copy(workspace, article, result)
     folder = workspace.root / "articles"

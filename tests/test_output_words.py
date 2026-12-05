@@ -49,11 +49,12 @@ def test_no_command_help_names_a_section_or_a_hand_in() -> None:
 def test_no_bundled_prompt_and_no_gtm_agent_file_names_a_section_or_a_hand_in_or_says_ask_as_a_noun() -> None:
     from cerebro.ground import CONTRACT
     from cerebro.judge import JUDGE_SYSTEM
-    from cerebro.run import TURN_SYSTEM
+    from cerebro.run import REPLY_LIMIT, TURN_SYSTEM
 
     texts = {name: prompts.load(name) for name in prompts.names()} | {"the judge's contract": CONTRACT,
                                                                        "a general model's judging": JUDGE_SYSTEM,
-                                                                       "a plan's turn": TURN_SYSTEM}
+                                                                       "a plan's turn": TURN_SYSTEM,
+                                                                       "a reply's limit": REPLY_LIMIT}
     texts |= {str(path): path.read_text(encoding="utf-8") for path in sorted(GTM.rglob("*.md"))}
     for name, text in texts.items():
         assert not WORDS.search(text) and not ASK.search(text), name
@@ -134,7 +135,6 @@ def test_what_a_person_reads_of_a_joined_article_a_wait_and_the_new_refusals_say
     seen += load_agents(tmp_path / "agents")[1]
     for rel, front in (("article.md", "subagents: [risks]\ntarget: { from: notes }"),
                        ("article.md", "subagents: [risks]\nmodel: { provider: fireworks, model: glm-5p3 }"),
-                       ("article.md", "subagents: [risks]\nrendered: { Contents: collections }"),
                        ("subagents/risks.md", "heartbeat: [daily]"), ("curator.md", "heartbeat: { cooldown: 3h }"),
                        ("curator.md", "heartbeat: { }")):
         (folder / rel).write_text(f"---\n{front}\n---\n\nA brief.\n")
@@ -142,7 +142,7 @@ def test_what_a_person_reads_of_a_joined_article_a_wait_and_the_new_refusals_say
             load_agent(folder / rel, tmp_path / "agents")
         except AgentFileError as error:
             seen.append(str(error))
-    assert len(seen) == 10 and all(seen) and seen[0] == "joined" and "with no model call and no cost" in seen[1]
+    assert len(seen) == 9 and all(seen) and seen[0] == "joined" and "with no model call and no cost" in seen[1]
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 
 
@@ -183,9 +183,9 @@ def test_a_first_runs_live_steps_and_its_region_say_no_section_brain_or_page() -
               Progress("discover", "open", total=4)]
     events += [Progress("discover", "queue", f"{c}/curator", text=c) for c in ("parts", "things", "places", "kinds")]
     events += [Progress("discover", "start", "parts/curator", text="parts", why=REVIEWING),
-               Progress("discover", "end", "parts/curator", mark="done", text="2 articles to parts collection"),
+               Progress("discover", "end", "parts/curator", mark="done", text="proposed 2", cost="$0.0126"),
                Progress("discover", "start", "things/curator", text="things", why=ANSWERING),
-               Progress("discover", "end", "things/curator", mark="nothing"),
+               Progress("discover", "end", "things/curator", mark="done", text="proposed nothing"),
                Progress("discover", "end", "places/curator", mark="budget"),
                Progress("discover", "end", "kinds/curator", mark="failed", why="Discovery for kinds collection did not "
                         "finish: TimeoutError: no answer"),
@@ -202,10 +202,8 @@ def test_a_first_runs_live_steps_and_its_region_say_no_section_brain_or_page() -
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     drawn = strip_escapes(out.getvalue())
     for line in ("Listing sources", "Listed 3 records from 1 source",
-                 "Running discovery for kinds, parts, places and things collections.", "Queued for parts collection", "Reviewing sources for parts collection",
-                 "Answering what other curators proposed for things collection",
-                 "Proposed 2 articles", "Nothing new for things collection",
-                 "Budget reached for places collection", "Reviewed 2 proposals", "Recording 2 approvals",
+                 "Discovery", "parts/curator", "proposed 2", "proposed nothing", "did not finish",
+                 "Reviewed 2 proposals", "Recording 2 approvals",
                  "Approved 2 articles for 2 collections", "Distilling", "1 of 3 records • 1 with text • 2 facts"):
         assert line in drawn, line
     assert not words.search(drawn) and not WORDS.search(drawn)
@@ -315,7 +313,7 @@ def test_the_admit_lines_the_review_and_connect_waits_the_cooldown_and_the_compi
         monkeypatch.setattr(runner, "_cited", lambda *_: extraction.facts(ids=[cited.id]))  # as if its text cites it
         seen.append(_at_once(workspace, agent, article, gone))
     assert any("no longer stands" in line for line in seen), seen
-    assert any("facts     0 current, 1 contradicted, from 1 record" in line for line in seen), seen
+    assert any("facts      0 current, 1 contradicted, from 1 record" in line for line in seen), seen
     assert any("compile order: places <-> projects" in line for line in seen), seen
     assert any("is in the working set already: edit changes it" in line for line in seen), seen
     assert any("is already accepted, nothing to do" in line for line in seen), seen
@@ -636,9 +634,6 @@ SALES_KEPT: dict[str, dict[str, str]] = {
     "cli.py": {
         "other accounts on this machine": "an operating system's account, not a sales one",
     },
-    "guided.py": {
-        "accounts/fireworks/models/": "a provider's own path",
-    },
     "connectors/__init__.py": {
         "from .salesforce import": "the Salesforce connector's module",
         "SalesforceConnector": "the Salesforce connector's class",
@@ -855,7 +850,20 @@ def test_the_lines_a_long_read_and_status_after_it_say_as_it_reads_and_gives_way
                     "extraction paused for article compilation: 2 records wait",
                     "3 of 5 records • 3 facts"):
         assert any(wording in line for line in seen), (wording, seen)
-    assert "unread    2 records wait to be read" in seen  # one source: not named again
+    assert "unread     2 records wait to be read" in seen  # one source: not named again
+    assert not [line for line in seen if re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE)
+                or WORDS.search(line)], seen
+
+
+def test_the_lines_status_and_the_screen_show_of_a_stalled_read_say_no_section_brain_or_page(
+        tmp_path: Path, monkeypatch: Any) -> None:
+    """A read's row in status, and the line under its source on the screen once it stalled, with the provider's
+    words and with none."""
+    from test_live_progress import stalled_read
+
+    seen = [line for said in ("429 Too Many Requests", None)
+            for lines in stalled_read(tmp_path / str(said), monkeypatch, said) for line in lines]
+    assert any("no reply from Fireworks" in line for line in seen) and any("replied" in line for line in seen), seen
     assert not [line for line in seen if re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE)
                 or WORDS.search(line)], seen
 
@@ -1153,18 +1161,19 @@ def test_the_first_runs_nothing_to_propose_row_and_its_build_line_say_no_section
     out = Tty()
     p = Printer(out, out, getenv={"TERM": "xterm-256color"}.get, dark=True, width=lambda: 100, tick=3600)
     screen = FirstRunScreen(p, ticking=False, height=lambda: 60)
+    screen(Progress("discover", "open", total=1))
     screen(Progress("discover", "start", "parts/curator", text="parts", why=REVIEWING))
-    screen(Progress("discover", "end", "parts/curator", mark="nothing"))
+    screen(Progress("discover", "end", "parts/curator", mark="nothing", text="proposed nothing"))
     drawn = strip_escapes(out.getvalue())
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
-    for line in ("Nothing new for parts collection", built_line(1, 0), built_line(12, 0), built_line(12, 3),
+    for line in ("[ok] parts/curator  proposed nothing  $0.0048  0m 34s", built_line(1, 0), built_line(12, 0),
+                 built_line(12, 3),
                  built_line(0, 1), f"skipped   accounts/acme: {UNREAD_YET}",
                  f"skipped   accounts/acme at 2026-11-18T09:00:00Z: {UNREAD_YET}",
                  f"stage     discover: {ANSWERING} accounts collection",
-                 "answered  1 proposal of other curators for accounts collection, by agents/accounts/curator.md",
                  "  resolves p_1 admit of accounts/acme, by people/curator, a context agent: Named on a call."):
         assert not words.search(line) and not WORDS.search(line), line
-    assert "Nothing new for parts collection" in drawn
+    assert "proposed nothing" in drawn
 
 
 def test_the_pending_mark_in_find_query_read_a_search_and_status_says_no_section_brain_or_page(tmp_path: Path) -> None:
@@ -1178,7 +1187,7 @@ def test_the_pending_mark_in_find_query_read_a_search_and_status_says_no_section
         for n in range(7):
             store.create(Identity(f"calls/c{n}", "calls", f"Kickoff {n}"))
     said = [line for line in CliRunner().invoke(main, ["status", "--workspace", str(tmp_path)]).output.splitlines()
-            if line.startswith(("pending ", " " * 10))]
+            if line.startswith(("pending ", " " * 11))]
     workspace = Cerebro(tmp_path)
     try:
         you = Caller("you", "person")
@@ -1189,7 +1198,7 @@ def test_the_pending_mark_in_find_query_read_a_search_and_status_says_no_section
     finally:
         workspace.close()
     text = "\n".join(said)
-    assert "pending   7 articles not yet written:" in text and "and 2 more" in text and PENDING in text
+    assert "pending    7 articles not yet written:" in text and "and 2 more" in text and PENDING in text
     assert "[pending]" in text and '"pending": true' in text
     assert not words.search(text), words.findall(text)
 
@@ -1218,16 +1227,19 @@ def test_the_authority_lines_a_person_and_a_curator_read_say_no_section_brain_or
     assert len(shown[0].lines) == 3 and not [line for line in lines if words.search(line) or WORDS.search(line)], lines
 
 
-def test_a_facts_status_an_earlier_save_a_later_saying_and_an_older_store_say_no_section_brain_or_page(
+def test_a_facts_status_an_earlier_save_a_later_saying_an_older_store_and_a_retired_key_say_no_section_brain_or_page(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """How a writer, the judge and an outside agent read a fact in each of Factoid's statuses, and the one line an
-    older Cerebro's store, or an older Factoid's index opened read-only, is refused with."""
+    """How a writer, the judge and an outside agent read a fact in each of Factoid's statuses, the one line an older
+    Cerebro's store, or an older Factoid's index opened read-only, is refused with, and the notice of a facts line
+    that says latest or of collections: in settings.yaml."""
     import sqlite3
     from dataclasses import replace
 
+    from cerebro.agent import load_agent
     from cerebro.evidence import _item
     from cerebro.facts import Fact, Quote, earlier_save
     from cerebro.mcp import _fact_line
+    from cerebro.project import load
     from cerebro.reply import _fact as replied
     from cerebro.store import SchemaError, SQLiteStore
 
@@ -1238,13 +1250,20 @@ def test_a_facts_status_an_earlier_save_a_later_saying_and_an_older_store_say_no
     lines = [_item(replace(fact, status=status)).text
              for status in ("current", "contradicted", "superseded", "ended", "corrected", "retracted")]
     gone = replace(old, taken_back=True)  # its record taken back at its source
-    lines += [_item(old).text, _fact_line(old), earlier_save(old), json.dumps(replied(old, {})), earlier_save(gone)]
+    retired = replace(fact, status="superseded", retired_by=[fact])
+    lines += [_item(old).text, _fact_line(old), earlier_save(old), json.dumps(replied(old, {})), earlier_save(gone),
+              _item(retired).text, _fact_line(retired), json.dumps(replied(retired, {}))]
     SQLiteStore(tmp_path / "old.sqlite").close()
     with sqlite3.connect(tmp_path / "old.sqlite") as db:
         db.execute("pragma user_version = 1")
     with pytest.raises(SchemaError) as refused:
         SQLiteStore(tmp_path / "old.sqlite")
     lines += [str(refused.value), str(refused_older_index(tmp_path / "index", monkeypatch))]
+    (tmp_path / "things").mkdir()
+    (tmp_path / "things" / "a.md").write_text("---\nevidence:\n  - facts: { latest: false }\n---\nbody")
+    lines += load_agent(tmp_path / "things" / "a.md", tmp_path).warnings  # a facts line that still says latest
+    (tmp_path / "settings.yaml").write_text("collections:\n  things: { description: x }\n")
+    lines += load(tmp_path).notices
     assert not [line for line in lines if words.search(line) or WORDS.search(line)], lines
 
 
@@ -1301,7 +1320,8 @@ def test_what_each_source_reads_the_preview_and_the_checks_ranges_say_no_section
     with Cerebro(tmp_path, store=MemoryStore(), extraction=FakeExtraction()) as workspace:
         listed = sources_check.check(workspace, "notes").lines()
     assert listed[0].startswith("listed    notes: ") and any("notes/.draft.md: a wildcard" in line for line in listed)
-    lines = [guided.PREVIEW, *guided.READY, sources_check.FACTS, sources_check.TRIED, sources_check.UNHELD, sources_check.REFUSED,
+    lines = [guided.PREVIEW, *guided.READY, guided.WRITING.format(app="Claude Code"), sources_check.FACTS,
+             sources_check.TRIED, sources_check.UNHELD, sources_check.REFUSED,
              *(reads_line("notes", reads) for reads in ({"floor": "all", "evidence": "all"},
                                                          {"evidence": "2026-09-01"},
                                                          {"floor": "2026-09-01", "evidence": "2025-11-30"})), *listed]
@@ -1356,6 +1376,12 @@ def test_what_a_workspace_on_a_plan_says_of_its_program_keys_cost_and_limit_says
         for _ in range(taken):
             slots.release()
     lines.append(str(busy.value))
+    monkeypatch.setenv("CEREBRO_CLAUDE", str(codex))  # any program: the call's reply is given
+    unread = json.dumps({"type": "result", "subtype": "success", "result": "Sure, here it is."})
+    with pytest.raises(subscription.ProgramError, match="couldn't be read") as unreadable:
+        subscription.ask(ModelSpec("claude-code", "claude-haiku-5-5", retries=0), "s", "p", {"type": "object"},
+                         run=lambda argv, **_: subprocess.CompletedProcess(argv, 0, unread, ""))
+    lines.append(str(unreadable.value))
     w = Workspace(tmp_path / "unpriced", monkeypatch, note("n1", "The launch moved."), decider=FakeDecider(),
                   settings="models:\n  extraction: { provider: fireworks, model: glm-5p3-flash }\n"
                            "  decision: { provider: typesafe, model: jev-1.13.0 }\n"
@@ -1376,13 +1402,12 @@ def test_what_a_workspace_on_a_plan_says_of_its_program_keys_cost_and_limit_says
     for line in lines:
         assert not WORDS.search(line) and not re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE), line
 
-def test_a_passs_last_line_and_the_first_runs_left_out_block_say_no_section_brain_or_page(
-        monkeypatch: Any, capsys: Any) -> None:
+def test_a_passs_last_line_and_what_the_curators_set_aside_say_no_section_brain_or_page(capsys: Any) -> None:
     import io
     from types import SimpleNamespace
 
-    from cerebro import cli, first_run_list
-    from cerebro.first_run import Listed, Pile, Row
+    from cerebro import cli
+    from cerebro.first_run import Listed, Pile, set_aside_line
     from cerebro.output import Printer
     from cerebro.runner import PassResult
 
@@ -1390,13 +1415,11 @@ def test_a_passs_last_line_and_the_first_runs_left_out_block_say_no_section_brai
     screen = SimpleNamespace(p=printer, broken="", close=lambda lines: set(), shown_keys=set)
     cli._print_end(screen, PassResult(warnings=["things/a: dropped one: it cites nothing"],
                                       failed={"things/b": "a model error"}), fails=False)
-    pile = Pile([Listed("things/curator", "things", [Row("p_1", "things/curator", "things", "Alder", "Named.")],
-                        said="Left out 2: 2 named once.")])
-    monkeypatch.setattr(first_run_list, "draw", lambda p: None)
-    cli._checklist(pile)
+    cli._print_set_aside({"things": [(2, "named once")]})
     cli._print(PassResult(lost={"things/a": 2}))
-    said = [printer.err.getvalue(), capsys.readouterr().out]
-    assert "Check: things/b failed (and 1 more above)" in said[0] and "What the curators left out:" in said[1]
+    said = [printer.err.getvalue(), capsys.readouterr().out,
+            set_aside_line(Pile([Listed("things/curator", "things", left_out=[(2, "named once")])]))]
+    assert "Check: things/b failed (and 1 more above)" in said[0] and "Set aside 2 potential articles" in said[1]
     assert "markup    things/a: dropped 2 spots that could not show" in said[1]
     assert not [line for line in said if re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE)], said
 
@@ -1425,13 +1448,13 @@ def test_the_lines_a_failed_read_says_in_a_pass_and_in_status_say_no_section_bra
             *CliRunner().invoke(main, ["status", "--workspace", str(tmp_path)]).output.splitlines(),
             *json.loads(CliRunner().invoke(main, ["status", "--json", "--workspace", str(tmp_path)]).output)["check"]]
     for wording in ("failed    sources/notes/r2: RuntimeError: the model went away",
-                    "failed    2 records failed on their last try, and each pass tries them again",
+                    "failed     2 records failed on their last try, and each pass tries them again",
                     "2 records failed on their last try: see the failed line"):
         assert any(wording in line for line in seen), (wording, seen)
     assert not [line for line in seen if re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE)]
 
 
-def test_the_line_said_when_extraction_lacks_a_key_says_no_section_brain_or_page(
+def test_the_line_said_when_extraction_lacks_a_key_and_the_decision_model_notice_say_no_section_brain_or_page(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from cerebro.facts import FACTOID_DECISION
     from cerebro.models import DEFAULTS
@@ -1441,9 +1464,11 @@ def test_the_line_said_when_extraction_lacks_a_key_says_no_section_brain_or_page
             return [DEFAULTS["extraction"], FACTOID_DECISION]
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
-    (tmp_path / "settings.yaml").write_text("{}\n")
+    (tmp_path / "settings.yaml").write_text("models:\n  extraction: { provider: fireworks, model: glm-5p3-flash }\n"
+                                            "  decision: { provider: typesafe, model: jev-1.14.0 }\n"
+                                            "  compilation: { provider: fireworks, model: glm-5p3 }\n")
     with Cerebro(tmp_path, trusted=True, extraction=AsFactoid()) as workspace:
         both = workspace.keys_lacking()
         monkeypatch.setenv("FIREWORKS_API_KEY", "fw-test-key")
-        seen = [both, workspace.keys_lacking()]
+        seen = [both, workspace.keys_lacking(), *(n for n in workspace.notices if n.startswith("models.decision is "))]
     assert all(seen) and not [line for line in seen if words.search(line) or WORDS.search(line)], seen

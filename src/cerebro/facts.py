@@ -89,6 +89,7 @@ __all__ = [
     "factoid_models",
     "field_rows",
     "field_sentence",
+    "hearing",
     "held_calls",
     "kind_name",
     "kind_notices",
@@ -97,6 +98,7 @@ __all__ = [
     "said_last",
     "saved_revision",
     "statuses",
+    "told",
 ]
 
 
@@ -137,7 +139,8 @@ class Fact:
     save of its record gave and a later one no longer does, or `retracted`. A replaced fact carries `replaced_at`, the
     time of the save that replaced it, or when that save was taken in if it gives no time, and `taken_back` when no
     save replaced it, as its record was taken back at its source. A contradicted fact carries
-    `disputed_by`, the standing facts the facts layer pairs with it as contradicting it, each without its own.
+    `disputed_by`, the standing facts the facts layer pairs with it as contradicting it, each without its own. A
+    superseded, ended or corrected fact carries `retired_by`, the facts that retired it, where the facts layer says.
     `field` is the field a `field_value` fact states, by its name in the record, and empty for any other fact.
     """
 
@@ -151,6 +154,7 @@ class Fact:
     quotes: list[Quote] = field(default_factory=list)
     mentions: list[Mention] = field(default_factory=list)
     disputed_by: list[Fact] = field(default_factory=list)
+    retired_by: list[Fact] = field(default_factory=list)
     status: str = "current"
     replaced_at: str = ""
     taken_back: bool = False
@@ -214,8 +218,9 @@ class Extraction:
         gives it, that meet every filter given. `since` keeps facts last said at or after it. `keys` keeps the facts
         that carry any of these keys, by name and value: those that name what a key names, and those whose record
         carries it. Facts asked for by `ids` come whatever their status. With `latest` false, the `replaced` facts of
-        each record's earlier saves come too, where the layer keeps them, and with None every status does. A fact of
-        a read under way, or of one that did not finish, never stood, and comes only by its id."""
+        each record's earlier saves come too, where the layer keeps them, and those a later fact retired, as `RETIRED`
+        names them, and with None every status does. A fact of a read under way, or of one that did not finish, never
+        stood, and comes only by its id."""
         raise NotImplementedError
 
     def counts(self) -> Counter[tuple[str, str, str, str]]:
@@ -277,6 +282,8 @@ def _meets(fact: Fact, source: str | None, record: str | None, since: str | None
 LIVE = ("current", "contradicted")
 #: Factoid's status of a fact an earlier save of its record gave and a later save no longer states.
 REPLACED = "replaced"
+#: Factoid's statuses of a fact a later fact retired, each with the relation Factoid keeps from that later fact.
+RETIRED = {"superseded": "supersedes", "ended": "ends", "corrected": "corrects"}
 #: Why Factoid replaced a fact whose record was taken back, as `withdraw` tells it and a read finds it again.
 _TAKEN_BACK = "its record was taken back"
 #: How Factoid's reason ends for the facts it replaced because their ingest did not finish, which never stood.
@@ -306,7 +313,7 @@ def stated_on(at: str) -> str:
 
 def statuses(latest: bool | None) -> tuple[str, ...] | None:
     """The statuses a read with this `latest` keeps, as `Extraction.facts` takes it: None for every status."""
-    return None if latest is None else LIVE if latest else (*LIVE, REPLACED)
+    return None if latest is None else LIVE if latest else (*LIVE, REPLACED, *RETIRED)
 
 
 def said_last(fact: Fact) -> str:
@@ -698,17 +705,23 @@ def _field_document() -> type:
 EMBED = {"fireworks": "fireworks/qwen3-embedding-8b", "openai": "openai/text-embedding-3-small"}
 #: What `{call}` holds in a header of each of Factoid's models' calls, by the model's workload.
 CALLS = {"generate": "extraction", "embed": "embedding", "choose": "extraction_decision"}
-#: Factoid's decision model: Jev on Typesafe, Factoid's default. Factoid can also decide with Fireworks' Rune or
-#: OpenAI's decisions API, and keeps them experimental: a workspace whose decision model has a decision API needs this
-#: one's key to extract.
+#: Factoid's decision model: Jev on Typesafe, Factoid's default, which a workspace that decides on Typesafe extracts
+#: with, whichever Typesafe model it names.
 FACTOID_DECISION = ModelSpec("typesafe", "jev-1.13.0", "", "decision")
 
 
 def facts_decision(models: Mapping[str, ModelSpec]) -> ModelSpec:
-    """The model the facts layer decides with while it extracts: `FACTOID_DECISION` when the workspace's decision
-    model has a decision API, else the workspace's decision model itself, through the bridge."""
+    """The model the facts layer decides with while it extracts: `FACTOID_DECISION` when the workspace decides on
+    Typesafe, else the workspace's decision model itself: Rune on Fireworks, or a model with no decision API, through
+    the bridge."""
     decision = models.get("decision")
-    return FACTOID_DECISION if decision is None or PROVIDERS[decision.provider].decision_url else decision
+    return FACTOID_DECISION if decision is None or decision.provider == FACTOID_DECISION.provider else decision
+
+
+def decides_apart(models: Mapping[str, ModelSpec]) -> ModelSpec | None:
+    """The model extraction decides on facts with when it is not the workspace's decision model, else None."""
+    decision, decides = models["decision"], facts_decision(models)
+    return None if (decision.provider, decision.model) == (decides.provider, decides.model) else decides
 
 
 def bridged(models: Mapping[str, ModelSpec]) -> bool:
@@ -720,10 +733,10 @@ def bridged(models: Mapping[str, ModelSpec]) -> bool:
 def factoid_models(spec: ModelSpec, key: Callable[[str], str] | None = None, gateway: Gateway | None = None,
                    decision: ModelSpec | None = None, bridge: Bridge | None = None) -> dict[str, Any]:
     """Factoid's models for a workspace whose extraction model is `spec`: it becomes Factoid's `generate` model, with
-    its effort, and Factoid searches with an embedding model on the same provider. Factoid's default decision model
-    decides, `FACTOID_DECISION`, with the floors Factoid sets for it, when `decision` has a decision API. On a
-    provider Factoid has no client for, or with a `decision` model that has no decision API, those models are asked
-    through `bridge`, which embeds on this machine.
+    its effort, and Factoid searches with an embedding model on the same provider. The model `facts_decision` gives
+    decides, with the floors Factoid sets for it: Rune goes to Factoid as `fireworks/rune`, the one name it sets Rune's
+    floors for, and still calls the Rune `decision` names. On a provider Factoid has no client for, or with a
+    `decision` model that has no decision API, those models are asked through `bridge`, which embeds on this machine.
 
     `key` reads a provider's key by its name, as the workspace reads its own models' keys: the secrets store first,
     then the environment. Without it, the key is the provider's own variable in the environment, and nothing else.
@@ -743,12 +756,14 @@ def factoid_models(spec: ModelSpec, key: Callable[[str], str] | None = None, gat
         return _keyed()(name, lambda provider: bridge.token, bridge.route, CALLS[workload], speaks=speaks)
 
     own = spec.provider in EMBED
-    decides = decision is None or PROVIDERS[decision.provider].decision_url
+    decides = facts_decision({"decision": decision} if decision is not None else {})
+    named = f"{decides.provider}/{decides.model}"
     return {"generate": make("generate", f"{spec.provider}/{spec.model}", **params) if own else
             through("generate", f"{spec.provider}/{spec.model}", "openai"),
             "embed": make("embed", EMBED[spec.provider]) if own else through("embed", EMBEDDING, "openai"),
-            "choose": make("choose", f"{FACTOID_DECISION.provider}/{FACTOID_DECISION.model}") if decides else
-            through("choose", f"{decision.provider}/{decision.model}", "fireworks")}
+            "choose": make("choose", "fireworks/rune" if decides.provider == "fireworks" else named,
+                           wire=decides.wire_id) if PROVIDERS[decides.provider].decision_url else
+            through("choose", named, "fireworks")}
 
 
 def _environment_key(provider: str) -> str:
@@ -791,18 +806,23 @@ def _keyed() -> Any:
                     f"{self.key_env}")
 
     class KeyedModel(Model):
-        """`speaks` names the provider of Factoid's whose API a bridged model's calls take, its name kept."""
+        """`speaks` names the provider of Factoid's whose API a bridged model's calls take, its name kept. `wire` is
+        the model id its calls send, where it is not the one its name gives."""
 
         def __init__(self, name: str, key: Callable[[str], str], route: Any, call: str, speaks: str = "",
-                     **params: Any):
+                     wire: str = "", **params: Any):
             super().__init__(name, **params)
             object.__setattr__(self, "_key", key)
             object.__setattr__(self, "_route", (route, call))
             object.__setattr__(self, "_speaks", speaks)
+            object.__setattr__(self, "_wire", wire)
 
         @property
         def provider_name(self) -> str:
             return self._speaks or super().provider_name
+
+        def wire_id(self) -> str:
+            return self._wire or super().wire_id()
 
         @property
         def provider(self) -> Any:
@@ -848,6 +868,7 @@ class _Bounded(httpx.BaseTransport):
         try:
             response = inner.handle_request(request)
         except httpx.TransportError as error:
+            told(_ASKING.get())
             self._failed(type(error).__name__)
             raise
         if self.gateway is not None:
@@ -864,6 +885,10 @@ class _Bounded(httpx.BaseTransport):
             kept = [(k, v) for k, v in response.headers.items() if k.lower() not in ("content-encoding", "content-length")]
             response = httpx.Response(response.status_code, headers=kept, content=said, request=request)
         if response.status_code in (429, 500, 502, 503, 504, 529):  # what Factoid tries again
+            words = None  # the bridge answers in its own words, not its program's
+            if inner is not self.loopback:  # its status and reason alone, masked as the rest of the reply is
+                words = (self.mask or str)(f"{response.status_code} {response.reason_phrase}".strip())
+            told(_ASKING.get(), words)
             self._failed(f"HTTP {response.status_code}")
             return response
         self._local.tries = 0
@@ -874,6 +899,27 @@ class _Bounded(httpx.BaseTransport):
 
 
 _PREPARING: contextvars.ContextVar[_Hooks | None] = contextvars.ContextVar("cerebro_preparing", default=None)
+_HEARD: contextvars.ContextVar[Callable[[str, str | None, bool], None] | None] = contextvars.ContextVar(
+    "cerebro_heard", default=None)
+_ASKING: contextvars.ContextVar[str] = contextvars.ContextVar("cerebro_asking", default="")  # the call's model
+
+
+@contextmanager
+def hearing(heard: Callable[[str, str | None, bool], None]) -> Iterator[None]:
+    """Tell `heard` of each model call of the facts layer the block makes, as `told` says, on any thread that runs
+    in a copy of its context, as Factoid's pool does."""
+    token = _HEARD.set(heard)
+    try:
+        yield
+    finally:
+        _HEARD.reset(token)
+
+
+def told(model: str, said: str | None = None, landed: bool = False) -> None:
+    """Tell the block `hearing` runs, if any, that a call to `model`, as `provider/model`, landed: it gave its reply,
+    or that a try of it that the facts layer tries again failed, with the reply's words, or None when no reply came."""
+    if (heard := _HEARD.get()) is not None:
+        heard(model, said, landed)
 
 
 @dataclass(eq=False)
@@ -1010,7 +1056,8 @@ class FactoidExtraction(Extraction):
     provider's own variable in the environment alone, never a key file of Factoid's. `client` stands in for Factoid's
     model client, as in Factoid's own tests, so a test makes no model call. `kinds` is the workspace's kinds of fact,
     as `load_kinds` gives them, read from its `facts/` folder if None. `gateway` sends each model call to the host
-    settings name for its provider, with their headers. `mask` masks a model's error reply. `speakers` gives the
+    settings name for its provider, with their headers. `mask` masks a model's error reply, and `masks` gives the
+    mask of every value the secrets store holds, for each request sent and each reply kept. `speakers` gives the
     speaker pattern a source's connector declares, by the source's name, and empty for one that declares none.
     `decision` is the workspace's decision model, and `bridge` answers for the models Factoid has no client for (see
     `factoid_models`)."""
@@ -1018,12 +1065,13 @@ class FactoidExtraction(Extraction):
     def __init__(self, root: Path, model: ModelSpec | None = None, *, store: Any, client: Any = None,
                  key: Callable[[str], str] | None = None, kinds: list[type] | None = None,
                  gateway: Gateway | None = None, mask: Callable[[str], str] | None = None,
+                 masks: Callable[[], Callable[[str], str]] | None = None,
                  speakers: Callable[[str], str] = lambda source: "", decision: ModelSpec | None = None,
                  bridge: Bridge | None = None):
         from factoid import Factoid, Settings
 
         self.root, self.store, self.bridge, self.decision = Path(root), store, bridge, decision
-        self.speakers, self.gateway = speakers, gateway
+        self.speakers, self.gateway, self.masks = speakers, gateway, masks
         self.classes = list(kinds) if kinds is not None else load_kinds(self.root)
         self._kinds = [kind_name(k) for k in self.classes] or ["fact"]
         self.data = self.root / STATE
@@ -1063,31 +1111,43 @@ class FactoidExtraction(Extraction):
 
     def _checked(self, post: Callable[..., Any]) -> Callable[..., Any]:
         """Factoid's client's `_post`, through which every model call goes, made to run the hooks of a call asked
-        ahead of a record's turn, and to send a request only once no identical one is under way."""
+        ahead of a record's turn, to send a request only once no identical one is under way, and to mask each request
+        and each reply it keeps with `masks`."""
+        from .run import masked  # here, since run imports what imports this module
 
         def checked(workload: str, model: Any, url_path: str, body: dict[str, Any],
                     cache_kind: str | None = None, check: Callable[[dict[str, Any]], None] | None = None) -> Any:
             from factoid.models import CallLog
 
+            mask = self.masks() if self.masks is not None else None
+            body = masked(body, mask) if mask is not None else body
             hooks = _PREPARING.get()
             if hooks is not None and hooks.hold is not None:
                 hooks.hold(body)  # checked against the cap before it starts
-            billed = (0, 0)
+            billed, replied = (0, 0), False
 
             def kept(data: dict[str, Any]) -> None:
                 """Factoid runs this on each reply it metered, a replayed one never, before its own check."""
-                nonlocal billed
-                billed = _billed(data)
+                nonlocal billed, replied
+                billed, replied = _billed(data), True
+                if mask is not None:  # in place: Factoid keeps and reads the very reply it hands here
+                    fresh = masked(data, mask)
+                    data.clear()
+                    data.update(fresh)
                 if check is not None:
                     check(data)
 
+            asking = _ASKING.set(model.name)  # each of its tries runs on this thread
             try:
                 key = CallLog.key(cache_kind or workload, model.name, body)
                 with self._alone(key):  # an identical request under way is waited for, then replayed
                     return post(workload, model, url_path, body, cache_kind, kept)
             finally:
+                _ASKING.reset(asking)
                 if hooks is not None and hooks.settle is not None:
-                    hooks.settle(model.name, *billed)  # what it billed is kept the moment it ends
+                    hooks.settle(model.name, *billed)  # what it billed is kept the moment it ends, whatever follows
+                if replied and model.name != EMBEDDING:  # the bridge makes its embeddings here: no model gave them
+                    told(model.name, landed=True)
 
         return checked
 
@@ -1246,13 +1306,12 @@ class FactoidExtraction(Extraction):
                     chunk.situation = found if found is not SKIPPED else None
             if chunks:  # as Factoid indexes a document's chunks, before it extracts
                 app.client.embed([(f"{c.situation}\n\n" if c.situation else "") + c.text for c in chunks])
-            candidates = [fact for chunk in chunks for fact in (run_step(document, "extract", chunk) or [])]
+            # through Factoid's pool, as its ingest asks them: no more at once than its providers take
+            batches = app.map(lambda chunk: run_step(document, "extract", chunk), chunks)
+            candidates = [fact for batch in batches for fact in (batch or [])]
             classes = list(getattr(document, "fact_classes", None) or app.fact_classes)
-            kept = []
-            for fact in candidates:
-                fact = app._classify_fact(fact, classes)
-                if fact is not SKIPPED and not run_step(fact, "validate"):
-                    kept.append(fact)
+            kept = [fact for fact in app.map(lambda fact: app._classify_fact(fact, classes), candidates)
+                    if fact is not SKIPPED and not run_step(fact, "validate")]
             if kept:  # as Factoid embeds the candidates that pass, before it checks them against stored facts
                 app.client.embed([fact.text for fact in kept])
         except Exception:  # noqa: BLE001 - whatever stopped it is asked, and said, at the record's turn
@@ -1363,8 +1422,16 @@ class FactoidExtraction(Extraction):
 
     def _read(self, app: Any, fact: Any) -> Fact:
         """A Factoid fact as Cerebro's, and a replaced one with when it was replaced, as Factoid's `fact.replaced`
-        event tells it: the replacing save's own time, or when its documents were withdrawn."""
+        event tells it: the replacing save's own time, or when its documents were withdrawn. A retired one comes with
+        the facts that retired it, as Factoid relates them, each with its own status, leaving out one a person
+        retracted, since Factoid undid what it did."""
         read = _fact(fact, self._origin, self._kind(app, fact))
+        if fact.status in RETIRED:
+            by = [r["fact_id"] for r in app.store.relations(fact.id)
+                  if r["other_id"] == fact.id and r["relation"] == RETIRED[fact.status]]
+            return replace(read, retired_by=[_fact(f, self._origin, self._kind(app, f)) for f in
+                                             (app.load_fact(id) for id in dict.fromkeys(by))
+                                             if f is not None and f.status != "retracted"])
         if fact.status == "contradicted":  # the other side of each contradiction Factoid paired it in
             pairs = [r["other_id"] if r["fact_id"] == fact.id else r["fact_id"] for r in app.store.relations(fact.id)
                      if r["relation"] == "contradicts"]

@@ -63,7 +63,7 @@ def test_a_quiet_workspace_shows_its_zone_and_ends_with_no_line_to_check(
     root = lay_out_workspace(tmp_path, "id: ws-quiet\ntimezone: America/Los_Angeles\n")
     result = status(monkeypatch, root, MemoryStore())
     lines = result.output.splitlines()
-    assert lines[:3] == [f"workspace {root}", "id        ws-quiet", "timezone  America/Los_Angeles"]
+    assert lines[:3] == [f"workspace  {root}", "id         ws-quiet", "timezone   America/Los_Angeles"]
     assert CLOSING not in result.output and "Done" not in result.output
     data = json.loads(status(monkeypatch, root, MemoryStore(), "--json").output)
     assert data["id"] == "ws-quiet" and data["timezone"] == "America/Los_Angeles"
@@ -79,9 +79,9 @@ def test_an_agent_whose_last_run_failed_is_named_with_when_and_why_and_status_en
     failed_run(store, "reports/weekly", "2026-11-19T09:30:00Z", "RuntimeError: the provider timed out")
     result = status(monkeypatch, root, store)
     lines = result.output.splitlines()
-    at = lines.index("failing   1 agent whose last run failed, each tried again when next due or by cerebro "
+    at = lines.index("failing    1 agent whose last run failed, each tried again when next due or by cerebro "
                      "agents run <id>")
-    assert lines[at + 1] == ("          reports/weekly at 2026-11-19T09:30:00Z, failing since 2026-11-19T09:00:00Z: "
+    assert lines[at + 1] == ("           reports/weekly at 2026-11-19T09:30:00Z, failing since 2026-11-19T09:00:00Z: "
                              "RuntimeError: the provider timed out")
     assert lines[-1] == CLOSING + "1 agent failed its last run: see the failing line"
     data = json.loads(status(monkeypatch, root, store, "--json").output)
@@ -107,9 +107,9 @@ def test_a_run_held_after_failing_says_when_it_runs_again_and_one_whose_wait_end
     failed_run(store, "reports/weekly", "2026-11-19T09:59:30Z")
     store.set_state("failing:reports/weekly:reports/weekly", {"stamp": "s1", "times": 2, "at": "2026-11-19T09:59:30Z"})
     lines = status(monkeypatch, root, store).output.splitlines()
-    at = lines.index("held      1 agent run held after failing, each until the time shown, its evidence moves or "
+    at = lines.index("held       1 agent run held after failing, each until the time shown, its evidence moves or "
                      "its schedule comes")
-    assert lines[at + 1] == ("          reports/weekly on reports/weekly: failed 2 times, runs again after "
+    assert lines[at + 1] == ("           reports/weekly on reports/weekly: failed 2 times, runs again after "
                              "2026-11-19T10:00:30Z: failed")  # a run kept with no note gives its end as the reason
     assert lines[-1] == CLOSING + "1 agent failed its last run: see the failing line (and 1 more above)"
     data = json.loads(status(monkeypatch, root, store, "--json").output)
@@ -117,7 +117,7 @@ def test_a_run_held_after_failing_says_when_it_runs_again_and_one_whose_wait_end
                                   "at": "2026-11-19T09:59:30Z", "until": "2026-11-19T10:00:30Z", "reason": "failed"}]
     assert "1 agent run held after failing: see the held line" in data["check"]
     store.set_state("failing:reports/weekly:reports/weekly", {"stamp": "s1", "times": 1, "at": "2026-11-19T09:00:00Z"})
-    assert "held      " not in status(monkeypatch, root, store).output
+    assert "held       " not in status(monkeypatch, root, store).output
 
 
 def test_records_that_failed_are_named_by_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -126,8 +126,8 @@ def test_records_that_failed_are_named_by_source(tmp_path: Path, monkeypatch: py
     store.set_state("failed:local", ["notes/a.md", "notes/b.md"])
     store.set_state(RETRY, ["tell_0a1f"])
     lines = status(monkeypatch, root, store).output.splitlines()
-    at = lines.index("failed    3 records failed on their last try, and each pass tries them again")
-    assert lines[at + 1:at + 3] == ["          local: notes/a.md, notes/b.md", "          told: tell_0a1f"]
+    at = lines.index("failed     3 records failed on their last try, and each pass tries them again")
+    assert lines[at + 1:at + 3] == ["           local: notes/a.md, notes/b.md", "           told: tell_0a1f"]
     assert lines[-1] == CLOSING + "3 records failed on their last try: see the failed line"
     data = json.loads(status(monkeypatch, root, store, "--json").output)
     assert data["failed_records"] == [{"source": "local", "id": "notes/a.md"}, {"source": "local", "id": "notes/b.md"},
@@ -147,7 +147,7 @@ def test_a_spent_cap_leads_status_with_when_it_was_reached_and_when_calls_resume
                           "00:00 UTC."),
                          ("Daily compilation budget: $30.00 of $15.00 spent at 00:03 UTC. Compilation calls resume at "
                           "00:00 UTC."),
-                         f"workspace {root}"]
+                         f"workspace  {root}"]
     assert lines[-1] == (CLOSING + "the daily extraction budget is spent: extraction calls resume at 00:00 UTC, or "
                          "raise budget.extraction_daily_usd in settings.yaml (and 1 more above)")
     data = json.loads(status(monkeypatch, root, store, "--json").output)
@@ -185,8 +185,8 @@ def test_the_spent_line_shows_what_decisions_cost_of_each_job_that_asked_them_an
     store.append("spend", {"at": "2026-11-19T00:06:00Z", "layer": "extraction", "usd": 4.08, "provider": "typesafe",
                            "model": "jev-1.13.0", "run": ""})
     lines = status(monkeypatch, root, store).output.splitlines()
-    assert next(line for line in lines if line.startswith("spent     ")).startswith(
-        "spent     today $17.98: extraction $6.46 of $50.00 (decisions $4.08), compilation $11.52 of $50.00. ")
+    assert next(line for line in lines if line.startswith("spent      ")).startswith(
+        "spent      today $17.98: extraction $6.46 of $50.00 (decisions $4.08), compilation $11.52 of $50.00. ")
     data = json.loads(status(monkeypatch, root, store, "--json").output)["spent_today"]
     assert (data["extraction"], data["decisions"]) == (6.46, {"extraction": 4.08})  # a writer named rune decides none
     plan = MemoryStore()  # each compilation call on a plan, and extraction's beside a decision model's on an API
@@ -197,7 +197,7 @@ def test_the_spent_line_shows_what_decisions_cost_of_each_job_that_asked_them_an
         plan.append("spend", {"at": "2026-11-19T00:07:00Z", "layer": layer, "usd": usd, "provider": provider,
                               "model": model, "run": ""})
     assert next(line for line in status(monkeypatch, root, plan).output.splitlines() if line.startswith("spent")) \
-        .startswith("spent     today $0.75: extraction $0.25 of $50.00 (decisions $0.05), compilation $0.50 of $50.00 "
+        .startswith("spent      today $0.75: extraction $0.25 of $50.00 (decisions $0.05), compilation $0.50 of $50.00 "
                     "(included in plan). ")
 
 
@@ -212,12 +212,12 @@ def test_a_model_with_no_price_under_a_cap_and_an_agents_own_missing_key_are_nam
     root = lay_out_workspace(tmp_path, "budget: { compilation_daily_usd: 50 }\n" + MODELS, OWN_MODEL)
     result = status(monkeypatch, root, MemoryStore())
     lines = result.output.splitlines()
-    assert ("key       agents/reports/weekly.md runs on openai made-up-9, and no key for it is kept or set: run cerebro "
+    assert ("key        agents/reports/weekly.md runs on openai made-up-9, and no key for it is kept or set: run cerebro "
             "secrets set openai, or export OPENAI_API_KEY") in lines
-    assert ("price     models.compilation runs on fireworks made-up-8, which the model catalog has no price for, so no "
+    assert ("price      models.compilation runs on fireworks made-up-8, which the model catalog has no price for, so no "
             "compilation call runs on it while budget.compilation_daily_usd is set: pick a priced model, or remove the "
             "cap") in lines
-    assert ("price     agents/reports/weekly.md runs on openai made-up-9, which the model catalog has no price for, so "
+    assert ("price      agents/reports/weekly.md runs on openai made-up-9, which the model catalog has no price for, so "
             "no compilation call runs on it while budget.compilation_daily_usd is set: pick a priced model, or remove "
             "the cap") in lines
     assert lines[-1] == CLOSING + "1 agent lacks a key for its own model: see the key lines (and 1 more above)"
@@ -245,8 +245,8 @@ def test_requests_and_archived_articles_are_counted(tmp_path: Path, monkeypatch:
     store.create(Identity("things/gone", "things", "Gone", status="archived"))
     store.create(Identity("things/kept", "things", "Kept"))
     lines = status(monkeypatch, root, store).output.splitlines()
-    assert "requests  75% hit (3 of 4), 25% miss (1 of 4)" in lines
-    assert "archived  1 article out of the working set" in lines
+    assert "requests   75% hit (3 of 4), 25% miss (1 of 4)" in lines
+    assert "archived   1 article out of the working set" in lines
     data = json.loads(status(monkeypatch, root, store, "--json").output)
     assert data["requests"] == {"total": 4, "hits": 3, "misses": 1} and data["archived"] == 1
 
@@ -267,7 +267,7 @@ def test_an_article_whose_one_article_agent_file_is_gone_is_named_with_how_to_ar
     propose(store, Proposal("p_gone", "article.archive", "projects/gone", you, "2026-11-19T09:00:00Z",
                             status="accepted", decided_by=you, decided_at="2026-11-19T09:00:00Z"))
     lines = [line for line in status(monkeypatch, root, store).output.splitlines() if line.startswith("leftover")]
-    assert len(lines) == 1 and lines[0].startswith("leftover  reports/week: ") and \
+    assert len(lines) == 1 and lines[0].startswith("leftover   reports/week: ") and \
         lines[0].endswith("cerebro archive reports/week"), lines
 
 
@@ -337,7 +337,7 @@ def test_a_subagent_held_on_its_composers_article_is_named(tmp_path: Path, monke
     store.set_state("failing:reports/subagents/risks:reports/weekly",
                     {"stamp": "s1", "times": 1, "at": "2026-11-19T09:59:50Z"})
     lines = status(monkeypatch, root, store).output.splitlines()
-    assert ("          reports/subagents/risks on reports/weekly: failed 1 time, runs again after "
+    assert ("           reports/subagents/risks on reports/weekly: failed 1 time, runs again after "
             "2026-11-19T10:00:20Z") in lines
 
 
@@ -352,7 +352,7 @@ def test_a_decision_model_with_no_price_is_named_under_the_caps_that_always_stan
     assert data["unpriced"] == [{"who": "models.decision", "provider": "fireworks", "model": "rune-9",
                                  "layer": "evaluation", "cap": "evaluation_daily_usd",
                                  "caps": ["evaluation_daily_usd"]}]
-    line = ("price     models.decision runs on fireworks rune-9, which the model catalog has no price for, so no "
+    line = ("price      models.decision runs on fireworks rune-9, which the model catalog has no price for, so no "
             "evaluation call runs on it under budget.evaluation_daily_usd, $2.00 a day, a cap that is always set: "
             "pick a priced model")
     assert line in status(monkeypatch, root, MemoryStore()).output.splitlines()
@@ -368,7 +368,7 @@ def test_one_failed_record_reads_as_one(tmp_path: Path, monkeypatch: pytest.Monk
     store = MemoryStore()
     store.set_state("failed:local", ["notes/a.md"])
     lines = status(monkeypatch, root, store).output.splitlines()
-    assert "failed    1 record failed on its last try, and each pass tries it again" in lines
+    assert "failed     1 record failed on its last try, and each pass tries it again" in lines
     assert lines[-1] == CLOSING + "1 record failed on its last try: see the failed line"
 
 
@@ -379,9 +379,9 @@ def test_an_agents_own_key_already_named_by_a_job_is_not_named_twice(
                                "provider: typesafe, model: jev-1.13.0 }\n  compilation: { provider: openai, model: "
                                "made-up-9 }\n", OWN_MODEL)
     result = status(monkeypatch, root, MemoryStore())
-    assert [line for line in result.output.splitlines() if line.startswith("key       ")] == [
-        ("key       OPENAI_API_KEY is not set: keep the key in the workspace's secrets store with cerebro secrets set "
-         "openai, or export OPENAI_API_KEY=<your key> in the shell that runs cerebro")]
+    assert [line for line in result.output.splitlines() if line.startswith("key        ")] == [
+        ("key        OPENAI_API_KEY required for article compilation: keep the key in the workspace's secrets store "
+         "with cerebro secrets set openai, or export OPENAI_API_KEY=<your key> in the shell that runs cerebro")]
     assert result.output.splitlines()[-1] == CLOSING + "1 model key not set: see the key lines"
 
 
@@ -444,8 +444,8 @@ def test_a_held_run_carries_the_reason_its_run_there_failed_though_a_later_run_e
     store.append("agent-runs", {"run": "run_y", "agent": "things/article", "target": "things/y", "status": "done",
                                 "model": "glm-5p3", "ended_at": "2026-11-19T09:59:50Z"})
     lines = status(monkeypatch, root, store).output.splitlines()
-    assert "failing   " not in "\n".join(lines)
-    assert ("          things/article on things/x: failed 1 time, runs again after 2026-11-19T10:00:10Z: "
+    assert "failing    " not in "\n".join(lines)
+    assert ("           things/article on things/x: failed 1 time, runs again after 2026-11-19T10:00:10Z: "
             "RuntimeError: the provider timed out on x") in lines
     data = json.loads(status(monkeypatch, root, store, "--json").output)
     assert data["held_runs"] == [{"agent": "things/article", "article": "things/x", "times": 1,

@@ -249,7 +249,7 @@ def test_a_walk_says_each_decision_as_the_caller_and_one_decided_meanwhile_is_re
 
 def test_status_counts_what_is_awaiting_review_and_names_the_command(workspace: Workspace) -> None:
     workspace.curate("Lumen")
-    assert "review    1 proposal is awaiting review: decide it with cerebro review" in workspace.run("status").output
+    assert "review     1 proposal is awaiting review: decide it with cerebro review" in workspace.run("status").output
 
 
 @pytest.mark.parametrize("named", [("--accept", "--accept"), ("--reject", "--reject")])

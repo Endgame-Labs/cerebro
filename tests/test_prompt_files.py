@@ -82,4 +82,4 @@ def test_status_names_it_in_a_notice(tmp_path: Path) -> None:
     root = lay_out_workspace(tmp_path)
     assert prompts.outdated(root) == [LINE]
     shown = CliRunner().invoke(main, ["status", "--workspace", str(root)])
-    assert shown.exit_code == 0 and f"notice    {LINE}" in shown.output.splitlines(), shown.output
+    assert shown.exit_code == 0 and f"notice     {LINE}" in shown.output.splitlines(), shown.output

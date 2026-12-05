@@ -14,7 +14,7 @@ uv tool install .
 
 ```text
 $ cerebro version
-cerebro 0.1.9
+cerebro 0.1.10
 ```
 
 ## 2. Make a workspace
@@ -60,6 +60,8 @@ cerebro secrets set typesafe
 kept     fireworks in the workspace's secrets store
 kept     typesafe in the workspace's secrets store
 ```
+
+The keys go in your system keychain, or in a file only you can read under `~/.config/cerebro/secrets/` when no keychain works. [Keys and logins](workspace.md#keys-and-logins) says more.
 
 ## 4. Drop in a note
 
@@ -134,6 +136,13 @@ Done: 1 written.
 
 Run it again and nothing happens, because nothing changed. You pay for a model call only when there's something new to write.
 
+You admitted Atlas yourself, so it landed at once. When a curator proposes an article instead, the proposal waits for you, and the run's last lines say so. Run `cerebro review` to accept or reject what waits. Here nothing does:
+
+```text
+$ cerebro review
+Nothing is awaiting review.
+```
+
 ## 7. Read the article
 
 A copy lands in `articles/projects/atlas.md`. Every sentence cites a fact, and every fact quotes the note it came from:
@@ -165,11 +174,11 @@ Before anything lands, Cerebro scores each sentence against the facts it cites. 
 
 ```text
 ...
-facts     2 current, from 1 record: 2 from local
-articles  projects: 1
-working   1 article in the working set
-ran       projects/atlas: done at 2026-11-20T06:38:14Z on glm-5p3
-spent     today $0.005: extraction $0.003 of $25.00 (decisions $0.001), compilation $0.002 of $25.00 (decisions $0.001). Daily budgets reset at 00:00 UTC.
+facts      2 current, from 1 record: 2 from local
+articles   projects: 1
+working    1 article in the working set
+ran        projects/atlas: done at 2026-11-20T06:38:14Z on glm-5p3
+spent      today $0.005: extraction $0.003 of $25.00 (decisions $0.001), compilation $0.002 of $25.00 (decisions $0.001). Daily budgets reset at 00:00 UTC.
 ...
 ```
 

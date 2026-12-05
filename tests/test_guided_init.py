@@ -13,6 +13,7 @@ import shutil
 import stat
 import sys
 import tomllib
+from collections import defaultdict
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -138,11 +139,13 @@ def test_at_a_terminal_that_draws_nothing_init_asks_one_question_at_a_time_then_
     assert front(root / "workspace.md")["identity"]["name"] == "Quillmoor"
 
 
-@pytest.mark.parametrize("args", [["--plain"], ["--extraction-daily-usd", "7"]])
-def test_on_a_colour_terminal_an_option_or_plain_sends_no_byte_to_the_terminal_and_asks_on_plain_lines(
-        tmp_path: Path, args: list[str]) -> None:
+@pytest.mark.parametrize(("args", "name"), [(["--plain"], "plain-terminal"),
+                                            (["--extraction-daily-usd", "20"], "budget-only")])
+def test_on_a_colour_terminal_an_option_sends_no_byte_to_the_terminal_and_only_plain_asks(
+        tmp_path: Path, args: list[str], name: str) -> None:
     """A terminal that takes colour, with no NO_COLOR: an option, --plain among them, means plain lines, so init
-    queries nothing of the terminal and prints exactly what the plain terminal's recording holds."""
+    queries nothing of the terminal. --plain asks each question, and an option that answers one asks none, as the
+    help says, so each prints exactly what its recording holds."""
     root = in_a_repository(tmp_path)
     code = ("import cerebro.clock\ncerebro.clock.local_zone = lambda *a, **k: 'Europe/Berlin'\n"
             f"from cerebro.cli import main\nmain(['init', {str(root)!r}, *{args!r}], prog_name='cerebro')\n")
@@ -152,14 +155,10 @@ def test_on_a_colour_terminal_an_option_or_plain_sends_no_byte_to_the_terminal_a
     got = on_a_pty(code, env, seconds=30, keys=(
         (b"Your name", 1, b"Rowan Vale\r"), (b"Your work email", 1, b"rowan@quillmoor\r"),
         (b"Your work email", 2, b"rowan@quillmoor.example\r"), (b"Team or organization name", 1, b"\r"),
-        (b"Team or organization web domain", 1, b"\r"),
-        *(() if "--extraction-daily-usd" in args else ((b"for fact extraction", 1, b"7\r"),)),
+        (b"Team or organization web domain", 1, b"\r"), (b"for fact extraction", 1, b"7\r"),
         (b"for article compilation", 1, b"8\r"), (b"Time zone", 1, b"UTC\r")), size=(24, 500))  # no line wraps
     assert b"\x1b" not in got  # no query, no style: not one escape byte
-    want = recording("plain-terminal")
-    if "--extraction-daily-usd" in args:
-        want = want.replace("Daily budget in dollars for fact extraction [25.0]: 7\n", "")
-    assert said(got.decode().replace("\r\n", "\n"), root) == want
+    assert said(got.decode().replace("\r\n", "\n"), root) == recording(name).removeprefix("exit 0\n")
 
 
 # ---- the MCP clients' table and their files -------------------------------------------------------------------------
@@ -475,7 +474,7 @@ class Script:
 
 
 ENTER = object()  # Enter on the row the cursor opened on
-PICKS = guided.setups_menu(dict.fromkeys((p for titles in guided.SETUPS.values() for p in titles), (False, "")))[1]
+PICKS = ["" if row.inert else row.title for row in guided.setups_menu(defaultdict(lambda: (False, "")))[0].rows]
 
 
 def walk(root: Path, home: Path, answers: list[Any], claude: Claude | None = None,
@@ -552,19 +551,24 @@ def test_escape_or_input_that_ends_at_any_step_writes_nothing_and_the_first_run_
     assert (root / "settings.yaml").read_bytes() == files["settings.yaml"]
 
 
-@pytest.mark.parametrize("provider", [p for p in PICKS if p])
-def test_the_walks_one_step_for_every_job_writes_the_models_init_provider_writes(tmp_path: Path, provider: str) -> None:
-    def models(root: Path) -> list[str]:
-        lines = (root / "settings.yaml").read_text().splitlines()
-        return lines[lines.index("models:"):lines.index("models:") + 4]
+@pytest.mark.parametrize(("title", "provider"), [("Claude", "claude-code"), ("ChatGPT", "codex"), ("Fireworks", ""),
+                                               ("Fireworks + Typesafe", "fireworks"), ("Claude API", "anthropic"),
+                                               ("OpenAI API", "openai")])
+def test_the_walks_one_step_for_every_job_writes_the_models_init_provider_writes_and_opens_on_them_again(
+        tmp_path: Path, title: str, provider: str) -> None:
+    def models(root: Path) -> dict[str, ModelSpec]:
+        return read_models(yaml.safe_load((root / "settings.yaml").read_text()))
 
     other = "fireworks" if provider == "anthropic" else "anthropic"
     root, home = scaffold.init(tmp_path / "wiki", timezone="UTC", provider=other).root, tmp_path / "home"
-    w, screen, _ = walk(root, home, [PICKS.index(provider), ENTER])  # Enter on Done takes them
+    w, screen, _ = walk(root, home, [PICKS.index(title), ENTER, None])  # Enter on Done takes them; then again
     w.models()
     assert [head[0] for head, _ in screen.menus] == ["Model provider", "Model selection"]
     assert screen.opened[1][1] == len(screen.opened[1][0].rows)  # it opens on Done
-    assert models(root) == models(scaffold.init(tmp_path / "given", timezone="UTC", provider=provider).root)
+    given = models(scaffold.init(tmp_path / "given", timezone="UTC", provider=provider or "fireworks").root)
+    assert models(root) == (given if provider else {**given, "decision": ModelSpec("fireworks", "rune", "", "decision")})
+    w.models()
+    assert PICKS[screen.opened[2][1]] == title
 
 
 def test_each_jobs_model_list_opens_on_the_jobs_own_model_and_takes_its_effort(tmp_path: Path) -> None:
@@ -585,12 +589,23 @@ def test_each_jobs_model_list_opens_on_the_jobs_own_model_and_takes_its_effort(t
     assert read_models(yaml.safe_load((root / "settings.yaml").read_text()))["compilation"].effort == ""
 
 
+def test_extraction_and_decision_list_only_the_providers_small_models_and_compilation_lists_every_one() -> None:
+    def listed(provider: str, job: str) -> list[str]:
+        return [spec.model for spec in guided.model_menu(provider, job)[1]]
+
+    for provider in ("anthropic", "claude-code"):
+        assert listed(provider, "extraction") == listed(provider, "decision") == ["claude-haiku-5-5", "claude-haiku-4-5"]
+    assert listed("openai", "extraction") == listed("codex", "decision") == ["gpt-6-luna"]
+    assert listed("fireworks", "decision") == ["rune"]  # by the short name settings.yaml takes
+    assert {"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"} <= set(listed("claude-code", "compilation"))
+
+
 def test_the_decision_providers_list_typesafe_and_open_on_it(tmp_path: Path) -> None:
     root, home = new(tmp_path), tmp_path / "home"
     w, screen, _ = walk(root, home, [ENTER, 1, ENTER, ENTER, None])
     w.models()
     menu, at = screen.opened[2]
-    assert menu.head[0] == "Decision model provider" and menu.rows[at].title == "typesafe"
+    assert menu.head[0] == "Decision model provider" and menu.rows[at].title == "Typesafe"
     assert read_models(yaml.safe_load((root / "settings.yaml").read_text()))["decision"].provider == "typesafe"
 
 
@@ -619,8 +634,8 @@ def test_a_jobs_row_and_its_summary_are_marked_only_once_its_provider_can_take_c
         (tmp_path / name).chmod(0o755)
         monkeypatch.setenv(f"CEREBRO_{name.upper()}", str(tmp_path / name))
     root, home = new(tmp_path), tmp_path / "home"
-    w, screen, _ = walk(root, home, [ENTER, None, PICKS.index("claude-code"), 0, None, None,
-                                     PICKS.index("codex"), None])
+    w, screen, _ = walk(root, home, [ENTER, None, PICKS.index("Claude"), 0, None, None,
+                                     PICKS.index("ChatGPT"), None])
     w.screen = screen = Drawn(screen.answers)
     w.environ = {"FIREWORKS_API_KEY": "set"}
     for _ in range(3):
@@ -630,8 +645,8 @@ def test_a_jobs_row_and_its_summary_are_marked_only_once_its_provider_can_take_c
     assert [bool(row.mark) for row in first.rows] == [True, False, True]  # no Typesafe key yet
     assert all(row.mark for row in signed.rows) and not any(row.mark for row in unsigned.rows)
     summary = screen.printer.out.getvalue().split("Model selection\n")[1].splitlines()[:3]
-    assert summary == ["  [ok] Extraction: fireworks glm-5p3-flash", "       Decision: typesafe jev-1.13.0",
-                       "  [ok] Compilation: fireworks glm-5p3"]
+    assert summary == ["  [ok] Extraction: Fireworks glm-5p3-flash", "       Decision: Typesafe jev-1.13.0",
+                       "  [ok] Compilation: Fireworks glm-5p3"]
     assert sorted(asked.read_text().split()) == ["claude"] * 3 + ["codex"] * 3  # once a step, as it redraws
 
 
@@ -640,7 +655,7 @@ def test_the_one_steps_cursor_skips_its_group_labels() -> None:
 
     menu = Menu(guided.setups_menu(dict.fromkeys(PICKS, (True, "")))[0])
     seen = [menu.cursor] + [(menu.press(key), menu.cursor)[1] for key in (Key.UP, Key.DOWN, Key.DOWN, Key.UP)]
-    assert [PICKS[at] for at in seen] == ["claude-code", "claude-code", "codex", "fireworks", "codex"]
+    assert [PICKS[at] for at in seen] == ["Claude", "Claude", "ChatGPT", "Fireworks", "ChatGPT"]
 
 
 def test_the_one_step_says_where_each_setup_stands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -660,20 +675,20 @@ def test_the_one_step_says_where_each_setup_stands(tmp_path: Path, monkeypatch: 
         claude.with_name("codex").write_text("#!/bin/sh\nexit 1\n")
         claude.with_name("codex").chmod(0o755)
     assert shown[0] == [("Claude", "signed in", "[ok]"), ("ChatGPT", "not installed", "[x]"),
-                        ("Fireworks + Typesafe", "no Typesafe key", "[x]"), ("Claude API", "key set", "[ok]"),
-                        ("OpenAI API", "no key", "[x]")]
-    assert [row[1] for row in shown[1][1:3]] == ["not signed in", "keys set"]
-    assert [row[1] for row in shown[2][2:]] == ["no keys", "no key", "no key"]
+                        ("Fireworks", "key set", "[ok]"), ("Fireworks + Typesafe", "no Typesafe key", "[x]"),
+                        ("Claude API", "key set", "[ok]"), ("OpenAI API", "no key", "[x]")]
+    assert [row[1] for row in shown[1][1:4]] == ["not signed in", "key set", "keys set"]
+    assert [row[1] for row in shown[2][2:]] == ["no key", "no keys", "no key", "no key"]
 
 
 def test_a_rows_models_are_shown_then_written_only_on_done(tmp_path: Path) -> None:
     root, home = scaffold.init(tmp_path / "wiki", timezone="UTC", provider="codex").root, tmp_path / "home"
     scaffold.set_model(root, "compilation", ModelSpec("anthropic", "claude-sonnet-5-5", "", "compilation"))
     before = (root / "settings.yaml").read_text()
-    w, screen, _ = walk(root, home, [PICKS.index("anthropic"), None])  # another row, then Escape
+    w, screen, _ = walk(root, home, [PICKS.index("Claude API"), None])  # another row, then Escape
     w.models()
-    assert [row.state for row in screen.opened[1][0].rows] == ["anthropic claude-haiku-5-5"] * 2 + [
-        "anthropic claude-opus-5-5"]
+    assert [row.state for row in screen.opened[1][0].rows] == ["Claude API claude-haiku-5-5"] * 2 + [
+        "Claude API claude-opus-5-5"]
     assert (root / "settings.yaml").read_text() == before
 
 
@@ -717,6 +732,24 @@ def test_the_clients_step_runs_the_claude_a_plans_calls_run(tmp_path: Path, monk
     run = cli._claude()
     assert run is not None and run(["claude", "mcp", "get", "cerebro-wiki"])[0] == 0
     assert (tmp_path / "ran").read_text() == "mcp get cerebro-wiki\n"
+
+
+def test_init_that_starts_the_first_run_ends_with_the_first_runs_last_line_alone(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import click
+
+    from cerebro.output import Printer
+
+    root = new(tmp_path)
+    monkeypatch.setattr(cli, "_checked_workspace", lambda target: None)
+    monkeypatch.setattr(cli, "_client_home", lambda: tmp_path / "home")
+    monkeypatch.setattr(guided.Walk, "all", lambda w: (w.first_run(14), (w.checks, ""))[1])
+    monkeypatch.setattr(cli, "serve", click.Command("serve", params=[click.Option([f"--{n}"]) for n in (
+        "root", "once", "port", "host", "allowed", "under-init")], callback=lambda **_: click.echo("! Done with "
+                                                                                                    "warnings.", err=True)))
+    with click.Context(cli.init).scope():
+        cli._guided_init(root, Printer(plain=True), asking=False)
+    assert capsys.readouterr().err.splitlines()[-1:] == ["! Done with warnings."]  # no Done. of init's after it
 
 
 def test_with_its_keys_kept_and_nothing_to_read_the_first_run_says_so_and_waits(tmp_path: Path) -> None:
@@ -964,16 +997,12 @@ def test_a_flags_answer_that_does_not_do_is_refused_before_anything_is_asked_or_
 # ---- a plain terminal asks init's questions one at a time ---------------------------------------------------------
 
 
-def plain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answers: str, *args: str) -> tuple[Any, Path]:
+def plain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answers: str) -> tuple[Any, Path]:
     """init at a plain terminal, stood in: the terminal check says yes, and the answers are typed lines."""
     monkeypatch.setattr("cerebro.clock.local_zone", lambda *a, **k: "Europe/Berlin")
     monkeypatch.setattr(cli, "_asking", lambda: True)
     root = (tmp_path / "wiki").resolve()
-    return CliRunner().invoke(cli.main, ["init", str(root), *args], input=answers), root
-
-
-PROMPTS = ("Your name", "Your work email", "Team or organization name", "Team or organization web domain",
-           "Daily budget in dollars for fact extraction", "Daily budget in dollars for article compilation", "Time zone")
+    return CliRunner().invoke(cli.main, ["init", str(root)], input=answers), root
 
 
 def test_an_empty_answer_to_each_question_takes_its_default_or_none(tmp_path: Path,
@@ -1009,27 +1038,6 @@ def test_a_wrong_email_is_told_why_and_asked_again(tmp_path: Path, monkeypatch: 
     assert "Team or organization web domain [ourco.example, from your email's domain]: " in got.output
     assert read_ours(root) == Ours(("ann@ourco.example",), ("ourco.example",))
     assert front(root / "workspace.md")["identity"]["name"] == "Ourco" and "placeholder" not in (root / "workspace.md").read_text()
-
-
-@pytest.mark.parametrize(("flag", "value", "skipped"), [
-    ("--name", "Ann Lee", "Your name"), ("--email", "ann@ourco.example", "Your work email"),
-    ("--org", "Our Co", "Team or organization name"), ("--domain", "ourco.example", "Team or organization web domain"),
-    ("--extraction-daily-usd", "5", "Daily budget in dollars for fact extraction"), ("--timezone", "UTC", "Time zone")])
-def test_a_question_whose_flag_was_given_is_not_asked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str,
-                                                      value: str, skipped: str) -> None:
-    got, _ = plain(tmp_path, monkeypatch, "\n" * 6, flag, value)
-    assert got.exit_code == 0, got.output
-    assert skipped not in got.output.split("workspace ")[0]
-    assert all(p in got.output for p in PROMPTS if p != skipped)
-
-
-def test_with_every_answer_given_as_a_flag_init_asks_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    got, root = plain(tmp_path, monkeypatch, "", "--name", "Ann Lee", "--email", "ann@ourco.example", "--org",
-                      "Our Co", "--domain", "ourco.example", "--extraction-daily-usd", "5", "--compilation-daily-usd", "5",
-                      "--timezone", "UTC")
-    assert got.exit_code == 0, got.output
-    assert got.output.startswith("workspace ") and not any(p in got.output for p in PROMPTS)
-    assert front(root / "workspace.md")["identity"]["name"] == "Our Co"
 
 
 # ---- one rule for every path ---------------------------------------------------------------------------------------
@@ -1331,7 +1339,7 @@ def test_input_that_ends_at_inits_plain_lines_asks_nothing_more_and_lays_the_wor
     workspace down with what it has, each question unanswered taking its default, and exits 0."""
     plain_lines(monkeypatch)
     root = tmp_path / "wiki"
-    got = CliRunner().invoke(cli.main, ["init", str(root), "--template", "gtm"], input=given)
+    got = CliRunner().invoke(cli.main, ["init", str(root)], input=given)
     assert got.exit_code == 0, got.output
     assert "Aborted" not in got.output and (root / "settings.yaml").is_file()
     settings = (root / "settings.yaml").read_text()
@@ -1360,8 +1368,7 @@ def test_ctrl_c_at_inits_plain_lines_ends_init_with_130_and_writes_nothing(
 
     monkeypatch.setattr(click.termui, "_readline_prompt", prompt)
     root = tmp_path / "wiki"
-    got = CliRunner().invoke(cli.main, ["init", str(root), "--template", "gtm"],
-                             input="Ann Lee\nann@quillmoor.example\n\n\n5\nUTC\n")
+    got = CliRunner().invoke(cli.main, ["init", str(root)], input="Ann Lee\nann@quillmoor.example\n\n\n5\nUTC\n")
     assert got.exit_code == 130, got.output
     assert "Aborted" not in got.output and not (root / "settings.yaml").exists()
 
@@ -1379,9 +1386,9 @@ def test_input_that_ends_in_the_walk_asks_no_line_after_it(monkeypatch: pytest.M
         raise EOFError
 
     monkeypatch.setattr(click.termui, "_readline_prompt", ended)
-    assert guided.ask_you(screen, guided.You(name="Ann Lee")) == guided.You("Ann Lee", "", "", ())
-    assert screen.ended and cli._budget_and_zone(None, None, False, None, "Europe/Berlin", screen) == (25, 25, "Europe/Berlin")
-    assert asked == ["Your work email [Enter to skip]: "]
+    assert guided.ask_you(screen) == guided.You("", "", "", ())
+    assert screen.ended and cli._budget_and_zone("Europe/Berlin", screen) == (25, 25, "Europe/Berlin")
+    assert asked == ["Your name [Enter to skip]: "]
 
 
 def test_init_writes_a_daily_cap_of_25_dollars_for_each_job_unless_told_another(
@@ -1393,7 +1400,7 @@ def test_init_writes_a_daily_cap_of_25_dollars_for_each_job_unless_told_another(
     for folder in ("a", "b"):
         if folder == "b":
             plain_lines(monkeypatch)
-            asked = CliRunner().invoke(cli.main, ["init", str(tmp_path / "b"), "--template", "gtm"], input="\n" * 7)
+            asked = CliRunner().invoke(cli.main, ["init", str(tmp_path / "b")], input="\n" * 7)
             assert asked.exit_code == 0, asked.output
             assert ("Daily budget in dollars for fact extraction [25.0]: \nDaily budget in dollars for article "
                     "compilation [25.0]: \n") in asked.output
