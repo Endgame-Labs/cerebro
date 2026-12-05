@@ -1,6 +1,6 @@
 [project]
 name = "cerebro"
-version = "0.1.9"
+version = "0.1.10"
 description = "Builds a wiki from your sources and keeps it current."
 readme = "README.md"
 license = "MIT"
