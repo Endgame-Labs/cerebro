@@ -80,8 +80,7 @@ def test_a_file_with_a_byte_order_mark_loads_and_unacted_keys_are_named(tmp_path
     assert agent.output == ["Contents"] and agent.warnings == [
         ('agents/reports/weekly.md: delete "latest: true" from - facts: { about: this, latest: true }. Every facts line '
          "reads history now, so it isn't needed."),
-        ("agents/reports/weekly.md: delete the rendered: key. The agent's model writes every heading under # Output now, "
-         "so it isn't needed.")]
+        "agents/reports/weekly.md: delete the rendered: key. The model now writes every heading under # Output."]
 
 
 BODY = """\

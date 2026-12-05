@@ -1246,19 +1246,18 @@ def _drop_material_of(store: Store, article: str, gone: list[str]) -> None:
 
 
 def _orphans(agent: Agent, article: str, store: Store, others: list[Agent] | None) -> list[str]:
-    """The subagents that wrote a part of `article`, or keep material on it, that neither `agent` nor any other agent
-    composing `article` lists any more: one renamed, taken off `subagents:`, or of an agent that writes it whole now."""
+    """The writers of a part of `article`, or of material kept on it, that no loaded agent of the article or its
+    collection is or lists any more: a subagent renamed or taken off `subagents:`, or a writer gone."""
     current = store.article(article)
     found = [s.by for s in (current.compilations if current is not None else [])]
     found = [id for id in dict.fromkeys([*found, *(store.state(material_key(article)) or {})])
-             if id.count("/") == 2 and id.split("/")[1] == "subagents" and id not in agent.subagent_ids]
+             if id != agent.id and id not in agent.subagent_ids]
     if not found:
         return []
     loaded = others if others is not None else load_agents(agent.path.parent.parent)[0]
-    listed = {sub for other in loaded if other.id != agent.id and other.role == "composer"
-              and (other.target == article if fixed(other) else article.split("/")[0] == other.target)
-              for sub in other.subagent_ids}
-    return [id for id in found if id not in listed]
+    owned = {id for other in loaded if other.role != "subagent" and other.target in (article, article.split("/")[0])
+             for id in (other.id, *other.subagent_ids)}  # a subagent's file owns nothing that no agent lists
+    return [id for id in found if id not in owned]
 
 
 def _drafts(subs: list[Agent], kept: list[dict[str, Any]]) -> Evidence:

@@ -1068,6 +1068,7 @@ def test_a_part_another_agent_writes_on_the_article_stays_when_a_composer_with_a
 
 
 def test_a_renamed_or_removed_subagents_part_and_material_go_when_the_article_lands(tmp_path: Path) -> None:
+    from cerebro.article import Compilation
     from cerebro.compile import material_key
 
     agents, store, _items, common = briefs(tmp_path, JOINED)
@@ -1075,6 +1076,7 @@ def test_a_renamed_or_removed_subagents_part_and_material_go_when_the_article_la
                    "briefs/subagents/people": ScriptedRun(lambda p: "P [^r0]."),
                    "briefs/subagents/threats": ScriptedRun(lambda p: "New risks [^r0].")})
     compile_article(agents["briefs/article"], agent_run=run, this="briefs/alder", **common)
+    store.write_compilation(Compilation("briefs/alder", "Contents", "- [Briefs](./)", by="mark:briefs/gone"))  # no agent's
     folder = tmp_path / "agents" / "briefs"
     (folder / "subagents" / "risks.md").rename(folder / "subagents" / "threats.md")
     (folder / "article.md").write_text(JOINED.replace("[risks, people]", "[threats, people]"))

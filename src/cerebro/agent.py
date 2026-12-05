@@ -854,8 +854,7 @@ def load_agent(path: Path, agents_dir: Path) -> Agent:
             warnings.append(f'{file.name}: delete "{said[0] if said else "latest:"}" from {written}. Every facts line '
                             "reads history now, so it isn't needed.")
     if rendered:
-        warnings.append(f"{file.name}: delete the rendered: key. The agent's model writes every heading under # Output "
-                        "now, so it isn't needed.")
+        warnings.append(f"{file.name}: delete the rendered: key. The model now writes every heading under # Output.")
     file.at = ("model",)
     return Agent(
         id=file.id, path=path, role=role, target=target, prompt=body, output=output, evidence=evidence, tools=tools,

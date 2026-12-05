@@ -10,8 +10,8 @@ What changed in each release, newest first.
 
 ### Upgrading
 
-- An agent file that still says `rendered:` loads and runs, with the notice `agents/digests/index.md: delete the rendered: key. The agent's model writes every heading under # Output now, so it isn't needed.` Its model now writes the headings `rendered:` named, so delete those from `# Output` too. In a gtm workspace made by 0.1.9, delete from `agents/digests/index.md` the `rendered:` key and the line under it, the `## Contents` heading, and the sentence "The wiki writes Contents itself."
-- The Contents list an earlier Cerebro wrote stays in the article as it was last written. `collections:` in `settings.yaml` still loads, and nothing reads it now.
+- An agent file that still says `rendered:` loads and runs, with the notice `agents/digests/index.md: delete the rendered: key. The model now writes every heading under # Output.` Its model now writes the headings `rendered:` named, so delete those from `# Output` too. In a gtm workspace made by 0.1.9, delete from `agents/digests/index.md` the `rendered:` key and the line under it, the `## Contents` heading, and the sentence "The wiki writes Contents itself."
+- The Contents list an earlier Cerebro wrote goes from the article on its agent's next run that lands. `collections:` in `settings.yaml` still loads, and nothing reads it now.
 - Every agent whose facts lines reach an earlier save or a retired fact runs once more after the upgrade, on the first pass its cooldown allows, since its evidence now holds them.
 - An agent file that still says `latest:` on a facts line loads and runs, with the notice `agents/knowledge/article.md: delete "latest: false" from - facts: { about: this, latest: false }. Every facts line reads history now, so it isn't needed.`
 - A gtm workspace made by 0.1.9 has a second facts line in `agents/knowledge/article.md`, `- facts: { about: this, latest: false }`. Delete it, and delete the words in its instructions about "a second heading that says every revision of each record", since the first line now reads that history.
