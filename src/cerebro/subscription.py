@@ -202,7 +202,7 @@ def ask(spec: ModelSpec, system: str, prompt: str, schema: Mapping[str, Any] | N
             with tempfile.TemporaryDirectory(prefix="cerebro-call-") as folder:
                 argv, given = _argv(spec, program, system, prompt, schema, Path(folder))
                 done = run(argv, input=given, cwd=folder, timeout=max(1.0, until - time.monotonic()), env=env)
-            return (_claude if spec.provider == "claude-code" else _codex)(done, schema is not None, env)
+            return _claude(done, schema, env) if spec.provider == "claude-code" else _codex(done, schema is not None, env)
         except subprocess.TimeoutExpired:
             failure = ProgramError(f"{spec.provider} {spec.model} gave no reply {waited}")
         except OSError as error:
@@ -264,11 +264,12 @@ def _argv(spec: ModelSpec, program: str, system: str, prompt: str, schema: Mappi
     if spec.provider == "claude-code":
         argv = [program, "-p", "--output-format", "json", "--model", spec.model, "--tools", "", "--strict-mcp-config",
                 "--setting-sources", "", "--no-session-persistence", "--system-prompt-file", str(folder / "system.md")]
+        if schema is not None:  # `--json-schema` answers in a second model turn, through a tool: the text is read
+            system += ("\n\n# Your reply\n\nReply with one JSON object that fits this JSON Schema, and nothing else: no "
+                       f"text or code fence around it.\n\n{json.dumps(schema)}")
         (folder / "system.md").write_text(system, encoding="utf-8")
         if spec.effort:
             argv += ["--effort", spec.effort]
-        if schema is not None:
-            argv += ["--json-schema", json.dumps(schema)]
         return argv, prompt
     (folder / "instructions.md").write_text(system, encoding="utf-8")
     argv = [program, "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-rules", "--ignore-user-config",
@@ -292,7 +293,7 @@ def _said(text: str, env: Mapping[str, str]) -> str:
     return said[:300] or "no reason given"
 
 
-def _claude(done: subprocess.CompletedProcess[str], structured: bool, env: Mapping[str, str]) -> Reply:
+def _claude(done: subprocess.CompletedProcess[str], schema: Mapping[str, Any] | None, env: Mapping[str, str]) -> Reply:
     try:
         out = json.loads(done.stdout)
     except ValueError:
@@ -310,10 +311,16 @@ def _claude(done: subprocess.CompletedProcess[str], structured: bool, env: Mappi
     cached, written = int(u.get("cache_read_input_tokens") or 0), int(u.get("cache_creation_input_tokens") or 0)
     usage = TokenCount(int(u.get("input_tokens") or 0) + cached + written, int(u.get("output_tokens") or 0), cached,
                        written)
-    if not structured:
-        return Reply(str(out.get("result") or ""), None, usage)
-    if (data := out.get("structured_output")) is None:
-        raise ProgramError("claude gave no reply held to the schema it was given")
+    text = str(out.get("result") or "")
+    if schema is None:
+        return Reply(text, None, usage)
+    import jsonschema  # here, not at the top: it adds 40 ms to the start of every command
+
+    try:
+        data = json.loads(text)
+        jsonschema.validate(data, schema)
+    except (ValueError, jsonschema.ValidationError):
+        raise ProgramError("claude gave a reply that is not the JSON its schema asked for") from None
     return Reply(json.dumps(data), data, usage)
 
 
