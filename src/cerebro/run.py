@@ -1235,7 +1235,9 @@ def masked(value: Any, mask: Callable[[str], str]) -> Any:
     kind of string keeps its kind. A string that holds JSON, or a value's `repr`, is masked as the text each quoted
     string in it spells too, as `_spelled` does. Bytes are masked as the text they spell, so neither they nor their
     base64 or escapes carry a value. A file's bytes are masked as text when its media type is text a mask can read,
-    and left alone otherwise."""
+    and left alone otherwise. A number holds no value, and is handed back at once."""
+    if isinstance(value, (int, float)):
+        return value
     if isinstance(value, str):
         out = mask(_spelled(value, mask))
         return value if out == value else out

@@ -393,6 +393,7 @@ class McpSource(Connector):
         elif source.auth:
             raise app.bad_auth(source, f"{own}-token")
 
+        app.mask.add(*(os.environ.get(variable, "") for variable in source.env))  # as the workspace opens
         variables = {env_key(source.name, variable) for variable in source.env}
 
         def secret(name: str) -> str | None:
@@ -406,9 +407,7 @@ class McpSource(Connector):
             return value
 
         def open_client() -> McpClient:
-            where = reach(source, root, credentials=credentials, secret=secret, environ=os.environ)
-            app.mask.add(*(where.env[v] for v in source.env if v in where.env))
-            return app.mcp_open(where)
+            return app.mcp_open(reach(source, root, credentials=credentials, secret=secret, environ=os.environ))
 
         return cls(source, root, client=open_client, now=app.clock)
 

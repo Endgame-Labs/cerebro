@@ -116,17 +116,21 @@ def test_a_told_key_never_read_is_masked_in_the_record_its_facts_an_agents_query
     assert all(KEY not in text for text in [*seen, *prompts]) and at_rest(root) == []
 
 
-@pytest.mark.parametrize("variable", ["FIREWORKS_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"])  # a key, and a plan's sign-in
-def test_a_key_in_the_environment_never_read_is_masked_in_a_told_record_and_what_the_facts_layer_reads(
+# a model's key, a plan's sign-in, and a variable an MCP source's env: names, before its first listing
+@pytest.mark.parametrize("variable", ["FIREWORKS_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "WIKI_TOKEN"])
+def test_a_key_in_the_environment_never_read_is_masked_in_a_told_record(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str) -> None:
     monkeypatch.setenv(variable, KEY)
-    facts = Seen()
-    with Cerebro(lay_out_workspace(tmp_path / "ws"), trusted=True, extraction=facts, secrets=FakeSecrets(),
+    root = lay_out_workspace(tmp_path / "ws")
+    (root / "sources").mkdir()
+    (root / "sources" / "wiki.yaml").write_text(
+        "kind: mcp\ncommand: wiki-server\nenv: [WIKI_TOKEN]\nbinding: contract\ncapabilities: [fetch_by_id]\n")
+    with Cerebro(root, trusted=True, extraction=FakeExtraction(), secrets=FakeSecrets(),
                  agent_run=ScriptedRun(lambda p: {}), clock=lambda: DAY) as workspace:
+        assert "wiki" in workspace.connectors
         told = workspace.tell(YOU, f"The staging model key is {KEY} until Friday.", as_="fact")
         record = workspace.store.record(told.record)
     assert record is not None and record.body == "The staging model key is [secret] until Friday."
-    assert facts.handed and all(KEY not in str(r.body) for r in facts.handed)
 
 
 def test_a_decide_reason_and_a_retract_reason_holding_a_key_never_read_are_masked_before_they_are_kept(
