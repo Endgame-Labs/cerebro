@@ -83,7 +83,6 @@ from .private import SIDE_FILES, tighten
 from .project import Project, WorkspaceError, agent_notices, fiscal_now, load, min_grounding, read_fiscal, read_ours
 from .reach import depth_of, reach_of, reads_of, unread_first
 from .records import SLUG_MOST, TOLD, Proposal, Review, proposals, review, told_waiting
-from .rendered import descriptions
 from .reply import outside
 from .rerank import RERANK_CALL_SECONDS, DecisionReranker, read_rerank
 from .run import (
@@ -767,7 +766,7 @@ class Cerebro:
                                            model=self.models["compilation"], clock=self.clock, this=this,
                                            scheduled=scheduled, decider=self.decider, decision=self.models["decision"],
                                            zone=self.zone, starter=self.start_script, sources=self.connectors,
-                                           descriptions=descriptions(self.settings), only=only, hold=hold,
+                                           only=only, hold=hold,
                                            by_hand=by_hand, min_grounding=min_grounding(self.settings),
                                            taken_back=taken_back, since=since,
                                            unread=bool(waiting) and unread_first(self, agent, this or agent.target,

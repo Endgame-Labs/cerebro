@@ -1569,16 +1569,15 @@ def test_an_agent_that_reads_a_file_is_due_once_the_file_changes(tmp_path: Path)
 
 
 def own_runs_workspace(tmp_path: Path, seen: list[str], calls: list[tuple[str, dict[str, Any]]] | None = None) -> Cerebro:
-    """A workspace whose weekly report reads the logs its own runs write, its own article, and a part rendered in
-    its name, and sets a field of its own article on each run."""
+    """A workspace whose weekly report reads the logs its own runs write and its own article, and sets a field of its
+    own article on each run."""
     hands = Hands(datetime(2026, 11, 17, 9, tzinfo=UTC))
     (tmp_path / "agents" / "reports").mkdir(parents=True, exist_ok=True)
     (tmp_path / "settings.yaml").write_text("schedule: { articles: 0 }\n")
     (tmp_path / "agents" / "reports" / "weekly.md").write_text(
         "---\nevidence:\n  - query: { from: facts, source: notes }\n  - query: { from: agent-runs }\n"
         "  - query: { from: spend }\n  - query: { from: proposals }\n  - articles: [reports/weekly]\n"
-        "  - query: { from: reports }\nrendered: { Contents: collections }\nheartbeat: [change]\n---\n\n"
-        "# Output\n\n## Summary\n\n## Contents\n")
+        "  - query: { from: reports }\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n")
     return Cerebro(tmp_path, store=desk(), extraction=FakeExtraction(), clock=hands, trusted=True,
                    connectors=[FakeConnector("notes", NOTES)],
                    agent_run=ScriptedRun(lambda prompt: seen.append(prompt) or cited(prompt),

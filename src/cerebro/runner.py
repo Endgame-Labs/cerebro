@@ -16,7 +16,8 @@
   over.
 - **Compile.** Each article a due writer writes compiles through the app, side by side up to `compile.concurrency`,
   one collection at a time in the order `collection_order` gives. One article's failure stops no other.
-- **Render.** Last, each writer's `rendered:` parts are written by code, with no model, and its copy is written.
+- **Copies.** Last, each copy in `articles/` that did not write before is written, and the copy of an article out of
+  the working set goes.
 
 What is due, in order:
 1. An agent on `manual` alone waits for a person.
@@ -62,7 +63,7 @@ from functools import partial
 from itertools import chain, islice
 from typing import TYPE_CHECKING, Any
 
-from . import rendered, subscription
+from . import subscription
 from .agent import Agent, cooldown_seconds, refused_ids
 from .article import Article, fields, holds_text_of, mirror
 from .budget import (
@@ -150,7 +151,6 @@ from .records import (
     settle_told,
     was_retracted,
 )
-from .rendered import descriptions
 from .run import WROTE_NOTHING, Run, budget_key
 from .source import read_source, span
 from .store import Store, own_key, update_state
@@ -320,7 +320,7 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
         session = workspace.store.state(FIRST_RUN_KEY)
         if (not isinstance(session, dict) or session.get("status") == "done") and not _first_waits(workspace):
             pass_first_run(workspace.store, stamp(workspace.clock()))  # nothing of a first run holds it or waits
-    _render(workspace, result)
+    _copies(workspace, result)
     _keep_stop(workspace, result, runs=agents)
     result.stops[:0] = map(str, workspace.gateway.stopped.values())  # each host that refused: no call went there after
     result.halted = len(workspace.gateway.stopped)
@@ -2400,9 +2400,6 @@ def _settle(workspace: Cerebro, turn: _Turn, article: str, compiled: Any, error:
         turn.skipped, turn.failed, turn.left[article] = False, True, "failed"
         return
     if compiled.skipped:
-        if compiled.rendered:
-            result.notices.append(f"{article}: wrote {', '.join(compiled.rendered)} with no model, as its rendered: "
-                                  "key says")
         if compiled.waiting == UNREAD_YET:  # its period stays due for it, as for a run a cap held
             result.unread_yet.append(article)
             result.skipped[article] = UNREAD_YET
@@ -2591,13 +2588,9 @@ def unmoved(workspace: Cerebro, agent: Agent, articles: list[str]) -> str:
     return f"nothing it reads has moved since its last run: {again}, whether or not anything moved"
 
 
-def _render(workspace: Cerebro, result: PassResult) -> None:
-    """Write each writer agent's `rendered:` parts on its article with no model, once curators and compiles have moved
-    what they list, and its copy in `articles/`, with a line for each article that changed."""
-    at = stamp(workspace.clock())
-    for article, headings in rendered.refresh(workspace.store, workspace.agents, at, descriptions(workspace.settings)).items():
-        result.notices.append(f"{article}: wrote {', '.join(headings)} with no model, as its rendered: key says")
-        _copy(workspace, article, result)
+def _copies(workspace: Cerebro, result: PassResult) -> None:
+    """Write each copy in `articles/` that did not write before, and take out the copy of each article out of the
+    working set."""
     for article in workspace.store.state(UNMIRRORED) or []:  # a copy that did not write before, due or not, with no model
         _copy(workspace, article, result)
     folder = workspace.root / "articles"

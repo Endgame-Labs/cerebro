@@ -118,15 +118,6 @@ evidence:
     top: 80
 ```
 
-`rendered:`, beside `evidence:`, has Cerebro write a part of the article itself, with no model call. It lists every collection that has articles, each linked, so under `Contents` the article reads `- [Projects](../projects/) (12 articles)`:
-
-```yaml
-rendered:
-  Contents: { kind: collections, show: [count] }
-```
-
-`style: headings` gives each collection a heading of its own, `show: [count, description]` adds the line `settings.yaml` gives a collection, and `place: after` puts the part after the agent's own text. It goes on a file that writes its article alone, not on one built from subagents.
-
 `about:` says what a line on facts is about:
 
 | `about:` | The facts it reads |
@@ -256,7 +247,7 @@ A team article is a briefing for someone about to work with the team.
 Write the briefing from the drafts, the most serious risk first. Say each thing once.
 ```
 
-The text before the first level-one heading is what every subagent is told. The `article.md` is a writer like any other: it takes a writer's keys but `rendered` and `target`, and its subagents' drafts are part of its evidence. When it has nothing to write, its last text stands, or the drafts land in order if it has none.
+The text before the first level-one heading is what every subagent is told. The `article.md` is a writer like any other: it takes a writer's keys but `target`, and its subagents' drafts are part of its evidence. When it has nothing to write, its last text stands, or the drafts land in order if it has none.
 
 The article runs as one writer, on the heartbeat in its `article.md`. A subagent's file takes no `heartbeat:`.
 

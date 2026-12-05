@@ -255,6 +255,20 @@ def test_every_known_key_is_read_by_some_code() -> None:
     assert not unread, f"in known_keys() but read nowhere (reads by string, and {UNSEEN}): {unread}"
 
 
+@pytest.mark.parametrize("settings, says", [
+    ({"collections": ["accounts"]}, "settings.yaml collections is not a map"),
+    ({"collections": {"accounts": "Who we work with."}}, "collections.accounts takes description alone"),
+    ({"collections": {"accounts": {"description": "x", "title": "y"}}}, 'settings.yaml: unknown key "title": delete it, or fix its spelling'),
+    ({"collections": {"accounts": {"description": 3}}}, "collections.accounts takes description alone"),
+])
+def test_a_collections_setting_that_does_not_read_stops_the_workspace_with_one_line(settings: dict, says: str) -> None:
+    from cerebro.project import WorkspaceError, check_settings
+
+    with pytest.raises(WorkspaceError) as refused:
+        check_settings(settings)
+    assert says in str(refused.value)
+
+
 # -- a wrong first run cap, a number that is no number, and the order of refusals ----------------------------------
 
 @pytest.mark.parametrize(("value", "shown"), [("abc", "'abc'"), ("0", "0"), ("-5", "-5"), (".nan", "nan"),

@@ -701,26 +701,3 @@ def test_a_tool_that_fails_for_another_reason_than_what_it_was_sent_ends_the_run
 
     run = PydanticRun(_talker([[("broken", {"about": "Alder"})]], [])).run(AGENT, EVIDENCE, [broken], Budget())
     assert run.status == "failed" and "cannot be read" in run.note
-
-
-def test_a_run_is_told_to_leave_out_each_heading_its_rendered_key_hands_to_code(tmp_path: Path) -> None:
-    from cerebro.agent import load_agent
-    from cerebro.run import instructions
-
-    path = tmp_path / "agents" / "digests" / "index.md"
-    path.parent.mkdir(parents=True)
-    path.write_text("---\nrendered: { Contents: collections }\n---\n\nThe index.\n\n# Output\n\n## Contents\n\n"
-                    "## Accounts\n")
-    told = instructions(load_agent(path, tmp_path / "agents"))
-    assert "Use these headings, each a level-two heading, in this order: Accounts." in told
-    assert 'The wiki writes "Contents" itself, from its own settings: leave it out, and write nothing of it under your ' \
-           "other headings." in told
-    path.write_text("---\nheartbeat: [change]\n---\n\nThe index.\n\n# Output\n\n## Accounts\n")
-    assert "leave it out" not in instructions(load_agent(path, tmp_path / "agents"))  # nothing rendered, nothing to leave out
-    # a part placed by place: needs no heading under # Output, and a file that writes its whole body is told too
-    path.write_text("---\nrendered:\n  Contents: collections\n  Elsewhere: { kind: collections, place: after }\n---\n\n"
-                    "The index.\n\n# Output\n\n## Notes\n\n## Contents\n")
-    assert 'The wiki writes "Contents", "Elsewhere" itself' in instructions(load_agent(path, tmp_path / "agents"))
-    path.write_text("---\nrendered: { Contents: collections }\n---\n\nThe index.\n")
-    told = instructions(load_agent(path, tmp_path / "agents"))
-    assert 'The wiki writes "Contents" itself' in told and "Use these headings" not in told
