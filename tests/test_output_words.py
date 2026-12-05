@@ -184,9 +184,9 @@ def test_a_first_runs_live_steps_and_its_region_say_no_section_brain_or_page() -
               Progress("discover", "open", total=4)]
     events += [Progress("discover", "queue", f"{c}/curator", text=c) for c in ("parts", "things", "places", "kinds")]
     events += [Progress("discover", "start", "parts/curator", text="parts", why=REVIEWING),
-               Progress("discover", "end", "parts/curator", mark="done", text="2 articles to parts collection"),
+               Progress("discover", "end", "parts/curator", mark="done", text="proposed 2", cost="$0.0126"),
                Progress("discover", "start", "things/curator", text="things", why=ANSWERING),
-               Progress("discover", "end", "things/curator", mark="nothing"),
+               Progress("discover", "end", "things/curator", mark="done", text="proposed nothing"),
                Progress("discover", "end", "places/curator", mark="budget"),
                Progress("discover", "end", "kinds/curator", mark="failed", why="Discovery for kinds collection did not "
                         "finish: TimeoutError: no answer"),
@@ -203,10 +203,8 @@ def test_a_first_runs_live_steps_and_its_region_say_no_section_brain_or_page() -
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     drawn = strip_escapes(out.getvalue())
     for line in ("Listing sources", "Listed 3 records from 1 source",
-                 "Running discovery for kinds, parts, places and things collections.", "Queued for parts collection", "Reviewing sources for parts collection",
-                 "Answering what other curators proposed for things collection",
-                 "Proposed 2 articles", "Nothing new for things collection",
-                 "Budget reached for places collection", "Reviewed 2 proposals", "Recording 2 approvals",
+                 "Discovery", "parts/curator", "proposed 2", "proposed nothing", "did not finish",
+                 "Reviewed 2 proposals", "Recording 2 approvals",
                  "Approved 2 articles for 2 collections", "Distilling", "1 of 3 records • 1 with text • 2 facts"):
         assert line in drawn, line
     assert not words.search(drawn) and not WORDS.search(drawn)
@@ -1164,18 +1162,19 @@ def test_the_first_runs_nothing_to_propose_row_and_its_build_line_say_no_section
     out = Tty()
     p = Printer(out, out, getenv={"TERM": "xterm-256color"}.get, dark=True, width=lambda: 100, tick=3600)
     screen = FirstRunScreen(p, ticking=False, height=lambda: 60)
+    screen(Progress("discover", "open", total=1))
     screen(Progress("discover", "start", "parts/curator", text="parts", why=REVIEWING))
-    screen(Progress("discover", "end", "parts/curator", mark="nothing"))
+    screen(Progress("discover", "end", "parts/curator", mark="nothing", text="proposed nothing"))
     drawn = strip_escapes(out.getvalue())
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
-    for line in ("Nothing new for parts collection", built_line(1, 0), built_line(12, 0), built_line(12, 3),
+    for line in ("[ok] parts/curator  proposed nothing  $0.0048  0m 34s", built_line(1, 0), built_line(12, 0),
+                 built_line(12, 3),
                  built_line(0, 1), f"skipped   accounts/acme: {UNREAD_YET}",
                  f"skipped   accounts/acme at 2026-11-18T09:00:00Z: {UNREAD_YET}",
                  f"stage     discover: {ANSWERING} accounts collection",
-                 "answered  1 proposal of other curators for accounts collection, by agents/accounts/curator.md",
                  "  resolves p_1 admit of accounts/acme, by people/curator, a context agent: Named on a call."):
         assert not words.search(line) and not WORDS.search(line), line
-    assert "Nothing new for parts collection" in drawn
+    assert "proposed nothing" in drawn
 
 
 def test_the_pending_mark_in_find_query_read_a_search_and_status_says_no_section_brain_or_page(tmp_path: Path) -> None:

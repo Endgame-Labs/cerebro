@@ -17,7 +17,7 @@ import pytest
 from test_first_run import every_curator_weighs  # noqa: F401  (a fixture)
 from test_output import Terminal, env
 
-from cerebro.first_run import REVIEWING
+from cerebro.first_run import ANSWERING, REVIEWING
 from cerebro.output import Printer, strip_escapes
 from cerebro.progress import FirstRunScreen, LiveProgress
 from cerebro.runner import PassResult, Progress
@@ -116,52 +116,46 @@ def round_of(screen: FirstRunScreen, *curators: tuple[str, str]) -> None:
         screen(Progress("discover", "queue", id, text=collection))
 
 
-def test_the_round_names_its_collections_and_each_curator_waits_on_a_queued_step_its_start_takes_on() -> None:
-    # the step names the round's collections
-    screen, out, _ = still()
-    round_of(screen, ("parts/curator", "parts"), ("places/curator", "places"))
-    assert screen_of(out.getvalue()) == ("Running discovery for parts and places collections.\n"
-                                         "⠋ Queued for parts collection  0.0s\n⠋ Queued for places collection  0.0s")
-    screen(Progress("discover", "start", "parts/curator", text="parts", why=REVIEWING))
-    assert "⠋ Reviewing sources for parts collection  0.0s\n⠋ Queued for places collection  0.0s" in screen_of(
-        out.getvalue())
-    screen(Progress("discover", "end", "parts/curator", mark="done", text="3 articles to parts collection"))
-    screen(Progress("discover", "end", "places/curator", mark="budget"))
-    shown = screen_of(out.getvalue())
-    assert "✓ Proposed 3 articles to parts collection" in shown and "✗ Budget reached for places collection" in shown
-    assert "Queued" not in shown and "⠋" not in shown
-
-
-def test_curators_run_side_by_side_each_with_its_clock_and_resolve_to_what_they_did() -> None:
-    # a curator's step names its collection, with a failure: three running, then two done and one failed
+def test_discovery_is_a_block_a_round_each_curators_row_with_what_it_proposed_spent_and_took() -> None:
     screen, out, clock = still()
     ids = [("parts/curator", "parts"), ("places/curator", "places"), ("things/curator", "things")]
     round_of(screen, *ids)
     for id, coll in ids:
         screen(Progress("discover", "start", id, text=coll, why=REVIEWING))
-    running = screen_of(out.getvalue()).split("\n", 1)[1]
-    assert running == ("⠋ Reviewing sources for parts collection  0.0s\n⠋ Reviewing sources for places collection  0.0s\n"
-                       "⠋ Reviewing sources for things collection  0.0s")
+    clock[0] = 34.0
+    screen(Progress("discover", "end", "parts/curator", mark="done", text="proposed 18", cost="$0.0126"))
+    assert screen_of(out.getvalue()).split("\n") == [
+        "Discovery", "  ✓ parts/curator     proposed 18    $0.0126    0m 34s",
+        "  ⠋ places/curator                              0m 34s",  # its clock in the time column
+        "  ⠋ things/curator                              0m 34s"]
     clock[0] = 64.0
-    screen(Progress("discover", "end", "parts/curator", mark="done", text="2 articles to parts collection"))
-    screen(Progress("discover", "end", "places/curator", mark="nothing"))
+    screen(Progress("discover", "end", "places/curator", mark="nothing", text="proposed nothing", cost="$0.0048"))
     screen(Progress("discover", "end", "things/curator", mark="failed",
                     text="Discovery for things collection did not finish", why="TimeoutError: no answer in 120s"))
-    assert screen_of(out.getvalue()).split("\n")[1:] == [
-        "✓ Proposed 2 articles to parts collection  1m 4s",
-        "✓ Nothing new for places collection  1m 4s",  # names its collection
-        "✗ Discovery for things collection did not finish  1m 4s",
-        "    TimeoutError: no answer in 120s"]  # why, muted under its line
+    round_of(screen, ("parts/curator", "parts"))
+    screen(Progress("discover", "start", "parts/curator", text="parts", why=ANSWERING))
+    clock[0] = 84.0
+    screen(Progress("discover", "end", "parts/curator", mark="done", text="proposed 6", cost="$0.0210"))
+    screen.settle()
+    assert screen_of(out.getvalue()).split("\n") == [
+        "Discovery", "  ✓ parts/curator     proposed 18         $0.0126    0m 34s",
+        "  ✓ places/curator    proposed nothing    $0.0048    1m 4s",
+        "  ✗ things/curator    did not finish                 1m 4s",
+        "    TimeoutError: no answer in 120s", "",  # why, muted under its row
+        "Discovery round 2", "  ✓ parts/curator    proposed 6    $0.0210    0m 20s"]
+    assert screen.p.dim("round 2") in out.getvalue()
 
 
 def test_a_question_or_the_list_takes_the_screen_once_what_is_live_has_gone_after_a_blank_line() -> None:
     screen, out, _ = still()
     round_of(screen, ("parts/curator", "parts"), ("places/curator", "places"))
-    screen(Progress("discover", "end", "parts/curator", mark="done", text="1 article to parts collection"))
+    screen(Progress("discover", "start", "parts/curator", text="parts", why=REVIEWING))
+    screen(Progress("discover", "start", "places/curator", text="places", why=REVIEWING))
+    screen(Progress("discover", "end", "parts/curator", mark="done", text="proposed 1"))
     screen.settle()
     shown = screen_of(out.getvalue())
-    assert "Queued" not in shown and shown.endswith("✓ Proposed 1 article to parts collection  0.0s")
-    assert screen_of(out.getvalue() + "list").endswith("0.0s\n\nlist")  # the list stands apart from the steps
+    assert "⠋" not in shown and shown.endswith("  ✓ parts/curator    proposed 1    0m 0s")
+    assert screen_of(out.getvalue() + "list").endswith("0m 0s\n\nlist")  # the list stands apart from the block
 
 
 # ---- the approval ----------------------------------------------------------------------------------------------------
@@ -339,16 +333,14 @@ def test_a_first_run_hands_its_screen_each_step_in_order_and_changes_nothing_it_
 # ---- the end of a run on a terminal ----------------------------------------------------------------------------------
 
 
-def test_a_failed_curators_why_wraps_at_its_spaces_under_its_line() -> None:
+def test_a_failed_curators_why_wraps_at_its_spaces_under_its_row() -> None:
     screen, out, _ = still(width=40)
+    round_of(screen, ("parts/curator", "parts"))
     screen(Progress("discover", "start", "parts/curator", text="parts", why=REVIEWING))
     screen(Progress("discover", "end", "parts/curator", mark="failed", text="Discovery for parts collection did not "
                     "finish", why="TimeoutError: the stand-in model gave no answer in 120s"))
     rows = screen_of(out.getvalue()).split("\n")
-    assert rows == ["✗ Discovery for parts collection",  # room left for its time, at the end of its last line
-                    "  did not finish  0.0s",
-                    "    TimeoutError: the stand-in model",
-                    "    gave no answer in 120s"]
+    assert rows[-2:] == ["    TimeoutError: the stand-in model", "    gave no answer in 120s"], rows
     assert all(len(row) < 40 for row in rows)
 
 
@@ -589,8 +581,9 @@ def test_inside_init_the_approval_stands_a_blank_line_under_the_curators_once_th
     monkeypatch.setattr(first_run_list, "draw", first_run.Choices.starter)
 
     def running(workspace: object, *, choose: Any, on: Any, **kwargs: object) -> None:
+        on(Progress("discover", "open", total=1))
         on(Progress("discover", "start", "things/curator", text="things", why=REVIEWING))
-        on(Progress("discover", "end", "things/curator", mark="done", text="1 article to things collection"))
+        on(Progress("discover", "end", "things/curator", mark="done", text="proposed 1"))
         row = Row("p1", "things/curator", "things", "Thing")
         choose(Pile(lists=[Listed("things/curator", "things", [row])], groups=[Group([row], tick=True)]))
         on(Progress("approve", "start", total=1))
@@ -602,13 +595,4 @@ def test_inside_init_the_approval_stands_a_blank_line_under_the_curators_once_th
     with pytest.raises(click.exceptions.Exit):
         click.Context(cli.serve).invoke(cli.serve, root=root, once=True, port=None, host=None, allowed=(),
                                         under_init=True)
-    assert "things collection  0.0s\n\n✓ Admitted 1 article" in screen_of(stream.getvalue())
-
-
-def test_a_curator_of_no_collection_with_nothing_to_propose_keeps_the_bare_line() -> None:
-    screen, out, _ = still()
-    screen(Progress("discover", "start", "helper", text="", why=REVIEWING))
-    screen(Progress("discover", "end", "helper", mark="nothing"))
-    assert screen_of(out.getvalue()) == "✓ Nothing new  0.0s"
-
-
+    assert "proposed 1    0m 0s\n\n✓ Admitted 1 article" in screen_of(stream.getvalue())

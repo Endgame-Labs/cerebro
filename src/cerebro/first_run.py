@@ -63,7 +63,6 @@ from .clock import stamp
 from .compile import FAILED_WAIT, FAILED_WAIT_MOST
 from .curate import (
     FIRST_RUN_KEY,
-    another_curators,
     cited,
     curator_order,
     for_a_person,
@@ -87,7 +86,7 @@ from .records import ACCEPTED, WAITING, NotAllowed, Proposal, proposals, propose
 from .records import _slug as record_slug
 from .review import held_lines
 from .run import LEFT_OUT, REFUSED_CALL, Run, left_out_of
-from .runner import PassResult, Progress, first_list, run_curators, run_pass
+from .runner import PassResult, Progress, _usd, first_list, run_curators, run_pass
 from .shown import shown
 from .tree import Group, Row, arrange, plain, tree
 
@@ -819,6 +818,19 @@ def _discover(workspace: Cerebro, session: dict[str, Any], tell: Callable[[str],
     _save(workspace, session)
 
 
+def _row(agent: str, words: str, cost: str, result: PassResult) -> str:
+    """A curator's row of discovery, plain: its mark, its id, what it did, what it spent and how long it ran."""
+    from datetime import datetime
+
+    from .output import Mark  # status and mcp load no output module
+    from .progress import minutes
+
+    runs = [run for run in result.runs if run.agent == agent and run.started_at and run.ended_at]
+    took = sum((datetime.fromisoformat(run.ended_at) - datetime.fromisoformat(run.started_at)).total_seconds()
+               for run in runs)
+    return f"{Mark.DONE.symbol(False)} {agent}  {words}  {cost}  {minutes(took)}"
+
+
 REVIEWING = "reviewing sources for"  # what a curator does in each round of discovery, said before its collection
 ANSWERING = "answering what other curators proposed for"
 
@@ -985,8 +997,8 @@ def _failure(result: PassResult, agent: str) -> str:
 
 def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Callable[[str], None],
             answering: bool) -> None:
-    """Say what one curator's turn did, and keep what became of it. A turn `answering` what other curators proposed
-    says how many of theirs its new rows take up, or nothing."""
+    """Say what one curator's turn did, its row's end, and keep what became of it. A turn `answering` what other
+    curators proposed that proposes nothing keeps what its first round made of its part."""
     agent, result, before = turn.agent, turn.result, turn.before
     session["runs"] = [*session.get("runs", []), *(run.id for run in result.runs if run.id)]
     new = [id for id in first_list(workspace, agent.id) if id not in before]
@@ -995,31 +1007,23 @@ def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Call
     state = session.setdefault("lists", {}).setdefault(agent.id, {"state": "nothing", "note": ""})
     state["passes"] = int(state.get("passes") or 0) + 1
     _keep_left_out(workspace, state, agent.id, result)
-    what = _into(workspace, new, agent.target) if filed > 0 else f"nothing to {agent.target} collection"
-    said = f"proposed  {what}, by agents/{agent.id}.md"
-    if answering:
-        rows = {p.id: p for p in proposals(workspace.store)}
-        took = {id for new_id in new for id in rows[new_id].cites if id in rows and another_curators(rows[id], agent.id)}
-        said = (f"answered  {_n(len(took), 'proposal')} of other curators for {agent.target} collection, by "
-                f"agents/{agent.id}.md") if took else ""
+    words = f"proposed {filed}" if filed > 0 else "proposed nothing"
+    cost = _usd(workspace, [run for run in result.runs if run.agent == agent.id])
     if why := _failure(result, agent.id):
         note = workspace.mask_every()(f"discovery for {agent.target} collection did not finish: {why}")
         state.update(state="failed", note=note)
         tell(f"failed    {agent.id}: {note}")
         _emit(workspace, "discover", "end", agent.id, mark="failed",
               text=f"Discovery for {agent.target} collection did not finish", why=why)
-    elif filed > 0 or state["state"] == "proposed":
+        return
+    if filed > 0 or state["state"] == "proposed":
         state.update(state="proposed", note="")
-        if said:
-            tell(said)
-        _emit(workspace, "discover", "end", agent.id, mark="done" if filed > 0 else "nothing", text=what)
-    elif answering:  # it took up nothing: what it said of its first round stands
-        _emit(workspace, "discover", "end", agent.id, mark="nothing")
-    else:
-        _emit(workspace, "discover", "end", agent.id, mark="nothing")  # it ran and proposed none
+    elif not answering:  # it ran and proposed none
         empty = agent.id in result.empty  # it read nothing yet: it runs once more after the build
         state.update(state="empty" if empty else "nothing", note="")
-        tell(said)  # its own line is said once, under the list or the line that says nothing was proposed
+    _emit(workspace, "discover", "end", agent.id, mark="done", text=words, cost=cost)
+    if _heard(workspace) is None:  # plain, its row as the drawn block shows it, once it lands
+        tell(_row(agent.id, words, cost, result))
 
 
 def _keep_left_out(workspace: Cerebro, state: dict[str, Any], agent: str, result: PassResult) -> None:
@@ -1029,23 +1033,6 @@ def _keep_left_out(workspace: Cerebro, state: dict[str, Any], agent: str, result
     if counted := next((got for run in reversed(result.runs) if run.agent == agent and run.status == "done"
                         if (got := left_out_counts(run))), []):
         state["left_out"] = [[n, workspace.mask(why)] for n, why in counted]
-
-
-def _into(workspace: Cerebro, ids: list[str], home: str) -> str:
-    """How many admits went to each collection, the curator's own first: 2 articles to parts collection and 1 to
-    things collection."""
-    found = {p.id: p for p in proposals(workspace.store, "waiting")}
-    count: dict[str, int] = {}
-    for id in ids:
-        p = found.get(id)
-        where = str((p.payload or {}).get("collection") or p.target.rpartition("/")[0]) if p is not None else ""
-        count[where or home] = count.get(where or home, 0) + 1
-    order = sorted(count, key=lambda c: (c != home, c))
-    if not order:
-        return f"0 articles to {home} collection"
-    first, *rest = order
-    return " and ".join([f"{_n(count[first], 'article')} to {first} collection",
-                         *(f"{count[c]} to {c} collection" for c in rest)])
 
 
 def _stopped(workspace: Cerebro, session: dict[str, Any], todo: list[str], curators: dict[str, Agent],

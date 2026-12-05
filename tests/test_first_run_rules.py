@@ -189,8 +189,7 @@ def test_the_curators_of_a_round_are_asked_side_by_side_and_land_in_the_order_of
         run(workspace, choose=None, say=said.append)
         lists = workspace.store.state(KEY)["lists"]
     assert {lists[id]["state"] for id in ("things/curator", "parts/curator")} == {"proposed"}
-    assert [line.split(", by agents/")[1] for line in said if line.startswith("proposed ")][:2] == [
-        "parts/curator.md", "things/curator.md"]
+    assert [line.split()[1] for line in said if line.startswith("[ok] ")][:2] == ["parts/curator", "things/curator"]
 
 
 # -- under the selection count, what each curator left out, counted by reason in its words, with every domain and
