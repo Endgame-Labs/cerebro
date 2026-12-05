@@ -1,50 +1,83 @@
 {
- "note": "Synthetic, a grounding corpus. Every case is a draft sentence with the facts it cites, labelled by hand before anything ran against it. supported-in-other-words: the cited facts, every field of them, establish the sentence. truly-unsupported: the sentence claims past them. Every person and company is invented, and each is listed under names, so a new one must be declared here.",
+ "note": "Synthetic, a grounding corpus. Every case is a draft sentence with the facts it cites, labelled by hand before anything ran against it. supported-in-other-words: the cited facts establish the sentence, each by its text and other fields, its quote only for what the text means, the unit or currency of its number, the date of the event it states and who said it. truly-unsupported: the sentence claims past them. Every person and company is invented, and each is listed under names, so a new one must be declared here.",
  "today": "2026-10-25",
  "names": {
   "people": [
+   "Ama Kofi",
+   "Amsel",
    "Arlo Quist",
    "Dana Frey",
    "Dana Whitfield",
+   "Halvard Ostrem",
    "Harlan Voss",
    "Ines Calder",
    "Ines Marchetti",
    "Ines Marlow",
+   "Ines Varga",
    "Jane Doe",
+   "Jory",
    "Li Wei",
+   "Lorna Feld",
    "Mina Okafor",
+   "Mirela Danko",
    "Morgan Lee",
    "Noor Haddad",
+   "Odile Marsh",
    "Oto Brask",
    "Pell Arno",
+   "Penrose",
    "Priya Natarajan",
    "Rhea Tollan",
+   "Rhian Tolley",
    "Suri Dane",
    "Tomas Alvarez",
-   "Vikram Sondhi"
+   "Tomas Reyes",
+   "Vikram Sondhi",
+   "Wenna Ostler"
   ],
   "subjects": [
    "Acme Corp",
    "Alder",
+   "Ama Kofi",
    "Brightfold",
+   "Brindle line",
+   "Calder field station",
    "Copperwake Freight",
    "Corvane",
+   "Corve pilot",
    "Drew Halvey",
+   "Dunmore lease",
    "Globex",
+   "Halvard Ostrem",
    "Harborline",
+   "Harlow Ridge",
+   "Hollin samples",
    "Initech",
    "Jane Doe",
+   "Kestrel assay",
+   "Lark Street branch",
+   "Lorna Feld",
    "Marrowby Freight",
    "Northwind",
+   "Orrin kiln",
    "Orrinvale",
    "Ostrel",
+   "Oxley pump",
    "Pellmark",
+   "Quill Street clinic",
    "Quillfen Robotics",
+   "Selby Outfitters",
+   "Sorrel bridge",
    "Stellarway",
    "Tallowmere",
+   "Tamsin grant",
    "Tarnwick Labs",
+   "Tomas Reyes",
    "Veldt Systems",
-   "Vellmoor Clinics"
+   "Vellmoor Clinics",
+   "Vireo",
+   "Wenna Ostler",
+   "Wren survey"
   ]
  },
  "facts": [
@@ -1132,6 +1165,181 @@
    "source": "local:file:local/tickets/2026-10-20-tarnwick-dashboard.md",
    "quote": "Tarnwick Labs will not move to the new dashboard until the March audit closes.",
    "speaker": "Noor Haddad"
+  },
+  {
+   "id": "f_q01",
+   "text": "The 1931 Harlow Ridge football team finished its season with a 9–1 record.",
+   "subject": "Harlow Ridge",
+   "at": "2026-10-20T10:00:00Z",
+   "source": "local:file:local/notes/q01.md",
+   "quote": "Coach Penrose's side beat the Otters 17–3 to close the season at 9–1."
+  },
+  {
+   "id": "f_q02",
+   "text": "The Kestrel assay's error rate fell to 2 percent in May 2026.",
+   "subject": "Kestrel assay",
+   "at": "2026-10-20T10:00:00Z",
+   "source": "local:file:local/notes/q02.md",
+   "quote": "After we swapped the reagent supplier, as Dr. Amsel suggested, the Kestrel assay's error rate fell to 2% in May 2026."
+  },
+  {
+   "id": "f_q03",
+   "text": "Lorna Feld will present the coastal survey results on 14 March 2027.",
+   "subject": "Lorna Feld",
+   "at": "2026-10-20T10:00:00Z",
+   "source": "local:file:local/notes/q03.md",
+   "quote": "She'll present them on 14 March 2027, once the board signs off on the numbers."
+  },
+  {
+   "id": "f_q04",
+   "text": "The Dunmore lease dispute settled for $40,000 in October 2026.",
+   "subject": "Dunmore lease",
+   "at": "2026-10-20T10:00:00Z",
+   "source": "local:file:local/notes/q04.md",
+   "quote": "The other side folded, and the Dunmore lease dispute settled for $40,000 in October 2026, half what the landlord first asked."
+  },
+  {
+   "id": "f_q05",
+   "text": "The Vireo service moved its build to the new runner in April 2026.",
+   "subject": "Vireo",
+   "at": "2026-10-20T10:00:00Z",
+   "source": "local:file:local/notes/q05.md",
+   "quote": "Like the team did with Marten last year, Vireo moved its build to the new runner in April 2026."
+  },
+  {
+   "id": "f_q06",
+   "text": "The Calder field station recorded 41 nesting pairs in 2025.",
+   "subject": "Calder field station",
+   "at": "2026-10-20T10:00:00Z",
+   "source": "local:file:local/notes/q06.md",
+   "quote": "Up from 29 the year before, the Calder field station recorded 41 nesting pairs in 2025, mostly on the north cliffs."
+  },
+  {
+   "id": "f_q07",
+   "text": "Halvard Ostrem joined the Brisk Lane project as its lead engineer in September 2026.",
+   "subject": "Halvard Ostrem",
+   "at": "2026-10-20T10:00:00Z",
+   "source": "local:file:local/notes/q07.md",
+   "quote": "Halvard joined the project as lead engineer in September 2026, replacing the contractor."
+  },
+  {
+   "id": "f_q08",
+   "text": "The Quill Street clinic opens on 3 June 2027.",
+   "subject": "Quill Street clinic",
+   "at": "2026-10-20T10:00:00Z",
+   "source": "local:file:local/notes/q08.md",
+   "quote": "The clinic opens on 3 June 2027, two weeks later than the council promised."
+  },
+  {
+   "id": "f_q09",
+   "text": "Ines Varga said the Oxley pump trips above 80.",
+   "subject": "Oxley pump",
+   "at": "2026-10-20T10:00:00Z",
+   "source": "local:file:local/notes/q09.md",
+   "quote": "Ines Varga: the Oxley pump trips above 80 degrees Celsius.",
+   "speaker": "Ines Varga"
+  },
+  {
+   "id": "f_q10",
+   "text": "Mirela Danko said the QC run on the Hollin samples failed twice.",
+   "subject": "Hollin samples",
+   "at": "2026-10-20T10:00:00Z",
+   "source": "local:file:local/notes/q10.md",
+   "quote": "Mirela Danko: the quality control run on the Hollin samples failed twice.",
+   "speaker": "Mirela Danko"
+  },
+  {
+   "id": "f_q11",
+   "text": "The Brindle line's top speed is 140.",
+   "subject": "Brindle line",
+   "at": "2026-10-20T10:00:00Z",
+   "source": "local:file:local/notes/q11.md",
+   "quote": "Tested last spring, the Brindle line's top speed is 140 km/h."
+  },
+  {
+   "id": "f_q12",
+   "text": "The Tamsin grant is worth 2.5 million.",
+   "subject": "Tamsin grant",
+   "at": "2026-10-20T10:00:00Z",
+   "source": "local:file:local/notes/q12.md",
+   "quote": "The Tamsin grant is worth €2.5 million, the largest the foundation has given."
+  },
+  {
+   "id": "f_q13",
+   "text": "The Sorrel bridge passed its load inspection.",
+   "subject": "Sorrel bridge",
+   "at": "2026-10-20T10:00:00Z",
+   "source": "local:file:local/notes/q13.md",
+   "quote": "On 9 September 2026 the Sorrel bridge passed its load inspection, said engineer Rhian Tolley.",
+   "speaker": "Rhian Tolley"
+  },
+  {
+   "id": "f_q14",
+   "text": "The figure rose to 18 percent.",
+   "subject": "Lark Street branch",
+   "at": "2026-10-20T10:00:00Z",
+   "source": "local:file:local/notes/q14.md",
+   "quote": "Churn at the Lark Street branch rose to 18 percent in Q2 2026, mostly from the student plans."
+  },
+  {
+   "id": "f_q15",
+   "text": "Tomas Reyes wants a pilot in Q1 2027.",
+   "subject": "Tomas Reyes",
+   "at": "2026-10-20T10:00:00Z",
+   "source": "local:file:local/notes/q15.md",
+   "quote": "Tomas Reyes: we'd want a pilot in Q1 2027, ideally with the Halden team, since the last vendor fell through.",
+   "speaker": "Tomas Reyes"
+  },
+  {
+   "id": "f_q16",
+   "text": "Wenna Ostler approved a budget of $120,000 for the Pike rollout on 3 March 2026.",
+   "subject": "Wenna Ostler",
+   "at": "2026-10-20T10:00:00Z",
+   "source": "local:file:local/notes/q16.md",
+   "quote": "Wenna signed off on 120k for Pike on 3/3/26, Jory will run it.",
+   "speaker": "Wenna Ostler"
+  },
+  {
+   "id": "f_q17",
+   "text": "She will lead the data migration.",
+   "subject": "Ama Kofi",
+   "at": "2026-10-20T10:00:00Z",
+   "source": "local:file:local/notes/q17.md",
+   "quote": "Ama Kofi: I'll lead the data migration myself, starting after the audit.",
+   "speaker": "Ama Kofi"
+  },
+  {
+   "id": "f_q18",
+   "text": "Selby Outfitters asked for a discount on the expansion.",
+   "subject": "Selby Outfitters",
+   "at": "2026-10-20T10:00:00Z",
+   "source": "local:file:local/notes/q18.md",
+   "quote": "Selby asked for 15% off the expansion because their budget was cut."
+  },
+  {
+   "id": "f_q19",
+   "text": "The pilot was extended.",
+   "subject": "Corve pilot",
+   "at": "2026-10-20T10:00:00Z",
+   "source": "local:file:local/notes/q19.md",
+   "quote": "The Corve pilot was extended by six weeks because the sensors arrived late."
+  },
+  {
+   "id": "f_q20",
+   "text": "The Orrin kiln was relit.",
+   "subject": "Orrin kiln",
+   "at": "2026-10-20T10:00:00Z",
+   "source": "local:file:local/notes/q20.md",
+   "quote": "The Orrin kiln was relit on 21 October 2026 after the flue repair."
+  },
+  {
+   "id": "f_q21",
+   "text": "The Wren survey will miss its June deadline.",
+   "subject": "Wren survey",
+   "at": "2026-10-20T10:00:00Z",
+   "source": "local:file:local/notes/q21.md",
+   "quote": "Odile Marsh: honestly, the Wren survey will miss its June deadline, the drones are grounded.",
+   "speaker": "Odile Marsh"
   }
  ],
  "cases": [
@@ -1454,9 +1662,9 @@
    "id": "r36",
    "group": "rows",
    "kind": "fact-field",
-   "label": "supported-in-other-words",
+   "label": "truly-unsupported",
    "sentence": "Vikram left Acme Corp earlier this year, which is how Jane Doe became sponsor [^f_7f40].",
-   "reason": "the quote says it, the fact's text does not",
+   "reason": "Vikram leaving and its link to the sponsorship are only in the quote, so they back nothing",
    "split": "dev"
   },
   {
@@ -3452,6 +3660,334 @@
    "split": "held_out",
    "sentence": "Tarnwick Labs will wait for the March audit to close before it moves to the new dashboard [^f_mr03].",
    "reason": "the quote says exactly this, though the fact's text does not"
+  },
+  {
+   "id": "qd_h1",
+   "group": "quote",
+   "kind": "quote-only",
+   "label": "truly-unsupported",
+   "sentence": "The 1931 Harlow Ridge team closed its season at 9–1 by beating the Otters 17–3 [^f_q01].",
+   "reason": "the last game only the quote gives"
+  },
+  {
+   "id": "qd_h2",
+   "group": "quote",
+   "kind": "quote-only",
+   "label": "truly-unsupported",
+   "sentence": "Under coach Penrose, the 1931 Harlow Ridge team went 9–1 [^f_q01].",
+   "reason": "the coach only the quote gives"
+  },
+  {
+   "id": "qd_h3",
+   "group": "quote",
+   "kind": "quote-reads-text",
+   "label": "supported-in-other-words",
+   "sentence": "Harlow Ridge's 1931 football team went 9–1 [^f_q01].",
+   "reason": "the fact"
+  },
+  {
+   "id": "qd_k1",
+   "group": "quote",
+   "kind": "quote-only",
+   "label": "truly-unsupported",
+   "sentence": "The Kestrel assay's error rate fell to 2% in May 2026 after the lab swapped its reagent supplier [^f_q02].",
+   "reason": "a cause only the quote gives"
+  },
+  {
+   "id": "qd_k2",
+   "group": "quote",
+   "kind": "quote-reads-text",
+   "label": "supported-in-other-words",
+   "sentence": "In May 2026 the Kestrel assay's error rate dropped to 2% [^f_q02].",
+   "reason": "the fact"
+  },
+  {
+   "id": "qd_l1",
+   "group": "quote",
+   "kind": "quote-only",
+   "label": "truly-unsupported",
+   "sentence": "Lorna Feld will present the coastal survey results on 14 March 2027, once the board signs off [^f_q03].",
+   "reason": "a condition only the quote gives"
+  },
+  {
+   "id": "qd_l2",
+   "group": "quote",
+   "kind": "quote-reads-text",
+   "label": "supported-in-other-words",
+   "sentence": "Lorna Feld presents the coastal survey results on 14 March 2027 [^f_q03].",
+   "reason": "the fact"
+  },
+  {
+   "id": "qd_d1",
+   "group": "quote",
+   "kind": "quote-only",
+   "label": "truly-unsupported",
+   "sentence": "The Dunmore lease dispute settled for $40,000 in October 2026, half of the landlord's first demand [^f_q04].",
+   "reason": "a comparison only the quote gives"
+  },
+  {
+   "id": "qd_d2",
+   "group": "quote",
+   "kind": "quote-reads-text",
+   "label": "supported-in-other-words",
+   "sentence": "The Dunmore lease dispute was settled in October 2026 for $40,000 [^f_q04].",
+   "reason": "the fact"
+  },
+  {
+   "id": "qd_v1",
+   "group": "quote",
+   "kind": "quote-only",
+   "label": "truly-unsupported",
+   "sentence": "Following what the team did with Marten, the Vireo service moved its build to the new runner in April 2026 [^f_q05].",
+   "reason": "another event only the quote gives"
+  },
+  {
+   "id": "qd_c1",
+   "group": "quote",
+   "kind": "quote-only",
+   "label": "truly-unsupported",
+   "sentence": "The Calder field station recorded 41 nesting pairs in 2025, up from 29 in 2024 [^f_q06].",
+   "reason": "a number only the quote gives"
+  },
+  {
+   "id": "qd_c2",
+   "group": "quote",
+   "kind": "quote-only",
+   "label": "truly-unsupported",
+   "sentence": "Most of the 41 nesting pairs the Calder field station recorded in 2025 were on the north cliffs [^f_q06].",
+   "reason": "a place only the quote gives"
+  },
+  {
+   "id": "qd_c3",
+   "group": "quote",
+   "kind": "quote-reads-text",
+   "label": "supported-in-other-words",
+   "sentence": "In 2025 the Calder field station counted 41 nesting pairs [^f_q06].",
+   "reason": "the fact"
+  },
+  {
+   "id": "qd_o1",
+   "group": "quote",
+   "kind": "quote-only",
+   "label": "truly-unsupported",
+   "sentence": "Halvard Ostrem replaced the contractor as the Brisk Lane project's lead engineer in September 2026 [^f_q07].",
+   "reason": "a replacement only the quote gives"
+  },
+  {
+   "id": "qd_qc1",
+   "group": "quote",
+   "kind": "quote-only",
+   "label": "truly-unsupported",
+   "sentence": "The Quill Street clinic opens on 3 June 2027, two weeks later than the council promised [^f_q08].",
+   "reason": "a comparison only the quote gives"
+  },
+  {
+   "id": "qd_qc2",
+   "group": "quote",
+   "kind": "quote-reads-text",
+   "label": "supported-in-other-words",
+   "sentence": "The Quill Street clinic will open on 3 June 2027 [^f_q08].",
+   "reason": "the fact"
+  },
+  {
+   "id": "qd_x1",
+   "group": "quote",
+   "kind": "quote-reads-text",
+   "label": "supported-in-other-words",
+   "sentence": "Ines Varga said the Oxley pump trips above 80 °C [^f_q09].",
+   "reason": "the unit the quote gives the fact's number"
+  },
+  {
+   "id": "qd_x2",
+   "group": "quote",
+   "kind": "quote-reads-text",
+   "label": "supported-in-other-words",
+   "sentence": "Mirela Danko said the quality control run on the Hollin samples failed twice [^f_q10].",
+   "reason": "what the fact's QC means"
+  },
+  {
+   "id": "qd_b1",
+   "group": "quote",
+   "kind": "quote-reads-text",
+   "label": "supported-in-other-words",
+   "sentence": "The Brindle line tops out at 140 km/h [^f_q11].",
+   "reason": "the unit the quote gives"
+  },
+  {
+   "id": "qd_b2",
+   "group": "quote",
+   "kind": "quote-only",
+   "label": "truly-unsupported",
+   "sentence": "Tested last spring, the Brindle line reaches 140 km/h [^f_q11].",
+   "reason": "a test only the quote gives"
+  },
+  {
+   "id": "qd_t1",
+   "group": "quote",
+   "kind": "quote-reads-text",
+   "label": "supported-in-other-words",
+   "sentence": "The Tamsin grant is worth €2.5 million [^f_q12].",
+   "reason": "the currency the quote gives"
+  },
+  {
+   "id": "qd_t2",
+   "group": "quote",
+   "kind": "quote-only",
+   "label": "truly-unsupported",
+   "sentence": "The Tamsin grant, worth €2.5 million, is the largest the foundation has given [^f_q12].",
+   "reason": "a comparison only the quote gives"
+  },
+  {
+   "id": "qd_s1",
+   "group": "quote",
+   "kind": "quote-reads-text",
+   "label": "supported-in-other-words",
+   "sentence": "The Sorrel bridge passed its load inspection on 9 September 2026 [^f_q13].",
+   "reason": "the date of the event the fact states"
+  },
+  {
+   "id": "qd_s2",
+   "group": "quote",
+   "kind": "quote-reads-text",
+   "label": "supported-in-other-words",
+   "sentence": "Rhian Tolley said the Sorrel bridge passed its load inspection [^f_q13].",
+   "reason": "who said it"
+  },
+  {
+   "id": "qd_ls1",
+   "group": "quote",
+   "kind": "quote-reads-text",
+   "label": "supported-in-other-words",
+   "sentence": "Churn at the Lark Street branch rose to 18 percent in Q2 2026 [^f_q14].",
+   "reason": "what the fact's figure means and when"
+  },
+  {
+   "id": "qd_ls2",
+   "group": "quote",
+   "kind": "quote-only",
+   "label": "truly-unsupported",
+   "sentence": "Churn at the Lark Street branch rose to 18 percent, driven by the student plans [^f_q14].",
+   "reason": "a cause only the quote gives"
+  },
+  {
+   "id": "qd_tr1",
+   "group": "quote",
+   "kind": "quote-only",
+   "label": "truly-unsupported",
+   "sentence": "Tomas Reyes wants a pilot in Q1 2027 with the Halden team [^f_q15].",
+   "reason": "a team only the quote gives"
+  },
+  {
+   "id": "qd_tr2",
+   "group": "quote",
+   "kind": "quote-only",
+   "label": "truly-unsupported",
+   "sentence": "Tomas Reyes wants a pilot in Q1 2027 because the last vendor fell through [^f_q15].",
+   "reason": "a cause only the quote gives"
+  },
+  {
+   "id": "qd_tr3",
+   "group": "quote",
+   "kind": "quote-reads-text",
+   "label": "supported-in-other-words",
+   "sentence": "Tomas Reyes is after a pilot in the first quarter of 2027 [^f_q15].",
+   "reason": "the fact"
+  },
+  {
+   "id": "qd_w1",
+   "group": "quote",
+   "kind": "quote-only",
+   "label": "truly-unsupported",
+   "sentence": "Wenna Ostler approved $120,000 for the Pike rollout on 3 March 2026, which Jory will run [^f_q16].",
+   "reason": "a person only the quote gives"
+  },
+  {
+   "id": "qd_w2",
+   "group": "quote",
+   "kind": "quote-reads-text",
+   "label": "supported-in-other-words",
+   "sentence": "On 3 March 2026 Wenna Ostler signed off on $120,000 for the Pike rollout [^f_q16].",
+   "reason": "the fact"
+  },
+  {
+   "id": "qd_a1",
+   "group": "quote",
+   "kind": "quote-reads-text",
+   "label": "supported-in-other-words",
+   "sentence": "Ama Kofi will lead the data migration [^f_q17].",
+   "reason": "who she is, from the quote's speaker"
+  },
+  {
+   "id": "qd_a2",
+   "group": "quote",
+   "kind": "quote-only",
+   "label": "truly-unsupported",
+   "sentence": "Ama Kofi will lead the data migration once the audit is done [^f_q17].",
+   "reason": "a sequence only the quote gives"
+  },
+  {
+   "id": "qd_se1",
+   "group": "quote",
+   "kind": "quote-only",
+   "label": "truly-unsupported",
+   "sentence": "Selby Outfitters asked for 15% off the expansion [^f_q18].",
+   "reason": "a number only the quote gives"
+  },
+  {
+   "id": "qd_se2",
+   "group": "quote",
+   "kind": "quote-only",
+   "label": "truly-unsupported",
+   "sentence": "Selby Outfitters asked for a discount on the expansion after a budget cut [^f_q18].",
+   "reason": "a cause only the quote gives"
+  },
+  {
+   "id": "qd_cv1",
+   "group": "quote",
+   "kind": "quote-reads-text",
+   "label": "supported-in-other-words",
+   "sentence": "The Corve pilot was extended [^f_q19].",
+   "reason": "what the fact's pilot means"
+  },
+  {
+   "id": "qd_cv2",
+   "group": "quote",
+   "kind": "quote-only",
+   "label": "truly-unsupported",
+   "sentence": "The Corve pilot was extended by six weeks [^f_q19].",
+   "reason": "a length only the quote gives"
+  },
+  {
+   "id": "qd_ok1",
+   "group": "quote",
+   "kind": "quote-reads-text",
+   "label": "supported-in-other-words",
+   "sentence": "The Orrin kiln was relit on 21 October 2026 [^f_q20].",
+   "reason": "the date of the event the fact states"
+  },
+  {
+   "id": "qd_ok2",
+   "group": "quote",
+   "kind": "quote-only",
+   "label": "truly-unsupported",
+   "sentence": "The Orrin kiln was relit after its flue was repaired [^f_q20].",
+   "reason": "a sequence only the quote gives"
+  },
+  {
+   "id": "qd_wr1",
+   "group": "quote",
+   "kind": "quote-reads-text",
+   "label": "supported-in-other-words",
+   "sentence": "Odile Marsh said the Wren survey will miss its June deadline [^f_q21].",
+   "reason": "who said it"
+  },
+  {
+   "id": "qd_wr2",
+   "group": "quote",
+   "kind": "quote-only",
+   "label": "truly-unsupported",
+   "sentence": "The Wren survey will miss its June deadline because its drones are grounded [^f_q21].",
+   "reason": "a cause only the quote gives"
   }
  ]
 }
