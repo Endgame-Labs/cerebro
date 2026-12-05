@@ -209,7 +209,7 @@ def test_a_facts_query_that_matches_nothing_names_the_filters_that_left_none(tmp
     assert [reply.structured_content["warnings"] for reply in replies] == [
         ["no fact matches classes: decision"], ["no fact matches about: projects/vega"],
         ["no fact matches about: projects/apollo, window: next_7_days"], ["no fact has a field dew: check its name"],
-        ["no fact matches since: last_7_days"], ["no fact matches latest: false, about: projects/vega"]]
+        ["no fact matches since: last_7_days"], ["no fact matches about: projects/vega"]]
     assert workspace.query(YOU, "facts", {"about": ["projects/vega", "projects/orion"]}).warnings == [
         "no fact matches about: projects/vega, projects/orion"]
     (tmp_path / "bare").mkdir()

@@ -1074,8 +1074,9 @@ class StoreLookup(Lookup):
         if not found:
             warnings += [f"no fact has a field {k}: check its name" for k in rest
                          if k != "window" and k not in FACT_FIELDS and k not in passed]
-        if not found and not warnings:
-            warnings.append(_filters_left_none("fact", filters) if filters else "this workspace has no current fact")
+        if not found and not warnings:  # an evidence line always says latest, so it is named in no cause
+            said = {k: v for k, v in filters.items() if k != "latest"}
+            warnings.append(_filters_left_none("fact", said) if said else "this workspace has no current fact")
         return found, warnings
 
     def _side_warning(self, side: str) -> list[str]:
