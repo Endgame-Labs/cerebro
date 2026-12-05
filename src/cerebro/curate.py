@@ -300,21 +300,35 @@ def turned_down(store: Store, extraction: Extraction | None, kind: str, target: 
         return ""
     named = list(named)
     act = KEEP if kind == "article.merge" and payload.get("distinct") else kind
+    moved = redirects(store)
+    thing = _thing(moved, act, target, payload)
+    if any(_alike(_thing(moved, _act(q), q.target, q.payload), thing) for q in named):
+        return ""
+    latest = _undone(store, extraction, act, thing, named)
+    if latest is None and act == "article.merge":  # a merge folds its second article away, as an archive does
+        latest = _undone(store, extraction, "article.archive", frozenset({follow(str(payload["with"]), moved)}), named)
+    if latest is None:
+        return ""
+    asks = "" if not named else (f". The request this act carries out, {', '.join(q.id for q in named)}, stays "
+                                 f"accepted until then, or until a caller asks for {' and '.join(sorted(thing))} itself")
+    return _refusal(store, latest, act) + asks
+
+
+def _undone(store: Store, extraction: Extraction | None, act: str, thing: frozenset[str],
+            named: list[Proposal]) -> Proposal | None:
+    """The caller's latest word on the act and its opposite for `thing`, when the act would undo it and nothing new
+    has arrived since, or None."""
+    kind = "article.merge" if act == KEEP else act
     rows = [replace(p, target=str(p.applied.get("article") or p.target))  # a yes carried out is of the article it landed on
             for p in proposals(store) if p.decided_by is not None and p.decided_by.kind == "person"
             and p.status in ("accepted", "rejected") and p.kind in (kind, OPPOSITE[kind])
             and all(p.id != q.id for q in named)]
     moved = redirects(store)
-    thing = _thing(moved, act, target, payload)
-    if any(_alike(_thing(moved, _act(q), q.target, q.payload), thing) for q in named):
-        return ""
     latest = _latest(p for p in rows if _alike(_thing(moved, _act(p), p.target, p.payload), thing))
     if latest is None or not _undoes(act, latest) or _news(store, extraction, sorted(thing), latest.payload,
                                                            _when(latest)):
-        return ""
-    asks = "" if not named else (f". The request this act carries out, {', '.join(q.id for q in named)}, stays "
-                                 f"accepted until then, or until a caller asks for {' and '.join(sorted(thing))} itself")
-    return _refusal(store, latest, act) + asks
+        return None
+    return latest
 
 
 def _refusal(store: Store, p: Proposal, act: str) -> str:
@@ -331,7 +345,8 @@ def _refusal(store: Store, p: Proposal, act: str) -> str:
     did = {"article.admit": f"admitted {p.target}", "article.archive": f"archived {p.target}",
            "article.merge": f"merged {pair}", KEEP: f"kept {pair} apart", "article.split": f"split {pair}"}[_act(p)]
     undo = {"article.admit": "an admit of it", "article.archive": "an archive of it",
-            "article.merge": "a merge of them", "article.split": "a split of them"}[act]
+            "article.merge": "a merge of it" if _act(p) == "article.admit" else "a merge of them",
+            "article.split": "a split of them"}[act]
     return f"a caller {did} in {p.id}{why}: {undo} is not done until a new fact or record about it arrives"
 
 

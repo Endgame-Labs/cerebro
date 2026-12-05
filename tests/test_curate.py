@@ -22,7 +22,7 @@ from cerebro.evidence import gather, render
 from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore, ScriptedRun
 from cerebro.identity import redirects
 from cerebro.lookup import StoreLookup
-from cerebro.records import TOLD, Decision, Proposal, _slug, decide, proposals, propose, tell
+from cerebro.records import TOLD, Decision, Proposal, decide, proposals, propose, tell
 from cerebro.review import held_lines
 from cerebro.runner import collection_order
 from cerebro.tree import Group, Row, tree
@@ -472,17 +472,6 @@ def test_a_curator_does_not_undo_what_a_caller_decided_until_something_new_arriv
     dated(store, layer, "things/alder", hour(4))
     assert "is split, into things/alder-works" in run(store, split, at=hour(5), layer=layer)[0]
 
-    # two that land: a merge of two articles a caller made
-    store = MemoryStore()
-    for name, key in (("Alder", "a-1"), ("Alder Works", "w-1")):
-        made = told(store, "article.admit", f"things/{name.lower().replace(' ', '-')}", name, hour(0))
-        run(store, ("admit", {"article": f"things/{_slug(name)}",
-                              "frontmatter": {"title": name, "identity": {"code": [key]}},
-                              "reason": "asked", "proposals": [made]}),
-            at=hour(0))
-    assert "merged" in run(store, ("merge", {"article": "things/alder", "other": "things/alder-works",
-                                             "reason": "one maker"}), at=hour(1))[0]
-
     # an admit carrying out an ask is checked on the article it lands on, but for the ask's own path
     store = MemoryStore()
     run(store, TWO[0], at=hour(0))
@@ -511,6 +500,28 @@ def test_a_curator_does_not_undo_what_a_caller_decided_until_something_new_arriv
                                           "curator carries it out on its next run")]
         assert "things/curator" in workspace.run_once().due
         assert "things/curator" not in workspace.run_once().due
+
+
+def test_a_curators_merge_that_folds_away_what_a_caller_admitted_waits_for_something_new(tmp_path: Path) -> None:
+    agent, layer, store = things(tmp_path, admit=True, merge=True), FakeExtraction(), MemoryStore()
+    curate(store, agent, [TWO[0]], tmp_path, at=hour(0))
+    asked = told(store, "article.admit", "things/alder-works", "keep Alder Works", hour(0))
+    curate(store, agent, [(TWO[1][0], {**TWO[1][1], "proposals": [asked]})], tmp_path, at=hour(0))
+    fold = ("merge", {"article": "things/alder", "other": "things/alder-works", "reason": "one maker"})
+    dated(store, layer, "things/alder-works", hour(-1))  # a note older than the admit is nothing new
+    assert said(curate(store, agent, [fold], tmp_path, at=hour(1), extraction=layer)) == [refusal(
+        f"a caller admitted things/alder-works in {asked}: keep Alder Works: a merge of it is not done until a new "
+        "fact or record about it arrives")]
+    assert store.article("things/alder-works").identity.keys == {"code": ["w-1"]}
+    dated(store, layer, "things/alder-works", hour(2))
+    assert "merged" in said(curate(store, agent, [fold], tmp_path, at=hour(3), extraction=layer))[0]
+
+    # a merge that folds the curator's own article into the caller's lands
+    store = MemoryStore()
+    curate(store, agent, [TWO[0], (TWO[1][0], {**TWO[1][1], "proposals": [told(
+        store, "article.admit", "things/alder-works", "keep Alder Works", hour(0))]})], tmp_path, at=hour(0))
+    assert "merged" in said(curate(store, agent, [("merge", {
+        "article": "things/alder-works", "other": "things/alder", "reason": "one maker"})], tmp_path, at=hour(1)))[0]
 
 
 def test_what_a_caller_archived_or_turned_down_waits_for_a_fact_on_its_keys_said_after_the_decision(
