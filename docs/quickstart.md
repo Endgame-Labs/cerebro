@@ -61,6 +61,8 @@ kept     fireworks in the workspace's secrets store
 kept     typesafe in the workspace's secrets store
 ```
 
+The keys go in your system keychain, or in a file only you can read under `~/.config/cerebro/secrets/` when no keychain works. [Keys and logins](workspace.md#keys-and-logins) says more.
+
 ## 4. Drop in a note
 
 The workspace reads every `.md` file under `local/`. Lines at the top give the note a date and say what it's about.
@@ -133,6 +135,13 @@ Done: 1 written.
 ```
 
 Run it again and nothing happens, because nothing changed. You pay for a model call only when there's something new to write.
+
+You admitted Atlas yourself, so it landed at once. When a curator proposes an article instead, the proposal waits for you, and the run's last lines say so. Run `cerebro review` to accept or reject what waits. Here nothing does:
+
+```text
+$ cerebro review
+Nothing is awaiting review.
+```
 
 ## 7. Read the article
 
