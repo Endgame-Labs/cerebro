@@ -942,6 +942,16 @@ def test_at_a_terminal_a_labelled_line_wraps_at_its_spaces_under_its_words_its_c
     assert capsys.readouterr().out == LONG + "\n"
 
 
+def test_at_a_terminal_a_path_a_labelled_line_names_stays_whole_on_its_row(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import os
+
+    monkeypatch.setattr(cli, "_terminal_out", lambda: True)
+    monkeypatch.setattr("shutil.get_terminal_size", lambda *a, **k: os.terminal_size((40, 24)))
+    cli._echo("kept     2 secrets in /Users/ada/My Drive/secrets.json")
+    assert capsys.readouterr().out.splitlines() == ["kept     2 secrets in", "         /Users/ada/My Drive/secrets.json"]
+
+
 def test_off_a_terminal_a_labelled_line_stays_one_line(monkeypatch: pytest.MonkeyPatch,
                                                        capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(cli, "_terminal_out", lambda: False)

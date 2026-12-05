@@ -246,11 +246,15 @@ def _echo(message: Any = "", err: bool = False, cap: int | None = LINE_CAP) -> N
         click.echo(accent_commands(lambda command: st.paint("key", command), said), err=err)
         return
     lead, words = said[:label.end()], said[label.end():]
-    for start, end in reversed(commands_at(words)):  # a command is never broken across rows, as code is not
+    whole = [*commands_at(words), *((m.start(), m.end()) for m in _PATH.finditer(words))]
+    for start, end in sorted(whole, reverse=True):  # a command or a path is never broken across rows, as code is not
         words = words[:start] + words[start:end].replace(" ", "\x00") + words[end:]
     rows = [row.replace("\x00", " ") for row in fold(words, shutil.get_terminal_size().columns - 1 - len(lead))]
     for n, row in enumerate(rows):
         click.echo((" " * len(lead) if n else lead) + accent_commands(lambda c: st.paint("key", c), row), err=err)
+
+
+_PATH = re.compile(r"(?:(?<=\s)|^)~?/[^\n]*?(?=, |: | \(|$)")  # a path a line names, which may hold spaces
 
 
 def _said_before_a_wait(line: str) -> None:
@@ -1619,12 +1623,12 @@ def review_command(root: Path | None, accept: tuple[str, ...], reject: tuple[str
             return str(click.prompt(text, default="", show_default=False))
 
         printer = _drawing(bool(click.get_current_context().meta.get(PLAIN)))
-        aside = workspace.masked(first_run.set_aside(workspace))
         if printer is not None and _review_screen(workspace, printer):
-            _print_set_aside(aside)
+            _print_set_aside(workspace.masked(first_run.set_aside(workspace)))  # as the review left its list
             return
         walked = reviewing.walk(workspace, YOU, ask=ask if _asking() else None, say=_echo)
         held = reviewing.held_lines(workspace)
+        aside = workspace.masked(first_run.set_aside(workspace))
     _echo(reviewing.summary(walked))
     for line in held:
         _echo(f"waiting   {line}")

@@ -681,3 +681,28 @@ def test_status_and_review_end_with_what_the_curators_set_aside_while_their_list
     out = said()
     assert all("[-] Set aside 2 potential articles\n    calls: 2\n      2  older calls\n" in each for each in out[:2])
     assert "set_aside" not in json.loads(out[2])
+
+
+def test_a_review_that_decides_the_list_ends_with_no_set_aside_block(tmp_path: Path,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    from click.testing import CliRunner
+
+    from cerebro import cli, first_run
+    from cerebro.app import Cerebro
+
+    root = tmp_path / "w"
+    assert CliRunner().invoke(cli.main, ["init", str(root), "--template", "gtm", "--extraction-daily-usd", "1",
+                                         "--timezone", "UTC"]).exit_code == 0
+    with Cerebro(root, trusted=True) as workspace:
+        workspace.store.set_state(KEY, {"status": "done", "lists": {"calls/curator": {"left_out": [[2, "older calls"]]}}})
+    waiting = [["p_1"]]
+    monkeypatch.setattr(first_run, "first_list", lambda workspace, agent: waiting[0])
+
+    def walk(*args: object, **kwargs: object) -> list[object]:
+        waiting[0] = []  # the review decides the whole list
+        return []
+
+    monkeypatch.setattr(cli.reviewing, "walk", walk)
+    monkeypatch.setattr(cli.reviewing, "summary", lambda walked: "reviewed  every proposal")
+    said = CliRunner().invoke(cli.main, ["review", "--workspace", str(root)]).output
+    assert "reviewed  every proposal" in said and "Set aside" not in said, said
