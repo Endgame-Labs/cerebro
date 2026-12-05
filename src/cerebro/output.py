@@ -437,6 +437,17 @@ def _commands(st: Styles, s: str) -> str:
 # ---- the printer ---------------------------------------------------------------------------------------------------
 
 
+SYNC_ON, SYNC_OFF = "\x1b[?2026h", "\x1b[?2026l"  # a terminal shows what is written between them at once
+FRAME: list[Callable[[Sequence[str]], None]] = []  # ends the frame open on a screen apart, as `connect_screen.Apart`
+
+
+def end_frame(lines: Sequence[str] = ()) -> None:
+    """End the frame open on a screen apart, if one is, before a view or a live step draws: `lines` are the view's
+    first frame, drawn in its place."""
+    if FRAME:
+        FRAME[0](lines)
+
+
 @dataclass
 class _State:
     next: str = ""
@@ -709,6 +720,7 @@ class Printer:
         step = Step(self, label, "  " * level)
         if not self.styled_out:
             return step
+        end_frame()
         with self._lock:
             unlive = self._unlive()
             self._steps = [*self._steps, step] if along else [step]

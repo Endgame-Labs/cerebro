@@ -37,7 +37,7 @@ from textual.theme import Theme
 from textual.widget import Widget
 
 from cerebro.errors import CerebroError
-from cerebro.output import Printer, Styles, cut, is_terminal, visible_width
+from cerebro.output import FRAME, Printer, Styles, cut, end_frame, is_terminal, visible_width
 
 __all__ = [
     "DETAIL_INDENT",
@@ -908,6 +908,7 @@ class _KeysView[T](Widget, can_focus=True):
     _KeysView { height: auto; }
     """
     BINDINGS: ClassVar[list[BindingType]] = _KEYS
+    KEEP = True  # on a screen apart its last frame stays when it ends, for the next frame to draw over
 
     def __init__(self, model: Any, styles: Styles | None = None, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -1016,6 +1017,7 @@ class FieldView(_KeysView[str], inherit_bindings=False):
 
     DEFAULT_CSS = "FieldView { height: auto; }"
     BINDINGS: ClassVar[list[BindingType]] = []  # every key is read in order in on_key: a binding would jump the queue
+    KEEP = False  # its line is written again with the answer once it ends
     _KEYS: ClassVar[dict[str, str]] = {"enter": "enter", "ctrl+j": "enter", "ctrl+m": "enter", "escape": "back",
                                        "ctrl+c": "cancel", "backspace": "erase", "ctrl+h": "erase", "ctrl+u": "kill"}
 
@@ -1127,6 +1129,28 @@ class _Reading:
         return data
 
 
+def _unechoed() -> list[Any] | None:
+    """Stdin's terminal with no echo and no line editing until the view reads its keys raw, and its modes as they
+    were; None off a terminal."""
+    try:
+        import termios
+
+        modes = termios.tcgetattr(sys.stdin.fileno())
+        quiet = list(modes)
+        quiet[3] &= ~(termios.ECHO | termios.ICANON)
+        termios.tcsetattr(sys.stdin.fileno(), termios.TCSANOW, quiet)
+    except (ImportError, OSError, ValueError, AttributeError):
+        return None
+    return modes
+
+
+def _restored(modes: list[Any]) -> None:
+    with contextlib.suppress(ImportError, OSError, ValueError, AttributeError):
+        import termios
+
+        termios.tcsetattr(sys.stdin.fileno(), termios.TCSANOW, modes)
+
+
 class _InlineApp[T](App[T]):
     """An app that hosts one view inline, under the prompt, on the terminal's own colors."""
 
@@ -1185,6 +1209,12 @@ class _InlineApp[T](App[T]):
 
         driver_class.write = write  # type: ignore[method-assign]
 
+        typed = _unechoed() if FRAME else None  # a key typed at the frame drawn before the view reads keys stays unseen
+        if FRAME:  # on a screen apart, the view's first frame ends the one open, drawn over it in place
+            import shutil
+
+            end_frame(self.view._render_lines(*shutil.get_terminal_size(), True))
+            kwargs["inline_no_clear"] = kwargs.get("inline_no_clear") or self.view.KEEP
         kept = {}
         with contextlib.suppress(ValueError):  # not the main thread, where no signal comes
             for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
@@ -1196,6 +1226,8 @@ class _InlineApp[T](App[T]):
             linux_inline_driver.os = os  # type: ignore[attr-defined]
             for sig, handler in kept.items():
                 signal.signal(sig, handler)
+            if typed is not None:
+                _restored(typed)
         if caught:
             raise SystemExit({signal.SIGTERM: 130, signal.SIGHUP: 129}.get(caught[0], 128 + caught[0]))
         if self.return_code and self._exception is not None:

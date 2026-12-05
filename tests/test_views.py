@@ -415,6 +415,9 @@ class Drawn:
     def _count(self, line: str) -> None:
         pass
 
+    def _said(self, write: object, line: str) -> None:
+        write(line)  # type: ignore[operator]
+
     def echo(self, line: str) -> None:
         self.out.write(line + "\n")
 
@@ -459,8 +462,8 @@ def test_init_at_a_terminal_takes_its_questions_off_the_screen_draws_each_step_a
         tmp_path: Path) -> None:
     """The whole walk on a pseudo-terminal, every step passed over with Escape, an Enter typed ahead at the last
     question answering nothing: each question is asked on its line,
-    then taken off the screen where its summary takes its place; each step's lobby draws on the alternate screen and
-    is gone once it ends; the main screen ends with the summaries alone."""
+    then taken off the screen where its summary takes its place; the steps' lobbies draw on one alternate screen,
+    each frame over the last, gone once the last ends; the main screen ends with the summaries alone."""
     import os
 
     from test_output import on_a_pty
@@ -486,6 +489,9 @@ def test_init_at_a_terminal_takes_its_questions_off_the_screen_draws_each_step_a
     for title in ("Model provider", "Add keys for", "Pick one to connect", "MCP clients"):
         at = text.find(title)
         assert text.rfind("\x1b[?1049h", 0, at) > text.rfind("\x1b[?1049l", 0, at), title  # drawn apart
+    first = text.find("Model provider")
+    back = text.find("\x1b[?1049l", first)  # one screen apart for every step, each frame drawn over the last
+    assert first < text.find("MCP clients", first) < back and "\x1b[2J" not in text[first:back]
     end = strip_escapes(re.sub(r"\x1b\[\?1049h.*?\x1b\[\?1049l", "", text[created:], flags=re.DOTALL))  # main screen
     for line in ("Model selection", "✗ No model keys set", "✓ Connected 1 source: Local files",
                  "✗ No MCP clients installed", "Done with warnings."):

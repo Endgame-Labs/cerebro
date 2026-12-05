@@ -98,8 +98,6 @@ Choose a provider and model for each task.
 
 ↑↓ move   ⏎ select   esc done
 
-
-Model selection
 -- Model keys --
 
 Model keys
@@ -234,6 +232,11 @@ MCP clients
 
 ↑↓ move   ⏎ select   esc done
 
+
+Model selection
+       Extraction: Fireworks glm-5p3-flash
+  [ok] Decision: Typesafe jev-1.13.0
+       Compilation: Claude API claude-sonnet-5-5
 
 Ready to compile an initial set of articles
 Preview your workspace setup by compiling a small set of articles from a limited read of configured

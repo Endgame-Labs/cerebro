@@ -98,8 +98,6 @@ Time zone [Europe/Berlin]:
 
 [38;2;0;75;162m↑↓[0m[38;2;88;114;146m move[0m   [38;2;0;75;162m⏎[0m[38;2;88;114;146m select[0m   [38;2;0;75;162mesc[0m[38;2;88;114;146m done[0m
 
-
-[1mModel selection[0m
 -- Model keys --
 
 [1mModel keys[0m
@@ -234,6 +232,11 @@ Anthropic API key:
 
 [38;2;0;75;162m↑↓[0m[38;2;88;114;146m move[0m   [38;2;0;75;162m⏎[0m[38;2;88;114;146m select[0m   [38;2;0;75;162mesc[0m[38;2;88;114;146m done[0m
 
+
+[1mModel selection[0m
+    Extraction: Fireworks glm-5p3-flash
+  [38;2;4;120;87m✓[0m Decision: Typesafe jev-1.13.0
+    Compilation: Claude API claude-sonnet-5-5
 
 Ready to compile an initial set of articles
 [38;2;88;114;146mPreview your workspace setup by compiling a small set of articles from a limited read of configured[0m

@@ -168,6 +168,13 @@ class TerminalScreen:
         self.drawn = printer is not None and printer.styled_out and printer.styled_err
         self.alt = Apart(printer if self.drawn else None)  # a step's lobby and views, drawn apart
         self.rows = 0  # the rows the questions asked so far take, which `erase` takes away
+        self.held: list[tuple[Callable[[str], None], str]] | None = None  # lines said apart, for the main screen
+
+    def _said(self, write: Callable[[str], None], line: str) -> None:
+        if self.held is None:
+            write(line)
+        else:
+            self.held.append((write, line))
 
     def menu(self, menu: MenuList, cursor: int = 0) -> int | None:
         from .checklist import MENU_DONE, choose
@@ -179,18 +186,27 @@ class TerminalScreen:
 
     @contextmanager
     def step_apart(self) -> Iterator[None]:
-        """A step's lobby and its views on the alternate screen, and the main screen as it was
-        once the step ends, by any way out; its summary then follows on the main screen. Nothing of it where
-        the terminal does not draw."""
+        """The steps' lobbies and views on one alternate screen, a step inside it on the same, and the main screen as
+        it was once it ends, by any way out; what the steps said for the main screen then follows there. Nothing of
+        it where the terminal does not draw."""
+        if self.held is not None:
+            if not self.alt.on:  # a view too tall for the screen apart left it
+                self.alt.take()
+            yield
+            return
         if _modes() is not None:  # a key typed ahead at the questions before answers no screen of the step unseen
             import termios
 
             termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+        self.held = []
         try:
             self.alt.take()
             yield
         finally:
             self.alt.leave()
+            held, self.held = self.held, None
+            for write, line in held:
+                write(line)
 
     def _count(self, line: str) -> None:
         import shutil
@@ -218,12 +234,12 @@ class TerminalScreen:
         assert p is not None
         from .output import fold
 
-        p.line("")
+        self._said(p.line, "")
         for row in fold(p.mark(mark) + " " + line, p.width(), "  "):
-            p.line(row)
+            self._said(p.line, row)
         if hint:
             for row in fold("  " + _muted_commands(p, hint), p.width(), "  "):
-                p.line(row)
+                self._said(p.line, row)
 
     def muted(self, line: str) -> None:
         """A muted line on its own after a blank line, such as why the first run waits."""
@@ -231,9 +247,9 @@ class TerminalScreen:
 
         p = self.printer
         assert p is not None
-        p.line("")
+        self._said(p.line, "")
         for row in fold(_muted_commands(p, line), p.width()):
-            p.line(row)
+            self._said(p.line, row)
 
     def text(self, prompt: str, default: str = "", hidden: bool = False, source: str = "") -> str | None:
         """The line typed, or the default for an empty one; None when input ends with nothing typed. Text typed
@@ -337,7 +353,7 @@ class TerminalScreen:
 
         @contextmanager
         def screen() -> Any:
-            if self.alt.on:  # the lobby is apart already: the view draws from the top of its screen, cleared
+            if self.alt.on:  # the lobby is apart already: the view draws over it from the top of its screen
                 self.alt.take()
                 with held_terminal():
                     yield
@@ -347,7 +363,7 @@ class TerminalScreen:
                 return
             try:
                 with held_terminal():
-                    printer.err.write("\x1b[?1049h\x1b[H\x1b[2J")
+                    printer.err.write("\x1b[?1049h")
                     printer.err.flush()
                     yield
             finally:
@@ -366,7 +382,7 @@ class TerminalScreen:
 
     def say(self, line: str) -> None:
         self._count(line)
-        self.echo(line)
+        self._said(self.echo, line)
 
     def styled(self, line: str, indent: str = "") -> None:
         """A line the walk drew itself, its styles kept: the printer's own, never the echo, which shows a control
@@ -376,11 +392,11 @@ class TerminalScreen:
 
         if self.printer is None:
             self._count(line)
-            self.echo(line)
+            self._said(self.echo, line)
             return
         for row in fold(line, self.printer.width(), indent):
             self._count(row)
-            self.printer.line(row)
+            self._said(self.printer.line, row)
 
 
 def _muted_commands(p: Printer, line: str) -> str:
@@ -568,6 +584,7 @@ def clients_menu(rows: Sequence[tuple[str, str, str]], status: Sequence[str] = (
 
 
 INSTALLED, NOT_INSTALLED = "installed", "not installed"
+WRITING = "Adding the MCP client to {app}…"  # said under a client's view while it is written
 WRITE, UPDATE, REPLACE, SHOW = "Install for me", "Update it", "Replace it", "Let me do it"
 
 
@@ -705,10 +722,13 @@ class Walk:
     next: str = ""
 
     def all(self) -> tuple[list[str], str]:
-        """Every step in turn, then what still waits and what to run next."""
-        steps = [self.models, self.keys, self.sources, self.clients, self.run]
-        for step in steps if self.new else [self.you, self.domains, *steps]:
+        """Every step in turn, those that draw on one screen apart, then what still waits and what to run next."""
+        for step in [] if self.new else [self.you, self.domains]:
             step()
+        with self._apart():
+            for step in (self.models, self.keys, self.sources, self.clients):
+                step()
+        self.run()
         return self.checks, self.next
 
     def _asking(self) -> bool:
@@ -764,7 +784,7 @@ class Walk:
         return read_models(data if isinstance(data, dict) else {})
 
     def _drawn(self) -> bool:
-        """Whether the walk draws: each step's lobby apart and its summary on the main screen."""
+        """Whether the walk draws: the steps' lobbies apart and their summaries on the main screen."""
         return bool(getattr(self.screen, "drawn", False))
 
     @contextmanager
@@ -811,8 +831,8 @@ class Walk:
             self.screen.styled(p.bold("Model selection"))  # type: ignore[attr-defined]
             ready, done = self._taking(specs, plans), p.mark(Mark.DONE)
             for job in JOBS:
-                p.line(f"  {done if specs[job].provider in ready else ' ' * visible_width(done)} "
-                       f"{ACTIVITIES[job][0]}: {_shown(specs[job])}")
+                self.screen.styled(f"  {done if specs[job].provider in ready else ' ' * visible_width(done)} "  # type: ignore[attr-defined]
+                                   f"{ACTIVITIES[job][0]}: {_shown(specs[job])}")
             return
         self.screen.say("models    " + "; ".join(f"{job} {_named(spec)}" for job, spec in specs.items()))
 
@@ -1061,6 +1081,8 @@ class Walk:
                         break
                 if how is None or choices[how] == SHOW:
                     continue
+                if printer is not None and hasattr(self.screen, "note"):  # the view stays while its client is written
+                    self.screen.note(WRITING.format(app=client.app))
                 try:
                     mcp_clients.write(client, entry, self.run_tool, replace=choices[how] == REPLACE)
                 except mcp_clients.ClientError as error:

@@ -732,7 +732,8 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
             first_run.begin(workspace, days)
         ctx.invoke(serve, root=target, once=True, port=None, host=None, allowed=(), under_init=True)
 
-    checks, then = guided.Walk(target, screen, open_workspace, lobby=lambda: _lobby(target, printer, end=False),
+    apart = getattr(screen, "alt", None) if drawn else None  # the walk's one screen apart, the lobby's too
+    checks, then = guided.Walk(target, screen, open_workspace, lobby=lambda: _lobby(target, printer, False, apart),
                                first_run=first,
                                home=_client_home(), command=_own_command(), environ=_client_environ(),
                                run_tool=_claude(), prove=_prove_on(target), mark=printer.mark, new=new).all()
@@ -3085,23 +3086,25 @@ def _end(root: Path | None, failed: dict[str, str], printer: Any) -> None:
     click.echo(printer.last_line(), err=True)
 
 
-def _lobby(root: Path | None, printer: Any, end: bool = True) -> None:
+def _lobby(root: Path | None, printer: Any, end: bool = True, apart: Any = None) -> None:
     """The lobby: the workspace's sources and the kinds it could add, until Escape or Done. Each row opened runs
     that source's connect and its picker; a kind not added is added once its connect succeeds. An empty first
     answer connects it later, with no failure. A connect that fails says so with the
     command to run, and its row needs attention, with why, until a connect succeeds. A workspace that does not open
     says why and ends the command. On the way out, the last line names each row
-    that needs attention, or what to connect next."""
+    that needs attention, or what to connect next. `apart` is init's screen apart, which the lobby draws on and
+    leaves to init."""
     from .connect_screen import Apart
 
     status: list[str] = []
     failed: dict[str, str] = {}
     at, opened = 0, ""
-    apart = Apart(printer)  # the lobby and the views it opens draw on the alternate screen
+    screen = apart or Apart(printer)  # the lobby and the views it opens draw on the alternate screen
     try:
-        _lobby_rows(root, printer, apart, status, failed, at, opened)
+        _lobby_rows(root, printer, screen, status, failed, at, opened)
     finally:
-        apart.leave()
+        if apart is None:
+            screen.leave()
     if end:  # init's walk goes on to its next step instead
         _end(root, failed, printer)
 

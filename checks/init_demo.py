@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import atexit
+import contextlib
 import io
 import json
 import os
@@ -107,6 +108,14 @@ class Recording:
 
     def styled(self, line: str, indent: str = "") -> None:
         self.shown.append(("styled", line))
+
+    @contextlib.contextmanager
+    def step_apart(self):
+        """The steps apart, as the terminal draws them: the lines they draw for the main screen follow their screens."""
+        at = len(self.shown)
+        yield
+        rest = self.shown[at:]
+        self.shown[at:] = [s for s in rest if s[0] != "styled"] + [s for s in rest if s[0] == "styled"]
 
     def summary(self, mark, line: str, hint: str = "") -> None:
         pass
