@@ -90,7 +90,7 @@ evidence:
 The second line reaches only the messages that carry the rollout's `slack_channel` key. So the five Harrowgate messages from June to August are read, and no other record older than 90 days. `cerebro status` shows it:
 
 ```text
-reads     slack: everything since 2026-09-01, and what agent evidence reaches since 2026-06-03
+reads      slack: everything since 2026-09-01, and what agent evidence reaches since 2026-06-03
 ```
 
 That is how the Harrowgate article knows what the customer agreed at kickoff in June: success means dispatch planners see the previous day's shipments by 7:00 a.m. Central. Take the second line out, and those five messages are never read.

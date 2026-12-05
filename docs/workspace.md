@@ -53,7 +53,7 @@ Each model has one job:
 | `compilation` | Writes articles |
 | `decision` | Scores each sentence against its facts, and answers small yes or no questions |
 
-Every job also runs on Anthropic, OpenAI, or a Claude or ChatGPT plan, as [Run everything on one provider](#run-everything-on-one-provider) shows. Change that job's `provider` and `model`, then keep the key with `cerebro secrets set openai` or `cerebro secrets set anthropic`. `cerebro init` offers extraction and decision only each provider's small models, since they run once a record and once a fact. To use another, write it in `settings.yaml`.
+Every job also runs on Anthropic, OpenAI, or a Claude or ChatGPT plan, as [Run everything on one provider](#run-everything-on-one-provider) shows. Change that job's `provider` and `model`, then keep the key with `cerebro secrets set openai` or `cerebro secrets set anthropic`. On Anthropic, OpenAI and the Claude and ChatGPT plans, `cerebro init` offers extraction and decision only the small models, since they run once a record and once a fact. To use another, write it in `settings.yaml`.
 
 With `decision` on Typesafe, extraction decides on the facts it finds with Typesafe's `jev-1.13.0`. A workspace on Fireworks alone runs extraction on `glm-5p3-flash` and decisions on `rune`, and extraction decides on its facts with Rune too, so it needs no Typesafe key. A workspace that decides with Rune flags far fewer contradictions between sources than one that decides with Jev, and marks more facts superseded.
 
@@ -180,7 +180,7 @@ Cerebro fills three placeholders on each call. A placeholder with nothing to fil
 Any change to the `providers:` block means you trust the workspace again with `cerebro trust`. `cerebro status` shows where calls go:
 
 ```text
-models    fireworks, openai, anthropic, typesafe calls go to http://gateway.example.internal:8769
+models     fireworks, openai, anthropic, typesafe calls go to http://gateway.example.internal:8769
 ```
 
 If the gateway refuses a call with 401, 402 or 403, the pass stops and says why, and the next pass tries again. Any other error fails that call alone. If every call fails with 400, check `base_url` and the headers in `providers:`. Your daily caps still apply.
