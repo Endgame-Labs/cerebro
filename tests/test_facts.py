@@ -724,28 +724,32 @@ def test_the_gtm_template_defines_every_kind_its_agent_files_filter_on(tmp_path:
 
 
 @pytest.mark.parametrize("down", ["refused", 529])
-def test_a_model_call_of_the_facts_layer_gives_up_after_its_models_retries_so_a_pass_always_ends(
+def test_a_model_call_of_the_facts_layer_gives_up_after_its_models_retries_so_a_pass_always_ends_and_tells_each_try(
         tmp_path: Path, down: Any) -> None:
+    """Each failed try is told as it happens, with the provider's words masked, or as no reply."""
     import httpx
 
-    from cerebro.facts import ModelUnreachable
+    from cerebro.facts import ModelUnreachable, hearing
 
     class Down(httpx.BaseTransport):
         def handle_request(self, request: httpx.Request) -> httpx.Response:
             if down == "refused":
                 raise httpx.ConnectError("refused")
-            return httpx.Response(down)
+            return httpx.Response(down, text="the key fw-vega-0123 is over its limit")
 
-    http = FactoidExtraction(tmp_path, ModelSpec("fireworks", "glm-5p3-flash", "low", retries=1),
-                             store=MemoryStore()).app.client._http
+    http = FactoidExtraction(tmp_path, ModelSpec("fireworks", "glm-5p3-flash", "low", retries=1), store=MemoryStore(),
+                             mask=lambda text: text.replace("fw-vega-0123", "[secret]")).app.client._http
     http._transport.inner = Down()
-    if down == "refused":  # what Factoid's own loop catches, or is answered, and tries again
-        with pytest.raises(httpx.ConnectError):
+    heard: list[str | None] = []
+    with hearing(lambda model, said, landed: heard.append(said)):
+        if down == "refused":  # what Factoid's own loop catches, or is answered, and tries again
+            with pytest.raises(httpx.ConnectError):
+                http.post("https://api.example/v1")
+        else:
+            assert http.post("https://api.example/v1").status_code == down
+        with pytest.raises(ModelUnreachable, match="did not answer after 2 tries"):
             http.post("https://api.example/v1")
-    else:
-        assert http.post("https://api.example/v1").status_code == down
-    with pytest.raises(ModelUnreachable, match="did not answer after 2 tries"):
-        http.post("https://api.example/v1")
+    assert heard == [None if down == "refused" else "529: the key [secret] is over its limit"] * 2
 
 
 class CountedModels(ScriptedModels):

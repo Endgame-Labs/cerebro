@@ -860,6 +860,19 @@ def test_the_lines_a_long_read_and_status_after_it_say_as_it_reads_and_gives_way
                 or WORDS.search(line)], seen
 
 
+def test_the_lines_status_and_the_screen_show_of_a_stalled_read_say_no_section_brain_or_page(
+        tmp_path: Path, monkeypatch: Any) -> None:
+    """A read's row in status, and the line under its source on the screen once it stalled, with the provider's
+    words and with none."""
+    from test_live_progress import stalled_read
+
+    seen = [line for said in ("429 Too Many Requests", None)
+            for lines in stalled_read(tmp_path / str(said), monkeypatch, said) for line in lines]
+    assert any("no reply from Fireworks" in line for line in seen) and any("replied" in line for line in seen), seen
+    assert not [line for line in seen if re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE)
+                or WORDS.search(line)], seen
+
+
 def test_the_lines_said_of_work_a_daily_cap_kept_from_starting_say_no_section_brain_or_page(
         tmp_path: Path, monkeypatch: Any) -> None:
     """Each of these lines a person sees, as it prints: an article's line when a part did not run for want of a

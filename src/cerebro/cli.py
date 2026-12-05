@@ -51,6 +51,7 @@ from .models import INCLUDED, PROVIDERS, ModelSpec
 from .reach import reads_line
 from .run import WROTE_NOTHING
 from .runner import (
+    DISTILLING,
     _shown,
     failing,
     failure,
@@ -60,6 +61,7 @@ from .runner import (
     refusal,
     run_forever,
     side_by_side,
+    stall_line,
     waiting_runs,
     waits_by_hand,
 )
@@ -1087,9 +1089,11 @@ def status(root: Path | None, as_json: bool) -> None:
         data |= standing.gather(workspace, data)
         data["waits"] = waiting_runs(workspace) + reviewing.held_lines(workspace)
         data |= {"calls_go_to": hosts} if (hosts := calls_go_to(workspace.settings)) else {}
+        data |= {"distilling": reading} if (reading := workspace.store.state(DISTILLING)) else {}
         data = workspace.masked(data)
         zone, held_to, routes = zone_of(workspace.settings), workspace.ledger.caps, route_lines(workspace.settings)
         resets = workspace.ledger.day_ends(workspace.clock())
+        now = workspace.clock()
         plan = {layer for layer in LAYERS if workspace.ledger.on_plan(workspace.clock(), layer)}
     data["refused"] = list(map(_masking(data["refused"], root), data["refused"]))
     if as_json:
@@ -1128,6 +1132,19 @@ def status(root: Path | None, as_json: bool) -> None:
             _echo(f"dropped   {_count(dropped['candidates'], 'candidate fact')} from "
                   f"{_count(dropped['records'], 'record')} did not pass the facts layer's checks, so "
                   f"{'it was' if dropped['candidates'] == 1 else 'they were'} not kept" + (f": {why}" if why else ""))
+    if reading := data.get("distilling"):  # once no call landed for as long as one may take, what was last heard
+        from datetime import datetime
+
+        from . import subscription
+        from .progress import elapsed
+
+        quiet = (now - datetime.fromisoformat(reading["landed"])).total_seconds()
+        stalled = quiet >= subscription.CALL_SECONDS
+        _echo(f"distilling {reading['source']}: {_count(len(reading['records']), 'record')}, in progress for "
+              f"{elapsed((now - datetime.fromisoformat(reading['since'])).total_seconds())}"
+              + (f", stalled for {elapsed(quiet)}" if stalled else ""))
+        if stalled and "provider" in reading:
+            _echo(f"           {stall_line(reading['provider'], reading['said'])}")
     if unread := data["unread"]:
         n = sum(unread.values())
         by = ": " + ", ".join(f"{count} from {source}" for source, count in unread.items()) if len(unread) > 1 else ""

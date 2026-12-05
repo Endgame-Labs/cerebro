@@ -5,9 +5,10 @@ in a fixed order, Distilling, Compiling and Agents. Each group shows under its h
 ended, in the order it ended, then the work in flight with its spinner and its time. Under the groups come the line
 of the sources being checked and a footer. The footer counts what is complete of the stage under way and what is in
 flight, then the time since the pass started. A failure threads under the row of the work it is about, muted, wrapped
-at its spaces. A distill pass under way counts the records it is done with of those it reads. A line said to
-the person goes under the groups. When the pass ends, the region is drawn a last time, whole, with nothing in flight,
-and a blank line, so it stays above the summary.
+at its spaces. A distill pass under way counts the records it is done with of those it reads, and once no model
+call of its read landed for as long as one may take, says under its record's source how long, and what was last heard
+of its calls. A line said to the person goes under the groups. When the pass ends, the region is drawn a last time,
+whole, with nothing in flight, and a blank line, so it stays above the summary.
 
 A first run shows its discovery on live steps: `FirstRunScreen` lists the sources on a step whose
 sub-lines count what each source listed, gives each curator a step of its own, queued, then reviewing,
@@ -29,6 +30,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import subscription
 from .article import joined
 from .output import SPIN_EVERY, Mark, Printer, Step, _climb, _wrap, cut, spinner, visible_width
 from .shown import shown
@@ -104,6 +106,9 @@ class LiveProgress:
         self.counting = ""  # the stage the footer counts: the one opened last
         self.said: list[str] = []  # the lines said to the person amid the progress
         self.fresh: dict[str, int] = {}  # by stage, the work done with nothing moved, which shows no line
+        self.reading = ""  # the source of the record a distill pass has at its turn
+        self.landed = self.start  # when a model call of its read last landed, or the read began
+        self.heard = ""  # what was heard of the last try of its calls that failed since, as the pass words it
         self._lock = threading.RLock()
         self._drawn: list[int] = []
         self._drawn_at = 0  # the width the region was last drawn at
@@ -128,6 +133,8 @@ class LiveProgress:
             elif event.kind == "open":
                 self.totals[event.stage] = (event.total, self._complete(event.stage))
                 self.counting = event.stage
+                if event.stage == "distill":  # its read's calls land from here on
+                    self.landed = now
             elif event.kind == "start":
                 self.rows.append(_Row(event.stage, event.key, now))
             elif event.kind == "count":  # how far a distill pass is through its records
@@ -135,6 +142,10 @@ class LiveProgress:
                            None)
                 if row is not None:
                     row.done, row.total, row.facts = event.done, event.total, event.text
+                self.reading = event.key
+            elif event.kind == "heard":  # a model call of the read landed, or a try of one failed
+                self.reading = event.key
+                self.landed, self.heard = (now, "") if not event.text else (self.landed, event.text)
             elif event.kind == "note":  # what grounding did, as counts, on the row of the work that ended
                 row = next((r for r in reversed(self.order) if r.stage == event.stage and r.key == event.key), None)
                 if row is not None:
@@ -151,8 +162,8 @@ class LiveProgress:
                     self.fresh[event.stage] = self.fresh.get(event.stage, 0) + 1
                 else:
                     self.order.append(row)
-            if event.kind != "count" or not self.ticking:  # a record's count shows as the clock turns: the
-                self._redraw()                              # region draws on its tick, not on each record
+            if event.kind not in ("count", "heard") or not self.ticking:  # a record's count shows as the clock
+                self._redraw()                                              # turns: the region draws on its tick
 
     # -- the region
 
@@ -187,6 +198,9 @@ class LiveProgress:
                 name = _pad(name, columns[0]) + "  " if columns is not None else name
                 took = minutes(now - row.started) if columns is not None else elapsed(now - row.started)
                 out.append(cut(f"  {self._spin(now - row.started)} {name}  {counts}{self.p.dim(took)}", width - 1))
+                if stage == "distill" and row.key == self.reading and now - self.landed >= subscription.CALL_SECONDS:
+                    heard = f" • {shown(self.heard, None)}" if self.heard else ""
+                    out.append(cut(THREAD + self.p.dim(f"stalled {elapsed(now - self.landed)}{heard}"), width - 1))
             if len(flying) > self.limit:
                 out.append(self.p.dim(f"  … and {len(flying) - self.limit} more"))
         for line in self.said:
