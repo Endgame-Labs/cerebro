@@ -49,11 +49,12 @@ def test_no_command_help_names_a_section_or_a_hand_in() -> None:
 def test_no_bundled_prompt_and_no_gtm_agent_file_names_a_section_or_a_hand_in_or_says_ask_as_a_noun() -> None:
     from cerebro.ground import CONTRACT
     from cerebro.judge import JUDGE_SYSTEM
-    from cerebro.run import TURN_SYSTEM
+    from cerebro.run import REPLY_LIMIT, TURN_SYSTEM
 
     texts = {name: prompts.load(name) for name in prompts.names()} | {"the judge's contract": CONTRACT,
                                                                        "a general model's judging": JUDGE_SYSTEM,
-                                                                       "a plan's turn": TURN_SYSTEM}
+                                                                       "a plan's turn": TURN_SYSTEM,
+                                                                       "a reply's limit": REPLY_LIMIT}
     texts |= {str(path): path.read_text(encoding="utf-8") for path in sorted(GTM.rglob("*.md"))}
     for name, text in texts.items():
         assert not WORDS.search(text) and not ASK.search(text), name

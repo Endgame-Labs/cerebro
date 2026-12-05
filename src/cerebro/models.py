@@ -80,7 +80,8 @@ class Provider:
     is no decision API. A provider with a `program` runs each call through that program, signed in on the person's
     `plan`, with no key and no such page: `login` says how to sign it in, `places` are where its installers put it,
     `kept` is what of the environment it reads of its own, and its calls are priced as `priced_as` prices the same
-    model (see `subscription`). `at_once` is how many of its calls run at once."""
+    model (see `subscription`). `at_once` is how many of its calls run at once. `reply_most` is the tokens it holds
+    one reply to, thinking included, when a request names no limit, where that is known."""
 
     name: str
     label: str
@@ -97,12 +98,13 @@ class Provider:
     kept: tuple[str, ...] = ()
     priced_as: str = ""
     at_once: int = 16
+    reply_most: int = 0
 
 
 PROVIDERS: dict[str, Provider] = {
     "fireworks": Provider("fireworks", "Fireworks", "FIREWORKS_API_KEY", JOBS,
                           "https://app.fireworks.ai/settings/users/api-keys",
-                          "https://api.fireworks.ai/inference/v1/systemone"),
+                          "https://api.fireworks.ai/inference/v1/systemone", reply_most=65_536),
     "openai": Provider("openai", "OpenAI", "OPENAI_API_KEY", JOBS, "https://platform.openai.com/api-keys",
                        small="gpt-6-luna", large="gpt-6-sol"),
     "anthropic": Provider("anthropic", "Anthropic", "ANTHROPIC_API_KEY", JOBS, "https://platform.claude.com/settings/keys",

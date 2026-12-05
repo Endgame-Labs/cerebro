@@ -8,4 +8,3 @@ Do not state today's date, or say "as of" the day you write: no fact holds it.
 If your hand-in comes back with sentences the editor scored low, revise them from your evidence or keep a fair reading, and hand in your whole text again.
 Your evidence holds what you need: look something up with a tool only when a claim needs a fact it lacks.
 Hand in your text in one reply, with any field you set with override. The run ends once it lands, so write nothing after it.
-That reply holds at most $room tokens, your thinking included, and thinking can spend half of them or more. With its citations, a word of your text takes about three tokens. Plan a text that fits: when you are asked for more than fits, such as every row of a long list, write each row shorter or group rows, and say in your text what you grouped.

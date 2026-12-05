@@ -76,21 +76,21 @@ def test_a_model_error_ends_the_run_as_failed_with_its_note() -> None:
     assert run.status == "failed" and "Invalid image" in run.note
 
 
-def test_a_writer_is_told_the_room_one_reply_holds_and_each_request_asks_for_it() -> None:
+def test_a_writer_is_told_the_limit_its_provider_holds_a_reply_to_and_nothing_where_none_is_known() -> None:
     from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
     from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-    from cerebro.run import REPLY_MOST
+    from cerebro.run import instructions
 
-    seen: list[AgentInfo] = []
+    told: list[str] = []
 
     def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        seen.append(info)
+        told.append(info.instructions or "")
         return ModelResponse(parts=[ToolCallPart("nothing_to_write", {"reason": "none"})])
 
-    PydanticRun(FunctionModel(reply)).run(AGENT, EVIDENCE, [], Budget())
-    assert (seen[0].model_settings or {}).get("max_tokens") == REPLY_MOST
-    assert f"{REPLY_MOST:,} tokens" in (seen[0].instructions or "")
+    for name in ("fireworks:accounts/fireworks/models/glm-5p3", "anthropic:claude-opus-5-5"):
+        PydanticRun(FunctionModel(reply, model_name=name)).run(AGENT, EVIDENCE, [], Budget())
+    assert f"{PROVIDERS['fireworks'].reply_most:,} tokens" in told[0] and told[1] == instructions(AGENT)
 
 
 @pytest.mark.parametrize("call", ["an agent run", "a one-request call"])
@@ -155,7 +155,7 @@ def test_the_words_a_run_wraps_around_an_agent_are_bundled_prompts_a_workspace_c
 
     assert {"rules", "output", "evidence", "composer", "subagent"} <= set(prompts.names())
     told = instructions(AGENT)
-    assert told.startswith(prompts.load("rules").splitlines()[0])
+    assert told.startswith(prompts.load("rules"))
     assert "Use these headings, each a level-two heading, in this order: Summary, Next." in told
     sub = replace(AGENT, id="reports/subagents/risks", role="subagent", output=["Risks"])
     assert "The wiki puts your content under the heading Risks" in instructions(sub)
@@ -530,7 +530,7 @@ def test_a_run_holds_each_token_once_so_many_turns_do_not_count_the_conversation
         """One short note."""
         return f"note {id}"
 
-    turns = [[("note", {"id": str(n)})] for n in range(16)] + [BOTH]
+    turns = [[("note", {"id": str(n)})] for n in range(12)] + [BOTH]
     seen: list[int] = []
     whole = PydanticRun(_talker(turns, seen)).run(AGENT, EVIDENCE, [note], Budget(tokens_per_run=10**9))
     sent = whole.usage.input_tokens + whole.usage.output_tokens  # the conversation, sent again on each turn

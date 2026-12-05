@@ -433,7 +433,7 @@ def _sent(workspace: Cerebro, reading: _Reading, agent: Agent, evidence: list[Ev
     mask = workspace.mask_every()
     names = [getattr(t, "__name__", "") for t in tools] + ([hand_in(agent), NOTHING] if writes else [LEFT_OUT])
     text = opening(agent, evidence, workspace.clock().astimezone(workspace.zone), workspace.root)
-    told = instructions(agent, workspace.root)
+    told = instructions(agent, workspace.root, workspace.model_of(agent).provider)
     room = _Room(agent.budget.tokens_per_run, told + text, agent.budget.tool_calls, deciding=not writes)
     closed = "" if not room.closed() else HAND_IN_ONLY if writes else NO_TOOL
     return Shown(mask(told), names, mask(text), read, [mask(f.name) for entry in evidence for f in entry.files],

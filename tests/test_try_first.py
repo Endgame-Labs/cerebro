@@ -53,13 +53,14 @@ class Refuses(AgentRun):
 
 
 class Records(AgentRun):
-    """A model that keeps what each run sends it, and writes a summary citing the first fact."""
+    """A model on Fireworks, the test workspace's compilation provider, that keeps what each run sends it, and writes a
+    summary citing the first fact."""
 
     def __init__(self, clock: Hands, root: Path):
         self.clock, self.root, self.sent = clock, root, []
 
     def run(self, agent: Agent, evidence: list[Evidence], tools: list[Callable[..., Any]], budget: Budget) -> Run:
-        self.sent.append((instructions(agent, self.root), opening(agent, evidence, self.clock(), self.root),
+        self.sent.append((instructions(agent, self.root, "fireworks"), opening(agent, evidence, self.clock(), self.root),
                           [getattr(t, "__name__", "") for t in tools]))
         return ScriptedRun(cited, clock=self.clock).run(agent, evidence, tools, budget)
 
@@ -1066,7 +1067,7 @@ def test_show_prompt_prints_the_first_request_a_real_run_sends(tmp_path: Path, m
     shown_ = w.run("agents", "run", agent, "--show-prompt")
     assert shown_.exit_code == 0, shown_.output
     model = FirstRequest()
-    w.model = PydanticRun(FunctionModel(model), clock=w.hands, root=tmp_path)
+    w.model = PydanticRun(FunctionModel(model, model_name="fireworks:glm-5p3"), clock=w.hands, root=tmp_path)
     w.run("agents", "run", agent)
     messages, info = model.requests[0]
     sent = as_shown(messages, info)

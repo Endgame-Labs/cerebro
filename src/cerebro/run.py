@@ -7,7 +7,8 @@ reaches a tool or any other module. This is the only module that imports Pydanti
 The file follows the parts of a run:
 
 - What the model is told. Bundled prompts wrap the agent's own words: `rules`, or `curator` for a curator, then the
-  headings its `# Output` names, as guidance, or for a subagent the heading its content goes under. The opening names
+  headings its `# Output` names, as guidance, or for a subagent the heading its content goes under. A writer on a
+  provider that holds a reply to a known limit is told that limit after its rules. The opening names
   the article a writer writes, by its path. Evidence reaches the model as data, inside one `<evidence>` block whose
   tags no evidence can spell, so nothing a source or a person wrote reads as an instruction. The model hands in with the
   loop's own output tools, named for its role, and one more to say there is nothing to write, with why. An agent file's
@@ -31,8 +32,7 @@ The file follows the parts of a run:
   replies have used their room, or the run has made its `budget.tool_calls`, a tool is not run and the model is
   offered only the hand-in. Once the run holds its whole budget it ends as `budget spent`. A curator keeps no reserve,
   and at its floor only its decisions run. Each request is checked against the spending cap before it is sent, and
-  each reply's cost counts the moment it comes. One reply holds at most `REPLY_MOST` tokens, thinking included: each
-  request asks for that limit, and a writer's rules state it.
+  each reply's cost counts the moment it comes.
 - Masking. A run handed `masks`, which gives a mask of every value the secrets store holds, masks each request as it
   leaves for the model: the instructions, each message, each tool's description and reply, and the arguments the
   model gives a tool. Its result, note and transcript come masked the same way.
@@ -168,7 +168,6 @@ class AgentRun:
 FIRST_BYTE = 600.0  # seconds a request may wait for its reply to start, as a model that reasons unseen may take
 STALL = 60.0  # seconds a reply under way may go with nothing new before its request counts as failed
 AGENT_CALL = "agent_run"  # what `{call}` holds in a header of an agent run's model calls
-REPLY_MOST = 65_536  # tokens one reply may hold, thinking included, as Fireworks holds a reply that names no limit
 
 
 def _loop() -> Any:
@@ -485,13 +484,20 @@ def left_out_of(args: dict[str, Any]) -> list[tuple[int, str]] | None:
     return [(r["count"], " ".join(r["reason"].split()).rstrip(".")) for r in reasons]
 
 
-def instructions(agent: Agent, root: Path | None = None) -> str:
-    """What the model is told before the agent's own words: the run's rules, a writer's with the tokens one reply
-    holds, then the headings its `# Output` names, as guidance, and those its `rendered:` hands to code, to leave out,
-    or for a subagent the heading the wiki puts its content under. A prompt ejected into `root/prompts/`
-    takes the place of the bundled one."""
-    rules = prompts.load("curator", root) if agent.role == "curator" else \
-        prompts.fill("rules", root, room=f"{REPLY_MOST:,}")
+REPLY_LIMIT = ("That reply holds at most {:,} tokens, your thinking included, and thinking can spend half of them or "
+               "more. With its citations, a word of your text takes about three tokens. Plan a text that fits: when "
+               "you are asked for more than fits, such as every row of a long list, write each row shorter or group "
+               "rows, and say in your text what you grouped.")
+
+
+def instructions(agent: Agent, root: Path | None = None, provider: str = "") -> str:
+    """What the model is told before the agent's own words: the run's rules, for a writer on a `provider` that holds
+    a reply to a known limit with that limit, then the headings its `# Output` names, as guidance, and those its
+    `rendered:` hands to code, to leave out, or for a subagent the heading the wiki puts its content under. A prompt
+    ejected into `root/prompts/` takes the place of the bundled one."""
+    rules = prompts.load("curator" if agent.role == "curator" else "rules", root)
+    if agent.role != "curator" and (most := PROVIDERS[provider].reply_most if provider in PROVIDERS else 0):
+        rules += "\n" + REPLY_LIMIT.format(most)
     if agent.role == "subagent" and agent.output:
         rules += "\n" + prompts.fill("part", root, heading=agent.output[0])
     elif agent.role != "curator":
@@ -1539,7 +1545,7 @@ class PydanticRun(AgentRun):
         own = agent.model is not None and isinstance(self.model, str)
         model = model_name(agent.model) if own else self.model
         job = {k: v for k, v in self.settings.items() if k == "max_retries"}
-        settings = {"max_tokens": REPLY_MOST, **({**job, **model_settings(agent.model)} if own else self.settings)}
+        settings = {**job, **model_settings(agent.model)} if own else self.settings
         name = model if isinstance(model, str) else getattr(model, "model_name", "")
         if name.startswith("fireworks:"):  # runs of one agent share their instructions: one replica keeps their cache
             settings = {**settings, "extra_headers": {**settings.get("extra_headers", {}), "x-session-affinity": agent.id}}
@@ -1578,7 +1584,7 @@ class PydanticRun(AgentRun):
         takes = _Candidates(agent, REVIEW.get())
         writes = takes.writes
         text = opening(agent, evidence, self.clock().astimezone(self.zone), self.root, self._mask())
-        told = instructions(agent, self.root)
+        told = instructions(agent, self.root, name.partition(":")[0])
         room = _Room(budget.tokens_per_run, told + text, budget.tool_calls, deciding=not writes,
                      decisions=[getattr(t, "__name__", "") for t in tools if getattr(t, "decides", False)])
 

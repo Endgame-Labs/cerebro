@@ -96,7 +96,7 @@ With `claude-code` or `codex` you need no API key. Each model call runs the prog
 
 `effort` sets how much a model thinks before it answers: `none`, `low`, `medium`, `high`, `xhigh` or `max`. Leave it out to keep the model's own default. On `claude-code`, the `claude` program ignores `none` and uses its own default.
 
-One reply holds at most 65,536 tokens, its thinking included, and a writer is told so. A higher effort leaves less of that for the text, and a reply cut at the limit lands nothing. On a plan, the program sets its own limit.
+A reply's thinking counts toward the model's output limit, so a higher effort leaves less room for the text. A reply cut at that limit lands nothing. On Fireworks the limit is 65,536 tokens, and a writer there is told so.
 
 ### Write articles with Claude
 
