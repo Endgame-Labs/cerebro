@@ -63,6 +63,7 @@ from .runner import (
     run_forever,
     side_by_side,
     stall_line,
+    stalled,
     waiting_runs,
     waits_by_hand,
 )
@@ -1137,15 +1138,13 @@ def status(root: Path | None, as_json: bool) -> None:
     if reading := data.get("distilling"):  # once no call landed for as long as one may take, what was last heard
         from datetime import datetime
 
-        from . import subscription
         from .progress import elapsed
 
         since = datetime.fromisoformat(reading["since"])
         quiet = (now - max(since, datetime.fromisoformat(reading["landed"]))).total_seconds()
-        stalled = quiet >= subscription.CALL_SECONDS
         _echo(f"distilling {reading['source']}: 1 record, in progress for {elapsed((now - since).total_seconds())}"
-              + (f", stalled for {elapsed(quiet)}" if stalled else ""))
-        if stalled:
+              + (f", stalled for {elapsed(quiet)}" if stalled(quiet) else ""))
+        if stalled(quiet):
             _echo(f"{_GOES_ON}{stall_line(reading['provider'], reading.get('said'))}")
     if unread := data["unread"]:
         n = sum(unread.values())

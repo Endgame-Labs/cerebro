@@ -62,7 +62,7 @@ from functools import partial
 from itertools import chain, islice
 from typing import TYPE_CHECKING, Any
 
-from . import rendered
+from . import rendered, subscription
 from .agent import Agent, cooldown_seconds, refused_ids
 from .article import Article, fields, holds_text_of, mirror
 from .budget import (
@@ -832,7 +832,8 @@ def _gone(workspace: Cerebro, held: dict[str, Any]) -> bool:
     whose file this one cannot lock, or of no holder, waits until it lapses. Only a sweep removes the file, so every
     lease of a process that ended is taken over this way."""
     holder = held.get("holder")
-    if not isinstance(holder, str) or len(holder) != 32 or not holder.isalnum() or holder == _holder(workspace):
+    if not isinstance(holder, str) or len(holder) != 32 or not holder.isalnum() or \
+            holder == _HOLDERS.get(str(workspace.root), ("", None))[0]:  # this process's: a reader makes none
         return False
     return _free(workspace.root / ".cerebro" / "holders" / f"{holder}.lock")
 
@@ -1573,6 +1574,12 @@ def _newest(pair: tuple[Record, _Listed]) -> str:
 
 SAID_EVERY = timedelta(minutes=1)  # how often a read under way says how far it is, as a plain line
 DISTILLING = own_key("distilling")  # the record a read has at its turn, and what its model calls last did, for status
+
+
+def stalled(quiet: float) -> bool:
+    """Whether a read quiet for `quiet` seconds since the landing it kept stalled: no call landed for as long as one
+    may take, `subscription.CALL_SECONDS`, past the `SAID_EVERY` a kept landing may lag behind the last."""
+    return quiet >= subscription.CALL_SECONDS + SAID_EVERY.total_seconds()
 
 
 def stall_line(provider: str, said: str | None) -> str:

@@ -690,7 +690,7 @@ def test_after_serve_died_holding_leases_the_next_start_takes_them_over_in_one_l
 def test_the_row_of_a_read_goes_from_status_once_its_serve_was_killed(
         tmp_path: Path, children: list[subprocess.Popen[str]]) -> None:
     """A read's row names the process that keeps it: once that process is gone, status shows no row, as text or as
-    JSON."""
+    JSON. Status only reads: it makes no holder of its own."""
     from cerebro.runner import DISTILLING
 
     root = lay_out_workspace(tmp_path)
@@ -708,10 +708,12 @@ def test_the_row_of_a_read_goes_from_status_once_its_serve_was_killed(
                               env=environment(tmp_path), capture_output=True, text=True, stdin=subprocess.DEVNULL,
                               timeout=60, check=False).stdout
 
+    holders = sorted((root / ".cerebro" / "holders").iterdir())
     assert "\ndistilling local: 1 record, in progress for " in status()
     child.kill()
     ended(child, 5)
     assert "distilling" not in status() and "distilling" not in status("--json")
+    assert sorted((root / ".cerebro" / "holders").iterdir()) == holders
 
 
 def test_a_stop_whose_store_another_command_holds_locked_still_ends_in_time_in_one_line(

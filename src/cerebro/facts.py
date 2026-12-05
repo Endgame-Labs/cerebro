@@ -1116,10 +1116,10 @@ class FactoidExtraction(Extraction):
                     return post(workload, model, url_path, body, cache_kind, kept)
             finally:
                 _ASKING.reset(asking)
+                if hooks is not None and hooks.settle is not None:
+                    hooks.settle(model.name, *billed)  # what it billed is kept the moment it ends, whatever follows
                 if replied and model.name != EMBEDDING:  # the bridge makes its embeddings here: no model gave them
                     told(model.name, landed=True)
-                if hooks is not None and hooks.settle is not None:
-                    hooks.settle(model.name, *billed)  # what it billed is kept the moment it ends
 
         return checked
 

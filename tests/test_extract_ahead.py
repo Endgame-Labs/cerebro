@@ -417,6 +417,22 @@ def test_the_daily_cap_is_met_at_what_the_models_really_cost(tmp_path: Path) -> 
     assert not [row for row in rows if row.get("unpriced")]  # nothing Factoid spent counts $0 under the cap
 
 
+def test_a_call_whose_landing_the_store_is_too_busy_to_keep_still_counts_against_the_cap(tmp_path: Path) -> None:
+    from cerebro.facts import hearing
+    from cerebro.store import StoreBusy
+
+    def busy(model: str, said: str | None, landed: bool) -> None:
+        raise StoreBusy("the store is busy")
+
+    workspace, _ = _workspace(tmp_path / "ws", 1, 1)
+    with workspace:
+        slow_models.install(workspace, 0)
+        model = workspace.models["extraction"]
+        with workspace.ledger.held(model, workspace.clock, "r000"), hearing(busy), pytest.raises(StoreBusy):
+            _factoid(workspace).app.client.embed(["The review moved to March."])
+        assert workspace.ledger.spent(workspace.clock(), "extraction") > 0
+
+
 def test_a_stall_heard_through_the_calls_asked_ahead_shows_their_429_and_starts_over_once_a_call_lands(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Through Factoid's own client, with the record's calls asked ahead: a 429 try is heard as it happens and lands
@@ -431,10 +447,12 @@ def test_a_stall_heard_through_the_calls_asked_ahead_shows_their_429_and_starts_
     from cerebro import cli
     from cerebro.output import strip_escapes
     from cerebro.progress import LiveProgress
+    from cerebro.runner import SAID_EVERY
     from cerebro.subscription import CALL_SECONDS
 
     root = tmp_path / "ws"
     workspace, _ = _workspace(root, 1, 2)
+    bound = CALL_SECONDS + SAID_EVERY.total_seconds()
     clock, seen, gate = [0.0], [], threading.Lock()
     workspace.clock = lambda: NOW + timedelta(seconds=clock[0])  # type: ignore[method-assign]
     screen = LiveProgress(printer(width=200), now=lambda: clock[0], ticking=False)
@@ -448,10 +466,10 @@ def test_a_stall_heard_through_the_calls_asked_ahead_shows_their_429_and_starts_
     def handle(request: httpx.Request) -> httpx.Response:
         with gate:  # one call at a time, so none lands while the views are read
             if request.url.path.endswith("/chat/completions") and chats[0] == 0:  # asked ahead, after a long quiet
-                chats[0], clock[0] = 1, clock[0] + CALL_SECONDS
+                chats[0], clock[0] = 1, clock[0] + bound
                 return httpx.Response(429, headers={"retry-after": "0.01"}, json={"error": {"message": "slow down"}})
             if chats[0] in (1, 2):  # its try again, then the call after it landed
-                clock[0] += CALL_SECONDS * (chats[0] - 1)
+                clock[0] += bound * (chats[0] - 1)
                 chats[0] += 1
                 seen.append(look())
             return answer(request)
@@ -463,7 +481,7 @@ def test_a_stall_heard_through_the_calls_asked_ahead_shows_their_429_and_starts_
     replied = 'Fireworks replied "429 Too Many Requests": wait, or switch models with cerebro init'
     quiet = "no reply from Fireworks: wait, or switch models with cerebro init"
     assert seen == [
-        ["distilling notes: 1 record, in progress for 15m 0s, stalled for 15m 0s", f"           {replied}",
-         f"stalled 15m 0s • {replied}"],
-        ["distilling notes: 1 record, in progress for 30m 0s, stalled for 15m 0s", f"           {quiet}",
-         f"stalled 15m 0s • {quiet}"]]
+        ["distilling notes: 1 record, in progress for 16m 0s, stalled for 16m 0s", f"           {replied}",
+         f"stalled 16m 0s • {replied}"],
+        ["distilling notes: 1 record, in progress for 32m 0s, stalled for 16m 0s", f"           {quiet}",
+         f"stalled 16m 0s • {quiet}"]]

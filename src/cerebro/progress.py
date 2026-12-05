@@ -30,9 +30,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import subscription
 from .article import joined
 from .output import SPIN_EVERY, Mark, Printer, Step, _climb, _wrap, cut, spinner, visible_width
+from .runner import stalled
 from .shown import shown
 
 GROUPS = (("distill", "Distilling"), ("compile", "Compiling"), ("agents", "Agents"))
@@ -198,7 +198,7 @@ class LiveProgress:
                 name = _pad(name, columns[0]) + "  " if columns is not None else name
                 took = minutes(now - row.started) if columns is not None else elapsed(now - row.started)
                 out.append(cut(f"  {self._spin(now - row.started)} {name}  {counts}{self.p.dim(took)}", width - 1))
-                if stage == "distill" and row.key == self.reading and now - self.moved >= subscription.CALL_SECONDS:
+                if stage == "distill" and row.key == self.reading and stalled(now - self.moved):
                     said = f"stalled {elapsed(now - self.moved)} • {shown(self.heard, None)}"
                     out.append(cut(THREAD + self.p.dim(said), width - 1))
             if len(flying) > self.limit:

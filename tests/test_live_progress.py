@@ -364,6 +364,7 @@ def stalled_read(root: Path, monkeypatch: pytest.MonkeyPatch, said: str | None) 
     from datetime import timedelta
 
     from cerebro.facts import told
+    from cerebro.runner import SAID_EVERY
     from cerebro.subscription import CALL_SECONDS
 
     clock, seen = [0.0], []
@@ -377,7 +378,7 @@ def stalled_read(root: Path, monkeypatch: pytest.MonkeyPatch, said: str | None) 
     class Quiet(FakeExtraction):
         def extract(self, record: Record) -> Any:
             told("fireworks/glm-5p3", said)
-            for wait in (CALL_SECONDS - 1, 1):  # just short of the bound, then at it
+            for wait in (CALL_SECONDS + SAID_EVERY.total_seconds() - 1, 1):  # just short of the bound, then at it
                 clock[0] += wait
                 seen.append(look())
             told("fireworks/glm-5p3", landed=True)
@@ -407,7 +408,7 @@ def test_a_read_whose_model_calls_stop_landing_says_so_in_status_and_on_the_scre
     heard = ('Fireworks replied "429 Too Many Requests: key [secret] is over its limit": wait, or switch models with '
              "cerebro init")
     assert seen == [
-        ["distilling notes: 1 record, in progress for 14m 59s"],
-        ["distilling notes: 1 record, in progress for 15m 0s, stalled for 15m 0s", f"           {heard}",
-         f"    stalled 15m 0s • {heard}"],
-        ["distilling notes: 1 record, in progress for 15m 0s"], []]
+        ["distilling notes: 1 record, in progress for 15m 59s"],
+        ["distilling notes: 1 record, in progress for 16m 0s, stalled for 16m 0s", f"           {heard}",
+         f"    stalled 16m 0s • {heard}"],
+        ["distilling notes: 1 record, in progress for 16m 0s"], []]
