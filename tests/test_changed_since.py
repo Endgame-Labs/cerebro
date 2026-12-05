@@ -239,10 +239,10 @@ def test_status_says_for_each_source_whether_it_holds_a_cursor_and_when_it_was_l
     monkeypatch.setattr(cli, "open_workspace", lambda root: cerebro)
     shown = CliRunner().invoke(cli.main, ["status", "--workspace", str(tmp_path)])
     assert shown.exit_code == 0, shown.output
-    assert "cursor    notes: none, so the next check lists the source in full\n" in shown.output
+    assert "cursor     notes: none, so the next check lists the source in full\n" in shown.output
     listed(cerebro)
     shown = CliRunner().invoke(cli.main, ["status", "--workspace", str(tmp_path)]).output
-    assert ("cursor    notes: held, so a check lists what changed since it; last listed in full at "
+    assert ("cursor     notes: held, so a check lists what changed since it; last listed in full at "
             "2026-11-17T09:00:00Z\n") in shown
     as_json = CliRunner().invoke(cli.main, ["status", "--json", "--workspace", str(tmp_path)]).output
     assert '"full": "2026-11-17T09:00:00Z"' in as_json

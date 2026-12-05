@@ -67,7 +67,7 @@ def test_every_command_that_takes_a_folder_takes_workspace_and_no_other_name_for
 def test_workspace_names_the_folder_and_a_bad_one_is_refused_by_its_name(tmp_path: Path) -> None:
     root = made(tmp_path)
     new = run("status", "--workspace", str(root))
-    assert new.exit_code == 0 and new.output.splitlines()[0] == f"workspace {root.resolve()}"
+    assert new.exit_code == 0 and new.output.splitlines()[0] == f"workspace  {root.resolve()}"
     (tmp_path / "a-file").write_text("")
     refused = run("status", "--workspace", str(tmp_path / "a-file"))
     assert refused.exit_code == 2 and "'--workspace'" in refused.output and not BRAIN.search(refused.output)
@@ -90,7 +90,7 @@ def test_init_status_trust_and_forget_on_a_small_workspace_never_say_brain(tmp_p
     for result in said:
         assert not BRAIN.search(result.output), result.output
     assert said[0].output.splitlines()[0] == f"workspace {root.resolve()}"
-    assert said[1].output.splitlines()[0] == f"workspace {root.resolve()}"
+    assert said[1].output.splitlines()[0] == f"workspace  {root.resolve()}"
 
 
 @pytest.mark.untrusted

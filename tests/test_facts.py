@@ -726,7 +726,8 @@ def test_the_gtm_template_defines_every_kind_its_agent_files_filter_on(tmp_path:
 @pytest.mark.parametrize("down", ["refused", 529])
 def test_a_model_call_of_the_facts_layer_gives_up_after_its_models_retries_so_a_pass_always_ends_and_tells_each_try(
         tmp_path: Path, down: Any) -> None:
-    """Each failed try is told as it happens, with the provider's words masked, or as no reply."""
+    """Each failed try is told as it happens, by its status alone, never its body, which may hold a secret, or as no
+    reply."""
     import httpx
 
     from cerebro.facts import ModelUnreachable, hearing
@@ -749,7 +750,7 @@ def test_a_model_call_of_the_facts_layer_gives_up_after_its_models_retries_so_a_
             assert http.post("https://api.example/v1").status_code == down
         with pytest.raises(ModelUnreachable, match="did not answer after 2 tries"):
             http.post("https://api.example/v1")
-    assert heard == [None if down == "refused" else "529: the key [secret] is over its limit"] * 2
+    assert heard == [None if down == "refused" else "529"] * 2
 
 
 class CountedModels(ScriptedModels):

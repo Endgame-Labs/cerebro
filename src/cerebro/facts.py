@@ -56,7 +56,7 @@ import httpx
 
 from .bridge import EMBEDDING, REFUSED, Refused
 from .clock import stamp, system_clock
-from .connector import Record, one_line
+from .connector import Record
 from .errors import CerebroError
 from .models import DEFAULTS, PROVIDERS, ModelSpec, advice_for
 from .private import make_folder, owner_only
@@ -868,10 +868,8 @@ class _Bounded(httpx.BaseTransport):
             response = httpx.Response(response.status_code, headers=kept, content=said, request=request)
         if response.status_code in (429, 500, 502, 503, 504, 529):  # what Factoid tries again
             words = None  # the bridge answers in its own words, not its program's
-            if inner is not self.loopback:
-                body = response.read().decode("utf-8", "replace").strip()
-                status = f"{response.status_code} {response.reason_phrase}".strip()
-                words = one_line(f"{status}: {body}" if body else status, 120)
+            if inner is not self.loopback:  # its status and reason alone, masked as the rest of the reply is
+                words = (self.mask or str)(f"{response.status_code} {response.reason_phrase}".strip())
             told(_ASKING.get(), words)
             self._failed(f"HTTP {response.status_code}")
             return response
