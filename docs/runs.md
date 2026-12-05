@@ -34,7 +34,7 @@ It runs a pass every 30 seconds and checks each source every 15 minutes. A chang
 
 On a terminal, `serve --once` shows each article as it is written, with its time so far. Off a terminal, or with `--plain`, it prints a `stage` line as each step starts and a `ran` line as each agent's run ends. While it lists a source, and while it reads, it prints a line each minute, as `list      sources/code: 1200 records listed so far` and `extract   1200 records read, 4100 wait, 3050 facts kept`. To check on a long pass from another shell, run `cerebro status`: it shows when each agent's last run ended, which articles are not yet written, and how many records wait to be read, as `unread     4100 records wait to be read: 4000 from crm, 100 from gong`.
 
-A long record, such as a call's transcript, can take many minutes to read, and its facts show only once its read ends. While it is read, `status` shows how long, as `distilling gong: 1 record, in progress for 41m 3s`. If no model call lands for 15 minutes, it adds `stalled for 16m 20s` and a line with what the provider last replied, or that no reply came, and the screen of `serve` shows the same under the source.
+A long record's facts show only once its read ends, so while it is read `status` shows how long, as `distilling gong: 1 record, in progress for 41m 3s`. If no model call lands for 15 minutes, `status` and the screen of `serve` add `stalled for 16m 20s` and what the provider last replied, or that no reply came.
 
 ## What a pass does
 

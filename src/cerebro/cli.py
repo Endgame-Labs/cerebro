@@ -52,6 +52,7 @@ from .reach import reads_line
 from .run import WROTE_NOTHING
 from .runner import (
     DISTILLING,
+    _gone,
     _shown,
     failing,
     failure,
@@ -1089,7 +1090,8 @@ def status(root: Path | None, as_json: bool) -> None:
         data |= standing.gather(workspace, data)
         data["waits"] = waiting_runs(workspace) + reviewing.held_lines(workspace)
         data |= {"calls_go_to": hosts} if (hosts := calls_go_to(workspace.settings)) else {}
-        data |= {"distilling": reading} if (reading := workspace.store.state(DISTILLING)) else {}
+        if (reading := workspace.store.state(DISTILLING)) and not _gone(workspace, reading):  # its serve runs
+            data["distilling"] = {k: v for k, v in reading.items() if k != "holder"}
         data = workspace.masked(data)
         zone, held_to, routes = zone_of(workspace.settings), workspace.ledger.caps, route_lines(workspace.settings)
         resets = workspace.ledger.day_ends(workspace.clock())
@@ -1138,13 +1140,13 @@ def status(root: Path | None, as_json: bool) -> None:
         from . import subscription
         from .progress import elapsed
 
-        quiet = (now - datetime.fromisoformat(reading["landed"])).total_seconds()
+        since = datetime.fromisoformat(reading["since"])
+        quiet = (now - max(since, datetime.fromisoformat(reading["landed"]))).total_seconds()
         stalled = quiet >= subscription.CALL_SECONDS
-        _echo(f"distilling {reading['source']}: {_count(len(reading['records']), 'record')}, in progress for "
-              f"{elapsed((now - datetime.fromisoformat(reading['since'])).total_seconds())}"
+        _echo(f"distilling {reading['source']}: 1 record, in progress for {elapsed((now - since).total_seconds())}"
               + (f", stalled for {elapsed(quiet)}" if stalled else ""))
-        if stalled and "provider" in reading:
-            _echo(f"{_GOES_ON}{stall_line(reading['provider'], reading['said'])}")
+        if stalled:
+            _echo(f"{_GOES_ON}{stall_line(reading['provider'], reading.get('said'))}")
     if unread := data["unread"]:
         n = sum(unread.values())
         by = ": " + ", ".join(f"{count} from {source}" for source, count in unread.items()) if len(unread) > 1 else ""

@@ -175,8 +175,9 @@ class Progress:
     after its key, `cost` what an agent's run spent, and `why` what went wrong, or for a curator's start in a first
     run's discovery what it does. A check's end carries in `total` how many records it listed, and a
     distill pass's `count` how many of the `total` records it reads it is `done` with, `text` how many of them it
-    reads with their text, and its facts. Its `heard`, under the source of the record at its turn, says a model call
-    landed, with no `text`, or a try of one failed, with what was heard of it as `stall_line` words it."""
+    reads with their text, and its facts. Its `heard`, under the source of the record at its turn, gives in `text`
+    what a stall of the read says, as `stall_line` words it, with the `mark` moved when its turn began or a model
+    call landed."""
 
     stage: str
     kind: str
@@ -1582,32 +1583,42 @@ def stall_line(provider: str, said: str | None) -> str:
 
 
 class _Heard:
-    """What a read keeps under `DISTILLING` while it runs, and hands its screen: the record at its turn, since when,
-    when a model call last landed, and the provider and words of the last try that failed since. A call the facts
-    layer's pool runs on once the read ends tells it nothing."""
+    """What a read keeps under `DISTILLING` while it runs, and hands its screen: the record at its turn and since
+    when, when a model call last landed, kept at most once each `SAID_EVERY`, and the provider and words of the last
+    try that failed since, or the extraction model's provider with none. Its process's holder goes with it, so a
+    serve that was killed leaves no row. A call the facts layer's pool runs on once the read ends tells it nothing."""
 
     def __init__(self, workspace: Cerebro, result: PassResult) -> None:
         self.workspace, self.result, self._lock = workspace, result, threading.Lock()
-        self.kept: dict[str, Any] = {"landed": stamp(workspace.clock())}
+        self.provider, self.landed = workspace.models["extraction"].provider, workspace.clock()
+        self.kept: dict[str, Any] = {"landed": stamp(self.landed), "provider": self.provider,
+                                     "holder": _holder(workspace)}
         self.ended = False
 
     def turn(self, source: str, record: str) -> None:
         with self._lock:
-            self.kept |= {"source": source, "records": [record], "since": stamp(self.workspace.clock())}
-            self.workspace.store.set_state(DISTILLING, self.kept)
+            self.kept |= {"source": source, "record": record, "since": stamp(self.workspace.clock())}
+            line = self._keep()
+        self.result.step("distill", "heard", source, text=line, mark="moved")
 
     def __call__(self, model: str, said: str | None, landed: bool) -> None:
         with self._lock:
-            if self.ended:
+            now = self.workspace.clock()
+            if self.ended or landed and "said" not in self.kept and now < self.landed + SAID_EVERY:
                 return
             if landed:
-                self.kept = {k: v for k, v in self.kept.items() if k not in ("provider", "said")}
-                self.kept["landed"] = stamp(self.workspace.clock())
+                self.landed = now
+                self.kept = {k: v for k, v in self.kept.items() if k != "said"} | {"landed": stamp(now),
+                                                                                   "provider": self.provider}
             else:
                 self.kept |= {"provider": model.partition("/")[0], "said": said}
-            self.workspace.store.set_state(DISTILLING, self.kept)
-            source, line = self.kept["source"], "" if landed else stall_line(self.kept["provider"], said)
-        self.result.step("distill", "heard", source, text=line)
+            source, line = self.kept["source"], self._keep()
+        self.result.step("distill", "heard", source, text=line, mark="moved" if landed else "")
+
+    def _keep(self) -> str:
+        """Keep what the read last did, and give the line a stall of it says."""
+        self.workspace.store.set_state(DISTILLING, self.kept)
+        return stall_line(self.kept["provider"], self.kept.get("said"))
 
     def close(self) -> None:
         with self._lock:

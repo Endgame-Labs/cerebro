@@ -687,6 +687,33 @@ def test_after_serve_died_holding_leases_the_next_start_takes_them_over_in_one_l
     assert not any("another process" in line for line in lines), once.stdout
 
 
+def test_the_row_of_a_read_goes_from_status_once_its_serve_was_killed(
+        tmp_path: Path, children: list[subprocess.Popen[str]]) -> None:
+    """A read's row names the process that keeps it: once that process is gone, status shows no row, as text or as
+    JSON."""
+    from cerebro.runner import DISTILLING
+
+    root = lay_out_workspace(tmp_path)
+    (root / "local" / "slow.md").write_text("Date: 2026-11-11\n\nThe review moves slowly to April.\n")
+    child = serving(children, tmp_path, root, SERVE_CHILD_SLOW="60")
+    store, deadline = store_of(root), time.monotonic() + 10
+    try:
+        while store.state(DISTILLING) is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+    finally:
+        store.close()
+
+    def status(*more: str) -> str:
+        return subprocess.run([sys.executable, str(CHILD), "status", *more, "--workspace", str(root)],
+                              env=environment(tmp_path), capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                              timeout=60, check=False).stdout
+
+    assert "\ndistilling local: 1 record, in progress for " in status()
+    child.kill()
+    ended(child, 5)
+    assert "distilling" not in status() and "distilling" not in status("--json")
+
+
 def test_a_stop_whose_store_another_command_holds_locked_still_ends_in_time_in_one_line(
         tmp_path: Path, children: list[subprocess.Popen[str]]) -> None:
     import sqlite3

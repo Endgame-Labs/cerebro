@@ -311,12 +311,12 @@ def test_a_pass_hands_its_events_in_order_each_masked_and_draws_nothing_itself(
         result = workspace.run_once(on=events.append)
     assert [(e.stage, e.kind, e.key, e.mark) for e in events] == [
         ("check", "start", "local", ""), ("check", "end", "local", "done"),
-        ("distill", "open", "", ""), ("distill", "start", "local", ""), ("distill", "count", "local", ""),
-        ("distill", "end", "local", "done"),
+        ("distill", "open", "", ""), ("distill", "start", "local", ""), ("distill", "heard", "local", "moved"),
+        ("distill", "count", "local", ""), ("distill", "end", "local", "done"),
         ("compile", "open", "", ""), ("compile", "start", "digests/weekly", ""),
         ("compile", "end", "digests/weekly", "done"), ("compile", "note", "digests/weekly", "")]
-    assert (events[4].done, events[4].total, events[4].text) == (0, 1, "1 with text • 0 facts")  # as it goes
-    assert events[5].text == "1 record • 2 facts" and events[6].total == 1
+    assert (events[5].done, events[5].total, events[5].text) == (0, 1, "1 with text • 0 facts")  # as it goes
+    assert events[6].text == "1 record • 2 facts" and events[7].total == 1
     assert events[-2].text == "articles/digests/weekly.md" and result.compiled == ["digests/weekly"]
     with cli.open_workspace(root) as workspace:
         (root / "local" / "kickoff.md").write_text(NOTE + "\nThe kickoff note changed.\n")

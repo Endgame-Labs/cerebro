@@ -1100,14 +1100,12 @@ class FactoidExtraction(Extraction):
             hooks = _PREPARING.get()
             if hooks is not None and hooks.hold is not None:
                 hooks.hold(body)  # checked against the cap before it starts
-            billed = (0, 0)
+            billed, replied = (0, 0), False
 
             def kept(data: dict[str, Any]) -> None:
                 """Factoid runs this on each reply it metered, a replayed one never, before its own check."""
-                nonlocal billed
-                billed = _billed(data)
-                if model.name != EMBEDDING:  # the bridge makes its embeddings on this machine: no model gave them
-                    told(model.name, landed=True)
+                nonlocal billed, replied
+                billed, replied = _billed(data), True
                 if check is not None:
                     check(data)
 
@@ -1118,6 +1116,8 @@ class FactoidExtraction(Extraction):
                     return post(workload, model, url_path, body, cache_kind, kept)
             finally:
                 _ASKING.reset(asking)
+                if replied and model.name != EMBEDDING:  # the bridge makes its embeddings here: no model gave them
+                    told(model.name, landed=True)
                 if hooks is not None and hooks.settle is not None:
                     hooks.settle(model.name, *billed)  # what it billed is kept the moment it ends
 

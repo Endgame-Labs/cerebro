@@ -107,8 +107,8 @@ class LiveProgress:
         self.said: list[str] = []  # the lines said to the person amid the progress
         self.fresh: dict[str, int] = {}  # by stage, the work done with nothing moved, which shows no line
         self.reading = ""  # the source of the record a distill pass has at its turn
-        self.landed = self.start  # when a model call of its read last landed, or the read began
-        self.heard = ""  # what was heard of the last try of its calls that failed since, as the pass words it
+        self.moved = self.start  # when its turn began, or a model call of its read last landed
+        self.heard = ""  # what a stall of the read says, as the pass words it
         self._lock = threading.RLock()
         self._drawn: list[int] = []
         self._drawn_at = 0  # the width the region was last drawn at
@@ -133,8 +133,8 @@ class LiveProgress:
             elif event.kind == "open":
                 self.totals[event.stage] = (event.total, self._complete(event.stage))
                 self.counting = event.stage
-                if event.stage == "distill":  # its read's calls land from here on
-                    self.landed = now
+                if event.stage == "distill":  # what an earlier read heard is not this one's
+                    self.moved, self.heard = now, ""
             elif event.kind == "start":
                 self.rows.append(_Row(event.stage, event.key, now))
             elif event.kind == "count":  # how far a distill pass is through its records
@@ -142,10 +142,10 @@ class LiveProgress:
                            None)
                 if row is not None:
                     row.done, row.total, row.facts = event.done, event.total, event.text
-                self.reading = event.key
-            elif event.kind == "heard":  # a model call of the read landed, or a try of one failed
-                self.reading = event.key
-                self.landed, self.heard = (now, "") if not event.text else (self.landed, event.text)
+            elif event.kind == "heard":  # a record's turn began, a model call of the read landed, or a try failed
+                self.reading, self.heard = event.key, event.text
+                if event.mark == "moved":
+                    self.moved = now
             elif event.kind == "note":  # what grounding did, as counts, on the row of the work that ended
                 row = next((r for r in reversed(self.order) if r.stage == event.stage and r.key == event.key), None)
                 if row is not None:
@@ -198,9 +198,9 @@ class LiveProgress:
                 name = _pad(name, columns[0]) + "  " if columns is not None else name
                 took = minutes(now - row.started) if columns is not None else elapsed(now - row.started)
                 out.append(cut(f"  {self._spin(now - row.started)} {name}  {counts}{self.p.dim(took)}", width - 1))
-                if stage == "distill" and row.key == self.reading and now - self.landed >= subscription.CALL_SECONDS:
-                    heard = f" • {shown(self.heard, None)}" if self.heard else ""
-                    out.append(cut(THREAD + self.p.dim(f"stalled {elapsed(now - self.landed)}{heard}"), width - 1))
+                if stage == "distill" and row.key == self.reading and now - self.moved >= subscription.CALL_SECONDS:
+                    said = f"stalled {elapsed(now - self.moved)} • {shown(self.heard, None)}"
+                    out.append(cut(THREAD + self.p.dim(said), width - 1))
             if len(flying) > self.limit:
                 out.append(self.p.dim(f"  … and {len(flying) - self.limit} more"))
         for line in self.said:
