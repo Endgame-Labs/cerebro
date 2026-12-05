@@ -332,7 +332,7 @@ def test_init_model_selection_is_a_lobby_with_its_done_row_and_legend() -> None:
     assert lines == [
         "Model selection", "Choose a provider and model for each task.", "",
         "> Extraction    [ok] fireworks glm-5p3-flash   extracts facts from source records",
-        "  Decision      [ok] typesafe jev-1.13.0       classifies, decides, and evaluates",
+        "  Decision      [ok] typesafe jev-1.13.0       scores sentences and answers yes or no questions",
         "  Compilation   [ok] fireworks glm-5p3         compiles facts into articles",
         "", "  Done", "", "↑↓ move   ⏎ select   esc done"]
 

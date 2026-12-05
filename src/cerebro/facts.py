@@ -711,6 +711,12 @@ def facts_decision(models: Mapping[str, ModelSpec]) -> ModelSpec:
     return FACTOID_DECISION if decision is None or PROVIDERS[decision.provider].decision_url else decision
 
 
+def decides_apart(models: Mapping[str, ModelSpec]) -> ModelSpec | None:
+    """The model extraction decides on facts with when it is not the workspace's decision model, else None."""
+    decision, decides = models["decision"], facts_decision(models)
+    return None if (decision.provider, decision.model) == (decides.provider, decides.model) else decides
+
+
 def bridged(models: Mapping[str, ModelSpec]) -> bool:
     """Whether Factoid's models need the bridge: an extraction model Factoid has no client for, or a decision model
     with no decision API."""

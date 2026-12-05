@@ -39,7 +39,7 @@ Model selection
 Choose a provider and model for each task.
 
   Extraction         fireworks glm-5p3-flash   extracts facts from source records
-  Decision      [ok] typesafe jev-1.13.0       classifies, decides, and evaluates
+  Decision      [ok] typesafe jev-1.13.0       scores sentences and answers yes or no questions
   Compilation        fireworks glm-5p3         compiles facts into articles
 
 > Done
@@ -90,7 +90,7 @@ Model selection
 Choose a provider and model for each task.
 
   Extraction         fireworks glm-5p3-flash       extracts facts from source records
-  Decision      [ok] typesafe jev-1.13.0           classifies, decides, and evaluates
+  Decision      [ok] typesafe jev-1.13.0           scores sentences and answers yes or no questions
 > Compilation        anthropic claude-sonnet-5-5   compiles facts into articles
 
   Done

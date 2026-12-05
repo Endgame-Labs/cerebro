@@ -39,7 +39,7 @@ Time zone [Europe/Berlin]:
 [38;2;88;114;146mChoose a provider and model for each task.[0m
 
   Extraction      [38;2;88;114;146mfireworks glm-5p3-flash[0m   [38;2;88;114;146mextracts facts from source records[0m
-  Decision      [38;2;4;120;87m✓[0m [38;2;88;114;146mtypesafe jev-1.13.0[0m       [38;2;88;114;146mclassifies, decides, and evaluates[0m
+  Decision      [38;2;4;120;87m✓[0m [38;2;88;114;146mtypesafe jev-1.13.0[0m       [38;2;88;114;146mscores sentences and answers yes or no questions[0m
   Compilation     [38;2;88;114;146mfireworks glm-5p3[0m         [38;2;88;114;146mcompiles facts into articles[0m
 
 [38;2;0;75;162m>[0m [1mDone[0m
@@ -90,7 +90,7 @@ Time zone [Europe/Berlin]:
 [38;2;88;114;146mChoose a provider and model for each task.[0m
 
   Extraction      [38;2;88;114;146mfireworks glm-5p3-flash[0m       [38;2;88;114;146mextracts facts from source records[0m
-  Decision      [38;2;4;120;87m✓[0m [38;2;88;114;146mtypesafe jev-1.13.0[0m           [38;2;88;114;146mclassifies, decides, and evaluates[0m
+  Decision      [38;2;4;120;87m✓[0m [38;2;88;114;146mtypesafe jev-1.13.0[0m           [38;2;88;114;146mscores sentences and answers yes or no questions[0m
 [38;2;0;75;162m>[0m [1mCompilation[0m     [38;2;88;114;146manthropic claude-sonnet-5-5[0m   [38;2;88;114;146mcompiles facts into articles[0m
 
   Done
