@@ -24,9 +24,8 @@ hands in, with an environment of `PATH` and the workspace's folder alone, a time
 
 The digest is one hash of everything the lines returned, before the cut, so the runner can tell when an agent is
 due. What the agent's own runs wrote about themselves counts nothing in it, though the agent reads it: its rows of
-the logs, the fields it set on an article, and the parts rendered in its name. So a run of its own never makes it
-due, and another agent's run, proposal or article does. A left entry counts nothing either: its query's own change
-is what wakes the agent.
+the logs and the fields it set on an article. So a run of its own never makes it due, and another agent's run,
+proposal or article does. A left entry counts nothing either: its query's own change is what wakes the agent.
 
 `keep` on an articles line cuts its articles into passages, has a judge score each against the line's instruction,
 and loads only those that reach the bar.
@@ -69,7 +68,6 @@ from .identity import follow, redirects
 from .lookup import Lookup, QueryResult, links, own_label, reads
 from .models import Decider, DecisionError, DecisionTooLarge, ModelSpec, YesNo, wire_id
 from .records import WAITING, proposal_from, set_by
-from .rendered import MARK
 from .shown import shown
 from .store import LOGS, Store, compares, own_key, scrubbed, update_state
 from .window import Span, WindowError, holds, is_window, read_time, span
@@ -1078,10 +1076,6 @@ class _Gatherer:
     def ours(self, by: Caller | None) -> bool:
         return by is not None and by.kind == "agent" and by.name in self.writers
 
-    def marks(self) -> set[str]:
-        """The marks of the parts rendered in a writer's name."""
-        return {MARK + writer for writer in self.writers}
-
     def runs(self) -> set[str]:
         """The ids of the writers' own runs, as the `agent-runs` log has them."""
         if self._runs is None:
@@ -1365,12 +1359,11 @@ class _Gatherer:
 
     def article_item(self, key: str, label: str, article: Article, parts: list[Any]) -> Item:
         """An article under `label` with `parts` of its text, and what the digest counts of it: neither a field a
-        writer of this run set last, a part rendered in a writer's name, nor a mark grounding wrote."""
+        writer of this run set last, nor a mark grounding wrote."""
         from .ground import unmarked  # grounding imports this module: its helper loads here
 
         text = _article_text(label, _front(article), parts)
-        counts = unmarked(_article_text(label, self.others_front(article), [s for s in parts
-                                                                            if s.by not in self.marks()]))
+        counts = unmarked(_article_text(label, self.others_front(article), parts))
         return Item(key, text, _cited(article, parts), left=f"articles/{article.identity.id}.md",
                     counts=None if counts == text else counts)
 

@@ -209,31 +209,3 @@ def test_a_data_blocks_citation_reads_back_over_mcp_and_http_and_keeps_its_footn
                                 headers={"Authorization": f"Bearer {token}"})
         [article] = reply.json()["articles"]
         assert block in article["text"]
-
-
-def test_the_index_is_told_to_leave_out_the_contents_the_wiki_writes_so_grounding_marks_no_part_of_it(
-        tmp_path: Path) -> None:
-    root = gtm_workspace(tmp_path / "workspace")
-    asked: list[str] = []
-
-    def index(prompt: str) -> str:  # a part under each heading its # Output lists but those it is told to leave out
-        lines = prompt.splitlines()
-        left = re.search(r"The wiki writes (.+) itself, from its own settings: leave it out", prompt)
-        out = re.findall(r'"([^"]+)"', left[1]) if left else []
-        for line in lines[lines.index("# Output") + 1:]:
-            if line.startswith("## ") and line[3:].strip() not in out:
-                asked.append(line[3:].strip())
-            elif line.strip() and not line.startswith("## "):
-                break
-        return "\n\n".join(f"## {h}\n\n- [Acme Corp](../accounts/acme-corp.md) - an account." for h in asked)
-
-    admit = ScriptedRun(lambda prompt: {}, clock=lambda: NOW, calls=[(
-        "admit", {"article": "accounts/acme-corp", "frontmatter": {"title": "Acme Corp", "identity": {
-            "domain": ["acme.example"]}}, "reason": "a renewal in local notes"})])
-    runs = ByAgent({"accounts/curator": admit, "accounts/subagents/overview": ScriptedRun(overview, clock=lambda: NOW),
-                    "digests/index": ScriptedRun(index, clock=lambda: NOW)})
-    with Cerebro(root, extraction=FakeExtraction(), agent_run=runs, decider=ReadsFacts(), clock=lambda: NOW) as workspace:
-        result = workspace.run_once()
-        assert asked == ["Accounts", "Opportunities", "People", "Calls", "Knowledge"]
-        assert not [w for w in result.warnings if "the wiki writes Contents itself" in w]
-        assert "Contents" in [s.heading for s in workspace.store.article("digests/index").compilations]

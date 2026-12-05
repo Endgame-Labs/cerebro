@@ -41,7 +41,6 @@ from .errors import CerebroError
 from .facts import load_kinds
 from .gateway import read_providers
 from .models import JOBS, ModelSpec, read_model, read_models
-from .rendered import RenderError, descriptions
 from .secrets import SecretsError
 from .secrets import _check_id as check_id
 from .shown import shown_path
@@ -124,7 +123,7 @@ UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 SETTINGS_KEYS: dict[str, Any] = {
     "id": None, "port": None, "timezone": None, "schedule": dict.fromkeys(SCHEDULE_KEYS),
     "compile": {"concurrency": None}, "serve": dict.fromkeys(("host", "port", "interval", *SERVE_LIMITS)),
-    "min_grounding": None,
+    "min_grounding": None, "collections": {"*": {"description": None}},  # "*" is any collection's name
 }
 
 
@@ -411,10 +410,10 @@ def read_schedule(settings: dict[str, Any]) -> Schedule:
 def known_keys() -> dict[str, Any]:
     """Every key settings.yaml takes, as a tree: each reader's `SETTINGS_KEYS`, merged. None is a value with no keys
     under it, and "*" stands for any name."""
-    from . import budget, gateway, models, rendered, rerank, store, tokens
+    from . import budget, gateway, models, rerank, store, tokens
 
     tree: dict[str, Any] = {}
-    for part in (SETTINGS_KEYS, models.SETTINGS_KEYS, budget.SETTINGS_KEYS, rerank.SETTINGS_KEYS, rendered.SETTINGS_KEYS,
+    for part in (SETTINGS_KEYS, models.SETTINGS_KEYS, budget.SETTINGS_KEYS, rerank.SETTINGS_KEYS,
                  store.SETTINGS_KEYS, tokens.SETTINGS_KEYS, gateway.SETTINGS_KEYS):
         _merge(tree, part)
     return tree
@@ -1025,10 +1024,14 @@ def _serve(settings: dict[str, Any]) -> None:
 
 
 def _collections(settings: dict[str, Any]) -> None:
-    try:
-        descriptions(settings)
-    except RenderError as error:
-        raise WorkspaceError(str(error)) from None
+    raw = settings.get("collections")
+    if raw is not None and not isinstance(raw, dict):
+        raise WorkspaceError("settings.yaml collections is not a map: write collections: then a line such as "
+                             "things: { description: What the team tracks. }")
+    for name, value in (raw or {}).items():
+        if not isinstance(value, dict) or not isinstance(value.get("description", ""), str) or set(value) - {"description"}:
+            raise WorkspaceError(f"settings.yaml collections.{name} takes description alone: write "
+                                 f"{name}: {{ description: <one line> }}")
 
 
 def _port(settings: dict[str, Any]) -> None:

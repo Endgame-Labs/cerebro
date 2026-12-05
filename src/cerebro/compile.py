@@ -46,8 +46,8 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from . import prompts, rendered
-from .agent import Agent, load_agent, load_agents
+from . import prompts
+from .agent import Agent, load_agent, load_agents, refused_ids
 from .apps import bind
 from .article import (
     PROTECTED,
@@ -59,7 +59,6 @@ from .article import (
     body,
     holds_text_of,
     mirror,
-    pieces,
     protected,
 )
 from .budget import SPENDING, BudgetSpent, Held, Ledger, Spending, Stopped, stopping, under
@@ -453,18 +452,10 @@ class _Part:
     digest: str | None = None
 
 
-def _landing(editor: Editor, agent: Agent, text: str) -> tuple[str, list[str]]:
+def _landing(editor: Editor, text: str) -> str:
     """Text handed in whole as it lands, an underlined heading read as the `#` heading it shows as: each sentence under
-    the floor marked, and each part under a heading the agent's `rendered:` names taken out, since the wiki writes
-    that heading itself, with a line that says so."""
-    text = underlined_as_atx(text)
-    rendered = {h.casefold() for h in agent.rendered}
-    found = pieces(text)
-    gone = [p for p in found if p.level and p.heading.casefold() in rendered]
-    if gone:
-        text = "\n\n".join(f"{p.line}\n\n{p.under}".rstrip() if p.level else p.under for p in found if p not in gone)
-    return editor.marked(text).strip("\n"), [f"{p.heading}: dropped the part: the wiki writes {p.heading} itself"
-                                             for p in gone]
+    the floor marked."""
+    return editor.marked(underlined_as_atx(text)).strip("\n")
 
 
 class _LeftAlone(Exception):
@@ -765,8 +756,7 @@ def compile_article(agent: Agent, *, lookup: Lookup, store: Store, agent_run: Ag
                     model: ModelSpec | None = None, clock: Clock = system_clock, this: str | None = None,
                     subagents: list[Agent] | None = None, scheduled: bool = False, decider: Decider | None = None,
                     decision: ModelSpec | None = None, zone: tzinfo = UTC,
-                    starter: Starter | None = None, sources: Mapping[str, Connector] | None = None,
-                    descriptions: Mapping[str, str] | None = None, only: str = "",
+                    starter: Starter | None = None, sources: Mapping[str, Connector] | None = None, only: str = "",
                     hold: Callable[[], str] | None = None, by_hand: bool = False,
                     min_grounding: float = FLOOR, taken_back: bool = False, since: str = "",
                     unread: bool = False) -> Compiled:
@@ -787,8 +777,8 @@ def compile_article(agent: Agent, *, lookup: Lookup, store: Store, agent_run: Ag
     With a `decider`, grounding and the keep judge of an `articles` line ask the decision model, priced on
     `decision` and held to the compilation cap. `min_grounding` is the workspace's floor, which an agent file's own
     takes the place of. `zone` is the workspace's: the day grounding reads claims against, the copy's dates, and the
-    time a `left` line reads its query as of. `starter` runs a `script` line, `sources` are the connectors a `sql`
-    line reads, and `descriptions` give each collection the line a `rendered:` part shows of it.
+    time a `left` line reads its query as of. `starter` runs a `script` line, and `sources` are the connectors a `sql`
+    line reads.
     """
     _refuse_role(agent)
     article = _article(agent, this)
@@ -808,7 +798,7 @@ def compile_article(agent: Agent, *, lookup: Lookup, store: Store, agent_run: Ag
     if agent.role == "composer":
         compiled = _Composing(c, agent, article, _subagents(agent, subagents), subagents, only).compose()
     else:
-        compiled = _single(c, agent, article, descriptions, subagents)
+        compiled = _single(c, agent, article, subagents)
     compiled.checks = sum(judge.usd for judge in grounding.judges)
     return compiled
 
@@ -864,10 +854,9 @@ class _Compile:
                          model=_model(agent, self.model), clock=self.clock, review=editor.review, run_id=editor.run)
 
 
-def _single(c: _Compile, agent: Agent, article: str, descriptions: Mapping[str, str] | None,
-            others: list[Agent] | None) -> Compiled:
-    """An agent that writes its article alone: code writes what `rendered:` names, and the agent runs when what it
-    reads moved, unless it cools down or waits after a failure."""
+def _single(c: _Compile, agent: Agent, article: str, others: list[Agent] | None) -> Compiled:
+    """An agent that writes its article alone: it runs when what it reads moved, unless it cools down or waits after a
+    failure."""
     store, clock = c.store, c.clock
     try:
         evidence = c.gather(agent, article, [agent.id], clock())
@@ -882,20 +871,14 @@ def _single(c: _Compile, agent: Agent, article: str, descriptions: Mapping[str, 
     status, why = due(agent, article, store, stamp_, clock(),
                       fresh=unmoved(store, agent, article, stamp_) and not c.taken_back,
                       scheduled=c.scheduled, by_hand=c.by_hand, hold=c.hold)
-    if status == "cooling down":
-        return Compiled(None, current, skipped=True, waiting=why)  # what rendered: names, the pass's rendering writes
-    drew = rendered.land(store, agent, article, stamp(clock()), descriptions)  # code writes what rendered: names, no model
-    current = store.article(article)
     if status == "fresh":
-        if drew:
-            unmirrored(store, article, True)  # the pass writes its copy
         return Compiled(None, current, skipped=True)
-    if status == "waiting":
+    if status in ("cooling down", "waiting"):
         return Compiled(None, current, skipped=True, waiting=why)
     if c.first_build and unread_yet(evidence):
         _no_model_row(store, agent, article, "skipped", stamp(clock()), UNREAD_YET)
         return Compiled(None, current, skipped=True, waiting=UNREAD_YET)
-    return _write(c, agent, article, evidence, owned, bool(drew), others)
+    return _write(c, agent, article, evidence, owned, others)
 
 
 UNREAD_YET = "compiles once its sources are distilled"
@@ -913,7 +896,7 @@ def _lands(run: Run, stands: bool) -> bool:
     return run.status in ("done", WROTE_NOTHING) or run.status == "budget spent" and stands
 
 
-def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], owned: bool, drew: bool,
+def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], owned: bool,
            others: list[Agent] | None) -> Compiled:
     """Run the agent and land what stands of what it handed in, as one part written whole. When nothing does, the
     article stays as it was, less each line whose every cited fact was withdrawn, and once a run that ended leaves it
@@ -929,9 +912,10 @@ def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], ow
     store.set_state(_tool_reads(agent, article), sorted({f.id for f in seen if isinstance(f, Fact)}))
     _tried(store, agent, article, stamp_, clock(), run.status not in ("done", WROTE_NOTHING, "budget spent"))
     citable = _citable(evidence, _articles_read(seen))
-    text, dropped = _landing(editor, agent, run.result.text) if run.result else ("", [])
+    text = _landing(editor, run.result.text) if run.result else ""
+    dropped: list[str] = []
     if run.status in ("done", WROTE_NOTHING) and not text:
-        _wrote_nothing(store, run, dropped)
+        _wrote_nothing(store, run)
     ended = run.status in ("done", WROTE_NOTHING)
 
     def read() -> None:
@@ -960,7 +944,7 @@ def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], ow
                 except _LeftAlone as left:
                     return Compiled(run, store.article(article), skipped=True, waiting=str(left), left_alone=str(left),
                                     runs=[run])
-        if drew or ended and (gone or writes.sets or c.taken_back or not mine):  # what changed it: the copy follows
+        if ended and (gone or writes.sets or c.taken_back or not mine):  # what changed it: the copy follows
             _copy(store, article, store.article(article), c.root, grounding, agent.id)
         return Compiled(run, None, dropped=dropped, runs=[run], notes=notes)
     if fixed(agent):
@@ -974,7 +958,6 @@ def _write(c: _Compile, agent: Agent, article: str, evidence: list[Evidence], ow
             writes.land(run.ended_at)
         _drop_material_of(store, article, orphans)
         _keep_left(store, agent, article, evidence, run.started_at)
-        rendered.place(store, agent, article)
 
     finished = stamp_ if ended else ""  # a run cut short is not done reading: the next pass runs it
     try:
@@ -1128,13 +1111,12 @@ def _run_row(store: Store, run: Run) -> dict[str, Any] | None:
                  if row.data.get("run") == run.id), None)
 
 
-def _wrote_nothing(store: Store, run: Run, dropped: list[str]) -> None:
+def _wrote_nothing(store: Store, run: Run) -> None:
     """Mark a run that ended with nothing to land as `wrote nothing`, with why, and say so in a later row of the
     `agent-runs` log, whose latest row for an agent is what `status` shows."""
     if run.status != WROTE_NOTHING:
         run.status = WROTE_NOTHING
-        why = f"nothing it handed in lands: {dropped[0]}" if dropped else "it handed in nothing"
-        run.note = f"{run.note}; {why}" if run.note else why
+        run.note = f"{run.note}; it handed in nothing" if run.note else "it handed in nothing"
     if (first := _run_row(store, run)) is not None:
         store.append("agent-runs", {**first, "status": WROTE_NOTHING, "note": _kept_note(store, run.note)})
 
@@ -1264,19 +1246,21 @@ def _drop_material_of(store: Store, article: str, gone: list[str]) -> None:
 
 
 def _orphans(agent: Agent, article: str, store: Store, others: list[Agent] | None) -> list[str]:
-    """The subagents that wrote a part of `article`, or keep material on it, that neither `agent` nor any other agent
-    composing `article` lists any more: one renamed, taken off `subagents:`, or of an agent that writes it whole now."""
+    """The writers of a part of `article`, or of material kept on it, that no agent of the article or its collection
+    is or lists any more: a subagent renamed or taken off `subagents:`, or a writer whose file is gone. A file that is
+    there and does not load still owns its parts."""
     current = store.article(article)
     found = [s.by for s in (current.compilations if current is not None else [])]
     found = [id for id in dict.fromkeys([*found, *(store.state(material_key(article)) or {})])
-             if id.count("/") == 2 and id.split("/")[1] == "subagents" and id not in agent.subagent_ids]
+             if id != agent.id and id not in agent.subagent_ids]
     if not found:
         return []
-    loaded = others if others is not None else load_agents(agent.path.parent.parent)[0]
-    listed = {sub for other in loaded if other.id != agent.id and other.role == "composer"
-              and (other.target == article if fixed(other) else article.split("/")[0] == other.target)
-              for sub in other.subagent_ids}
-    return [id for id in found if id not in listed]
+    loaded, refused = load_agents(agent.path.parent.parent)
+    owned = refused_ids(refused) | {
+        id for other in (loaded if others is None else others)
+        if other.role != "subagent" and other.target in (article, article.split("/")[0])
+        for id in (other.id, *other.subagent_ids)}  # a subagent's file owns nothing that no agent lists
+    return [id for id in found if id not in owned]
 
 
 def _drafts(subs: list[Agent], kept: list[dict[str, Any]]) -> Evidence:
@@ -1556,8 +1540,7 @@ class _Composing:
         own, composer, current = self.own, self.composer, self.current
         whole = next((s for s in current.compilations if s.by == composer.id and s.whole), None) if current else None
         if own is not None and own.result is not None and own.status in ("done", "budget spent"):
-            text, dropped = _landing(self.editor, composer, own.result.text)
-            self.compiled.dropped += dropped
+            text = _landing(self.editor, own.result.text)
             self.compiled.notes += [f"{composer.id}: {line}" for line in own.note.split("; ")
                                     if line.startswith(FAILED_AFTER)]
             if text:
@@ -1566,8 +1549,8 @@ class _Composing:
                 self.new = True
                 self.stood.add(composer.id)
             else:
-                if own.status == "done":  # it handed in only what the wiki writes itself: it wrote nothing
-                    _wrote_nothing(self.c.store, own, dropped)
+                if own.status == "done":
+                    _wrote_nothing(self.c.store, own)
                 self.composed, self.unstood = whole is not None, whole is None
         elif own is not None and own.status == WROTE_NOTHING and whole is not None:  # as any writer: its text stands
             self.composed = True

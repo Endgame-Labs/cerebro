@@ -961,21 +961,14 @@ def _co_field(store: Any, by: Caller) -> None:
     store.set_field("reports/weekly", "level", Property("high" if by == LEAD_SUB else "low", by, "2026-11-16T09:00:00Z"))
 
 
-def _co_rendered(store: Any, by: Caller) -> None:
-    store.write_compilation(Compilation("reports/weekly", "Contents", f"- [Reports](./) ({by.name})", by="rendered:" + by.name))
-
-
 @pytest.mark.parametrize(("line", "change"), [
     ("  - query: { from: agent-runs }\n", _co_run),
     ("  - query: { from: spend }\n", _co_spend),
     ("  - articles: [reports/weekly]\n", _co_field),
-    ("  - articles: [reports/weekly]\n", _co_rendered),
 ])
 def test_what_a_co_writers_runs_leave_never_moves_the_leads_digest_and_what_another_agents_leave_does(
         tmp_path: Path, line: str, change: Any) -> None:
     lead, store, lookup = own_runs_workspace(tmp_path, line)
-    store.create(Identity("reports/detail", "reports", "Detail"))
-    store.write_compilation(Compilation("reports/detail", "Contents", "- [Reports](./)", by="rendered:" + LEAD_SUB.name))
     store.append("agent-runs", run_row(LEAD_SUB.name, "run_5"))
     store.append("agent-runs", run_row(OTHER.name, "run_6"))
     writers = [LEAD_SUB.name]
@@ -1014,18 +1007,6 @@ def test_a_field_an_agent_set_on_its_own_article_never_moves_its_digest_and_its_
     assert digest(writer, read) == before and '"level": "high"' in read[0].lines[0]  # it reads what it set
     store.set_field("reports/weekly", "level", Property("medium", Caller("reports/curator", "agent"),
                                                         "2026-11-17T09:00:00Z"))
-    assert digest(writer, gather(writer, lookup, {})) != before
-
-
-def test_a_part_rendered_in_an_agents_name_stays_in_what_it_reads_and_never_moves_its_digest(
-        tmp_path: Path) -> None:
-    writer, store, lookup = own_runs_workspace(tmp_path, "  - articles: [reports/weekly]\n")
-    before = digest(writer, gather(writer, lookup, {}))
-    store.write_compilation(Compilation("reports/weekly", "Contents", "- [Reports](./) (1 article)",
-                                by="rendered:reports/weekly"))
-    read = gather(writer, lookup, {})
-    assert digest(writer, read) == before and "#### Contents" in read[0].lines[0]
-    store.write_compilation(Compilation("reports/weekly", "Notes", "Ana wrote this.", by="you"))
     assert digest(writer, gather(writer, lookup, {})) != before
 
 

@@ -505,21 +505,16 @@ REPLY_LIMIT = ("Your reply holds at most {:,} tokens, your thinking included, an
 def instructions(agent: Agent, root: Path | None = None, model: str = "") -> str:
     """What the model is told before the agent's own words: the run's rules, for a writer on a `model`, as
     `model_name` names it, that holds a reply to a known limit with that limit, then the headings its `# Output`
-    names, as guidance, and those its `rendered:` hands to code, to leave out, or for a subagent the heading the wiki
-    puts its content under. A prompt ejected into `root/prompts/` takes the place of the bundled one."""
+    names, as guidance, or for a subagent the heading the wiki puts its content under. A prompt ejected into
+    `root/prompts/` takes the place of the bundled one."""
     rules = prompts.load("curator" if agent.role == "curator" else "rules", root)
     provider, _, wire = model.partition(":")
     if agent.role != "curator" and (most := REPLY_MOST.get((provider, wire), 0)):
         rules += "\n" + REPLY_LIMIT.format(most)
     if agent.role == "subagent" and agent.output:
         rules += "\n" + prompts.fill("part", root, heading=agent.output[0])
-    elif agent.role != "curator":
-        if agent.output:
-            rules += "\n" + prompts.fill("output", root, headings=", ".join(agent.output))
-        if agent.rendered:  # the headings code writes, in the Output's order, then any it does not list
-            built = [h for h in agent.headings if h in agent.rendered]
-            built += [h for h in agent.rendered if h not in built]
-            rules += "\n" + prompts.fill("rendered", root, headings=", ".join(f'"{h}"' for h in built))
+    elif agent.role != "curator" and agent.output:
+        rules += "\n" + prompts.fill("output", root, headings=", ".join(agent.output))
     return f"{rules}\n\n{agent.prompt}"
 
 

@@ -135,7 +135,6 @@ def test_what_a_person_reads_of_a_joined_article_a_wait_and_the_new_refusals_say
     seen += load_agents(tmp_path / "agents")[1]
     for rel, front in (("article.md", "subagents: [risks]\ntarget: { from: notes }"),
                        ("article.md", "subagents: [risks]\nmodel: { provider: fireworks, model: glm-5p3 }"),
-                       ("article.md", "subagents: [risks]\nrendered: { Contents: collections }"),
                        ("subagents/risks.md", "heartbeat: [daily]"), ("curator.md", "heartbeat: { cooldown: 3h }"),
                        ("curator.md", "heartbeat: { }")):
         (folder / rel).write_text(f"---\n{front}\n---\n\nA brief.\n")
@@ -143,7 +142,7 @@ def test_what_a_person_reads_of_a_joined_article_a_wait_and_the_new_refusals_say
             load_agent(folder / rel, tmp_path / "agents")
         except AgentFileError as error:
             seen.append(str(error))
-    assert len(seen) == 10 and all(seen) and seen[0] == "joined" and "with no model call and no cost" in seen[1]
+    assert len(seen) == 9 and all(seen) and seen[0] == "joined" and "with no model call and no cost" in seen[1]
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 
 

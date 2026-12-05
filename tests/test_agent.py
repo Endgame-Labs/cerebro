@@ -10,7 +10,7 @@ import pytest
 import yaml
 from conftest import GTM
 
-from cerebro.agent import AgentFileError, Authority, Budget, Render, cooldown_seconds, load_agent, load_agents
+from cerebro.agent import AgentFileError, Authority, Budget, cooldown_seconds, load_agent, load_agents
 
 FIELDS = {  # each front matter key, and what the record must hold of it
     "evidence": lambda a, v: [line.kind for line in a.evidence] == [next(k for k in e if k not in (
@@ -25,7 +25,6 @@ FIELDS = {  # each front matter key, and what the record must hold of it
     "target": lambda a, v: a.target_query == v and a.target == v["from"],
     "budget": lambda a, v: a.budget == Budget(**v),
     "heading": lambda a, v: a.heading == v and a.output == [v],
-    "rendered": lambda a, v: a.rendered == {h: Render(**r) for h, r in v.items()} and not set(v) & set(a.output),
 }
 
 
@@ -62,7 +61,7 @@ def test_every_gtm_template_agent_file_loads_into_a_typed_record_with_nothing_dr
     assert overview.notice == "" and overview.context == "" and overview.own == ""
     index = by["digests/index"]
     assert index.output == ["Accounts", "Opportunities", "People", "Calls", "Knowledge"]
-    assert next(iter(index.headings)) == "Contents" and index.cooldown is None  # the workspace's schedule.articles
+    assert index.cooldown is None  # the workspace's schedule.articles
     assert index.notice == ""
     assert by["reports/pipeline"].notice == ""  # its left line is built
     assert by["calls/article"].evidence[1].options == {"text_only": True}
@@ -72,13 +71,16 @@ def test_a_file_with_a_byte_order_mark_loads_and_unacted_keys_are_named(tmp_path
     path = tmp_path / "reports" / "weekly.md"
     path.parent.mkdir()
     path.write_text("﻿---\nevidence:\n  - query: { from: notes }\n    keep: open ones"
-                    "\n    top: 5\n  - facts: { about: this, latest: true }\n---\nbody", encoding="utf-8")
+                    "\n    top: 5\n  - facts: { about: this, latest: true }\nrendered: { Contents: collections }\n---\n"
+                    "body\n\n# Output\n\n## Contents\n", encoding="utf-8")
     agent = load_agent(path, tmp_path)
     assert agent.evidence[0].options == {"keep": "open ones", "top": 5} and agent.evidence[1].args == {"about": "this"}
     assert agent.heartbeat == ["change"] and agent.context == ""
     assert agent.notice == "agents/reports/weekly.md: read but not acted on: keep, top"
-    assert agent.warnings == [('agents/reports/weekly.md: delete "latest: true" from - facts: { about: this, latest: '
-                               "true }. Every facts line reads history now, so it isn't needed.")]
+    assert agent.output == ["Contents"] and agent.warnings == [
+        ('agents/reports/weekly.md: delete "latest: true" from - facts: { about: this, latest: true }. Every facts line '
+         "reads history now, so it isn't needed."),
+        "agents/reports/weekly.md: delete the rendered: key. The model now writes every heading under # Output."]
 
 
 BODY = """\
@@ -295,15 +297,10 @@ BAD = [  # (path under agents/, text, a pattern the refusal must hold: $ when no
     ("reports/bad.md", "---\nheading: Weekly\n---\nbody", "heading:"),
     ("reports/subagents/risks.md", "---\nheartbeat: [change]\n---\nbody",
      "line 2: a part runs on its article's heartbeat: move this line to agents/reports/article.md"),
-    ("reports/article.md", "---\nsubagents: [risks]\nrendered: { Contents: collections }\n---\nbody\n",
-     "line 3: rendered: is for a file that writes its own article, and this one composes its article from subagents"),
     ("reports/bad.md", "---\nbudget: { tool_calls: forty }\n---\nbody", "tool_calls"),
     ("reports/bad.md", "---\nmodel: glm-5p3\n---\nbody", "model"),
     ("reports/bad.md", "---\ntarget: articles/reports/bad.md\n---\nbody", "target:"),
     ("reports/bad.md", "---\ntarget: { from: meetings, start: this }\n---\nbody", "target filter start"),
-    ("reports/bad.md", "---\nrendered: { Contents: { kind: collections, place: middle } }\n---\nbody\n",
-     "place 'middle': write before"),
-    ("reports/bad.md", "---\nrendered: { Contents: table }\n---\nbody\n\n# Output\n\n## Contents\n", "table"),
     ("reports/bad.md", "---\nevidence:\n  - { query: {}, facts: {} }\n---\nbody", "evidence 1 names 2 kinds"),
     ("reports/bad.md", "---\nevidence:\n  - query: { status: open }\n---\nbody", "from"),
     ("reports/bad.md", "---\nevidence:\n  - query: { from: notes, limit: 5 }\n---\nbody", "limit"),

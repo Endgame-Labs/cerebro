@@ -71,6 +71,8 @@ def test_a_store_of_another_class_takes_the_keys_its_class_takes(tmp_path: Path)
     ("compile:\n  concurrency: lots\n", ("settings.yaml: line 2: compile.concurrency is 'lots': write a whole number "
                                         "from 1 to 64")),
     ("search:\n  rerank: yes please\n", "settings.yaml: line 2: search.rerank is 'yes please': write true or false"),
+    ("collections:\n  things: What we keep.\n", ("settings.yaml: line 2: collections.things takes description alone: "
+                                                "write things: { description: <one line> }")),
     ("id: [a]\n", "settings.yaml: line 1: id is ['a']: write the id cerebro init wrote, a word such as notes-wiki-36fe74"),
     (MODELS.replace("effort: low", "effort: extreme"),
      ("settings.yaml: line 2: models.extraction.effort is 'extreme': use none, low, medium, high, xhigh, max, or "

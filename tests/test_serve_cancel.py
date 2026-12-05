@@ -121,7 +121,7 @@ def test_an_articles_copy_cut_off_before_it_was_written_is_written_by_the_next_p
                 workspace.compile(workspace.agent("digests/weekly"), this="digests/weekly", scheduled=True)
         assert workspace.store.article("digests/weekly") is not None
         assert "digests/weekly" in (workspace.store.state(UNMIRRORED) or [])
-        runner._render(workspace, runner.PassResult())
+        runner._copies(workspace, runner.PassResult())
         assert (root / "articles" / "digests" / "weekly.md").is_file()
         assert workspace.store.state(UNMIRRORED) in (None, [])
 

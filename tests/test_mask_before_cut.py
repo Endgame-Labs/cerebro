@@ -347,11 +347,10 @@ def test_the_keep_judge_a_rerank_the_request_log_and_the_runs_log_mask_before_th
         for start in range(ARG_CAP - size - 1, ARG_CAP + 2):
             _over_mcp(workspace, "tell", {"text": "x" * start + secret, "as": "fact"})
         for start in range(300 - len(secret) - 1, 300 + 2):
-            ran = Run(f"run_{start}", "projects/said", "projects/harbor", "failed", note="it failed",
+            ran = Run(f"run_{start}", "projects/said", "projects/harbor", "failed", note="x" * start + secret,
                       started_at="2026-11-17T09:00:00Z")
             workspace.store.append("agent-runs", {"run": ran.id, "agent": ran.agent, "status": "failed"})
-            _wrote_nothing(workspace.store, ran, ["x" * (300 - len("it failed; nothing it handed in lands: ") + start - 300)
-                                                  + secret])
+            _wrote_nothing(workspace.store, ran)
         seen = {log: json.dumps([r.data for r in workspace.store.rows(log)], ensure_ascii=False)
                 for log in ("mcp-requests", "agent-runs")}
     seen |= {where: json.dumps([state for state, _ in decider.asked], ensure_ascii=False)
