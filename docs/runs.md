@@ -74,7 +74,7 @@ listed    local: 12 records
 
 When a curator proposes an article for another curator's collection, that curator runs once more before you see the list, and can take it up as its own. What it does not take up waits with it, off your list.
 
-`cerebro init` asks how many days of data to preview when you run it with no options at a terminal, once your keys are set and there is something to read, then runs the first pass. With options, `--preview-days 30` sets the days, as in `cerebro init team-wiki --template gtm --preview-days 30`.
+`cerebro init` asks how many days of data to preview when you run it with no options at a terminal, once your keys are set and there is something to read, then runs the first pass. With options, `--preview-days 30` sets the days, as in `cerebro init team-wiki --template gtm --email ada@example.com --preview-days 30`.
 
 You see the proposals as one tree:
 

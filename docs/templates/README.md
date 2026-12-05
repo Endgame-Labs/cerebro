@@ -1,12 +1,12 @@
 # Templates
 
-Start a workspace from a ready-made set of agents, instead of writing each one yourself. A template is a folder of agent files that `cerebro init` copies into your new workspace.
+Start a workspace from a ready-made set of agents, instead of writing each one yourself. A template is a folder of agent files that `cerebro init` copies into your new workspace. Run `init` with no options at a terminal, and its first question picks the template:
 
 ```sh
-cerebro init --template gtm sales-wiki
+cerebro init sales-wiki
 ```
 
-Without `--template`, a workspace starts blank: one source over `local/`, and no agents. That suits any subject, since you write the agents that fit it, as [Agents](../agents.md) shows.
+Pick `blank`, or give options without `--template`, and a workspace starts blank: one source over `local/`, and no agents. That suits any subject, since you write the agents that fit it, as [Agents](../agents.md) shows.
 
 ## What you get
 
