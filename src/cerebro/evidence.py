@@ -224,7 +224,7 @@ INTRO = ("Your evidence loads in the order your agent file lists it, facts newes
          "with matching, and stops at half this run's token budget. History loads after the rest, newest change first, "
          "in at most a quarter of that. This was left out:")
 HINT = ("When a claim needs something left out, look it up narrowly: read an article by its path, or query with a filter, "
-        "such as the facts of one record, with latest: false for its history.")
+        "such as the facts of one record named above, as record: <that record>, with latest: false for its history.")
 NONE = f"None of this entry loaded: see {LEFT_OUT} above."
 GATHER = "gather: "  # how the note of a run that failed at gather begins
 HISTORY_SHARE = 0.25  # the share of the evidence room history may fill, after every other item
