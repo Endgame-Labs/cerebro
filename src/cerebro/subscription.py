@@ -210,7 +210,7 @@ def ask(spec: ModelSpec, system: str, prompt: str, schema: Mapping[str, Any] | N
                 argv, given = _argv(spec, program, system, prompt, schema, Path(folder))
                 done = run(argv, input=given, cwd=folder, timeout=max(1.0, until - time.monotonic()), env=env)
             if spec.provider == "claude-code":
-                return _claude(done, schema, env)
+                return _claude(done, schema, env, attempt + 1)
             return _codex(done, schema is not None, env)
         except subprocess.TimeoutExpired:
             failure = ProgramError(f"{spec.provider} {spec.model} gave no reply {waited}")
@@ -302,7 +302,9 @@ def _said(text: str, env: Mapping[str, str]) -> str:
     return said[:300] or "no reason given"
 
 
-def _claude(done: subprocess.CompletedProcess[str], schema: Mapping[str, Any] | None, env: Mapping[str, str]) -> Reply:
+def _claude(done: subprocess.CompletedProcess[str], schema: Mapping[str, Any] | None, env: Mapping[str, str],
+            tries: int) -> Reply:
+    """A call's reply, `tries` the tries it is, this one included."""
     try:
         out = json.loads(done.stdout)
     except ValueError:
@@ -329,8 +331,8 @@ def _claude(done: subprocess.CompletedProcess[str], schema: Mapping[str, Any] | 
         data = json.loads(text[text.find("{"):text.rfind("}") + 1])  # its one object, past a preface or a code fence
         jsonschema.validate(data, schema)
     except (ValueError, jsonschema.ValidationError):
-        raise ProgramError("claude gave a reply that is not the JSON its schema asked for: ask again, or report it",
-                           usage) from None
+        raise ProgramError(f"claude's reply couldn't be read after {tries} {'tries' if tries > 1 else 'try'}: run it "
+                           "again, or report it if it keeps happening", usage) from None
     return Reply(json.dumps(data), data, usage)
 
 

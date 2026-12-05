@@ -1379,7 +1379,7 @@ def test_what_a_workspace_on_a_plan_says_of_its_program_keys_cost_and_limit_says
     lines.append(str(busy.value))
     monkeypatch.setenv("CEREBRO_CLAUDE", str(codex))  # any program: the call's reply is given
     unread = json.dumps({"type": "result", "subtype": "success", "result": "Sure, here it is."})
-    with pytest.raises(subscription.ProgramError, match="ask again") as unreadable:
+    with pytest.raises(subscription.ProgramError, match="couldn't be read") as unreadable:
         subscription.ask(ModelSpec("claude-code", "claude-haiku-5-5", retries=0), "s", "p", {"type": "object"},
                          run=lambda argv, **_: subprocess.CompletedProcess(argv, 0, unread, ""))
     lines.append(str(unreadable.value))

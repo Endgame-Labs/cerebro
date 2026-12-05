@@ -106,7 +106,7 @@ def test_a_claude_reply_that_is_not_the_json_asked_for_is_tried_again_then_fails
         ask(ModelSpec("claude-code", "claude-haiku-5-5", retries=0), "s", "p", held, run=Program("[1, 2]"),
             environ=programs, tried=told("decision"))
     unread = Program(claude_said(None, result="The answers follow."), claude_said({"answers": 1}))
-    with pytest.raises(ProgramError, match="claude gave a reply that is not the JSON its schema asked for"):
+    with pytest.raises(ProgramError, match="claude's reply couldn't be read after 2 tries"):
         ask(CLAUDE, "s", "p", held, run=unread, environ=programs, tried=told("decision"), sleep=lambda _: None)
     assert len(unread.calls) == 2  # no usage said: what it read, the schema too; else what claude said it spent
     assert told.spent[0][1] > 0 and told.spent[1:] == [("decision", 105)] * 2
