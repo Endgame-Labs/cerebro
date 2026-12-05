@@ -230,21 +230,46 @@ def _echo(message: Any = "", err: bool = False, cap: int | None = LINE_CAP) -> N
     `label     words` line wraps at its spaces to the terminal's width under its words, a command to run kept whole;
     off one, as a pipe or a log reads it, it stays one line."""
     said = shown(message, cap)
-    label = re.match(r"[a-z]+ +(?=\S)", said)
-    if label is None or not (sys.stderr.isatty() if err else _terminal_out()):
+    if not (sys.stderr.isatty() if err else _terminal_out()):
         click.echo(said, err=err)
         return
     import shutil
 
-    from .output import command_in, fold
+    from .output import accent_commands, commands_at, fold
 
+    key = _key()
+    label = re.match(r"[a-z]+ +(?=\S)", said)
+    if label is None:
+        click.echo(accent_commands(key, said), err=err)
+        return
     lead, words = said[:label.end()], said[label.end():]
-    command = command_in(words)  # a command to run is never broken across rows, as code is not
-    if command:
-        words = words.replace(command, command.replace(" ", "\x00"), 1)
+    for start, end in reversed(commands_at(words)):  # a command is never broken across rows, as code is not
+        words = words[:start] + words[start:end].replace(" ", "\x00") + words[end:]
     rows = [row.replace("\x00", " ") for row in fold(words, shutil.get_terminal_size().columns - 1 - len(lead))]
     for n, row in enumerate(rows):
-        click.echo((" " * len(lead) if n else lead) + row, err=err)
+        click.echo((" " * len(lead) if n else lead) + accent_commands(key, row), err=err)
+
+
+ACCENT = "cerebro.accent"  # in the context's meta: this command's lines accent each command they name
+
+
+def _key() -> Callable[[str], str]:
+    """The accent a command named in a line takes, as `_styles` gives it."""
+    st = _styles()
+    return lambda command: st.paint("key", command)
+
+
+def _styles() -> Any:
+    """The styles of a command whose lines accent what they name, at a terminal, unless --plain, NO_COLOR or
+    TERM=dumb asks for plain text, else plain ones. The background is read from the environment, never asked of the
+    terminal."""
+    from .output import Styles, color_profile, dark_from
+
+    ctx = click.get_current_context(silent=True)
+    if not _terminal_out() or ctx is None or not ctx.meta.get(ACCENT) or ctx.meta.get(PLAIN) or \
+            os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
+        return Styles(None)
+    return Styles(color_profile(os.environ.get), dark_from(None, os.environ.get))
 
 
 def _count(n: int, noun: str) -> str:
@@ -1066,6 +1091,7 @@ def _cursor_line(cursor: dict[str, Any]) -> str:
 def status(root: Path | None, as_json: bool) -> None:
     """What is in the workspace, what today cost, and what it is missing. For a workspace you have not trusted, what
     trusting it would allow, with nothing of it imported or run."""
+    click.get_current_context().meta[ACCENT] = True
     target = (root or Path.cwd()).resolve()
     if (target / "settings.yaml").is_file() and not trusting.trusted(target):
         allowed = trusting.allows(target)
@@ -1088,7 +1114,7 @@ def status(root: Path | None, as_json: bool) -> None:
         data |= standing.gather(workspace, data)
         data["waits"] = waiting_runs(workspace) + reviewing.held_lines(workspace)
         data |= {"calls_go_to": hosts} if (hosts := calls_go_to(workspace.settings)) else {}
-        data |= {"ignored": ignored} if (ignored := first_run.ignored(workspace)) else {}
+        data |= {"set_aside": aside} if (aside := first_run.set_aside(workspace)) else {}
         if (reading := workspace.store.state(DISTILLING)) and not _gone(workspace, reading):  # its serve runs
             data["distilling"] = {k: v for k, v in reading.items() if k != "holder"}
         stops = {name: workspace.key_stops(name) for name in data["missing_keys"]}
@@ -1185,7 +1211,7 @@ def status(root: Path | None, as_json: bool) -> None:
         waiting = data["waiting"]
         _echo(f"review     {waiting} proposal{'' if waiting == 1 else 's'} {'is' if waiting == 1 else 'are'} "
                    f"awaiting review: decide {'it' if waiting == 1 else 'them'} with cerebro review")
-    _print_ignored(data.get("ignored") or {})
+    _print_set_aside(data.get("set_aside") or {})
     for said in data["instructions"]:  # every instruction that stands for an article's writers, a person's first
         who = (f"{said['by']} instructs its writers, until a person gives theirs" if said["kind"] == "agent" else
                f"{said['by']}, {KIND_WORDS.get(said['kind'], said['kind'])}, instructs its writers")
@@ -1509,6 +1535,7 @@ def review_command(root: Path | None, accept: tuple[str, ...], reject: tuple[str
     when and why, to accept, reject or skip. With --json it prints them and asks nothing. With --accept, --reject, --accept-from or
     --reject-from it decides those and asks nothing: a first run's list is decided this way off a terminal. Off a
     terminal it asks nothing."""
+    click.get_current_context().meta[ACCENT] = True
     # each value is read as one line of CSV: spaces and empty items kept
     accept, reject, accept_from, reject_from = (
         tuple(id for given in option for id in _named(given, name)) for option, name in
@@ -1587,35 +1614,37 @@ def review_command(root: Path | None, accept: tuple[str, ...], reject: tuple[str
             return str(click.prompt(text, default="", show_default=False))
 
         printer = _drawing(bool(click.get_current_context().meta.get(PLAIN)))
-        ignored = workspace.masked(first_run.ignored(workspace))
+        aside = workspace.masked(first_run.set_aside(workspace))
         if printer is not None and _review_screen(workspace, printer):
-            _print_ignored(ignored)
+            _print_set_aside(aside)
             return
         walked = reviewing.walk(workspace, YOU, ask=ask if _asking() else None, say=_echo)
         held = reviewing.held_lines(workspace)
     _echo(reviewing.summary(walked))
     for line in held:
         _echo(f"waiting   {line}")
-    _print_ignored(ignored)
+    _print_set_aside(aside)
 
 
-def _print_ignored(ignored: dict[str, Any]) -> None:
-    """What the curators ignored in the first run, as status and review end with it: the total, then each collection
-    and its count, then its reasons, each count right-aligned and its reason muted, wrapped under itself."""
-    if not ignored:
+def _print_set_aside(aside: dict[str, Any]) -> None:
+    """What the curators set aside in the first run, as status and review end with it: the total, then each
+    collection and its count, then its reasons, each count right-aligned and its reason muted, wrapped under itself."""
+    if not aside:
         return
-    from .output import Mark, Printer, fold
+    from .output import Mark, fold
 
-    p = Printer()
-    total = sum(n for counts in ignored.values() for n, _ in counts)
-    p.line(f"{p.mark(Mark.QUIET)} Ignored {total:,} potential article{'' if total == 1 else 's'}")
-    for collection, counts in ignored.items():
-        p.line(f"    {shown(collection, 120)}: {sum(n for n, _ in counts):,}")
+    st = _styles()
+    width = shutil.get_terminal_size().columns - 1 if _terminal_out() else 10_000
+    total = sum(n for counts in aside.values() for n, _ in counts)
+    click.echo(f"{st.paint('muted', Mark.QUIET.symbol(st.on))} Set aside {total:,} potential "
+               f"article{'' if total == 1 else 's'}")
+    for collection, counts in aside.items():
+        click.echo(f"    {shown(collection, 120)}: {sum(n for n, _ in counts):,}")
         wide = max(len(f"{n:,}") for n, _ in counts)
         for n, why in counts:
             lead = f"      {n:>{wide},}  "
-            for at, row in enumerate(fold(p.dim(shown(why, 300)), p.width() - len(lead))):
-                p.line((" " * len(lead) if at else lead) + row)
+            for at, row in enumerate(fold(st.paint("muted", shown(why, 300)), width - len(lead))):
+                click.echo((" " * len(lead) if at else lead) + row)
 
 
 def _review_screen(workspace: Any, printer: Any) -> bool:
@@ -4009,13 +4038,15 @@ def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = fr
         ("Facts withdrawn", result.retracted), ("Articles written", len(result.compiled)),
         ("Agents run", len(result.runs))) if n])
     width = p.width()
+    from .output import accent_commands
+
     for kind, lines in (("refused", result.refused), ("notice", result.notices)):
         for line in lines:
-            p.line(f"{kind:<9} " + _wrap(line, 10, width))
+            p.line(accent_commands(p.key, f"{kind:<9} " + _wrap(line, 10, width)))
     if result.held:
-        p.line(f"held: {len(result.held)} agent run{'' if len(result.held) == 1 else 's'} · cerebro status")
+        p.line(f"held: {len(result.held)} agent run{'' if len(result.held) == 1 else 's'} · " + p.key("cerebro status"))
     for line in result.stops:
-        p.line(_wrap(line, 0, width))
+        p.line(accent_commands(p.key, _wrap(line, 0, width)))
     # a warning no row threads is said on stderr, once, so the last line names the first by its path alone
     for line in warnings:
         if line not in threaded and line not in said:
@@ -4030,7 +4061,7 @@ def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = fr
     p.said_above(result.halted)  # a host or a plan's program its calls stopped for: said above, in the stop lines
     if ending:
         for line in ending:
-            p.line(_wrap(line, 0, width))
+            p.line(accent_commands(p.key, _wrap(line, 0, width)))
     elif result.next:
         p.next(result.next)
     elif not fails:
@@ -4041,12 +4072,11 @@ def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = fr
 
 def _waiting(line: str, p: Any = None) -> str:
     """What waits for the person, marked as waiting, its command in the accent where `p` styles."""
-    from .first_run import REVIEW
-    from .output import Mark
+    from .output import Mark, accent_commands
 
     if p is None:
         return f"{Mark.WAITING.symbol(False)} {line}"
-    return p.mark(Mark.WAITING) + " " + line.replace(REVIEW, p.key(REVIEW))
+    return p.mark(Mark.WAITING) + " " + accent_commands(p.key, line)
 
 
 def _first_run_screen(workspace: Cerebro, plain: bool) -> Any:

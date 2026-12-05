@@ -939,3 +939,24 @@ def test_off_a_terminal_a_labelled_line_stays_one_line(monkeypatch: pytest.Monke
     monkeypatch.setattr(cli, "_terminal_out", lambda: False)
     cli._echo(LONG)
     assert capsys.readouterr().out == LONG + "\n"
+
+
+def test_status_and_reviews_lines_accent_each_command_they_name_and_plain_keeps_them_plain(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import click
+
+    from cerebro.output import Styles
+
+    monkeypatch.setattr(cli, "_terminal_out", lambda: True)
+    monkeypatch.setattr("click.utils.should_strip_ansi", lambda *a, **k: False)  # a terminal keeps the styles
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("COLORFGBG", raising=False)
+    line = "review    3 proposals are awaiting review: decide them with cerebro review"
+    for plain in (False, True):
+        with click.Context(cli.status).scope() as ctx:
+            ctx.meta[cli.ACCENT], ctx.meta[cli.PLAIN] = True, plain
+            cli._echo(line)
+        said = capsys.readouterr().out
+        key = Styles("256", True).paint("key", "cerebro review")
+        assert said == (line + "\n" if plain else line.replace("cerebro review", key) + "\n"), said

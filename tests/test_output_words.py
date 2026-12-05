@@ -1388,12 +1388,12 @@ def test_what_a_workspace_on_a_plan_says_of_its_program_keys_cost_and_limit_says
     for line in lines:
         assert not WORDS.search(line) and not re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE), line
 
-def test_a_passs_last_line_and_what_the_curators_ignored_say_no_section_brain_or_page(capsys: Any) -> None:
+def test_a_passs_last_line_and_what_the_curators_set_aside_say_no_section_brain_or_page(capsys: Any) -> None:
     import io
     from types import SimpleNamespace
 
     from cerebro import cli
-    from cerebro.first_run import Listed, Pile, ignored_line
+    from cerebro.first_run import Listed, Pile, set_aside_line
     from cerebro.output import Printer
     from cerebro.runner import PassResult
 
@@ -1401,11 +1401,11 @@ def test_a_passs_last_line_and_what_the_curators_ignored_say_no_section_brain_or
     screen = SimpleNamespace(p=printer, broken="", close=lambda lines: set(), shown_keys=set)
     cli._print_end(screen, PassResult(warnings=["things/a: dropped one: it cites nothing"],
                                       failed={"things/b": "a model error"}), fails=False)
-    cli._print_ignored({"things": [(2, "named once")]})
+    cli._print_set_aside({"things": [(2, "named once")]})
     cli._print(PassResult(lost={"things/a": 2}))
     said = [printer.err.getvalue(), capsys.readouterr().out,
-            ignored_line(Pile([Listed("things/curator", "things", left_out=[(2, "named once")])]))]
-    assert "Check: things/b failed (and 1 more above)" in said[0] and "Ignored 2 potential articles" in said[1]
+            set_aside_line(Pile([Listed("things/curator", "things", left_out=[(2, "named once")])]))]
+    assert "Check: things/b failed (and 1 more above)" in said[0] and "Set aside 2 potential articles" in said[1]
     assert "markup    things/a: dropped 2 spots that could not show" in said[1]
     assert not [line for line in said if re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE)], said
 

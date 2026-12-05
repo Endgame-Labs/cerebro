@@ -172,7 +172,7 @@ class Listed:
     state: str = "proposed"
     note: str = ""
     cut: bool = False
-    left_out: list[tuple[int, str]] = field(default_factory=list)  # what the curator ignored, counted by reason
+    left_out: list[tuple[int, str]] = field(default_factory=list)  # what the curator set aside, counted by reason
 
 
 
@@ -501,26 +501,20 @@ def lines(pile: Pile) -> list[str]:
     return plain(pile)
 
 
-# -- what each curator ignored, counted by reason, with no address in it ---------------------------------------------
+# -- what each curator set aside, counted by reason, with no address in it -------------------------------------------
 
 
-IGNORED_MORE = "cerebro status"  # the command that shows what the curators ignored, reason by reason
-REVIEW = "cerebro review"  # the command that decides what waits
-
-
-def ignored_line(pile: Pile) -> str:
-    """What the curators ignored, summed: "Ignored 56 calls, run cerebro status for more.", the collection the noun
-    when one curator counted any, else potential articles; "" when none did."""
-    counted = {listed.collection: sum(n for n, _ in listed.left_out) for listed in pile.lists if listed.left_out}
-    if not counted:
+def set_aside_line(pile: Pile) -> str:
+    """What the curators set aside, summed: "Set aside 56 potential articles, run cerebro status for more."; "" when
+    none did."""
+    if not (total := sum(n for listed in pile.lists for n, _ in listed.left_out)):
         return ""
-    noun = _show(next(iter(counted)), NAME_CAP) if len(counted) == 1 else "potential articles"
-    return f"Ignored {sum(counted.values()):,} {noun}, run {IGNORED_MORE} for more."
+    return f"Set aside {total:,} potential article{'' if total == 1 else 's'}, run cerebro status for more."
 
 
-def ignored(workspace: Cerebro) -> dict[str, list[tuple[int, str]]]:
-    """By collection, what its curator ignored in its last run of the first run, counted by reason: none for a
-    workspace past it with no session, or whose curators ignored nothing."""
+def set_aside(workspace: Cerebro) -> dict[str, list[tuple[int, str]]]:
+    """By collection, what its curator set aside in its last run of the first run, counted by reason: none for a
+    workspace past it with no session, or whose curators set nothing aside."""
     lists = (_state(workspace) or {}).get("lists") or {}
     found = {a.id: a.target for a in _curators(workspace)}
     return {found[agent]: counts for agent, state in lists.items() if agent in found and isinstance(state, dict)
@@ -1110,7 +1104,7 @@ def _run(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None, sa
             if choices is None:
                 return replace(out, quit=True, lines=[*quit_lines(workspace, pile), QUIT_NEXT])
             out.applied.append(_apply(workspace, seam, pile, choices))
-            _say_ignored(workspace, pile, say)
+            _say_set_aside(workspace, pile, say)
             pile = seam.pile()
             if pile.waiting() and not out.applied[-1].accepted and not _decided_since(workspace, since)[0]:
                 return replace(out, waits=True, lines=[*held_lines(workspace), waiting_line(pile, chosen=True)],
@@ -1137,7 +1131,7 @@ def _run(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None, sa
             return replace(out, lines=[*out.lines, f"{said}: the wiki starts empty; add with {form}.",
                                        *held_lines(workspace)], next=form)
         out.ending = [("Nothing to propose yet. The next pass reads your sources, and your curators propose from "
-                       "them: run cerebro serve, then cerebro review."), *filter(None, [ignored_line(pile)])]
+                       "them: run cerebro serve, then cerebro review."), *filter(None, [set_aside_line(pile)])]
     out.lines += failures  # a curator that failed beside a list that went on: each a line to check
     out.result = _build(workspace, say)
     if out.result.compiled or out.result.unread_yet:
@@ -1155,12 +1149,12 @@ def _apply(workspace: Cerebro, seam: Approval, pile: Pile, choices: Choices) -> 
     return applied
 
 
-def _say_ignored(workspace: Cerebro, pile: Pile, say: Callable[[str], None] | None) -> None:
-    """Under the approval, the line of what the curators ignored: to the screen, which marks it, or said plain."""
-    if not (line := ignored_line(pile)):
+def _say_set_aside(workspace: Cerebro, pile: Pile, say: Callable[[str], None] | None) -> None:
+    """Under the approval, the line of what the curators set aside: to the screen, which marks it, or said plain."""
+    if not (line := set_aside_line(pile)):
         return
     if _heard(workspace) is not None:
-        _emit(workspace, "approve", "ignored", text=line)
+        _emit(workspace, "approve", "set aside", text=line)
     elif say is not None:
         from .output import Mark  # status and mcp load no output module
 
@@ -1287,7 +1281,7 @@ def rest_lines(workspace: Cerebro, rest: list[Row]) -> list[str]:
         return []
     articles = len({row.path for row in waiting})  # proposals that share a path are one article
     return [(f"{_n(articles, 'proposed article')} {'is' if articles == 1 else 'are'} waiting for your review. Run "
-             f"{REVIEW}, or ask your agent what is waiting.")]
+             "cerebro review, or ask your agent what is waiting.")]
 
 
 def quit_lines(workspace: Cerebro, pile: Pile) -> list[str]:

@@ -400,11 +400,10 @@ class TerminalScreen:
 
 
 def _muted_commands(p: Printer, line: str) -> str:
-    """A line muted, each `cerebro ...` command in it, and each file or folder it names, in the accent."""
-    import re
+    """A line muted, each command of this program in it, and the sources/ folder it names, in the accent."""
+    from .output import accent_commands
 
-    parts = re.split(r"(cerebro [a-z-]+(?: [a-z<>-]+){0,2}|sources/)", line)
-    return "".join(p.key(part) if i % 2 else p.dim(part) for i, part in enumerate(parts) if part)
+    return p.dim(accent_commands(p.key, line).replace("sources/", p.key("sources/")))
 
 
 # -- the menus each step shows, built from what the step read, so a frame shows what a person sees

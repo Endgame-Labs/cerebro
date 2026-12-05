@@ -162,7 +162,7 @@ def test_a_first_run_that_proposes_nothing_says_what_comes_next_unlabelled_and_e
     printed = [*said, *capsys.readouterr().out.splitlines()]  # as --plain says it
     assert ("Nothing to propose yet. The next pass reads your sources, and your curators propose from them: run "
             "cerebro serve, then cerebro review.") in printed  # no warning: it says what comes next
-    assert printed.count("Ignored 2 potential articles, run cerebro status for more.") == 1
+    assert printed.count("Set aside 2 potential articles, run cerebro status for more.") == 1
     assert not any(line.startswith(("Built", "Nothing approved")) for line in printed)  # nothing was built
     assert out is not None and not any("older record" in line for line in out.result.notices)  # no article to rewrite
 
@@ -224,8 +224,8 @@ def test_a_left_out_line_names_no_domain_and_is_otherwise_the_curators_own() -> 
         assert without_domains(given) == want, given
 
 
-def test_what_each_curator_ignored_is_kept_by_collection_and_reason_with_no_address(tmp_path: Path) -> None:
-    from cerebro.first_run import ignored
+def test_what_each_curator_set_aside_is_kept_by_collection_and_reason_with_no_address(tmp_path: Path) -> None:
+    from cerebro.first_run import set_aside
 
     class Says(Script):
         def run(self, agent, evidence, tools, budget):  # type: ignore[no-untyped-def]
@@ -238,20 +238,22 @@ def test_what_each_curator_ignored_is_kept_by_collection_and_reason_with_no_addr
     script = Says({"things/curator": [by_record("T1"), by_record("T2")], "parts/curator": []})
     with open_it(lay_out_workspace(tmp_path), script) as workspace:
         run(workspace, choose=None, say=lambda line: None)
-        assert ignored(workspace) == {"things": [(1, "cold pitch"), (1, "machine-sent invite")]}
+        assert set_aside(workspace) == {"things": [(1, "cold pitch"), (1, "machine-sent invite")]}
 
 
-def test_status_shows_what_the_curators_ignored_counts_aligned_reasons_wrapped_under_themselves_and_clean(
+def test_status_shows_what_the_curators_set_aside_counts_aligned_reasons_wrapped_under_themselves_and_clean(
         capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
-    from cerebro import cli
-    from cerebro.output import Printer
+    import os
 
-    monkeypatch.setattr("cerebro.output.Printer", lambda: Printer(width=lambda: 60))
+    from cerebro import cli
+
+    monkeypatch.setattr(cli, "_terminal_out", lambda: True)  # wrapped to the terminal's width, here 61 columns
+    monkeypatch.setattr("shutil.get_terminal_size", lambda *a, **k: os.terminal_size((61, 24)))
     long = "recent calls with companies it does not track, which the mandate's lines never reach"
-    cli._print_ignored({"calls": [(22, "older calls of accounts with an open deal"), (4, long)],
+    cli._print_set_aside({"calls": [(22, "older calls of accounts with an open deal"), (4, long)],
                         "notes": [(1, "a\x1b[2J forged\x07 line")]})
     assert capsys.readouterr().out.splitlines() == [
-        "[-] Ignored 27 potential articles", "    calls: 26", "      22  older calls of accounts with an open deal",
+        "[-] Set aside 27 potential articles", "    calls: 26", "      22  older calls of accounts with an open deal",
         "       4  recent calls with companies it does not track,", "          which the mandate's lines never reach",
         "    notes: 1", "      1  a\\x1b[2J forged\\x07 line"]  # a terminal's escape shown as text, never sent
 
@@ -598,15 +600,15 @@ def test_a_failed_or_cut_run_keeps_no_own_line() -> None:
         assert state.get("left_out") == kept, status
 
 
-def test_the_ignored_line_names_the_one_collection_or_potential_articles_and_is_none_when_nothing_was() -> None:
-    from cerebro.first_run import Listed, Pile, ignored_line
+def test_the_set_aside_line_counts_potential_articles_and_is_none_when_nothing_was() -> None:
+    from cerebro.first_run import Listed, Pile, set_aside_line
 
     calls = Listed("calls/curator", "calls", left_out=[(22, "older calls"), (34, "calls of the most active")])
     notes = Listed("notes/curator", "notes", left_out=[(3, "named once")])
-    assert ignored_line(Pile([calls, Listed("parts/curator", "parts")])) == \
-        "Ignored 56 calls, run cerebro status for more."
-    assert ignored_line(Pile([calls, notes])) == "Ignored 59 potential articles, run cerebro status for more."
-    assert ignored_line(Pile([Listed("parts/curator", "parts")])) == ""
+    assert set_aside_line(Pile([calls, Listed("parts/curator", "parts")])) == \
+        "Set aside 56 potential articles, run cerebro status for more."
+    assert set_aside_line(Pile([calls, notes])) == "Set aside 59 potential articles, run cerebro status for more."
+    assert set_aside_line(Pile([Listed("parts/curator", "parts")])) == ""
 
 
 def test_a_late_list_never_repeats_a_line_said_at_discovery(tmp_path: Path) -> None:
@@ -619,7 +621,7 @@ def test_a_late_list_never_repeats_a_line_said_at_discovery(tmp_path: Path) -> N
         session["lists"]["things/curator"]["left_out"] = [[3, "named once"]]
         workspace.store.set_state(KEY, session)
         late = LocalApproval(workspace, agents=["things/curator"], late=True).pile()
-        assert not any(listed.left_out for listed in late.lists)  # what it ignored was said at discovery
+        assert not any(listed.left_out for listed in late.lists)  # what it set aside was said at discovery
 
 
 def test_an_address_inside_brackets_goes_and_the_brackets_other_words_stay() -> None:
@@ -656,7 +658,7 @@ def test_a_list_that_would_make_an_article_while_its_collection_compiles_decides
         assert sorted((p.id, p.status) for p in proposals(workspace.store)) == before  # nothing decided
 
 
-def test_status_and_review_end_with_what_the_curators_ignored_and_status_json_holds_it(tmp_path: Path) -> None:
+def test_status_and_review_end_with_what_the_curators_set_aside_and_status_json_holds_it(tmp_path: Path) -> None:
     import json
 
     from click.testing import CliRunner
@@ -671,5 +673,5 @@ def test_status_and_review_end_with_what_the_curators_ignored_and_status_json_ho
         workspace.store.set_state(KEY, {"status": "done", "lists": {"calls/curator": {"left_out": [[2, "older calls"]]}}})
     said = [CliRunner().invoke(cli.main, [*command, "--workspace", str(root)]).output
             for command in (["status"], ["review"], ["status", "--json"])]
-    assert all("[-] Ignored 2 potential articles\n    calls: 2\n      2  older calls\n" in out for out in said[:2]), said
-    assert json.loads(said[2])["ignored"] == {"calls": [[2, "older calls"]]}
+    assert all("[-] Set aside 2 potential articles\n    calls: 2\n      2  older calls\n" in out for out in said[:2]), said
+    assert json.loads(said[2])["set_aside"] == {"calls": [[2, "older calls"]]}

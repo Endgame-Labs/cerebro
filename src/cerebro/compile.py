@@ -141,7 +141,6 @@ class Compiled:
     dropped: list[str] = field(default_factory=list)
     runs: list[Run] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
-    rendered: list[str] = field(default_factory=list)  # the headings code wrote from `rendered:` on a skip
     left_alone: str = ""  # why no agent ran: the article is out of the working set
     grounding: dict[str, int] = field(default_factory=dict)  # what grounding did, counted by kind
     checks: float = 0.0  # what grounding's judge spent on its runs, in dollars
@@ -889,12 +888,12 @@ def _single(c: _Compile, agent: Agent, article: str, descriptions: Mapping[str, 
     if status == "fresh":
         if drew:
             unmirrored(store, article, True)  # the pass writes its copy
-        return Compiled(None, current, skipped=True, rendered=drew)
+        return Compiled(None, current, skipped=True)
     if status == "waiting":
         return Compiled(None, current, skipped=True, waiting=why)
     if c.first_build and unread_yet(evidence):
         _no_model_row(store, agent, article, "skipped", stamp(clock()), UNREAD_YET)
-        return Compiled(None, current, skipped=True, waiting=UNREAD_YET, rendered=drew)
+        return Compiled(None, current, skipped=True, waiting=UNREAD_YET)
     return _write(c, agent, article, evidence, owned, bool(drew), others)
 
 

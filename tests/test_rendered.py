@@ -602,11 +602,9 @@ def test_a_pass_renders_an_article_after_an_admit_while_its_agent_cools_down_or_
         second = cerebro.run_once(scheduled=served)
         # it cools down, or reads nothing new: code writes the compilation
         assert "digests/index" not in second.compiled
-        assert "digests/index: Contents updated from what the wiki holds, with no model" in second.notices
         text = contents(store).text
         assert text.endswith("\n- [Things](../things/) (2 articles): What we keep.")
         assert "(2 articles)" in (tmp_path / "articles" / "digests" / "index.md").read_text()
-        assert "wrote Contents" not in " ".join(cerebro.run_once(scheduled=served).notices)  # nothing moved: nothing written
 
 
 def test_a_passage_scored_under_the_bar_is_asked_once_more_alone_and_keeps_the_higher_score() -> None:

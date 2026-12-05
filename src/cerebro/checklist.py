@@ -37,7 +37,7 @@ from textual.theme import Theme
 from textual.widget import Widget
 
 from cerebro.errors import CerebroError
-from cerebro.output import FRAME, Printer, Styles, cut, end_frame, is_terminal, visible_width
+from cerebro.output import FRAME, Printer, Styles, accent_commands, cut, end_frame, is_terminal, visible_width
 
 __all__ = [
     "DETAIL_INDENT",
@@ -400,8 +400,8 @@ class Model:
         rows above or below the view, and the foot pinned under it. A note's line may wrap; every other is cut."""
         draw = _Draw(styles)
         lst = self.list
-        head = [draw("title" if i == 0 else "muted", part) for i, h in enumerate(lst.head)
-                for part in (wrap_head(h, width) if i < 2 and width > 1 else [h])] + [""]
+        head = [draw("title", part) if i == 0 else draw("muted", accent_commands(lambda c: draw("key", c), part))
+                for i, h in enumerate(lst.head) for part in (wrap_head(h, width) if i < 2 and width > 1 else [h])] + [""]
         foot = self._foot(draw, width)
 
         def is_note(i: int) -> bool:
@@ -617,8 +617,8 @@ class Menu:
         below it, a line for the rows out of view, the end row after a blank line, and the keys."""
         draw = _Draw(styles)
         lst = self.list
-        head = [draw("title" if i == 0 else "muted", part) for i, h in enumerate(lst.head)
-                for part in (wrap_head(h, width) if i < 2 and width > 1 else [h])] + [""]
+        head = [draw("title", part) if i == 0 else draw("muted", accent_commands(lambda c: draw("key", c), part))
+                for i, h in enumerate(lst.head) for part in (wrap_head(h, width) if i < 2 and width > 1 else [h])] + [""]
         foot = ["", legend(styles, ("↑↓", "move"), ("⏎", lst.open), ("esc", lst.done))]
         end: list[str] = []
         if lst.end:

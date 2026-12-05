@@ -420,6 +420,43 @@ def command_in(message: str) -> str:
     return ""
 
 
+_TOKEN = re.compile(r" ([^\s,;:]+)")
+_STOPS = frozenset(["to", "again", "for", "or", "and", "then", "with", "in", "on", "at", "if", "once", "from", "is",
+                    "are", "the", "a", "an", "that", "which", "when", "so", "it", "them", "this"])
+
+
+def commands_at(line: str) -> list[tuple[int, int]]:
+    """Where each command of this program a line names stands, as spans: the program's name, up to three words
+    after it, and its flags, their values, its paths and its <placeholders>. A word such as to, again or for, a word
+    after a path or a flag, and a comma, semicolon or colon end it, and so does a full stop."""
+    spans = []
+    for found in re.finditer(rf"\b{NAME}(?= [a-z])", line):
+        end, words, closed = found.end(), 0, False
+        while (token := _TOKEN.match(line, end)) is not None:
+            word = token.group(1).rstrip(".)")
+            if word.startswith(("-", "<")) or "/" in word or "=" in word:
+                closed = not word.startswith("-")  # a flag takes its value after it
+            elif closed or words == 3 or word in _STOPS or not re.fullmatch(r"[a-z0-9][a-z0-9_.@-]*", word):
+                break
+            else:
+                words += 1
+            end = token.start(1) + len(word)
+            if word != token.group(1):  # a full stop or a bracket after it ends the command
+                break
+        if words:
+            spans.append((found.start(), end))
+    return spans
+
+
+def accent_commands(paint: Callable[[str], str], line: str) -> str:
+    """`line` with each command of this program it names painted, as `p.key` paints a command to run."""
+    out, at = [], 0
+    for start, end in commands_at(line):
+        out += [line[at:start], paint(line[start:end])]
+        at = end
+    return "".join([*out, line[at:]])
+
+
 def _commands(st: Styles, s: str) -> str:
     """s with each command it names to run in the key style, and the dot before a command that ends it muted."""
     if not st.on or "\x1b" in s:
