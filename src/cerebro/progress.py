@@ -592,6 +592,10 @@ class FirstRunScreen:
             n = event.total
             self.recording = self.p.step("Recording your answer" if n == 0 else
                                          f"Recording {thousands(n)} approval{'' if n == 1 else 's'}")
+        elif event.kind == "ignored":  # what the curators ignored, under the approval
+            from .first_run import IGNORED_MORE
+
+            self.p.line(self.p.mark(Mark.QUIET) + " " + event.text.replace(IGNORED_MORE, self.p.key(IGNORED_MORE)))
         elif event.kind == "end" and self.recording is not None:
             step, self.recording = self.recording, None
             if event.mark != "done":  # nothing approved: the line that says so comes after

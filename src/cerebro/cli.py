@@ -1078,7 +1078,7 @@ def status(root: Path | None, as_json: bool) -> None:
         for line in allowed:
             _echo(line, cap=None)
         return
-    from . import standing
+    from . import first_run, standing
     from .gateway import calls_go_to, route_lines
     from .project import zone_of
 
@@ -1088,6 +1088,7 @@ def status(root: Path | None, as_json: bool) -> None:
         data |= standing.gather(workspace, data)
         data["waits"] = waiting_runs(workspace) + reviewing.held_lines(workspace)
         data |= {"calls_go_to": hosts} if (hosts := calls_go_to(workspace.settings)) else {}
+        data |= {"ignored": ignored} if (ignored := first_run.ignored(workspace)) else {}
         data = workspace.masked(data)
         zone, held_to, routes = zone_of(workspace.settings), workspace.ledger.caps, route_lines(workspace.settings)
         resets = workspace.ledger.day_ends(workspace.clock())
@@ -1167,6 +1168,7 @@ def status(root: Path | None, as_json: bool) -> None:
         waiting = data["waiting"]
         _echo(f"review    {waiting} proposal{'' if waiting == 1 else 's'} {'is' if waiting == 1 else 'are'} "
                    f"awaiting review: decide {'it' if waiting == 1 else 'them'} with cerebro review")
+    _print_ignored(data.get("ignored") or {})
     for said in data["instructions"]:  # every instruction that stands for an article's writers, a person's first
         who = (f"{said['by']} instructs its writers, until a person gives theirs" if said["kind"] == "agent" else
                f"{said['by']}, {KIND_WORDS.get(said['kind'], said['kind'])}, instructs its writers")
@@ -1568,13 +1570,35 @@ def review_command(root: Path | None, accept: tuple[str, ...], reject: tuple[str
             return str(click.prompt(text, default="", show_default=False))
 
         printer = _drawing(bool(click.get_current_context().meta.get(PLAIN)))
+        ignored = workspace.masked(first_run.ignored(workspace))
         if printer is not None and _review_screen(workspace, printer):
+            _print_ignored(ignored)
             return
         walked = reviewing.walk(workspace, YOU, ask=ask if _asking() else None, say=_echo)
         held = reviewing.held_lines(workspace)
     _echo(reviewing.summary(walked))
     for line in held:
         _echo(f"waiting   {line}")
+    _print_ignored(ignored)
+
+
+def _print_ignored(ignored: dict[str, Any]) -> None:
+    """What the curators ignored in the first run, as status and review end with it: the total, then each collection
+    and its count, then its reasons, each count right-aligned and its reason muted, wrapped under itself."""
+    if not ignored:
+        return
+    from .output import Mark, Printer, fold
+
+    p = Printer()
+    total = sum(n for counts in ignored.values() for n, _ in counts)
+    p.line(f"{p.mark(Mark.QUIET)} Ignored {total:,} potential article{'' if total == 1 else 's'}")
+    for collection, counts in ignored.items():
+        p.line(f"    {shown(collection, 120)}: {sum(n for n, _ in counts):,}")
+        wide = max(len(f"{n:,}") for n, _ in counts)
+        for n, why in counts:
+            lead = f"      {n:>{wide},}  "
+            for at, row in enumerate(fold(p.dim(shown(why, 300)), p.width() - len(lead))):
+                p.line((" " * len(lead) if at else lead) + row)
 
 
 def _review_screen(workspace: Any, printer: Any) -> bool:
@@ -3603,7 +3627,7 @@ def _checklist(pile: Any, screen: Any) -> Any:
     and no line of it left on the live `screen`.
     Where the terminal refuses raw keys, or NO_COLOR asks for plain text, or the list holds no row, the plain list
     and its accept line stand in. The widget and Textual load here, only when a list is drawn."""
-    from .first_run import lines, said_lines
+    from .first_run import lines
 
     if pile.rows():
         from .checklist import NoRawKeys
@@ -3616,9 +3640,6 @@ def _checklist(pile: Any, screen: Any) -> Any:
         else:
             if screen is not None:
                 screen.erased = True
-            if said := said_lines(pile):
-                for line in ["", "What the curators left out:", *(f"  {line}" for line in said)]:
-                    _echo(line)
             return got
     for line in lines(pile):
         _echo(line)

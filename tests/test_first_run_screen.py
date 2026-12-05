@@ -184,6 +184,13 @@ def test_an_approval_is_recorded_on_a_step_that_resolves_to_what_it_admitted(n: 
     assert screen_of(out.getvalue()) == "\n" + want
 
 
+def test_under_the_approval_what_the_curators_ignored_is_one_muted_line_its_command_accented() -> None:
+    screen, out, _ = still()
+    screen(Progress("approve", "ignored", text="Ignored 56 calls, run cerebro status for more."))
+    assert screen_of(out.getvalue()) == "· Ignored 56 calls, run cerebro status for more."
+    assert screen.p.key("cerebro status") in out.getvalue()
+
+
 @pytest.mark.parametrize(("n", "noun"), [(1, "proposal"), (122, "proposals")])
 def test_the_list_is_arranged_on_a_step_that_resolves_to_what_it_reviewed(n: int, noun: str) -> None:
     screen, out, clock = still()

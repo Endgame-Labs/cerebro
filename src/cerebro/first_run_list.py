@@ -12,7 +12,7 @@ import textwrap
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from .first_run import CLOSED_OVER, NAME_CAP, NOTE_CAP, SHOWN_ROWS, Choices, Group, Listed, Pile, said_lines
+from .first_run import CLOSED_OVER, NAME_CAP, NOTE_CAP, SHOWN_ROWS, Choices, Group, Listed, Pile
 from .shown import shown
 
 if TYPE_CHECKING:
@@ -227,5 +227,4 @@ def plain(pile: Pile) -> list[str]:
     if said := notes(pile):
         out += ["", *said]
     out += ["", selected(_every(pile), on)]
-    out += [f"  {line}" for line in said_lines(pile)]
     return out

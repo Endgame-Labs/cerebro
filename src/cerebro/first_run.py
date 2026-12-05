@@ -173,7 +173,7 @@ class Listed:
     state: str = "proposed"
     note: str = ""
     cut: bool = False
-    said: str = ""  # what the curator left out, counted by reason, in its words: none when it left out nothing
+    left_out: list[tuple[int, str]] = field(default_factory=list)  # what the curator ignored, counted by reason
 
 
 
@@ -304,12 +304,12 @@ class LocalApproval(Approval):
                 continue  # never asked, as it had nothing to weigh: off the list
             for row in rows:  # a row is of the workspace's own side by its keys or its name
                 row.own = own_side(row.keys, ours) or same_name(row.name, own)
-            said = "" if self.late else str(state.get("said") or "")
             if self.late and not rows:
                 continue
             pile.lists.append(Listed(agent.id, agent.target, rows,
                                      str(state.get("state") or ("proposed" if rows else "nothing")),
-                                     str(state.get("note") or ""), agent.id in cut, said))
+                                     str(state.get("note") or ""), agent.id in cut,
+                                     [] if self.late else _counts(state.get("left_out"))))
         pile = self.workspace.masked(pile)  # before its tree, whose groups hold its rows
         pile.groups = tree(plain(pile.rows()),
                            _articles(self.workspace), redirects(self.workspace.store))
@@ -502,20 +502,33 @@ def lines(pile: Pile) -> list[str]:
     return plain(pile)
 
 
-# -- each curator's line of what it left out, counted by reason, with no address in it ------------------------
+# -- what each curator ignored, counted by reason, with no address in it ---------------------------------------------
 
 
-SAID_CAP = 2 * NOTE_CAP  # characters of a curator's own line the list shows
+IGNORED_MORE = "cerebro status"  # the command that shows what the curators ignored, reason by reason
 
 
-def said_lines(pile: Pile) -> list[str]:
-    """Each curator's line of what it left out, cut to `SAID_CAP`, once, named by every collection whose curator
-    said it."""
-    by: dict[str, list[str]] = {}
-    for listed in pile.lists:
-        if listed.said:
-            by.setdefault(_show(listed.said, SAID_CAP), []).append(_show(listed.collection, NAME_CAP))
-    return [f"{', '.join(names)}: {said}" for said, names in by.items()]
+def ignored_line(pile: Pile) -> str:
+    """What the curators ignored, summed: "Ignored 56 calls, run cerebro status for more.", the collection the noun
+    when one curator counted any, else potential articles; "" when none did."""
+    counted = {listed.collection: sum(n for n, _ in listed.left_out) for listed in pile.lists if listed.left_out}
+    if not counted:
+        return ""
+    noun = _show(next(iter(counted)), NAME_CAP) if len(counted) == 1 else "potential articles"
+    return f"Ignored {sum(counted.values()):,} {noun}, run {IGNORED_MORE} for more."
+
+
+def ignored(workspace: Cerebro) -> dict[str, list[tuple[int, str]]]:
+    """By collection, what its curator ignored in its last run of the first run, counted by reason: none for a
+    workspace past it with no session, or whose curators ignored nothing."""
+    lists = (_state(workspace) or {}).get("lists") or {}
+    found = {a.id: a.target for a in _curators(workspace)}
+    return {found[agent]: counts for agent, state in lists.items() if agent in found and isinstance(state, dict)
+            if (counts := _counts(state.get("left_out")))}
+
+
+def _counts(kept: Any) -> list[tuple[int, str]]:
+    return [(int(n), str(why)) for n, why in kept or []]
 
 
 _URL = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://\S+")
@@ -527,17 +540,14 @@ _REPEATED = re.compile(r"([,;])(?:\s*[,;])+")
 _WRITTEN = (".md", ".yaml", ".yml", ".jsonl", ".json")  # the files a workspace writes
 
 
-def left_out_line(run: Run | None) -> str:
-    """What a curator run left out, as it counted it by reason when it ended, such as "Left out 3: 2 named once, 1
-    already in the wiki.", with every domain and address taken out: none when it left out nothing, or ended without
-    counting."""
+def left_out_counts(run: Run | None) -> list[tuple[int, str]]:
+    """What a curator run left out, as it counted it by reason when it ended, each reason with every domain and
+    address taken out, a reason counted 0 left out: none when it left out nothing, or ended without counting."""
     calls = (entry.args for entry in (run.transcript if run is not None else [])
              if entry.role == "call" and entry.tool == LEFT_OUT)
     # the first that reads ended the run; one before it that did not was refused, and asked for again
     counted = next((got for args in calls if (got := left_out_of(args)) is not None), [])
-    if not (total := sum(n for n, _ in counted)):
-        return ""
-    return without_domains(f"Left out {total}: " + ", ".join(f"{n} {why}" for n, why in counted if n) + ".")
+    return [(n, without_domains(why)) for n, why in counted if n]
 
 
 def _file_name(line: str, start: int, end: int) -> bool:
@@ -984,7 +994,7 @@ def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Call
     filed = len(new)
     state = session.setdefault("lists", {}).setdefault(agent.id, {"state": "nothing", "note": ""})
     state["passes"] = int(state.get("passes") or 0) + 1
-    _keep_said(workspace, state, agent.id, result)
+    _keep_left_out(workspace, state, agent.id, result)
     what = _into(workspace, new, agent.target) if filed > 0 else f"nothing to {agent.target} collection"
     said = f"proposed  {what}, by agents/{agent.id}.md"
     if answering:
@@ -1012,13 +1022,13 @@ def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Call
         tell(said)  # its own line is said once, under the list or the line that says nothing was proposed
 
 
-def _keep_said(workspace: Cerebro, state: dict[str, Any], agent: str, result: PassResult) -> None:
-    """Keep the curator's line of what its run left out in `result`, masked, under `said`, so a list shown on a later
-    run shows it too; a run that said none leaves the line it said before. A run that failed, or that a cap cut or
-    ran out of budget, gives none."""
-    if said := next((line for run in reversed(result.runs) if run.agent == agent and run.status == "done"
-                     if (line := left_out_line(run))), ""):
-        state["said"] = workspace.mask(said)
+def _keep_left_out(workspace: Cerebro, state: dict[str, Any], agent: str, result: PassResult) -> None:
+    """Keep what the curator's run in `result` left out, counted by reason, masked, under `left_out`, for the line
+    after the approval and for status and review; a run that counted none leaves what it counted before. A run that
+    failed, or that a cap cut or ran out of budget, gives none."""
+    if counted := next((got for run in reversed(result.runs) if run.agent == agent and run.status == "done"
+                        if (got := left_out_counts(run))), []):
+        state["left_out"] = [[n, workspace.mask(why)] for n, why in counted]
 
 
 def _into(workspace: Cerebro, ids: list[str], home: str) -> str:
@@ -1112,6 +1122,7 @@ def _run(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None, sa
             if choices is None:
                 return replace(out, quit=True, lines=[*quit_lines(workspace, pile), QUIT_NEXT])
             out.applied.append(_apply(workspace, seam, pile, choices))
+            _say_ignored(workspace, pile, say)
             pile = seam.pile()
             if pile.waiting() and not out.applied[-1].accepted and not _decided_since(workspace, since)[0]:
                 rest = [row.id for row in pile.rows()]
@@ -1139,7 +1150,7 @@ def _run(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None, sa
             return replace(out, lines=[*out.lines, f"{said}: the wiki starts empty; add with {form}.",
                                        *held_lines(workspace)], next=form)
         out.ending = [("Nothing to propose yet. The next pass reads your sources, and your curators propose from "
-                       "them: run cerebro serve, then cerebro review."), *(f"  {line}" for line in said_lines(pile))]
+                       "them: run cerebro serve, then cerebro review."), *filter(None, [ignored_line(pile)])]
     out.lines += failures  # a curator that failed beside a list that went on: each a line to check
     out.result = _build(workspace, say)
     if out.result.compiled or out.result.unread_yet:
@@ -1155,6 +1166,18 @@ def _apply(workspace: Cerebro, seam: Approval, pile: Pile, choices: Choices) -> 
     applied = seam.apply(choices)
     _emit(workspace, "approve", "end", **_admitted(pile, choices, applied))
     return applied
+
+
+def _say_ignored(workspace: Cerebro, pile: Pile, say: Callable[[str], None] | None) -> None:
+    """Under the approval, the line of what the curators ignored: to the screen, which marks it, or said plain."""
+    if not (line := ignored_line(pile)):
+        return
+    if _heard(workspace) is not None:
+        _emit(workspace, "approve", "ignored", text=line)
+    elif say is not None:
+        from .output import Mark  # status and mcp load no output module
+
+        say(f"{Mark.QUIET.symbol(False)} {line}")
 
 
 def _admitted(pile: Pile, choices: Choices, applied: Applied) -> dict[str, Any]:
