@@ -600,7 +600,7 @@ def test_a_plans_name_is_no_key_under_providers_in_settings(tmp_path: Path) -> N
         check_settings({"providers": {"claude-code": {"base_url": "http://gateway.example"}}})
 
 
-def test_a_plans_program_runs_four_calls_at_once_and_the_facts_layer_asks_no_more(
+def test_a_plans_program_runs_eight_calls_at_once_and_the_facts_layer_asks_no_more(
         tmp_path: Path, programs: dict[str, str]) -> None:
     from cerebro.facts import FactoidExtraction
     from cerebro.fakes import MemoryStore
@@ -617,7 +617,7 @@ def test_a_plans_program_runs_four_calls_at_once_and_the_facts_layer_asks_no_mor
         return subprocess.CompletedProcess(argv, 0, claude_said({"a": 1}), "")
 
     calls = [threading.Thread(target=ask, args=(CLAUDE, "s", "p", {}), kwargs={"run": slow, "environ": programs})
-             for _ in range(6)]
+             for _ in range(10)]
     for call in calls:
         call.start()
     for call in calls:
@@ -625,7 +625,7 @@ def test_a_plans_program_runs_four_calls_at_once_and_the_facts_layer_asks_no_mor
     extraction = FactoidExtraction(tmp_path, CLAUDE, store=MemoryStore(), bridge=Bridge(None, FakeDecider(), Tries()),
                                    decision=CLAUDE)
     try:
-        assert most[0] == extraction.app.settings.concurrency == 4
+        assert most[0] == extraction.app.settings.concurrency == 8
     finally:
         extraction.close()
 

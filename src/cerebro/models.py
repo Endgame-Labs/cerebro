@@ -114,7 +114,7 @@ PROVIDERS: dict[str, Provider] = {
                             large="claude-opus-5-5", program="claude", plan="Claude",
                             login="run claude, then /login, once",
                             places=("~/.local/bin", "~/.claude/local", "/opt/homebrew/bin", "/usr/local/bin"),
-                            kept=("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"), priced_as="anthropic", at_once=4),
+                            kept=("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"), priced_as="anthropic", at_once=8),
     "codex": Provider("codex", "Codex", "", JOBS, "", small="gpt-6-luna", large="gpt-6-sol", program="codex",
                       plan="ChatGPT", login="run codex login, once", places=("/opt/homebrew/bin", "/usr/local/bin"),
                       kept=("CODEX_HOME",), priced_as="openai", at_once=4),
