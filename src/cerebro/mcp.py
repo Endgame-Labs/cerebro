@@ -82,6 +82,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sse_starlette.sse import AppStatus
 from starlette.requests import Request
 
+from . import __version__
 from . import tokens as http_gate
 from .agent import FRONT, read_yaml
 from .api import Api, ArgumentsError, OperationRefused, beside
@@ -1109,8 +1110,6 @@ def server(workspace: Cerebro, *, budget: int = BUDGET, log: bool | None = None,
         tools.append(_tool(_served(name, fn, surface)))
     # The SDK sets up the process's logging when a server is made, at INFO unless told: that would print every model
     # request a pass makes beside the server. Warnings and errors still show.
-    from . import __version__  # the package imports this module before it sets its version
-
     made = _Masking(server_name(workspace.root), version=__version__, tools=tools, log_level="WARNING",
                     instructions=DATA)
     made.every = getattr(workspace, "mask_every", None)

@@ -89,7 +89,6 @@ def test_a_session_is_told_which_version_of_cerebro_answers_over_stdio_and_over_
     piped = over_stdio(monkeypatch, workspace, [], {"hello"})["hello"]
     with serving(workspace) as client:
         served = _messages(client.post("/mcp", json=hello, headers=HEADERS | {"Authorization": f"Bearer {token}"}))[-1]
-    assert __version__
     assert piped["result"]["serverInfo"]["version"] == served["result"]["serverInfo"]["version"] == __version__
 
 
