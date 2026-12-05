@@ -77,8 +77,8 @@ def test_a_file_with_a_byte_order_mark_loads_and_unacted_keys_are_named(tmp_path
     assert agent.evidence[0].options == {"keep": "open ones", "top": 5} and agent.evidence[1].args == {"about": "this"}
     assert agent.heartbeat == ["change"] and agent.context == ""
     assert agent.notice == "agents/reports/weekly.md: read but not acted on: keep, top"
-    assert agent.warnings == [("agents/reports/weekly.md: evidence 2, facts: latest: is no longer used, since every "
-                               "facts line reads history: delete it")]
+    assert agent.warnings == [('agents/reports/weekly.md: delete "latest: true" from - facts: { about: this, latest: '
+                               "true }. Every facts line reads history now, so it isn't needed.")]
 
 
 BODY = """\

@@ -904,9 +904,13 @@ def load_agent(path: Path, agents_dir: Path) -> Agent:
     # an article built from parts is judged with its parts' evidence, once `load_agents` has them
     warnings = [line] if role in ("writer", "article", "query") and (line := _rebuilt_unmoved(file.name, heartbeat,
                                                                                               evidence)) else []
-    warnings += [f"{file.name}: evidence {n}, facts: latest: is no longer used, since every facts line reads history: "
-                 "delete it" for n, e in enumerate(front.get("evidence") or [], 1)
-                 if isinstance(e, dict) and isinstance(e.get("facts"), dict) and "latest" in e["facts"]]
+    lines = text.splitlines()
+    for n, e in enumerate(front.get("evidence") or []):
+        if isinstance(e, dict) and isinstance(e.get("facts"), dict) and "latest" in e["facts"]:
+            said = re.search(r"latest\s*:\s*[^\s,}]+", lines[file.line("evidence", n, "facts", "latest") - 1])
+            written = re.sub(r"\s+#.*", "", lines[file.line("evidence", n) - 1]).strip()  # the line, less its comment
+            warnings.append(f'{file.name}: delete "{said[0] if said else "latest:"}" from {written}. Every facts line '
+                            "reads history now, so it isn't needed.")
     file.at = ("model",)
     return Agent(
         id=file.id, path=path, role=role, target=target, prompt=body, output=output, evidence=evidence, tools=tools,
