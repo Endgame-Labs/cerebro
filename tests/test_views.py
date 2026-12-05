@@ -701,9 +701,10 @@ def test_a_step_whose_terminal_goes_away_ends_the_command_at_once_with_no_hangup
         child.wait()
 
 
-def test_nothing_typed_while_a_step_runs_is_drawn_and_the_echo_comes_back_when_it_ends(tmp_path: Path) -> None:
-    """A key pasted again while the first is checked never shows: the terminal's echo is off while a live step runs,
-    and back once the step ends."""
+def test_nothing_typed_while_a_step_runs_is_drawn_and_the_echo_and_cursor_come_back_when_it_ends(
+        tmp_path: Path) -> None:
+    """A key pasted again while the first is checked never shows: the terminal's echo and cursor are off while a live
+    step runs, and back once the step ends, or once SIGTERM ends the command under one."""
     import fcntl
     import os
     import pty
@@ -717,7 +718,8 @@ def test_nothing_typed_while_a_step_runs_is_drawn_and_the_echo_comes_back_when_i
             "def seen(at):\n    s = termios.tcgetattr(0)[3] & termios.ECHO\n    sys.stdout.write(f'{at}:{bool(s)}\\n')\n"
             "    sys.stdout.flush()\n"
             "p = Printer()\nseen('before')\nstep = p.step('Verifying Gong connection')\nseen('during')\n"
-            "time.sleep(1.5)\nstep.done('Gong connection verified')\nseen('after')\n")
+            "time.sleep(1.5)\nstep.done('Gong connection verified')\nseen('after')\n"
+            "import signal\np.step('Listing sources')\nos.kill(os.getpid(), signal.SIGTERM)\ntime.sleep(5)\n")
     leader, follower = pty.openpty()
     fcntl.ioctl(follower, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
 
@@ -747,6 +749,8 @@ def test_nothing_typed_while_a_step_runs_is_drawn_and_the_echo_comes_back_when_i
     text = got.decode("utf-8", "replace")
     assert "before:True" in text and "during:False" in text and "after:True" in text, text
     assert "pasted-again" not in text  # never drawn
+    shown, hidden = text.find("\x1b[?25h", text.find("after:")), text.find("\x1b[?25l", text.find("after:"))
+    assert 0 < hidden < shown and child.returncode == -15  # the cursor back as SIGTERM ends it, by that signal
 
 
 # ---- wrapping, and init's own lines ---------------------------------------------------------------------------------

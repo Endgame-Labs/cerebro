@@ -30,7 +30,19 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .article import joined
-from .output import SPIN_EVERY, Mark, Printer, Step, _climb, _wrap, cut, spinner, visible_width
+from .output import (
+    SPIN_EVERY,
+    Mark,
+    Printer,
+    Step,
+    _climb,
+    _wrap,
+    cut,
+    hide_cursor,
+    show_cursor,
+    spinner,
+    visible_width,
+)
 from .shown import shown
 
 GROUPS = (("distill", "Distilling"), ("compile", "Compiling"), ("agents", "Agents"))
@@ -308,6 +320,7 @@ class LiveProgress:
         with self._lock:
             if self.above:
                 self.p.out.write("\n")
+            hide_cursor(self.p.out)
             self._open = True
             self._redraw()
         if self.ticking:
@@ -327,6 +340,7 @@ class LiveProgress:
             self.p._tail = "\n\n"  # it ends with a blank line, which what the printer says next does not double
             self.p.out.flush()
             self._open, self._drawn = False, []
+            show_cursor()
 
     def _tick(self) -> None:
         while not self._stop.wait(SPIN_EVERY):
@@ -474,6 +488,7 @@ class FirstRunScreen:
                 self.region._stop.set()
                 self.region._open = False
             self.p._steps, self.p._open = [], False
+            show_cursor(True)
             self.steps, self.reading, self.recording, self.arranging, self.region = {}, None, None, None, None
         with contextlib.suppress(Exception):
             self.p.out.write(f"\nThe live display stopped ({shown(self.broken, NAME_CAP)}); the rest prints as plain "

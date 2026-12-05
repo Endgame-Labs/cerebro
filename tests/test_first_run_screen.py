@@ -30,7 +30,7 @@ def screen_of(drawn: str) -> str:
     goes up one, as the printer's live lines use them, with every style dropped."""
     rows: list[str] = [""]
     row = col = 0
-    for token in re.findall(r"\x1b\[[0-9;]*[A-Za-z]|\r|\n|[^\x1b\r\n]+", drawn):
+    for token in re.findall(r"\x1b\[[0-9;?]*[A-Za-z]|\r|\n|[^\x1b\r\n]+", drawn):
         if token == "\r":
             col = 0
         elif token == "\n":
@@ -534,7 +534,7 @@ def test_inside_init_the_run_stands_apart_from_the_walks_summaries_by_a_blank_li
         click.Context(cli.serve).invoke(cli.serve, root=root, once=True, port=None, host=None, allowed=(),
                                         under_init=under_init)
     drawn = out.getvalue()
-    assert drawn.startswith("\n\r\x1b[K") == under_init  # a blank line, then the step, only under init
+    assert drawn.replace("\x1b[?25l", "").startswith("\n\r\x1b[K") == under_init  # a blank line, then the step, only under init
     assert "Listing sources" in drawn
 
 

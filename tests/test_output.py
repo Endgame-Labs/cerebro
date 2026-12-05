@@ -276,7 +276,10 @@ def test_a_link_is_an_osc_8_hyperlink_in_the_accent_and_a_path_is_a_file_address
     assert p.link("site", "https://example.com").startswith("\x1b]8;;https://example.com\x1b\\")
 
 
-def test_a_step_shows_a_spinner_and_resolves_to_its_mark_and_time_with_its_sub_lines() -> None:
+def test_a_step_shows_a_spinner_and_resolves_to_its_mark_and_time_with_its_sub_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro import output
+
+    monkeypatch.setattr(output, "_HIDDEN", [])  # no display another test left live hides the cursor already
     clock = {"now": 0.0}
     stream = Terminal()
     p = Printer(stream, stream, getenv=env(TERM="xterm-256color").get, dark=True, width=lambda: 80,
@@ -286,7 +289,7 @@ def test_a_step_shows_a_spinner_and_resolves_to_its_mark_and_time_with_its_sub_l
     clock["now"] = 3.2
     step.done("Read 3 records")
     drawn = stream.getvalue()
-    assert drawn.startswith("\r\x1b[K\x1b[38;5;39m⠋\x1b[0m Reading sources  \x1b[38;5;243m0.0s\x1b[0m")
+    assert drawn.startswith("\x1b[?25l\r\x1b[K\x1b[38;5;39m⠋\x1b[0m Reading sources  \x1b[38;5;243m0.0s\x1b[0m")  # no cursor
     assert drawn.endswith("\x1b[38;5;43m✓\x1b[0m Read 3 records  \x1b[38;5;243m3s\x1b[0m\n"
                           "    \x1b[38;5;243mlocal: 3 records\x1b[0m\n")
 

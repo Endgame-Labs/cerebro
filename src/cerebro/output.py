@@ -14,6 +14,7 @@ Nothing here knows what a screen is about: it takes text and returns or prints t
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import select
@@ -724,6 +725,8 @@ class Printer:
         with self._lock:
             unlive = self._unlive()
             self._steps = [*self._steps, step] if along else [step]
+            if not self._open:
+                hide_cursor(self.out)
             self._open = True
             self.out.write(unlive + self._live_text())
             self.out.flush()
@@ -754,6 +757,7 @@ class Printer:
         if not self._steps and self._open:
             self.out.write(self._unlive())
             self._open, self._drawn = False, []
+            show_cursor()
 
     # -- the last line
 
@@ -848,6 +852,64 @@ def _loud_input(all_: bool = False) -> None:
         termios.tcsetattr(sys.stdin.fileno(), termios.TCSANOW, modes)
     except (ImportError, OSError, ValueError, AttributeError):
         pass
+
+
+_HIDDEN: list[Any] = []  # while a live display draws: the stream its cursor is hidden on, how many draw, kept handlers
+
+
+def hide_cursor(stream: IO[str]) -> None:
+    """A live display starts: the terminal's cursor is hidden until the last one ends, or the command ends, whatever
+    way. At exit it comes back with the terminal's echo, and on SIGTERM, SIGHUP or SIGQUIT nothing else takes, before
+    the signal ends the command as it would."""
+    if _HIDDEN:
+        _HIDDEN[1] += 1
+        return
+    import signal
+
+    kept: dict[int, Any] = {}
+    with contextlib.suppress(ValueError):  # not the main thread, where no signal comes
+        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
+            if signal.getsignal(sig) == signal.SIG_DFL:
+                kept[sig] = signal.signal(sig, _cursor_then_end)
+    _HIDDEN[:] = [stream, 1, kept]
+    _cursor(stream, "\x1b[?25l")
+    if not getattr(hide_cursor, "registered", False):
+        import atexit
+
+        atexit.register(show_cursor, True)
+        hide_cursor.registered = True  # type: ignore[attr-defined]
+
+
+def show_cursor(all_: bool = False) -> None:
+    """A live display ended: the last one, or `all_`, shows the cursor again."""
+    if not _HIDDEN:
+        return
+    _HIDDEN[1] = 0 if all_ else _HIDDEN[1] - 1
+    if _HIDDEN[1] > 0:
+        return
+    import signal
+
+    stream, _, kept = _HIDDEN
+    _HIDDEN.clear()
+    with contextlib.suppress(ValueError):
+        for sig, handler in kept.items():
+            signal.signal(sig, handler)
+    _cursor(stream, "\x1b[?25h")
+
+
+def _cursor(stream: IO[str], code: str) -> None:
+    with contextlib.suppress(OSError, ValueError):  # the terminal is gone
+        stream.write(code)
+        stream.flush()
+
+
+def _cursor_then_end(signum: int, frame: Any) -> None:
+    import signal
+
+    _loud_input(True)
+    show_cursor(True)
+    signal.signal(signum, signal.SIG_DFL)
+    os.kill(os.getpid(), signum)
 
 
 class Step:
