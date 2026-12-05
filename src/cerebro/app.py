@@ -866,18 +866,15 @@ class Cerebro:
         needed = {spec.provider: spec for spec in self._needs()}
         lacking = missing_keys(needed, lambda spec: self.model_key(spec)())
         names = [provider for provider, spec in needed.items() if spec.variable in lacking]
-        stops = list(dict.fromkeys(stop for variable in lacking for stop in self.key_stops(variable)))
-        return (f"no key for {' and '.join(names)} is kept or set, so {' and '.join(stops)}: run "
+        return (f"{' and '.join(names)} API key{'s' if len(names) > 1 else ''} required: run "
                 f"{' and '.join(f'cerebro secrets set {name}' for name in names)}, or export {' and '.join(lacking)}"
                 if names else "")
 
     def key_stops(self, variable: str) -> list[str]:
-        """What a key not kept or set in `variable` stops, in the words a line about it says: the facts it extracts,
-        the sentences grounding scores, and the articles it compiles."""
+        """The jobs a key not kept or set in `variable` stops, by the names a line about it says them."""
         extraction = [self.models["extraction"], *self._needs()]
-        return [words for words, specs in (("no fact is extracted", extraction),
-                                           ("grounding scores no sentence", [self.models["decision"]]),
-                                           ("no article is compiled", [self.models["compilation"]]))
+        return [words for words, specs in (("fact extraction", extraction), ("grounding", [self.models["decision"]]),
+                                           ("article compilation", [self.models["compilation"]]))
                 if any(PROVIDERS.get(spec.provider) and spec.variable == variable for spec in specs)]
 
     def _compile_key(self, provider: str) -> str:

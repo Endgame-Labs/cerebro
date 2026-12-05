@@ -217,8 +217,8 @@ def test_the_background_is_the_terminals_answer_else_colorfgbg_else_dark() -> No
 
 
 def test_the_marks_and_the_spinner_have_their_glyphs_and_ascii_forms() -> None:
-    assert [m.symbol(True) for m in Mark] == ["•", "✓", "✗", "!", "·"]
-    assert [m.symbol(False) for m in Mark] == ["[..]", "[ok]", "[x]", "[!]", "[-]"]
+    assert [m.symbol(True) for m in Mark] == ["•", "✓", "✗", "!", "·", "~"]
+    assert [m.symbol(False) for m in Mark] == ["[..]", "[ok]", "[x]", "[!]", "[-]", "[~]"]
     assert SPINNER == ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
     assert spinner(0) == "⠋" and spinner(0.35) == "⠸" and spinner(1.0) == "⠋" and spinner(-1) == "⠋"
 

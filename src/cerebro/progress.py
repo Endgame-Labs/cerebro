@@ -557,9 +557,9 @@ class FirstRunScreen:
                 self.discovery.groups = []
             self.discovery.groups.append((self._round(), "Discovery", f"round {self.rounds}" if self.rounds > 1 else ""))
         elif event.kind == "start" and self.discovery is not None:
-            if not self.discovery._open:
-                self.discovery.begin()
             self.discovery(replace(event, stage=self._round()))
+            if not self.discovery._open:  # its first frame holds the row that opened it
+                self.discovery.begin()
         elif event.kind == "end" and self.discovery is not None:
             mark = {"budget": "warning", "nothing": "done"}.get(event.mark, event.mark)
             text = {"budget": "budget reached", "failed": "did not finish"}.get(event.mark, event.text)
@@ -598,6 +598,7 @@ class FirstRunScreen:
     def _arrange(self, event: Any) -> None:
         n = f"{thousands(event.total)} proposal{'' if event.total == 1 else 's'}"
         if event.kind == "start":
+            self.settle()  # discovery's block ends above it
             self.arranging = self.p.step(f"Reviewing {n}")
         elif self.arranging is not None:
             step, self.arranging = self.arranging, None
@@ -647,8 +648,8 @@ class FirstRunScreen:
             return
         try:
             with self._lock:
-                if self.region is not None:
-                    self.region.say(line)
+                if (region := self.region or self.discovery) is not None and region._open:
+                    region.say(line)
                 else:
                     self.p.line(line)
         except Exception as error:  # noqa: BLE001 - the run goes on whatever the screen does

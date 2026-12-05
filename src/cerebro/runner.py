@@ -308,7 +308,7 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
                     _retract(workspace, listed.connector.name, id, result)
             if lacking := workspace.keys_lacking():  # what the sources listed is listed again next pass
                 result.failed["extraction"] = lacking
-                if "grounding" in lacking:  # its line says the decision model's key too
+                if workspace.models["decision"].variable in lacking:  # its line says the decision model's key too
                     result.notices = [line for line in result.notices if line != workspace.keyless_decision]
             else:
                 if workspace.lookup.extraction is not None:  # tells and app records first, then the sources' queue

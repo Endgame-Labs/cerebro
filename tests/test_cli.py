@@ -251,7 +251,7 @@ def test_a_key_kept_in_the_secrets_store_counts_and_with_the_extraction_key_gone
     monkeypatch.delenv("FIREWORKS_API_KEY")
     distilled = run("distill", "--workspace", str(workspace)).output
     assert "facts withdrawn" in distilled, distilled
-    assert "failed    extraction: no key for fireworks is kept or set, so no fact is extracted" in distilled
+    assert "failed    extraction: fireworks API key required: run cerebro secrets set fireworks" in distilled
 
 
 def test_a_missing_decision_key_is_said_once_by_status_and_by_distill_with_every_job_it_stops(
@@ -265,10 +265,8 @@ def test_a_missing_decision_key_is_said_once_by_status_and_by_distill_with_every
     settings.write_text(settings.read_text().replace("model: jev-1.13.0", "model: jev-1.14.0"))
     (workspace / "local" / "kickoff.md").write_text(NOTE)
     _on_factoid(monkeypatch)
-    for command, line in (("status", ("key        TYPESAFE_API_KEY is not set, so no fact is extracted and grounding "
-                                     "scores no sentence: keep the key")),
-                          ("distill", ("failed    extraction: no key for typesafe is kept or set, so no fact is "
-                                      "extracted and grounding scores no sentence: run cerebro secrets set typesafe"))):
+    for command, line in (("status", "key        TYPESAFE_API_KEY required for fact extraction and grounding: keep the key"),
+                          ("distill", "failed    extraction: typesafe API key required: run cerebro secrets set typesafe")):
         said = run(command, "--workspace", str(workspace)).output
         assert line in said and sum("TYPESAFE_API_KEY" in each for each in said.splitlines()) == 1, said
         assert "models.decision has no key" not in said, said
@@ -408,7 +406,7 @@ def test_each_command_runs_on_a_new_workspace(tmp_path: Path, stand_ins: None) -
     assert status["caps"]["extraction"] == 5 and status["spent_today"]["compilation"] >= 0
     assert status["missing_keys"] == ["FIREWORKS_API_KEY", "TYPESAFE_API_KEY"]  # the default decision model is Jev
     shown = run("status", "--workspace", workspace).output
-    assert "articles   reports: 1" in shown and "FIREWORKS_API_KEY is not set" in shown
+    assert "articles   reports: 1" in shown and "FIREWORKS_API_KEY required for fact extraction" in shown
     parts = tmp_path / "agents" / "projects" / "subagents"
     parts.mkdir(parents=True)
     (parts.parent / "article.md").write_text("---\nsubagents: [risks]\nheartbeat: [manual]\n---\nS.\n")

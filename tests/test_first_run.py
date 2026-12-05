@@ -900,7 +900,7 @@ def test_a_curator_answers_what_another_curator_proposed_for_its_collection_befo
         # its answer shows what it resolves, and the row it resolves is no item of its own, nor counted
         left = run(workspace, choose=lambda pile: Choices(leave=[row.id for row in pile.rows()]))
         assert left is not None and left.after == [  # two proposals for one article, as the list counts it
-            "2 admit proposals for 1 article are waiting. Run cerebro review, or ask your agent what is waiting."]
+            "1 proposed article is waiting for your review. Run cerebro review, or ask your agent what is waiting."]
         assert [[q.by.name for q in item.resolves] for item in workspace.review(YOU)] == [[], ["visits/curator"]]
         assert workspace.awaiting() == 2
         run(workspace, choose=lambda pile: Choices(accept=[[row.id] for row in sorted(  # each a line apart, theirs first

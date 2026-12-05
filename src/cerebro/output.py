@@ -368,15 +368,16 @@ class Mark(IntEnum):
     FAILED = 2
     WARNING = 3
     QUIET = 4
+    WAITING = 5  # waiting for the person
 
     def symbol(self, styled: bool) -> str:
         """The mark's glyph as a styled stream shows it, before its color, or its ASCII form."""
-        return ("•", "✓", "✗", "!", "·")[self] if styled else ("[..]", "[ok]", "[x]", "[!]", "[-]")[self]
+        return ("•", "✓", "✗", "!", "·", "~")[self] if styled else ("[..]", "[ok]", "[x]", "[!]", "[-]", "[~]")[self]
 
     @property
     def style(self) -> str:
         """The named style the mark shows in."""
-        return ("key", "success", "failure", "strong_warning", "muted")[self]
+        return ("key", "success", "failure", "strong_warning", "muted", "key")[self]
 
 
 SPINNER: tuple[str, ...] = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
@@ -766,8 +767,8 @@ class Printer:
         """Count n warnings said above, so the command ends done with warnings and names none of them again."""
         self._state.above += n
 
-    def last_line(self, *, failed: bool = False, run: str = "") -> str:
-        """The command's last line: done and what's next, done with warnings and what to check, or failed and the
+    def last_line(self, *, failed: bool = False, run: str = "", done: str = "Done.") -> str:
+        """The command's last line: `done` and what's next, done with warnings and what to check, or failed and the
         one command to run. It is styled when stderr takes escape codes."""
         st = self.st if self.styled_err else Styles(None)
 
@@ -786,7 +787,7 @@ class Printer:
             if checks and (n := len(checks) - 1 + above) > 0:
                 check += st.paint("muted", f" (and {n} more above)")
             return state(Mark.WARNING, "Done with warnings.") + " " + st.paint("hint", "Check:") + " " + check
-        line = state(Mark.DONE, "Done.")
+        line = state(Mark.DONE, done)
         if self._state.next:
             nxt = " ".join(self._state.next.split("\n"))
             nxt = st.paint("key", nxt) if nxt.startswith(NAME + " ") else _commands(st, nxt)

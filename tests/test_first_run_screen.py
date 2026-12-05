@@ -389,6 +389,19 @@ def test_a_pass_ends_on_a_terminal_with_a_table_and_says_only_what_its_region_di
     assert "wrote     " not in shown and "listed    " not in shown
 
 
+def test_a_first_run_with_nothing_waiting_ends_at_first_run_complete(tmp_path: Path) -> None:
+    from test_first_run import ADMITS, Script, lay_out_workspace, open_it, settled
+
+    from cerebro import cli
+    from cerebro.first_run import run
+
+    screen, out, _ = still()
+    with open_it(lay_out_workspace(tmp_path), Script({"things/curator": ADMITS[:2]})) as workspace:
+        out_ = run(workspace, on=screen, choose=lambda pile: settled(pile, {r.id for r in pile.rows()}))
+        cli._print_first_run(out_, workspace, screen=screen)
+    assert screen_of(out.getvalue()).split("\n")[-1] == "✓ First run complete"
+
+
 def test_what_waits_for_the_person_is_what_the_last_line_names_and_nothing_follows_it(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     from test_first_run import ADMITS, YOU, Script, lay_out_workspace, open_it, settled
@@ -412,8 +425,11 @@ def test_what_waits_for_the_person_is_what_the_last_line_names_and_nothing_follo
         cli._print_first_run(run(workspace, on=screen, choose=choose), workspace, screen=screen)
     shown = screen_of(out.getvalue()).split("\n")
     assert any(line.startswith("notice    p_") and line.endswith(" is already rejected") for line in shown[:-2]), shown
-    assert "cerebro: warning: sources/crm: noted" in shown and sum("more admit proposal for 1 article is waiting" in line for line in shown) == 1
-    assert "Check: 1 more admit proposal for 1 article is waiting. Run cerebro review" in " ".join(shown[-2:]) and capsys.readouterr().out == ""
+    assert "cerebro: warning: sources/crm: noted" in shown and sum("waiting for your review" in line for line in shown) == 1
+    assert shown[-3:] == ["! Done with warnings. Check: sources/crm", "",  # the run's own warning first
+                          ("~ 1 proposed article is waiting for your review. Run cerebro review, or ask your agent what "
+                          "is waiting.")], shown[-4:]
+    assert screen.p.key("cerebro review") in out.getvalue() and capsys.readouterr().out == ""
     screen, out, _ = still()  # a run that fails names what to run last, so what waits is said above it
     screen(Progress("build", "start"))
     screen(Progress("build", "end"))

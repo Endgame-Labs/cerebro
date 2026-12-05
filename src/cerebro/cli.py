@@ -404,9 +404,9 @@ def _money(value: float | None, digits: int = 2) -> str:
 def _key_line(variable: str, stops: Sequence[str] = ()) -> str:
     """A key not kept or set, with what it stops where the workspace's models say it."""
     provider = next((p.name for p in PROVIDERS.values() if p.variable == variable), variable)
-    return (f"{variable} is not set{', so ' + ' and '.join(stops) if stops else ''}: keep the key in the workspace's "
-            f"secrets store with cerebro secrets set {provider}, or export {variable}=<your key> in the shell that "
-            "runs cerebro")
+    return (f"{variable} {'required for ' + ' and '.join(stops) if stops else 'is not set'}: keep the key in the "
+            f"workspace's secrets store with cerebro secrets set {provider}, or export {variable}=<your key> in the "
+            "shell that runs cerebro")
 
 
 # -- the root: what every command takes ----------------------------------
@@ -3782,7 +3782,7 @@ def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[
                 _echo(line)
         for line in out.lines:  # a list that waits says so; one that ends with nothing built is said plain
             _echo(f"waiting   {line}" if out.waits else line)
-        for line in [*already, *getattr(out, "after", ())]:  # how many wait, when nothing was approved
+        for line in [*already, *map(_waiting, getattr(out, "after", ()))]:  # how many wait, when nothing was approved
             _echo(line)
         if out.waits:
             raise SystemExit(2)
@@ -3790,19 +3790,21 @@ def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[
             _echo(f"next      {out.next}")
         return
     waiting = list(getattr(out, "after", ()))  # how many rows of the list wait
-    after = [*already, *waiting]  # said after the summary
+    after = [*already, *map(_waiting, waiting)]  # said after the summary
     out.result.warnings += out.lines
     if screen is not None:  # on a terminal the last line is last
         out.result.notices += already
         after = []
     agents = workspace.agents if workspace is not None else ()
     fails = _pass_fails(out.result, agents, admitted=sum(len(applied.accepted) for applied in out.applied))
-    if screen is not None:  # what waits is said once: named by the last line, or above a last line that says it failed
+    if screen is not None:  # what waits is said once: under the last line, or above a last line that says it failed
         if fails:
             out.result.warnings[:0] = waiting
+        _print_end(screen, _masked(out.result, root), fails, said=screen.lines_said, ending=out.ending,
+                   done="First run complete")
         for line in [] if fails else waiting:
-            screen.p.check(line)
-        _print_end(screen, _masked(out.result, root), fails, said=screen.lines_said, ending=out.ending)
+            screen.p.line("")
+            screen.p.line(_waiting(line, screen.p))
     else:
         _print(_masked(out.result, root))
     for line in [*after, *(out.ending if screen is None else [])]:  # after the summary
@@ -3982,7 +3984,7 @@ def _stopped(screen: Any, workspace: Cerebro) -> None:
 
 
 def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = frozenset(),  # type: ignore[assignment]
-               ending: list[str] | None = None) -> None:
+               ending: list[str] | None = None, done: str = "Done.") -> None:
     """How a pass ends on a terminal: its region drawn a last time with
     what the pass warned of each article threaded under its row, then a table of what it did, then each line the
     region did not show, each warning once on stderr, and the last line, which counts them. A first run's build says `ending` above the last line, which then names nothing next. What the
@@ -4034,7 +4036,17 @@ def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = fr
     elif not fails:
         p.next("cerebro serve, to keep it current")
     # the last line, broken at a space where it passes the terminal's width, as every line of the run's end
-    p.err_line(_wrap(p.last_line(failed=fails, run=result.next or "cerebro serve --once"), 2, width))
+    p.err_line(_wrap(p.last_line(failed=fails, run=result.next or "cerebro serve --once", done=done), 2, width))
+
+
+def _waiting(line: str, p: Any = None) -> str:
+    """What waits for the person, marked as waiting, its command in the accent where `p` styles."""
+    from .first_run import REVIEW
+    from .output import Mark
+
+    if p is None:
+        return f"{Mark.WAITING.symbol(False)} {line}"
+    return p.mark(Mark.WAITING) + " " + line.replace(REVIEW, p.key(REVIEW))
 
 
 def _first_run_screen(workspace: Cerebro, plain: bool) -> Any:

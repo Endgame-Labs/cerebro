@@ -505,6 +505,7 @@ def lines(pile: Pile) -> list[str]:
 
 
 IGNORED_MORE = "cerebro status"  # the command that shows what the curators ignored, reason by reason
+REVIEW = "cerebro review"  # the command that decides what waits
 
 
 def ignored_line(pile: Pile) -> str:
@@ -1113,7 +1114,7 @@ def _run(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None, sa
             pile = seam.pile()
             if pile.waiting() and not out.applied[-1].accepted and not _decided_since(workspace, since)[0]:
                 return replace(out, waits=True, lines=[*held_lines(workspace), waiting_line(pile, chosen=True)],
-                               after=rest_lines(workspace, pile.rows(), more=False))
+                               after=rest_lines(workspace, pile.rows()))
     rest = pile.rows()
     accepted, declined = _decided_since(workspace, since)
     failures = _failures(workspace)
@@ -1276,18 +1277,17 @@ def waiting_line(pile: Pile, chosen: bool = False) -> str:
                                  "--approve-suggested"))
 
 
-def rest_lines(workspace: Cerebro, rest: list[Row], more: bool = True) -> list[str]:
-    """What the first run says after its summary while rows of its list wait, of `rest`: how many admit proposals for
-    how many articles, as the list counts them, and where a person decides them; `more` once something was approved
-    beside them."""
+def rest_lines(workspace: Cerebro, rest: list[Row]) -> list[str]:
+    """What the first run says after its summary while rows of its list wait, of `rest`: how many articles, as the list
+    counts them, and where a person decides them."""
     every = proposals(workspace.store, "waiting")  # one a curator holds is counted apart, by the line that says it
     held = {p.id for p in workspace.with_curators(every)} | cited(every)  # waits there, and one cited shows under it
     waiting = [row for row in rest if row.id in {p.id for p in every if p.id not in held}]
     if not waiting:
         return []
     articles = len({row.path for row in waiting})  # proposals that share a path are one article
-    return [(f"{_n(len(waiting), ('more ' if more else '') + 'admit proposal')} for {_n(articles, 'article')} "
-             f"{'is' if len(waiting) == 1 else 'are'} waiting. Run cerebro review, or ask your agent what is waiting.")]
+    return [(f"{_n(articles, 'proposed article')} {'is' if articles == 1 else 'are'} waiting for your review. Run "
+             f"{REVIEW}, or ask your agent what is waiting.")]
 
 
 def quit_lines(workspace: Cerebro, pile: Pile) -> list[str]:
