@@ -1,4 +1,4 @@
-"""One pass over a workspace: list, curate, extract, compile, render. A pass runs what is due and nothing else.
+"""One pass over a workspace: list, curate, extract, compile, copy. A pass runs what is due and nothing else.
 
 - **List.** Each source lists what changed since the cursor the last pass kept for it, page by page. With no facts
   layer, no source is listed, so its cursor waits for one.

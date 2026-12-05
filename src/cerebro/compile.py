@@ -47,7 +47,7 @@ from pathlib import Path
 from typing import Any
 
 from . import prompts
-from .agent import Agent, load_agent, load_agents
+from .agent import Agent, load_agent, load_agents, refused_ids
 from .apps import bind
 from .article import (
     PROTECTED,
@@ -1246,17 +1246,20 @@ def _drop_material_of(store: Store, article: str, gone: list[str]) -> None:
 
 
 def _orphans(agent: Agent, article: str, store: Store, others: list[Agent] | None) -> list[str]:
-    """The writers of a part of `article`, or of material kept on it, that no loaded agent of the article or its
-    collection is or lists any more: a subagent renamed or taken off `subagents:`, or a writer gone."""
+    """The writers of a part of `article`, or of material kept on it, that no agent of the article or its collection
+    is or lists any more: a subagent renamed or taken off `subagents:`, or a writer whose file is gone. A file that is
+    there and does not load still owns its parts."""
     current = store.article(article)
     found = [s.by for s in (current.compilations if current is not None else [])]
     found = [id for id in dict.fromkeys([*found, *(store.state(material_key(article)) or {})])
              if id != agent.id and id not in agent.subagent_ids]
     if not found:
         return []
-    loaded = others if others is not None else load_agents(agent.path.parent.parent)[0]
-    owned = {id for other in loaded if other.role != "subagent" and other.target in (article, article.split("/")[0])
-             for id in (other.id, *other.subagent_ids)}  # a subagent's file owns nothing that no agent lists
+    loaded, refused = load_agents(agent.path.parent.parent)
+    owned = refused_ids(refused) | {
+        id for other in (loaded if others is None else others)
+        if other.role != "subagent" and other.target in (article, article.split("/")[0])
+        for id in (other.id, *other.subagent_ids)}  # a subagent's file owns nothing that no agent lists
     return [id for id in found if id not in owned]
 
 

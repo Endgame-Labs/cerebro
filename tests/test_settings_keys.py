@@ -71,6 +71,8 @@ def test_a_store_of_another_class_takes_the_keys_its_class_takes(tmp_path: Path)
     ("compile:\n  concurrency: lots\n", ("settings.yaml: line 2: compile.concurrency is 'lots': write a whole number "
                                         "from 1 to 64")),
     ("search:\n  rerank: yes please\n", "settings.yaml: line 2: search.rerank is 'yes please': write true or false"),
+    ("collections:\n  things: What we keep.\n", ("settings.yaml: line 2: collections.things takes description alone: "
+                                                "write things: { description: <one line> }")),
     ("id: [a]\n", "settings.yaml: line 1: id is ['a']: write the id cerebro init wrote, a word such as notes-wiki-36fe74"),
     (MODELS.replace("effort: low", "effort: extreme"),
      ("settings.yaml: line 2: models.extraction.effort is 'extreme': use none, low, medium, high, xhigh, max, or "
@@ -253,20 +255,6 @@ def test_every_known_key_is_read_by_some_code() -> None:
     read_or_under = {p[:n] for p in reads for n in range(1, len(p) + 1)}
     unread = sorted(p for p in _leaves(known_keys()) if p not in read_or_under)
     assert not unread, f"in known_keys() but read nowhere (reads by string, and {UNSEEN}): {unread}"
-
-
-@pytest.mark.parametrize("settings, says", [
-    ({"collections": ["accounts"]}, "settings.yaml collections is not a map"),
-    ({"collections": {"accounts": "Who we work with."}}, "collections.accounts takes description alone"),
-    ({"collections": {"accounts": {"description": "x", "title": "y"}}}, 'settings.yaml: unknown key "title": delete it, or fix its spelling'),
-    ({"collections": {"accounts": {"description": 3}}}, "collections.accounts takes description alone"),
-])
-def test_a_collections_setting_that_does_not_read_stops_the_workspace_with_one_line(settings: dict, says: str) -> None:
-    from cerebro.project import WorkspaceError, check_settings
-
-    with pytest.raises(WorkspaceError) as refused:
-        check_settings(settings)
-    assert says in str(refused.value)
 
 
 # -- a wrong first run cap, a number that is no number, and the order of refusals ----------------------------------
