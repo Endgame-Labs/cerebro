@@ -96,6 +96,8 @@ With `claude-code` or `codex` you need no API key. Each model call runs the prog
 
 `effort` sets how much a model thinks before it answers: `none`, `low`, `medium`, `high`, `xhigh` or `max`. Leave it out to keep the model's own default. On `claude-code`, the `claude` program ignores `none` and uses its own default.
 
+One reply holds at most 65,536 tokens, its thinking included, and a writer is told so. A higher effort leaves less of that for the text, and a reply cut at the limit lands nothing. On a plan, the program sets its own limit.
+
 ### Write articles with Claude
 
 To have Claude write your articles, point the compilation job in `settings.yaml` at Anthropic, then keep your key:
