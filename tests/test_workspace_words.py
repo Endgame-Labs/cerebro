@@ -371,7 +371,7 @@ def test_the_line_after_a_first_runs_summary_never_says_brain_page_or_section(tm
 
     with open_it(lay_out_workspace(tmp_path), Script({"things/curator": list(ADMITS)})) as workspace:
         out = run(workspace, choose=lambda pile: settled(pile, {r.id for r in pile.rows() if r.name == "Alder Works"}))
-    assert out is not None and out.after and out.after[0].startswith("1 more is waiting")
+    assert out is not None and out.after and out.after[0].startswith("1 more admit proposal for 1 article is waiting")
     assert not re.search(r"\b(brain|pages?|sections?|accounts?)\b", " ".join(out.after), re.IGNORECASE)
 
 
