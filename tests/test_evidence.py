@@ -359,16 +359,16 @@ def test_a_collection_folder_reads_every_article_twenty_to_a_read(tmp_path: Path
 def test_preload_stops_at_the_first_item_that_does_not_fit_and_fills_the_cap_exactly() -> None:
     def entries() -> list[Evidence]:
         return [Evidence("A", items=[Item("a1", "x" * 98), Item("big", "y" * 900), Item("a3", "z")]),
-                Evidence("B", items=[Item("b1", "w" * 8)])]
+                Evidence("B", items=[Item("h1", "h", changed="2026-01-01"), Item("b1", "w" * 8)])]
 
     room = sum(estimate_tokens(t) for t in ("## A\n\n", "x" * 98 + "\n", "y" * 900 + "\n", "z\n", "## B\n\n",
-                                             "w" * 8 + "\n"))
+                                             "w" * 8 + "\n", "h\n"))
     whole = preload(entries(), Budget(tokens_per_run=2 * room))
-    assert [e.heading for e in whole] == ["A", "B"] and len(whole[0].lines) == 3
-    cut = preload(entries(), Budget(tokens_per_run=2 * room - 2))
+    assert [e.heading for e in whole] == ["A", "B"] and len(whole[0].lines) == 3 and whole[1].lines == ["w" * 8, "h"]
+    cut = preload(entries(), Budget(tokens_per_run=2 * room - 4))  # history waits on every other item
     assert [e.heading for e in cut] == [LEFT_OUT, "A", "B"]
     assert cut[1].lines == ["x" * 98] and cut[2].lines == ["None of this entry loaded: see What was left out above."]
-    assert cut[0].lines[2:4] == ["- entry 1, A: 2 of 3 not loaded", "- entry 2, B: 1 of 1 not loaded"]
+    assert cut[0].lines[2:4] == ["- entry 1, A: 2 of 3 not loaded", "- entry 2, B: 2 of 2 not loaded, 1 of them history"]
 
 
 def test_preload_keeps_the_file_order_loads_each_fact_once_and_says_what_it_left_out(tmp_path: Path) -> None:
@@ -402,23 +402,36 @@ def test_history_loads_after_every_other_item_newest_change_first_in_a_quarter_o
     saves = [replace(fact(f"f_h{n:03}", "2026-04-01T00:00:00Z", "notes:status"), status="replaced",
                      replaced_at=(datetime(2026, 4, 2, tzinfo=UTC) + timedelta(days=n)).isoformat()) for n in range(120)]
     saves = saves[60:] + saves[:60]  # the lookup's order is no change order
+    retired = replace(fact("f_r00", "2026-01-05T00:00:00Z", "notes:status"), status="superseded",
+                      retired_by=[fact("f_n00", "2026-09-01T00:00:00Z", "notes:status")])  # changed when its retirer was
     writer = agent(tmp_path, "things/alder.md", "evidence:\n  - facts: { about: this }\n  - query: { from: things }\n")
-    lookup = StandIn([ALDER], {"things/alder": [*saves, *standing]})
+    lookup = StandIn([ALDER], {"things/alder": [*saves, *standing, retired]})
     alone = estimate_tokens(render(gather(writer, StandIn([ALDER], {"things/alder": standing}), {}, this="things/alder")))
     loaded = []
     for tokens in (8000, 2 * alone + 40):  # room for every standing item, and not for the list of what was left out
         writer.budget = Budget(tokens_per_run=tokens)
         told, facts, things = gather(writer, lookup, {}, this="things/alder")
-        old = [line[4:10] for line in facts.lines if "an earlier save" in line]
-        assert [line[4:7] for line in facts.lines] == ["f_s"] * 20 + ["f_h"] * len(old)
+        old = [line[4:].split("]")[0] for line in facts.lines[20:]]
         assert [line[4:9] for line in facts.lines[:20]] == [f.id for f in standing][::-1]
-        assert old == [f"f_h{n:03}" for n in range(119, 119 - len(old), -1)]  # the newest change first
+        assert old == ["f_r00", *(f"f_h{n:03}" for n in range(119, -1, -1))][:len(old)]  # the newest change first
         assert estimate_tokens("\n".join(facts.lines[20:]) + "\n") <= tokens // 2 // 4
         assert things.lines[0].startswith("- [^things/alder]") and told.heading == LEFT_OUT
-        assert told.lines[2] == (f"- entry 1, facts, about this: {120 - len(old)} of 140 not loaded, {120 - len(old)} "
+        assert told.lines[2] == (f"- entry 1, facts, about this: {121 - len(old)} of 141 not loaded, {121 - len(old)} "
                                  "of them history, from notes:status")
         loaded.append(len(old))
     assert loaded[0] > 0 and loaded[1] == 0  # at the second, the standing items fill all but the list's room
+
+
+def test_history_moves_no_other_item_and_hides_no_record_of_one_in_what_was_left_out() -> None:
+    def entries(history: int) -> list[Evidence]:
+        return [Evidence(f"Facts {e}", items=[
+            *(Item(f"fact:c{e}_{i}", f"- [^c{e}_{i}] w", left=f"notes:standing/{e}-{i}") for i in range(80 * (e > 1))),
+            *(Item(f"fact:h{e}_{i}", f"- [^h{e}_{i}] old", left=f"notes:saved-again/{e}-{i}", changed="2026-02-01")
+              for i in range(history * (e < 2)))]) for e in range(4)]
+
+    plain, more = (preload(entries(n), Budget(tokens_per_run=1000)) for n in (0, 400))
+    assert [e.lines for e in plain[3:]] == [e.lines for e in more[3:]] and len(plain[3].lines) < 80
+    assert plain[0].lines[2:4] == more[0].lines[4:6] and "notes:standing/2-" in plain[0].lines[2]
 
 
 def test_the_digest_moves_with_what_the_lines_return_and_not_with_the_budget_or_the_day(tmp_path: Path) -> None:

@@ -223,8 +223,9 @@ LEFT_OUT = "What was left out"
 INTRO = ("Your evidence loads in the order your agent file lists it, facts newest first, or best match first on a line "
          "with matching, and stops at half this run's token budget. History loads after the rest, newest change first, "
          "in at most a quarter of that. This was left out:")
-HINT = ("When a claim needs something left out, look it up narrowly: read an article by its path, or query with a filter, "
-        "such as the facts of one record named above, as record: <that record>, with latest: false for its history.")
+HINT = ("When a claim needs something left out, look it up narrowly: read an article by its path, or query facts with a "
+        "filter")
+RECORDS = ", such as record: <a record named above>, and latest: false for its history"  # once a record is named
 NONE = f"None of this entry loaded: see {LEFT_OUT} above."
 GATHER = "gather: "  # how the note of a run that failed at gather begins
 HISTORY_SHARE = 0.25  # the share of the evidence room history may fill, after every other item
@@ -245,58 +246,69 @@ def preload(entries: list[Evidence], budget: Budget) -> list[Evidence]:
         for entry in entries:
             entry.lines += entry.notes
         return entries
-    # Something is cut, so load again under a cap that leaves room for the entry that says what. With only history
-    # cut, that room comes out of history's, so no other item goes, and the entry may pass the half by its own size.
-    reserve = estimate_tokens(f"## {LEFT_OUT}\n\n{INTRO}\n\n{HINT}") + cap // 10
-    reserve += sum(estimate_tokens(f"- entry {n}, {e.spelled or e.heading}: {t} of {t} not loaded, {t} of them "
-                                   f"history\n{NONE}\n") for n, (e, t) in enumerate(zip(entries, counted), 1))
+    # Something is cut, so load again under a cap that leaves room for the entry that says what, sized as if no
+    # history were there. With only history cut, that room comes out of history's, and the entry may pass the half.
+    reserve = estimate_tokens(f"## {LEFT_OUT}\n\n{INTRO}\n\n{HINT}{RECORDS}.") + cap // 10
+    reserve += sum(estimate_tokens(f"- entry {n}, {e.spelled or e.heading}: {t} of {t} not loaded\n{NONE}\n")
+                   for n, (e, (t, _)) in enumerate(zip(entries, counted), 1))
     top = max(0, cap - reserve)
     left, counted = _load(entries, top, room, top if any(i.changed is None for out in left for i in out) else cap)
-    room, lines = cap // 10, [INTRO, ""]
-    for n, (entry, out, total) in enumerate(zip(entries, left, counted), 1):
-        if not out:
-            continue
+    said = _left_out(entries, left, counted, cap // 10)
+    for entry in entries:
+        entry.lines += entry.notes
+    return [Evidence(LEFT_OUT, said), *entries]
+
+
+def _left_out(entries: list[Evidence], left: list[list[Item]], counted: list[tuple[int, int]], room: int) -> list[str]:
+    """The lines that say what of each entry was left out, and the paths and records it is found by, in `room`
+    tokens: every entry's records of what stands first, then those of history, so history never hides them."""
+    cut = [(n, entry, out, current + held) for n, (entry, out, (current, held)) in
+           enumerate(zip(entries, left, counted), 1) if out]
+    shown: dict[int, list[str]] = {n: [] for n, *_ in cut}
+    for history in (False, True):
+        for n, _, out, _ in cut:
+            for name in dict.fromkeys(i.left for i in out if i.left and (i.changed is not None) == history):
+                if name in shown[n]:
+                    continue
+                if (cost := estimate_tokens(f", {name}")) > room:
+                    break
+                room -= cost
+                shown[n].append(name)
+    lines = [INTRO, ""]
+    for n, entry, out, total in cut:
         entry.left_out = f"entry {n}, {entry.spelled or entry.heading}: {len(out)} of {total} not loaded"
         if history := sum(item.changed is not None for item in out):
             entry.left_out += f", {history} of them history"
         if not entry.lines:
             entry.lines.append(NONE)
-        named = list(dict.fromkeys(item.left for item in out if item.left))
-        shown = []
-        for name in named:
-            cost = estimate_tokens(f", {name}")
-            if cost > room:
-                break
-            room -= cost
-            shown.append(name)
-        line = entry.left_out
-        if shown:
+        named, line = list(dict.fromkeys(item.left for item in out if item.left)), entry.left_out
+        if shown[n]:
             sep = ", from " if all(item.key.startswith("fact:") for item in out) else ": "
-            line += sep + ", ".join(shown) + (f", and {len(named) - len(shown)} more" if len(shown) < len(named)
-                                              else "")
+            line += sep + ", ".join(shown[n]) + (f", and {len(named) - len(shown[n])} more"
+                                                 if len(shown[n]) < len(named) else "")
         lines.append(f"- {line}")
-    lines += ["", HINT]
-    for entry in entries:
-        entry.lines += entry.notes
-    return [Evidence(LEFT_OUT, lines), *entries]
+    records = any(i.key.startswith("fact:") and i.left in shown[n] for n, _, out, _ in cut for i in out)
+    return [*lines, "", HINT + (RECORDS if records else "") + "."]
 
 
-def _load(entries: list[Evidence], cap: int, room: int, first: int) -> tuple[list[list[Item]], list[int]]:
+def _load(entries: list[Evidence], cap: int, room: int,
+          first: int) -> tuple[list[list[Item]], list[tuple[int, int]]]:
     """One pass of preload: every item but history under `first` tokens, then, once all of them loaded, history,
     newest change first, while the whole stays under `cap` and history under `room`. Gives each entry's items left
-    out, and how many items it counts: those no earlier entry named."""
+    out, and how many items it counts, those no earlier entry named: those that are not history, and those that are."""
     used, stopped, seen, left, counted, history = 0, False, set(), [], [], []
     for n, entry in enumerate(entries):
-        entry.lines, entry.citations, out, count = [], [], [], 0
+        entry.lines, entry.citations, out, count, held = [], [], [], 0, 0
         used += estimate_tokens(f"## {entry.heading}\n\n" + "\n".join(entry.notes))
         for item in entry.items:
             if item.key in seen:
                 continue  # an earlier entry named it, and counts it
             seen.add(item.key)
-            count += 1
             if item.changed is not None:
+                held += 1
                 history.append((n, item))
                 continue
+            count += 1
             cost = estimate_tokens(item.text + "\n")
             if not stopped and used + cost <= first:
                 used += cost
@@ -306,7 +318,7 @@ def _load(entries: list[Evidence], cap: int, room: int, first: int) -> tuple[lis
                 stopped = True
                 out.append(item)
         left.append(out)
-        counted.append(count)
+        counted.append((count, held))
     spent = 0
     for n, item in sorted(history, key=lambda pair: pair[1].changed or "", reverse=True):
         cost = estimate_tokens(item.text + "\n")

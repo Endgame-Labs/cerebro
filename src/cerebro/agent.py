@@ -513,7 +513,7 @@ def _evidence(file: _File, value: Any, curates: bool) -> list[EvidenceLine]:
                             "field of it, such as this.linked: name a field this article holds")
         if kind == "facts":
             args = {} if args is None else args
-            if isinstance(args, dict) and "latest" in args:  # every facts line reads history: `_agent` says so
+            if isinstance(args, dict) and "latest" in args:  # every facts line reads history: `load_agent` says so
                 args = {k: v for k, v in args.items() if k != "latest"}
             extra = sorted(set(args) - set(FACTS_KEYS), key=str) if isinstance(args, dict) else []
             if extra:
@@ -904,10 +904,9 @@ def load_agent(path: Path, agents_dir: Path) -> Agent:
     # an article built from parts is judged with its parts' evidence, once `load_agents` has them
     warnings = [line] if role in ("writer", "article", "query") and (line := _rebuilt_unmoved(file.name, heartbeat,
                                                                                               evidence)) else []
-    if any(isinstance(e, dict) and isinstance(e.get("facts"), dict) and "latest" in e["facts"]
-           for e in front.get("evidence") or []):
-        warnings.append(f"{file.name}: latest: on a facts line is ignored, since every facts line now reads history, "
-                        "after the facts that stand: delete it")
+    warnings += [f"{file.name}: evidence {n}, facts: latest: is no longer used, since every facts line reads history: "
+                 "delete it" for n, e in enumerate(front.get("evidence") or [], 1)
+                 if isinstance(e, dict) and isinstance(e.get("facts"), dict) and "latest" in e["facts"]]
     file.at = ("model",)
     return Agent(
         id=file.id, path=path, role=role, target=target, prompt=body, output=output, evidence=evidence, tools=tools,
