@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import re
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -136,7 +137,7 @@ def test_each_line_is_a_thin_call_onto_the_lookup_as_the_agent_with_windows_pass
         ("query", me, "facts", {"about": "things/alder"}, None),
         ("query", me, "facts", {"about": "people/jane"}, None),
         ("query", me, "calls", {"account": "things/alder", "starts": "last_90_days"}, None),
-        ("query", me, "facts", {"window": "last_365_days", "classes": ["timeline"]}, None)]
+        ("query", me, "facts", {"window": "last_365_days", "classes": ["timeline"], "latest": False}, None)]
     assert lookup.orders[2:4] == [("starts", True), (None, False)]  # order_by orders the line, newest first
     assert [e.heading for e in evidence] == [
         "Articles this.account, this.attendees, this.sponsor",
@@ -394,6 +395,30 @@ def test_preload_keeps_the_file_order_loads_each_fact_once_and_says_what_it_left
     assert estimate_tokens(render(tight)) <= 700  # half the budget, the lines that say what was left out included
     cited = {c.id for entry in tight for c in entry.citations}
     assert cited == {line[4:8] for entry in tight for line in entry.lines if line.startswith("- [^f_")}
+
+
+def test_history_loads_after_every_other_item_newest_change_first_in_a_quarter_of_the_room(tmp_path: Path) -> None:
+    standing = [fact(f"f_s{n:02}", f"2026-03-{n:02}T00:00:00Z", "notes:rules") for n in range(1, 21)]
+    saves = [replace(fact(f"f_h{n:03}", "2026-04-01T00:00:00Z", "notes:status"), status="replaced",
+                     replaced_at=(datetime(2026, 4, 2, tzinfo=UTC) + timedelta(days=n)).isoformat()) for n in range(120)]
+    saves = saves[60:] + saves[:60]  # the lookup's order is no change order
+    writer = agent(tmp_path, "things/alder.md", "evidence:\n  - facts: { about: this }\n  - query: { from: things }\n")
+    lookup = StandIn([ALDER], {"things/alder": [*saves, *standing]})
+    alone = estimate_tokens(render(gather(writer, StandIn([ALDER], {"things/alder": standing}), {}, this="things/alder")))
+    loaded = []
+    for tokens in (8000, 2 * alone + 40):  # room for every standing item, and not for the list of what was left out
+        writer.budget = Budget(tokens_per_run=tokens)
+        told, facts, things = gather(writer, lookup, {}, this="things/alder")
+        old = [line[4:10] for line in facts.lines if "an earlier save" in line]
+        assert [line[4:7] for line in facts.lines] == ["f_s"] * 20 + ["f_h"] * len(old)
+        assert [line[4:9] for line in facts.lines[:20]] == [f.id for f in standing][::-1]
+        assert old == [f"f_h{n:03}" for n in range(119, 119 - len(old), -1)]  # the newest change first
+        assert estimate_tokens("\n".join(facts.lines[20:]) + "\n") <= tokens // 2 // 4
+        assert things.lines[0].startswith("- [^things/alder]") and told.heading == LEFT_OUT
+        assert told.lines[2] == (f"- entry 1, facts, about this: {120 - len(old)} of 140 not loaded, {120 - len(old)} "
+                                 "of them history, from notes:status")
+        loaded.append(len(old))
+    assert loaded[0] > 0 and loaded[1] == 0  # at the second, the standing items fill all but the list's room
 
 
 def test_the_digest_moves_with_what_the_lines_return_and_not_with_the_budget_or_the_day(tmp_path: Path) -> None:

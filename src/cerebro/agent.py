@@ -51,7 +51,7 @@ SCHEDULES = {"hourly": "1h", "daily": "1d", "weekly": "7d"}
 READ_TOOLS = ("query", "read")
 CURATOR_TOOLS = ("admit", "edit", "archive", "merge", "split", "fetch", "reject")
 EVIDENCE_OPTIONS = ("keep", "top", "keep_bar", "text_only")
-FACTS_KEYS = ("about", "source", "window", "matching", "classes", "latest")
+FACTS_KEYS = ("about", "source", "window", "matching", "classes")
 FILES = ("facts", *LOGS)  # what a query reads as lines, not articles
 SITE = ("collections",)
 AUTHORITY_KEYS = ("admit", "archive", "merge", "split")
@@ -513,6 +513,8 @@ def _evidence(file: _File, value: Any, curates: bool) -> list[EvidenceLine]:
                             "field of it, such as this.linked: name a field this article holds")
         if kind == "facts":
             args = {} if args is None else args
+            if isinstance(args, dict) and "latest" in args:  # every facts line reads history: `_agent` says so
+                args = {k: v for k, v in args.items() if k != "latest"}
             extra = sorted(set(args) - set(FACTS_KEYS), key=str) if isinstance(args, dict) else []
             if extra:
                 raise file.fail(f"evidence {n}, facts takes {', '.join(FACTS_KEYS)}, not {extra[0]}: write - facts: "
@@ -527,8 +529,6 @@ def _evidence(file: _File, value: Any, curates: bool) -> list[EvidenceLine]:
                 _on_facts(file, f"evidence {n}, facts", key, held)
             if "matching" in args:
                 _matching(file, f"evidence {n}, facts", args["matching"])
-            if "latest" in args and not isinstance(args["latest"], bool):
-                raise file.fail(f"evidence {n}, facts latest is {args['latest']!r}: write true or false")
         elif kind in ("articles", "files"):
             _paths(file, n, kind, args)
         elif kind in ("query", "left"):
@@ -904,6 +904,10 @@ def load_agent(path: Path, agents_dir: Path) -> Agent:
     # an article built from parts is judged with its parts' evidence, once `load_agents` has them
     warnings = [line] if role in ("writer", "article", "query") and (line := _rebuilt_unmoved(file.name, heartbeat,
                                                                                               evidence)) else []
+    if any(isinstance(e, dict) and isinstance(e.get("facts"), dict) and "latest" in e["facts"]
+           for e in front.get("evidence") or []):
+        warnings.append(f"{file.name}: latest: on a facts line is ignored, since every facts line now reads history, "
+                        "after the facts that stand: delete it")
     file.at = ("model",)
     return Agent(
         id=file.id, path=path, role=role, target=target, prompt=body, output=output, evidence=evidence, tools=tools,

@@ -1232,13 +1232,15 @@ def test_the_authority_lines_a_person_and_a_curator_read_say_no_section_brain_or
     assert len(shown[0].lines) == 3 and not [line for line in lines if words.search(line) or WORDS.search(line)], lines
 
 
-def test_a_facts_status_an_earlier_save_a_later_saying_and_an_older_store_say_no_section_brain_or_page(
+def test_a_facts_status_an_earlier_save_a_later_saying_an_older_store_and_a_latest_key_say_no_section_brain_or_page(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """How a writer, the judge and an outside agent read a fact in each of Factoid's statuses, and the one line an
-    older Cerebro's store, or an older Factoid's index opened read-only, is refused with."""
+    """How a writer, the judge and an outside agent read a fact in each of Factoid's statuses, the one line an older
+    Cerebro's store, or an older Factoid's index opened read-only, is refused with, and the notice of a facts line
+    that says latest."""
     import sqlite3
     from dataclasses import replace
 
+    from cerebro.agent import load_agent
     from cerebro.evidence import _item
     from cerebro.facts import Fact, Quote, earlier_save
     from cerebro.mcp import _fact_line
@@ -1261,6 +1263,9 @@ def test_a_facts_status_an_earlier_save_a_later_saying_and_an_older_store_say_no
     with pytest.raises(SchemaError) as refused:
         SQLiteStore(tmp_path / "old.sqlite")
     lines += [str(refused.value), str(refused_older_index(tmp_path / "index", monkeypatch))]
+    (tmp_path / "things").mkdir()
+    (tmp_path / "things" / "a.md").write_text("---\nevidence:\n  - facts: { latest: false }\n---\nbody")
+    lines += load_agent(tmp_path / "things" / "a.md", tmp_path).warnings  # a facts line that still says latest
     assert not [line for line in lines if words.search(line) or WORDS.search(line)], lines
 
 

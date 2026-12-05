@@ -4,11 +4,12 @@ What changed in each release, newest first.
 
 ## 0.1.10
 
-- **No agent can read a fact a later one superseded, ended or corrected, though `docs/agents.md` says `window: all` reads every fact.** A facts line or `query` with `latest: false` now reads them too, beside what each record's earlier saves gave. Each is marked with what retired it, as `[superseded by [^fact_...] ...]` in a writer's evidence and `[superseded by fact_...]` in a reply, with `retired_by` in JSON. A line without `latest` reads what it read before.
+- **No agent can read a fact a later one superseded, ended or corrected, though `docs/agents.md` says `window: all` reads every fact.** Every facts line now reads them, beside what each record's earlier saves gave, and so does `query` with `latest: false`. Each is marked with what retired it, as `[superseded by [^fact_...] ...]` in a writer's evidence and `[superseded by fact_...]` in a reply, with `retired_by` in JSON. In a writer's evidence this history loads after every fact that stands, newest change first, in at most a quarter of the evidence, so it never pushes one out. What does not fit is named at the top of the evidence, and the writer can query it with `latest: false`. A facts line no longer takes `latest:`, and a writer is told to give history only where its file asks what changed.
 
 ### Upgrading
 
-- Every agent with a `latest: false` line runs once more after the upgrade, on the first pass its cooldown allows, since that line's heading changed.
+- Every agent whose facts lines reach an earlier save or a retired fact runs once more after the upgrade, on the first pass its cooldown allows, since its evidence now holds them.
+- An agent file that still says `latest:` on a facts line loads and runs, with the notice `agents/things/article.md: latest: on a facts line is ignored, since every facts line now reads history, after the facts that stand: delete it`.
 
 ## 0.1.9
 

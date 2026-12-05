@@ -15,7 +15,9 @@ without the parts its reader wrote, and the article the run writes without those
 
 Preload loads the entries in the order the file lists them, facts newest first or as `matching` ranks them, each
 item once, in the first entry that names it, and stops at the first item that does not fit in half the run's token
-budget. A first entry then says what was left out, as counts, with the paths and records to look it up by.
+budget. History, the facts a later save or fact retired, loads after every other item, newest change first, in at
+most a quarter of that half. A first entry then says what was left out, as counts, with the paths and records to look
+it up by.
 
 `script` runs its file, found by its real path inside the workspace's folder, through the process starter the caller
 hands in, with an environment of `PATH` and the workspace's folder alone, a time limit and a size limit.
@@ -105,7 +107,8 @@ class Item:
     """One thing a line returned: a fact, an article, a match, a record, or a file. `key` names it, so it loads once.
     `text` is how the run reads it, `at` orders facts newest first, and `left` is how a line that names it as left
     out spells it: an article's path, or the record a fact quotes. `counts` is what the digest hashes in its place,
-    when part of it is what the reading agent's own runs wrote, as on the article it writes."""
+    when part of it is what the reading agent's own runs wrote, as on the article it writes. `changed` is set on a
+    fact of history alone: when a later save or fact retired it."""
 
     key: str
     text: str
@@ -113,6 +116,7 @@ class Item:
     at: str = ""
     left: str = ""
     counts: str | None = None
+    changed: str | None = None
 
 
 @dataclass
@@ -217,11 +221,13 @@ def left_key(line: EvidenceLine) -> str:
 
 LEFT_OUT = "What was left out"
 INTRO = ("Your evidence loads in the order your agent file lists it, facts newest first, or best match first on a line "
-         "with matching, and stops at half this run's token budget. This was left out:")
+         "with matching, and stops at half this run's token budget. History loads after the rest, newest change first, "
+         "in at most a quarter of that. This was left out:")
 HINT = ("When a claim needs something left out, look it up narrowly: read an article by its path, or query with a filter, "
-        "such as the facts of one record.")
+        "such as the facts of one record, with latest: false for its history.")
 NONE = f"None of this entry loaded: see {LEFT_OUT} above."
 GATHER = "gather: "  # how the note of a run that failed at gather begins
+HISTORY_SHARE = 0.25  # the share of the evidence room history may fill, after every other item
 
 
 def estimate_tokens(text: str) -> int:
@@ -230,24 +236,29 @@ def estimate_tokens(text: str) -> int:
 
 
 def preload(entries: list[Evidence], budget: Budget) -> list[Evidence]:
-    """Load each entry's items in order until half the run's token budget is spent, and, when anything was left
-    out, put first an entry that says what, with paths and records that fill at most a tenth of that half."""
+    """Load each entry's items in order until half the run's token budget is spent, then history, and, when anything
+    was left out, put first an entry that says what, with paths and records that fill at most a tenth of that half."""
     cap = budget.tokens_per_run // 2
-    left, counted = _load(entries, cap)
+    room = int(cap * HISTORY_SHARE)
+    left, counted = _load(entries, cap, room, cap)
     if not any(left):
         for entry in entries:
             entry.lines += entry.notes
         return entries
-    # Something is cut, so load again under a cap that leaves room for the entry that says what.
+    # Something is cut, so load again under a cap that leaves room for the entry that says what. With only history
+    # cut, that room comes out of history's, so no other item goes, and the entry may pass the half by its own size.
     reserve = estimate_tokens(f"## {LEFT_OUT}\n\n{INTRO}\n\n{HINT}") + cap // 10
-    reserve += sum(estimate_tokens(f"- entry {n}, {e.spelled or e.heading}: {t} of {t} not loaded\n{NONE}\n")
-                   for n, (e, t) in enumerate(zip(entries, counted), 1))
-    left, counted = _load(entries, max(0, cap - reserve))
+    reserve += sum(estimate_tokens(f"- entry {n}, {e.spelled or e.heading}: {t} of {t} not loaded, {t} of them "
+                                   f"history\n{NONE}\n") for n, (e, t) in enumerate(zip(entries, counted), 1))
+    top = max(0, cap - reserve)
+    left, counted = _load(entries, top, room, top if any(i.changed is None for out in left for i in out) else cap)
     room, lines = cap // 10, [INTRO, ""]
     for n, (entry, out, total) in enumerate(zip(entries, left, counted), 1):
         if not out:
             continue
         entry.left_out = f"entry {n}, {entry.spelled or entry.heading}: {len(out)} of {total} not loaded"
+        if history := sum(item.changed is not None for item in out):
+            entry.left_out += f", {history} of them history"
         if not entry.lines:
             entry.lines.append(NONE)
         named = list(dict.fromkeys(item.left for item in out if item.left))
@@ -270,11 +281,12 @@ def preload(entries: list[Evidence], budget: Budget) -> list[Evidence]:
     return [Evidence(LEFT_OUT, lines), *entries]
 
 
-def _load(entries: list[Evidence], cap: int) -> tuple[list[list[Item]], list[int]]:
-    """One pass of preload under `cap` tokens. Gives each entry's items left out, and how many items it counts:
-    those no earlier entry named."""
-    used, stopped, seen, left, counted = 0, False, set(), [], []
-    for entry in entries:
+def _load(entries: list[Evidence], cap: int, room: int, first: int) -> tuple[list[list[Item]], list[int]]:
+    """One pass of preload: every item but history under `first` tokens, then, once all of them loaded, history,
+    newest change first, while the whole stays under `cap` and history under `room`. Gives each entry's items left
+    out, and how many items it counts: those no earlier entry named."""
+    used, stopped, seen, left, counted, history = 0, False, set(), [], [], []
+    for n, entry in enumerate(entries):
         entry.lines, entry.citations, out, count = [], [], [], 0
         used += estimate_tokens(f"## {entry.heading}\n\n" + "\n".join(entry.notes))
         for item in entry.items:
@@ -282,8 +294,11 @@ def _load(entries: list[Evidence], cap: int) -> tuple[list[list[Item]], list[int
                 continue  # an earlier entry named it, and counts it
             seen.add(item.key)
             count += 1
+            if item.changed is not None:
+                history.append((n, item))
+                continue
             cost = estimate_tokens(item.text + "\n")
-            if not stopped and used + cost <= cap:
+            if not stopped and used + cost <= first:
                 used += cost
                 entry.lines.append(item.text)
                 entry.citations += item.citations
@@ -292,6 +307,16 @@ def _load(entries: list[Evidence], cap: int) -> tuple[list[list[Item]], list[int
                 out.append(item)
         left.append(out)
         counted.append(count)
+    spent = 0
+    for n, item in sorted(history, key=lambda pair: pair[1].changed or "", reverse=True):
+        cost = estimate_tokens(item.text + "\n")
+        if not stopped and used + cost <= cap and spent + cost <= room:
+            used, spent = used + cost, spent + cost
+            entries[n].lines.append(item.text)
+            entries[n].citations += item.citations
+        else:
+            stopped = True
+            left[n].append(item)
     return left, counted
 
 
@@ -360,8 +385,10 @@ def _item(thing: Any) -> Item:
                 label += " by " + "; ".join(f"[^{o.id}] {o.text}" + quote_line(o) + (
                     f", itself {o.status}" if thing.retired_by and o.status != "current" else "") for o in by)
             text += f" [{label}]"
+        changed = None if thing.status in LIVE else thing.replaced_at or max([o.at for o in thing.retired_by],
+                                                                             default=thing.at)
         return Item(f"fact:{thing.id}", text, [citation_of(f) for f in (thing, *thing.disputed_by, *thing.retired_by)],
-                    thing.at, thing.record)
+                    thing.at, thing.record, changed=changed)
     if isinstance(thing, Article):
         id = thing.identity.id
         text = f"- [^{id}] {thing.identity.title}: {json.dumps(_front(thing), sort_keys=True, default=str)}"
@@ -1210,11 +1237,8 @@ class _Gatherer:
 
     def facts(self, n: int, line: EvidenceLine) -> Evidence:
         args = dict(line.args or {})
-        every = args.get("latest") is False or str(args.get("latest")).strip().lower() == "false"
-        shown = {k: v for k, v in args.items() if not (k == "latest" and every)}
-        spelled = "facts" + (f", {_describe(shown)}" if shown else "") + (
-            ", every revision of each record and every retired fact" if every else "")
-        entry = self.query(n, line, "facts", args, spelled)
+        spelled = "facts" + (f", {_describe(args)}" if args else "")
+        entry = self.query(n, line, "facts", {**args, "latest": False}, spelled)
         if args.get("about") == "this" and self.this is not None:
             entry.notes += self.retired(self.this)
         return entry
