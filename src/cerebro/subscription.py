@@ -326,7 +326,7 @@ def _claude(done: subprocess.CompletedProcess[str], schema: Mapping[str, Any] | 
     import jsonschema  # here, not at the top: it adds 40 ms to the start of every command
 
     try:
-        data = json.loads(text)
+        data = json.loads(text[text.find("{"):text.rfind("}") + 1])  # its one object, past a preface or a code fence
         jsonschema.validate(data, schema)
     except (ValueError, jsonschema.ValidationError):
         raise ProgramError("claude gave a reply that is not the JSON its schema asked for: ask again, or report it",

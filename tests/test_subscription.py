@@ -105,11 +105,24 @@ def test_a_claude_reply_that_is_not_the_json_asked_for_is_tried_again_then_fails
     with pytest.raises(ProgramError, match="claude gave a reply that is not a JSON object"):
         ask(ModelSpec("claude-code", "claude-haiku-5-5", retries=0), "s", "p", held, run=Program("[1, 2]"),
             environ=programs, tried=told("decision"))
-    unread = Program(claude_said(None, result='```json\n{"answers": []}\n```'), claude_said({"answers": 1}))
+    unread = Program(claude_said(None, result="The answers follow."), claude_said({"answers": 1}))
     with pytest.raises(ProgramError, match="claude gave a reply that is not the JSON its schema asked for"):
         ask(CLAUDE, "s", "p", held, run=unread, environ=programs, tried=told("decision"), sleep=lambda _: None)
     assert len(unread.calls) == 2  # no usage said: what it read, the schema too; else what claude said it spent
     assert told.spent[0][1] > 0 and told.spent[1:] == [("decision", 105)] * 2
+
+
+def test_a_claude_reply_that_holds_its_one_json_object_after_a_preface_or_in_a_code_fence_is_read(
+        programs: dict[str, str]) -> None:
+    turn = {"type": "object", "required": ["text", "calls"],
+            "properties": {"text": {"type": "string"}, "calls": {"type": "array"}}}
+    said = '{"text": "", "calls": [{"tool": "admit", "arguments": "{}"}]}'
+    prefaced = ("Checking the existing projects collection and how the notes spell the project key before admitting "
+                f"anything.\n\n\n{said}")
+    for text in (prefaced, f"```json\n{said}\n```"):
+        reply = ask(ModelSpec("claude-code", "claude-opus-5-5", retries=0), "s", "p", turn,
+                    run=Program(claude_said(None, result=text)), environ=programs)
+        assert reply.data == json.loads(said)
 
 
 def test_a_failed_call_is_tried_again_and_only_a_plans_usage_limit_stops_its_provider_for_the_pass(
