@@ -99,17 +99,17 @@ def test_a_codex_call_that_ran_a_tool_fails_whatever_it_replied(programs: dict[s
         ask(ModelSpec("codex", "gpt-6-luna", retries=0), "s", "p", run=ran, environ=programs)
 
 
-def test_a_claude_reply_that_is_not_the_json_asked_for_is_tried_again_then_fails_and_counts_what_each_try_read(
+def test_a_claude_reply_that_is_not_the_json_asked_for_is_tried_again_then_fails_and_each_try_counts_what_it_cost(
         programs: dict[str, str]) -> None:
-    told = Tries()
+    told, held = Tries(), {"type": "object", "properties": {"answers": {"type": "array"}}}
     with pytest.raises(ProgramError, match="claude gave a reply that is not a JSON object"):
-        ask(ModelSpec("claude-code", "claude-haiku-5-5", retries=0), "s", "p", run=Program("[1, 2]"),
+        ask(ModelSpec("claude-code", "claude-haiku-5-5", retries=0), "s", "p", held, run=Program("[1, 2]"),
             environ=programs, tried=told("decision"))
     unread = Program(claude_said(None, result='```json\n{"answers": []}\n```'), claude_said({"answers": 1}))
     with pytest.raises(ProgramError, match="claude gave a reply that is not the JSON its schema asked for"):
-        ask(CLAUDE, "s", "p", {"type": "object", "properties": {"answers": {"type": "array"}}}, run=unread,
-            environ=programs, tried=told("decision"), sleep=lambda _: None)
-    assert len(unread.calls) == 2 and len(told.spent) == 3
+        ask(CLAUDE, "s", "p", held, run=unread, environ=programs, tried=told("decision"), sleep=lambda _: None)
+    assert len(unread.calls) == 2  # no usage said: what it read, the schema too; else what claude said it spent
+    assert told.spent[0][1] > 0 and told.spent[1:] == [("decision", 105)] * 2
 
 
 def test_a_failed_call_is_tried_again_and_only_a_plans_usage_limit_stops_its_provider_for_the_pass(

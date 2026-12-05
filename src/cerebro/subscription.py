@@ -54,7 +54,11 @@ CODEX_LIMIT = "You've hit your usage limit"  # Codex names its plan's limit only
 
 
 class ProgramError(CerebroError, RuntimeError):
-    """A call to a plan's program failed."""
+    """A call to a plan's program failed. `usage` is what it spent, when the program said."""
+
+    def __init__(self, said: str, usage: TokenCount | None = None):
+        super().__init__(said)
+        self.usage = usage
 
 
 class ProgramMissing(ProgramError):
@@ -177,10 +181,11 @@ def ask(spec: ModelSpec, system: str, prompt: str, schema: Mapping[str, Any] | N
         None = None, sleep: Callable[[float], None] = time.sleep, environ: Mapping[str, str] | None = None) -> Reply:
     """One call on `spec`'s program: `system` as its system prompt and `prompt` as the one message, its reply held to
     `schema` when given. A failed try is tried again up to the spec's retries, each told to `tried`, or to the
-    caller's `models.TRIES`. Under a `models.DEADLINE`, a call is tried once and ends by then, its wait for a slot
-    counted, else it ends after `CALL_SECONDS`. A plan's usage limit stops `route`'s provider for the pass and raises
-    `PlanLimited`, its try counted at nothing, as a refused call is. A stop of serve ends the program and raises
-    `budget.Stopped`, its try told to the caller's `models.TRIES`: an agent run counts its own."""
+    caller's `models.TRIES`, at what the program said it spent, else at what it read. Under a `models.DEADLINE`, a
+    call is tried once and ends by then, its wait for a slot counted, else it ends after `CALL_SECONDS`. A plan's usage
+    limit stops `route`'s provider for the pass and raises `PlanLimited`, its try counted at nothing, as a refused call
+    is. A stop of serve ends the program and raises `budget.Stopped`, its try told to the caller's `models.TRIES`: an
+    agent run counts its own."""
     run = run or _run
     if BLOCKED and run is _run:
         raise ProgramError("model calls are blocked in this process")
@@ -189,6 +194,8 @@ def ask(spec: ModelSpec, system: str, prompt: str, schema: Mapping[str, Any] | N
     program = find(spec.provider, environ)
     env, tried = environment(spec.provider, program, environ), tried or TRIES.get()
     waited = "before its caller stopped waiting" if end is not None else f"in {CALL_SECONDS} seconds"
+    sent = system + prompt + (json.dumps(schema) if schema is not None else "")
+    read = TokenCount(input_tokens=len(sent) // 4)
     attempt = 0
     while True:
         if attempt and tried is not None:
@@ -202,14 +209,16 @@ def ask(spec: ModelSpec, system: str, prompt: str, schema: Mapping[str, Any] | N
             with tempfile.TemporaryDirectory(prefix="cerebro-call-") as folder:
                 argv, given = _argv(spec, program, system, prompt, schema, Path(folder))
                 done = run(argv, input=given, cwd=folder, timeout=max(1.0, until - time.monotonic()), env=env)
-            return _claude(done, schema, env) if spec.provider == "claude-code" else _codex(done, schema is not None, env)
+            if spec.provider == "claude-code":
+                return _claude(done, schema, env)
+            return _codex(done, schema is not None, env)
         except subprocess.TimeoutExpired:
             failure = ProgramError(f"{spec.provider} {spec.model} gave no reply {waited}")
         except OSError as error:
             raise ProgramError(f"{program} did not start ({error.strerror or error})") from None
         except Stopped:
             if (outer := TRIES.get()) is not None:
-                outer.spent(TokenCount(input_tokens=(len(system) + len(prompt)) // 4))
+                outer.spent(read)
             raise
         except PlanLimited as error:
             if route is not None:
@@ -224,7 +233,7 @@ def ask(spec: ModelSpec, system: str, prompt: str, schema: Mapping[str, Any] | N
         finally:
             _slots[spec.provider].release()
         if tried is not None:
-            tried.spent(TokenCount(input_tokens=(len(system) + len(prompt)) // 4))
+            tried.spent(failure.usage or read)
         if attempt >= retries:
             raise failure
         sleep(min(2.0 ** (attempt + 2), WAIT_MOST))
@@ -264,7 +273,7 @@ def _argv(spec: ModelSpec, program: str, system: str, prompt: str, schema: Mappi
     if spec.provider == "claude-code":
         argv = [program, "-p", "--output-format", "json", "--model", spec.model, "--tools", "", "--strict-mcp-config",
                 "--setting-sources", "", "--no-session-persistence", "--system-prompt-file", str(folder / "system.md")]
-        if schema is not None:  # `--json-schema` answers in a second model turn, through a tool: the text is read
+        if schema is not None:
             system += ("\n\n# Your reply\n\nReply with one JSON object that fits this JSON Schema, and nothing else: no "
                        f"text or code fence around it.\n\n{json.dumps(schema)}")
         (folder / "system.md").write_text(system, encoding="utf-8")
@@ -320,7 +329,8 @@ def _claude(done: subprocess.CompletedProcess[str], schema: Mapping[str, Any] | 
         data = json.loads(text)
         jsonschema.validate(data, schema)
     except (ValueError, jsonschema.ValidationError):
-        raise ProgramError("claude gave a reply that is not the JSON its schema asked for") from None
+        raise ProgramError("claude gave a reply that is not the JSON its schema asked for: ask again, or report it",
+                           usage) from None
     return Reply(json.dumps(data), data, usage)
 
 
