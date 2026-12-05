@@ -19,6 +19,7 @@ Marks
   [x] failed mark
   [!] warning mark
   [-] quiet mark
+  [>] waiting mark
   [..] the running mark a line printed once shows
   ⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏  the spinner's frames, a tenth of a second each
 

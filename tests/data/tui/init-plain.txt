@@ -27,6 +27,7 @@ Choose how Cerebro runs its models. Change it any time by running cerebro init a
   ChatGPT                [x]  not installed
                               
   API key                     
+  Fireworks              [x]  no key
 > Fireworks + Typesafe   [x]  no Fireworks key
   Claude API             [x]  no key
   OpenAI API             [x]  no key
@@ -38,9 +39,9 @@ Choose how Cerebro runs its models. Change it any time by running cerebro init a
 Model selection
 Choose a provider and model for each task.
 
-  Extraction         fireworks glm-5p3-flash   extracts facts from source records
-  Decision      [ok] typesafe jev-1.13.0       scores sentences and answers yes or no questions
-  Compilation        fireworks glm-5p3         compiles facts into articles
+  Extraction         Fireworks glm-5p3-flash   extracts facts from source records
+  Decision      [ok] Typesafe jev-1.13.0       scores sentences and answers yes or no questions
+  Compilation        Fireworks glm-5p3         compiles facts into articles
 
 > Done
 
@@ -51,11 +52,11 @@ Choose a provider and model for each task.
 Compilation model provider
 The compilation model compiles facts into articles.
 
-> fireworks
-  openai
-  anthropic
-  claude-code
-  codex
+> Fireworks
+  OpenAI API
+  Claude API
+  Claude
+  ChatGPT
 
   Done
 
@@ -89,16 +90,14 @@ The compilation model compiles facts into articles.
 Model selection
 Choose a provider and model for each task.
 
-  Extraction         fireworks glm-5p3-flash       extracts facts from source records
-  Decision      [ok] typesafe jev-1.13.0           scores sentences and answers yes or no questions
-> Compilation        anthropic claude-sonnet-5-5   compiles facts into articles
+  Extraction         Fireworks glm-5p3-flash        extracts facts from source records
+  Decision      [ok] Typesafe jev-1.13.0            scores sentences and answers yes or no questions
+> Compilation        Claude API claude-sonnet-5-5   compiles facts into articles
 
   Done
 
 ↑↓ move   ⏎ select   esc done
 
-
-Model selection
 -- Model keys --
 
 Model keys
@@ -106,9 +105,9 @@ Add keys for the following model providers to continue. Cerebro looks for keys i
 and in this terminal's environment. Model selection can also be configured by editing settings.yaml
 in your workspace and running cerebro secrets to add the required provider credentials.
 
-> Fireworks   [x]  not added            extraction
-  Typesafe    [ok] in the environment   extraction and decision
-  Anthropic   [x]  not added            compilation
+> Fireworks    [x]  not added            extraction
+  Typesafe     [ok] in the environment   extraction and decision
+  Claude API   [x]  not added            compilation
 
   Done
 
@@ -125,16 +124,16 @@ and in this terminal's environment. Model selection can also be configured by ed
 in your workspace and running cerebro secrets to add the required provider credentials.
 [ok] Fireworks connection verified, key added to secrets store
 
-> Fireworks   [ok] connected            extraction
-  Typesafe    [ok] in the environment   extraction and decision
-  Anthropic   [x]  not added            compilation
+> Fireworks    [ok] connected            extraction
+  Typesafe     [ok] in the environment   extraction and decision
+  Claude API   [x]  not added            compilation
 
   Done
 
 ↑↓ move   ⏎ select   esc done
 
 -- asked --
-Anthropic API key: 
+Claude API key: 
 
 -- Model keys --
 
@@ -142,18 +141,18 @@ Model keys
 Add keys for the following model providers to continue. Cerebro looks for keys in its secrets store
 and in this terminal's environment. Model selection can also be configured by editing settings.yaml
 in your workspace and running cerebro secrets to add the required provider credentials.
-[x] Anthropic did not verify: Anthropic answered 401: the key was not accepted
+[x] Claude API did not verify: Claude API answered 401: the key was not accepted
 
-  Fireworks   [ok] connected            extraction
-  Typesafe    [ok] in the environment   extraction and decision
-> Anthropic   [x]  not added            compilation
+  Fireworks    [ok] connected            extraction
+  Typesafe     [ok] in the environment   extraction and decision
+> Claude API   [x]  not added            compilation
 
   Done
 
 ↑↓ move   ⏎ select   esc done
 
 -- asked --
-Anthropic API key: 
+Claude API key: 
 
 -- Model keys --
 
@@ -161,11 +160,11 @@ Model keys
 Add keys for the following model providers to continue. Cerebro looks for keys in its secrets store
 and in this terminal's environment. Model selection can also be configured by editing settings.yaml
 in your workspace and running cerebro secrets to add the required provider credentials.
-[ok] Anthropic connection verified, key added to secrets store
+[ok] Claude API connection verified, key added to secrets store
 
-  Fireworks   [ok] connected            extraction
-  Typesafe    [ok] in the environment   extraction and decision
-> Anthropic   [ok] connected            compilation
+  Fireworks    [ok] connected            extraction
+  Typesafe     [ok] in the environment   extraction and decision
+> Claude API   [ok] connected            compilation
 
   Done
 
@@ -233,6 +232,11 @@ MCP clients
 
 ↑↓ move   ⏎ select   esc done
 
+
+Model selection
+       Extraction: Fireworks glm-5p3-flash
+  [ok] Decision: Typesafe jev-1.13.0
+       Compilation: Claude API claude-sonnet-5-5
 
 Ready to compile an initial set of articles
 Preview your workspace setup by compiling a small set of articles from a limited read of configured

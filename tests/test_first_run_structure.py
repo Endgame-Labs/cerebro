@@ -172,7 +172,7 @@ def test_discovery_keeps_the_curators_in_the_order_of_their_ids_whatever_one_rea
         said: list[str] = []
         run(workspace, choose=None, say=said.append)
         assert sorted(script.ran[:2]) == ["parts/curator", "things/curator"]  # side by side
-        assert [line.split(", by agents/")[1].split(".md")[0] for line in said if line.startswith("proposed ")][:2] == [
+        assert [line.split()[1] for line in said if line.startswith("[ok] ")][:2] == [
             "parts/curator", "things/curator"]  # said and kept by id, whichever finished first
 
 

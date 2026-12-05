@@ -251,7 +251,25 @@ def test_a_key_kept_in_the_secrets_store_counts_and_with_the_extraction_key_gone
     monkeypatch.delenv("FIREWORKS_API_KEY")
     distilled = run("distill", "--workspace", str(workspace)).output
     assert "facts withdrawn" in distilled, distilled
-    assert "failed    extraction: no key for fireworks is kept or set, so no fact is extracted" in distilled
+    assert "failed    extraction: fireworks API key required: run cerebro secrets set fireworks" in distilled
+
+
+def test_a_missing_decision_key_is_said_once_by_status_and_by_distill_with_every_job_it_stops(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CEREBRO_SECRETS_STORE", "file")
+    monkeypatch.setenv("FIREWORKS_API_KEY", "fw-test-key")
+    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
+    workspace = tmp_path / "workspace"
+    assert run("init", str(workspace), "--extraction-daily-usd", "5").exit_code == 0
+    settings = workspace / "settings.yaml"
+    settings.write_text(settings.read_text().replace("model: jev-1.13.0", "model: jev-1.14.0"))
+    (workspace / "local" / "kickoff.md").write_text(NOTE)
+    _on_factoid(monkeypatch)
+    for command, line in (("status", "key        TYPESAFE_API_KEY required for fact extraction and grounding: keep the key"),
+                          ("distill", "failed    extraction: typesafe API key required: run cerebro secrets set typesafe")):
+        said = run(command, "--workspace", str(workspace)).output
+        assert line in said and sum("TYPESAFE_API_KEY" in each for each in said.splitlines()) == 1, said
+        assert "models.decision has no key" not in said, said
 
 
 def test_init_says_a_key_set_blank_in_the_environment_is_not_set(tmp_path: Path,
@@ -388,7 +406,7 @@ def test_each_command_runs_on_a_new_workspace(tmp_path: Path, stand_ins: None) -
     assert status["caps"]["extraction"] == 5 and status["spent_today"]["compilation"] >= 0
     assert status["missing_keys"] == ["FIREWORKS_API_KEY", "TYPESAFE_API_KEY"]  # the default decision model is Jev
     shown = run("status", "--workspace", workspace).output
-    assert "articles   reports: 1" in shown and "FIREWORKS_API_KEY is not set" in shown
+    assert "articles   reports: 1" in shown and "FIREWORKS_API_KEY required for fact extraction" in shown
     parts = tmp_path / "agents" / "projects" / "subagents"
     parts.mkdir(parents=True)
     (parts.parent / "article.md").write_text("---\nsubagents: [risks]\nheartbeat: [manual]\n---\nS.\n")
@@ -898,3 +916,65 @@ def test_status_names_each_pending_article_on_a_line_of_its_own_up_to_five_and_c
     assert not lines[at + len(said)].startswith("           "), shown.output  # nothing more under it
     assert json.loads(run("status", "--json", "--workspace", str(tmp_path)).output)["pending"] == [
         f"things/t{n:02d}" for n in range(many)]
+
+
+LONG = ("notice     models.decision has no key: typesafe is not in the secrets store, so grounding scores no sentence: "
+        "run cerebro secrets set typesafe")
+
+
+def test_at_a_terminal_a_labelled_line_wraps_at_its_spaces_under_its_words_its_command_whole(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import os
+
+    import click
+
+    monkeypatch.setattr(cli, "_terminal_out", lambda: True)
+    monkeypatch.setattr("shutil.get_terminal_size", lambda *a, **k: os.terminal_size((42, 24)))
+    cli._echo(LONG)
+    assert capsys.readouterr().out.splitlines() == ["notice     models.decision has no key:",
+                                                    "           typesafe is not in the secrets",
+                                                    "           store, so grounding scores no",
+                                                    "           sentence: run",
+                                                    "           cerebro secrets set typesafe"]  # never split
+    with click.Context(cli.status).scope() as ctx:  # with --plain, one line
+        ctx.meta[cli.PLAIN] = True
+        cli._echo(LONG)
+    assert capsys.readouterr().out == LONG + "\n"
+
+
+def test_at_a_terminal_a_path_a_labelled_line_names_stays_whole_on_its_row(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import os
+
+    monkeypatch.setattr(cli, "_terminal_out", lambda: True)
+    monkeypatch.setattr("shutil.get_terminal_size", lambda *a, **k: os.terminal_size((40, 24)))
+    cli._echo("kept     2 secrets in /Users/ada/My Drive/secrets.json")
+    assert capsys.readouterr().out.splitlines() == ["kept     2 secrets in", "         /Users/ada/My Drive/secrets.json"]
+
+
+def test_off_a_terminal_a_labelled_line_stays_one_line(monkeypatch: pytest.MonkeyPatch,
+                                                       capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(cli, "_terminal_out", lambda: False)
+    cli._echo(LONG)
+    assert capsys.readouterr().out == LONG + "\n"
+
+
+def test_status_and_reviews_lines_accent_each_command_they_name_and_plain_keeps_them_plain(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import click
+
+    from cerebro.output import Styles
+
+    monkeypatch.setattr(cli, "_terminal_out", lambda: True)
+    monkeypatch.setattr("click.utils.should_strip_ansi", lambda *a, **k: False)  # a terminal keeps the styles
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("COLORFGBG", raising=False)
+    line = "review    3 proposals are awaiting review: decide them with cerebro review"
+    for plain in (False, True):
+        with click.Context(cli.status).scope() as ctx:
+            ctx.meta[cli.ACCENT], ctx.meta[cli.PLAIN] = True, plain
+            cli._echo(line)
+        said = capsys.readouterr().out
+        key = Styles("256", True).paint("key", "cerebro review")
+        assert said == (line + "\n" if plain else line.replace("cerebro review", key) + "\n"), said

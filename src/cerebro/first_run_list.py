@@ -12,7 +12,7 @@ import textwrap
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from .first_run import CLOSED_OVER, NAME_CAP, NOTE_CAP, SHOWN_ROWS, Choices, Group, Listed, Pile, said_lines
+from .first_run import CLOSED_OVER, NAME_CAP, NOTE_CAP, SHOWN_ROWS, Choices, Group, Listed, Pile
 from .shown import shown
 
 if TYPE_CHECKING:
@@ -161,8 +161,9 @@ def checklist(pile: Pile, reject: Callable[[int], None] | None = None) -> tuple[
 
 def draw(pile: Pile, printer: Printer | None = None,
          reject: Callable[[Group, str], bool] | None = None) -> Choices | None:
-    """Show the pile and give the choices, or None for Escape. With `reject`, `r` on a row asks for a reason on a
-    prompt, and Escape there goes back, rejecting nothing; `reject` gives whether it was rejected, and the list
+    """Show the pile and give the choices, or None for Escape, and leave none of its lines on the screen. With
+    `reject`, `r` on a row asks for a reason on a prompt, and Escape there goes back, rejecting nothing; `reject`
+    gives whether it was rejected, and the list
     opens again without it. It raises the widget's NoRawKeys where the terminal cannot take raw keys, or plain text
     was asked for, so the caller shows the plain list."""
     from .checklist import FieldAsk, FieldBack, ask, field
@@ -172,7 +173,7 @@ def draw(pile: Pile, printer: Printer | None = None,
     while True:
         asked: list[int] = []
         lst, of = checklist(pile, asked.append if reject is not None else None)
-        got = ask(lst, printer)
+        got = ask(lst, printer, keep=False)  # its result's line takes its place
         if not asked:
             return None if got is None else Choices.of(pile, [g for g, on in zip(of, got, strict=True) if on])
         g = of[asked[0]]
@@ -227,5 +228,4 @@ def plain(pile: Pile) -> list[str]:
     if said := notes(pile):
         out += ["", *said]
     out += ["", selected(_every(pile), on)]
-    out += [f"  {line}" for line in said_lines(pile)]
     return out

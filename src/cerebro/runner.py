@@ -308,6 +308,7 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
                     _retract(workspace, listed.connector.name, id, result)
             if lacking := workspace.keys_lacking():  # what the sources listed is listed again next pass
                 result.failed["extraction"] = lacking
+                result.notices = workspace.keyless_said(result.notices, lacking)
             else:
                 if workspace.lookup.extraction is not None:  # tells and app records first, then the sources' queue
                     _retry_told(workspace, result)
@@ -2400,9 +2401,6 @@ def _settle(workspace: Cerebro, turn: _Turn, article: str, compiled: Any, error:
         turn.skipped, turn.failed, turn.left[article] = False, True, "failed"
         return
     if compiled.skipped:
-        if compiled.rendered:
-            result.notices.append(f"{article}: wrote {', '.join(compiled.rendered)} with no model, as its rendered: "
-                                  "key says")
         if compiled.waiting == UNREAD_YET:  # its period stays due for it, as for a run a cap held
             result.unread_yet.append(article)
             result.skipped[article] = UNREAD_YET
@@ -2593,10 +2591,9 @@ def unmoved(workspace: Cerebro, agent: Agent, articles: list[str]) -> str:
 
 def _render(workspace: Cerebro, result: PassResult) -> None:
     """Write each writer agent's `rendered:` parts on its article with no model, once curators and compiles have moved
-    what they list, and its copy in `articles/`, with a line for each article that changed."""
+    what they list, and its copy in `articles/`."""
     at = stamp(workspace.clock())
-    for article, headings in rendered.refresh(workspace.store, workspace.agents, at, descriptions(workspace.settings)).items():
-        result.notices.append(f"{article}: wrote {', '.join(headings)} with no model, as its rendered: key says")
+    for article in rendered.refresh(workspace.store, workspace.agents, at, descriptions(workspace.settings)):
         _copy(workspace, article, result)
     for article in workspace.store.state(UNMIRRORED) or []:  # a copy that did not write before, due or not, with no model
         _copy(workspace, article, result)

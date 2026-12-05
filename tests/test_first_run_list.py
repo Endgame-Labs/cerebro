@@ -210,3 +210,23 @@ def test_a_declined_list_then_nothing_to_propose_leaves_each_curator_proposing(t
         assert out is not None and any(line.startswith("Nothing to propose") for line in out.ending)
         assert workspace.store.state(KEY)["status"] == "done"
         assert proposing(workspace.store, "things/curator") and proposing(workspace.store, "parts/curator")
+
+
+def test_on_a_pseudo_terminal_approve_leaves_no_line_of_the_list_on_the_screen() -> None:
+    from sf_terminal import Screen
+    from test_output import on_a_pty
+
+    code = """
+import sys
+from cerebro.first_run import Listed, Pile, Row
+from cerebro.first_run_list import draw
+from cerebro.output import Printer
+print("Above the list.")
+rows = [Row(f"p_{n}", "things/curator", "things", f"Alder Works {n}", "Named in a note.") for n in range(3)]
+got = draw(Pile([Listed("things/curator", "things", rows)]), Printer())
+print("Approved." if got is not None else "Escaped.")
+"""
+    got = on_a_pty(code, {"TERM": "xterm-256color", "COLORFGBG": "15;0"}, keys=((b"Approve", 1, b"\r", 0.5),))
+    screen = Screen(24, 80)
+    screen.feed(got.decode("utf-8", "replace"))
+    assert screen.text().splitlines() == ["Above the list.", "Approved."], screen.text()

@@ -45,6 +45,7 @@ from .models import (
     read_model,
     read_models,
     setup,
+    wire_id,
 )
 from .project import _identity_list
 from .shown import shown
@@ -59,7 +60,6 @@ __all__ = ["Screen", "TerminalScreen", "Walk", "clients_menu", "models_menu",
 CAP = 120  # the most characters of a name, a domain or a model a line shows
 PROFILE_BODY = ("\nWho you are, in a few lines. Cerebro reads your addresses above to tell your side from everyone "
                 "else's.\n")
-SHORT = "accounts/fireworks/models/"  # a Fireworks model's id as settings.yaml names it; a router keeps its full id
 
 
 class Screen(Protocol):
@@ -168,6 +168,13 @@ class TerminalScreen:
         self.drawn = printer is not None and printer.styled_out and printer.styled_err
         self.alt = Apart(printer if self.drawn else None)  # a step's lobby and views, drawn apart
         self.rows = 0  # the rows the questions asked so far take, which `erase` takes away
+        self.held: list[tuple[Callable[[str], None], str]] | None = None  # lines said apart, for the main screen
+
+    def _said(self, write: Callable[[str], None], line: str) -> None:
+        if self.held is None:
+            write(line)
+        else:
+            self.held.append((write, line))
 
     def menu(self, menu: MenuList, cursor: int = 0) -> int | None:
         from .checklist import MENU_DONE, choose
@@ -179,18 +186,27 @@ class TerminalScreen:
 
     @contextmanager
     def step_apart(self) -> Iterator[None]:
-        """A step's lobby and its views on the alternate screen, and the main screen as it was
-        once the step ends, by any way out; its summary then follows on the main screen. Nothing of it where
-        the terminal does not draw."""
+        """The steps' lobbies and views on one alternate screen, a step inside it on the same, and the main screen as
+        it was once it ends, by any way out; what the steps said for the main screen then follows there. Nothing of
+        it where the terminal does not draw."""
+        if self.held is not None:
+            if not self.alt.on:  # a view too tall for the screen apart left it
+                self.alt.take()
+            yield
+            return
         if _modes() is not None:  # a key typed ahead at the questions before answers no screen of the step unseen
             import termios
 
             termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+        self.held = []
         try:
             self.alt.take()
             yield
         finally:
             self.alt.leave()
+            held, self.held = self.held, None
+            for write, line in held:
+                write(line)
 
     def _count(self, line: str) -> None:
         import shutil
@@ -218,12 +234,12 @@ class TerminalScreen:
         assert p is not None
         from .output import fold
 
-        p.line("")
+        self._said(p.line, "")
         for row in fold(p.mark(mark) + " " + line, p.width(), "  "):
-            p.line(row)
+            self._said(p.line, row)
         if hint:
             for row in fold("  " + _muted_commands(p, hint), p.width(), "  "):
-                p.line(row)
+                self._said(p.line, row)
 
     def muted(self, line: str) -> None:
         """A muted line on its own after a blank line, such as why the first run waits."""
@@ -231,9 +247,9 @@ class TerminalScreen:
 
         p = self.printer
         assert p is not None
-        p.line("")
+        self._said(p.line, "")
         for row in fold(_muted_commands(p, line), p.width()):
-            p.line(row)
+            self._said(p.line, row)
 
     def text(self, prompt: str, default: str = "", hidden: bool = False, source: str = "") -> str | None:
         """The line typed, or the default for an empty one; None when input ends with nothing typed. Text typed
@@ -337,7 +353,7 @@ class TerminalScreen:
 
         @contextmanager
         def screen() -> Any:
-            if self.alt.on:  # the lobby is apart already: the view draws from the top of its screen, cleared
+            if self.alt.on:  # the lobby is apart already: the view draws over it from the top of its screen
                 self.alt.take()
                 with held_terminal():
                     yield
@@ -347,7 +363,7 @@ class TerminalScreen:
                 return
             try:
                 with held_terminal():
-                    printer.err.write("\x1b[?1049h\x1b[H\x1b[2J")
+                    printer.err.write("\x1b[?1049h")
                     printer.err.flush()
                     yield
             finally:
@@ -366,7 +382,7 @@ class TerminalScreen:
 
     def say(self, line: str) -> None:
         self._count(line)
-        self.echo(line)
+        self._said(self.echo, line)
 
     def styled(self, line: str, indent: str = "") -> None:
         """A line the walk drew itself, its styles kept: the printer's own, never the echo, which shows a control
@@ -376,19 +392,18 @@ class TerminalScreen:
 
         if self.printer is None:
             self._count(line)
-            self.echo(line)
+            self._said(self.echo, line)
             return
         for row in fold(line, self.printer.width(), indent):
             self._count(row)
-            self.printer.line(row)
+            self._said(self.printer.line, row)
 
 
 def _muted_commands(p: Printer, line: str) -> str:
-    """A line muted, each `cerebro ...` command in it, and each file or folder it names, in the accent."""
-    import re
+    """A line muted, each command of this program in it, and the sources/ folder it names, in the accent."""
+    from .output import accent_commands
 
-    parts = re.split(r"(cerebro [a-z-]+(?: [a-z<>-]+){0,2}|sources/)", line)
-    return "".join(p.key(part) if i % 2 else p.dim(part) for i, part in enumerate(parts) if part)
+    return p.dim(accent_commands(p.key, line).replace("sources/", p.key("sources/")))
 
 
 # -- the menus each step shows, built from what the step read, so a frame shows what a person sees
@@ -438,6 +453,18 @@ def _price(spec: ModelSpec) -> str:
     return out + " per million tokens" + (f" ({INCLUDED})" if priced_as else "")
 
 
+def _short(provider: str, model: str) -> str:
+    """A model by the name settings.yaml takes: a Fireworks id's last part where that part stands for the whole id, as
+    `glm-5p3` and `rune` do, else the id as it is."""
+    name = model.rsplit("/", 1)[-1]
+    return name if wire_id(provider, name) == wire_id(provider, model) else model
+
+
+def _shown(spec: ModelSpec) -> str:
+    """A job's model as the walk shows it: its provider's name and the model's, as in `Fireworks glm-5p3-flash`."""
+    return f"{PROVIDERS[spec.provider].label} {shown(_short(spec.provider, spec.model), CAP)}"
+
+
 def _named(spec: ModelSpec) -> str:
     return f"{spec.provider} {shown(spec.model, CAP)}" + (f", effort {spec.effort}" if spec.effort else "")
 
@@ -453,8 +480,8 @@ def models_menu(specs: Mapping[str, ModelSpec], status: Sequence[str] = (),
     # extraction decides on the facts it finds with the facts layer's own model, where the Decision row names another
     # Typesafe model, and the keys step asks for its key: the row says so when no other row names that model
     ours = decides_apart(specs)
-    also = (f"and {ours.provider} {ours.model}, which decides on the facts it finds",) if ours else ()
-    rows = [MenuRow(ACTIVITIES[job][0], f"{specs[job].provider} {shown(specs[job].model, CAP)}", ACTIVITIES[job][1],
+    also = (f"and {_shown(ours)}, which decides on the facts it finds",) if ours else ()
+    rows = [MenuRow(ACTIVITIES[job][0], _shown(specs[job]), ACTIVITIES[job][1],
                     mark=mark(Mark.DONE) if specs[job].provider in ready else "",
                     below=also if job == "extraction" else ()) for job in JOBS]
     return MenuList(rows, ["Model selection", "Choose a provider and model for each task.", *status],
@@ -469,13 +496,16 @@ def _usual(provider: str, job: str) -> ModelSpec | None:
 
 
 def _models_of(provider: str, job: str) -> list[ModelSpec]:
-    """The models of a provider's list prices that can run a job, by the name settings.yaml takes: a subscription's
-    are those of the API it is priced as. A provider priced as a whole, as Typesafe is, lists the job's own model."""
+    """The models of a provider that can run a job, by the name settings.yaml takes. Extraction and decision list the
+    provider's `small` tier where it has one, since they run once a record and once a fact; compilation lists every
+    model of its list prices, a subscription's those of the API it is priced as. A provider priced as a whole, as
+    Typesafe is, lists the job's own model."""
     usual = _usual(provider, job)
-    priced = [model for p, model in PRICES if p == (PROVIDERS[provider].priced_as or provider)]
+    small = PROVIDERS[provider].small if job != "compilation" else ()
+    listed = small or [model for p, model in PRICES if p == (PROVIDERS[provider].priced_as or provider)]
     out = []
-    for model in [*priced, *([usual.model] if usual else [])]:
-        name = model.removeprefix(SHORT)
+    for model in [*listed, *([usual.model] if usual else [])]:
+        name = _short(provider, model)
         if _is_rune(name) != (job == "decision") and provider == "fireworks":
             continue  # Rune decides, and decides only
         try:
@@ -491,8 +521,8 @@ def providers_menu(job: str) -> tuple[MenuList, list[str]]:
 
     names = [p for p, v in PROVIDERS.items() if job in v.jobs and _models_of(p, job)]
     title, _, line = ACTIVITIES[job]
-    return MenuList([MenuRow(p) for p in names], [f"{title} model provider", line], end="Done", open="select",
-                    end_takes=True), names
+    return MenuList([MenuRow(PROVIDERS[p].label) for p in names], [f"{title} model provider", line], end="Done",
+                    open="select", end_takes=True), names
 
 
 def model_menu(provider: str, job: str) -> tuple[MenuList, list[ModelSpec]]:
@@ -506,25 +536,31 @@ def model_menu(provider: str, job: str) -> tuple[MenuList, list[ModelSpec]]:
 
 
 PLAN_SECONDS = 5  # how long the step waits for a plan's program to say whether it is signed in
+ON_FIREWORKS = {**DEFAULTS, "decision": ModelSpec("fireworks", "rune", "", "decision")}  # no `init --provider` gives it
 # The step that runs every job on one provider, `init --provider`'s setup of each, in its group, before Model selection.
-SETUPS = {"Subscription": {"claude-code": "Claude", "codex": "ChatGPT"},
-          "API key": {"fireworks": "Fireworks + Typesafe", "anthropic": "Claude API", "openai": "OpenAI API"}}
+SETUPS = {"Subscription": (setup("claude-code"), setup("codex")),
+          "API key": (ON_FIREWORKS, setup("fireworks"), setup("anthropic"), setup("openai"))}
 
 
-def setups_menu(states: Mapping[str, tuple[bool, str]],
-                mark: Callable[[Any], str] = lambda m: m.symbol(False)) -> tuple[MenuList, list[str]]:
-    """Model provider: each group's label, which the cursor skips, then a row a setup with its state from `states`,
-    ready or not and in what words, and a blank line between groups. Gives the menu and the provider of each row,
-    "" for a label. Escape changes nothing."""
+def _title(models: Mapping[str, ModelSpec]) -> str:
+    return " + ".join(dict.fromkeys(PROVIDERS[spec.provider].label for spec in models.values()))
+
+
+def setups_menu(states: Mapping[str, tuple[bool, str]], mark: Callable[[Any], str] = lambda m: m.symbol(False)
+                ) -> tuple[MenuList, list[Mapping[str, ModelSpec]]]:
+    """Model provider: each group's label, which the cursor skips, then a row a setup with its state from `states` by
+    its title, ready or not and in what words, and a blank line between groups. Gives the menu and the models of each
+    row, none for a label. Escape changes nothing."""
     from .checklist import MenuList, MenuRow
     from .output import Mark
 
-    rows, picks = [], []
-    for n, (group, titles) in enumerate(SETUPS.items()):
+    rows: list[Any] = []
+    picks: list[Mapping[str, ModelSpec]] = []
+    for n, (group, setups) in enumerate(SETUPS.items()):
         labels = [MenuRow("", inert=True)] * bool(n) + [MenuRow(group, inert=True)]
-        rows += labels + [MenuRow(title, states[p][1], mark=mark(Mark.DONE if states[p][0] else Mark.FAILED))
-                          for p, title in titles.items()]
-        picks += [""] * len(labels) + list(titles)
+        rows += labels + [MenuRow(_title(s), states[_title(s)][1], mark=mark(Mark.DONE if states[_title(s)][0] else
+                                                                              Mark.FAILED)) for s in setups]
+        picks += [{}] * len(labels) + list(setups)
     head = ["Model provider", "Choose how Cerebro runs its models. Change it any time by running cerebro init again."]
     return MenuList(rows, head, open="select"), picks
 
@@ -543,6 +579,7 @@ def clients_menu(rows: Sequence[tuple[str, str, str]], status: Sequence[str] = (
 
 
 INSTALLED, NOT_INSTALLED = "installed", "not installed"
+WRITING = "Adding the MCP client to {app}…"  # said under a client's view while it is written
 WRITE, UPDATE, REPLACE, SHOW = "Install for me", "Update it", "Replace it", "Let me do it"
 
 
@@ -680,10 +717,13 @@ class Walk:
     next: str = ""
 
     def all(self) -> tuple[list[str], str]:
-        """Every step in turn, then what still waits and what to run next."""
-        steps = [self.models, self.keys, self.sources, self.clients, self.run]
-        for step in steps if self.new else [self.you, self.domains, *steps]:
+        """Every step in turn, those that draw on one screen apart, then what still waits and what to run next."""
+        for step in [] if self.new else [self.you, self.domains]:
             step()
+        with self._apart():
+            for step in (self.models, self.keys, self.sources, self.clients):
+                step()
+        self.run()
         return self.checks, self.next
 
     def _asking(self) -> bool:
@@ -739,7 +779,7 @@ class Walk:
         return read_models(data if isinstance(data, dict) else {})
 
     def _drawn(self) -> bool:
-        """Whether the walk draws: each step's lobby apart and its summary on the main screen."""
+        """Whether the walk draws: the steps' lobbies apart and their summaries on the main screen."""
         return bool(getattr(self.screen, "drawn", False))
 
     @contextmanager
@@ -786,8 +826,8 @@ class Walk:
             self.screen.styled(p.bold("Model selection"))  # type: ignore[attr-defined]
             ready, done = self._taking(specs, plans), p.mark(Mark.DONE)
             for job in JOBS:
-                p.line(f"  {done if specs[job].provider in ready else ' ' * visible_width(done)} "
-                       f"{ACTIVITIES[job][0]}: {specs[job].provider} {shown(specs[job].model, CAP)}")
+                mark = done if specs[job].provider in ready else " " * visible_width(done)
+                self.screen.styled(f"  {mark} {ACTIVITIES[job][0]}: {_shown(specs[job])}")  # type: ignore[attr-defined]
             return
         self.screen.say("models    " + "; ".join(f"{job} {_named(spec)}" for job, spec in specs.items()))
 
@@ -797,10 +837,10 @@ class Walk:
         for Escape. Each plan's program is asked once, its answer kept in `plans`."""
         specs = self._specs()
         menu, picks = setups_menu(self._setup_states(plans), self.mark or (lambda m: m.symbol(False)))
-        at = max(range(len(picks)), key=lambda i: sum(setup(picks[i])[job].provider == specs[job].provider
-                                                      for job in JOBS) if picks[i] else -1)
+        fits = [sum(s[job].provider == specs[job].provider for job in JOBS) if s else -1 for s in picks]
+        at = fits.index(max(fits))
         got = self.screen.menu(menu, at)
-        return None if got is None else {} if got == at else dict(setup(picks[got]))
+        return None if got is None else {} if got == at else dict(picks[got])
 
     def _setup_states(self, plans: dict[str, bool]) -> dict[str, tuple[bool, str]]:
         """Each setup's state, ready or not and in what words: a plan's program signed in, not signed in or not
@@ -812,8 +852,8 @@ class Walk:
 
         with self.open_workspace(self.root) as workspace:
             kept = workspace.secrets.names() if workspace.secrets is not None else []
-        setups = [p for titles in SETUPS.values() for p in titles]
-        programs = [p for p in setups if PROVIDERS[p].program]
+        setups = [s for group in SETUPS.values() for s in group]
+        programs = [s["compilation"].provider for s in setups if PROVIDERS[s["compilation"].provider].program]
 
         def said(p: str) -> str:
             try:
@@ -823,14 +863,18 @@ class Walk:
             return "not signed in" if unready([ModelSpec(p, "")], timeout=PLAN_SECONDS) else "signed in"
 
         with ThreadPoolExecutor(len(programs)) as pool:
-            out = {p: (word == "signed in", word) for p, word in zip(programs, pool.map(said, programs), strict=True)}
-        plans.update({p: ready for p, (ready, _) in out.items()})
-        for p in (p for p in setups if not PROVIDERS[p].program):
-            rows = key_lobby.key_rows(setup(p), kept, self.environ)
+            words = dict(zip(programs, pool.map(said, programs), strict=True))
+        plans.update({p: word == "signed in" for p, word in words.items()})
+        out = {}
+        for models in setups:
+            if word := words.get(models["compilation"].provider, ""):
+                out[_title(models)] = (word == "signed in", word)
+                continue
+            rows = key_lobby.key_rows(models, kept, self.environ)
             missing = [row.title for row in rows if not row.set]
-            out[p] = (not missing, ("keys set" if len(rows) > 1 else "key set") if not missing else
-                      f"no {missing[0]} key" if len(missing) < len(rows) else
-                      "no keys" if len(rows) > 1 else "no key")
+            out[_title(models)] = (not missing, ("keys set" if len(rows) > 1 else "key set") if not missing else
+                                   f"no {missing[0]} key" if len(missing) < len(rows) else
+                                   "no keys" if len(rows) > 1 else "no key")
         return out
 
     def _taking(self, specs: Mapping[str, ModelSpec], plans: dict[str, bool]) -> set[str]:
@@ -1032,6 +1076,8 @@ class Walk:
                         break
                 if how is None or choices[how] == SHOW:
                     continue
+                if printer is not None and hasattr(self.screen, "note"):  # the view stays while its client is written
+                    self.screen.note(WRITING.format(app=client.app))
                 try:
                     mcp_clients.write(client, entry, self.run_tool, replace=choices[how] == REPLACE)
                 except mcp_clients.ClientError as error:

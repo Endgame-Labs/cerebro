@@ -87,4 +87,6 @@ of an account with an open deal that closes soon.
 Archive a call whose accounts are all gone from the working set.
 
 When you end with left_out, give each line of your mandate that left calls out
-its own reason, such as 2 already found by an earlier line, or 1 a vendor.
+its own reason, in the few plain words a person would use for those calls, such
+as older calls of accounts with an open deal, or recent calls with companies it
+doesn't track.

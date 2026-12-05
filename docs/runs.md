@@ -121,7 +121,7 @@ On a terminal you see each source's count as it reads, as `120 of 1,910 records 
 
 ```text
 Done: 15 written.
-9 more are waiting. Run cerebro review, or ask your agent what is waiting.
+[>] 9 proposed articles are waiting for your review. Run cerebro review, or ask your agent what is waiting.
 Compiled 15 articles. The next pass reads the rest: run cerebro serve.
 ```
 
