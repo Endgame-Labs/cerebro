@@ -144,7 +144,7 @@ With no `about:`, a line reads every fact of its sources. In any other value, `t
 
 A time range such as `last_30_days`, `next_14_days`, `last_12_weeks` or `this_quarter` works in `window:` on facts, and on any date field your articles have. A facts line with no `window:` reaches each source's `default_window:`. Each kind has its own, such as all time for files and the last 90 days for most services, and [Sources](sources.md#common-settings) lists them. A line that names a window reads that far for itself alone, and `window: all` reads every fact that stands, whatever its date.
 
-A facts line reads only the facts that stand. Add `latest: false` to read what changed as well: what a record's earlier saves gave, and each fact a later one superseded, ended or corrected. Each old fact comes marked, as `[superseded by [^fact_...] ...]`, so the agent can tell an old value from the one that holds now.
+A facts line reads only the facts that stand. Add `latest: false` to read what changed as well: what a record's earlier saves gave, and each fact a later one superseded, ended or corrected. Each comes marked, as `[an earlier save, ...]` or `[superseded by [^fact_...] ...]`, so the agent can tell an old value from the one that holds now.
 
 ```yaml
 evidence:

@@ -357,7 +357,8 @@ def _item(thing: Any) -> Item:
         if thing.status != "current":  # an earlier save is history only, as the judge holds it
             label = earlier_save(thing) if thing.status == REPLACED else thing.status
             if by := thing.disputed_by or thing.retired_by:  # citable here though no line of the run reads it
-                label += " by " + "; ".join(f"[^{o.id}] {o.text}" + quote_line(o) for o in by)
+                label += " by " + "; ".join(f"[^{o.id}] {o.text}" + quote_line(o) + (
+                    f", itself {o.status}" if thing.retired_by and o.status != "current" else "") for o in by)
             text += f" [{label}]"
         return Item(f"fact:{thing.id}", text, [citation_of(f) for f in (thing, *thing.disputed_by, *thing.retired_by)],
                     thing.at, thing.record)

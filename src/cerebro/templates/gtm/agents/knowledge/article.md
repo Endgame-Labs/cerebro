@@ -62,7 +62,10 @@ facts its earlier saves gave and its latest save no longer does, each
 marked as an earlier save with its own day and the day of the save that
 replaced it. Give each earlier save a row of its own, named by the document
 and the day its facts give, replaced by the save after it, and keep its
-claims out of Current.
+claims out of Current. The same heading holds each fact a later fact
+superseded, ended or corrected, marked with the fact that retired it. Keep
+its claims out of Current too, and cite it only beside the fact that
+retired it, as you would an earlier save.
 Cite a fact of an earlier save only beside a fact of a later save of the
 same document, in a row of Versions or in a sentence that says what changed
 and when: a sentence that cites an earlier save alone backs only what was,

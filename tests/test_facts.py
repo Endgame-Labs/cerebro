@@ -247,7 +247,14 @@ def test_a_fact_shows_factoids_status_a_contradicted_one_the_fact_it_disagrees_w
     third = said("c", "03", "Vega now chairs the review.")
     assert {f.id: f.status for f in handler.facts(ids=[first, third])} == {first: "superseded", third: "current"}
     assert [f.id for f in handler.facts()] == [third]  # a read that does not ask leaves the retired fact out
-    assert {f.id: [o.id for o in f.retired_by] for f in handler.facts(latest=False)} == {first: [third], third: []}
+    handler.retract(third)  # taken back: the first stands again, until a later fact retires it
+    fourth = said("d", "04", "Vega now runs the review.")
+    fifth = said("e", "05", "Vega now hosts the review.")  # retires the fourth in turn
+    chain = {f.id: f for f in handler.facts(latest=False)}
+    assert {id: [o.id for o in f.retired_by] for id, f in chain.items()} == {first: [fourth], fourth: [fifth], fifth: []}
+    item = _item(chain[first])
+    assert (f'[superseded by [^{fourth}] Vega now runs the review. (quote: "Vega now runs the review.", d), itself '
+            "superseded]") in item.text and [c.id for c in item.citations] == [first, fourth]
     handler.close()
 
 
@@ -267,6 +274,23 @@ def test_taking_back_a_tell_brings_back_the_fact_it_corrected(tmp_path: Path) ->
     retract(store, handler, Caller("you", "person"), told.record)
     assert handler.facts(ids=[first.id])[0].status == "current"
     assert {f.status for f in handler.facts(ids=told.facts)} == {"retracted"}
+    handler.close()
+
+
+def test_taking_back_a_record_takes_back_the_fact_its_later_save_retired_so_none_stands_again(tmp_path: Path) -> None:
+    from cerebro.caller import Caller
+    from cerebro.records import retract
+
+    handler, models = on_factoid(tmp_path)
+    store = MemoryStore()
+    first = store.keep(Record(id="a", source="notes", revision="1", at="2026-11-01T09:00:00Z",
+                              body="Vega leads the review."))
+    [old] = handler.extract(first).facts
+    models.pairs = "supersedes"
+    handler.extract(replace(first, revision="2", at="2026-11-03T09:00:00Z",
+                            body="Vega leads the review.\n\nVega now chairs the review."))
+    retract(store, handler, Caller("you", "person"), "a")
+    assert handler.facts() == [] and [f.status for f in handler.facts(ids=[old.id])] == ["retracted"]
     handler.close()
 
 

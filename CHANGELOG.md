@@ -2,6 +2,14 @@
 
 What changed in each release, newest first.
 
+## 0.1.10
+
+- **No agent can read a fact a later one superseded, ended or corrected, though `docs/agents.md` says `window: all` reads every fact.** A facts line or `query` with `latest: false` now reads them too, beside what each record's earlier saves gave. Each is marked with what retired it, as `[superseded by [^fact_...] ...]` in a writer's evidence and `[superseded by fact_...]` in a reply, with `retired_by` in JSON. A line without `latest` reads what it read before.
+
+### Upgrading
+
+- Every agent with a `latest: false` line runs once more after the upgrade, on the first pass its cooldown allows, since that line's heading changed.
+
 ## 0.1.9
 
 - **A pass with no key for one of extraction's models pays for calls that save no fact.** Before its first extraction call, a pass now checks the key of every model extraction calls. With one missing, it makes no extraction call and says once which key and how to set it, as `failed    extraction: no key for typesafe is kept or set, so no fact is extracted: run cerebro secrets set typesafe, or export TYPESAFE_API_KEY`. Search, writers, and withdrawing what a source removed go on. A tell checks the same keys.

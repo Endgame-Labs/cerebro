@@ -1368,13 +1368,15 @@ class FactoidExtraction(Extraction):
     def _read(self, app: Any, fact: Any) -> Fact:
         """A Factoid fact as Cerebro's, and a replaced one with when it was replaced, as Factoid's `fact.replaced`
         event tells it: the replacing save's own time, or when its documents were withdrawn. A retired one comes with
-        the facts that retired it, as Factoid relates them, whatever they are now."""
+        the facts that retired it, as Factoid relates them, each with its own status, leaving out one a person
+        retracted, since Factoid undid what it did."""
         read = _fact(fact, self._origin, self._kind(app, fact))
         if fact.status in RETIRED:
             by = [r["fact_id"] for r in app.store.relations(fact.id)
                   if r["other_id"] == fact.id and r["relation"] == RETIRED[fact.status]]
             return replace(read, retired_by=[_fact(f, self._origin, self._kind(app, f)) for f in
-                                             (app.load_fact(id) for id in dict.fromkeys(by)) if f is not None])
+                                             (app.load_fact(id) for id in dict.fromkeys(by))
+                                             if f is not None and f.status != "retracted"])
         if fact.status == "contradicted":  # the other side of each contradiction Factoid paired it in
             pairs = [r["other_id"] if r["fact_id"] == fact.id else r["fact_id"] for r in app.store.relations(fact.id)
                      if r["relation"] == "contradicts"]
