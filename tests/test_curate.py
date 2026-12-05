@@ -502,19 +502,29 @@ def test_a_curator_does_not_undo_what_a_caller_decided_until_something_new_arriv
         assert "things/curator" not in workspace.run_once().due
 
 
-def test_a_curators_merge_that_folds_away_what_a_caller_admitted_waits_for_something_new(tmp_path: Path) -> None:
-    agent, layer, store = things(tmp_path, admit=True, merge=True), FakeExtraction(), MemoryStore()
+def test_a_curators_merge_that_folds_away_or_brings_back_what_a_caller_decided_waits_for_something_new(
+        tmp_path: Path) -> None:
+    agent, layer, store = things(tmp_path, admit=True, archive=True, merge=True), FakeExtraction(), MemoryStore()
+    lift = "is not done until a new fact or record about it arrives"
     curate(store, agent, [TWO[0]], tmp_path, at=hour(0))
     asked = told(store, "article.admit", "things/alder-works", "keep Alder Works", hour(0))
     curate(store, agent, [(TWO[1][0], {**TWO[1][1], "proposals": [asked]})], tmp_path, at=hour(0))
     fold = ("merge", {"article": "things/alder", "other": "things/alder-works", "reason": "one maker"})
     dated(store, layer, "things/alder-works", hour(-1))  # a note older than the admit is nothing new
     assert said(curate(store, agent, [fold], tmp_path, at=hour(1), extraction=layer)) == [refusal(
-        f"a caller admitted things/alder-works in {asked}: keep Alder Works: a merge of it is not done until a new "
-        "fact or record about it arrives")]
+        f"a caller admitted things/alder-works in {asked}: keep Alder Works: a merge that folds it away {lift}")]
     assert store.article("things/alder-works").identity.keys == {"code": ["w-1"]}
     dated(store, layer, "things/alder-works", hour(2))
     assert "merged" in said(curate(store, agent, [fold], tmp_path, at=hour(3), extraction=layer))[0]
+
+    # a merge that brings back what a caller archived
+    store = MemoryStore()
+    curate(store, agent, TWO, tmp_path, at=hour(0))
+    gone = told(store, "article.archive", "things/alder", "we stopped buying", hour(1))
+    curate(store, agent, [(ARCHIVE[0], {**ARCHIVE[1], "proposals": [gone]})], tmp_path, at=hour(1))
+    assert said(curate(store, agent, [fold], tmp_path, at=hour(2))) == [refusal(
+        f"a caller archived things/alder in {gone}: we stopped buying: a merge that brings it back {lift}")]
+    assert store.article("things/alder").identity.status == "archived"
 
     # a merge that folds the curator's own article into the caller's lands
     store = MemoryStore()

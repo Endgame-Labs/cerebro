@@ -146,6 +146,36 @@ def test_what_a_person_reads_of_a_joined_article_a_wait_and_the_new_refusals_say
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 
 
+def test_a_curators_refusals_of_what_would_undo_a_callers_decision_say_no_section_brain_or_page(tmp_path: Path) -> None:
+    """An archive of what a caller admitted, and a merge that folds away what a caller admitted or kept, or brings
+    back what a caller archived."""
+    from test_curate import ARCHIVE, TWO, YOU, curate, hour, said, things, told
+
+    from cerebro.records import Decision, decide, proposals
+
+    agent = things(tmp_path, admit=True, archive=True, merge=True)
+    fold = ("merge", {"article": "things/alder", "other": "things/alder-works", "reason": "one maker"})
+    seen, store = [], MemoryStore()
+    curate(store, agent, [TWO[0]], tmp_path, at=hour(0))
+    asked = told(store, "article.admit", "things/alder-works", "keep Alder Works", hour(0))
+    curate(store, agent, [(TWO[1][0], {**TWO[1][1], "proposals": [asked]})], tmp_path, at=hour(0))
+    seen += said(curate(store, agent, [("archive", {"article": "things/alder-works", "reason": "quiet"}), fold],
+                        tmp_path, at=hour(1)))
+    store = MemoryStore()
+    curate(store, agent, TWO, tmp_path, at=hour(0))
+    curate(store, things(tmp_path), [("archive", {"article": "things/alder-works", "reason": "quiet"})], tmp_path,
+           at=hour(1))
+    decide(store, YOU, reject=[Decision(proposals(store, "waiting")[0].id, "we still buy")], clock=lambda: hour(2))
+    gone = told(store, "article.archive", "things/alder", "we stopped buying", hour(3))
+    curate(store, agent, [(ARCHIVE[0], {**ARCHIVE[1], "proposals": [gone]})], tmp_path, at=hour(3))
+    seen += said(curate(store, agent, [fold], tmp_path, at=hour(4)))
+    seen += said(curate(store, agent, [("merge", {"article": "things/alder-works", "other": "things/alder",
+                                                  "reason": "one maker"})], tmp_path, at=hour(4)))
+    words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
+    assert len(seen) == 4 and all("refused" in line for line in seen), seen
+    assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
+
+
 def test_a_passs_live_progress_says_no_section_brain_or_page_in_its_frames_or_its_plain_lines() -> None:
     import sys
 
