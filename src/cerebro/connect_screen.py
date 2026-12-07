@@ -170,12 +170,12 @@ def lobby_menu(places: Sequence[Place], printer: Printer, status: Sequence[str] 
     intro = (f"Pick one to connect. Come back any time with {printer.key('cerebro connect')}, or in the "
              f"{printer.key('sources/')} folder of the workspace.")
     head = ["Sources", intro, *status]
-    return MenuList(rows, head, end="Done", open="select", done="done")
+    return MenuList(rows, head, end="Done", open="select", end_takes=True)
 
 
 def lobby(places: Sequence[Place], printer: Printer, cursor: int = 0, status: Sequence[str] = ()) -> int | None:
-    """Show the lobby inline and give the place of the row Enter opened, or None for Escape or Done. Raises
-    `checklist.NoRawKeys` where the terminal takes no raw keys."""
+    """Show the lobby inline and give the place of the row Enter opened, `len(places)` for Done, or None for Escape.
+    Raises `checklist.NoRawKeys` where the terminal takes no raw keys."""
     from .checklist import MENU_DONE, choose
 
     got = choose(lobby_menu(places, printer, status), printer, cursor)
@@ -214,8 +214,7 @@ def ways_menu(title: str, ways: Sequence[Way], lines: Sequence[str] = ()) -> Men
     menu, so the menu holds no head. Enter selects; Escape goes back."""
     from .checklist import MenuList, MenuRow
 
-    return MenuList([MenuRow(w.title, reason=w.reason) for w in ways], [] if lines else [title], open="select",
-                    done="back")
+    return MenuList([MenuRow(w.title, reason=w.reason) for w in ways], [] if lines else [title], open="select")
 
 
 def plain_ways(ways: Sequence[Way]) -> str:

@@ -352,13 +352,13 @@ def test_a_name_another_workspace_holds_is_shown_as_such_and_replaced_only_on_th
     client.path.parent.mkdir(parents=True)
     other = {"command": "/opt/stand-in/bin/cerebro", "args": ["mcp", "--workspace", "/srv/team-a/wiki"]}
     client.path.write_text(json.dumps({"mcpServers": {"cerebro-wiki": other}}))
-    w, screen, _ = walk(root, home, [0, None, None])  # Claude Desktop opened, then Escape at its choices, then Done
+    w, screen, _ = walk(root, home, [0, None, DONE])  # Claude Desktop opened, then Escape at its choices, then Done
     w.clients()
     assert screen.menus[0][1][0] == ("Claude Desktop", "not installed", "held for /srv/team-a/wiki")
     assert [title for title, _, _ in screen.menus[1][1]] == ["Replace it", "Let me do it"]  # never "Install for me"
     assert json.loads(client.path.read_text())["mcpServers"]["cerebro-wiki"] == other
     assert screen.said[-1] == "mcp       no client set up for this workspace: cerebro init again opens this step"
-    w, screen, _ = walk(root, home, [0, 0, None])  # Replace it, the person's say
+    w, screen, _ = walk(root, home, [0, 0, DONE])  # Replace it, the person's say
     w.clients()
     assert json.loads(client.path.read_text())["mcpServers"]["cerebro-wiki"]["args"][-1] == str(root)
 
@@ -370,7 +370,7 @@ def test_a_client_that_holds_this_workspaces_entry_by_name_is_set_up_and_a_chang
     client.path.parent.mkdir(parents=True)
     old = {"command": "/opt/old-venv/bin/cerebro", "args": ["mcp", "--workspace", str(root)]}
     client.path.write_text(json.dumps({"mcpServers": {"cerebro-wiki": old}}))
-    w, screen, _ = walk(root, home, [0, 0, None])  # Claude Desktop, Update it, Done
+    w, screen, _ = walk(root, home, [0, 0, DONE])  # Claude Desktop, Update it, Done
     w.clients()
     assert screen.menus[0][1][0] == ("Claude Desktop", "installed", ("starts /opt/old-venv/bin/cerebro: Enter offers "
                                                                  "this command"))
@@ -442,14 +442,17 @@ def test_a_jobs_model_is_set_on_its_own_line_and_a_form_init_does_not_edit_refus
 
 
 class Script:
-    """A screen whose answers are given in order: for a menu, the place of a row, or None for Escape or Done; for a
-    line, the text, "" for Enter, which takes the default as the terminal's prompt does, or None for input that ends. It keeps every menu's head and rows, and every line said."""
+    """A screen whose answers are given in order: for a menu, the place of a row, its Done's, or None for Escape; for a
+    line, the text, "" for Enter, which takes the default as the terminal's prompt does, or None for input that ends.
+    Once the answers run out, input has ended. It keeps every menu's head and rows, and every line said."""
 
     def __init__(self, answers: list[Any]) -> None:
         self.answers, self.menus, self.said, self.asked, self.read_lines = list(answers), [], [], [], []
         self.opened: list[tuple[Any, int]] = []  # each menu as given, and the row its cursor opened on
+        self.ended = False
 
     def _next(self) -> Any:
+        self.ended = not self.answers
         return self.answers.pop(0) if self.answers else None
 
     def menu(self, menu: Any, cursor: int = 0) -> int | None:
@@ -459,7 +462,7 @@ class Script:
         self.menus.append((list(menu.head), [(r.title, r.state, r.reason) for r in menu.rows]))
         self.opened.append((menu, cursor))
         answer = self._next()
-        return cursor if answer is ENTER else answer
+        return cursor if answer is ENTER else len(menu.rows) if answer is DONE else answer
 
     def text(self, prompt: str, default: str = "", hidden: bool = False, source: str = "") -> str | None:
         self.asked.append((prompt, default, hidden))
@@ -474,6 +477,7 @@ class Script:
 
 
 ENTER = object()  # Enter on the row the cursor opened on
+DONE = object()  # Enter on a menu's Done
 PICKS = ["" if row.inert else row.title for row in guided.setups_menu(defaultdict(lambda: (False, "")))[0].rows]
 
 
@@ -482,7 +486,7 @@ def walk(root: Path, home: Path, answers: list[Any], claude: Claude | None = Non
     from cerebro.app import Cerebro
 
     screen, ran = Script(answers), []
-    return guided.Walk(root, screen, Cerebro, lobby=lambda: ran.append("lobby"),
+    return guided.Walk(root, screen, Cerebro, lobby=lambda: not ran.append("lobby"),  # its Done
                        first_run=lambda days: ran.append(f"first run of {days} days"), home=home,
                        command="/opt/stand-in/bin/cerebro",
                        system="darwin", environ={}, run_tool=claude, prove=prove or Proofs()), screen, ran
@@ -499,9 +503,9 @@ def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the
     claude_file = home / ".claude.json"
     answers = [
         "Rowan@Quillmoor.example",                         # you: only the email profile.md lacks
-        ENTER, 2, 0, 0, None,                              # models: as they are; compilation, the first provider, its first model
-        0, "stand-in-fireworks-key", 1, "stand-in-typesafe-key", None,  # keys: each proven, then kept; Done
-        0, 0, 1, 1, None, None,                            # clients: Claude Desktop written; Claude Code shown
+        ENTER, 2, 1, 0, DONE,                              # models: as they are; compilation, the first provider, its first model
+        0, "stand-in-fireworks-key", 1, "stand-in-typesafe-key", DONE,  # keys: each proven, then kept; Done
+        0, 0, 1, 1, None, DONE,                            # clients: Claude Desktop written; Claude Code shown
         "7",                                               # the first run's preview days
     ]
     proofs = Proofs()
@@ -531,24 +535,30 @@ def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the
     assert checks == ["profile.md has no name: fill it in"] and then == "cerebro serve --once"
 
 
-def test_escape_or_input_that_ends_at_any_step_writes_nothing_and_the_first_run_waits_for_its_keys(
+def test_escape_on_the_first_screen_leaves_the_walk_and_input_that_ends_writes_nothing_and_the_first_run_waits(
         tmp_path: Path) -> None:
     root, home = new(tmp_path), tmp_path / "home"
     files = {name: (root / name).read_bytes() for name in ("settings.yaml", "workspace.md")}
-    w, screen, ran = walk(root, home, [None, None, None, None, None, None])
+    w, screen, ran = walk(root, home, ["", None])  # no email, then Escape on Model provider
+    assert w.all() == (["profile.md has no name: fill it in"], "") and ran == []
+    assert [head[0] for head, _ in screen.menus] == ["Model provider"] and not screen.asked[1:]
+    w, screen, ran = walk(root, home, [])
     checks, then = w.all()
     assert not (root / "profile.md").exists() and not home.exists()
     assert {name: (root / name).read_bytes() for name in files} == files
-    assert ran == ["lobby"]  # the lobby is its own; the first run is not offered with no key kept
+    assert ran == []  # nothing is asked once input ends; the first run is not offered with no key kept
     assert not any(head[0] == "First run" for head, _ in screen.menus)
     assert screen.said[-1] == ("next      the first run waits for the Fireworks key and the Typesafe key: set them "
                                "with cerebro secrets set, then run cerebro serve --once")
     assert checks[-2:] == ["no Fireworks key yet for extraction and compilation: run cerebro secrets set fireworks",
                            "no Typesafe key yet for extraction and decision: run cerebro secrets set typesafe"]
     assert then == "cerebro secrets set fireworks"
-    w, screen, _ = walk(root, home, [None, None, 1, None, 0, 0, None, None])  # a provider picked, its model escaped
-    w.models()
+    w, screen, _ = walk(root, home, [ENTER, 0, 1, None, None, None, None])  # a provider picked, then Escape to the top
+    assert w.models() is False
     assert (root / "settings.yaml").read_bytes() == files["settings.yaml"]
+    assert [head[0] for head, _ in screen.menus] == ["Model provider", "Model selection", "Extraction model provider",
+                                                     "Extraction model", "Extraction model provider",
+                                                     "Model selection", "Model provider"]
 
 
 @pytest.mark.parametrize(("title", "provider"), [("Claude", "claude-code"), ("ChatGPT", "codex"), ("Fireworks", ""),
@@ -610,7 +620,8 @@ def test_the_decision_providers_list_typesafe_and_open_on_it(tmp_path: Path) -> 
 
 
 class Drawn(Script):
-    """A scripted screen that draws, as a terminal's does: the lines of each step's summary are kept in `printer`."""
+    """A scripted screen that draws, as a terminal's does: the lines of each step's summary are kept in `printer`, and
+    every line for the main screen in `held` too."""
 
     drawn = True
 
@@ -621,9 +632,32 @@ class Drawn(Script):
 
         super().__init__(answers)
         self.printer = Printer(io.StringIO(), io.StringIO(), plain=True)
+        self.held: list[tuple[Any, str]] = []
 
     def styled(self, line: str, indent: str = "") -> None:
         self.printer.line(line)
+        self.held.append((None, line))
+
+    def summary(self, mark: Any, line: str, hint: str = "") -> None:
+        self.held.append((None, line))
+
+    def muted(self, line: str) -> None:
+        self.held.append((None, line))
+
+
+def test_escape_on_a_step_goes_back_to_the_one_before_keeping_what_was_done_and_its_summary_is_said_once(
+        tmp_path: Path) -> None:
+    root, home = new(tmp_path), tmp_path / "home"
+    w, _, ran = walk(root, home, [])
+    w.new, w.screen = True, (screen := Drawn([ENTER, DONE, 0, "stand-in-fireworks-key", None, ENTER, DONE, DONE]))
+    w.all()
+    heads = [head[0] for head, _ in screen.menus]
+    assert heads == ["Model provider", "Model selection", "Model keys", "Model keys", "Model provider",
+                     "Model selection", "Model keys", "MCP clients"], heads
+    assert screen.opened[-2][0].rows[0].state == "connected"  # Model keys again: the key kept before Escape
+    assert [line for _, line in screen.held if line in ("Model selection", "1 of 2 model keys set")] == [
+        "Model selection", "1 of 2 model keys set"]  # each step's summary once, as it was left
+    assert ran == ["lobby"]
 
 
 def test_a_jobs_row_and_its_summary_are_marked_only_once_its_provider_can_take_calls(
@@ -634,8 +668,8 @@ def test_a_jobs_row_and_its_summary_are_marked_only_once_its_provider_can_take_c
         (tmp_path / name).chmod(0o755)
         monkeypatch.setenv(f"CEREBRO_{name.upper()}", str(tmp_path / name))
     root, home = new(tmp_path), tmp_path / "home"
-    w, screen, _ = walk(root, home, [ENTER, None, PICKS.index("Claude"), 0, None, None,
-                                     PICKS.index("ChatGPT"), None])
+    w, screen, _ = walk(root, home, [ENTER, DONE, PICKS.index("Claude"), 0, None, DONE,
+                                     PICKS.index("ChatGPT"), DONE])
     w.screen = screen = Drawn(screen.answers)
     w.environ = {"FIREWORKS_API_KEY": "set"}
     for _ in range(3):
@@ -654,8 +688,10 @@ def test_the_one_steps_cursor_skips_its_group_labels() -> None:
     from cerebro.checklist import Key, Menu
 
     menu = Menu(guided.setups_menu(dict.fromkeys(PICKS, (True, "")))[0])
-    seen = [menu.cursor] + [(menu.press(key), menu.cursor)[1] for key in (Key.UP, Key.DOWN, Key.DOWN, Key.UP)]
-    assert [PICKS[at] for at in seen] == ["Claude", "Claude", "ChatGPT", "Fireworks", "ChatGPT"]
+    keys = (Key.UP, Key.DOWN, Key.DOWN, Key.DOWN, Key.DOWN, Key.UP)
+    seen = [menu.cursor] + [(menu.press(key), menu.cursor)[1] for key in keys]
+    assert [PICKS[at] for at in seen] == ["Fireworks + Typesafe", "Fireworks + Typesafe", "Fireworks", "Claude API",
+                                          "OpenAI API", "Claude", "OpenAI API"]
 
 
 def test_the_one_step_says_where_each_setup_stands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -674,11 +710,29 @@ def test_the_one_step_says_where_each_setup_stands(tmp_path: Path, monkeypatch: 
         monkeypatch.setenv("CEREBRO_CODEX", str(claude.with_name("codex")))
         claude.with_name("codex").write_text("#!/bin/sh\nexit 1\n")
         claude.with_name("codex").chmod(0o755)
-    assert shown[0] == [("Claude", "signed in", "[ok]"), ("ChatGPT", "not installed", "[x]"),
-                        ("Fireworks", "key set", "[ok]"), ("Fireworks + Typesafe", "no Typesafe key", "[x]"),
-                        ("Claude API", "key set", "[ok]"), ("OpenAI API", "no key", "[x]")]
-    assert [row[1] for row in shown[1][1:4]] == ["not signed in", "key set", "keys set"]
-    assert [row[1] for row in shown[2][2:]] == ["no key", "no keys", "no key", "no key"]
+    assert shown[0] == [("Fireworks + Typesafe", "no Typesafe key", "[x]"),
+                        ("Fireworks", "key found in environment", "[ok]"),
+                        ("Claude API", "key found in environment", "[ok]"), ("OpenAI API", "no key", "[x]"),
+                        ("Claude", "signed in", "[ok]"), ("ChatGPT", "not installed", "[x]")]
+    assert [row[1] for row in shown[1][:2] + shown[1][5:]] == ["keys found in environment",
+                                                               "key found in environment", "not signed in"]
+    assert [row[1] for row in shown[2][:4]] == ["no keys", "no key", "no key", "no key"]
+
+
+def test_the_one_step_says_a_key_the_workspace_keeps_is_set_and_one_only_in_the_environment_is_found_there(
+        tmp_path: Path) -> None:
+    from cerebro.app import Cerebro
+
+    root = new(tmp_path)
+    with Cerebro(root) as workspace:
+        assert workspace.secrets is not None
+        workspace.secrets.set("fireworks", "kept-key")
+    w, screen, _ = walk(root, tmp_path / "home", [None])
+    w.environ = {"TYPESAFE_API_KEY": "set", "ANTHROPIC_API_KEY": "set"}
+    w.models()
+    states = {row.title: row.state for row in screen.opened[0][0].rows if not row.inert}
+    assert [states[title] for title in ("Fireworks", "Fireworks + Typesafe", "Claude API")] == [
+        "key set", "keys set", "key found in environment"]
 
 
 def test_a_rows_models_are_shown_then_written_only_on_done(tmp_path: Path) -> None:
@@ -788,7 +842,7 @@ def test_on_a_plan_the_walk_asks_for_no_key_says_what_its_program_lacks_and_pric
     codex.chmod(0o755)
     monkeypatch.setenv("CEREBRO_CODEX", str(codex))
     root, home = scaffold.init(tmp_path / "wiki", timezone="UTC", provider="codex").root, tmp_path / "home"
-    w, screen, _ = walk(root, home, [ENTER, 0, 4, None, None, None])  # as they are: extraction, codex, then back out
+    w, screen, _ = walk(root, home, [ENTER, 0, guided.providers_menu("extraction")[1].index("codex"), None, None, None])
     w.keys()
     w.models()
     assert screen.said[:2] == ["keys      none needed: the models run on your plan, through its program",
@@ -801,7 +855,7 @@ def test_on_a_plan_the_walk_asks_for_no_key_says_what_its_program_lacks_and_pric
 
 def test_a_key_that_does_not_verify_is_not_kept_and_says_why(tmp_path: Path) -> None:
     root, home = new(tmp_path), tmp_path / "home"
-    w, screen, _ = walk(root, home, [0, "stand-in-key", None], prove=Proofs("401 unauthorized"))
+    w, screen, _ = walk(root, home, [0, "stand-in-key", DONE], prove=Proofs("401 unauthorized"))
     w.keys()
     assert screen.menus[-1][0][-1] == "[x] Fireworks did not verify: 401 unauthorized (the key was ****)"
     assert "check     the Fireworks key did not work for extraction and compilation (401 unauthorized (the key " \
@@ -873,8 +927,8 @@ def test_at_a_terminal_that_draws_init_starts_blank_or_from_a_template_and_escap
     assert got.exit_code == 0 and got.output.strip() == "Nothing written." and not root.exists()
     assert drawing.menus[0][1][0] == ("blank", "no agent", "you write the first one")
     assert ("gtm", "template", "starts with the gtm template's agents") in drawing.menus[0][1]
-    monkeypatch.setattr(cli, "_lobby", lambda *a, **k: None)
-    drawing.answers = [0, "Ann Lee", "ann@ourco.example", "", "", "5", "5", "UTC", None, None, None]
+    monkeypatch.setattr(cli, "_lobby", lambda *a, **k: True)
+    drawing.answers = [0, "Ann Lee", "ann@ourco.example", "", "", "5", "5", "UTC", ENTER, DONE, DONE, DONE]
     made = CliRunner().invoke(cli.main, ["init", str(root)])
     assert made.exit_code == 0, made.output
     assert made.output.splitlines()[0] == f"workspace {root.resolve()}"
@@ -1230,7 +1284,7 @@ def test_claude_code_holding_the_name_shows_steps_that_work_and_cerebro_removes_
         ran.append(list(argv))
         return 1, "MCP server cerebro-wiki already exists in user config"
 
-    w, screen, _ = walk(root, home, [1, None], claude=claude)
+    w, screen, _ = walk(root, home, [1, DONE], claude=claude)
     w.clients()
     row = screen.menus[0][1][1]
     assert row[0] == "Claude Code" and row[2] == f"{line}: Enter shows the steps", row

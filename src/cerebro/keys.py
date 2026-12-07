@@ -270,16 +270,16 @@ class KeySession:
                 self.added.append(row.provider)
             return said(f"{self.mark(Mark.DONE)} {title} connection verified, key added to secrets store")
 
-    def lobby(self, head: Sequence[str]) -> None:
+    def lobby(self, head: Sequence[str]) -> bool:
         """The menu of providers, opened one at a time until Done or Escape, the cursor kept on the row opened and a
         line under the intro that says how its key went. The rows are read again each time the person comes back to
-        the menu, so a key kept by another command shows then."""
+        the menu, so a key kept by another command shows then. True for Done, False for Escape."""
         status, cursor = "", 0
         while True:
             rows = self.read()
             got = self.screen.menu(menu(rows, head, status, self.mark), cursor)
-            if got is None:
-                return
+            if got is None or got >= len(rows):
+                return got is not None
             cursor = got
             apart = getattr(self.screen, "apart", None)
             if apart is None:
@@ -333,11 +333,11 @@ class KeySession:
 def menu(rows: Sequence[KeyRow], head: Sequence[str], status: str = "",
          mark: Callable[[Mark], str] = lambda m: m.symbol(False)) -> Any:
     """The lobby's menu: each provider, its mark and where its key stands, and the jobs it serves; never a key. Enter
-    selects one, and Done, the last row, or Escape leaves."""
+    selects one, Done, the last row, goes on, and Escape goes back."""
     from .checklist import MenuList, MenuRow
 
     return MenuList(rows=[MenuRow(r.title, r.state, r.job_words(), mark=mark(r.mark())) for r in rows],
-                    head=[*head, *([status] if status else [])], end="Done", open="select")
+                    head=[*head, *([status] if status else [])], end="Done", open="select", end_takes=True)
 
 
 def view(screen: Any, provider: str, stored: str, drawn: bool = False) -> None:
