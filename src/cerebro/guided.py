@@ -845,7 +845,7 @@ class Walk:
     def _setup_states(self, plans: dict[str, bool]) -> dict[str, tuple[bool, str]]:
         """Each setup's state, ready or not and in what words: a plan's program signed in, not signed in or not
         installed, the programs asked side by side, and one that has not said within `PLAN_SECONDS` not signed in; a
-        key set or not, or which of a setup's keys is missing."""
+        key set, found in the environment alone or not, or which of a setup's keys is missing."""
         from concurrent.futures import ThreadPoolExecutor
 
         from .subscription import ProgramMissing, find, unready
@@ -872,7 +872,8 @@ class Walk:
                 continue
             rows = key_lobby.key_rows(models, kept, self.environ)
             missing = [row.title for row in rows if not row.set]
-            out[_title(models)] = (not missing, ("keys set" if len(rows) > 1 else "key set") if not missing else
+            found = " found in environment" if all(row.state == key_lobby.IN_ENVIRONMENT for row in rows) else " set"
+            out[_title(models)] = (not missing, ("keys" if len(rows) > 1 else "key") + found if not missing else
                                    f"no {missing[0]} key" if len(missing) < len(rows) else
                                    "no keys" if len(rows) > 1 else "no key")
         return out

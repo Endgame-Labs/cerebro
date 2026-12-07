@@ -675,10 +675,28 @@ def test_the_one_step_says_where_each_setup_stands(tmp_path: Path, monkeypatch: 
         claude.with_name("codex").write_text("#!/bin/sh\nexit 1\n")
         claude.with_name("codex").chmod(0o755)
     assert shown[0] == [("Claude", "signed in", "[ok]"), ("ChatGPT", "not installed", "[x]"),
-                        ("Fireworks", "key set", "[ok]"), ("Fireworks + Typesafe", "no Typesafe key", "[x]"),
-                        ("Claude API", "key set", "[ok]"), ("OpenAI API", "no key", "[x]")]
-    assert [row[1] for row in shown[1][1:4]] == ["not signed in", "key set", "keys set"]
+                        ("Fireworks", "key found in environment", "[ok]"),
+                        ("Fireworks + Typesafe", "no Typesafe key", "[x]"),
+                        ("Claude API", "key found in environment", "[ok]"), ("OpenAI API", "no key", "[x]")]
+    assert [row[1] for row in shown[1][1:4]] == ["not signed in", "key found in environment",
+                                                 "keys found in environment"]
     assert [row[1] for row in shown[2][2:]] == ["no key", "no keys", "no key", "no key"]
+
+
+def test_the_one_step_says_a_key_the_workspace_keeps_is_set_and_one_only_in_the_environment_is_found_there(
+        tmp_path: Path) -> None:
+    from cerebro.app import Cerebro
+
+    root = new(tmp_path)
+    with Cerebro(root) as workspace:
+        assert workspace.secrets is not None
+        workspace.secrets.set("fireworks", "kept-key")
+    w, screen, _ = walk(root, tmp_path / "home", [None])
+    w.environ = {"TYPESAFE_API_KEY": "set", "ANTHROPIC_API_KEY": "set"}
+    w.models()
+    states = {row.title: row.state for row in screen.opened[0][0].rows if not row.inert}
+    assert [states[title] for title in ("Fireworks", "Fireworks + Typesafe", "Claude API")] == [
+        "key set", "keys set", "key found in environment"]
 
 
 def test_a_rows_models_are_shown_then_written_only_on_done(tmp_path: Path) -> None:
