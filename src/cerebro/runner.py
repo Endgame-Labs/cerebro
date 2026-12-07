@@ -174,10 +174,10 @@ class Progress:
     done, failed, warning, skipped, or for a compile ran, a run that ran and wrote nothing, `text` what its row says
     after its key, `cost` what an agent's run spent, and `why` what went wrong, or for a curator's start in a first
     run's discovery what it does. A check's end carries in `total` how many records it listed, and a
-    distill pass's `count` how many of the `total` records it reads it is `done` with, `text` how many of them it
-    reads with their text, and its facts. Its `heard`, under the source of the record at its turn, gives in `text`
-    what a stall of the read says, as `stall_line` words it, with the `mark` moved when its turn began or a model
-    call landed."""
+    distill pass's `count` how many of the `total` records it reads it is `done` with, `text` its facts and how many
+    of them it reads with their text, a column each. Its `heard`, under the source of the record at its turn, gives
+    in `text` what a stall of the read says, as `stall_line` words it, with the `mark` moved when its turn began or a
+    model call landed."""
 
     stage: str
     kind: str
@@ -1658,6 +1658,16 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
     upcoming = deque(islice(queue, early.lead + 1))
     ends = workspace.clock() + read_schedule(workspace.settings).sources if compiles and reach.preview is None else None
     gave_way, said, heard = False, workspace.clock(), _Heard(workspace, result)
+
+    def row_ends(name: str, left: int = 0) -> None:  # once each record it reads has had its turn
+        waiting, read_ = result.unread[name] + len(failed[name]), counts[name][3]
+        records = f"{read_} of {_n(counts[name][1], 'record')}" if left else _n(read_, "record")
+        result.step("distill", "end", name, mark="warning" if waiting else "skipped" if left else "done",
+                    text=f"{records} • {_n(counts[name][4], 'fact')}",
+                    why=f"{_n(waiting, 'record')} wait for another try" if waiting else "")
+
+    for name in (name for name in names if not counts[name][1]):
+        row_ends(name)
     try:
         while upcoming:
             if gave_way := ends is not None and workspace.clock() >= ends:
@@ -1667,11 +1677,11 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
             name, before = listed.connector.name, (result.read, result.extracted)
             count = counts[name]  # done, total, with text, read and facts of its source, for its row while it runs
             failures = len(result.failed)
-            if reach.reads(record):
+            if reads := reach.reads(record):
                 heard.turn(name, record.id)
                 if result.on is not None:
                     result.step("distill", "count", name, total=count[1], done=count[0],
-                                text=f"{count[2]:,} with text • {_n(count[4], 'fact')}")
+                                text=f"{_n(count[4], 'fact')} • {count[2]:,} with text")
                 count[0] += 1
             with hearing(heard):  # the calls it asks ahead hear it too
                 ended = _read_one(workspace, record, listed, upcoming, reach, early, result, landed)
@@ -1693,6 +1703,8 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
                         result.tell(f"failed    {key}: {why}")
             result.unread[name] += ended == WAITS
             count[3], count[4] = count[3] + result.read - before[0], count[4] + result.extracted - before[1]
+            if reads and count[0] == count[1]:
+                row_ends(name)
             if result.on is None and (now := workspace.clock()) >= said + SAID_EVERY:  # off a drawn screen, whose
                 # rows count each source's records already, how far the read is
                 said, (done, total, _, kept, facts) = now, map(sum, zip(*counts.values(), strict=True))
@@ -1706,11 +1718,8 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
                               f"{'waits' if n == 1 else 'wait'}")
     for name, listed in zip(names, sources, strict=True):
         _keep_extracted(workspace, listed, read[name], aged[name], failed[name])
-        waiting, read_ = result.unread[name] + len(failed[name]), counts[name][3]
-        records = f"{read_} of {_n(counts[name][1], 'record')}" if name in left else _n(read_, "record")
-        result.step("distill", "end", name, mark="warning" if waiting else "skipped" if name in left else "done",
-                    text=f"{records} • {_n(counts[name][4], 'fact')}",
-                    why=f"{_n(waiting, 'record')} wait for another try" if waiting else "")
+        if counts[name][0] < counts[name][1]:
+            row_ends(name, left.get(name, 0))
     return landed
 
 
