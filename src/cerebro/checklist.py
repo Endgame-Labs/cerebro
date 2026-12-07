@@ -564,6 +564,7 @@ class MenuList:
 
 
 MENU_DONE = -1
+LEFT = -2  # Ctrl-C in a menu or the pager, which `choose` and `read` raise as KeyboardInterrupt
 """What a menu returns when it ends with no row opened: Escape, or Enter on the end row."""
 
 
@@ -901,6 +902,9 @@ _KEYS: list[BindingType] = [
     Binding("enter,ctrl+j", "press('enter')", show=False),  # a newline is Enter too
     Binding("escape,ctrl+c", "press('esc')", show=False),
 ]
+# a menu and the pager are screens a person steps back from with Escape: Ctrl-C there leaves the command instead
+_LEAVING: list[BindingType] = [*_KEYS[:-1], Binding("escape", "press('esc')", show=False),
+                               Binding("ctrl+c", "leave", show=False)]
 
 class _KeysView[T](Widget, can_focus=True):
     """A widget that draws a model's frame at the terminal's size and hands it the keys pressed; when the model is
@@ -951,6 +955,11 @@ class _KeysView[T](Widget, can_focus=True):
         event.prevent_default()
         self.action_press(press)
 
+    def action_leave(self) -> None:
+        if not self.done:
+            self.done = True
+            self.app.exit(LEFT)
+
     def action_press(self, key: str) -> None:
         if self.done:
             return
@@ -981,9 +990,10 @@ class ChecklistView(_KeysView[list[bool]]):
 
 
 class MenuView(_KeysView[int]):
-    """A menu as a Textual widget: it ends the app with the opened row's place, or MENU_DONE."""
+    """A menu as a Textual widget: it ends the app with the opened row's place, MENU_DONE, or LEFT for Ctrl-C."""
 
     DEFAULT_CSS = "MenuView { height: auto; }"
+    BINDINGS: ClassVar[list[BindingType]] = _LEAVING
 
     def __init__(self, menu: MenuList, styles: Styles | None = None, cursor: int = 0, **kwargs: Any) -> None:
         super().__init__(Menu(menu, cursor), styles, **kwargs)
@@ -996,9 +1006,10 @@ class MenuView(_KeysView[int]):
 
 
 class PagerView(_KeysView[None]):
-    """A pager as a Textual widget, read until Escape."""
+    """A pager as a Textual widget, read until Escape, or LEFT for Ctrl-C."""
 
     DEFAULT_CSS = "PagerView { height: auto; }"
+    BINDINGS: ClassVar[list[BindingType]] = _LEAVING
 
     def __init__(self, lines: Callable[[int], list[str]] | Sequence[str], styles: Styles | None = None,
                  **kwargs: Any) -> None:
@@ -1278,17 +1289,20 @@ def ask(checklist: Checklist, printer: Printer, keep: bool = True) -> list[bool]
 
 
 def choose(menu: MenuList, printer: Printer, cursor: int = 0) -> int:
-    """Show the menu inline and return the place of the row Enter opened, or MENU_DONE. It raises NoRawKeys as ask
-    does."""
+    """Show the menu inline and return the place of the row Enter opened, or MENU_DONE. Ctrl-C raises
+    KeyboardInterrupt. It raises NoRawKeys as ask does."""
     _raw_keys(printer)
     got = MenuApp(menu, printer.st if printer.styled_out else None, cursor=cursor).run(inline=True)
+    if got == LEFT:
+        raise KeyboardInterrupt
     return MENU_DONE if got is None else got
 
 
 def read(lines: Callable[[int], list[str]] | Sequence[str], printer: Printer) -> None:
-    """Show text in the pager inline until Escape. It raises NoRawKeys as ask does."""
+    """Show text in the pager inline until Escape. Ctrl-C raises KeyboardInterrupt. It raises NoRawKeys as ask does."""
     _raw_keys(printer)
-    PagerApp(lines, printer.st if printer.styled_out else None).run(inline=True)
+    if PagerApp(lines, printer.st if printer.styled_out else None).run(inline=True) == LEFT:
+        raise KeyboardInterrupt
 
 
 class FieldBack(CerebroError):

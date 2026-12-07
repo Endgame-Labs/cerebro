@@ -91,6 +91,20 @@ def test_ctrl_d_at_a_keys_view_prompt_is_no_key_and_escape_goes_back_and_the_wal
     assert "Pick one to connect" in out and "EXITED 0" in out, out[-800:]
 
 
+
+def test_ctrl_c_at_a_screen_deep_in_the_walk_leaves_it_at_once_with_130(tmp_path: Path) -> None:
+    root = tmp_path / "wiki"
+    out = run_init(tmp_path, [str(root)], (
+        (b"New workspace", 1, b"\r"), (b"Your name", 1, b"\r"), (b"work email", 1, b"\r"),
+        (b"Team or organization", 1, b"\r"), (b"Team or organization web domain", 1, b"\r"),
+        (b"fact extraction", 1, b"\r"), (b"article compilation", 1, b"\r"), (b"Time zone", 1, b"\r"),
+        (b"Model provider", 1, b"\r"), (b"Choose a provider and model", 1, b"\r"), (b"Add keys for", 1, DONE),
+        (b"Pick one to connect", 1, DONE), (b"MCP clients", 1, b"\x03", 0.5)))
+    assert "EXITED 130" in out, out[-800:]
+    clients = out.rfind("MCP clients")
+    assert "Pick one to connect" not in out[clients:] and "\x1b[?1049l" in out[clients:], out[-800:]  # no step back
+
+
 LINES = ("Your name", "work email", "Team or organization", "Team or organization web domain", "fact extraction",
          "article compilation", "Time zone")
 

@@ -174,8 +174,8 @@ def lobby_menu(places: Sequence[Place], printer: Printer, status: Sequence[str] 
 
 
 def lobby(places: Sequence[Place], printer: Printer, cursor: int = 0, status: Sequence[str] = ()) -> int | None:
-    """Show the lobby inline and give the place of the row Enter opened, `len(places)` for Done, or None for Escape. Raises
-    `checklist.NoRawKeys` where the terminal takes no raw keys."""
+    """Show the lobby inline and give the place of the row Enter opened, `len(places)` for Done, or None for Escape.
+    Raises `checklist.NoRawKeys` where the terminal takes no raw keys."""
     from .checklist import MENU_DONE, choose
 
     got = choose(lobby_menu(places, printer, status), printer, cursor)

@@ -706,8 +706,8 @@ def ask_you(screen: Screen) -> You:
 
 @dataclass
 class Walk:
-    """The steps on the workspace at `root`. `lobby` runs `connect`'s lobby there, True for its Done, `first_run` its first pass,
-    previewing the days it is handed, and
+    """The steps on the workspace at `root`. `lobby` runs `connect`'s lobby there, True for its Done, `first_run` its
+    first pass, previewing the days it is handed, and
     `run_tool` a client's own command, or None where it cannot be run. `home` holds the clients' config files, and
     `environ` gives their own variables. `prove` makes a key's proof call, the app's own when None. `new` says the
     workspace was laid down this run, after its first questions were asked, so they are not asked again.
@@ -735,6 +735,8 @@ class Walk:
         """Every step in turn, those that draw on one screen apart, then what still waits and what to run next. Done
         on a step goes on to the next, and Escape back to the one before, what it said dropped; a step with nothing
         to ask goes on the same way. Escape on the first leaves the walk, and nothing more is asked."""
+        import click
+
         for step in [] if self.new else [self.you, self.domains]:
             step()
         steps, at, way = (self.models, self.keys, self.sources, self.clients), 0, 1
@@ -743,7 +745,10 @@ class Walk:
             while 0 <= at < len(steps):
                 held = getattr(self.screen, "held", None) or []
                 starts[at] = (len(held), len(self.checks))
-                gone = steps[at]()
+                try:
+                    gone = steps[at]()
+                except KeyboardInterrupt:  # Ctrl-C at a menu leaves the walk, its screen's choice unwritten
+                    raise click.exceptions.Exit(130) from None
                 way = way if gone is None else 1 if gone else -1
                 at += way
                 if 0 <= at and way < 0:
