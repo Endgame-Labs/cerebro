@@ -22,15 +22,15 @@ Time zone [Europe/Berlin]:
 Model provider
 Choose how Cerebro runs its models. Change it any time by running cerebro init again.
 
+  API key                     
+> Fireworks + Typesafe   [x]  no Fireworks key
+  Fireworks              [x]  no key
+  Claude API             [x]  no key
+  OpenAI API             [x]  no key
+                              
   Subscription                
   Claude                 [ok] signed in
   ChatGPT                [x]  not installed
-                              
-  API key                     
-  Fireworks              [x]  no key
-> Fireworks + Typesafe   [x]  no Fireworks key
-  Claude API             [x]  no key
-  OpenAI API             [x]  no key
 
 ↑↓ move   ⏎ select   esc done
 
@@ -52,9 +52,12 @@ Choose a provider and model for each task.
 Compilation model provider
 The compilation model compiles facts into articles.
 
+  API key
 > Fireworks
-  OpenAI API
   Claude API
+  OpenAI API
+  
+  Subscription
   Claude
   ChatGPT
 

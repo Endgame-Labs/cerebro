@@ -22,15 +22,15 @@ Time zone [Europe/Berlin]:
 [1mModel provider[0m
 [38;2;88;114;146mChoose how Cerebro runs its models. Change it any time by running [38;2;0;75;162mcerebro init[0m[38;2;88;114;146m again.[0m
 
+  [38;2;88;114;146mAPI key[0m                  
+[38;2;0;75;162m>[0m [1mFireworks + Typesafe[0m   [38;2;181;69;93m✗[0m [38;2;88;114;146mno Fireworks key[0m
+  Fireworks              [38;2;181;69;93m✗[0m [38;2;88;114;146mno key[0m
+  Claude API             [38;2;181;69;93m✗[0m [38;2;88;114;146mno key[0m
+  OpenAI API             [38;2;181;69;93m✗[0m [38;2;88;114;146mno key[0m
+                           
   [38;2;88;114;146mSubscription[0m             
   Claude                 [38;2;4;120;87m✓[0m [38;2;88;114;146msigned in[0m
   ChatGPT                [38;2;181;69;93m✗[0m [38;2;88;114;146mnot installed[0m
-                           
-  [38;2;88;114;146mAPI key[0m                  
-  Fireworks              [38;2;181;69;93m✗[0m [38;2;88;114;146mno key[0m
-[38;2;0;75;162m>[0m [1mFireworks + Typesafe[0m   [38;2;181;69;93m✗[0m [38;2;88;114;146mno Fireworks key[0m
-  Claude API             [38;2;181;69;93m✗[0m [38;2;88;114;146mno key[0m
-  OpenAI API             [38;2;181;69;93m✗[0m [38;2;88;114;146mno key[0m
 
 [38;2;0;75;162m↑↓[0m[38;2;88;114;146m move[0m   [38;2;0;75;162m⏎[0m[38;2;88;114;146m select[0m   [38;2;0;75;162mesc[0m[38;2;88;114;146m done[0m
 
@@ -52,9 +52,12 @@ Time zone [Europe/Berlin]:
 [1mCompilation model provider[0m
 [38;2;88;114;146mThe compilation model compiles facts into articles.[0m
 
+  [38;2;88;114;146mAPI key[0m
 [38;2;0;75;162m>[0m [1mFireworks[0m
-  OpenAI API
   Claude API
+  OpenAI API
+  
+  [38;2;88;114;146mSubscription[0m
   Claude
   ChatGPT
 

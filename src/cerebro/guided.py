@@ -516,13 +516,19 @@ def _models_of(provider: str, job: str) -> list[ModelSpec]:
 
 
 def providers_menu(job: str) -> tuple[MenuList, list[str]]:
-    """The provider picker for a job: `<Job> model provider`, the job's line, a row for each provider, then Done."""
+    """The provider picker for a job: `<Job> model provider`, the job's line, the providers it can use grouped as
+    Model provider groups them, the job's default provider first in its group, then Done. Gives the menu
+    and the provider of each row, "" for a label."""
     from .checklist import MenuList, MenuRow
 
-    names = [p for p, v in PROVIDERS.items() if job in v.jobs and _models_of(p, job)]
+    usable = [p for p, v in PROVIDERS.items() if job in v.jobs and _models_of(p, job)]
+    first = DEFAULTS[job].provider
+    groups = {group: sorted((p for p in dict.fromkeys(spec.provider for models in setups for spec in models.values())
+                             if p in usable), key=lambda p: p != first) for group, setups in SETUPS.items()}
+    rows, names = _grouped(groups, lambda p: MenuRow(PROVIDERS[p].label, "(Recommended)" if job == "decision" and
+                                                     p == first else ""), "")
     title, _, line = ACTIVITIES[job]
-    return MenuList([MenuRow(PROVIDERS[p].label) for p in names], [f"{title} model provider", line], end="Done",
-                    open="select", end_takes=True), names
+    return MenuList(rows, [f"{title} model provider", line], end="Done", open="select", end_takes=True), names
 
 
 def model_menu(provider: str, job: str) -> tuple[MenuList, list[ModelSpec]]:
@@ -538,12 +544,26 @@ def model_menu(provider: str, job: str) -> tuple[MenuList, list[ModelSpec]]:
 PLAN_SECONDS = 5  # how long the step waits for a plan's program to say whether it is signed in
 ON_FIREWORKS = {**DEFAULTS, "decision": ModelSpec("fireworks", "rune", "", "decision")}  # no `init --provider` gives it
 # The step that runs every job on one provider, `init --provider`'s setup of each, in its group, before Model selection.
-SETUPS = {"Subscription": (setup("claude-code"), setup("codex")),
-          "API key": (ON_FIREWORKS, setup("fireworks"), setup("anthropic"), setup("openai"))}
+SETUPS = {"API key": (setup("fireworks"), ON_FIREWORKS, setup("anthropic"), setup("openai")),
+          "Subscription": (setup("claude-code"), setup("codex"))}
 
 
 def _title(models: Mapping[str, ModelSpec]) -> str:
     return " + ".join(dict.fromkeys(PROVIDERS[spec.provider].label for spec in models.values()))
+
+
+def _grouped(groups: Mapping[str, Sequence[Any]], row: Callable[[Any], Any], label: Any) -> tuple[list[Any], list[Any]]:
+    """Each group's label, which the cursor skips, then a row an item, and a blank line between groups. Gives the rows
+    and the item of each, `label` for a label."""
+    from .checklist import MenuRow
+
+    rows: list[Any] = []
+    items: list[Any] = []
+    for n, (group, members) in enumerate(groups.items()):
+        labels = [MenuRow("", inert=True)] * bool(n) + [MenuRow(group, inert=True)]
+        rows += labels + [row(m) for m in members]
+        items += [label] * len(labels) + list(members)
+    return rows, items
 
 
 def setups_menu(states: Mapping[str, tuple[bool, str]], mark: Callable[[Any], str] = lambda m: m.symbol(False)
@@ -554,13 +574,8 @@ def setups_menu(states: Mapping[str, tuple[bool, str]], mark: Callable[[Any], st
     from .checklist import MenuList, MenuRow
     from .output import Mark
 
-    rows: list[Any] = []
-    picks: list[Mapping[str, ModelSpec]] = []
-    for n, (group, setups) in enumerate(SETUPS.items()):
-        labels = [MenuRow("", inert=True)] * bool(n) + [MenuRow(group, inert=True)]
-        rows += labels + [MenuRow(_title(s), states[_title(s)][1], mark=mark(Mark.DONE if states[_title(s)][0] else
-                                                                              Mark.FAILED)) for s in setups]
-        picks += [{}] * len(labels) + list(setups)
+    rows, picks = _grouped(SETUPS, lambda s: MenuRow(_title(s), states[_title(s)][1], mark=mark(
+        Mark.DONE if states[_title(s)][0] else Mark.FAILED)), {})
     head = ["Model provider", "Choose how Cerebro runs its models. Change it any time by running cerebro init again."]
     return MenuList(rows, head, open="select"), picks
 

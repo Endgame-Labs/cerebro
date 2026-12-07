@@ -343,13 +343,14 @@ def test_init_model_selection_is_a_lobby_with_its_done_row_and_legend() -> None:
 def test_init_provider_and_model_pickers_have_a_done_row_that_goes_back_with_no_change() -> None:
     from cerebro import guided
     from cerebro.checklist import Key
-    from cerebro.models import PROVIDERS
 
-    menu, providers = guided.providers_menu("compilation")
+    menu, providers = guided.providers_menu("decision")
     lines = plain(Menu(menu).render(100, 30))
-    assert lines[:3] == ["Compilation model provider", "The compilation model compiles facts into articles.", ""]
-    assert [line.strip("> ") for line in lines[3:3 + len(providers)]] == [PROVIDERS[p].label for p in providers]
-    assert lines[-4:] == ["", "  Done", "", "↑↓ move   ⏎ select   esc done"]
+    assert [line.rstrip() for line in lines[2:]] == [
+        "", "  API key", "> Typesafe       (Recommended)", "  Fireworks", "  Claude API", "  OpenAI API", "",
+        "  Subscription", "  Claude", "  ChatGPT", "", "  Done", "", "↑↓ move   ⏎ select   esc done"]
+    assert [line.strip("> ") for line in plain(Menu(guided.providers_menu("compilation")[0]).render(100, 30))[4:7]] == [
+        "Fireworks", "Claude API", "OpenAI API"]  # the job's default first, untagged
     picker = Menu(menu)
     for _ in providers:
         picker.press(Key.DOWN)

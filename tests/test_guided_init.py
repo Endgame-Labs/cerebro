@@ -499,7 +499,7 @@ def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the
     claude_file = home / ".claude.json"
     answers = [
         "Rowan@Quillmoor.example",                         # you: only the email profile.md lacks
-        ENTER, 2, 0, 0, None,                              # models: as they are; compilation, the first provider, its first model
+        ENTER, 2, 1, 0, None,                              # models: as they are; compilation, the first provider, its first model
         0, "stand-in-fireworks-key", 1, "stand-in-typesafe-key", None,  # keys: each proven, then kept; Done
         0, 0, 1, 1, None, None,                            # clients: Claude Desktop written; Claude Code shown
         "7",                                               # the first run's preview days
@@ -654,8 +654,10 @@ def test_the_one_steps_cursor_skips_its_group_labels() -> None:
     from cerebro.checklist import Key, Menu
 
     menu = Menu(guided.setups_menu(dict.fromkeys(PICKS, (True, "")))[0])
-    seen = [menu.cursor] + [(menu.press(key), menu.cursor)[1] for key in (Key.UP, Key.DOWN, Key.DOWN, Key.UP)]
-    assert [PICKS[at] for at in seen] == ["Claude", "Claude", "ChatGPT", "Fireworks", "ChatGPT"]
+    keys = (Key.UP, Key.DOWN, Key.DOWN, Key.DOWN, Key.DOWN, Key.UP)
+    seen = [menu.cursor] + [(menu.press(key), menu.cursor)[1] for key in keys]
+    assert [PICKS[at] for at in seen] == ["Fireworks + Typesafe", "Fireworks + Typesafe", "Fireworks", "Claude API",
+                                          "OpenAI API", "Claude", "OpenAI API"]
 
 
 def test_the_one_step_says_where_each_setup_stands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -674,13 +676,13 @@ def test_the_one_step_says_where_each_setup_stands(tmp_path: Path, monkeypatch: 
         monkeypatch.setenv("CEREBRO_CODEX", str(claude.with_name("codex")))
         claude.with_name("codex").write_text("#!/bin/sh\nexit 1\n")
         claude.with_name("codex").chmod(0o755)
-    assert shown[0] == [("Claude", "signed in", "[ok]"), ("ChatGPT", "not installed", "[x]"),
+    assert shown[0] == [("Fireworks + Typesafe", "no Typesafe key", "[x]"),
                         ("Fireworks", "key found in environment", "[ok]"),
-                        ("Fireworks + Typesafe", "no Typesafe key", "[x]"),
-                        ("Claude API", "key found in environment", "[ok]"), ("OpenAI API", "no key", "[x]")]
-    assert [row[1] for row in shown[1][1:4]] == ["not signed in", "key found in environment",
-                                                 "keys found in environment"]
-    assert [row[1] for row in shown[2][2:]] == ["no key", "no keys", "no key", "no key"]
+                        ("Claude API", "key found in environment", "[ok]"), ("OpenAI API", "no key", "[x]"),
+                        ("Claude", "signed in", "[ok]"), ("ChatGPT", "not installed", "[x]")]
+    assert [row[1] for row in shown[1][:2] + shown[1][5:]] == ["keys found in environment",
+                                                               "key found in environment", "not signed in"]
+    assert [row[1] for row in shown[2][:4]] == ["no keys", "no key", "no key", "no key"]
 
 
 def test_the_one_step_says_a_key_the_workspace_keeps_is_set_and_one_only_in_the_environment_is_found_there(
@@ -806,7 +808,7 @@ def test_on_a_plan_the_walk_asks_for_no_key_says_what_its_program_lacks_and_pric
     codex.chmod(0o755)
     monkeypatch.setenv("CEREBRO_CODEX", str(codex))
     root, home = scaffold.init(tmp_path / "wiki", timezone="UTC", provider="codex").root, tmp_path / "home"
-    w, screen, _ = walk(root, home, [ENTER, 0, 4, None, None, None])  # as they are: extraction, codex, then back out
+    w, screen, _ = walk(root, home, [ENTER, 0, guided.providers_menu("extraction")[1].index("codex"), None, None, None])
     w.keys()
     w.models()
     assert screen.said[:2] == ["keys      none needed: the models run on your plan, through its program",
