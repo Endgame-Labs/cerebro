@@ -3165,14 +3165,14 @@ def _end(root: Path | None, failed: dict[str, str], printer: Any) -> None:
     click.echo(printer.last_line(), err=True)
 
 
-def _lobby(root: Path | None, printer: Any, end: bool = True, apart: Any = None) -> None:
+def _lobby(root: Path | None, printer: Any, end: bool = True, apart: Any = None) -> bool:
     """The lobby: the workspace's sources and the kinds it could add, until Escape or Done. Each row opened runs
     that source's connect and its picker; a kind not added is added once its connect succeeds. An empty first
     answer connects it later, with no failure. A connect that fails says so with the
     command to run, and its row needs attention, with why, until a connect succeeds. A workspace that does not open
     says why and ends the command. On the way out, the last line names each row
     that needs attention, or what to connect next. `apart` is init's screen apart, which the lobby draws on and
-    leaves to init."""
+    leaves to init. True for Done, False for Escape."""
     from .connect_screen import Apart
 
     status: list[str] = []
@@ -3180,17 +3180,18 @@ def _lobby(root: Path | None, printer: Any, end: bool = True, apart: Any = None)
     at, opened = 0, ""
     screen = apart or Apart(printer)  # the lobby and the views it opens draw on the alternate screen
     try:
-        _lobby_rows(root, printer, screen, status, failed, at, opened)
+        done = _lobby_rows(root, printer, screen, status, failed, at, opened)
     finally:
         if apart is None:
             screen.leave()
     if end:  # init's walk goes on to its next step instead
         _end(root, failed, printer)
+    return done
 
 
 def _lobby_rows(root: Path | None, printer: Any, apart: Any, status: list[str], failed: dict[str, str], at: int,
-                opened: str) -> None:
-    """The lobby's menu on its screen apart, until Escape or Done, each row opened in turn."""
+                opened: str) -> bool:
+    """The lobby's menu on its screen apart, until Escape or Done, each row opened in turn. True for Done."""
     from .connect import ConnectBack, ConnectLater
     from .connect_screen import lobby
     from .output import Mark
@@ -3200,8 +3201,8 @@ def _lobby_rows(root: Path | None, printer: Any, apart: Any, status: list[str], 
         at = next((i for i, p in enumerate(rows) if p.name == opened), at)  # the cursor stays on the row opened
         apart.take()
         got = lobby(rows, printer, at, status)
-        if got is None:
-            break
+        if got is None or got >= len(rows):
+            return got is not None
         at, place = got, rows[got]
         opened = place.name
         if (said := _cli_owner(root, place.name)) is not None:  # a login another program holds: its view

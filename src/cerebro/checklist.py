@@ -553,13 +553,13 @@ class MenuRow:
 class MenuList:
     """What a menu shows: `head` above the rows (a title, then an intro), the rows, and `end`, the title of an action
     row under them after a blank line, which Enter ends the menu on. `open` and `done` are what the legend says Enter
-    and Escape do."""
+    and Escape do. Escape never selects: it goes back with what was chosen before it."""
 
     rows: Sequence[MenuRow]
     head: Sequence[str] = ()
     end: str = ""
     open: str = "open"
-    done: str = "done"
+    done: str = "back"
     end_takes: bool = False  # Enter on the end row gives its place, len(rows), apart from Escape
 
 

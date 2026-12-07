@@ -55,19 +55,24 @@ def row(title: str):
     return place
 
 
-# What the frames' walk answers, in the order the walk asks: a menu's row, a line's text ("" takes its default), or
-# None for Escape or Done. The walk asks each, and so decides each frame.
+def done(menu) -> int:
+    """An answer to a menu: its Done row."""
+    return len(menu.rows)
+
+
+# What the frames' walk answers, in the order the walk asks: a menu's row or its Done, a line's text ("" takes its
+# default), or None for Escape. The walk asks each, and so decides each frame.
 ANSWERS = [
     row("blank"),                                                      # a new workspace
     "Rowan Vale", "rowan@quillmoor.example", "", "",                   # you, the company and its domain by default
     "5", "5", "",                                                      # the budgets, and the time zone by default
     row("Fireworks + Typesafe"),                                       # models: Fireworks, then
-    row("Compilation"), row("Claude API"), row("claude-sonnet-5-5"), None,  # compilation on Claude API
+    row("Compilation"), row("Claude API"), row("claude-sonnet-5-5"), done,  # compilation on Claude API
     row("Fireworks"), "ok-6666-7777-8888",                        # keys: Fireworks proven and kept,
     row("Claude API"), "bad-0000-1111-2222",                             # the Claude API's first key refused,
-    row("Claude API"), "ok-3333-4444-5555", None,                  # its second kept; Typesafe's is in the env
+    row("Claude API"), "ok-3333-4444-5555", done,                  # its second kept; Typesafe's is in the env
     row("Claude Desktop"), row("Install for me"),                      # clients: Claude Desktop written,
-    row("Codex"), None, None,                                          # Codex, held for another folder, left
+    row("Codex"), None, done,                                          # Codex, held for another folder, left
     "",                                                                # the first run's preview days by default
 ]
 
@@ -143,10 +148,11 @@ def walked(printer: Printer, folder: Path) -> list:
     signed_in.write_text("#!/bin/sh\necho '{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}'\n")
     signed_in.chmod(0o755)
 
-    def lobby(*args, **kwargs) -> None:  # connect's own lobby, framed by checks/connect_demo.py: a note is added
+    def lobby(*args, **kwargs) -> bool:  # connect's own lobby, framed by checks/connect_demo.py: a note is added
         screen.shown.append(("lobby", None))
         (folder / "wiki" / "local").mkdir(exist_ok=True)
         (folder / "wiki" / "local" / "kickoff.md").write_text("The launch review moved to March 3.\n")
+        return True  # Done
 
     @click.command()
     def first_pass(**kwargs: object) -> None:  # serve --once, standing in: it calls no model

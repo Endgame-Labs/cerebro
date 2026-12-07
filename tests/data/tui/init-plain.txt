@@ -6,7 +6,7 @@ Start from a blank workspace or a template. Escape writes nothing.
 > blank   no agent   you write the first one
   gtm     template   starts with the gtm template's agents
 
-↑↓ move   ⏎ select   esc done
+↑↓ move   ⏎ select   esc back
 
 -- asked --
 Your name [Enter to skip]: 
@@ -32,7 +32,7 @@ Choose how Cerebro runs its models. Change it any time by running cerebro init a
   Claude                 [ok] signed in
   ChatGPT                [x]  not installed
 
-↑↓ move   ⏎ select   esc done
+↑↓ move   ⏎ select   esc back
 
 -- Model selection --
 
@@ -45,7 +45,7 @@ Choose a provider and model for each task.
 
 > Done
 
-↑↓ move   ⏎ select   esc done
+↑↓ move   ⏎ select   esc back
 
 -- Compilation model provider --
 
@@ -63,7 +63,7 @@ The compilation model compiles facts into articles.
 
   Done
 
-↑↓ move   ⏎ select   esc done
+↑↓ move   ⏎ select   esc back
 
 -- Compilation model --
 
@@ -86,7 +86,7 @@ The compilation model compiles facts into articles.
 
   Done
 
-↑↓ move   ⏎ select   esc done
+↑↓ move   ⏎ select   esc back
 
 -- Model selection --
 
@@ -99,7 +99,7 @@ Choose a provider and model for each task.
 
   Done
 
-↑↓ move   ⏎ select   esc done
+↑↓ move   ⏎ select   esc back
 
 -- Model keys --
 
@@ -114,7 +114,7 @@ in your workspace and running cerebro secrets to add the required provider crede
 
   Done
 
-↑↓ move   ⏎ select   esc done
+↑↓ move   ⏎ select   esc back
 
 -- asked --
 Fireworks API key: 
@@ -133,7 +133,7 @@ in your workspace and running cerebro secrets to add the required provider crede
 
   Done
 
-↑↓ move   ⏎ select   esc done
+↑↓ move   ⏎ select   esc back
 
 -- asked --
 Claude API key: 
@@ -152,7 +152,7 @@ in your workspace and running cerebro secrets to add the required provider crede
 
   Done
 
-↑↓ move   ⏎ select   esc done
+↑↓ move   ⏎ select   esc back
 
 -- asked --
 Claude API key: 
@@ -171,7 +171,7 @@ in your workspace and running cerebro secrets to add the required provider crede
 
   Done
 
-↑↓ move   ⏎ select   esc done
+↑↓ move   ⏎ select   esc back
 
 -- the sources: connect's own lobby, framed by checks/connect_demo.py --
 
@@ -186,7 +186,7 @@ MCP clients
 
   Done
 
-↑↓ move   ⏎ select   esc done
+↑↓ move   ⏎ select   esc back
 
 -- Claude Desktop --
 
@@ -210,7 +210,7 @@ MCP clients
 
   Done
 
-↑↓ move   ⏎ select   esc done
+↑↓ move   ⏎ select   esc back
 
 -- Codex --
 
@@ -233,7 +233,7 @@ MCP clients
 
   Done
 
-↑↓ move   ⏎ select   esc done
+↑↓ move   ⏎ select   esc back
 
 
 Model selection

@@ -12,6 +12,7 @@ import pytest
 from test_output import on_a_pty
 
 TYPED = "rowan@quillmoor.example"
+DONE = b"\x1b[B" * 20 + b"\r"  # down to a menu's Done, past its last row
 
 
 def run_init(tmp_path: Path, args: list[str], keys: tuple[tuple[object, ...], ...]) -> str:
@@ -72,7 +73,7 @@ def test_after_the_input_ends_the_walk_opens_no_menu_and_init_ends(tmp_path: Pat
     out = run_init(tmp_path, [str(root)], ((b"New workspace", 1, b"\r"), (b"Your name", 1, b"\x04")))
     assert "EXITED" in out, out[-600:]
     assert (root / "settings.yaml").is_file()
-    assert "Each job runs on one model" not in out and "esc done" not in out, out[-800:]
+    assert "Each job runs on one model" not in out and "esc back" not in out, out[-800:]
 
 
 def test_ctrl_d_at_a_keys_view_prompt_is_no_key_and_escape_goes_back_and_the_walk_goes_on(tmp_path: Path) -> None:
@@ -82,10 +83,11 @@ def test_ctrl_d_at_a_keys_view_prompt_is_no_key_and_escape_goes_back_and_the_wal
     out = run_init(tmp_path, [str(root)], (
         (b"New workspace", 1, b"\r"), (b"Your name", 1, b"\r"), (b"work email", 1, b"\r"),
         (b"Team or organization", 1, b"\r"), (b"Team or organization web domain", 1, b"\r"), (b"fact extraction", 1, b"\r"),
-        (b"article compilation", 1, b"\r"), (b"Time zone", 1, b"\r"), (b"Model provider", 1, b"\x1b"), (b"Add keys for", 1, b"\r"),
+        (b"article compilation", 1, b"\r"), (b"Time zone", 1, b"\r"), (b"Model provider", 1, b"\r"),
+        (b"Choose a provider and model", 1, b"\r"), (b"Add keys for", 1, b"\r"),
         (b"Fireworks API key", 1, b"\x04", 1.0), (b"Fireworks API key", 1, b"\x1b", 0.5),
-        (b"Add keys for", 2, b"\x1b", 0.5),
-        (b"Pick one to connect", 1, b"\x1b"), (b"Claude Desktop", 1, b"\x1b")))
+        (b"Add keys for", 2, DONE, 0.5),
+        (b"Pick one to connect", 1, DONE), (b"Claude Desktop", 1, DONE)))
     assert "Pick one to connect" in out and "EXITED 0" in out, out[-800:]
 
 
