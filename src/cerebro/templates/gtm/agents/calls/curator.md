@@ -51,8 +51,7 @@ two lines find once, under the first.
   notes, is one you took part in, since the notes are your own. Ask each files
   source for `files` with with set to attendees and no each: each row is one
   note, the newest first, with its id and its Attendees line. Admit each note
-  with identity { file: [the row's id] }, named for the call as its id gives
-  it. Give it no Attendees line as a key: that line
+  with identity { file: [the row's id] }, at a path as above. Give it no Attendees line as a key: that line
   names people, not one call, and every later note with the same line would
   land on it.
   Reason: a call in your notes.
