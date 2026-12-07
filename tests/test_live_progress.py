@@ -223,16 +223,34 @@ def test_the_agents_block_shows_what_each_curator_admitted_and_proposed_in_colum
         screen(Progress("agents", "start", key))
         clock[0] += took
         screen(Progress("agents", "end", key, mark="done", text=text, cost=cost))
-    screen(Progress("agents", "end", "risk/curator", mark="warning", text="stopped at its budget " + "x" * 120,
-                    cost="$0.0010"))  # a warning's long words leave the other rows' columns where they are
     assert [strip_escapes(line) for line in screen.frame() if "s/curator" in line] == [
         "  ✓ accounts/curator         admitted 3, proposed 11    $0.1642    3m 10s",
         "  ✓ calls/curator            admitted 25                $0.1442    1m 42s",
         "  ✓ opportunities/curator    admitted 3                 $0.0576    0m 50s"]
+    screen(Progress("agents", "end", "risk/curator", mark="warning", text="stopped at its budget " + "x" * 120,
+                    cost="$0.0010"))  # a warning's long words widen its column as far as the width lets them
+    rows = [strip_escapes(line) for line in screen.frame() if "/curator" in line]
+    assert len(rows) == 4 and len({row.index("$0.") for row in rows}) == 1 and rows[-1].endswith("$0.0010    0m 0s")
+    assert all(len(row) < 100 for row in rows) and "stopped at its budget xxx" in rows[-1]
     alone = LiveProgress(printer(width=100), now=lambda: 0.0, ticking=False)
     alone(Progress("agents", "open", total=1))
     alone(Progress("agents", "end", "risk/curator", mark="warning", text="stopped at its budget", cost="$0.0010"))
     assert any("stopped at its budget" in strip_escapes(line) for line in alone.frame())
+
+
+@pytest.mark.parametrize(("width", "key"), [(40, "opportunities/chainguard-new-business-2026"),
+                                            (100, "things/" + "x" * 230)])
+def test_a_long_id_or_a_narrow_terminal_cuts_the_names_and_every_row_keeps_its_time(width: int, key: str) -> None:
+    clock = [0.0]
+    screen = LiveProgress(printer(width=width), now=lambda: clock[0], ticking=False)
+    screen(Progress("compile", "open", total=2))
+    for article in (key, "people/kathryn-fish"):
+        screen(Progress("compile", "start", article))
+        clock[0] += 65
+        screen(Progress("compile", "end", article, mark="done"))
+    rows = [strip_escapes(line) for line in screen.frame()][1:3]
+    assert rows[0].endswith("…    1m 5s") and rows[1].startswith("  ✓ people/kathryn-fish ")
+    assert all(len(row) < width for row in rows) and rows[0].index("1m 5s") == rows[1].index("1m 5s")
 
 
 def test_each_word_from_a_source_or_a_model_is_drawn_clean() -> None:

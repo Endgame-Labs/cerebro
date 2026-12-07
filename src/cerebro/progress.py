@@ -51,6 +51,7 @@ CHECKING = "Checking     "  # the live line of the sources checked, padded so wh
 MARKS = {"done": Mark.DONE, "failed": Mark.FAILED, "warning": Mark.WARNING, "skipped": Mark.QUIET, "ran": Mark.QUIET}
 NAME_CAP = 120  # a key or a line's words past this many characters are cut, with a note of how long they were
 THREAD = "    "  # what went wrong sits under its row's name, past its mark
+GAP = "    "  # between a row's columns
 THREAD_CAP = 3  # the most lines a row's thread shows, the rest counted in a line of their own
 
 
@@ -197,13 +198,14 @@ class LiveProgress:
             out.append(self.p.label(header) + (" " + self.p.dim(muted) if muted else ""))
             rows = [*done, *flying[:self.limit]]
             cells = [[shown(cell, NAME_CAP) for cell in [row.key, *self._cells(row)]] for row in rows]
-            # a warning's words run past the columns: the others keep theirs
-            sized = [c for row, c in zip(rows, cells, strict=True) if row.mark != "warning"]
-            columns = [max((visible_width(c[i]) for c in sized if i < len(c)), default=0)
+            took = [minutes((now if row.ended is None else row.ended) - row.started) for row in rows]
+            columns = [max((visible_width(c[i]) for c in cells if i < len(c)), default=0)
                        for i in range(max(map(len, cells)))]
-            columns[0] = max(visible_width(c[0]) for c in cells)
-            for row, row_cells in zip(rows, cells, strict=True):
-                out.append(self._row(row, row_cells, columns, now, width))
+            start = 3 + visible_width(self.p.mark(Mark.DONE))  # its indent, its mark and a space, as wide as `[ok]`
+            gaps = len(GAP) * sum(1 for n in columns if n)
+            columns = _narrowed(columns, width - 1 - start - gaps - max(map(visible_width, took)))
+            for row, row_cells, row_took in zip(rows, cells, took, strict=True):
+                out.append(self._row(row, row_cells, columns, row_took, now, width))
                 if row.ended is not None:
                     out += self._threads(row, width)
                 elif stage == "distill" and row.key == self.reading and stalled(now - self.moved):
@@ -279,16 +281,14 @@ class LiveProgress:
         room = max(width - 1 - len(THREAD), 1)
         return [THREAD + self.p.dim(piece) for piece in _words(shown(why, None), room, cut_long=True)]
 
-    def _row(self, row: _Row, cells: list[str], columns: list[int], now: float, width: int) -> str:
-        """A row in its block's columns: its name, its words, and how long it took, or work in flight its spinner and
-        its clock in the time column."""
+    def _row(self, row: _Row, cells: list[str], columns: list[int], took: str, now: float, width: int) -> str:
+        """A row in its block's columns, each cell cut to its column: its name, its words, and how long it took, or
+        work in flight its spinner and its clock in the time column."""
         mark = self._spin(now - row.started) if row.ended is None else self.p.mark(MARKS.get(row.mark, Mark.DONE))
-        cells = [*cells, *[""] * (len(columns) - len(cells))]
-        out = [_pad(cells[0], columns[0])]
-        out += [self.p.dim(_pad(cell, n)) if cell else " " * n for cell, n in zip(cells[1:], columns[1:], strict=True)
-                if n or cell]
-        took = minutes((now if row.ended is None else row.ended) - row.started)
-        return cut(f"  {mark} {'    '.join(out)}    {self.p.dim(took)}", width - 1)
+        cells = [_pad(cut(cell, n), n) for cell, n in zip([*cells, *[""] * (len(columns) - len(cells))], columns,
+                                                          strict=True) if n]
+        out = [cells[0], *(self.p.dim(cell) if cell.strip() else cell for cell in cells[1:])]
+        return cut(f"  {mark} {GAP.join(out)}{GAP}{self.p.dim(took)}", width - 1)
 
     def _complete(self, stage: str) -> int:
         return sum(1 for row in self.order if row.stage == stage) + self.fresh.get(stage, 0)
@@ -377,6 +377,15 @@ class LiveProgress:
         if not self._drawn:
             return ""
         return "\r\x1b[K" + "\x1b[A\x1b[K" * max(_climb(self._drawn, self._drawn_at, self.p.width()) - 1, 0)
+
+
+def _narrowed(columns: list[int], room: int) -> list[int]:
+    """columns narrowed, the widest first, so they fit in room, as far as each keeps two characters: a row's time
+    shows however long its name or its words."""
+    while sum(columns) > room and max(columns) > 2:
+        widest = max(columns)
+        columns = [min(n, widest - 1) for n in columns]
+    return columns
 
 
 def _about(line: str, key: str) -> str | None:
