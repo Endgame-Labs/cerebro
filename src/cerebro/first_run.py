@@ -807,6 +807,7 @@ def _discover(workspace: Cerebro, session: dict[str, Any], tell: Callable[[str],
                        if any(p.id not in before and may_answer(agent, p, named) for p in waiting)]
             session["answering"] = True
             _save(workspace, session)
+            _emit(workspace, "discover", "open", total=len(todo))
         if _round(workspace, session, todo, curators, width, pool, tell, ask_more, ANSWERING):
             return
     session.update(status="waiting", todo=None, pinned=None, answering=None)
@@ -1012,7 +1013,7 @@ def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Call
 
         took = sum((datetime.fromisoformat(run.ended_at) - datetime.fromisoformat(run.started_at)).total_seconds()
                    for run in result.runs if run.agent == agent.id and run.started_at and run.ended_at)
-        tell(f"{Mark.DONE.symbol(False)} {agent.id}  {words}  {cost}  {minutes(took)}")
+        tell(f"{Mark.DONE.symbol(False)} {'    '.join([agent.id, words, cost, minutes(took)])}")
 
 
 def _keep_left_out(workspace: Cerebro, state: dict[str, Any], agent: str, result: PassResult) -> None:

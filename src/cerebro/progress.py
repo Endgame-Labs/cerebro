@@ -51,6 +51,7 @@ CHECKING = "Checking     "  # the live line of the sources checked, padded so wh
 MARKS = {"done": Mark.DONE, "failed": Mark.FAILED, "warning": Mark.WARNING, "skipped": Mark.QUIET, "ran": Mark.QUIET}
 NAME_CAP = 120  # a key or a line's words past this many characters are cut, with a note of how long they were
 THREAD = "    "  # what went wrong sits under its row's name, past its mark
+GAP = "    "  # between a row's columns
 THREAD_CAP = 3  # the most lines a row's thread shows, the rest counted in a line of their own
 
 
@@ -65,7 +66,7 @@ class _Row:
     mark: str = ""
     text: str = ""
     why: str = ""
-    done: int = 0  # a distill pass's records done, of `total`, and the facts it gave so far, while it runs
+    done: int = 0  # a distill pass's records done, of `total`, its facts so far and how many it reads with text
     total: int = 0
     facts: str = ""
     notes: list[str] = field(default_factory=list)  # what the pass warned of its work, threaded under it at its end
@@ -73,7 +74,7 @@ class _Row:
 
 
 def elapsed(seconds: float) -> str:
-    """A row's time in whole seconds: 0s, 12s, 3m 12s or 1h 4m."""
+    """A time in whole seconds, as the footer reads it: 0s, 12s, 3m 12s or 1h 4m."""
     whole = int(max(seconds, 0.0))
     if whole < 60:
         return f"{whole}s"
@@ -83,7 +84,7 @@ def elapsed(seconds: float) -> str:
 
 
 def minutes(seconds: float) -> str:
-    """An agent's time in whole minutes and seconds, as the Agents block's column reads it: 0m 50s or 66m 40s."""
+    """A row's time in whole minutes and seconds, as every block's time column reads it: 0m 50s or 66m 40s."""
     whole = int(max(seconds, 0.0))
     return f"{whole // 60}m {whole % 60}s"
 
@@ -195,23 +196,19 @@ class LiveProgress:
             if out:
                 out.append("")
             out.append(self.p.label(header) + (" " + self.p.dim(muted) if muted else ""))
-            columns = None
-            if stage not in ("distill", "compile"):  # a warning's words run past the column: the others keep theirs
-                worded = [row for row in done if row.mark != "warning"]
-                columns = (max(visible_width(shown(row.key, NAME_CAP)) for row in [*done, *flying[:self.limit]]),
-                           max((visible_width(shown(row.text, NAME_CAP)) for row in worded), default=0),
-                           max((visible_width(row.cost) for row in done), default=0))
-            for row in done:
-                out.append(self._ended(row, width) if columns is None else self._agent(row, width, columns))
-                out += self._threads(row, width)
-            for row in flying[:self.limit]:
-                counts = (f"{self.p.dim(self._counts(row))}  " if row.total else "")
-                name = self._name(row, flying=True)
-                if columns is not None:  # its clock in the time column, under the ended rows' times
-                    name = "    ".join([_pad(name, columns[0]), *(" " * n for n in columns[1:] if n)]) + "  "
-                took = minutes(now - row.started) if columns is not None else elapsed(now - row.started)
-                out.append(cut(f"  {self._spin(now - row.started)} {name}  {counts}{self.p.dim(took)}", width - 1))
-                if stage == "distill" and row.key == self.reading and stalled(now - self.moved):
+            rows = [*done, *flying[:self.limit]]
+            cells = [[shown(cell, NAME_CAP) for cell in [row.key, *self._cells(row)]] for row in rows]
+            took = [minutes((now if row.ended is None else row.ended) - row.started) for row in rows]
+            columns = [max((visible_width(c[i]) for c in cells if i < len(c)), default=0)
+                       for i in range(max(map(len, cells)))]
+            start = 3 + visible_width(self.p.mark(Mark.DONE))  # its indent, its mark and a space, as wide as `[ok]`
+            gaps = len(GAP) * sum(1 for n in columns if n)
+            columns = _narrowed(columns, width - 1 - start - gaps - max(map(visible_width, took)))
+            for row, row_cells, row_took in zip(rows, cells, took, strict=True):
+                out.append(self._row(row, row_cells, columns, row_took, now, width))
+                if row.ended is not None:
+                    out += self._threads(row, width)
+                elif stage == "distill" and row.key == self.reading and stalled(now - self.moved):
                     said = f"stalled {elapsed(now - self.moved)} • {shown(self.heard, None)}"
                     out.append(cut(THREAD + self.p.dim(said), width - 1))
             if len(flying) > self.limit:
@@ -235,20 +232,21 @@ class LiveProgress:
     def _spin(self, took: float) -> str:
         return self.p.key(spinner(took))
 
-    def _name(self, row: _Row, flying: bool) -> str:
-        if row.stage == "compile" and not flying:  # an article's file name, then its path, which carries its collection
-            return f"{shown(row.key.rsplit('/', 1)[-1], NAME_CAP)}  {self.p.dim(shown(f'articles/{row.key}.md', None))}"
-        return shown(row.key, NAME_CAP)
-
-    def _counts(self, row: _Row) -> str:
-        """A distill pass's counts while it runs, in the words its row ends with: records done of those it reads,
-        then how many of those it reads with their text, and the facts it gave so far."""
-        return f"{thousands(row.done)} of {thousands(row.total)} records • {shown(row.facts, NAME_CAP)}"
+    def _cells(self, row: _Row) -> list[str]:
+        """A row's words after its name, a column each: a distill pass's records then its facts, as it runs and as
+        it ends, or what an agent did and spent. An article's row has none: what it says threads under it."""
+        if row.stage == "compile":
+            return []
+        if row.ended is None:
+            counted = f"{thousands(row.done)} of {thousands(row.total)} records"
+            return [counted, *row.facts.split(" • ")] if row.total else []
+        return [*row.text.split(" • "), row.cost]
 
     def _threads(self, row: _Row, width: int) -> list[str]:
         """A row's thread: why it failed, then what the pass warned of its work, as many as THREAD_CAP, then how many
         more there are."""
-        lines = [*([row.why] if row.why else []), *row.notes]
+        said = [row.text] if row.stage == "compile" and row.mark in ("skipped", "ran") else []
+        lines = [*([row.why] if row.why else []), *said, *row.notes]
         out = [piece for line in lines[:THREAD_CAP] for piece in self._thread(line, width)]
         if len(lines) > THREAD_CAP:
             out.append(THREAD + self.p.dim(f"and {len(lines) - THREAD_CAP} more"))
@@ -283,22 +281,14 @@ class LiveProgress:
         room = max(width - 1 - len(THREAD), 1)
         return [THREAD + self.p.dim(piece) for piece in _words(shown(why, None), room, cut_long=True)]
 
-    def _ended(self, row: _Row, width: int) -> str:
-        mark = self.p.mark(MARKS.get(row.mark, Mark.DONE))
-        text = shown(row.text, NAME_CAP)
-        said = (f"  {self.p.dim(text)}" if row.stage == "compile" and row.mark in ("skipped", "ran") else
-                f"  {self.p.dim(text)}" if text and row.stage != "compile" else "")
-        took = self.p.dim(elapsed((row.ended or row.started) - row.started))
-        return cut(f"  {mark} {self._name(row, flying=False)}{said}  {took}", width - 1)
-
-    def _agent(self, row: _Row, width: int, columns: tuple[int, int, int]) -> str:
-        """An agent's ended row in the block's columns: its name, what it did, what it spent and how long it took."""
-        mark = self.p.mark(MARKS.get(row.mark, Mark.DONE))
-        cells = [_pad(shown(row.key, NAME_CAP), columns[0])]
-        cells += [self.p.dim(_pad(shown(row.text, NAME_CAP), columns[1]))] if columns[1] or row.text else []
-        cells += [self.p.dim(_pad(row.cost, columns[2]))] if columns[2] else []
-        took = minutes((row.ended or row.started) - row.started)
-        return cut(f"  {mark} {'    '.join(cells)}    {self.p.dim(took)}", width - 1)
+    def _row(self, row: _Row, cells: list[str], columns: list[int], took: str, now: float, width: int) -> str:
+        """A row in its block's columns, each cell cut to its column: its name, its words, and how long it took, or
+        work in flight its spinner and its clock in the time column."""
+        mark = self._spin(now - row.started) if row.ended is None else self.p.mark(MARKS.get(row.mark, Mark.DONE))
+        cells = [_pad(cut(cell, n), n) for cell, n in zip([*cells, *[""] * (len(columns) - len(cells))], columns,
+                                                          strict=True) if n]
+        out = [cells[0], *(self.p.dim(cell) if cell.strip() else cell for cell in cells[1:])]
+        return cut(f"  {mark} {GAP.join(out)}{GAP}{self.p.dim(took)}", width - 1)
 
     def _complete(self, stage: str) -> int:
         return sum(1 for row in self.order if row.stage == stage) + self.fresh.get(stage, 0)
@@ -311,7 +301,7 @@ class LiveProgress:
                  f"{flying} in flight", elapsed(now - self.start)]
         lines, line = [], ""
         for part in parts:  # the footer fits the width, or breaks between its parts and then at a word
-            joined = f"{line} • {part}" if line else part
+            joined = f"{line}    {part}" if line else part
             if visible_width(joined) <= width - 1 or not line:
                 line = joined
                 continue
@@ -387,6 +377,15 @@ class LiveProgress:
         if not self._drawn:
             return ""
         return "\r\x1b[K" + "\x1b[A\x1b[K" * max(_climb(self._drawn, self._drawn_at, self.p.width()) - 1, 0)
+
+
+def _narrowed(columns: list[int], room: int) -> list[int]:
+    """columns narrowed, the widest first, so they fit in room, as far as each keeps two characters: a row's time
+    shows however long its name or its words."""
+    while sum(columns) > room and max(columns) > 2:
+        widest = max(columns)
+        columns = [min(n, widest - 1) for n in columns]
+    return columns
 
 
 def _about(line: str, key: str) -> str | None:

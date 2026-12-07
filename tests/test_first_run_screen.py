@@ -230,12 +230,12 @@ def test_a_distill_pass_under_way_counts_its_records_done_of_those_it_goes_throu
     screen(Progress("distill", "count", "parts", total=2, done=0, text="0 facts"))
     clock[0] = 25.0
     assert [strip_escapes(line) for line in screen.frame()] == [
-        "Distilling", "  ⠋ parts  0 of 2 records • 0 facts  15s", "", "0 of 2 complete • 1 in flight • 25s"]
+        "Distilling", "  ⠋ parts    0 of 2 records    0 facts    0m 15s", "", "0 of 2 complete    1 in flight    25s"]
     screen(Progress("distill", "count", "parts", total=2, done=1, text="3 facts"))
     clock[0] = 70.0
     screen(Progress("distill", "end", "parts", mark="done", text="2 records • 5 facts"))
     assert [strip_escapes(line) for line in screen.frame()] == [
-        "Distilling", "  ✓ parts  2 records • 5 facts  1m 0s", "", "1 of 2 complete • 0 in flight • 1m 10s"]
+        "Distilling", "  ✓ parts    2 records    5 facts    1m 0s", "", "1 of 2 complete    0 in flight    1m 10s"]
 
 
 def test_the_footer_counts_the_work_of_the_stage_since_it_opened() -> None:
@@ -250,7 +250,7 @@ def test_the_footer_counts_the_work_of_the_stage_since_it_opened() -> None:
     screen(Progress("agents", "end", "places/curator", mark="done", text="proposed 1"))
     screen(Progress("build", "end"))
     screen.settle()
-    assert screen_of(out.getvalue()).endswith("1 of 1 complete • 0 in flight • 0s")
+    assert screen_of(out.getvalue()).endswith("1 of 1 complete    0 in flight    0s")
 
 
 def test_a_failure_threads_under_its_row_wrapped_at_its_spaces_and_a_line_said_goes_under_the_groups() -> None:
@@ -263,13 +263,13 @@ def test_a_failure_threads_under_its_row_wrapped_at_its_spaces_and_a_line_said_g
     screen.say("took over the leases of pid 4242")
     assert [strip_escapes(line) for line in screen.frame()] == [
         "Compiling",
-        "  ✗ gamma  articles/parts/gamma.md  30s",
+        "  ✗ parts/gamma    0m 30s",
         "    parts/writer: TimeoutError: the",
         "    model gave no answer in 120s",
         "",
         "took over the leases of pid 4242",
         "",
-        "1 of 1 complete • 0 in flight • 30s"]
+        "1 of 1 complete    0 in flight    30s"]
 
 
 def test_a_region_under_lines_stands_apart_by_a_blank_line_and_leaves_one_after_its_last_frame() -> None:
@@ -280,7 +280,7 @@ def test_a_region_under_lines_stands_apart_by_a_blank_line_and_leaves_one_after_
     screen(Progress("compile", "end", "a/b", mark="done", text="articles/a/b.md"))
     screen.finish()
     drawn = strip_escapes(screen.p.out.getvalue())  # type: ignore[attr-defined]
-    assert drawn.startswith("\n") and drawn.endswith("1 of 1 complete • 0 in flight • 0s\n\n")
+    assert drawn.startswith("\n") and drawn.endswith("1 of 1 complete    0 in flight    0s\n\n")
 
 
 def test_the_build_is_the_passs_region_and_a_line_the_steps_show_is_not_said_again() -> None:
@@ -295,7 +295,7 @@ def test_the_build_is_the_passs_region_and_a_line_the_steps_show_is_not_said_aga
     screen(Progress("compile", "end", "parts/gamma", mark="done", text="articles/parts/gamma.md"))
     screen(Progress("build", "end"))
     assert screen_of(out.getvalue()).split("\n")[1:] == [
-        "", "Compiling", "  ✓ gamma  articles/parts/gamma.md  5s", "", "1 of 1 complete • 0 in flight • 5s"]
+        "", "Compiling", "  ✓ parts/gamma    0m 5s", "", "1 of 1 complete    0 in flight    5s"]
 
 
 # ---- the engine hands the events --------------------------------------------------------------------------------------
@@ -354,10 +354,10 @@ def test_the_passs_warnings_thread_under_their_rows_three_at_most_and_the_rest_a
     shown = screen.thread(lines)
     assert shown == {*lines[:3], lines[5]}  # past the cap, and of no row, it is said after the region
     frame = [strip_escapes(line) for line in screen.frame()]
-    assert frame[:9] == ["Compiling", "  ✓ gamma  articles/parts/gamma.md  0s",
+    assert frame[:9] == ["Compiling", "  ✓ parts/gamma    0m 0s",
                          "    Summary: dropped 0: it cites nothing", "    Summary: dropped 1: it cites nothing",
                          "    Summary: dropped 2: it cites nothing", "    and 2 more",
-                         "  ✗ delta  articles/parts/delta.md  0s", "    parts/writer: TimeoutError: no answer", ""]
+                         "  ✗ parts/delta    0m 0s", "    parts/writer: TimeoutError: no answer", ""]
 
 
 def test_a_pass_ends_on_a_terminal_with_a_table_and_says_only_what_its_region_did_not(

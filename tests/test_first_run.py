@@ -289,6 +289,7 @@ def test_yes_approves_every_proposed_row_then_reads_and_compiles_them(
     assert done.exit_code == 0, done.output
     out = done.output.splitlines()
     assert "    [x] Alder Works  things" in out and "approved  every proposed article, with --approve-suggested" in out
+    assert "[ok] things/curator    proposed 2    $0.0000    0m 0s" in out  # the drawn row's columns, unpadded
     assert "wrote     things/alder-works  articles/things/alder-works.md" in out
     assert "wrote     things/birch-yard  articles/things/birch-yard.md" in out
     assert out[-1] == "Compiled 2 articles. The next pass reads the rest: run cerebro serve."
@@ -897,6 +898,7 @@ def test_a_curator_answers_what_another_curator_proposed_for_its_collection_befo
         assert [e.why for e in events if e.kind == "start" and e.key == "things/curator"][-1] == ANSWERING  # as drawn
         assert [e.text for e in events if e.stage == "discover" and e.kind == "end" and e.key == "things/curator"] == [
             "proposed 1"] * 2  # each round's row
+        assert [e.total for e in events if e.stage == "discover" and e.kind == "open"] == [2, 1]  # each round opens
         # its answer shows what it resolves, and the row it resolves is no item of its own, nor counted
         left = run(workspace, choose=lambda pile: Choices(leave=[row.id for row in pile.rows()]))
         assert left is not None and left.after == [  # two proposals for one article, as the list counts it
