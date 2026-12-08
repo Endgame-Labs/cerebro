@@ -19,7 +19,13 @@ cerebro status --workspace ~/wikis/team-wiki
 | `cerebro upgrade` | Brings a workspace's agent files forward after you install a new release, backing it up first. `--dry-run` shows each file it would change. `--undo` puts the last upgrade back. |
 | `cerebro version` | Prints the installed version, and the latest release Cerebro knows of |
 
-Once a day, `cerebro status` and `cerebro serve` ask GitHub for the latest release, sending only Cerebro's version, and say when a newer one is out. Set `CEREBRO_NO_UPDATE_CHECK=1` to turn this off.
+Once a day, `cerebro status` and `cerebro serve` ask GitHub for the latest release, sending only Cerebro's version, and say when a newer one is out:
+
+```text
+notice     cerebro 0.1.12 is out, you have 0.1.11: install it with uv tool upgrade cerebro-core, then run cerebro upgrade
+```
+
+Set `CEREBRO_NO_UPDATE_CHECK=1` to turn this off.
 
 ## Sources
 

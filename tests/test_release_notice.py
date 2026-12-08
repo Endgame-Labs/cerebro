@@ -17,8 +17,8 @@ from cerebro import latest
 from cerebro.cli import main
 from cerebro.fakes import MemoryStore
 
-NOTICE = ("notice     cerebro 0.1.10 is out, you have 0.1.9: install it from "
-          "https://github.com/Endgame-Labs/cerebro/releases/latest, then run cerebro upgrade")
+NOTICE = ("notice     cerebro 0.1.10 is out, you have 0.1.9: install it with uv tool upgrade cerebro-core, "
+          "then run cerebro upgrade")
 
 
 @pytest.fixture

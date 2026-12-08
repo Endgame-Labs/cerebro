@@ -26,7 +26,6 @@ from .secrets import secrets_dir
 
 OFF = "CEREBRO_NO_UPDATE_CHECK"
 URL = "https://api.github.com/repos/Endgame-Labs/cerebro/releases/latest"
-PAGE = "https://github.com/Endgame-Labs/cerebro/releases/latest"
 DAY = 24 * 60 * 60
 TIMEOUT = 2.0
 VERSION = re.compile(r"[0-9]{1,6}(\.[0-9]{1,6}){1,3}")  # a release's version: N.N, N.N.N or N.N.N.N, in ASCII
@@ -100,7 +99,8 @@ def notice() -> str:
     found = known().get("version")
     if off() or not _newer(found, __version__):
         return ""
-    return f"cerebro {found} is out, you have {__version__}: install it from {PAGE}, then run cerebro upgrade"
+    return (f"cerebro {found} is out, you have {__version__}: install it with uv tool upgrade cerebro-core, "
+            "then run cerebro upgrade")
 
 
 def _newer(found: Any, have: str) -> bool:
