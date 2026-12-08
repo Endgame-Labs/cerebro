@@ -483,7 +483,7 @@ def _undone(root: Path) -> list[str]:
         _refuse_changed(root, manifest, "undone")
         if store.cursor() == manifest["cursor"]:  # as its backup: an undo a kill stopped put everything back already
             _refuse_held(root, store)
-            return _cleared(root, folder, manifest)
+            return _cleared(root, folder, manifest, store)
         token = _take(root, store, unchanged)  # no pass starts from here on
 
         def unchanged_then_put_back() -> None:
@@ -499,14 +499,14 @@ def _undone(root: Path) -> list[str]:
         except BaseException:
             _give_back(root, store, token)
             raise
+        return _cleared(root, folder, manifest, store)
     finally:
         store.close()
-    return _cleared(root, folder, manifest)
 
 
-def _cleared(root: Path, folder: Path, manifest: dict[str, Any]) -> list[str]:
+def _cleared(root: Path, folder: Path, manifest: dict[str, Any], store: Store) -> list[str]:
     """Remove the copies left to merge, then the backup, its manifest last, so a kill part way leaves an undo to finish,
-    and give what undo says."""
+    and give what undo says: what to do next only when this Cerebro does not run on the store undo put back."""
     shutil.rmtree(root / UPGRADE / manifest["to"], ignore_errors=True)
     for kept in folder.iterdir():
         if kept.name != "manifest.json":
@@ -516,10 +516,12 @@ def _cleared(root: Path, folder: Path, manifest: dict[str, Any]) -> list[str]:
     files = len(manifest["files"])
     said = [(f"undone    the upgrade{since} to {manifest['to']}: the store, the facts and {files} "
              f"file{'s' * (files != 1)} are as they were")]
+    if not behind_line(store, _ours()):
+        return said
     if not since:
         said.append("next      this workspace needs the Cerebro that made it: install that release again, or run "
                     "cerebro upgrade once more")
-    elif manifest["from"] != manifest["to"]:
+    else:
         said.append(f"next      this workspace needs Cerebro {manifest['from']} again: install it, or run cerebro "
                     "upgrade once more")
     return said

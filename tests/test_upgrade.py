@@ -63,7 +63,8 @@ def test_an_upgrade_refuses_while_serve_or_an_mcp_session_holds_the_workspace_or
         upgrade.upgrade(other)
 
 
-def test_the_upgrade_command_upgrades_and_refuses_dry_run_with_undo(tmp_path: Path) -> None:
+def test_the_upgrade_command_upgrades_undoes_with_no_next_step_on_a_store_it_runs_and_refuses_dry_run_with_undo(
+        tmp_path: Path) -> None:
     root = scaffold.init(tmp_path / "ws", environ={}).root
     with SQLiteStore(root / DEFAULT_PATH) as store:
         store.set_state(RELEASE, None)  # as a workspace an older Cerebro made
@@ -77,7 +78,8 @@ def test_the_upgrade_command_upgrades_and_refuses_dry_run_with_undo(tmp_path: Pa
                                  prog_name="cerebro")
     assert refused.exit_code == 1 and "--dry-run and --undo do not go together" in refused.output
     undone = CliRunner().invoke(main, ["upgrade", "--undo", "--workspace", str(root)], prog_name="cerebro")
-    assert undone.exit_code == 0 and "the store, the facts and 1 file are as they were" in undone.output
+    assert undone.exit_code == 0 and undone.output == (f"undone    the upgrade to {cerebro.__version__}: the store, the "
+                                                       "facts and 1 file are as they were\n")
 
 
 def test_what_the_upgrade_command_prints_is_masked_of_every_secret_the_workspace_keeps(tmp_path: Path) -> None:
@@ -401,7 +403,7 @@ def test_undo_puts_factoid_back_while_it_still_holds_every_lease(tmp_path: Path,
     assert held and all(held)
 
 
-def test_a_layout_step_runs_only_in_the_upgrade_and_undo_gives_the_old_build_its_store_back(
+def test_a_layout_step_runs_only_in_the_upgrade_and_undo_gives_the_old_build_its_store_back_and_says_it_needs_that_build(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "ws"
     _made_by(max(os.listdir(FIXTURES), key=release), root)
@@ -413,7 +415,8 @@ def test_a_layout_step_runs_only_in_the_upgrade_and_undo_gives_the_old_build_its
         _opens(root)
     assert "store     add a column and a table" in upgrade.upgrade(root)
     _opens(root).close()
-    upgrade.undo(root)
+    assert upgrade.undo(root)[1:] == [("next      this workspace needs the Cerebro that made it: install that release "
+                                       "again, or run cerebro upgrade once more")]
     assert _held(root) == before
     monkeypatch.setattr(store_module, "SCHEMA_VERSION", 5)  # the build before, which opens it as it was
     monkeypatch.setattr(store_module, "LAYOUT_STEPS", {})
