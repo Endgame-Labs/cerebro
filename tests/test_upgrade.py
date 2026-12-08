@@ -567,14 +567,15 @@ def test_an_untouched_file_saved_with_other_line_endings_is_replaced_and_each_ed
     assert "replaced  AGENTS.md: unchanged by you" in lines
 
 
-def test_an_upgrade_of_a_store_that_cannot_back_itself_up_leaves_nothing(tmp_path: Path,
-                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_upgrade_or_its_dry_run_of_a_store_that_cannot_back_itself_up_refuses_alike_and_leaves_nothing(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = scaffold.init(tmp_path / "ws", environ={}).root
     with SQLiteStore(root / DEFAULT_PATH) as store:
         store.set_state(RELEASE, None)  # as a workspace an older Cerebro made
     monkeypatch.setattr(SQLiteStore, "backup", store_module.Store.backup)
-    with pytest.raises(NotImplementedError, match="cannot back itself up, so cerebro upgrade changed nothing"):
-        upgrade.upgrade(root)
+    for dry_run in (True, False):
+        with pytest.raises(NotImplementedError, match="cannot back itself up, so cerebro upgrade changed nothing"):
+            upgrade.upgrade(root, dry_run=dry_run)
     assert not list((root / upgrade.BACKUPS).glob("*"))
     with SQLiteStore(root / DEFAULT_PATH) as store:
         assert store.state(RELEASE) is None

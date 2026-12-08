@@ -367,6 +367,8 @@ def _upgraded(root: Path, dry_run: bool, now: Callable[[], datetime]) -> list[st
             return None
         folder = folder or root / BACKUPS / f"{plan.since}-{now():%Y%m%d-%H%M%S}"
         if dry_run:
+            if type(store).backup is Store.backup:  # refused with the line the upgrade itself gives
+                store.backup(folder.name)
             said.extend([f"backup    {folder.relative_to(root)}/", *_detail(plan, _notices(root, plan)),
                          "dry run   nothing was changed: run cerebro upgrade to make these changes"])
             return None
