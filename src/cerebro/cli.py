@@ -748,7 +748,10 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
         printer.header("cerebro init", "" if new else shown(str(target), None))
     if new:
         names = scaffold.templates()
-        got = screen.menu(guided.template_menu(names))
+        try:
+            got = screen.menu(guided.template_menu(names))
+        except KeyboardInterrupt:  # Ctrl-C leaves at once, as at every line of the walk
+            raise click.exceptions.Exit(INTERRUPTED) from None
         if got is None:
             _echo("Nothing written.")
             return
@@ -796,9 +799,10 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
         ctx.invoke(serve, root=target, once=True, port=None, host=None, allowed=(), under_init=True)
 
     apart = getattr(screen, "alt", None) if drawn else None  # the walk's one screen apart, the lobby's too
-    _, then = guided.Walk(target, screen, open_workspace, lobby=lambda: _lobby(target, printer, False, apart),
-                          first_run=first, home=_client_home(), command=_own_command(), environ=_client_environ(),
-                          run_tool=_claude(), prove=_prove_on(target), mark=printer.mark, new=new, checks=checks).all()
+    walk = guided.Walk(target, screen, open_workspace, lobby=lambda: _lobby(target, printer, False, apart),
+                       first_run=first, home=_client_home(), command=_own_command(), environ=_client_environ(),
+                       run_tool=_claude(), prove=_prove_on(target), mark=printer.mark, new=new, checks=checks)
+    _, then = walk.all()
     if ran:  # the first run ended the command with its own last line
         return
     for line in checks:  # what still waits, as the command's last line says it
@@ -807,7 +811,14 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
         printer.next(then)
     if drawn:  # set apart from the summaries above it
         click.echo("", err=True)
-    click.echo(printer.last_line(), err=True)
+    if walk.left:  # what init wrote stays, and the walk is not done
+        from .output import Mark, accent_commands
+
+        for line in checks:
+            click.echo(f"{printer.mark(Mark.WARNING)} Check: {accent_commands(printer.key, line)}", err=True)
+        click.echo(accent_commands(printer.key, "Setup stopped. Run cerebro init again to finish."), err=True)
+    else:
+        click.echo(printer.last_line(), err=True)
 
 
 def _public_mail(email: str, org: str, domains: Sequence[str]) -> str:
@@ -1624,7 +1635,7 @@ def review_command(root: Path | None, accept: tuple[str, ...], reject: tuple[str
 
         printer = _drawing(bool(click.get_current_context().meta.get(PLAIN)))
         if printer is not None and _review_screen(workspace, printer):
-            _print_set_aside(workspace.masked(first_run.set_aside(workspace)))  # as the review left its list
+            _print_set_aside(workspace.masked(first_run.set_aside(workspace)))
             return
         walked = reviewing.walk(workspace, YOU, ask=ask if _asking() else None, say=_echo)
         held = reviewing.held_lines(workspace)
@@ -3192,15 +3203,21 @@ def _lobby(root: Path | None, printer: Any, end: bool = True, apart: Any = None)
 def _lobby_rows(root: Path | None, printer: Any, apart: Any, status: list[str], failed: dict[str, str], at: int,
                 opened: str) -> bool:
     """The lobby's menu on its screen apart, until Escape or Done, each row opened in turn. True for Done."""
-    from .connect import ConnectBack, ConnectLater
+    from .connect import ConnectBack, ConnectLater, places
     from .connect_screen import lobby
     from .output import Mark
 
+    rows: list[Any] = []
     while True:
-        rows = [p for p in _rows(root, failed) if p.viewed]  # the lobby shows only what connect has a view for
-        at = next((i for i, p in enumerate(rows) if p.name == opened), at)  # the cursor stays on the row opened
-        apart.take()
-        got = lobby(rows, printer, at, status)
+        with open_workspace(root) as workspace:
+
+            def read() -> list[Any]:  # each draw reads where each source stands now, as one kept from elsewhere
+                rows[:] = [p for p in places(workspace, failed) if p.viewed]  # those connect has a view for
+                return rows
+
+            at = next((i for i, p in enumerate(read()) if p.name == opened), at)  # the cursor stays on the row opened
+            apart.take()
+            got = lobby(read, printer, at, status)
         if got is None or got >= len(rows):
             return got is not None
         at, place = got, rows[got]

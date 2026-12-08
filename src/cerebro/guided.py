@@ -730,6 +730,7 @@ class Walk:
     new: bool = False
     checks: list[str] = field(default_factory=list)
     next: str = ""
+    left: bool = field(default=False, init=False)  # Escape on the first step left the walk
 
     def all(self) -> tuple[list[str], str]:
         """Every step in turn, those that draw on one screen apart, then what still waits and what to run next. Done
@@ -754,6 +755,7 @@ class Walk:
                 if 0 <= at and way < 0:
                     del held[starts[at][0]:], self.checks[starts[at][1]:]
         if at < 0:
+            self.left = True
             return self.checks, self.next
         self.run()
         return self.checks, self.next
