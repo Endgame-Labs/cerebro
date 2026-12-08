@@ -119,7 +119,8 @@ def make(release: str, ref: str) -> None:
         root = Path(folder) / "ws"
         _run(ref, "cerebro", "init", str(root), "--template", "gtm", "--no-cap", "--timezone", "UTC", env=env)
         for name, text in NOTES.items():  # dated today, so each falls in its source's window
-            (root / "local" / name).write_text(f"---\ndate: {date.today()}\n---\n{text}", encoding="utf-8")
+            (root / "local" / name).write_text("\n".join(["---", f"date: {date.today()}", "---", text]),
+                                               encoding="utf-8")
         with (root / "settings.yaml").open("a", encoding="utf-8") as settings:
             settings.write("collections:\n  calls: { description: The calls we took }\n")
         _run(ref, "python", "-I", __file__, "--inside", str(root), env=env)

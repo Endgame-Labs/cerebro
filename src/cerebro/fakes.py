@@ -269,7 +269,7 @@ class MemoryStore(Store):
     @contextmanager
     def exclusive(self) -> Iterator[None]:
         with self._exclusive:
-            kept = deepcopy(self._held())
+            kept = {k: deepcopy(v) for k, v in self._held().items()}
             try:
                 yield
             except BaseException:
