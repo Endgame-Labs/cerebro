@@ -133,13 +133,15 @@ def test_a_workspace_the_newest_release_made_runs_on_this_one_with_no_upgrade_an
 def test_a_workspace_an_older_release_made_upgrades_and_undoes_byte_for_byte(made: str, tmp_path: Path) -> None:
     root = tmp_path / "ws"
     _made_by(made, root)
+    tighten([root / ".cerebro"], root)  # as the fixture's first open would
     before, counts = _held(root), _counts(root)
     edited = (root / EDITED).read_bytes()
     upgrade.upgrade(root, dry_run=True)
     assert _held(root) == before and not (root / upgrade.BACKUPS).exists()
     lines = upgrade.upgrade(root)
+    assert tighten([root / ".cerebro"], root) == []
     _opens(root).close()
-    assert _counts(root) == counts and tighten([root / ".cerebro"], root) == []
+    assert _counts(root) == counts
     assert f"notices   settings.yaml, {EDITED}: cerebro status says what to change in each" in lines
     template = {path: text.read_text() for path, text in scaffold._bundled_files("gtm").items()}
     assert {path for path, text in template.items() if (root / path).read_text() != text} == {EDITED}
@@ -155,7 +157,7 @@ def test_a_workspace_an_older_release_made_upgrades_and_undoes_byte_for_byte(mad
     shutil.rmtree(copies, ignore_errors=True)  # as a person does once their coding agent merged
     assert upgrade.upgrade(root) == [current]
     upgrade.undo(root)
-    assert _held(root) == before
+    assert _held(root) == before and tighten([root / ".cerebro"], root) == []
     with pytest.raises(UpgradeError, match="there is no upgrade to undo"):
         upgrade.undo(root)
 

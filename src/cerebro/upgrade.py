@@ -32,7 +32,7 @@ from typing import Any
 from .clock import system_clock
 from .errors import CerebroError
 from .facts import STATE as FACTOID
-from .private import make_file, make_folder, write_file
+from .private import make_file, make_folder, owner_only, write_file
 from .project import load, read_settings
 from .runner import LEASE, SERVING, _gone, _held_by, _Reader
 from .scaffold import TEMPLATES, _bundled_files, _rewrite, templates
@@ -287,8 +287,9 @@ def _factoid_back(root: Path, folder: Path, manifest: dict[str, Any]) -> None:
     that fails leaves every file as it was."""
     staged: list[Path] = []
     try:
-        for name in manifest["factoid"]:
-            staged.append(_staged(folder / "factoid" / name, root / FACTOID / name))
+        with owner_only():  # as Factoid made them, the owner's alone
+            for name in manifest["factoid"]:
+                staged.append(_staged(folder / "factoid" / name, root / FACTOID / name))
     except BaseException:
         for partial in staged:
             partial.unlink(missing_ok=True)
@@ -372,7 +373,8 @@ def upgrade(root: Path, *, dry_run: bool = False, now: Callable[[], datetime] = 
             for change in plan.files:
                 _write(root / change.path, change.text)
             for path, text in plan.copies.items():
-                _write(root / path, text)
+                make_folder((root / path).parent)
+                write_file(root / path, text)
             store.set_state(RELEASE, _ours())
             _kept(folder, {**manifest, "done": True})
         finally:
