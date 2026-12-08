@@ -66,7 +66,7 @@ class Plan:
     copies: dict[str, str] = field(default_factory=dict)  # by path, this release's copies for a merge: never undone
     listed: list[str] = field(default_factory=list)  # what is left for the person, said and not done
     record: bool = False
-    guessed: bool = False  # whether `since` is the release the files say, the store recording none
+    guessed: bool = False  # whether the store records no release, so each changed file has the nearest past base
 
 
 def fingerprint(path: Path) -> str | None:
@@ -111,41 +111,53 @@ def _template_texts() -> dict[str, dict[str, str]]:
 
 
 def _templates(root: Path, held: str | None, plan: Plan) -> None:
-    """Add to `plan` the release whose templates the workspace's files are, the changes that bring each file a person
-    never changed to this release's, and the lines and copies for each file a person changed that this release
-    changed too. That release is the one the store records, else the newest of those most of its files are."""
+    """Add to `plan` the changes that bring each template file a person never changed to this release's, and the
+    lines and copies for each file a person changed that this release changed too. A changed file is set beside the
+    text it came from: the one the release the store records laid down, else the past text nearest to it, the older
+    on a tie, so a change this release made is listed rather than missed."""
     history = json.loads((TEMPLATES / "history.json").read_text(encoding="utf-8"))
     texts, releases, new = history["texts"], history["releases"], _template_texts()
-    evened = {sha: _even(text) for sha, text in texts.items()}
-    known: dict[str, set[str]] = {}  # every evened fingerprint each path had in a release
-    for files in [{p: _even(text) for p, text in f.items()} for f in new.values()] + \
-            [{p: evened[sha] for p, sha in f.items()} for kept in releases.values() for f in kept.values()]:
-        for path, sha in files.items():
-            known.setdefault(path, set()).add(sha)
-    have = {path: _even((root / path).read_text(encoding="utf-8")) if (root / path).is_file() else None
-            for path in known}
-    used = [name for name in new if name == "base" or any(have[path] in known[path] for path in new[name])]
-    scores = {name: sum(have.get(path) == evened[sha] for t in used for path, sha in kept.get(t, {}).items())
-              for name, kept in releases.items()}
-    since = held if held in releases else max(scores, key=lambda n: (scores[n], release(n) or ()), default=None)
-    if since is None or scores.get(since, 1) == 0:
-        return
-    plan.since, plan.guessed = since, held is None
+    order = sorted(releases, key=lambda name: release(name) or ())
+    past: dict[str, list[tuple[str, str]]] = {}  # each path's text in each release, the oldest first
+    for name in order:
+        for files in releases[name].values():
+            for path, sha in files.items():
+                past.setdefault(path, []).append((name, texts[sha]))
+    known = {path: {_even(text) for _, text in kept} for path, kept in past.items()}  # every text a release wrote
+    if held in releases:
+        past = {path: [(held, text) for name, text in kept if name == held] for path, kept in past.items()}
+    for files in new.values():
+        for path, text in files.items():
+            known.setdefault(path, set()).add(_even(text))
+    have = {path: (root / path).read_text(encoding="utf-8") if (root / path).is_file() else None for path in known}
+    used = [name for name in new if name == "base" or any(have[path] is not None and _even(have[path]) in known[path]
+                                                         for path in new[name])]
+    plan.guessed = held is None
     for name in used:
-        old = {path: texts[sha] for path, sha in releases[since].get(name, {}).items()}
-        for path in sorted(set(old) | set(new[name])):
-            before, after = old.get(path), new[name].get(path)
-            if have[path] == (after and _even(after)) or (have[path] is None and (after is None or before is not None)):
-                continue  # current, or a file the person removed
-            if have[path] is None or have[path] in known[path]:
-                said = "added, new in this release" if have[path] is None else \
-                    "removed, as this release has no such file" if after is None else "replaced with this release's"
-                plan.files.append(Change(path, after, f"template  {path}: {said}, since you had not changed it"))
-            elif after != before:
-                plan.listed += _edited(path, since, before, after, old, new[name], plan.copies)
+        for path in sorted(set(new[name]) | {p for kept in releases.values() for p in kept.get(name, {})}):
+            mine, after = have[path], new[name].get(path)
+            if mine is not None and _even(mine) == (after and _even(after)):
+                continue
+            if mine is None or _even(mine) in known[path]:
+                if mine is not None or (after is not None and not past.get(path)):  # else a file the person removed
+                    said = "added, new in this release" if mine is None else \
+                        "removed, as this release has no such file" if after is None else "replaced with this release's"
+                    plan.files.append(Change(path, after, f"template  {path}: {said}, since you had not changed it"))
+                continue
+            base, before = min(past.get(path, []), key=lambda kept: _apart(kept[1], mine), default=(None, None))
+            if after != before:
+                old = {p: texts[sha] for p, sha in releases[base].get(name, {}).items()} if base else {}
+                plan.listed += _edited(path, base or "none", before, after, old, new[name], plan.copies)
     if plan.listed:
         plan.listed.append("merge     your coding agent can merge each new copy into your file and keep your changes: "
                            "AGENTS.md says how")
+
+
+def _apart(text: str, other: str) -> int:
+    """How many lines differ between two texts, their line endings and trailing blanks evened out."""
+    lines = [[line.rstrip() for line in t.replace("\r\n", "\n").rstrip().split("\n")] for t in (text, other)]
+    return sum(max(i2 - i1, j2 - j1) for tag, i1, i2, j1, j2 in
+               difflib.SequenceMatcher(None, *lines, autojunk=False).get_opcodes() if tag != "equal")
 
 
 def _edited(path: str, since: str, before: str | None, after: str | None, old: dict[str, str], new: dict[str, str],
@@ -185,8 +197,8 @@ def _retired(root: Path, taken: set[str]) -> list[Change]:
 def _said(plan: Plan, folder: Path) -> list[str]:
     lines = [f"backup    {folder}/"]
     if plan.guessed:
-        lines.append(f"from      the store records no release, and its files are {plan.since}'s, so it upgrades from "
-                     f"{plan.since}")
+        lines.append("from      the store records no release, so each file you changed is set beside the past "
+                     "release's text nearest to it, the older one on a tie")
     lines += [f"store     {line}" for line in plan.layout]
     lines += [f"data      {line}" for _, line, _ in plan.data]
     lines += [change.line for change in plan.files] + plan.listed
@@ -246,7 +258,8 @@ def upgrade(root: Path, *, dry_run: bool = False, now: Callable[[], datetime] = 
             raise UpgradeError(f"the store ({type(store).__name__}) has no backup and restore, so cerebro upgrade "
                                "changes nothing: give its class both, as the Store contract asks")
         folder = folder or root / BACKUPS / f"{plan.since}-{now():%Y%m%d-%H%M%S}"
-        done = f"upgraded  from {plan.since} to {_ours()}" if plan.since != _ours() else f"upgraded  to {_ours()}"
+        done = f"upgraded  from {plan.since} to {_ours()}" if release(plan.since) and plan.since != _ours() \
+            else f"upgraded  to {_ours()}"
         lines = _said(plan, folder.relative_to(root))
         if dry_run:
             return [*lines, "dry run   nothing was changed: run cerebro upgrade to make these changes"]

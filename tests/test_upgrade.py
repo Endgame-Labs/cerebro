@@ -189,7 +189,7 @@ def test_a_workspace_an_older_release_made_upgrades_and_undoes_byte_for_byte(mad
     said = upgrade.upgrade(root, dry_run=True)
     assert _held(root) == before and not (root / upgrade.BACKUPS).exists()
     lines = upgrade.upgrade(root)
-    assert lines[1:-2] == said[1:-1] and lines[1].startswith("from      the store records no release, and its files are")
+    assert lines[1:-2] == said[1:-1] and lines[1].startswith("from      the store records no release, so each file you changed")
     _opens(root)
     assert _counts(root) == counts and load(root).notices == [] and tighten([root / ".cerebro"], root) == []
     template = {path: text.read_text() for path, text in scaffold._bundled_files("gtm").items()}
@@ -261,15 +261,19 @@ def test_an_upgrade_a_kill_stopped_is_finished_or_undone_from_its_first_backup(t
     assert _held(root) == before
 
 
-def test_an_untouched_file_saved_with_other_line_endings_is_replaced_and_a_tie_goes_to_the_newest_release(
+def test_an_untouched_file_saved_with_other_line_endings_is_replaced_and_each_edited_one_the_release_changed_is_listed(
         tmp_path: Path) -> None:
     root = tmp_path / "ws"
     _made_by(max(os.listdir(FIXTURES), key=release), root)
+    history = json.loads((scaffold.TEMPLATES / "history.json").read_text())
+    for files in history["releases"]["0.1.9"].values():  # a workspace 0.1.9 made, whose store records no release
+        for path, sha in files.items():
+            (root / path).write_text(history["texts"][sha])
     guide = root / "AGENTS.md"
     guide.write_bytes(guide.read_bytes().replace(b"\n", b"\r\n") + b"\r\n\r\n")
-    for path in ("agents/digests/index.md", "agents/knowledge/article.md"):  # the files 0.1.10 changed, edited
+    changed = ("agents/calls/curator.md", "agents/digests/index.md", "agents/knowledge/article.md")  # by 0.1.10
+    for path in changed:
         (root / path).write_text((root / path).read_text() + "Mine.\n")
-    lines = upgrade.upgrade(root)
-    assert f"from      the store records no release, and its files are {max(os.listdir(FIXTURES), key=release)}'s, " \
-           f"so it upgrades from {max(os.listdir(FIXTURES), key=release)}" in lines
+    lines = upgrade.upgrade(root, dry_run=True)
+    assert [path for path in changed if any(line.startswith(f"edited    {path}: ") for line in lines)] == list(changed)
     assert "template  AGENTS.md: replaced with this release's, since you had not changed it" in lines

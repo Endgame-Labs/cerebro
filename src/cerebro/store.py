@@ -522,12 +522,11 @@ class Store:
     def data_version(self) -> str | None:
         """The release of Cerebro whose data the store holds, as `record_version` last kept it, or None when none was
         kept, as in a store an older Cerebro made."""
-        raise NotImplementedError(f"the store class {type(self).__name__} was written for an older Cerebro: it does "
-                                  "not say which Cerebro's data it holds. Update the class, then try again")
+        raise _older_class(self, "data_version")
 
     def record_version(self, version: str) -> None:
         """Keep `version` as the release of Cerebro whose data the store holds, in place of the one kept before."""
-        raise NotImplementedError
+        raise _older_class(self, "record_version")
 
     def layout_steps(self) -> list[str]:
         """A line for each step of the store's own layout, its tables, columns and indexes, that `migrate_layout`
@@ -545,6 +544,12 @@ class Store:
     def restore(self, folder: Path) -> None:
         """Put the store back as `backup` copied it into `folder`, in place of everything it holds now."""
         raise NotImplementedError
+
+
+def _older_class(store: Store, method: str) -> NotImplementedError:
+    """The refusal of a store class written before every store said which Cerebro's data it holds."""
+    return NotImplementedError(f"the store class {type(store).__name__} was written for an older Cerebro: it lacks "
+                               f"{method}, which every store has now. Update the class, then try again")
 
 
 def update_state(store: Store, key: str, change: Callable[[Any], Any]) -> Any:

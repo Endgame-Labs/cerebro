@@ -29,6 +29,7 @@ from cerebro.store import (
     behind_line,
     open_store,
 )
+from cerebro.trust import trust
 
 YOU = Caller("you", "person")
 T1 = "2026-11-01T09:00:00Z"
@@ -242,9 +243,11 @@ class Behind(MemoryStore):
     record_version = Store.record_version
 
 
-def test_a_store_class_written_for_an_older_cerebro_is_refused_by_name_as_the_workspace_opens() -> None:
-    with pytest.raises(NotImplementedError, match="^the store class Behind was written for an older Cerebro"):
-        behind_line(Behind(), "0.1.11")
+def test_trusting_a_workspace_whose_store_class_was_written_for_an_older_cerebro_names_the_class(tmp_path: Path) -> None:
+    (tmp_path / "settings.yaml").write_text(f"store:\n  class: {__name__}:Behind\n")
+    with pytest.raises(NotImplementedError, match="^the store class Behind was written for an older Cerebro: it lacks "
+                                                  "record_version, which every store has now"):
+        trust(tmp_path)
 
 
 def test_a_workspace_plugs_in_its_own_store_by_naming_its_class(tmp_path: Path) -> None:
