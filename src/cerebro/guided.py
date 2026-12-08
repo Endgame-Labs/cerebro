@@ -786,8 +786,8 @@ class Walk:
         drawn = self._drawn()  # where the walk draws, the workspace's summary says it: no line of its own
         say = (lambda line: None) if drawn else self.screen.say
         if not name:
-            say("you       profile.md has no name: fill it in")
-            self.checks.append("profile.md has no name: fill it in")
+            say("you       profile.md name field is empty")
+            self.checks.append("profile.md `name` field is empty")  # each check's code between backticks
         if emails:
             if name:
                 say(f"you       {shown(name, CAP)} <{shown(emails[0], CAP)}>, in profile.md")

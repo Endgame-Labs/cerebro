@@ -514,7 +514,7 @@ def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the
     assert [prompt for prompt, _, _ in screen.asked] == ["Your work email [Enter to skip]", "Fireworks API key",
                                                          "Typesafe API key", guided.PREVIEW]
     assert front(root / "profile.md")["identity"] == {"email": ["Rowan@quillmoor.example"]}
-    assert "you       profile.md has no name: fill it in" in screen.said
+    assert "you       profile.md name field is empty" in screen.said
     assert "domains   none in workspace.md: people at your own domains count as your side once its identity: " \
            "domains: lists them" in screen.said
     chosen = read_models(yaml.safe_load((root / "settings.yaml").read_text()))["compilation"]
@@ -532,7 +532,7 @@ def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the
     assert screen.read_lines and screen.read_lines[0][0] == "1. Run this command in a terminal"
     assert ran == ["lobby", "first run of 7 days"]
     # the stand-in first run writes nothing, as Done after discovery does, so serve --once comes back to it
-    assert checks == ["profile.md has no name: fill it in"] and then == "cerebro serve --once"
+    assert checks == ["profile.md `name` field is empty"] and then == "cerebro serve --once"
 
 
 def test_escape_on_the_first_screen_leaves_the_walk_and_input_that_ends_writes_nothing_and_the_first_run_waits(
@@ -540,7 +540,7 @@ def test_escape_on_the_first_screen_leaves_the_walk_and_input_that_ends_writes_n
     root, home = new(tmp_path), tmp_path / "home"
     files = {name: (root / name).read_bytes() for name in ("settings.yaml", "workspace.md")}
     w, screen, ran = walk(root, home, ["", None])  # no email, then Escape on Model provider
-    assert w.all() == (["profile.md has no name: fill it in"], "") and ran == []
+    assert w.all() == (["profile.md `name` field is empty"], "") and ran == []
     assert [head[0] for head, _ in screen.menus] == ["Model provider"] and not screen.asked[1:]
     w, screen, ran = walk(root, home, [])
     checks, then = w.all()
@@ -958,7 +958,7 @@ def test_ctrl_c_at_inits_first_menu_ends_it_with_130_no_aborted_and_writes_nothi
 
 def test_escape_on_model_provider_keeps_the_new_workspace_and_says_setup_stopped_not_done(
         tmp_path: Path, drawing: Script, monkeypatch: pytest.MonkeyPatch) -> None:
-    from cerebro.output import Printer, strip_escapes
+    from cerebro.output import Mark, Printer, strip_escapes
 
     styled = Printer(terminal=lambda stream: True, getenv={"COLORTERM": "truecolor"}.get)
     for name, printer in [("plain", Printer(plain=True)), ("styled", styled)]:
@@ -967,13 +967,13 @@ def test_escape_on_model_provider_keeps_the_new_workspace_and_says_setup_stopped
         got = CliRunner().invoke(cli.main, ["init", str(tmp_path / name)], color=True)
         assert got.exit_code == 0 and (tmp_path / name / "settings.yaml").is_file(), got.output
         assert "Done" not in strip_escapes(got.output)
-        assert got.output.rstrip("\n").splitlines()[-1] == \
-            f"Setup stopped. Run {printer.key('cerebro init')} again to finish."
-    root = scaffold.init(tmp_path / "again", timezone="UTC", environ={}).root
-    drawing.answers = ["", None]  # run again: no email, then Escape on Model provider
-    again = CliRunner().invoke(cli.main, ["init", str(root)])
-    assert strip_escapes(again.output).splitlines()[-2:] == ["! Check: profile.md has no name: fill it in",
-                                                             "Setup stopped. Run cerebro init again to finish."]
+        stopped = f"Setup stopped. Run {printer.key('cerebro init')} again to finish."
+        assert got.output.rstrip("\n").splitlines()[-1] == stopped
+        root = scaffold.init(tmp_path / f"{name}-again", timezone="UTC", environ={}).root
+        drawing.answers = ["", None]  # run again: no name or email, then Escape on Model provider
+        again = CliRunner().invoke(cli.main, ["init", str(root)], color=True)
+        assert again.output.rstrip("\n").splitlines()[-2:] == [
+            f"{printer.mark(Mark.WARNING)} Check: profile.md {printer.accent('name')} field is empty", stopped]
 
 
 @pytest.mark.untrusted
