@@ -214,7 +214,7 @@ def test_a_workspace_an_older_release_made_upgrades_and_undoes_byte_for_byte(mad
     assert (root / EDITED).read_bytes() == edited
     copies = root / upgrade.UPGRADE / cerebro.__version__
     newest = made == max(os.listdir(FIXTURES), key=release)  # the newest left it as this release has it
-    merge = f"merge     {EDITED}: ask your coding agent to merge .cerebro/upgrade/{cerebro.__version__}/new/ into them"
+    merge = f"merge     {EDITED}: ask your coding agent to merge .cerebro/upgrade/{cerebro.__version__}/new/ into it"
     assert [line.split(", as AGENTS.md")[0] for line in lines if line.startswith("merge")] == ([] if newest else [merge])
     assert newest or (copies / "new" / EDITED).read_text() == template[EDITED]
     current = f"current   this workspace holds Cerebro {cerebro.__version__}'s data already: nothing to upgrade"
@@ -581,6 +581,9 @@ def test_an_untouched_file_saved_with_other_line_endings_is_replaced_and_each_ed
     lines = upgrade.upgrade(root, dry_run=True)
     assert [path for path in changed if any(line.startswith(f"edited    {path}: ") for line in lines)] == list(changed)
     assert "replaced  AGENTS.md: unchanged by you" in lines
+    merge = (f"merge     {', '.join(changed)}: ask your coding agent to merge .cerebro/upgrade/{cerebro.__version__}"
+             "/new/ into them, as AGENTS.md says")
+    assert [line for line in upgrade.upgrade(root) if line.startswith("merge")] == [merge]
 
 
 def test_an_upgrade_or_its_dry_run_of_a_store_that_cannot_back_itself_up_refuses_alike_and_leaves_nothing(

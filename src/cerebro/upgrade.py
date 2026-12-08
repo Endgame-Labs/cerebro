@@ -242,7 +242,7 @@ def _summary(plan: Plan, notices: list[str]) -> list[str]:
         lines.append(f"notices   {', '.join(files)}: cerebro status says what to change in each")
     if plan.merge:
         lines.append(f"merge     {', '.join(plan.merge)}: ask your coding agent to merge {UPGRADE}/{_ours()}/new/ "
-                     "into them, as AGENTS.md says")
+                     f"into {'it' if len(plan.merge) == 1 else 'them'}, as AGENTS.md says")
     return lines
 
 
