@@ -4594,7 +4594,7 @@ def mcp(root: Path | None) -> None:
                     again = opened.enter_context(open_workspace(root))
                 except BlockingIOError as error:
                     raise Refusal(str(error)) from None
-                except REFUSALS as error:
+                except Exception as error:  # noqa: BLE001 - one that fails in a store's or a source's own code too
                     raise Refusal(_refusal(error, root).format_message()) from None
                 opened.enter_context(held_open(again))
                 return server(again)

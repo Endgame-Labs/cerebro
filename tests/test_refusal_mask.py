@@ -5,16 +5,18 @@ of one."""
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import click
 import pytest
 from click.testing import CliRunner
 
-from cerebro import Cerebro, cli
+from cerebro import Cerebro, cli, mcp
 from cerebro import review as reviewing
 from cerebro.cli import main
 from cerebro.errors import CerebroError
+from cerebro.mcp import Refusal
 
 VALUE = "made-up-key-QZ7xV2pL9wK4"
 
@@ -47,6 +49,31 @@ def test_mcp_on_a_profile_that_gives_a_key_twice_starts_and_serves_with_no_part_
     assert done.exit_code == 0 and [reply["id"] for reply in replies if "result" in reply] == [1], done.output
     seen = done.output + caplog.text
     assert not any(window in seen for window in windows(VALUE)), seen
+
+
+def test_a_refused_mcp_session_whose_open_fails_in_a_stores_own_code_answers_its_line_masked(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "ws"
+    made(root, monkeypatch)
+    opens = iter([CerebroError("cerebro upgrade is running on this workspace"),
+                  RuntimeError(f"could not connect with {VALUE} \x1b]8;;https://example.com\x07here")])
+
+    def opening(at: Path | None) -> Cerebro:
+        raise next(opens)
+
+    monkeypatch.setattr(cli, "open_workspace", opening)
+    answered: list[str] = []
+
+    def serving(at: Path, line: str, reopen: Callable[[], object]) -> bool:  # a client's call, while it still refuses
+        with pytest.raises(Refusal) as refused:
+            reopen()
+        answered.append(str(refused.value))
+        return False
+
+    monkeypatch.setattr(mcp, "serve_refused", serving)
+    CliRunner().invoke(main, ["mcp", "--workspace", str(root)])
+    assert len(answered) == 1 and "[secret]" in answered[0] and VALUE not in answered[0], answered
+    assert "\x1b" not in answered[0], answered
 
 
 def test_a_refusal_with_no_store_to_read_is_printed_as_it_is(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
