@@ -1,4 +1,4 @@
-# Publishes to PyPI as cerebro-wiki when a GitHub release is published. Uses PyPI trusted publishing: no token is
+# Publishes to PyPI as cerebro-core when a GitHub release is published. Uses PyPI trusted publishing: no token is
 # stored anywhere. One-time setup on pypi.org: a trusted publisher for Endgame-Labs/cerebro, workflow release.yml,
 # environment pypi.
 name: release

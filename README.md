@@ -48,11 +48,11 @@ Cerebro is open source software that you customize and deploy yourself, on your 
 **Install and set up**
 
 ```sh
-uv tool install cerebro-wiki
+uv tool install cerebro-core
 cerebro init ~/wikis/team-wiki
 ```
 
-Update with `uv tool upgrade cerebro-wiki`. Before 1.0, a newer version may refuse a workspace an older one made, so read the Upgrading notes in the [changelog](https://github.com/Endgame-Labs/cerebro/blob/main/CHANGELOG.md) before you update.
+Update with `uv tool upgrade cerebro-core`. Before 1.0, a newer version may refuse a workspace an older one made, so read the Upgrading notes in the [changelog](https://github.com/Endgame-Labs/cerebro/blob/main/CHANGELOG.md) before you update.
 
 **Or let your coding agent set it up**
 

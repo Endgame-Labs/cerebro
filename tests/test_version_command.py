@@ -20,7 +20,7 @@ def test_version_prints_the_name_and_the_installed_packages_version(tmp_path: Pa
     from cerebro import cli
 
     build = cli._build()
-    assert result.output == f"cerebro {version('cerebro-wiki')}" + (f" ({build})" if build else "") + "\n"
+    assert result.output == f"cerebro {version('cerebro-core')}" + (f" ({build})" if build else "") + "\n"
     assert list(tmp_path.iterdir()) == []
 
 
@@ -31,7 +31,7 @@ def test_version_takes_no_argument() -> None:
 def test_the_package_version_is_the_installed_one() -> None:
     import cerebro
 
-    assert cerebro.__version__ == version("cerebro-wiki")
+    assert cerebro.__version__ == version("cerebro-core")
     assert not hasattr(cerebro, "version") and not hasattr(cerebro, "PackageNotFoundError")
 
 
@@ -82,10 +82,10 @@ def test_outside_any_checkout_the_version_stands_alone(tmp_path: Path, monkeypat
 
     (tmp_path / "cerebro").mkdir()
     monkeypatch.setattr(cli, "__file__", str(tmp_path / "cerebro" / "cli.py"))
-    assert CliRunner().invoke(main, ["version"]).output == f"cerebro {version('cerebro-wiki')}\n"
+    assert CliRunner().invoke(main, ["version"]).output == f"cerebro {version('cerebro-core')}\n"
 
 
-@pytest.mark.parametrize(("folder", "name"), [("vendor/cerebro", "cerebro-wiki"), ("src/cerebro", "other")])
+@pytest.mark.parametrize(("folder", "name"), [("vendor/cerebro", "cerebro-core"), ("src/cerebro", "other")])
 def test_inside_another_repository_the_version_stands_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                                                             folder: str, name: str) -> None:
     """An install that sits inside some other repository does not name that repository's commit."""
@@ -96,4 +96,4 @@ def test_inside_another_repository_the_version_stands_alone(tmp_path: Path, monk
     package.mkdir(parents=True)
     _repo(tmp_path)
     monkeypatch.setattr(cli, "__file__", str(package / "cli.py"))
-    assert CliRunner().invoke(main, ["version"]).output == f"cerebro {version('cerebro-wiki')}\n"
+    assert CliRunner().invoke(main, ["version"]).output == f"cerebro {version('cerebro-core')}\n"

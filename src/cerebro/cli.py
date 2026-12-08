@@ -4575,6 +4575,6 @@ def _is_own_checkout(package: Path) -> bool:
     if package != root / "src" / "cerebro" or not (root / ".git").exists():
         return False
     try:
-        return tomllib.loads((root / "pyproject.toml").read_text()).get("project", {}).get("name") == "cerebro-wiki"
+        return tomllib.loads((root / "pyproject.toml").read_text()).get("project", {}).get("name") == "cerebro-core"
     except (OSError, tomllib.TOMLDecodeError):
         return False

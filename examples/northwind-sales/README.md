@@ -28,7 +28,7 @@ The files stand in for services that need a login. `crm/` is shaped like a Sales
 The data is dated as of Monday 30 November 2026, so set `CEREBRO_TODAY` to that day. The first run then writes what you approve from the newest two weeks, and the account history from April to June stays older than the 90 days each source reads.
 
 ```sh
-uv tool install cerebro-wiki
+uv tool install cerebro-core
 cp -r examples/northwind-sales ~/northwind-sales && cd ~/northwind-sales
 cerebro trust --new-id .
 cerebro secrets set fireworks

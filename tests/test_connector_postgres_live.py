@@ -1,5 +1,5 @@
 """The Postgres engine against a real server, run only where `CEREBRO_TEST_POSTGRES_DSN` names one and psycopg is
-installed (`cerebro-wiki[postgres]`); skipped everywhere else, so the suite stays offline. The connection string should
+installed (`cerebro-core[postgres]`); skipped everywhere else, so the suite stays offline. The connection string should
 log in as a role made as `docs/sources.md` shows: one that can only read. Nothing here writes: every table is made in
 the query by `values` or `generate_series`, and each refusal checks that the server, not the text check, refused it.
 `CEREBRO_TEST_POSTGRES_SUPERUSER_DSN`, where set, names a superuser's login, which the engine must refuse.
@@ -23,7 +23,7 @@ pytestmark = pytest.mark.skipif(not DSN, reason="CEREBRO_TEST_POSTGRES_DSN is no
 
 @pytest.fixture
 def engine() -> PostgresEngine:
-    pytest.importorskip("psycopg", reason="psycopg is not installed: install cerebro-wiki[postgres] to run these")
+    pytest.importorskip("psycopg", reason="psycopg is not installed: install cerebro-core[postgres] to run these")
     return PostgresEngine(lambda: DSN, "sources/live.yaml", item="live-dsn")
 
 
@@ -58,7 +58,7 @@ def test_a_query_past_its_time_is_stopped_by_the_server(engine: PostgresEngine) 
 
 
 def test_a_wrong_password_never_reaches_the_line() -> None:
-    pytest.importorskip("psycopg", reason="psycopg is not installed: install cerebro-wiki[postgres] to run these")
+    pytest.importorskip("psycopg", reason="psycopg is not installed: install cerebro-core[postgres] to run these")
     wrong = "postgresql://cerebro_nobody:not-the-password-xyz@" + (DSN.split("@", 1)[-1] if "@" in DSN else "")
     with pytest.raises(DatabaseError) as failed:
         PostgresEngine(lambda: wrong, "sources/live.yaml", item="live-dsn").run("select 1", Limits(seconds=5))
@@ -89,7 +89,7 @@ def test_the_time_limit_holds_across_fetches(engine: PostgresEngine) -> None:
 
 @pytest.mark.skipif(not SUPERUSER, reason="CEREBRO_TEST_POSTGRES_SUPERUSER_DSN is not set")
 def test_a_superuser_login_is_refused_before_the_query_is_sent() -> None:
-    pytest.importorskip("psycopg", reason="psycopg is not installed: install cerebro-wiki[postgres] to run these")
+    pytest.importorskip("psycopg", reason="psycopg is not installed: install cerebro-core[postgres] to run these")
     engine = PostgresEngine(lambda: SUPERUSER, "sources/live.yaml", item="live-dsn")
     with pytest.raises(DatabaseError, match="logs in as a superuser") as refused:
         engine.run("select 1", Limits())

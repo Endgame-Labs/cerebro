@@ -29,7 +29,7 @@ product-feedback/
 From the Cerebro repository, install Cerebro, copy the example, trust the copy with a fresh id, and add your two model keys:
 
 ```sh
-uv tool install cerebro-wiki
+uv tool install cerebro-core
 cp -r examples/product-feedback ~/product-feedback && cd ~/product-feedback
 cerebro trust --new-id .
 cerebro secrets set fireworks

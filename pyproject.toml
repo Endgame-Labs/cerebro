@@ -1,5 +1,5 @@
 [project]
-name = "cerebro-wiki"
+name = "cerebro-core"
 version = "0.1.10.post1"
 description = "Builds a wiki from your sources and keeps it current."
 readme = "README.md"

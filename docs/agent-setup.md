@@ -44,7 +44,7 @@ curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh
 It installs into `~/.local/bin`, so call it as `~/.local/bin/uv` if `uv` is not found. `uv` fetches Python 3.13 by itself, which Cerebro needs. The Python a Mac ships is too old.
 
 ```sh
-uv tool install cerebro-wiki
+uv tool install cerebro-core
 ```
 
 If it says `cerebro` already exists, an older Cerebro was installed from a clone. Ask the person, then run `uv tool uninstall cerebro` and install again.
@@ -193,7 +193,7 @@ Tell the person, in a few lines:
 - What needs them: each `key`, `login`, `price`, `failing`, `held`, `failed`, `notice`, `pending`, `review`, `expire`, `waiting` or `refused` line from that same output, and what its last line names after `Check:`.
 - What Cerebro proposes: `cerebro review --json --workspace <folder>` lists it. Show them each proposal's `id`, `change`, `target` and `reason`. Accept only the ones they approve, with `cerebro review --accept <id>,<id> --workspace <folder>`, and use `--reject` for any they turn down.
 - What to try first: ask their agent about an article, add a note, and read one article under `<folder>/articles/`.
-- Before they update Cerebro with `uv tool upgrade cerebro-wiki`: a newer version can refuse a workspace an older one made, so they should read the [changelog](https://github.com/Endgame-Labs/cerebro/blob/main/CHANGELOG.md) first.
+- Before they update Cerebro with `uv tool upgrade cerebro-core`: a newer version can refuse a workspace an older one made, so they should read the [changelog](https://github.com/Endgame-Labs/cerebro/blob/main/CHANGELOG.md) first.
 
 ## On a Mac with Claude Desktop
 

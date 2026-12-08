@@ -32,7 +32,7 @@ examples/tabletop-lore/
 From the repository root, install Cerebro, trust a copy of this workspace with a fresh id, and set your two model keys.
 
 ```sh
-uv tool install cerebro-wiki
+uv tool install cerebro-core
 cerebro trust --new-id examples/tabletop-lore
 cerebro secrets set fireworks --workspace examples/tabletop-lore
 cerebro secrets set typesafe --workspace examples/tabletop-lore

@@ -7,7 +7,7 @@ Run a workspace on a server, so your agents can reach it from anywhere with a to
 **1. Install:**
 
 ```sh
-uv tool install cerebro-wiki
+uv tool install cerebro-core
 ```
 
 **2. Make the workspace,** or copy yours across and trust it once:

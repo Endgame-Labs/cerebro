@@ -32,7 +32,7 @@ examples/research-vessel/
 From the repository root, install Cerebro, trust a copy of this workspace, add your model keys, and run two passes:
 
 ```sh
-uv tool install cerebro-wiki
+uv tool install cerebro-core
 cerebro trust --new-id examples/research-vessel
 cd examples/research-vessel
 cerebro secrets set fireworks

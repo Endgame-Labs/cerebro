@@ -7,7 +7,7 @@ You need Python 3.13, [uv](https://docs.astral.sh/uv/), and two model keys: one 
 ## 1. Install
 
 ```sh
-uv tool install cerebro-wiki
+uv tool install cerebro-core
 ```
 
 ```text
