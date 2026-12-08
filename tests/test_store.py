@@ -26,7 +26,9 @@ from cerebro.fakes import MemoryIndex, MemoryStore
 from cerebro.search import ARTICLES
 from cerebro.store import (
     DEFAULT_PATH,
+    LAYOUT_STEPS,
     OPEN_WAIT,
+    SCHEMA_VERSION,
     LogRow,
     SchemaError,
     SQLiteStore,
@@ -35,6 +37,7 @@ from cerebro.store import (
     StoreSettingsError,
     Where,
     append_later,
+    behind_line,
     open_store,
     store_exists,
 )
@@ -186,11 +189,12 @@ def test_two_processes_writing_fields_compilations_and_log_rows_to_one_file_lose
 def test_a_file_of_another_schema_version_or_program_is_refused_with_what_to_do(tmp_path: Path) -> None:
     old = tmp_path / "old.sqlite"
     SQLiteStore(old).close()
-    with sqlite3.connect(old) as db:
-        db.execute("pragma user_version = 99")
-    with pytest.raises(SchemaError, match=r"made by a different version of Cerebro, which this one cannot read: move it "
-                                          r"and \.cerebro/factoid/ aside"):
-        SQLiteStore(old)
+    for version in (99, min(LAYOUT_STEPS) - 1):  # a later Cerebro's, and one older than any step brings forward
+        with sqlite3.connect(old) as db:
+            db.execute(f"pragma user_version = {version}")
+        with pytest.raises(SchemaError, match=r"made by a different version of Cerebro, which this one cannot read: "
+                                              r"move it and \.cerebro/factoid/ aside"):
+            SQLiteStore(old)
     other = tmp_path / "other.sqlite"
     with sqlite3.connect(other) as db:
         db.execute("create table things (x)")
@@ -202,6 +206,24 @@ def test_a_file_of_another_schema_version_or_program_is_refused_with_what_to_do(
         SQLiteStore(text)
     with sqlite3.connect(other) as db:
         assert db.execute("select count(*) from sqlite_master").fetchone()[0] == 1  # left as it was
+
+
+def test_a_file_of_an_older_layout_opens_and_its_steps_bring_it_forward(tmp_path: Path) -> None:
+    path = tmp_path / "cerebro.sqlite"
+    with SQLiteStore(path) as store:
+        store.create(Identity("projects/apollo", "projects", "Apollo"))
+    with sqlite3.connect(path) as db:  # the layout of the release before
+        db.execute("drop table cerebro_version")
+        db.execute(f"pragma user_version = {SCHEMA_VERSION - 1}")
+    with SQLiteStore(path) as store:
+        assert store.layout_steps() == [LAYOUT_STEPS[SCHEMA_VERSION - 1][0]] and store.data_version() is None
+        assert "run cerebro upgrade" in behind_line(store, "0.1.11")
+        store.migrate_layout()
+        store.record_version("0.1.11")
+        assert store.layout_steps() == [] and behind_line(store, "0.1.11") == ""
+        assert behind_line(store, "0.1.10").startswith("the store holds the data of Cerebro 0.1.11, newer than this")
+    with SQLiteStore(path) as store:
+        assert store.data_version() == "0.1.11" and store.article("projects/apollo").identity.title == "Apollo"
 
 
 def test_a_workspace_with_no_store_settings_opens_sqlite_in_its_state_folder(tmp_path: Path) -> None:
@@ -233,6 +255,20 @@ class PluggedStore(MemoryStore):
     @classmethod
     def from_settings(cls, root: Path, *, shards: int = 1) -> PluggedStore:
         return cls(root, shards)
+
+
+class Behind(MemoryStore):
+    """A store class written for an older Cerebro, which did not ask a store for its version."""
+
+    data_version = Store.data_version
+    record_version = Store.record_version
+
+
+def test_trusting_a_workspace_whose_store_class_was_written_for_an_older_cerebro_names_the_class(tmp_path: Path) -> None:
+    (tmp_path / "settings.yaml").write_text(f"store:\n  class: {__name__}:Behind\n")
+    with pytest.raises(NotImplementedError, match="^the store class Behind was written for an older Cerebro: it lacks "
+                                                  "record_version, which every store has now"):
+        trust(tmp_path)
 
 
 def test_a_workspace_plugs_in_its_own_store_by_naming_its_class(tmp_path: Path) -> None:

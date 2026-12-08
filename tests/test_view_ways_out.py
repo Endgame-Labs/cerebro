@@ -30,6 +30,7 @@ from click.testing import CliRunner
 from cerebro import cli
 
 ALT = re.compile(rb"\x1b\[\?1049([hl])")
+READING = b"\x1b[?2004h"  # each list or view writes it once it reads keys raw: the count says which one reads them
 MODES = termios.ECHO | termios.ICANON | termios.ISIG
 OWN_TERMINAL = "import fcntl, termios; fcntl.ioctl(0, termios.TIOCSCTTY, 0)\n"
 # A hidden reader that clears ECHO and never puts it back, in place of getpass, which restores the modes itself on
@@ -203,7 +204,9 @@ def test_every_way_out_of_a_view_leaves_the_main_screen_and_the_terminals_modes_
             time.sleep(0.5)
             assert run.child.poll() is None  # the prompt still waits
             run.type(b"\x1b")
-            run.read_until(b" move", 3)
+            # the lobby reads keys again: before then the view, held up by a write darwin's small pty buffer blocks
+            # while nothing reads it, would take this Escape as it ends
+            run.read_until(READING, 3)
             run.type(b"\x1b")
         elif way == "ctrl-c":
             run.type(b"made-up\x03")

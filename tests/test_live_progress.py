@@ -238,18 +238,18 @@ def test_the_agents_block_shows_what_each_curator_admitted_and_proposed_in_colum
     assert any("stopped at its budget" in strip_escapes(line) for line in alone.frame())
 
 
-@pytest.mark.parametrize(("width", "key"), [(40, "opportunities/chainguard-new-business-2026"),
+@pytest.mark.parametrize(("width", "key"), [(40, "opportunities/alderworks-new-business-2026"),
                                             (100, "things/" + "x" * 230)])
 def test_a_long_id_or_a_narrow_terminal_cuts_the_names_and_every_row_keeps_its_time(width: int, key: str) -> None:
     clock = [0.0]
     screen = LiveProgress(printer(width=width), now=lambda: clock[0], ticking=False)
     screen(Progress("compile", "open", total=2))
-    for article in (key, "people/kathryn-fish"):
+    for article in (key, "people/ada-lovelace"):
         screen(Progress("compile", "start", article))
         clock[0] += 65
         screen(Progress("compile", "end", article, mark="done"))
     rows = [strip_escapes(line) for line in screen.frame()][1:3]
-    assert rows[0].endswith("…    1m 5s") and rows[1].startswith("  ✓ people/kathryn-fish ")
+    assert rows[0].endswith("…    1m 5s") and rows[1].startswith("  ✓ people/ada-lovelace ")
     assert all(len(row) < width for row in rows) and rows[0].index("1m 5s") == rows[1].index("1m 5s")
 
 

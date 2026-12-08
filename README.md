@@ -53,7 +53,19 @@ uv tool install .
 cerebro init ~/wikis/team-wiki
 ```
 
-Install from this repository. Cerebro is not on PyPI or any other package index at this time. Before 1.0, a newer version may refuse a workspace an older one made, so read the Upgrading notes in the [changelog](CHANGELOG.md) before you update.
+Install from this repository. Cerebro is not on PyPI or any other package index at this time.
+
+**Upgrade a workspace**
+
+After you install a new release, bring each workspace forward. Stop `cerebro serve` on it first.
+
+```sh
+cerebro upgrade --dry-run    # what it would change, changing nothing
+cerebro upgrade              # back up under .cerebro/backups/, then change it
+cerebro upgrade --undo       # put the last upgrade back
+```
+
+It moves the store forward, deletes keys the release no longer reads, and replaces each template file you never changed. A file you changed that the release changed too stays as you had it. The upgrade lists it with the release's diff, and puts the new copy and the old one under `.cerebro/upgrade/<release>/`, so your coding agent can merge them. A workspace made before 0.1.5 cannot be upgraded. Read the Upgrading notes in the [changelog](CHANGELOG.md) for what a release changes.
 
 **Or let your coding agent set it up**
 

@@ -90,7 +90,7 @@ Tests guard these in what a person sees (`tests/test_workspace_words.py`, `tests
 
 ## How we work
 
-- **Related changes may share a pull request.** It says what each change does and which files it changes.
+- **A contributor's pull request fills in the template GitHub opens with it** (`.github/pull_request_template.md`): what changed and why, its proof, upgrading notes, and what you did not verify. No file lists. Related changes may share one. Releases are cut by the maintainer.
 - **A bug's proof is a test that fails before the fix.** Write a script only where a test cannot reach, such as real models, timing or a real workspace. Keep it in `checks/` if it is worth keeping.
 - **A change to what a model is asked, or to what lands, is proven on real models before it lands.** The suite alone is not proof.
 - **A large change gets an adversarial review** by someone who did not build it.
@@ -99,7 +99,7 @@ Tests guard these in what a person sees (`tests/test_workspace_words.py`, `tests
 - **Commits and pull requests:** plain language, no attribution lines, no model names. Titles and commit messages carry no ticket ids. Merge, never rewrite history.
 - **Ask a maintainer** before you add a construct, a key, a flag or a word a person will see, and before you change what the framework assumes. A bot reviewer does not make design decisions.
 - **Ask a maintainer before you change how a workspace is stored.**
-- **No migrations before 1.0.** Do not write code that reads or upgrades a workspace an older Cerebro made. When a change alters the store's tables, raise `SCHEMA_VERSION` in `src/cerebro/store.py`, so Cerebro refuses an older store with a line that says what to do.
+- **A change to how a store keeps Cerebro's data ships its migration, and a test workspace made by the release before.** A change to the SQLite store's tables raises `SCHEMA_VERSION` in `src/cerebro/store.py` with its step in `LAYOUT_STEPS`. A change to the shape of the data goes in `DATA_STEPS` in `src/cerebro/upgrade.py`, written against the store's ordinary calls. `checks/make_upgrade_fixture.py` makes the test workspace.
 - **Prompt, tool-description and template words are yours to get right.** Revise them against `docs/philosophy.md`, proofread them, prove them on real models on both sides of the change, and bring the measured result. A new term a person will see still goes to a maintainer.
 - **Bring a maintainer few questions,** in the order that unblocks the most work, each a yes or no with your pick.
 - **Write the smallest change that does the job.** It is easy to write more code than the goal needs. Report lines added and removed. A reviewer hunts for what need not exist as well as for what is wrong.
@@ -159,7 +159,7 @@ The docs under `docs/` say how to use Cerebro, not how it is built. They are wri
 - You are writing code that decides what gets read, or what an article sees, beyond what a person declared in the source files, the agent files or the first run's preview.
 - You are sending an act someone stated in full through a model, or changing an article because a source event arrived.
 - You are keeping or acting on what a curator looked at or passed over.
-- You are keeping, converting or renaming something only because an older Cerebro had it.
+- You are keeping or renaming something only because an older Cerebro had it, outside a migration.
 - You wrote "section".
 
 ## Keeping this file

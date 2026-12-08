@@ -119,7 +119,7 @@ from .secrets import (
     sign_in_name,
 )
 from .source import SourceError, SourceFile, Sources, load_sources, read_source
-from .store import DEFAULT_PATH, Store, open_store, scrubbed
+from .store import DEFAULT_PATH, SchemaError, Store, behind_line, open_store, scrubbed
 from .subscription import SIGN_IN, unready
 from .tokens import Tokens
 from .workspace import Workspace
@@ -554,6 +554,11 @@ class Cerebro:
         if store is None:
             self.notices += tighten(self._private_paths(), self.root)
             store = open_store(self.root, self.settings)
+            from . import __version__
+
+            if line := behind_line(store, __version__):
+                store.close()
+                raise SchemaError(line)
         store.scrub, store.masks = self.mask, self._store_masks
         return store
 

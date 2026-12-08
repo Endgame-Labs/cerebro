@@ -1107,6 +1107,26 @@ def _cursor_line(cursor: dict[str, Any]) -> str:
     return f"held, so a check lists what changed since it; {full}"
 
 
+@main.command("upgrade")
+@_root_option
+@click.option("--dry-run", "dry_run", is_flag=True, help="Print what the upgrade would change, and change nothing.")
+@click.option("--undo", is_flag=True, help="Put the workspace back as the last upgrade found it, from its backup.")
+@_refusing
+def upgrade_command(root: Path | None, dry_run: bool, undo: bool) -> None:
+    """Bring a workspace an older Cerebro made forward to this one, after installing a new release.
+
+    It backs up first, under .cerebro/backups/, then moves the store forward, rewrites keys this release no longer
+    reads, and replaces each template file you never changed. A template file you changed is left as it is and
+    listed, with the release's new copy beside it to merge. Stop serve first."""
+    from . import upgrade
+
+    if dry_run and undo:
+        raise click.ClickException("--dry-run and --undo do not go together: give one")
+    target = (root or Path.cwd()).resolve()
+    for line in upgrade.undo(target) if undo else upgrade.upgrade(target, dry_run=dry_run):
+        _echo(line, cap=None)
+
+
 @main.command()
 @_root_option
 @_json_option
@@ -4203,8 +4223,10 @@ def _serving(workspace: Cerebro, holder: list[Any], host: str | None, port: int 
     left. A second signal ends the process by that signal, and the next start takes over the leases it held."""
     from .mcp import STOP_WAIT, addresses, take_port
     from .mcp import serve as serve_mcp
+    from .runner import _holder
     from .tokens import LOOPBACK_NAMES, allowed_hosts, allowed_origins, is_loopback
 
+    _holder(workspace)  # held while serve runs, so cerebro upgrade waits for it to stop
     given, at = _where_served(workspace.settings, host, port)
     host = given or "127.0.0.1"
     live = workspace.may_serve(host)  # refuses another address than loopback with no live token, before any bind
