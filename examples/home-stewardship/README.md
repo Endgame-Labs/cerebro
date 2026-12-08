@@ -30,10 +30,10 @@ home-stewardship/
 
 ## Run it
 
-Install Cerebro from the repository root, trust a copy of this workspace, keep your model keys, and run the first pass:
+From the repository root, install Cerebro, trust a copy of this workspace, keep your model keys, and run the first pass:
 
 ```sh
-uv tool install .
+uv tool install cerebro-wiki
 cerebro trust --new-id examples/home-stewardship
 cd examples/home-stewardship
 cerebro secrets set fireworks

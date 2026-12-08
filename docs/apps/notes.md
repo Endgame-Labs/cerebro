@@ -4,11 +4,12 @@ Give your agents a working memory. With the Notes app, each agent session leaves
 
 ## Load it
 
-Get the `apps/notes` folder from Cerebro's GitHub repository into your workspace. From the workspace folder:
+Get the `apps/notes` folder of your Cerebro version from GitHub into your workspace. From the workspace folder:
 
 ```sh
-curl -fsSL https://github.com/Endgame-Labs/cerebro/archive/refs/heads/main.tar.gz \
-  | tar -xz --strip-components=1 cerebro-main/apps/notes
+v=$(cerebro version | cut -d' ' -f2)
+curl -fsSL "https://github.com/Endgame-Labs/cerebro/archive/refs/tags/v$v.tar.gz" \
+  | tar -xz --strip-components=1 "cerebro-$v/apps/notes"
 ```
 
 Then add it to `extensions.py`:

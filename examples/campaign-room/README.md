@@ -31,7 +31,7 @@ campaign-room/
 The data ends on November 26, 2026. Set `CEREBRO_TODAY` to the day after, so every window counts from there. From the Cerebro repository, install Cerebro, trust a copy of the example, add your two model keys, and run the first pass:
 
 ```sh
-uv tool install .
+uv tool install cerebro-wiki
 cp -r examples/campaign-room ~/campaign-room && cd ~/campaign-room
 cerebro trust --new-id .
 cerebro secrets set fireworks

@@ -26,7 +26,7 @@ lit-review/
 From the Cerebro repository:
 
 ```sh
-uv tool install .
+uv tool install cerebro-wiki
 cerebro trust --new-id examples/lit-review
 cerebro secrets set fireworks --workspace examples/lit-review
 cerebro secrets set typesafe --workspace examples/lit-review

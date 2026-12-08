@@ -31,7 +31,7 @@ vet-clinic/
 From a checkout of the repository:
 
 ```sh
-uv tool install .
+uv tool install cerebro-wiki
 cerebro trust --new-id examples/vet-clinic
 cd examples/vet-clinic
 cerebro secrets set fireworks

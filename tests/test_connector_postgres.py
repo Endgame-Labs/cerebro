@@ -614,13 +614,13 @@ def test_a_missing_driver_is_one_line_that_names_the_extra(root: Path, store: Fi
     with pytest.raises(DriverMissing) as missing:
         warehouse(root, store).select("select 1")
     assert str(missing.value) == ("sources/warehouse.yaml: a postgres database is read through psycopg, which is not "
-                                  "installed: install cerebro with its postgres extra, as pip install "
-                                  "'cerebro[postgres]'")
+                                  "installed: install cerebro-wiki with its postgres extra, as pip install "
+                                  "'cerebro-wiki[postgres]'")
     assert isinstance(missing.value, DatabaseError)
 
 
 def test_the_driver_reads_an_infinite_date_or_timestamp_as_its_text(monkeypatch: pytest.MonkeyPatch) -> None:
-    psycopg = pytest.importorskip("psycopg", reason="psycopg is not installed: install cerebro[postgres] to run this")
+    psycopg = pytest.importorskip("psycopg", reason="psycopg is not installed: install cerebro-wiki[postgres] to run this")
     from psycopg.adapt import AdaptersMap
     from psycopg.pq import Format
 

@@ -23,7 +23,7 @@ evals/handoff.yaml     Evidence and field-query checks
 From the repository root, install Cerebro and trust your copy:
 
 ```sh
-uv tool install .
+uv tool install cerebro-wiki
 cerebro trust --new-id examples/lantern-lease
 cd examples/lantern-lease
 cerebro secrets set fireworks

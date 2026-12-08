@@ -23,7 +23,7 @@ checks/merge-rehearsal.py       isolated duplicate and mistaken merge rehearsal
 From the Cerebro repository, install the command, trust your copy, and set your model keys. Then enter the workspace to read the bundled records and write the wiki.
 
 ```sh
-uv tool install .
+uv tool install cerebro-wiki
 cerebro trust --new-id examples/backstage-clock
 cd examples/backstage-clock
 cerebro secrets set fireworks

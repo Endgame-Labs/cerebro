@@ -30,7 +30,7 @@ field-deployments/
 From the Cerebro repository, copy the example into a folder of its own and run it there:
 
 ```sh
-uv tool install .
+uv tool install cerebro-wiki
 mkdir -p ~/wikis
 cp -R examples/field-deployments ~/wikis/field-deployments
 cd ~/wikis/field-deployments

@@ -25,7 +25,7 @@ The cost is what one real run spent on the default models.
 From this repo, install Cerebro, trust a copy of an example with a fresh id, add your two model keys, and run one pass:
 
 ```sh
-uv tool install .
+uv tool install cerebro-wiki
 cp -r examples/backstage-clock ~/backstage-clock && cd ~/backstage-clock
 cerebro trust --new-id .
 cerebro secrets set fireworks
