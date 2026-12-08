@@ -112,7 +112,7 @@ def _alone(root: Path) -> Iterator[None]:
     covers yet, to its end. Refused while another holds it. Where the system has no such lock, the leases alone hold
     the workspace."""
     make_folder(root / ".cerebro")
-    fd = os.open(root / UPGRADE_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+    fd = os.open(root / UPGRADE_LOCK, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
         try:
             import fcntl
@@ -457,18 +457,19 @@ def undo(root: Path) -> list[str]:
     backup and the copies it left to merge. Refused, with nothing changed, while another upgrade or undo runs, a file
     the upgrade wrote has changed since, or something came into the store since, which undo would lose."""
     try:
+        settings = read_settings(root)  # refused for a folder its owner has not trusted, before the lock is written
         with _alone(root):
-            return _undone(root)
+            return _undone(root, settings)
     except (OSError, sqlite3.Error) as error:
         raise _stopped("undo", "cerebro upgrade --undo", error) from None
 
 
-def _undone(root: Path) -> list[str]:
+def _undone(root: Path, settings: dict[str, Any]) -> list[str]:
     folder = _latest(root)
     if folder is None:
         raise UpgradeError(f"there is no upgrade to undo: {BACKUPS}/ holds no backup")
     manifest = _manifest(folder)
-    store = open_store(root, read_settings(root))
+    store = open_store(root, settings)
 
     def unchanged() -> None:
         """Refuse a store that holds what came in since the upgrade backed it up, but its leases and release, which

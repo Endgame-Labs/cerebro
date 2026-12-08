@@ -21,7 +21,7 @@ from cerebro.app import Cerebro
 from cerebro.cli import main
 from cerebro.connector import Record
 from cerebro.fakes import FakeExtraction, FakeSecrets
-from cerebro.private import tighten
+from cerebro.private import UPGRADE_LOCK, tighten
 from cerebro.project import load
 from cerebro.runner import held_open, let_go, run_forever
 from cerebro.secrets import open_secrets
@@ -61,6 +61,30 @@ def test_an_upgrade_refuses_while_serve_or_an_mcp_session_holds_the_workspace_or
         store.set_state(RELEASE, "99.0.0")
     with pytest.raises(UpgradeError, match="holds the data of Cerebro 99.0.0, newer than this one"):
         upgrade.upgrade(other)
+
+
+@pytest.mark.untrusted
+def test_the_upgrade_command_and_its_undo_refuse_a_folder_its_owner_has_not_trusted_alike_and_write_nothing_in_it(
+        tmp_path: Path) -> None:
+    root = tmp_path / "ws"
+    root.mkdir()
+    (root / "settings.yaml").write_text("{}\n")
+    said = [CliRunner().invoke(main, ["upgrade", *flags, "--workspace", str(root)], prog_name="cerebro")
+            for flags in ([], ["--undo"])]
+    assert said[0].exit_code == 1 and "is not a workspace you trust" in said[0].output, said[0].output
+    assert (said[1].exit_code, said[1].output) == (1, said[0].output)
+    assert os.listdir(root) == ["settings.yaml"]
+
+
+def test_a_link_put_where_the_upgrade_lock_goes_is_never_followed(tmp_path: Path) -> None:
+    root = scaffold.init(tmp_path / "ws", environ={}).root
+    (root / UPGRADE_LOCK).unlink(missing_ok=True)
+    (root / UPGRADE_LOCK).symlink_to(tmp_path / "elsewhere")
+    _opens(root).close()
+    for run in (upgrade.upgrade, upgrade.undo):
+        with pytest.raises(UpgradeError):
+            run(root)
+    assert not (tmp_path / "elsewhere").exists()
 
 
 def test_the_upgrade_command_upgrades_undoes_with_no_next_step_on_a_store_it_runs_and_refuses_dry_run_with_undo(

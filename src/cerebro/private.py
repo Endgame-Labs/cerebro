@@ -159,7 +159,7 @@ def held_from_upgrade(root: Path) -> int | None:
         import fcntl
 
         make_folder(Path(root) / UPGRADE_LOCK.parent)
-        fd = os.open(Path(root) / UPGRADE_LOCK, os.O_RDWR | os.O_CREAT, FILE)
+        fd = os.open(Path(root) / UPGRADE_LOCK, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), FILE)
     except (ImportError, OSError):
         return None
     try:
