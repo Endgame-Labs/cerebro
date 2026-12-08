@@ -20,7 +20,7 @@ from .store import SQLiteIndex, SQLiteStore, Store, Where
 from .workspace import Workspace
 
 try:
-    __version__ = _metadata.version("cerebro")
+    __version__ = _metadata.version("cerebro-core")
 except _metadata.PackageNotFoundError:  # run from a tree with no package record, the version is dev
     __version__ = "dev"
 

@@ -43,10 +43,10 @@ examples/incident-ops/
 
 ## Run it
 
-Install Cerebro from the repository root, then trust a copy of this workspace and store your model keys:
+From the repository root, install Cerebro, then trust a copy of this workspace and store your model keys:
 
 ```sh
-uv tool install .
+uv tool install cerebro-core
 cerebro trust --new-id examples/incident-ops
 cerebro secrets set fireworks --workspace examples/incident-ops
 cerebro secrets set typesafe --workspace examples/incident-ops

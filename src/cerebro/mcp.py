@@ -104,7 +104,7 @@ from .runner import _read_caps
 from .scaffold import server_name
 from .search import ARTICLE, EVERYTHING, Found
 from .secrets import MARK
-from .store import LOGS, StoreBusy, StoreUnwritable, append_later, brief_wait, own_key
+from .store import LOGS, StoreBusy, StoreUnwritable, append_later, own_key
 from .tokens import CALLER_KEY, Gate, Tokens, allowed_hosts, allowed_origins, hide_tokens, is_api, masked
 from .workspace import RECORD_MAX_BYTES
 
@@ -963,9 +963,12 @@ class _Masking(MCPServer):
     value, as `Cerebro.mask_every` does."""
 
     every: Callable[[], Callable[[str], str]] | None = None
+    workspace: Any = None
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
         try:
+            if (reader := getattr(self.workspace, "reader", None)) is not None:
+                reader.ready()  # no call is answered while an upgrade could change what it reads
             arguments = self.checked(name, arguments)
         except CerebroError as error:  # the store cannot be read to mask a refusal: its own line, as `answer` says it
             raise Refusal(hide_tokens(_line(str(error)))) from None
@@ -1061,6 +1064,23 @@ def server(workspace: Cerebro, *, budget: int = BUDGET, log: bool | None = None,
     and the zone in settings.yaml again, unless `reads_settings` is False, as under serve, which reads them itself."""
     log = request_log_on(os.environ) if log is None else log
     surface = _Surface(workspace, budget, log, clock or workspace.clock, calls, reads_settings)
+    tools = _tools(workspace, surface, budget)
+    for name, fn in workspace.exposed.mcp_tools.items():
+        if name in OPERATIONS:
+            raise AppError(f"the mcp tool {name} has the name of one of Cerebro's tools: rename it")
+        tools.append(_tool(_served(name, fn, surface)))
+    # The SDK sets up the process's logging when a server is made, at INFO unless told: that would print every model
+    # request a pass makes beside the server. Warnings and errors still show.
+    made = _Masking(server_name(workspace.root), version=__version__, tools=tools, log_level="WARNING",
+                    instructions=DATA)
+    made.every, made.workspace = getattr(workspace, "mask_every", None), workspace
+    _instructed(made, workspace)
+    return made
+
+
+def _tools(workspace: Cerebro, surface: _Surface, budget: int) -> list[Tool]:
+    """Cerebro's own tools, the operations and the curation acts, each called through `surface`. Neither `workspace`
+    nor `surface` is read until a tool is called."""
 
     def find(ctx: Context, name: Annotated[str, Field(description=NAME)]) -> dict[str, Any]:
         return surface.call(ctx, "find", {"name": name}, lambda caller: workspace.find(caller, name),
@@ -1098,24 +1118,12 @@ def server(workspace: Cerebro, *, budget: int = BUDGET, log: bool | None = None,
         return surface.call(ctx, "retract", {"id": id, "reason": reason},
                             lambda caller: workspace.retract(caller, id, reason))
 
-    tools = [_tool(find, FIND), _tool(query, QUERY, QueryArguments), _tool(read, READ, texts=frozenset({"ids"})),
-             _tool(tell, None, TellArguments), _tool(decide, texts=frozenset({"accept", "reject"})),
-             _tool(retract)]
     from .curate import Curated, _Curation  # the acts' own signatures, as a curator's run reads them
 
-    tools += [_tool(_acting(name, fn, surface)) for name, fn in _Curation(None, workspace.store, workspace.clock,
-                                                                             Curated()).acts().items()]
-    for name, fn in workspace.exposed.mcp_tools.items():
-        if name in OPERATIONS:
-            raise AppError(f"the mcp tool {name} has the name of one of Cerebro's tools: rename it")
-        tools.append(_tool(_served(name, fn, surface)))
-    # The SDK sets up the process's logging when a server is made, at INFO unless told: that would print every model
-    # request a pass makes beside the server. Warnings and errors still show.
-    made = _Masking(server_name(workspace.root), version=__version__, tools=tools, log_level="WARNING",
-                    instructions=DATA)
-    made.every = getattr(workspace, "mask_every", None)
-    _instructed(made, workspace)
-    return made
+    acts = _Curation(None, None, None, Curated()).acts()  # type: ignore[arg-type]
+    return [_tool(find, FIND), _tool(query, QUERY, QueryArguments), _tool(read, READ, texts=frozenset({"ids"})),
+            _tool(tell, None, TellArguments), _tool(decide, texts=frozenset({"accept", "reject"})), _tool(retract),
+            *(_tool(_acting(name, fn, surface)) for name, fn in acts.items())]
 
 
 # -- what a session reads when it connects -----------------------------------------------------------------------------
@@ -1350,7 +1358,7 @@ class Counts:
             store.cursor()
             mark = store.state(STORE_MARK)
             if not isinstance(mark, str):
-                with brief_wait(store, 0), store.exclusive():
+                with store.brief_wait(0), store.exclusive():
                     mark = store.state(STORE_MARK)
                     if not isinstance(mark, str):
                         mark = secrets.token_hex(16)
@@ -1903,6 +1911,37 @@ def serve_stdio(workspace: Cerebro) -> None:
     """Serve the workspace's MCP over standard input and output, for a client that starts it on demand, until the
     client closes the stream."""
     anyio.run(_stdio, server(workspace))
+
+
+class _Refused(MCPServer):
+    """A server for a workspace that refused to open: it answers a client and lists Cerebro's own tools as any server
+    does, and each tool call opens the workspace again with `reopen`, so a refusal that has passed, such as an upgrade
+    under way, is answered as an open workspace answers. While it still refuses, a call returns the refusal's line,
+    so the person reads in their client what to run."""
+
+    line = ""
+    reopen: Callable[[], MCPServer] | None = None
+    opened: MCPServer | None = None
+
+    async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+        if self.opened is None and self.reopen is not None:
+            try:
+                self.opened = await anyio.to_thread.run_sync(self.reopen)
+            except Refusal as refused:
+                self.line = str(refused)
+        if self.opened is None:
+            raise Refusal(self.line)
+        return await self.opened.call_tool(name, arguments, context)
+
+
+def serve_refused(root: Path, line: str, reopen: Callable[[], MCPServer] | None = None) -> bool:
+    """`serve_stdio` for the workspace at `root`, which refused to open with `line`. `reopen` opens it again, or
+    raises `Refusal` with its line. Gives whether a call opened it."""
+    made = _Refused(server_name(root), version=__version__, tools=_tools(None, None, BUDGET),  # type: ignore[arg-type]
+                    log_level="WARNING", instructions=DATA)
+    made.line, made.reopen = line, reopen
+    anyio.run(_stdio, made)
+    return made.opened is not None
 
 
 async def _stdio(made: MCPServer) -> None:

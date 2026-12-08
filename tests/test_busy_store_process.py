@@ -296,6 +296,9 @@ def test_mcp_started_beside_a_writer_answers_its_reads_at_once_and_logs_them_onc
                 reply, took = mcp.call(tool, args)
                 assert not reply.get("isError") and took < AT_ONCE, (tool, took, reply)
                 assert "things/alder" in json.dumps(reply)
+            beside = subprocess.run([*space.cerebro, "upgrade", "--workspace", str(space.root)], capture_output=True,
+                                    text=True, env=space.env, check=False)
+            assert beside.returncode == 1 and "is running on this workspace" in beside.stderr, beside.stderr
         except BaseException:
             mcp.close()
             raise

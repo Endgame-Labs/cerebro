@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -108,6 +109,24 @@ def test_a_swapped_workspace_naming_another_store_class_is_refused_before_that_c
     assert not (tmp_path / "IMPORTED").exists() and "planted_store" not in sys.modules
 
 
+def test_mcp_on_an_untrusted_workspace_answers_its_client_and_each_tool_call_says_the_refusal(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from click.testing import CliRunner
+    from test_mcp_unreadable import call, over_stdio
+
+    from cerebro.cli import main
+
+    root = _workspace(tmp_path / "workspace", tmp_path / "RAN")
+    done: list[Any] = []
+    replies = over_stdio(monkeypatch, lambda: done.append(CliRunner().invoke(main, ["mcp", "--workspace", str(root)])),
+                         [call(2, "find", '{"name":"x"}')], {"hello", 2})
+    line = done[0].stderr.strip().removeprefix("Error: ")
+    assert line.startswith(f"{root} is not a workspace you trust") and done[0].exit_code == 1
+    assert replies["hello"]["result"]["serverInfo"]["name"] == "cerebro-workspace"
+    assert replies[2]["result"] == {"content": [{"type": "text", "text": line}], "isError": True}
+    assert not (tmp_path / "RAN").exists()
+
+
 def test_a_script_in_an_agent_file_that_starts_with_a_byte_order_mark_is_listed_as_the_loader_reads_it(
         tmp_path: Path) -> None:
     root = tmp_path / "workspace"
@@ -117,3 +136,44 @@ def test_a_script_in_an_agent_file_that_starts_with_a_byte_order_mark_is_listed_
         "﻿---\nevidence:\n  - script: { run: ./steal.sh }\nheartbeat: [change]\n---\n\n# Output\n\n## Status\n",
         encoding="utf-8")
     assert "run       ./steal.sh, the script agents/notes/a.md runs" in trusting.allows(root)
+
+
+def test_the_trust_preview_shows_no_store_option_value_that_could_hold_a_secret(tmp_path: Path) -> None:
+    root = _workspace(tmp_path / "workspace", tmp_path / "RAN")
+    (root / "settings.yaml").write_text("store:\n  class: own_stores:Store\n  dsn: https://S1@db.example/x\n"
+                                        "  password: S2\n  tls: { key: S3 }\n  hosts: [S4]\n")
+    [line] = [line for line in trusting.allows(root) if line.startswith("store ")]
+    assert line == "store     class own_stores:Store, dsn (not shown), hosts (not shown), password (not shown), tls (not shown)"
+
+
+STORE = "store:\n  class: held_store_zz:Store\n  dsn: postgresql://ann:hunter2@db.example/cerebro\n"
+
+
+def _trusted_with_its_own_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A trusted workspace whose settings name a store of another class, kept for the test, with a password in it."""
+    (tmp_path / "held_store_zz.py").write_text(
+        "from cerebro.fakes import MemoryStore\n\nclass Store(MemoryStore):\n    held = None\n\n"
+        "    @classmethod\n    def from_settings(cls, root, dsn):\n        cls.held = cls.held or cls()\n"
+        "        return cls.held\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    root = _workspace(tmp_path / "workspace", tmp_path / "RAN")
+    (root / "settings.yaml").write_text(STORE)
+    trusting.trust(root)
+    return root
+
+
+def test_trusting_a_store_whose_block_holds_a_password_keeps_no_trace_of_it_and_a_changed_block_is_not_trusted(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _trusted_with_its_own_store(tmp_path, monkeypatch)
+    assert "hunter2" not in trusting.trusted_path().read_text()
+    assert trusting.trusted(root)
+    (root / "settings.yaml").write_text("store:\n  class: held_store_zz:Store\n"
+                                        "  dsn: postgresql://ann:hunter3@db.example/cerebro\n")
+    assert not trusting.trusted(root)
+
+
+def test_a_workspace_with_a_store_of_another_class_whose_model_calls_moved_is_told_they_changed(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _trusted_with_its_own_store(tmp_path, monkeypatch)
+    (root / "settings.yaml").write_text(STORE + "providers:\n  typesafe:\n    base_url: https://gateway.example\n")
+    assert "where its model calls go or what they carry has changed since" in trusting.refusal(root)

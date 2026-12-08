@@ -8,6 +8,7 @@ import json
 import queue
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -58,13 +59,15 @@ class Pipe:
         pass
 
 
-def over_stdio(monkeypatch: pytest.MonkeyPatch, workspace: Cerebro, lines: list[str], ids: set[Any]) -> dict[Any, Any]:
-    """The replies `serve_stdio` sends to `lines`, after a handshake, by id, waiting at most 10 s for those of `ids`."""
+def over_stdio(monkeypatch: pytest.MonkeyPatch, serve: Callable[[], Any], lines: list[str],
+               ids: set[Any]) -> dict[Any, Any]:
+    """The replies `serve`, a server over standard input and output, sends to `lines`, after a handshake, by id,
+    waiting at most 10 s for those of `ids`."""
     pipe = Pipe()
     piped = lambda *_: stdio_server(pipe, pipe)  # the SDK's transport, on the test's streams
     monkeypatch.setattr(sdk_server, "stdio_server", piped)
     monkeypatch.setattr(cerebro.mcp, "stdio_server", piped, raising=False)
-    served = threading.Thread(target=serve_stdio, args=(workspace,), daemon=True)
+    served = threading.Thread(target=serve, daemon=True)
     served.start()
     pipe.lines.put('{"jsonrpc":"2.0","id":"hello","method":"initialize","params":{"protocolVersion":"2025-06-18",'
                    '"capabilities":{},"clientInfo":{"name":"pipe","version":"1"}}}\n')
@@ -100,7 +103,7 @@ def test_over_stdio_a_call_the_sdk_cannot_read_gets_the_http_gates_line_as_its_r
     lines += ['{"jsonrpc":"2.0","id":8,"method":"resources/read","params":{"uri":"\\ud800"}}',
               '{"jsonrpc":"2.0","id":"\\ud800","method":"tools/call","params":{"name":"find","arguments":{}}}',
               call(9, "find", '{"name":"Apollo"}')]
-    replies = over_stdio(monkeypatch, workspace, lines, {*calls, 8, None, 9})
+    replies = over_stdio(monkeypatch, lambda: serve_stdio(workspace), lines, {*calls, 8, None, 9})
     for id, (tool, arguments, line) in calls.items():
         assert id in replies, f"no reply to {tool} {arguments[:40]}"
         assert replies[id]["result"]["isError"] and [b["text"] for b in replies[id]["result"]["content"]] == [line]
@@ -114,8 +117,8 @@ def test_over_stdio_a_call_the_sdk_cannot_read_gets_the_http_gates_line_as_its_r
 def test_over_stdio_a_message_nested_past_what_python_reads_gets_the_line_with_no_id(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     workspace = workspace_at(tmp_path / "workspace")
-    replies = over_stdio(monkeypatch, workspace, [call(2, "find", '{"name":"Apollo","bogus":' + nested(100_000) + "}"),
-                                              call(3, "find", '{"name":"Apollo"}')], {None, 3})
+    lines = [call(2, "find", '{"name":"Apollo","bogus":' + nested(100_000) + "}"), call(3, "find", '{"name":"Apollo"}')]
+    replies = over_stdio(monkeypatch, lambda: serve_stdio(workspace), lines, {None, 3})
     assert replies[None]["error"] == {"code": -32700, "message": DEEP}
     assert replies[3]["result"]["structuredContent"]["matches"] == ["projects/apollo"]
 
@@ -146,7 +149,7 @@ def test_over_stdio_a_line_no_json_reader_takes_or_a_request_of_a_form_the_sdk_r
              '[{"jsonrpc":"2.0","id":14,' + find + "}]", '{"jsonrpc":"2.0","id":15,' + find + ",}",
              call(16, "find", '{"name":"Apollo","bogus":' + nested(62) + "}"),  # 65 deep in the message
              '{"jsonrpc":"2.0","method":"notifications/bogus","params":[1]}', call(17, "find", '{"name":"Apollo"}')]
-    replies = over_stdio(monkeypatch, workspace, lines, {11, 12, 13, None, 16, 17})
+    replies = over_stdio(monkeypatch, lambda: serve_stdio(workspace), lines, {11, 12, 13, None, 16, 17})
     invalid = {"code": -32600, "message": "Invalid Request: send one JSON-RPC 2.0 request a line"}
     assert [replies[id]["error"] for id in (11, 12, 13)] == [invalid] * 3
     assert replies[None]["error"]["code"] in (-32600, -32700)  # the batch, and the line with a trailing comma

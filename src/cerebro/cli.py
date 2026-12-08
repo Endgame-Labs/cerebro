@@ -39,7 +39,7 @@ from . import clock, preview, scaffold
 from . import review as reviewing
 from . import trust as trusting
 from .agent import Agent, refusal_of, refused_ids
-from .app import Cerebro, PassResult
+from .app import Cerebro, PassResult, environment_mask
 from .budget import LAYERS, Approval, BudgetSpent, UnpricedModel, approve_line, overage, spend_digits, waits_for
 from .budget import stop as stop_calls
 from .caller import KIND_WORDS, Caller
@@ -152,6 +152,9 @@ def _json_option(fn: Callable[..., Any]) -> Callable[..., Any]:
     return click.option("--json", "as_json", is_flag=True, help="Print the data as JSON.")(fn)
 
 
+REFUSALS = (trusting.UntrustedWorkspace, reviewing.NotATerminal, CerebroError, NotImplementedError, click.ClickException)
+
+
 def _refusing(fn: Callable[..., Any]) -> Callable[..., Any]:
     """Print a refusal the app raises as its one line, and exit 1, or 2 for what waits on a person off a terminal."""
 
@@ -159,20 +162,26 @@ def _refusing(fn: Callable[..., Any]) -> Callable[..., Any]:
     def run(*args: Any, **kwargs: Any) -> Any:
         try:
             return fn(*args, **kwargs)
-        except trusting.UntrustedWorkspace as error:
-            raise click.ClickException(shown_path(error)) from None
-        except reviewing.NotATerminal as error:  # masked before its whitespace folds, so a value's own runs match
-            raise _Waits(shown(" ".join(_every_value(kwargs.get("root"))(str(error)).split()))) from None
-        except (CerebroError, NotImplementedError) as error:
-            said = " ".join(_every_value(kwargs.get("root"))(str(error)).split())
-            raise click.ClickException(shown(_or_init(said, kwargs.get("root")))
-                                       or "refused, with no reason given") from None
-        except click.ClickException as error:
-            error.message = shown(_every_value(kwargs.get("root"))(error.message),
-                                  None if isinstance(error, _Whole) else LINE_CAP)
-            raise
+        except REFUSALS as error:
+            raise _refusal(error, kwargs.get("root")) from None
 
     return run
+
+
+def _refusal(error: Exception, root: Path | None) -> click.ClickException:
+    """One of `REFUSALS` as the one line a command prints for it, masked before any cut, so no part of a value is
+    left where the cut fell."""
+    every, keys = _every_value(root), environment_mask()
+    mask = lambda text: keys(every(text))
+    if isinstance(error, trusting.UntrustedWorkspace):
+        return click.ClickException(mask(shown_path(error)))
+    if isinstance(error, reviewing.NotATerminal):  # masked before its whitespace folds, so a value's own runs match
+        return _Waits(shown(" ".join(mask(str(error)).split())))
+    if isinstance(error, click.ClickException):
+        error.message = shown(mask(error.message), None if isinstance(error, _Whole) else LINE_CAP)
+        return error
+    said = " ".join(mask(str(error)).split())
+    return click.ClickException(shown(_or_init(said, root)) or "refused, with no reason given")
 
 
 def _masking(lines: list[str], root: Path | None) -> Callable[[str], str]:
@@ -181,25 +190,32 @@ def _masking(lines: list[str], root: Path | None) -> Callable[[str], str]:
 
 
 def _every_value(root: Path | None) -> Callable[[str], str]:
-    """A mask of every value the secrets store of the workspace at `root`, or the current folder, holds, read for a
-    refusal, which may quote one though the workspace did not open: by the id its settings name, from every store a
-    value of it can be in, and nothing written. When none can be read, text stays as it is: a refusal never fails for
+    """A mask of every value the secrets store of the workspace at `root`, or the current folder, holds, each login as
+    its source reads it, read for a refusal, which may quote one though the workspace did not open: by the id its
+    settings name, from every store a value of it can be in, and nothing written. When none can be read, text stays as it is: a refusal never fails for
     want of a store."""
     try:
         import yaml
 
+        from .app import login_secrets, logins_of
         from .secrets import every_store, scrubber
+        from .source import read_source
 
         folder = Path(root) if root is not None else Path.cwd()
         settings = yaml.safe_load((folder / "settings.yaml").read_text(encoding="utf-8").removeprefix("\ufeff"))
         workspace_id = settings.get("id") if isinstance(settings, dict) else None
         stores = every_store(workspace_id)[0] if isinstance(workspace_id, str) else []
+        files = []
+        for path in sorted((folder / "sources").glob("*.yaml")):
+            with contextlib.suppress(Exception):  # a file that does not read names no login
+                files.append(read_source(path))
+        parts = functools.partial(login_secrets, logins_of(files))
     except Exception:  # noqa: BLE001 - no store to read: the refusal is printed as it is
         stores = []
     scrubbers = []
     for store in stores:
         with contextlib.suppress(Exception):  # a store that cannot be read masks nothing, and the others still do
-            scrubbers.append(scrubber(store))
+            scrubbers.append(scrubber(store, parts))
     return lambda text: functools.reduce(lambda said, scrub: scrub(said), scrubbers, text)
 
 
@@ -1107,6 +1123,30 @@ def _cursor_line(cursor: dict[str, Any]) -> str:
     return f"held, so a check lists what changed since it; {full}"
 
 
+@main.command("upgrade")
+@_root_option
+@click.option("--dry-run", "dry_run", is_flag=True, help="Print what the upgrade would change, and change nothing.")
+@click.option("--undo", is_flag=True, help="Put the workspace back as the last upgrade found it, from its backup.")
+@_refusing
+def upgrade_command(root: Path | None, dry_run: bool, undo: bool) -> None:
+    """Bring a workspace's agent files forward to this release, after installing it.
+
+    It backs up first, under .cerebro/backups/, then replaces each template file you never changed. A template file
+    you changed that the release changed too is left as it is: the release's new copy goes under
+    .cerebro/upgrade/<release>/new/ for your coding agent to merge. It lists what loading your files still says, such
+    as a key this release no longer reads. Stop serve first. With --dry-run, it shows each file it would change, with
+    the release's diff for each file you changed, and changes nothing."""
+    from . import upgrade
+
+    if dry_run and undo:
+        raise click.ClickException("--dry-run and --undo do not go together: give one")
+    target = (root or Path.cwd()).resolve()
+    said = upgrade.undo(target) if undo else upgrade.upgrade(target, dry_run=dry_run)
+    every, keys = _every_value(target), environment_mask()  # a notice, a path or a diff can quote a workspace's files
+    for line in said:
+        _echo(keys(every(line)), cap=None)
+
+
 @main.command()
 @_root_option
 @_json_option
@@ -1114,6 +1154,8 @@ def _cursor_line(cursor: dict[str, Any]) -> str:
 def status(root: Path | None, as_json: bool) -> None:
     """What is in the workspace, what today cost, and what it is missing. For a workspace you have not trusted, what
     trusting it would allow, with nothing of it imported or run."""
+    from . import latest
+
     click.get_current_context().meta[ACCENT] = True
     target = (root or Path.cwd()).resolve()
     if (target / "settings.yaml").is_file() and not trusting.trusted(target):
@@ -1132,6 +1174,7 @@ def status(root: Path | None, as_json: bool) -> None:
     from .project import zone_of
 
     with open_workspace(root) as workspace:
+        click.get_current_context().call_on_close(latest.refresh())  # for the next status: this one reads what is kept
         data = workspace.status()
         data["cursors"] = workspace.cursors()
         data |= standing.gather(workspace, data)
@@ -1143,6 +1186,7 @@ def status(root: Path | None, as_json: bool) -> None:
         stops = {name: workspace.key_stops(name) for name in data["missing_keys"]}
         data["notices"] = workspace.keyless_said(data["notices"], stops)
         data = workspace.masked(data)
+        data["notices"] += [line] if (line := latest.notice()) else []
         zone, held_to, routes = zone_of(workspace.settings), workspace.ledger.caps, route_lines(workspace.settings)
         resets = workspace.ledger.day_ends(workspace.clock())
         now = workspace.clock()
@@ -3916,7 +3960,9 @@ def serve(root: Path | None, once: bool, port: int | None, host: str | None, all
     early = _settings_first(root)
     taken = [_port_first(early, host, port, allowed, origins)] if early is not None else []
     try:
-        with open_workspace(root) as workspace, _masked_errors(workspace):
+        from .runner import held_open
+
+        with open_workspace(root) as workspace, _masked_errors(workspace), held_open(workspace):
             _echo(f"workspace {workspace.root}", cap=None)
             _serving(workspace, taken, host, port, allowed, origins)
     finally:
@@ -4201,6 +4247,7 @@ def _serving(workspace: Cerebro, holder: list[Any], host: str | None, port: int 
     every model call of the pass under way is cancelled at once and the pass ends by its own road, each open
     request has `STOP_WAIT` seconds to answer, and past `JOIN` seconds from the signal the process ends whatever is
     left. A second signal ends the process by that signal, and the next start takes over the leases it held."""
+    from . import latest
     from .mcp import STOP_WAIT, addresses, take_port
     from .mcp import serve as serve_mcp
     from .tokens import LOOPBACK_NAMES, allowed_hosts, allowed_origins, is_loopback
@@ -4305,6 +4352,8 @@ def _serving(workspace: Cerebro, holder: list[Any], host: str | None, port: int 
     previous = {number: signal.signal(number, stopped) for number in (signal.SIGTERM, signal.SIGINT)}
     try:  # from the handlers on, a stop always reaches the finally below: nothing started is left running
         loop.start()
+        threading.Thread(target=latest.watch, name="cerebro-latest", daemon=True,
+                         args=(lambda line: _echo(f"notice    {line}"), stop.wait)).start()
         _echo(f"serving   MCP on {'localhost' if host == '127.0.0.1' else host}, a pass every {interval:g} seconds. "
               "Ctrl-C stops.")
         where = addresses(workspace.settings, host, bound)
@@ -4354,6 +4403,7 @@ def _serving(workspace: Cerebro, holder: list[Any], host: str | None, port: int 
         ending(0)  # a thread the stop could not end is in the store, as a request waiting on another command's lock
     elif lock is not None:
         lock.release()
+    let_go(workspace)  # serve's own lease too, so a store another machine shares is free to upgrade at once
     for line in cut() or ["stopped   no request is open and no pass is under way"]:
         say(line)
 
@@ -4536,9 +4586,40 @@ def distill(source: str | None, root: Path | None) -> None:
 @_refusing
 def mcp(root: Path | None) -> None:
     """Serve the wiki over MCP on standard input and output, for a client that starts it on demand."""
-    from .mcp import serve_stdio
+    from .mcp import Refusal, serve_refused, serve_stdio, server
+    from .private import held_from_upgrade
+    from .runner import held_open
 
-    with open_workspace(root) as workspace:
+    try:
+        workspace = open_workspace(root)
+    except REFUSALS as error:  # the client is answered all the same, so the person reads in it what to run
+        refused = _refusal(error, root)
+        refused.show()
+        with contextlib.ExitStack() as opened:
+
+            def reopen() -> Any:
+                """The workspace opened again, read first for a refusal that runs none of its code: its trust, then
+                an upgrade under way, by its lock alone."""
+                try:
+                    _checked_workspace(root)
+                    target = (root or Path.cwd()).resolve()
+                    if (target / ".cerebro").is_dir() and (held := held_from_upgrade(target)) is not None:
+                        os.close(held)
+                    with contextlib.ExitStack() as attempt:
+                        again = attempt.enter_context(open_workspace(root))
+                        attempt.enter_context(held_open(again))
+                        made = server(again)
+                        opened.push(attempt.pop_all())
+                    return made
+                except BlockingIOError as error:
+                    raise Refusal(str(error)) from None
+                except Exception as error:  # noqa: BLE001 - one that fails in a store's or a source's own code too
+                    raise Refusal(_refusal(error, root).format_message()) from None
+
+            if not serve_refused((root or Path.cwd()).resolve(), refused.format_message(), reopen):
+                raise SystemExit(refused.exit_code) from None
+        return
+    with workspace, held_open(workspace):
         _echo(f"workspace {workspace.root}", err=True, cap=None)  # standard output carries the protocol
         serve_stdio(workspace)
 
@@ -4547,11 +4628,15 @@ def mcp(root: Path | None) -> None:
 
 @main.command("version")
 def version_command() -> None:
-    """Print the installed version."""
-    from . import __version__
+    """Print the installed version, and the latest release Cerebro knows of."""
+    from datetime import datetime
+
+    from . import __version__, latest
 
     build = _build()
     _echo(f"cerebro {__version__}" + (f" ({build})" if build else ""), cap=None)
+    if not latest.off() and (kept := latest.known()).get("checked") and kept.get("version"):
+        _echo(f"latest  {kept['version']}, checked {datetime.fromtimestamp(kept['checked']):%Y-%m-%d %H:%M}", cap=None)
 
 
 def _build() -> str:
@@ -4575,6 +4660,6 @@ def _is_own_checkout(package: Path) -> bool:
     if package != root / "src" / "cerebro" or not (root / ".git").exists():
         return False
     try:
-        return tomllib.loads((root / "pyproject.toml").read_text()).get("project", {}).get("name") == "cerebro"
+        return tomllib.loads((root / "pyproject.toml").read_text()).get("project", {}).get("name") == "cerebro-core"
     except (OSError, tomllib.TOMLDecodeError):
         return False

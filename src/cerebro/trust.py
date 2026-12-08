@@ -23,6 +23,7 @@ variable.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -169,11 +170,11 @@ def allows(root: Path) -> list[str]:
         lines.append(f"read      sources/{shown(path.name, CAP)}: kind {shown(data.get('kind', 'unknown'), 40)}, "
                      f"{_where(data)}")
     store = store_of(root)
-    rest = {k: v for k, v in store.items() if k != "class"}
     block = _settings(root).get("store")
     given = isinstance(block, dict) and bool(block.get("path"))
+    options = ", ".join(f"{name} (not shown)" for name in sorted(store) if name != "class")  # any value can be a secret
     where = ((shown(store["path"], LINE_CAP) if given else shown_path(store["path"])) if store["class"] == "sqlite" else
-             shown(json.dumps(rest, sort_keys=True), CAP) if rest else "")
+             shown(options, CAP))
     lines.append(f"store     class {shown(store['class'], CAP)}" + (f", {where}" if where else ""))
     from .gateway import route_lines
 
@@ -248,16 +249,14 @@ def store_of(root: Path) -> dict[str, Any]:
 
 def workspace_id(root: Path, make: bool = False) -> str | None:
     """The id of the workspace at `root`, kept in its store, never in a file a clone carries: made here when `make` is
-    True and the store holds none. None when the store holds none, and then no store file is made."""
-    from .store import DEFAULT_PATH, open_store
+    True and the store holds none, with the release of this Cerebro as the one whose data the store holds. None when
+    the store holds none, and then no store is made."""
+    from .store import RELEASE, open_store, store_exists
 
     root = Path(root).resolve()
     settings = _settings(root)
-    block = settings.get("store") if isinstance(settings.get("store"), dict) else {}
-    if not make and block.get("class", "sqlite") == "sqlite":
-        file = Path(str(block.get("path") or DEFAULT_PATH)).expanduser()
-        if not (file if file.is_absolute() else root / file).is_file():
-            return None
+    if not make and not store_exists(root, settings):
+        return None
     store = open_store(root, settings)
     try:
         found = store.state(ID_KEY)  # a read, so a trust check never waits behind another process's write
@@ -265,8 +264,11 @@ def workspace_id(root: Path, make: bool = False) -> str | None:
             with store.exclusive():
                 found = store.state(ID_KEY)
                 if not isinstance(found, str):
+                    from . import __version__
+
                     found = secrets.token_hex(16)
                     store.set_state(ID_KEY, found)
+                    store.set_state(RELEASE, __version__)
         return found if isinstance(found, str) else None
     finally:
         store.close()
@@ -278,11 +280,21 @@ def trusted(root: Path) -> bool:
     name another store is not trusted, decided before anything is opened, so a store class a swapped workspace names
     is never imported."""
     real = Path(root).resolve()
-    store = store_of(real)
+    store = _pinned_store(real)
     pinned = _calls(real)
     ids = {entry["id"] for entry in _read(trusted_path()) if entry["path"] == str(real)
            and entry["store"] == store and entry.get("providers", "") == pinned}
     return bool(ids) and workspace_id(real) in ids
+
+
+def _pinned_store(root: Path) -> dict[str, Any]:
+    """The store as the trust record pins it: SQLite's file, or for another class a fingerprint of its block, so a
+    password in the block is never kept."""
+    store = store_of(root)
+    if store["class"] == "sqlite":
+        return store
+    block = json.dumps(store, sort_keys=True).encode()
+    return {"class": store["class"], "fingerprint": hashlib.sha256(block).hexdigest()}
 
 
 def _calls(root: Path) -> str:
@@ -356,7 +368,7 @@ def trust(root: Path) -> Path:
     pinned = _calls(real)
     with _held(path):
         kept = [entry for entry in _read(path) if entry["path"] != str(real)] + [
-            {"path": str(real), "id": str(id), "store": store_of(real), **({"providers": pinned} if pinned else {})}]
+            {"path": str(real), "id": str(id), "store": _pinned_store(real), **({"providers": pinned} if pinned else {})}]
         _write(path, kept)
     return real
 
@@ -365,8 +377,9 @@ def refusal(root: Path) -> str:
     """The one line an untrusted workspace is refused with, wherever it is loaded: one trusted before whose `providers:`
     block changed since is told so."""
     real = Path(root).resolve()
-    moved = any(entry["path"] == str(real) and entry["store"] == store_of(real) and entry.get("providers", "") !=
-                _calls(real) for entry in _read(trusted_path()))
+    store = _pinned_store(real)
+    moved = any(entry["path"] == str(real) and entry["store"] == store and entry.get("providers", "") != _calls(real)
+                for entry in _read(trusted_path()))
     said = ("is a workspace you trusted, but where its model calls go or what they carry has changed since" if moved
             else "is not a workspace you trust")
     return (f"{root} {said}, so cerebro runs nothing of it: cerebro status --workspace {shell_path(root)} lists what "

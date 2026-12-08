@@ -22,7 +22,7 @@ to make one. A NOTICE or WARNING the server sends is dropped: psycopg passes one
 
 Each value comes back as the SQLite source gives one, None, a number or text (`cell` writes down each choice).
 
-The driver is psycopg 3, the `cerebro[postgres]` extra, imported only when a query runs, and `connect` stands in for
+The driver is psycopg 3, the `cerebro-core[postgres]` extra, imported only when a query runs, and `connect` stands in for
 it in a test.
 """
 
@@ -117,7 +117,7 @@ def driver(label: str) -> Callable[..., Any]:
         from psycopg.types import datetime as dates
     except ImportError:
         raise DriverMissing(f"{label}: a postgres database is read through psycopg, which is not installed: install "
-                            "cerebro with its postgres extra, as pip install 'cerebro[postgres]'") from None
+                            "cerebro-core with its postgres extra, as uv tool install 'cerebro-core[postgres]'") from None
     loaders = {name: _finite(base) for name, base in (("date", dates.DateLoader), ("timestamp", dates.TimestampLoader),
                                                       ("timestamptz", dates.TimestamptzLoader))}
 
@@ -216,7 +216,7 @@ def _secrets_in(dsn: str) -> list[str]:
 
 def _passwords_in(dsn: str) -> list[str]:
     """The connection string and each password written in it, as a URL's or as a `password=` keyword: what every line
-    of the workspace masks once the login is read."""
+    of the workspace masks of a database source's login."""
     found = [dsn]
     if "://" in dsn:
         with contextlib.suppress(ValueError):

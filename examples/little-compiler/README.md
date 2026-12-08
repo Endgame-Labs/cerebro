@@ -19,7 +19,7 @@ evals/        Three onboarding questions
 From the Cerebro repository, install the CLI and trust this workspace:
 
 ```sh
-uv tool install .
+uv tool install cerebro-core
 cerebro trust --new-id examples/little-compiler
 cd examples/little-compiler
 cerebro secrets set fireworks

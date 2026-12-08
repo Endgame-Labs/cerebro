@@ -69,13 +69,10 @@ from .search import ARTICLE, ARTICLES, EVERYTHING, FACT, TOP, Found, Hit, Index,
 from .shown import shown_quoted
 from .store import (
     LOGS,
-    SQLiteIndex,
-    SQLiteStore,
     Store,
     StoreBusy,
     StoreUnwritable,
     Where,
-    brief_wait,
     check_where,
     compares,
     order_key,
@@ -658,10 +655,10 @@ class StoreLookup(Lookup):
     # -- matching -------------------------------------------------------------------------------------------------
 
     def _search_index(self) -> Index:
-        """The index `matching` ranks articles with: the one given, else one in the SQLite store's own file, else
-        one in memory, kept for every later query."""
+        """The index `matching` ranks articles with: the one given, else the store's own, kept for every later
+        query."""
         if self.index is None:
-            self.index = SQLiteIndex(self.store if isinstance(self.store, SQLiteStore) else None)
+            self.index = self.store.search_index()
         return self.index
 
     def _synced(self, index: Index) -> list[str]:
@@ -669,7 +666,7 @@ class StoreLookup(Lookup):
         process writes, as a pass does, it waits a moment at most and then ranks with the index as it stands, so a
         read never waits behind a writer. Gives the note that says so, or none."""
         try:
-            with brief_wait(self.store):
+            with self.store.brief_wait():
                 sync(index, self.store)
         except StoreBusy:
             return [SEARCH_BEHIND]
@@ -974,9 +971,10 @@ class StoreLookup(Lookup):
         zone = self.zone
         if source in LOGS:
             rows = self.store.latest(source) if source in BY_ID else self.store.rows(source)
+            if source == "agent-runs":  # a run's later rows restate it whole with what it gained: its latest is the run
+                rows = sorted({row.data.get("run") or row.seq: row for row in rows}.values(),
+                              key=lambda row: str(row.data.get("ended_at") or ""))
             every = [row.data | {"seq": row.seq} for row in reversed(rows)]
-            if source == "agent-runs":
-                every.sort(key=lambda row: str(row.get("ended_at") or ""), reverse=True)
             if source == REQUESTS:  # the log keeps a retracted tell's words, and a query of it no longer gives them
                 taken = retracted_records(self.store)
                 for row in every:

@@ -5,16 +5,21 @@ of one."""
 from __future__ import annotations
 
 import json
+import re
+from collections.abc import Callable
 from pathlib import Path
 
 import click
 import pytest
 from click.testing import CliRunner
+from test_masked_at_rest import LOGINS
 
-from cerebro import Cerebro, cli
+from cerebro import Cerebro, cli, mcp
 from cerebro import review as reviewing
 from cerebro.cli import main
 from cerebro.errors import CerebroError
+from cerebro.fakes import FakeExtraction, FakeSecrets
+from cerebro.mcp import Refusal
 
 VALUE = "made-up-key-QZ7xV2pL9wK4"
 
@@ -47,6 +52,58 @@ def test_mcp_on_a_profile_that_gives_a_key_twice_starts_and_serves_with_no_part_
     assert done.exit_code == 0 and [reply["id"] for reply in replies if "result" in reply] == [1], done.output
     seen = done.output + caplog.text
     assert not any(window in seen for window in windows(VALUE)), seen
+
+
+def test_a_refused_mcp_session_whose_reopen_fails_answers_its_line_masked_and_keeps_nothing_open(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "ws"
+    made(root, monkeypatch)
+    said = f"could not connect with {VALUE} \x1b]8;;https://example.com\x07here"
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other" / "settings.yaml").write_text("timezone: UTC\n")
+    served, closed = Cerebro(tmp_path / "other", trusted=True, extraction=FakeExtraction(), secrets=FakeSecrets()), []
+    monkeypatch.setattr(served, "close", lambda: closed.append(Cerebro.close(served)))
+    opens = iter([CerebroError("cerebro upgrade is running on this workspace"), RuntimeError(said), served])
+
+    def opening(at: Path | None) -> Cerebro:
+        if isinstance(opened := next(opens), Exception):
+            raise opened
+        return opened
+
+    def serving_fails(workspace: Cerebro) -> object:
+        raise RuntimeError(said)
+
+    monkeypatch.setattr(cli, "open_workspace", opening)
+    monkeypatch.setattr(mcp, "server", serving_fails)
+    answered: list[str] = []
+    left: list[object] = []  # what serving left open, seen while the session runs
+
+    def serving(at: Path, line: str, reopen: Callable[[], object]) -> bool:  # two calls: it fails to open, then to serve
+        for _ in range(2):
+            with pytest.raises(Refusal) as refused:
+                reopen()
+            answered.append(str(refused.value))
+        left.extend([bool(closed), served.reader])
+        return False
+
+    monkeypatch.setattr(mcp, "serve_refused", serving)
+    CliRunner().invoke(main, ["mcp", "--workspace", str(root)])
+    assert len(answered) == 2 and all("[secret]" in a and VALUE not in a and "\x1b" not in a for a in answered), answered
+    assert left == [True, None]
+@pytest.mark.parametrize(("file", "name", "login", "secret"), LOGINS)
+def test_a_refusal_that_quotes_a_secret_part_of_a_stored_login_is_printed_masked(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file: str, name: str, login: str, secret: list[str]) -> None:
+    root = tmp_path / "ws"
+    monkeypatch.setenv("CEREBRO_SECRETS_STORE", "file")
+    assert CliRunner().invoke(main, ["init", str(root), "--extraction-daily-usd", "1"]).exit_code == 0
+    kept = CliRunner().invoke(main, ["secrets", "set", name, "--workspace", str(root)], input=login + "\n")
+    assert kept.exit_code == 0, kept.output
+    (root / "sources" / "notes.yaml").write_text(file)
+    settings = root / "settings.yaml"
+    for said in secret:  # a timezone that is no zone, which the refusal quotes
+        settings.write_text(re.sub(r"(?m)^timezone:.*\n", "", settings.read_text()) + f"timezone: {json.dumps(said)}\n")
+        done = CliRunner().invoke(main, ["status", "--workspace", str(root)])
+        assert done.exit_code == 1 and "[secret]" in done.output and said not in done.output, done.output
 
 
 def test_a_refusal_with_no_store_to_read_is_printed_as_it_is(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

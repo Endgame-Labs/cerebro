@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/art/cerebro.dark.gif">
-    <img width="627" alt="An encyclopedia lying open at a drawing of a brain that spans both pages, its pages turning." src="docs/art/cerebro.light.gif">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/art/cerebro.dark.gif">
+    <img width="627" alt="An encyclopedia lying open at a drawing of a brain that spans both pages, its pages turning." src="https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/art/cerebro.light.gif">
   </picture>
 </p>
 
@@ -10,13 +10,13 @@
 [![Website](https://img.shields.io/badge/website-open.endgame.io%2Fcerebro-2563eb.svg)](https://open.endgame.io/cerebro)
 [![test](https://img.shields.io/github/actions/workflow/status/Endgame-Labs/cerebro/python.yml?branch=main&label=test&logo=github)](https://github.com/Endgame-Labs/cerebro/actions/workflows/python.yml)
 [![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-blue.svg)](https://www.python.org)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/Endgame-Labs/cerebro/blob/main/LICENSE)
 
 Cerebro is a knowledge system for agents that you run yourself. It builds a wiki from your sources, stays up to date, and improves itself over time, so your agents get better answers faster and with less token spend.
 
 Every claim cites the source record that it's based on, and the wiki stays fresh as new data arrives. Agents read the same articles, so they get the same well-cited answers. When an article isn't available to answer a question, agents query the facts directly rather than burning tokens parsing and joining raw data.
 
-**[Docs](docs/README.md)** · [Quickstart](docs/quickstart.md) · [Examples](examples/README.md)
+**[Docs](https://github.com/Endgame-Labs/cerebro/blob/main/docs/README.md)** · [Quickstart](https://github.com/Endgame-Labs/cerebro/blob/main/docs/quickstart.md) · [Examples](https://github.com/Endgame-Labs/cerebro/blob/main/examples/README.md)
 
 ## Answers ready before anyone asks
 
@@ -39,7 +39,7 @@ Cerebro is open source software that you customize and deploy yourself, on your 
 **You need**
 
 - Python 3.13 and [uv](https://docs.astral.sh/uv/)
-- One of these, which `cerebro init` asks you to pick, as [Workspace](docs/workspace.md#run-everything-on-one-provider) shows:
+- One of these, which `cerebro init` asks you to pick, as [Workspace](https://github.com/Endgame-Labs/cerebro/blob/main/docs/workspace.md#run-everything-on-one-provider) shows:
   - a [Fireworks key](https://app.fireworks.ai/settings/users/api-keys) and a [Typesafe key](https://console.typesafe.ai/keys), the default
   - a Fireworks key alone
   - an Anthropic or OpenAI key
@@ -48,12 +48,24 @@ Cerebro is open source software that you customize and deploy yourself, on your 
 **Install and set up**
 
 ```sh
-git clone https://github.com/Endgame-Labs/cerebro && cd cerebro
-uv tool install .
+uv tool install cerebro-core
 cerebro init ~/wikis/team-wiki
 ```
 
-Install from this repository. Cerebro is not on PyPI or any other package index at this time. Before 1.0, a newer version may refuse a workspace an older one made, so read the Upgrading notes in the [changelog](CHANGELOG.md) before you update.
+**Upgrade**
+
+Stop `cerebro serve` and any MCP client that runs Cerebro. Update Cerebro, upgrade each workspace, then start them again.
+
+```sh
+uv tool upgrade cerebro-core
+cerebro upgrade --dry-run --workspace ~/wikis/team-wiki    # each file it would change, and the release's diff for each file you changed
+cerebro upgrade --workspace ~/wikis/team-wiki              # back up under .cerebro/backups/, then change it
+cerebro upgrade --undo --workspace ~/wikis/team-wiki       # put the last upgrade back
+```
+
+A workspace keeps working before you upgrade it, and `cerebro status` says when one is due. The upgrade replaces each template file you never changed. A file you changed that the release changed too stays as you had it: the release's new copy goes under `.cerebro/upgrade/<release>/new/`, and the `merge` line asks your coding agent to merge it. A workspace made before 0.1.5 cannot be upgraded. The [changelog](https://github.com/Endgame-Labs/cerebro/blob/main/CHANGELOG.md) says what each release changes.
+
+If you installed Cerebro from a clone, run `uv tool uninstall cerebro` once, then `uv tool install cerebro-core`.
 
 **Or let your coding agent set it up**
 
@@ -75,7 +87,7 @@ Without a template, you write your first agent yourself, as the quickstart shows
 
 **Keep it current**
 
-Leave `cerebro serve` running. The [quickstart](docs/quickstart.md) walks through each step, from your first note to asking your agent about it.
+Leave `cerebro serve` running. The [quickstart](https://github.com/Endgame-Labs/cerebro/blob/main/docs/quickstart.md) walks through each step, from your first note to asking your agent about it.
 
 ## How it works
 
@@ -84,7 +96,7 @@ Leave `cerebro serve` running. The [quickstart](docs/quickstart.md) walks throug
 3. **It compiles articles from the facts,** and compiles them again when something new arrives. It proposes which articles should exist, and you approve the first list.
 4. **Your agents connect over MCP.** Claude, Cursor or any other MCP client reads the articles. When an article alone can't answer, the agent queries the facts directly.
 
-Here is that last step from the command line, in the [campaign room example](examples/campaign-room/):
+Here is that last step from the command line, in the [campaign room example](https://github.com/Endgame-Labs/cerebro/tree/main/examples/campaign-room/):
 
 ```sh
 cerebro tools query --json '{"from": "facts", "source": ["competitor-notes", "slack"], "matching": "free plan"}'
@@ -95,13 +107,13 @@ That one call searches the team's competitor notes and its Slack channel togethe
 What you get is a layer of context that none of your systems holds alone. It is a folder of Markdown files, so you can read it, check it and keep it, and so can any agent.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/stack.dark.svg">
-  <img alt="The parts of Cerebro: connectors read your systems, Factoid turns records into facts, agents compile articles from the facts, and your agents reach both over MCP." src="docs/diagrams/stack.light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/diagrams/stack.dark.svg">
+  <img alt="The parts of Cerebro: connectors read your systems, Factoid turns records into facts, agents compile articles from the facts, and your agents reach both over MCP." src="https://raw.githubusercontent.com/Endgame-Labs/cerebro/main/docs/diagrams/stack.light.svg">
 </picture>
 
 ## Articles compiled from facts
 
-Articles come in collections, such as competitors. Each collection has an agent that writes its articles, defined in one Markdown file. The agent reads the facts it asks for and compiles them into an article. Both files below are from the [campaign room example](examples/campaign-room/), where a marketing team keeps an article on each competitor.
+Articles come in collections, such as competitors. Each collection has an agent that writes its articles, defined in one Markdown file. The agent reads the facts it asks for and compiles them into an article. Both files below are from the [campaign room example](https://github.com/Endgame-Labs/cerebro/tree/main/examples/campaign-room/), where a marketing team keeps an article on each competitor.
 
 ### Agent definition
 
@@ -179,7 +191,7 @@ The latest move is Overnight, a night shift add-on with rest-gap rules, announce
 
 Each system of record holds its own part of the story. The CRM has the close date, the call notes have what the buyer said, and the issue tracker has what is blocked. Cerebro composes them, and the result is a layer of context none of them holds alone.
 
-A sales team's CRM says a deal closes on 15 December. On a call, the customer's CFO said nothing gets signed before 1 February. One sentence of the account's article holds both, from the [Northwind sales example](examples/northwind-sales/):
+A sales team's CRM says a deal closes on 15 December. On a call, the customer's CFO said nothing gets signed before 1 February. One sentence of the account's article holds both, from the [Northwind sales example](https://github.com/Endgame-Labs/cerebro/tree/main/examples/northwind-sales/):
 
 **`articles/accounts/quarry-hill-foods.md`**, one sentence and its footnotes
 
@@ -214,7 +226,7 @@ Blocker: Hollis Grant's spend freeze holds any signature until 1 February while 
 - **A sentence the sources do not fully back is marked, not hidden.** It carries the note "Not fully backed by the facts it cites." On the sales run, 12 sentences in 8 articles were marked.
 - **When something stops being true, the article says so.** The next run compiles it again.
 
-Here is that last one in the [field deployments example](examples/field-deployments/). A field engineering team keeps one article for each issue that blocks a customer rollout. FD-233, where claims were duplicated whenever a claim was reopened, blocked the rollout at one customer. On 30 November the issue was closed in the tracker. On the next run Cerebro compiled the article again: its `state` went from `open` to `ended`, and it now opens like this:
+Here is that last one in the [field deployments example](https://github.com/Endgame-Labs/cerebro/tree/main/examples/field-deployments/). A field engineering team keeps one article for each issue that blocks a customer rollout. FD-233, where claims were duplicated whenever a claim was reopened, blocked the rollout at one customer. On 30 November the issue was closed in the tracker. On the next run Cerebro compiled the article again: its `state` went from `open` to `ended`, and it now opens like this:
 
 **`articles/blockers/fd-233-claims-duplicate-when-a-claim-is-reopened.md`**, its first part
 
@@ -256,12 +268,12 @@ Each team above has an example wiki you can run. The data is made up, and each e
 
 | Example | Composed from | Size and cost to build |
 | --- | --- | --- |
-| [product-feedback](examples/product-feedback/) | Customer calls, support tickets, Slack and product docs | 36 records, $0.98 |
-| [field-deployments](examples/field-deployments/) | Customer Slack channels, the issue tracker, standup notes and runbooks | 40 records, $1.03 |
-| [campaign-room](examples/campaign-room/) | Campaign briefs, weekly analytics, competitor notes and Slack | 34 records, $0.69 |
-| [northwind-sales](examples/northwind-sales/) | A CRM export, call notes, a shared Slack channel and the calendar | 40 records, $1.95 |
+| [product-feedback](https://github.com/Endgame-Labs/cerebro/tree/main/examples/product-feedback/) | Customer calls, support tickets, Slack and product docs | 36 records, $0.98 |
+| [field-deployments](https://github.com/Endgame-Labs/cerebro/tree/main/examples/field-deployments/) | Customer Slack channels, the issue tracker, standup notes and runbooks | 40 records, $1.03 |
+| [campaign-room](https://github.com/Endgame-Labs/cerebro/tree/main/examples/campaign-room/) | Campaign briefs, weekly analytics, competitor notes and Slack | 34 records, $0.69 |
+| [northwind-sales](https://github.com/Endgame-Labs/cerebro/tree/main/examples/northwind-sales/) | A CRM export, call notes, a shared Slack channel and the calendar | 40 records, $1.95 |
 
-Nine more, from an on-call wiki to a lease handoff, are in [examples/README.md](examples/README.md).
+Nine more, from an on-call wiki to a lease handoff, are in [examples/README.md](https://github.com/Endgame-Labs/cerebro/blob/main/examples/README.md).
 
 ## Manage token spend
 
@@ -270,14 +282,21 @@ Spend follows how much Cerebro reads and compiles, so it depends on your data. Y
 - **Daily spending caps.** The two main ones cover turning your sources into facts and compiling articles. `init` starts each at $25, and every model call is checked against its cap before it starts.
 - **How far back it reads.** Most sources read their last 90 days by default. An agent can reach further back, and you can limit that to each article's own subject, so an old customer's history is read for that customer's article and for nothing else.
 - **No change, no call.** An agent that runs on change calls no model until something it reads changes. An agent on a daily or weekly schedule runs once each period.
-- **Your models, your keys.** The defaults are open-weight models served by Fireworks for reading and compiling, and a Typesafe model for decisions and scoring. Every job can also run on Fireworks, Anthropic or OpenAI alone, as [Workspace](docs/workspace.md#run-everything-on-one-provider) shows, or on your Claude or ChatGPT plan through Claude Code or Codex. You can send every model call through your own gateway.
+- **Your models, your keys.** The defaults are open-weight models served by Fireworks for reading and compiling, and a Typesafe model for decisions and scoring. Every job can also run on Fireworks, Anthropic or OpenAI alone, as [Workspace](https://github.com/Endgame-Labs/cerebro/blob/main/docs/workspace.md#run-everything-on-one-provider) shows, or on your Claude or ChatGPT plan through Claude Code or Codex. You can send every model call through your own gateway.
 
 ## Contributing
 
 **Read the rules first**
 
-- [AGENTS.md](AGENTS.md) says how to plan and build a change. It applies to people and to coding agents.
-- [docs/philosophy.md](docs/philosophy.md) gives the reasons behind those rules.
+- [AGENTS.md](https://github.com/Endgame-Labs/cerebro/blob/main/AGENTS.md) says how to plan and build a change. It applies to people and to coding agents.
+- [docs/philosophy.md](https://github.com/Endgame-Labs/cerebro/blob/main/docs/philosophy.md) gives the reasons behind those rules.
+
+**Run from a clone**
+
+```sh
+git clone https://github.com/Endgame-Labs/cerebro && cd cerebro
+uv tool install .
+```
 
 **Run the tests**
 

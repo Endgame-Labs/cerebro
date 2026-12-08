@@ -6,20 +6,18 @@ You need Python 3.13, [uv](https://docs.astral.sh/uv/), and two model keys: one 
 
 ## 1. Install
 
-From a checkout of this repository:
-
 ```sh
-uv tool install .
+uv tool install cerebro-core
 ```
 
 ```text
 $ cerebro version
-cerebro 0.1.10
+cerebro 0.1.11
 ```
 
 ## 2. Make a workspace
 
-A workspace is a folder of plain files that holds everything about one wiki. Keep it in a folder of its own, outside the checkout, and in git if you like.
+A workspace is a folder of plain files that holds everything about one wiki. Keep it in a folder of its own, and in git if you like.
 
 ```sh
 mkdir -p ~/wikis && cd ~/wikis

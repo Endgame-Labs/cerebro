@@ -4,10 +4,10 @@ Run a workspace on a server, so your agents can reach it from anywhere with a to
 
 ## On a server
 
-**1. Install** from a checkout of this repository:
+**1. Install:**
 
 ```sh
-uv tool install .
+uv tool install cerebro-core
 ```
 
 **2. Make the workspace,** or copy yours across and trust it once:
@@ -124,4 +124,5 @@ Restore both, and the workspace comes back whole, tokens included. Your agent fi
 
 - **Stopping is clean.** Ctrl-C or SIGTERM stops new requests, cancels the pass under way, gives open requests 5 seconds, and exits within 10 seconds. Give your supervisor a stop timeout of at least 10 seconds.
 - **One server per workspace.** Run a single `cerebro serve` on each workspace.
+- **Update with the server stopped.** Run `uv tool upgrade cerebro-core`, then `cerebro upgrade --workspace ~/wiki`, which backs the workspace up first, then start it again.
 - **No per-token rate limits.** A token may send as many requests as the server takes.
