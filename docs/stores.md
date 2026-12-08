@@ -45,11 +45,11 @@ trusted   .../team-wiki
 
 - `from_settings(root, **keys)` opens the store. `root` is the workspace folder. If you don't override it, the keys go to the constructor.
 - A key the class doesn't take is refused with `settings.yaml store does not suit the ... store`.
-- `cerebro trust` and `cerebro status` name each key under `store:` but never print its value, since a value can hold a password.
+- `cerebro trust` names each key under `store:` but never prints its value, since a value can hold a password. `cerebro status` does the same while the workspace is untrusted.
 
 ## What a store must do
 
-Subclass `cerebro.store.Store` and write every method below. Each one's docstring in `src/cerebro/store.py` says what it must give.
+Subclass `cerebro.store.Store` and write every method below. Each one's docstring in `cerebro/store.py` says what it must give.
 
 | What | Methods |
 |---|---|
@@ -58,18 +58,29 @@ Subclass `cerebro.store.Store` and write every method below. Each one's docstrin
 | Logs and state | `append`, `rows`, `latest`, `total`, `state`, `states_ending`, `set_state`, `exclusive` |
 | What the facts layer dropped | `keep_drops`, `drops` |
 | History | `cursor`, `changed_since` |
-| Upgrades | `migrate_layout`, `backup`, `restore` |
+| Backup | `backup`, `restore` |
 
 A few rules hold for every store:
 
-- **Mask before you write.** Pass an identity through `self.titled`, a part through `self.landed`, a field through `self.valued`, a record through `self.masked`, and a log row through `scrubbed(data, self.scrubbing())`. Cerebro never sees a secret in what you keep that way.
+- **Mask every text before you keep it.** Pass an identity through `self.titled`, a part through `self.landed`, a field through `self.valued`, a record through `self.masked`, and a log row through `scrubbed(data, self.scrubbing())`. The shared suite checks each one.
 - **`exclusive()` holds off every other writer,** in this process and in every other process that uses the store. A block that raises leaves nothing written, and blocks nest.
-- **`changed_since` sees every write,** with kinds `article`, `record`, `log` and `state`. The search index and `cerebro upgrade --undo` read it.
-- **`migrate_layout(dry_run=True)` gives a line for each step your tables need.** Cerebro runs on no store that gives one, and says to run `cerebro upgrade`. A store with no layout of its own gives none, which is the default.
+- **`changed_since` lists every write,** with kinds `article`, `record`, `log` and `state`.
+
+These helpers in `cerebro.store` do the parts every store shares:
+
+| Helper | Use it to |
+|---|---|
+| `check_id(id)` | Refuse an article id that could name a path outside its folder, in `create` |
+| `check_value(where, name, value)` | Refuse a field or state value that isn't JSON data |
+| `compares(value, op, want)` | Match a query's predicate, or a log filter with `=` |
+| `order_key(value)` | Sort by a field: numbers before text, and no value last |
+| `utc(at, article, field)` | Turn a time into UTC text that sorts as it should |
+| `made_unique(record, unique, others)` | Free the values `keep(unique=...)` names, inside the write that keeps the record |
+| `footnoted(quoted)` | Make the lines `write_compilation` gives for changed quotes |
 
 ## Defaults you can override
 
-These four work as they are. Override one when your store can do better.
+These five work as they are. Override one when your store can do better.
 
 | Method | Default | Override it to |
 |---|---|---|
@@ -77,6 +88,7 @@ These four work as they are. Override one when your store can do better.
 | `brief_wait(seconds)` | Writes wait as they always do | Bound this thread's writes, then raise `StoreBusy`, so a read never waits behind a pass |
 | `writer()` | This store | Give a second connection for the thread that logs requests after their answers |
 | `search_index()` | An index in memory, built again at each start | Give a `DurableIndex` your store keeps |
+| `migrate_layout(dry_run)` | No step | Bring your own tables up to date, unless `dry_run`, with a line for each step. Cerebro runs on no store that gives one, and says to run `cerebro upgrade` |
 
 ## Backup and restore
 
@@ -88,13 +100,13 @@ These four work as they are. Override one when your store can do better.
 
 ## Leases
 
-Serve holds the lease `lease:#serve`, and a pass holds one for each agent it runs. They're state keys, taken with `set_state` inside `exclusive()`. `cerebro upgrade` takes every lease in one exclusive block, so no serve or pass starts while it runs.
+While serve or a pass runs, it keeps a lease in the store's state. `cerebro upgrade` refuses while one is held, and holds them all while it runs.
 
-Every process that uses the store must share its state and its `exclusive()`, on this machine or another. A store that keeps state per process lets a pass run under an upgrade.
+You don't write anything for leases. Make sure every process that uses the store, on this machine or another, reads the same state and waits on the same `exclusive()`.
 
 ## Test your store
 
-The shared suite, `tests/suites/store.py`, checks every required method. Run it from a clone of Cerebro, with your module at the clone's root. Add a file under `tests/` with two fixtures: `store` gives a new, empty store, and `reopen` opens it again as settings would.
+The shared suite, `tests/suites/store.py`, checks every required method and the masking. It's in Cerebro's repository, not in the package you install, so clone the repository to run it. Put your module at the clone's root. Add a file under `tests/` with two fixtures: `store` gives a new, empty store, and `reopen` opens it again as settings would.
 
 ```python
 # tests/test_shared_store.py

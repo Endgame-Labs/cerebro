@@ -71,7 +71,7 @@ __all__ = [
     "DEFAULT_PATH", "LOGS", "OPS", "RELEASE", "SCHEMA_VERSION", "SETTINGS_KEYS", "LogRow", "PropertyError",
     "SQLiteIndex", "SQLiteStore", "SchemaError", "Store", "StoreError", "StoreSettingsError", "Where", "behind_line",
     "check_id", "check_value", "check_where", "compares", "made_unique", "open_store", "order_key", "own_key",
-    "release", "scrubbed", "store_exists", "update_state",
+    "release", "scrubbed", "store_exists", "update_state", "utc",
 ]
 
 
@@ -179,7 +179,8 @@ def _scalar(value: Any) -> tuple[str, Any] | None:
 
 
 def compares(value: Any, op: str, want: Any) -> bool:
-    """Whether a property value meets one predicate. A list meets it when any item does."""
+    """Whether a property value meets one predicate. Numbers compare as numbers and text ignoring case. A list
+    meets it when any item does."""
     if op == "in":
         return any(compares(value, "=", item) for item in (want if isinstance(want, list) else [want]))
     goal = _scalar(want)
@@ -315,7 +316,7 @@ class Store:
         return cls(**options)
 
     def close(self) -> None:
-        """Release the store. A store with nothing to release does nothing."""
+        """Release what the store holds, such as a connection. The default releases nothing."""
 
     def __enter__(self) -> Self:
         return self
@@ -324,7 +325,7 @@ class Store:
         self.close()
 
     # == The contract a store implements, in two groups.
-    # Required: every data method from `create` to `changed_since`, then `migrate_layout`, `backup` and `restore`.
+    # Required: every data method from `create` to `changed_since`, then `backup` and `restore`.
 
     # -- articles
     def create(self, identity: Identity) -> None:
@@ -332,7 +333,8 @@ class Store:
         raise NotImplementedError
 
     def set_identity(self, identity: Identity) -> None:
-        """Replace an article's identity whole: its title, keys, status, and admission. Its collection stays."""
+        """Replace an article's identity whole: its title, keys, status, and admission. Raises `StoreError` when the
+        article does not exist, or when `identity` names another collection than the one it was created in."""
         raise NotImplementedError
 
     def titled(self, identity: Identity) -> Identity:
@@ -394,8 +396,8 @@ class Store:
         return out, list(dict.fromkeys(changed)), list(dict.fromkeys(noted)), quoted, dropped
 
     def write_compilation(self, compilation: Compilation) -> list[str]:
-        """Write one part, replacing that heading's earlier text in its place, landed as `landed` says, and give
-        the lines it says. A new heading goes last."""
+        """Write one part as `landed` gives it, replacing that heading's earlier text in its place, a new heading
+        last, and give `landed`'s changed lines, then `footnoted` of its quoted ones, then its noted ones."""
         raise NotImplementedError
 
     def delete_compilation(self, article: str, heading: str) -> None:
@@ -446,6 +448,7 @@ class Store:
         raise NotImplementedError
 
     def record(self, id: str) -> Record | None:
+        """The first-party record kept under `id`, whole, or None."""
         raise NotImplementedError
 
     def records(self, source: str) -> list[Record]:
@@ -470,20 +473,20 @@ class Store:
 
     def rows(self, log: str, where: dict[str, Any] | None = None, *, since: int = 0,
              limit: int | None = None, at_from: str = "") -> list[LogRow]:
-        """The rows of a log after `since`, oldest first, whose fields equal every value in `where`, and with
-        `at_from`, whose `at` is that UTC text or later, as text sorts. A row never appears at or below a seq already
+        """The rows of a log after `since`, oldest first, whose fields match every value in `where` as `compares`
+        reads `=`, and with `at_from`, whose `at` is that UTC text or later, as text sorts. A row never appears at or below a seq already
         returned, so the ledger reads on from the last seq it read."""
         raise NotImplementedError
 
     def latest(self, log: str, key: str = "id", where: dict[str, Any] | None = None) -> list[LogRow]:
-        """The newest row of a log for each value of `key`, oldest first, whose fields equal every value in
-        `where`. Rows with no `key` are left out. So a log of proposals reads as each proposal's latest state: a
+        """The newest row of a log for each value of `key`, oldest first, whose fields match every value
+        in `where` as `compares` reads `=`. Rows with no `key` are left out. So a log of proposals reads as each proposal's latest state: a
         decision is a new row for the proposal's id, and a query of waiting proposals passes no decided one."""
         raise NotImplementedError
 
     def total(self, log: str, field: str, where: dict[str, Any] | None = None) -> float:
-        """The sum of one numeric field over the rows of a log whose fields equal every value in `where`, as the
-        spend ledger reads a run's spend. A row whose field is no number counts nothing."""
+        """The sum of one numeric field over the rows of a log whose fields match every value in `where` as
+        `compares` reads `=`, as the spend ledger reads a run's spend. A row whose field is no number counts nothing."""
         raise NotImplementedError
 
     def state(self, key: str) -> Any:
@@ -495,6 +498,7 @@ class Store:
         raise NotImplementedError
 
     def set_state(self, key: str, value: Any) -> None:
+        """Keep `value`, data `check_value` takes, under `key`, in place of the one before. None reads back as None."""
         raise NotImplementedError
 
     def exclusive(self) -> AbstractContextManager[None]:
@@ -524,12 +528,7 @@ class Store:
         cursor to pass next. Kinds are `article`, `record`, `log`, and `state`."""
         raise NotImplementedError
 
-    # -- moving the store forward, and backing it up first
-    def migrate_layout(self, *, dry_run: bool = False) -> list[str]:
-        """Bring the store's own tables and indexes to this Cerebro's layout, unless `dry_run`, and give a line for each
-        step, none when it is current. Cerebro runs on no store that gives a step. A store with no layout gives none."""
-        return []
-
+    # -- backing the store up, for cerebro upgrade
     def backup(self, label: str) -> str:
         """Copy the whole store under `label`, letters, digits, dots and dashes, wherever the store likes, and give the
         reference `restore` takes. `cerebro upgrade` refuses a store without it."""
@@ -542,6 +541,11 @@ class Store:
         raise NotImplementedError(f"the store class {type(self).__name__} cannot restore a backup")
 
     # With a working default, which a store overrides when it can do better.
+    def migrate_layout(self, *, dry_run: bool = False) -> list[str]:
+        """Bring the store's own tables and indexes to this Cerebro's layout, unless `dry_run`, and give a line for each
+        step, none when it is current. Cerebro runs on no store that gives a step. A store with no layout gives none."""
+        return []
+
     @classmethod
     def exists(cls, root: Path, **options: Any) -> bool:
         """Whether the store `from_settings` would open with `options` exists yet, found without making it. The
