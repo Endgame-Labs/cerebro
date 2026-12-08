@@ -19,11 +19,14 @@ from cerebro.connector import Record
 from cerebro.fakes import MemoryStore
 from cerebro.store import (
     DEFAULT_PATH,
+    LAYOUT_STEPS,
+    SCHEMA_VERSION,
     SchemaError,
     SQLiteStore,
     Store,
     StoreSettingsError,
     Where,
+    behind_line,
     open_store,
 )
 
@@ -172,11 +175,12 @@ def test_two_processes_writing_fields_compilations_and_log_rows_to_one_file_lose
 def test_a_file_of_another_schema_version_or_program_is_refused_with_what_to_do(tmp_path: Path) -> None:
     old = tmp_path / "old.sqlite"
     SQLiteStore(old).close()
-    with sqlite3.connect(old) as db:
-        db.execute("pragma user_version = 99")
-    with pytest.raises(SchemaError, match=r"made by a different version of Cerebro, which this one cannot read: move it "
-                                          r"and \.cerebro/factoid/ aside"):
-        SQLiteStore(old)
+    for version in (99, min(LAYOUT_STEPS) - 1):  # a later Cerebro's, and one older than any step brings forward
+        with sqlite3.connect(old) as db:
+            db.execute(f"pragma user_version = {version}")
+        with pytest.raises(SchemaError, match=r"made by a different version of Cerebro, which this one cannot read: "
+                                              r"move it and \.cerebro/factoid/ aside"):
+            SQLiteStore(old)
     other = tmp_path / "other.sqlite"
     with sqlite3.connect(other) as db:
         db.execute("create table things (x)")
@@ -188,6 +192,24 @@ def test_a_file_of_another_schema_version_or_program_is_refused_with_what_to_do(
         SQLiteStore(text)
     with sqlite3.connect(other) as db:
         assert db.execute("select count(*) from sqlite_master").fetchone()[0] == 1  # left as it was
+
+
+def test_a_file_of_an_older_layout_opens_and_its_steps_bring_it_forward(tmp_path: Path) -> None:
+    path = tmp_path / "cerebro.sqlite"
+    with SQLiteStore(path) as store:
+        store.create(Identity("projects/apollo", "projects", "Apollo"))
+    with sqlite3.connect(path) as db:  # the layout of the release before
+        db.execute("drop table cerebro_version")
+        db.execute(f"pragma user_version = {SCHEMA_VERSION - 1}")
+    with SQLiteStore(path) as store:
+        assert store.layout_steps() == [LAYOUT_STEPS[SCHEMA_VERSION - 1][0]] and store.data_version() is None
+        assert "run cerebro upgrade" in behind_line(store, "0.1.11")
+        store.migrate_layout()
+        store.record_version("0.1.11")
+        assert store.layout_steps() == [] and behind_line(store, "0.1.11") == ""
+        assert behind_line(store, "0.1.10").startswith("the store holds the data of Cerebro 0.1.11, newer than this")
+    with SQLiteStore(path) as store:
+        assert store.data_version() == "0.1.11" and store.article("projects/apollo").identity.title == "Apollo"
 
 
 def test_a_workspace_with_no_store_settings_opens_sqlite_in_its_state_folder(tmp_path: Path) -> None:
@@ -213,6 +235,13 @@ class PluggedStore(MemoryStore):
         return cls(root, shards)
 
 
+class Behind(MemoryStore):
+    """A store class written for an older Cerebro, which did not ask a store for its version."""
+
+    data_version = Store.data_version
+    record_version = Store.record_version
+
+
 def test_a_workspace_plugs_in_its_own_store_by_naming_its_class(tmp_path: Path) -> None:
     with open_store(tmp_path, {"store": {"class": "cerebro.fakes:MemoryStore"}}) as store:
         assert type(store) is MemoryStore
@@ -232,6 +261,8 @@ def test_a_workspace_plugs_in_its_own_store_by_naming_its_class(tmp_path: Path) 
     ({"class": "cerebro.store:SQLiteStore:x"}, "is not a Store class"),
     ({"class": "cerebro.store.NoSuchStore"}, "store.class cerebro.store.NoSuchStore is not a Store class"),
     ({"class": "cerebro.fakes.MemoryStore", "shards": 2}, "does not suit the .*MemoryStore store .*shards"),
+    ({"class": f"{__name__}:Behind"}, ("store.class test_store:Behind was written for an older Cerebro: it lacks "
+                                       "data_version, record_version, which every store has now. Update the class")),
 ])
 def test_store_settings_no_store_can_open_are_refused_with_one_line(tmp_path: Path, block: object, says: str) -> None:
     with pytest.raises(StoreSettingsError, match=says) as refused:
