@@ -3,6 +3,7 @@ another process holds it."""
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,7 +18,7 @@ from cerebro.cli import main
 from cerebro.fakes import FakeExtraction, FakeSecrets
 from cerebro.project import load
 from cerebro.runner import _holder
-from cerebro.store import DEFAULT_PATH, SCHEMA_VERSION, SchemaError, SQLiteStore
+from cerebro.store import DEFAULT_PATH, SCHEMA_VERSION, SchemaError, SQLiteStore, release
 from cerebro.upgrade import UpgradeError
 
 
@@ -91,7 +92,7 @@ def test_the_upgrade_command_upgrades_and_refuses_dry_run_with_undo(tmp_path: Pa
     root = scaffold.init(tmp_path / "ws", environ={}).root
     _older(root)
     done = CliRunner().invoke(main, ["upgrade", "--workspace", str(root)], prog_name="cerebro")
-    assert done.exit_code == 0 and "upgraded  from older to" in done.output
+    assert done.exit_code == 0 and "upgraded  from " in done.output
     refused = CliRunner().invoke(main, ["upgrade", "--dry-run", "--undo", "--workspace", str(root)],
                                  prog_name="cerebro")
     assert refused.exit_code == 1 and "--dry-run and --undo do not go together" in refused.output
@@ -148,3 +149,31 @@ def test_an_upgrade_deletes_the_keys_this_cerebro_no_longer_reads_and_keeps_ever
     (root / "agents" / "things" / "writer.md").write_text(RETIRED)
     upgrade.undo(root)
     assert (root / "agents" / "things" / "writer.md").read_text() == AGENT and len(load(root).notices) == 5
+
+
+def test_an_upgrade_replaces_each_template_file_never_changed_and_lists_one_changed_with_both_copies(
+        tmp_path: Path) -> None:
+    history = json.loads((scaffold.TEMPLATES / "history.json").read_text())
+    first = min(history["releases"], key=release)
+    root = scaffold.init(tmp_path / "ws", template="gtm", environ={}).root
+    for files in history["releases"][first].values():  # the workspace as the first release laid it down
+        for path, sha in files.items():
+            (root / path).write_text(history["texts"][sha])
+    edited = root / "agents" / "digests" / "index.md"
+    edited.write_text(edited.read_text().replace("most notable", "most telling"))
+    (root / "agents" / "people" / "curator.md").unlink()
+    _older(root)
+    mine = edited.read_text()
+    lines = upgrade.upgrade(root)
+    assert lines[0].startswith(f"backup    .cerebro/backups/{first}-")
+    template = {path: text.read_text() for path, text in scaffold._bundled_files("gtm").items()}
+    for path, text in template.items():
+        if path not in ("agents/digests/index.md", "agents/people/curator.md"):
+            assert (root / path).read_text() == text, path
+    assert edited.read_text() == mine and not (root / "agents" / "people" / "curator.md").exists()
+    copies = root / upgrade.UPGRADE / cerebro.__version__
+    assert (copies / "new" / "agents" / "digests" / "index.md").read_text() == template["agents/digests/index.md"]
+    base = history["texts"][history["releases"][first]["gtm"]["agents/digests/index.md"]]
+    assert (copies / "base" / "agents" / "digests" / "index.md").read_text() == base
+    assert any(line.startswith("edited    agents/digests/index.md: you changed it") for line in lines)
+    assert "-The wiki writes Contents itself. Under each other heading, list at most" in " ".join(lines)

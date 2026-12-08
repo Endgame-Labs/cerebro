@@ -9,6 +9,7 @@ every file it wrote is as it left it.
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import re
@@ -25,12 +26,13 @@ from .facts import STATE as FACTOID
 from .private import make_folder
 from .project import read_settings, retired_settings_dropped
 from .runner import _free
-from .scaffold import _rewrite
+from .scaffold import TEMPLATES, _bundled_files, _rewrite, templates
 from .store import Store, behind_line, open_store, release
 
 __all__ = ["UpgradeError", "undo", "upgrade"]
 
 BACKUPS = Path(".cerebro") / "backups"
+UPGRADE = Path(".cerebro") / "upgrade"  # this release's copies of the files a person changed, to merge
 RETIRED = ("rendered", "latest", "collections")  # the keys of workspace files this Cerebro no longer reads
 FACTOID_FILES = ("store.db", "index.db")  # Factoid's own data: its calls.db is a cache, and goes as it is
 
@@ -83,11 +85,85 @@ def _ours() -> str:
 
 def _planned(root: Path, store: Store) -> Plan:
     held = store.data_version()
-    plan = Plan(since=held or "older", layout=store.layout_steps())
+    since, plan_files, listed, edited = _templates(root, held)
+    plan = Plan(since=held or since or "older", layout=store.layout_steps(), files=plan_files, listed=listed)
     plan.data = [step for step in DATA_STEPS if held is None or (release(step[0]) or ()) > (release(held) or ())]
     plan.record = held != _ours()
-    plan.files += _retired(root, {change.path for change in plan.files})
+    plan.files += _retired(root, {change.path for change in plan.files} | edited)
     return plan
+
+
+def _template_texts() -> dict[str, dict[str, str]]:
+    """The files of each template as this release lays them down, by the path each takes in a workspace: `base`, which
+    every workspace gets, then each template's own."""
+    base = {path: text.read_text(encoding="utf-8") for path, text in _bundled_files(None).items()}
+    return {"base": base, **{name: {path: text.read_text(encoding="utf-8") for path, text in
+                                    _bundled_files(name).items() if path not in base} for name in templates()}}
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _templates(root: Path, held: str | None) -> tuple[str | None, list[Change], list[str], set[str]]:
+    """The release whose templates the workspace's files are, the changes that bring the files a person never
+    changed to this release's, and the lines for each file a person changed that this release changed too, with
+    the paths of those files, left as they are. That release is the one the store records, else the one most of its
+    files are."""
+    history = json.loads((TEMPLATES / "history.json").read_text(encoding="utf-8"))
+    texts, releases, new = history["texts"], history["releases"], _template_texts()
+    known: dict[str, set[str]] = {}  # every fingerprint each path had in a release
+    for files in [{p: _sha(text) for p, text in f.items()} for f in new.values()] + \
+            [f for kept in releases.values() for f in kept.values()]:
+        for path, sha in files.items():
+            known.setdefault(path, set()).add(sha)
+    have = {path: fingerprint(root / path) for path in known}
+    used = [name for name in new if name == "base" or any(have[path] in known[path] for path in new[name])]
+    scores = {name: sum(have.get(path) == sha for t in used for path, sha in kept.get(t, {}).items())
+              for name, kept in releases.items()}
+    since = held if held in releases else max(scores, key=lambda n: (scores[n], [-k for k in release(n) or ()]),
+                                                  default=None)  # the earliest of those most files are
+    if since is None or scores.get(since, 1) == 0:
+        return None, [], [], set()
+    changes: dict[str, Change] = {}
+    listed: list[str] = []
+    edited: set[str] = set()
+    for name in used:
+        old = {path: texts[sha] for path, sha in releases[since].get(name, {}).items()}
+        for path in sorted(set(old) | set(new[name])):
+            before, after = old.get(path), new[name].get(path)
+            if have[path] == (after and _sha(after)) or (have[path] is None and (after is None or before is not None)):
+                continue  # current, or a file the person removed
+            if have[path] is None or have[path] in known[path]:
+                said = "added, new in this release" if have[path] is None else \
+                    "removed, as this release has no such file" if after is None else "replaced with this release's"
+                changes[path] = Change(path, after, f"template  {path}: {said}, since you had not changed it")
+            elif after != before:
+                listed += _edited(path, since, before, after, old, new[name], changes)
+                edited.add(path)
+    if listed:
+        listed.append("merge     your coding agent can merge each new copy into your file and keep your changes: "
+                      "AGENTS.md says how")
+    return since, list(changes.values()), listed, edited
+
+
+def _edited(path: str, since: str, before: str | None, after: str | None, old: dict[str, str], new: dict[str, str],
+            changes: dict[str, Change]) -> list[str]:
+    """The lines for a file a person changed that this release changed too, and a copy of it as the release before
+    had it and as this one has it, with every file of its agent's folder, for the person's coding agent to merge."""
+    folder = "/".join(path.split("/")[:2]) + "/" if path.startswith("agents/") else path
+    copies = UPGRADE / _ours()
+    for side, files in (("base", old), ("new", new)):
+        for each, text in files.items():
+            if each == path or each.startswith(folder):
+                changes[f"{copies}/{side}/{each}"] = Change(f"{copies}/{side}/{each}", text, "")
+    diff = difflib.unified_diff((before or "").splitlines(), (after or "").splitlines(), f"{since}/{path}",
+                                f"{_ours()}/{path}", lineterm="")
+    new_copy = f"{copies}/new/{path}" if after is not None else "none: this release removed it"
+    old_copy = f"{copies}/base/{path}" if before is not None else "none: the release before had no such file"
+    said = f"edited    {path}: you changed it, and so did this release, so it is left as you had it. The release's change:"
+    return [said, *(f"            {line}" for line in diff), f"          new copy  {new_copy}",
+            f"          old copy  {old_copy}"]
 
 
 def _retired(root: Path, taken: set[str]) -> list[Change]:
@@ -111,7 +187,7 @@ def _said(plan: Plan, folder: Path) -> list[str]:
     lines = [f"backup    {folder}/"]
     lines += [f"store     {line}" for line in plan.layout]
     lines += [f"data      {line}" for _, line, _ in plan.data]
-    lines += [change.line for change in plan.files] + plan.listed
+    lines += [change.line for change in plan.files if change.line] + plan.listed
     return lines
 
 
@@ -153,7 +229,7 @@ def _backup(root: Path, folder: Path, store: Store, plan: Plan) -> None:
             _copy_db(root / FACTOID / name, folder / "factoid" / name)
     for change in plan.files:
         if (root / change.path).is_file():
-            (folder / "files" / change.path).parent.mkdir(parents=True, exist_ok=True)
+            make_folder((folder / "files" / change.path).parent)
             shutil.copy2(root / change.path, folder / "files" / change.path)
     manifest = {"from": plan.since, "to": _ours(), "factoid": [n for n in FACTOID_FILES if (root / FACTOID / n).is_file()],
                 "files": {c.path: {"before": fingerprint(root / c.path)} for c in plan.files}}
@@ -167,7 +243,7 @@ def _write(root: Path, folder: Path, plan: Plan) -> None:
         if change.text is None:
             path.unlink(missing_ok=True)
         else:
-            path.parent.mkdir(parents=True, exist_ok=True)
+            make_folder(path.parent)
             _rewrite(path, change.text)
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     for rel, kept in manifest["files"].items():
@@ -177,7 +253,7 @@ def _write(root: Path, folder: Path, plan: Plan) -> None:
 
 def _copy_db(source: Path, target: Path) -> None:
     """Copy a SQLite file by SQLite's backup, which is whole even while another process writes it."""
-    target.parent.mkdir(parents=True, exist_ok=True)
+    make_folder(target.parent)
     src, dst = sqlite3.connect(f"{source.resolve().as_uri()}?mode=ro", uri=True), sqlite3.connect(target)
     try:
         src.backup(dst)
@@ -211,7 +287,7 @@ def undo(root: Path) -> list[str]:
         if kept["before"] is None:
             (root / rel).unlink(missing_ok=True)
         else:
-            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            make_folder((root / rel).parent)
             shutil.copy2(folder / "files" / rel, root / rel)
     shutil.rmtree(folder)
     said = [(f"undone    the upgrade from {manifest['from']} to {manifest['to']}: the store, the facts and "
