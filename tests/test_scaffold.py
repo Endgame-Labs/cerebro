@@ -14,7 +14,7 @@ from cerebro.models import DEFAULTS
 from cerebro.project import load
 from cerebro.scaffold import ScaffoldError
 from cerebro.source import read_source
-from cerebro.store import DEFAULT_PATH, SQLiteStore
+from cerebro.store import DEFAULT_PATH, RELEASE, SQLiteStore
 
 GTM = scaffold.TEMPLATES / "gtm" / "agents"
 DOCS = Path(__file__).resolve().parents[1] / "docs"
@@ -56,7 +56,7 @@ def test_a_blank_workspace_holds_its_base_and_no_agent_and_names_no_key_the_envi
     assert load(tmp_path).agents == [] and (tmp_path / "agents").is_dir()
     assert read_source(tmp_path / "sources" / "local.yaml").kind == "files"
     with SQLiteStore(tmp_path / DEFAULT_PATH) as store:
-        assert store.data_version() == cerebro.__version__
+        assert store.state(RELEASE) == cerebro.__version__
     assert sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.iterdir() if p.name != "bare") == [
         ".cerebro", ".gitignore", "AGENTS.md", "agents", "local", "settings.yaml", "sources", "workspace.md"]
 

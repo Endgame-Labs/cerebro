@@ -57,15 +57,16 @@ Install from this repository. Cerebro is not on PyPI or any other package index 
 
 **Upgrade a workspace**
 
-After you install a new release, bring each workspace forward. Stop `cerebro serve` on it first.
+To install a new release, pull it into your clone and install it again. Then restart `cerebro serve` and any MCP client that runs Cerebro, and upgrade each workspace.
 
 ```sh
-cerebro upgrade --dry-run    # what it would change, changing nothing
-cerebro upgrade              # back up under .cerebro/backups/, then change it
-cerebro upgrade --undo       # put the last upgrade back
+cd cerebro && git pull && uv tool install .
+cerebro upgrade --dry-run --workspace ~/wikis/team-wiki    # each file it would change, and the release's change
+cerebro upgrade --workspace ~/wikis/team-wiki              # back up under .cerebro/backups/, then change it
+cerebro upgrade --undo --workspace ~/wikis/team-wiki       # put the last upgrade back
 ```
 
-It moves the store forward, deletes keys the release no longer reads, and replaces each template file you never changed. A file you changed that the release changed too stays as you had it. The upgrade lists it with the release's diff, and puts the new copy and the old one under `.cerebro/upgrade/<release>/`, so your coding agent can merge them. A workspace made before 0.1.5 cannot be upgraded. Read the Upgrading notes in the [changelog](CHANGELOG.md) for what a release changes.
+A workspace keeps working before you upgrade it, and `cerebro status` says when one is due. The upgrade replaces each template file you never changed. A file you changed that the release changed too stays as you had it: the release's new copy goes under `.cerebro/upgrade/<release>/new/`, and the `merge` line asks your coding agent to merge it. Stop `cerebro serve` on the workspace first. A workspace made before 0.1.5 cannot be upgraded. The [changelog](CHANGELOG.md) says what each release changes.
 
 **Or let your coding agent set it up**
 

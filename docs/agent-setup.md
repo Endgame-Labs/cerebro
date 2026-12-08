@@ -194,7 +194,7 @@ Tell the person, in a few lines:
 - What needs them: each `key`, `login`, `price`, `failing`, `held`, `failed`, `notice`, `pending`, `review`, `expire`, `waiting` or `refused` line from that same output, and what its last line names after `Check:`.
 - What Cerebro proposes: `cerebro review --json --workspace <folder>` lists it. Show them each proposal's `id`, `change`, `target` and `reason`. Accept only the ones they approve, with `cerebro review --accept <id>,<id> --workspace <folder>`, and use `--reject` for any they turn down.
 - What to try first: ask their agent about an article, add a note, and read one article under `<folder>/articles/`.
-- After they update Cerebro: stop `cerebro serve`, then run `cerebro upgrade --workspace <folder>`, which backs the workspace up first and can be undone with `--undo`. If it lists an agent file they changed, merge the release's new copy it names into their file, keeping their changes. The [changelog](https://github.com/Endgame-Labs/cerebro/blob/main/CHANGELOG.md) says what each release changes.
+- After they update Cerebro: stop `cerebro serve`, then run `cerebro upgrade --workspace <folder>`, which backs the workspace up first and can be undone with `--undo`. If its `merge` line names an agent file they changed, merge the release's new copy under `.cerebro/upgrade/<release>/new/` into their file, keeping their changes, then delete that folder. The [changelog](https://github.com/Endgame-Labs/cerebro/blob/main/CHANGELOG.md) says what each release changes.
 
 ## On a Mac with Claude Desktop
 

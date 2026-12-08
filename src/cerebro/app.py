@@ -119,7 +119,16 @@ from .secrets import (
     sign_in_name,
 )
 from .source import SourceError, SourceFile, Sources, load_sources, read_source
-from .store import DEFAULT_PATH, SchemaError, Store, behind_line, open_store, scrubbed
+from .store import (
+    DEFAULT_PATH,
+    RELEASE,
+    SchemaError,
+    Store,
+    behind_line,
+    open_store,
+    release,
+    scrubbed,
+)
 from .subscription import SIGN_IN, unready
 from .tokens import Tokens
 from .workspace import Workspace
@@ -1316,7 +1325,7 @@ class Cerebro:
             "rerank": self._rerank_status(),
             "refused": list(self.refused),
             "compile_order": runner.collection_order(self.store, self.agents, self.store.collections()).line(),
-            "notices": list(self.notices),
+            "notices": list(self.notices) + self._upgrade_due(),
             "missing_keys": missing_keys(needed, lambda spec: self.model_key(spec)()),
             "missing_logins": self._missing_logins(),
             "plans": unready(self.models.values(), self.mask_every()),
@@ -1391,6 +1400,17 @@ class Cerebro:
         """The models the facts layer calls, as it says."""
         needs = getattr(self.extraction, "needs", None)
         return list(needs()) if callable(needs) else []
+
+    def _upgrade_due(self) -> list[str]:
+        """The notice that this Cerebro is later than the one that made the workspace or last upgraded it, none
+        recorded counting as earlier."""
+        from . import __version__
+
+        held, mine = release(self.store.state(RELEASE)), release(__version__)
+        if mine is None or (held is not None and held >= mine):
+            return []
+        return [("this workspace is from an older Cerebro: cerebro upgrade brings its agent files forward, and backs it "
+                 "up first")]
 
     def class_notices(self) -> list[str]:
         """A line for each agent file whose facts evidence filters on a kind of fact the facts layer does not give,
