@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -106,6 +107,24 @@ def test_a_swapped_workspace_naming_another_store_class_is_refused_before_that_c
                     ["sources", "new", "x"]):
         CliRunner().invoke(main, [*command, "--workspace", str(root)])
     assert not (tmp_path / "IMPORTED").exists() and "planted_store" not in sys.modules
+
+
+def test_mcp_on_an_untrusted_workspace_answers_its_client_and_each_tool_call_says_the_refusal(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from click.testing import CliRunner
+    from test_mcp_unreadable import call, over_stdio
+
+    from cerebro.cli import main
+
+    root = _workspace(tmp_path / "workspace", tmp_path / "RAN")
+    done: list[Any] = []
+    replies = over_stdio(monkeypatch, lambda: done.append(CliRunner().invoke(main, ["mcp", "--workspace", str(root)])),
+                         [call(2, "find", '{"name":"x"}')], {"hello", 2})
+    line = done[0].stderr.strip().removeprefix("Error: ")
+    assert line.startswith(f"{root} is not a workspace you trust") and done[0].exit_code == 1
+    assert replies["hello"]["result"]["serverInfo"]["name"] == "cerebro-workspace"
+    assert replies[2]["result"] == {"content": [{"type": "text", "text": line}], "isError": True}
+    assert not (tmp_path / "RAN").exists()
 
 
 def test_a_script_in_an_agent_file_that_starts_with_a_byte_order_mark_is_listed_as_the_loader_reads_it(
