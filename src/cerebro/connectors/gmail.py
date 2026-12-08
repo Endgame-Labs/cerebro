@@ -172,8 +172,9 @@ class GmailConnector(Connector):
 
     @classmethod
     def login_secrets(cls, login: str) -> list[str]:
-        """The login and its app password, as `build` reads it, never the address."""
-        return [login, "".join(login.partition(":")[2].split())]
+        """The login and its app password, as Google shows it and as `build` reads it, never the address."""
+        password = login.partition(":")[2]
+        return [login, password.strip(), "".join(password.split())]
 
     @classmethod
     def needs(cls, source: SourceFile, item: str) -> Need | None:

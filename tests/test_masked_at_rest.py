@@ -134,6 +134,7 @@ def test_a_key_in_the_environment_never_read_is_masked_in_a_told_record(
     assert record is not None and record.body == "The staging model key is [secret] until Friday."
 
 
+SPACED = " ".join(KEY[n:n + 4] for n in range(0, len(KEY), 4))  # as Google shows an app password
 OAUTH = {"server": "https://wiki.example/mcp", "token_endpoint": "https://wiki.example/token", "client_id": "cerebro"}
 
 
@@ -141,7 +142,7 @@ OAUTH = {"server": "https://wiki.example/mcp", "token_endpoint": "https://wiki.e
 @pytest.mark.parametrize(("file", "name", "login"), [
     ("kind: database\nurl: postgres\nauth: { keychain: warehouse-dsn }\n", "warehouse-dsn",
      f"postgresql://reader:{KEY}@db.example:5432/team"),
-    ("kind: gmail\n", "notes", f"you@example.com:{KEY}"),
+    ("kind: gmail\n", "notes", f"you@example.com:{SPACED}"),
     ("kind: gong\n", "gong", f"AK0123456789:{KEY}"),
     ("kind: mcp\nurl: https://wiki.example/mcp\nauth: oauth\nbinding: contract\ncapabilities: [fetch_by_id]\n",
      "notes-login", json.dumps({**OAUTH, "access_token": KEY}))], ids=["url", "gmail", "gong", "oauth"])
@@ -153,9 +154,10 @@ def test_each_secret_part_of_a_login_never_read_is_masked_in_a_told_record(
     with Cerebro(root, trusted=True, extraction=FakeExtraction(), secrets=FakeSecrets({name: login}),
                  agent_run=ScriptedRun(lambda p: {}), clock=lambda: DAY) as workspace:
         assert "notes" in workspace.connectors
-        told = workspace.tell(YOU, f"The mailbox you@example.com opens with {KEY} until Friday.", as_="fact")
-        record = workspace.store.record(told.record)
-    assert record is not None and record.body == "The mailbox you@example.com opens with [secret] until Friday."
+        told = [workspace.tell(YOU, f"The mailbox you@example.com opens with {said} until Friday.", as_="fact")
+                for said in ([KEY, SPACED] if "gmail" in file else [KEY])]
+        bodies = {workspace.store.record(each.record).body for each in told}  # type: ignore[union-attr]
+    assert bodies == {"The mailbox you@example.com opens with [secret] until Friday."}
 
 
 def test_a_decide_reason_and_a_retract_reason_holding_a_key_never_read_are_masked_before_they_are_kept(
