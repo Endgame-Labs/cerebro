@@ -451,6 +451,9 @@ def _undone(root: Path) -> list[str]:
 
     try:
         _refuse_changed(root, manifest, "undone")
+        if store.cursor() == manifest["cursor"]:  # as its backup: an undo a kill stopped put everything back already
+            _refuse_held(root, store)
+            return _cleared(root, folder, manifest)
         token = _take(root, store, unchanged)  # no pass starts from here on
 
         def unchanged_then_put_back() -> None:
@@ -472,8 +475,17 @@ def _undone(root: Path) -> list[str]:
             raise
     finally:
         store.close()
-    shutil.rmtree(folder)
+    return _cleared(root, folder, manifest)
+
+
+def _cleared(root: Path, folder: Path, manifest: dict[str, Any]) -> list[str]:
+    """Remove the copies left to merge, then the backup, its manifest last, so a kill part way leaves an undo to finish,
+    and give what undo says."""
     shutil.rmtree(root / UPGRADE / manifest["to"], ignore_errors=True)
+    for kept in folder.iterdir():
+        if kept.name != "manifest.json":
+            shutil.rmtree(kept) if kept.is_dir() else kept.unlink()
+    shutil.rmtree(folder)
     since = f" from {manifest['from']}" if release(manifest["from"]) is not None else ""
     files = len(manifest["files"])
     said = [(f"undone    the upgrade{since} to {manifest['to']}: the store, the facts and {files} "
