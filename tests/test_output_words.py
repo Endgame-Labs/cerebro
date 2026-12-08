@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -1506,3 +1507,21 @@ def test_the_line_said_when_extraction_lacks_a_key_and_the_decision_model_notice
         monkeypatch.setenv("FIREWORKS_API_KEY", "fw-test-key")
         seen = [both, workspace.keys_lacking(), *(n for n in workspace.notices if n.startswith("models.decision is "))]
     assert all(seen) and not [line for line in seen if words.search(line) or WORDS.search(line)], seen
+
+
+def test_what_an_upgrade_says_says_no_section_brain_page_pin_or_bind(tmp_path: Path) -> None:
+    from test_upgrade import FIXTURES, _made_by
+
+    from cerebro import upgrade
+    from cerebro.fakes import MemoryStore
+    from cerebro.store import behind_line, release
+
+    words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b|\bpin\b|\bbind\b", re.IGNORECASE)
+    root = tmp_path / "ws"
+    _made_by(min(os.listdir(FIXTURES), key=release), root)
+    lines = upgrade.upgrade(root, dry_run=True) + upgrade.upgrade(root) + upgrade.upgrade(root) + upgrade.undo(root)
+    newer = MemoryStore()
+    newer.record_version("99.0.0")
+    lines = [line for line in lines if not line.startswith(" " * 12)]  # the template's own diff, as it is written
+    lines += [behind_line(newer, "0.1.11")]
+    assert not [line for line in lines if words.search(line) or WORDS.search(line)], lines
