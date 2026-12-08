@@ -779,7 +779,11 @@ def test_nothing_typed_while_a_step_runs_is_drawn_and_the_echo_and_cursor_come_b
             if select.select([leader], [], [], 0.1)[0]:
                 try:
                     chunk = os.read(leader, 65536)
-                except OSError:  # Linux's end of input, or nothing there after all
+                except BlockingIOError:  # nothing there after all: once the child has gone, nothing more comes
+                    if child.poll() is None:
+                        continue
+                    break
+                except OSError:  # Linux's end of input
                     break
                 if not chunk:  # darwin's end of input
                     break
