@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sqlite3
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -348,6 +349,38 @@ def test_nothing_opens_the_workspace_while_undo_runs_and_undo_still_ends_exact(t
         (1, "Error: cerebro upgrade is running on this workspace: try again once it ends\n")] * 2
     assert _held(root) == before
 
+
+
+def test_an_mcp_session_started_while_an_upgrade_runs_answers_once_the_upgrade_ends(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import fcntl
+
+    from mcp.server.stdio import stdio_server
+    from test_mcp_unreadable import Pipe, call
+
+    import cerebro.mcp
+
+    root = scaffold.init(tmp_path / "ws", environ={}).root
+    lock = os.open(root / ".cerebro" / "upgrade.lock", os.O_RDWR | os.O_CREAT)
+    fcntl.flock(lock, fcntl.LOCK_EX)  # as an upgrade holds it, from its start to its end
+    pipe = Pipe()
+    monkeypatch.setattr(cerebro.mcp, "stdio_server", lambda *_: stdio_server(pipe, pipe))
+    monkeypatch.setattr("cerebro.cli.open_workspace", _opens)
+    served = threading.Thread(target=CliRunner().invoke, args=(main, ["mcp", "--workspace", str(root)]), daemon=True)
+    served.start()
+    pipe.lines.put('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18",'
+                   '"capabilities":{},"clientInfo":{"name":"pipe","version":"1"}}}\n')
+    pipe.lines.put('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+    replies = [pipe.replies.get(timeout=10)]
+    pipe.lines.put(call(2, "query", '{"from":"agent-runs"}') + "\n")
+    replies.append(pipe.replies.get(timeout=10))
+    os.close(lock)  # the upgrade ends
+    pipe.lines.put(call(3, "query", '{"from":"agent-runs"}') + "\n")
+    replies.append(pipe.replies.get(timeout=10))
+    pipe.lines.put(None)
+    served.join(10)
+    assert replies[1]["result"]["content"][0]["text"] == "cerebro upgrade is running on this workspace: try again once it ends"
+    assert not replies[2]["result"].get("isError"), replies[2]
 
 def test_undo_puts_factoid_back_while_it_still_holds_every_lease(tmp_path: Path,
                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
