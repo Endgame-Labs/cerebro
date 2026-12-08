@@ -1123,15 +1123,16 @@ def read_settings(root: Path, *, trusted: bool | None = None) -> dict[str, Any]:
     return settings if first else _parsed(text)
 
 
-def retired_settings_dropped(text: str) -> str:
-    """settings.yaml's text with `collections:` and the lines under it deleted, every other line as written."""
+def retired_settings_dropped(text: str) -> tuple[str, list[str]]:
+    """settings.yaml's text with `collections:` and the lines under it deleted, every other line as written, and the
+    keys it deleted."""
     lines = text.splitlines(keepends=True)
     try:
         node = yaml.compose(text, Loader=_Strict)
     except yaml.YAMLError:
-        return text  # for loading to refuse
+        return text, []  # for loading to refuse
     gone = key_lines(node, "collections", lines)
-    return "".join(line for n, line in enumerate(lines) if n not in gone)
+    return "".join(line for n, line in enumerate(lines) if n not in gone), ["collections:"] * bool(gone)
 
 
 def load(root: Path | None = None, *, trusted: bool | None = None) -> Project:

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import difflib
 import inspect
+import itertools
 import re
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping
@@ -168,32 +169,60 @@ def key_lines(node: yaml.Node | None, key: str, lines: list[str]) -> range:
     return range(0)
 
 
-def retired_dropped(text: str) -> str:
+def retired_dropped(text: str) -> tuple[str, list[str]]:
     """An agent file's text with `rendered:` and its block deleted, and `latest:` taken off each facts line, every
-    other line as written. A facts line that then says what one above it says goes too. A file whose frontmatter
-    does not read is given back as it is, for loading to refuse."""
+    other character as written, comments too, and the keys it deleted. A facts line that then says what one above it
+    says goes, and its comment stays. A file whose frontmatter does not read is given back as it is, for loading to
+    refuse."""
     match = FRONT.match(text)
-    _, node, problem = _parse(match.group(1)) if match else (None, None, "")
+    data, node, problem = _parse(match.group(1)) if match else (None, None, "")
     if problem is not None or not isinstance(node, yaml.MappingNode):
-        return text
-    lines = match.group(1).splitlines(keepends=True)
-    gone = set(key_lines(node, "rendered", lines))
+        return text, []
+    front = match.group(1)
+    lines = front.splitlines(keepends=True)
+    starts = [0, *itertools.accumulate(map(len, lines))]
+    cuts: list[tuple[int, int, str]] = []  # spans of the frontmatter, and what each becomes
+    if rendered := key_lines(node, "rendered", lines):
+        cuts.append((starts[rendered[0]], starts[rendered[-1] + 1], ""))
     evidence = next((v for k, v in node.value if k.value == "evidence"), None)
-    edited: set[int] = set()
-    for item in evidence.value if isinstance(evidence, yaml.SequenceNode) else []:
+    said: list[Any] = []
+    latest = False
+    for item, value in zip(evidence.value if isinstance(evidence, yaml.SequenceNode) else [],
+                           data.get("evidence") or [], strict=False):
         facts = next((v for k, v in item.value if k.value == "facts"), None) if isinstance(item, yaml.MappingNode) \
             else None
-        latest = key_lines(facts, "latest", lines)
-        if facts is not None and facts.flow_style and latest:
-            n = latest[0]
-            lines[n] = re.sub(r",\s*latest\s*:\s*[^,}\s]+|latest\s*:\s*[^,}\s]+\s*,?\s*", "", lines[n], count=1)
-            edited.add(n)
+        if not isinstance(facts, yaml.MappingNode) or not (block := key_lines(facts, "latest", lines)):
+            said.append(value)
+            continue
+        latest = True
+        said.append({**value, "facts": {k: v for k, v in value["facts"].items() if k != "latest"}})
+        if said[-1] in said[:-1]:
+            cuts.append(_entry_cut(front, lines, starts, item, facts))
+        elif facts.flow_style:
+            pairs = facts.value
+            at = next(n for n, (k, _) in enumerate(pairs) if k.value == "latest")
+            first = pairs[at - 1][1].end_mark.index if at and at + 1 == len(pairs) else pairs[at][0].start_mark.index
+            end = pairs[at + 1][0].start_mark.index if at + 1 < len(pairs) else pairs[at][1].end_mark.index
+            cuts.append((first, end, ""))
         else:
-            gone |= set(latest)
-    said = [re.sub(r"\s+#.*", "", line).strip() for line in lines]
-    gone |= {n for n in edited if said[n] in said[:n]}
-    front = "".join(line for n, line in enumerate(lines) if n not in gone)
-    return text[:match.start(1)] + front + text[match.end(1):]
+            cuts.append((starts[block[0]], starts[block[-1] + 1], ""))
+    for first, end, put in sorted(cuts, reverse=True):
+        front = front[:first] + put + front[end:]
+    return text[:match.start(1)] + front + text[match.end(1):], ["rendered:"] * bool(rendered) + ["latest:"] * latest
+
+
+def _entry_cut(front: str, lines: list[str], starts: list[int], item: yaml.Node,
+               facts: yaml.Node) -> tuple[int, int, str]:
+    """The cut that deletes one evidence entry, its line or lines: a comment after a value on one line stays, at the
+    entry's indent."""
+    taken = key_lines(item, "facts", lines)
+    if not facts.flow_style or facts.end_mark.line != taken[-1]:
+        return starts[taken[0]], starts[taken[-1] + 1], ""
+    line, end = lines[taken[-1]], facts.end_mark.index
+    rest = front[end:starts[taken[-1] + 1]]
+    if rest.strip().startswith("#"):
+        return starts[taken[0]], end + len(rest) - len(rest.lstrip(" \t")), line[:len(line) - len(line.lstrip())]
+    return starts[taken[0]], starts[taken[-1] + 1], ""
 
 
 @dataclass

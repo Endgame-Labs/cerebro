@@ -15,9 +15,12 @@ from click.testing import CliRunner
 
 import cerebro
 from cerebro import scaffold, upgrade
+from cerebro.agent import retired_dropped
 from cerebro.app import Cerebro
 from cerebro.cli import main
+from cerebro.connector import Record
 from cerebro.fakes import FakeExtraction, FakeSecrets
+from cerebro.private import tighten
 from cerebro.project import load
 from cerebro.runner import _holder
 from cerebro.store import DEFAULT_PATH, SCHEMA_VERSION, SchemaError, SQLiteStore, release
@@ -73,7 +76,7 @@ def test_the_upgrade_command_upgrades_and_refuses_dry_run_with_undo(tmp_path: Pa
     root = scaffold.init(tmp_path / "ws", environ={}).root
     _older(root)
     done = CliRunner().invoke(main, ["upgrade", "--workspace", str(root)], prog_name="cerebro")
-    assert done.exit_code == 0 and "upgraded  from " in done.output
+    assert done.exit_code == 0 and f"upgraded  to {cerebro.__version__}\n" in done.output
     refused = CliRunner().invoke(main, ["upgrade", "--dry-run", "--undo", "--workspace", str(root)],
                                  prog_name="cerebro")
     assert refused.exit_code == 1 and "--dry-run and --undo do not go together" in refused.output
@@ -85,7 +88,8 @@ rendered:   # code wrote these
   contents: { show: [count] }
 evidence:
   - facts: { about: this, latest: false }   # the article's own
-  - facts: { latest: false, about: this }
+  - facts: { latest: false, about: this }   # said twice
+  - facts: { matching: "latest: x", latest: true }
   - facts:
       source: [local]
       latest: true
@@ -100,6 +104,8 @@ RETIRED = """---
 # how this one reads
 evidence:
   - facts: { about: this }   # the article's own
+  # said twice
+  - facts: { matching: "latest: x" }
   - facts:
       source: [local]
 heartbeat: [change]
@@ -117,7 +123,7 @@ def test_an_upgrade_deletes_the_keys_this_cerebro_no_longer_reads_and_keeps_ever
     (root / "agents" / "things" / "writer.md").write_text(AGENT)
     settings = (root / "settings.yaml").read_text()
     (root / "settings.yaml").write_text(settings + "# the old index\ncollections:\n  things: { description: x }\n# kept\n")
-    assert len(load(root).notices) == 5
+    assert len(load(root).notices) == 6
     lines = upgrade.upgrade(root)
     assert "keys      settings.yaml: deleted collections:, which this Cerebro no longer reads" in lines
     assert "keys      agents/things/writer.md: deleted rendered:, latest:, which this Cerebro no longer reads" in lines
@@ -129,7 +135,7 @@ def test_an_upgrade_deletes_the_keys_this_cerebro_no_longer_reads_and_keeps_ever
         upgrade.undo(root)
     (root / "agents" / "things" / "writer.md").write_text(RETIRED)
     upgrade.undo(root)
-    assert (root / "agents" / "things" / "writer.md").read_text() == AGENT and len(load(root).notices) == 5
+    assert (root / "agents" / "things" / "writer.md").read_text() == AGENT and len(load(root).notices) == 6
 
 
 
@@ -183,18 +189,19 @@ def test_a_workspace_an_older_release_made_upgrades_and_undoes_byte_for_byte(mad
     said = upgrade.upgrade(root, dry_run=True)
     assert _held(root) == before and not (root / upgrade.BACKUPS).exists()
     lines = upgrade.upgrade(root)
-    assert lines[:-2] == said[:-1] and lines[0].startswith(f"backup    .cerebro/backups/{made}-")
+    assert lines[1:-2] == said[1:-1] and lines[1].startswith("from      the store records no release, and its files are")
     _opens(root)
-    assert _counts(root) == counts and load(root).notices == []
+    assert _counts(root) == counts and load(root).notices == [] and tighten([root / ".cerebro"], root) == []
     template = {path: text.read_text() for path, text in scaffold._bundled_files("gtm").items()}
     assert {path for path, text in template.items() if (root / path).read_text() != text} == {EDITED}
-    assert (root / EDITED).read_bytes() == edited
+    assert (root / EDITED).read_text() == retired_dropped(edited.decode())[0]
     copies = root / upgrade.UPGRADE / cerebro.__version__
     changed = any(line.startswith(f"edited    {EDITED}: you changed it") for line in lines)
     assert changed == (made != max(os.listdir(FIXTURES), key=release))  # the newest left it as this release has it
     assert not changed or (copies / "new" / EDITED).read_text() == template[EDITED]
     current = f"current   this workspace holds Cerebro {cerebro.__version__}'s data already: nothing to upgrade"
     assert upgrade.upgrade(root) == [current]
+    shutil.rmtree(copies, ignore_errors=True)  # as a person does once their coding agent merged
     upgrade.undo(root)
     assert _held(root) == before
     with pytest.raises(UpgradeError, match="there is no upgrade to undo"):
@@ -208,3 +215,61 @@ def test_a_store_older_than_the_oldest_release_an_upgrade_reaches_is_refused(tmp
         db.execute("pragma user_version = 1")  # the layout of 0.1.4 and before
     with pytest.raises(SchemaError, match="made by a different version of Cerebro, which this one cannot read"):
         upgrade.upgrade(root)
+
+
+def test_undo_refuses_once_something_came_into_the_store_since_the_upgrade(tmp_path: Path) -> None:
+    root = tmp_path / "ws"
+    _made_by(max(os.listdir(FIXTURES), key=release), root)
+    upgrade.upgrade(root)
+    with SQLiteStore(root / DEFAULT_PATH) as store:
+        store.keep(Record(id="r_later", source="tell", revision="1", body="Lyra joined the Zeta trial."))
+        store.append("proposals", {"id": "p_later"})
+    with pytest.raises(UpgradeError, match="the store holds what came in since the upgrade.*nothing was undone"):
+        upgrade.undo(root)
+    with SQLiteStore(root / DEFAULT_PATH) as store:
+        assert store.record("r_later") is not None and store.latest("proposals", where={"id": "p_later"})
+
+
+def test_an_upgrade_a_kill_stopped_is_finished_or_undone_from_its_first_backup(tmp_path: Path,
+                                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "ws"
+    _made_by(min(os.listdir(FIXTURES), key=release), root)
+    before = _held(root)
+    real, written = upgrade._rewrite, []
+
+    def killed(path: Path, text: str) -> None:
+        if len(written) == 2:
+            raise KeyboardInterrupt  # as a kill part way through the files
+        written.append(path)
+        real(path, text)
+
+    monkeypatch.setattr(upgrade, "_rewrite", killed)
+    with pytest.raises(KeyboardInterrupt):
+        upgrade.upgrade(root)
+    monkeypatch.setattr(upgrade, "_rewrite", real)
+    upgrade.undo(root)
+    assert _held(root) == before
+    with pytest.raises(KeyboardInterrupt):
+        monkeypatch.setattr(upgrade, "_rewrite", killed)
+        written.clear()
+        upgrade.upgrade(root)
+    monkeypatch.setattr(upgrade, "_rewrite", real)
+    assert upgrade.upgrade(root, dry_run=True)[0].startswith("stopped   the upgrade backed up in .cerebro/backups/")
+    upgrade.upgrade(root)
+    assert len(list((root / upgrade.BACKUPS).iterdir())) == 1 and load(root).notices == []
+    upgrade.undo(root)
+    assert _held(root) == before
+
+
+def test_an_untouched_file_saved_with_other_line_endings_is_replaced_and_a_tie_goes_to_the_newest_release(
+        tmp_path: Path) -> None:
+    root = tmp_path / "ws"
+    _made_by(max(os.listdir(FIXTURES), key=release), root)
+    guide = root / "AGENTS.md"
+    guide.write_bytes(guide.read_bytes().replace(b"\n", b"\r\n") + b"\r\n\r\n")
+    for path in ("agents/digests/index.md", "agents/knowledge/article.md"):  # the files 0.1.10 changed, edited
+        (root / path).write_text((root / path).read_text() + "Mine.\n")
+    lines = upgrade.upgrade(root)
+    assert f"from      the store records no release, and its files are {max(os.listdir(FIXTURES), key=release)}'s, " \
+           f"so it upgrades from {max(os.listdir(FIXTURES), key=release)}" in lines
+    assert "template  AGENTS.md: replaced with this release's, since you had not changed it" in lines

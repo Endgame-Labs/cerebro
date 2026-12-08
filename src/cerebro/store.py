@@ -67,7 +67,7 @@ from .search import DurableIndex, Hit
 from .window import utc_text
 
 __all__ = [
-    "CONTRACT", "DEFAULT_PATH", "LOGS", "OPS", "SCHEMA_VERSION", "SETTINGS_KEYS", "LogRow", "PropertyError", "SQLiteIndex",
+    "DEFAULT_PATH", "LOGS", "OPS", "SCHEMA_VERSION", "SETTINGS_KEYS", "LogRow", "PropertyError", "SQLiteIndex",
     "SQLiteStore", "SchemaError", "Store", "StoreError", "StoreSettingsError", "Where", "behind_line", "check_id",
     "check_value", "check_where", "compares", "made_unique", "open_store", "order_key", "own_key", "release", "scrubbed",
     "update_state",
@@ -522,7 +522,8 @@ class Store:
     def data_version(self) -> str | None:
         """The release of Cerebro whose data the store holds, as `record_version` last kept it, or None when none was
         kept, as in a store an older Cerebro made."""
-        raise NotImplementedError
+        raise NotImplementedError(f"the store class {type(self).__name__} was written for an older Cerebro: it does "
+                                  "not say which Cerebro's data it holds. Update the class, then try again")
 
     def record_version(self, version: str) -> None:
         """Keep `version` as the release of Cerebro whose data the store holds, in place of the one kept before."""
@@ -544,13 +545,6 @@ class Store:
     def restore(self, folder: Path) -> None:
         """Put the store back as `backup` copied it into `folder`, in place of everything it holds now."""
         raise NotImplementedError
-
-
-# The methods every store implements. A class that leaves one to `Store` was written for an older Cerebro.
-CONTRACT = ("create", "set_identity", "write_compilation", "delete_compilation", "set_field", "drop_field", "article",
-            "query", "named", "keyed", "collections", "linking_to", "keep", "record", "records", "keep_unread",
-            "unread", "append", "rows", "latest", "total", "state", "states_ending", "set_state", "exclusive",
-            "keep_drops", "drops", "cursor", "changed_since", "data_version", "record_version")
 
 
 def update_state(store: Store, key: str, change: Callable[[Any], Any]) -> Any:
@@ -599,8 +593,8 @@ def behind_line(store: Store, ours: str) -> str:
     """Why this Cerebro, of release `ours`, does not run on `store`, or "" when it does: its layout is older, or its
     data is a later Cerebro's."""
     if store.layout_steps():
-        return (f"the store ({type(store).__name__}) was made by an older Cerebro, whose data this one keeps another "
-                "way: run cerebro upgrade, which backs it up first")
+        return (f"the store ({type(store).__name__}) was made by an older Cerebro, and this one cannot run on it as "
+                "it is: run cerebro upgrade, which backs it up first")
     held, mine = release(store.data_version()), release(ours)
     if held is not None and mine is not None and held > mine:
         return (f"the store holds the data of Cerebro {store.data_version()}, newer than this one, {ours}: install "
@@ -655,9 +649,6 @@ def open_store(root: Path, settings: dict[str, Any] | None = None) -> Store:
         raise StoreSettingsError(f"settings.yaml store.class is {name!r}: write sqlite, or a store class as "
                                  "module:Class")
     cls: type[Store] = SQLiteStore if name == "sqlite" else _store_class(name)
-    if unmet := [method for method in CONTRACT if getattr(cls, method) is getattr(Store, method)]:
-        raise StoreSettingsError(f"settings.yaml store.class {name} was written for an older Cerebro: it lacks "
-                                 f"{', '.join(unmet)}, which every store has now. Update the class, then try again")
     _fits(cls.from_settings, name, Path(root), **options)
     return cls.from_settings(Path(root), **options)
 
@@ -1444,6 +1435,7 @@ class SQLiteStore(Store):
 
     def backup(self, folder: Path) -> None:
         make_folder(folder)
+        make_file(folder / BACKUP_FILE)
         copy = sqlite3.connect(folder / BACKUP_FILE)
         try:
             with self._lock:  # SQLite's backup reads one snapshot, safe while another process writes the file

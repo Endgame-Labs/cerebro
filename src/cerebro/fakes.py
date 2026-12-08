@@ -458,7 +458,7 @@ class MemoryStore(Store):
         return {k: v for k, v in vars(self).items() if k not in ("_exclusive", "scrub", "masks")}
 
     def backup(self, folder: Path) -> None:
-        folder.mkdir(parents=True)
+        folder.mkdir(parents=True, mode=0o700)
         (folder / "memory-store.pickle").write_bytes(pickle.dumps(self._held()))
 
     def restore(self, folder: Path) -> None:

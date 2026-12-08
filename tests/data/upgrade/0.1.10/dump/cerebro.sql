@@ -2,7 +2,7 @@ PRAGMA application_id=1128616514;
 PRAGMA user_version=5;
 BEGIN TRANSACTION;
 CREATE TABLE articles (id text primary key, collection text not null, title text not null, body text not null);
-INSERT INTO "articles" VALUES('accounts/apollo','accounts','apollo','{"id": "accounts/apollo", "collection": "accounts", "title": "Apollo", "keys": {}, "status": "active", "admitted_by": {"name": "you", "kind": "person"}, "admitted_at": "2026-12-08T07:26:40Z", "admitted_reason": "we sell to Apollo", "aliases": []}');
+INSERT INTO "articles" VALUES('accounts/apollo','accounts','apollo','{"id": "accounts/apollo", "collection": "accounts", "title": "Apollo", "keys": {}, "status": "active", "admitted_by": {"name": "you", "kind": "person"}, "admitted_at": "2026-12-08T07:51:59Z", "admitted_reason": "we sell to Apollo", "aliases": []}');
 CREATE TABLE changes (seq integer primary key autoincrement, kind text not null, id text not null);
 INSERT INTO "changes" VALUES(1,'state','workspace-id');
 INSERT INTO "changes" VALUES(2,'state','cerebro:first-run-passed');
@@ -37,14 +37,14 @@ CREATE TABLE compilations (article_id text not null, heading text not null, posi
 CREATE TABLE drops (document text primary key, body text not null);
 CREATE TABLE keys (article_id text not null, key text not null, value text not null);
 CREATE TABLE logs (seq integer primary key autoincrement, log text not null, body text not null);
-INSERT INTO "logs" VALUES(1,'spend','{"at": "2026-12-08T07:26:40Z", "layer": "extraction", "usd": 0.00023535, "provider": "fireworks", "model": "glm-5p3-flash", "run": "local/apollo-budget.md"}');
-INSERT INTO "logs" VALUES(2,'spend','{"at": "2026-12-08T07:26:40Z", "layer": "extraction", "usd": 1.2600000000000001e-05, "provider": "typesafe", "model": "jev-1.13.0", "run": "local/apollo-budget.md"}');
-INSERT INTO "logs" VALUES(3,'spend','{"at": "2026-12-08T07:26:40Z", "layer": "extraction", "usd": 0.0002415, "provider": "fireworks", "model": "glm-5p3-flash", "run": "local/apollo-kickoff.md"}');
-INSERT INTO "logs" VALUES(4,'spend','{"at": "2026-12-08T07:26:40Z", "layer": "extraction", "usd": 1.3860000000000001e-05, "provider": "typesafe", "model": "jev-1.13.0", "run": "local/apollo-kickoff.md"}');
-INSERT INTO "logs" VALUES(5,'spend','{"at": "2026-12-08T07:26:40Z", "layer": "extraction", "usd": 0.00023295, "provider": "fireworks", "model": "glm-5p3-flash", "run": "local/zeta-intro.md"}');
-INSERT INTO "logs" VALUES(6,'spend','{"at": "2026-12-08T07:26:40Z", "layer": "extraction", "usd": 8.400000000000001e-06, "provider": "typesafe", "model": "jev-1.13.0", "run": "local/zeta-intro.md"}');
-INSERT INTO "logs" VALUES(7,'spend','{"at": "2026-12-08T07:26:40Z", "layer": "extraction", "usd": 4.2084000000000006e-05, "provider": "typesafe", "model": "jev-1.13.0", "run": "r_01248ee68ca4"}');
-INSERT INTO "logs" VALUES(8,'proposals','{"id": "p_8bb67ef4a354", "kind": "article.admit", "target": "accounts/apollo", "by": {"name": "you", "kind": "person"}, "at": "2026-12-08T07:26:40Z", "payload": {"frontmatter": {"title": "Apollo"}}, "cites": [], "reason": "we sell to Apollo", "status": "accepted", "decided_by": {"name": "you", "kind": "person"}, "decided_at": "2026-12-08T07:26:40Z", "decision_reason": "", "applied": {"at": "2026-12-08T07:26:40Z", "article": "accounts/apollo", "created": true, "set": ["title"]}}');
+INSERT INTO "logs" VALUES(1,'spend','{"at": "2026-12-08T07:51:59Z", "layer": "extraction", "usd": 0.00023535, "provider": "fireworks", "model": "glm-5p3-flash", "run": "local/apollo-budget.md"}');
+INSERT INTO "logs" VALUES(2,'spend','{"at": "2026-12-08T07:51:59Z", "layer": "extraction", "usd": 1.2600000000000001e-05, "provider": "typesafe", "model": "jev-1.13.0", "run": "local/apollo-budget.md"}');
+INSERT INTO "logs" VALUES(3,'spend','{"at": "2026-12-08T07:51:59Z", "layer": "extraction", "usd": 0.0002415, "provider": "fireworks", "model": "glm-5p3-flash", "run": "local/apollo-kickoff.md"}');
+INSERT INTO "logs" VALUES(4,'spend','{"at": "2026-12-08T07:51:59Z", "layer": "extraction", "usd": 1.3860000000000001e-05, "provider": "typesafe", "model": "jev-1.13.0", "run": "local/apollo-kickoff.md"}');
+INSERT INTO "logs" VALUES(5,'spend','{"at": "2026-12-08T07:51:59Z", "layer": "extraction", "usd": 0.00023295, "provider": "fireworks", "model": "glm-5p3-flash", "run": "local/zeta-intro.md"}');
+INSERT INTO "logs" VALUES(6,'spend','{"at": "2026-12-08T07:51:59Z", "layer": "extraction", "usd": 8.400000000000001e-06, "provider": "typesafe", "model": "jev-1.13.0", "run": "local/zeta-intro.md"}');
+INSERT INTO "logs" VALUES(7,'spend','{"at": "2026-12-08T07:51:59Z", "layer": "extraction", "usd": 4.2084000000000006e-05, "provider": "typesafe", "model": "jev-1.13.0", "run": "r_898238ce4ce8"}');
+INSERT INTO "logs" VALUES(8,'proposals','{"id": "p_a029664c427d", "kind": "article.admit", "target": "accounts/apollo", "by": {"name": "you", "kind": "person"}, "at": "2026-12-08T07:51:59Z", "payload": {"frontmatter": {"title": "Apollo"}}, "cites": [], "reason": "we sell to Apollo", "status": "accepted", "decided_by": {"name": "you", "kind": "person"}, "decided_at": "2026-12-08T07:51:59Z", "decision_reason": "", "applied": {"at": "2026-12-08T07:51:59Z", "article": "accounts/apollo", "created": true, "set": ["title"]}}');
 CREATE TABLE properties (article_id text not null, field text not null, body text not null,
     primary key (article_id, field));
 CREATE TABLE property_values (collection text not null, article_id text not null, field text not null, num real,
@@ -55,11 +55,11 @@ CREATE TABLE search_rows (seq integer primary key autoincrement, namespace text 
 CREATE TABLE search_synced (namespace text primary key, cursor integer not null);
 CREATE VIRTUAL TABLE search_text using fts5(text, tokenize = 'porter unicode61 remove_diacritics 2');
 CREATE TABLE state (key text primary key, value text not null);
-INSERT INTO "state" VALUES('workspace-id','"b851cec0fbec7ace914969d3df164e08"');
+INSERT INTO "state" VALUES('workspace-id','"ed81a2803c8a844a21eafcd2765b0f9d"');
 INSERT INTO "state" VALUES('cerebro:first-run-passed','{"passed_at": "2026-01-01T00:00:00Z"}');
 INSERT INTO "state" VALUES('cerebro:known','{"agents": ["accounts/article", "accounts/curator", "accounts/subagents/opportunities", "accounts/subagents/overview", "accounts/subagents/stakeholders", "accounts/subagents/work-streams", "calls/article", "calls/curator", "digests/index", "knowledge/article", "knowledge/curator", "open-pipeline/article", "open-pipeline/curator", "open-pipeline/subagents/what-moves-it", "open-pipeline/subagents/what-stands-in-the-way", "open-pipeline/subagents/where-it-stands", "opportunities/article", "opportunities/curator", "people/article", "people/curator", "people/subagents/activity", "people/subagents/overview", "reports/pipeline", "risk-radar/article", "risk-radar/curator", "risk-radar/subagents/approval-path", "risk-radar/subagents/competitor", "risk-radar/subagents/sponsor", "risk-radar/subagents/timing-and-budget"], "sources": ["local"]}');
 INSERT INTO "state" VALUES('cerebro:own-side:local','{"addresses": [], "domains": []}');
-INSERT INTO "state" VALUES('cerebro:checked:local','{"at": "2026-12-08T07:26:40Z", "finished": true, "next": "2026-12-08T07:41:40Z"}');
+INSERT INTO "state" VALUES('cerebro:checked:local','{"at": "2026-12-08T07:51:59Z", "finished": true, "next": "2026-12-08T08:06:59Z"}');
 INSERT INTO "state" VALUES('saved:local/local/apollo-budget.md','{"revision": "sha256:6aa38e1976a861e0e0af6556894ca07f202b6911eca9d5c97c31b35779e7998b", "dated": "2026-12-08"}');
 INSERT INTO "state" VALUES('saved:local/local/apollo-kickoff.md','{"revision": "sha256:5b77b15f4a8bf18cfb02e8d26639b143018fc6ab48a22f7fc1fcea78e277803e", "dated": "2026-12-08"}');
 INSERT INTO "state" VALUES('saved:local/local/zeta-intro.md','{"revision": "sha256:62f5f0d6010c8b76ac0586c93d19e5eaae5f500e9d55328d88909858e8994679", "dated": "2026-12-08"}');

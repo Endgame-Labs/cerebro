@@ -1,6 +1,7 @@
 ---
 authority: { admit: true, archive: false, merge: false, split: false }   # what this curator does on its own; a kind set false, or left out, waits for you in cerebro review
 evidence:   # what this curator sifts to find the articles to admit; a change here wakes this curator, not a writer
+  - facts: { source: [local], latest: false }   # my notes too
   - query: { from: calls, start: last_14_days }   # the calls of the last two weeks, each with its start and keys, so a recording finds its meeting
   - query: { from: accounts }                     # the accounts kept, so a call is linked to its account
   - query: { from: facts, source: [gong, granola, calendar, local], window: last_14_days }   # what your recordings, calendar and notes say of the last two weeks, each fact with its record

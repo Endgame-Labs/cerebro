@@ -533,6 +533,8 @@ def test_unread_rows_come_back_once_each_newest_first_and_undated_last_across_pa
 
 
 def test_a_store_restored_from_its_backup_holds_what_it_held_then(store: Store, tmp_path: pathlib.Path) -> None:
+    if type(store).backup is Store.backup:
+        pytest.skip("a store need not back itself up: cerebro upgrade refuses one that does not")
     make(store, "projects/apollo", stage="open")
     store.keep(Record(id="r_1", source="item", revision="1", body="kept"))
     store.append("proposals", {"id": "p_1"})

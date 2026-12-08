@@ -1510,11 +1510,16 @@ def test_the_line_said_when_extraction_lacks_a_key_and_the_decision_model_notice
 
 
 def test_what_an_upgrade_says_says_no_section_brain_page_pin_or_bind(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from test_store import Behind
     from test_upgrade import FIXTURES, _made_by
 
     from cerebro import upgrade
+    from cerebro.errors import CerebroError
     from cerebro.fakes import MemoryStore
-    from cerebro.store import behind_line, release
+    from cerebro.runner import _holder
+    from cerebro.store import SQLiteStore, behind_line, release
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b|\bpin\b|\bbind\b", re.IGNORECASE)
     root = tmp_path / "ws"
@@ -1523,5 +1528,20 @@ def test_what_an_upgrade_says_says_no_section_brain_page_pin_or_bind(tmp_path: P
     newer = MemoryStore()
     newer.record_version("99.0.0")
     lines = [line for line in lines if not line.startswith(" " * 12)]  # the template's own diff, as it is written
-    lines += [behind_line(newer, "0.1.11")]
+    lines += [behind_line(newer, "0.1.11"), behind_line(SimpleNamespace(layout_steps=lambda: ["a step"]), "0.1.11")]
+    _made_by(min(os.listdir(FIXTURES), key=release), tmp_path / "other")
+    upgrade.upgrade(tmp_path / "other")
+    (tmp_path / "other" / "settings.yaml").write_text((tmp_path / "other" / "settings.yaml").read_text() + "# mine\n")
+    with SQLiteStore(tmp_path / "other" / ".cerebro" / "cerebro.sqlite") as store:
+        refusals = [lambda: upgrade.undo(tmp_path / "other"), lambda: Behind().data_version()]
+        store.set_state("later", 1)
+    _holder(SimpleNamespace(root=tmp_path / "held"))
+    refusals += [lambda: upgrade.upgrade(tmp_path / "held"), lambda: upgrade.undo(tmp_path / "ws")]
+    for refused in refusals:
+        try:
+            refused()
+        except (CerebroError, NotImplementedError) as error:
+            lines.append(str(error))
+    lines += [upgrade.UpgradeError.__doc__ or "", "--dry-run and --undo do not go together: give one"]
+    assert len(lines) > 8
     assert not [line for line in lines if words.search(line) or WORDS.search(line)], lines

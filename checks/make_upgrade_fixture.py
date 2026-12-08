@@ -6,7 +6,8 @@ release from GitHub.
 
 Each argument is a tag, or `<release>=<ref>` for a release with no tag yet. For each, it runs that release's
 `cerebro init --template gtm`, puts three notes in `local/`, adds `collections:` to settings.yaml, has a pass read the
-notes into records and facts, tells the workspace something, admits an article, and edits `agents/calls/curator.md`.
+notes into records and facts, tells the workspace something, admits an article, and edits `agents/calls/curator.md`,
+with a `latest:` on a facts line.
 It keeps the result under `tests/data/upgrade/<release>/`: the store and Factoid's files as SQL text, and each
 workspace file that is not the release's template text, which `templates/history.json` holds.
 """
@@ -124,8 +125,11 @@ def make(release: str, ref: str) -> None:
         with (root / "settings.yaml").open("a", encoding="utf-8") as settings:
             settings.write("collections:\n  calls: { description: The calls we took }\n")
         _run(ref, "python", "-I", __file__, "--inside", str(root), env=env)
-        edited = root / EDITED
-        edited.write_text(edited.read_text(encoding="utf-8") + "\nAlways name who was on the call.\n", encoding="utf-8")
+        edited = root / EDITED  # a line of the person's own, and a facts line with a key 0.1.10 retired
+        head, line, rest = edited.read_text(encoding="utf-8").partition("\nevidence:")
+        rest = rest.replace("\n", "\n  - facts: { source: [local], latest: false }   # my notes too\n", 1)
+        text = head + line + rest
+        edited.write_text(text + "\nAlways name who was on the call.\n", encoding="utf-8")
         _keep(release, root)
 
 

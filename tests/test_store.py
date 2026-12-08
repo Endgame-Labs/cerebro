@@ -242,6 +242,11 @@ class Behind(MemoryStore):
     record_version = Store.record_version
 
 
+def test_a_store_class_written_for_an_older_cerebro_is_refused_by_name_as_the_workspace_opens() -> None:
+    with pytest.raises(NotImplementedError, match="^the store class Behind was written for an older Cerebro"):
+        behind_line(Behind(), "0.1.11")
+
+
 def test_a_workspace_plugs_in_its_own_store_by_naming_its_class(tmp_path: Path) -> None:
     with open_store(tmp_path, {"store": {"class": "cerebro.fakes:MemoryStore"}}) as store:
         assert type(store) is MemoryStore
@@ -261,8 +266,6 @@ def test_a_workspace_plugs_in_its_own_store_by_naming_its_class(tmp_path: Path) 
     ({"class": "cerebro.store:SQLiteStore:x"}, "is not a Store class"),
     ({"class": "cerebro.store.NoSuchStore"}, "store.class cerebro.store.NoSuchStore is not a Store class"),
     ({"class": "cerebro.fakes.MemoryStore", "shards": 2}, "does not suit the .*MemoryStore store .*shards"),
-    ({"class": f"{__name__}:Behind"}, ("store.class test_store:Behind was written for an older Cerebro: it lacks "
-                                       "data_version, record_version, which every store has now. Update the class")),
 ])
 def test_store_settings_no_store_can_open_are_refused_with_one_line(tmp_path: Path, block: object, says: str) -> None:
     with pytest.raises(StoreSettingsError, match=says) as refused:
