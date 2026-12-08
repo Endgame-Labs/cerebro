@@ -1154,6 +1154,8 @@ def upgrade_command(root: Path | None, dry_run: bool, undo: bool) -> None:
 def status(root: Path | None, as_json: bool) -> None:
     """What is in the workspace, what today cost, and what it is missing. For a workspace you have not trusted, what
     trusting it would allow, with nothing of it imported or run."""
+    from . import latest
+
     click.get_current_context().meta[ACCENT] = True
     target = (root or Path.cwd()).resolve()
     if (target / "settings.yaml").is_file() and not trusting.trusted(target):
@@ -1172,6 +1174,7 @@ def status(root: Path | None, as_json: bool) -> None:
     from .project import zone_of
 
     with open_workspace(root) as workspace:
+        click.get_current_context().call_on_close(latest.refresh())  # for the next status: this one reads what is kept
         data = workspace.status()
         data["cursors"] = workspace.cursors()
         data |= standing.gather(workspace, data)
@@ -1183,6 +1186,7 @@ def status(root: Path | None, as_json: bool) -> None:
         stops = {name: workspace.key_stops(name) for name in data["missing_keys"]}
         data["notices"] = workspace.keyless_said(data["notices"], stops)
         data = workspace.masked(data)
+        data["notices"] += [line] if (line := latest.notice()) else []
         zone, held_to, routes = zone_of(workspace.settings), workspace.ledger.caps, route_lines(workspace.settings)
         resets = workspace.ledger.day_ends(workspace.clock())
         now = workspace.clock()
@@ -4243,6 +4247,7 @@ def _serving(workspace: Cerebro, holder: list[Any], host: str | None, port: int 
     every model call of the pass under way is cancelled at once and the pass ends by its own road, each open
     request has `STOP_WAIT` seconds to answer, and past `JOIN` seconds from the signal the process ends whatever is
     left. A second signal ends the process by that signal, and the next start takes over the leases it held."""
+    from . import latest
     from .mcp import STOP_WAIT, addresses, take_port
     from .mcp import serve as serve_mcp
     from .tokens import LOOPBACK_NAMES, allowed_hosts, allowed_origins, is_loopback
@@ -4347,6 +4352,8 @@ def _serving(workspace: Cerebro, holder: list[Any], host: str | None, port: int 
     previous = {number: signal.signal(number, stopped) for number in (signal.SIGTERM, signal.SIGINT)}
     try:  # from the handlers on, a stop always reaches the finally below: nothing started is left running
         loop.start()
+        threading.Thread(target=latest.watch, name="cerebro-latest", daemon=True,
+                         args=(lambda line: _echo(f"notice    {line}"), stop.wait)).start()
         _echo(f"serving   MCP on {'localhost' if host == '127.0.0.1' else host}, a pass every {interval:g} seconds. "
               "Ctrl-C stops.")
         where = addresses(workspace.settings, host, bound)
@@ -4618,11 +4625,15 @@ def mcp(root: Path | None) -> None:
 
 @main.command("version")
 def version_command() -> None:
-    """Print the installed version."""
-    from . import __version__
+    """Print the installed version, and the latest release Cerebro knows of."""
+    from datetime import datetime
+
+    from . import __version__, latest
 
     build = _build()
     _echo(f"cerebro {__version__}" + (f" ({build})" if build else ""), cap=None)
+    if not latest.off() and (kept := latest.known()).get("checked") and kept.get("version"):
+        _echo(f"latest  {kept['version']}, checked {datetime.fromtimestamp(kept['checked']):%Y-%m-%d %H:%M}", cap=None)
 
 
 def _build() -> str:

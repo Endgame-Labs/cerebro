@@ -122,6 +122,9 @@ sys.addaudithook(_guard)
 for _proxy in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
     os.environ.pop(_proxy, None)
 
+# No test, and no child a test starts, asks GitHub for the latest release: a test of the notice turns it back on.
+os.environ["CEREBRO_NO_UPDATE_CHECK"] = "1"
+
 # A day a developer pinned for a demo moves no test's dates: a test that wants one sets CEREBRO_TODAY itself.
 os.environ.pop("CEREBRO_TODAY", None)
 
