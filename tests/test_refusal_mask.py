@@ -18,6 +18,7 @@ from cerebro import Cerebro, cli, mcp
 from cerebro import review as reviewing
 from cerebro.cli import main
 from cerebro.errors import CerebroError
+from cerebro.fakes import FakeExtraction, FakeSecrets
 from cerebro.mcp import Refusal
 
 VALUE = "made-up-key-QZ7xV2pL9wK4"
@@ -53,29 +54,42 @@ def test_mcp_on_a_profile_that_gives_a_key_twice_starts_and_serves_with_no_part_
     assert not any(window in seen for window in windows(VALUE)), seen
 
 
-def test_a_refused_mcp_session_whose_open_fails_in_a_stores_own_code_answers_its_line_masked(
+def test_a_refused_mcp_session_whose_reopen_fails_answers_its_line_masked_and_keeps_nothing_open(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "ws"
     made(root, monkeypatch)
-    opens = iter([CerebroError("cerebro upgrade is running on this workspace"),
-                  RuntimeError(f"could not connect with {VALUE} \x1b]8;;https://example.com\x07here")])
+    said = f"could not connect with {VALUE} \x1b]8;;https://example.com\x07here"
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other" / "settings.yaml").write_text("timezone: UTC\n")
+    served, closed = Cerebro(tmp_path / "other", trusted=True, extraction=FakeExtraction(), secrets=FakeSecrets()), []
+    monkeypatch.setattr(served, "close", lambda: closed.append(Cerebro.close(served)))
+    opens = iter([CerebroError("cerebro upgrade is running on this workspace"), RuntimeError(said), served])
 
     def opening(at: Path | None) -> Cerebro:
-        raise next(opens)
+        if isinstance(opened := next(opens), Exception):
+            raise opened
+        return opened
+
+    def serving_fails(workspace: Cerebro) -> object:
+        raise RuntimeError(said)
 
     monkeypatch.setattr(cli, "open_workspace", opening)
+    monkeypatch.setattr(mcp, "server", serving_fails)
     answered: list[str] = []
+    left: list[object] = []  # what serving left open, seen while the session runs
 
-    def serving(at: Path, line: str, reopen: Callable[[], object]) -> bool:  # a client's call, while it still refuses
-        with pytest.raises(Refusal) as refused:
-            reopen()
-        answered.append(str(refused.value))
+    def serving(at: Path, line: str, reopen: Callable[[], object]) -> bool:  # two calls: it fails to open, then to serve
+        for _ in range(2):
+            with pytest.raises(Refusal) as refused:
+                reopen()
+            answered.append(str(refused.value))
+        left.extend([bool(closed), served.reader])
         return False
 
     monkeypatch.setattr(mcp, "serve_refused", serving)
     CliRunner().invoke(main, ["mcp", "--workspace", str(root)])
-    assert len(answered) == 1 and "[secret]" in answered[0] and VALUE not in answered[0], answered
-    assert "\x1b" not in answered[0], answered
+    assert len(answered) == 2 and all("[secret]" in a and VALUE not in a and "\x1b" not in a for a in answered), answered
+    assert left == [True, None]
 @pytest.mark.parametrize(("file", "name", "login", "secret"), LOGINS)
 def test_a_refusal_that_quotes_a_secret_part_of_a_stored_login_is_printed_masked(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file: str, name: str, login: str, secret: list[str]) -> None:
