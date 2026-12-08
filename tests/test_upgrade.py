@@ -45,13 +45,13 @@ def test_an_upgrade_refuses_while_serve_or_an_mcp_session_holds_the_workspace_or
 
     with _opens(root) as workspace:
         run_forever(workspace, interval=0, stop=lambda: next(stops), sleep=waiting)
-        assert refused
         let_go(workspace)  # as serve's clean stop does
-        upgrade.upgrade(root)
-        with held_open(workspace):  # as cerebro mcp holds it while a client is connected
-            for run in (upgrade.upgrade, upgrade.undo):
-                with pytest.raises(UpgradeError, match=RUNNING):
-                    run(root)
+    assert refused
+    upgrade.upgrade(root)
+    with _opens(root) as workspace, held_open(workspace):  # as cerebro mcp holds it while a client is connected
+        for run in (upgrade.upgrade, upgrade.undo):
+            with pytest.raises(UpgradeError, match=RUNNING):
+                run(root)
     upgrade.undo(root)
     other = scaffold.init(tmp_path / "other", environ={}).root
     with SQLiteStore(other / DEFAULT_PATH) as store:

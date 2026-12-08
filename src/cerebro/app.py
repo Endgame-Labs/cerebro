@@ -79,7 +79,7 @@ from .lookup import (
 )
 from .models import PROVIDERS, Decider, HttpDecider, ModelSpec, Question, TokenCount, YesNo, read_model
 from .models import Decision as Decided
-from .private import SIDE_FILES, tighten, upgrading
+from .private import SIDE_FILES, held_from_upgrade, tighten
 from .project import Project, WorkspaceError, agent_notices, fiscal_now, load, min_grounding, read_fiscal, read_ours
 from .reach import depth_of, reach_of, reads_of, unread_first
 from .records import SLUG_MOST, TOLD, Proposal, Review, proposals, review, told_waiting
@@ -429,6 +429,7 @@ class Cerebro:
         else:
             self._unread = ""
         self._http, self._own_http = http, False
+        self.reader: Any = None  # the lease serve or cerebro mcp holds while it answers, made sure of before each call
         self.sf_run: Callable[..., Any] | None = None  # how a command-line login runs, so a test can stand in
         self.script_start: Callable[[Launch], Finished] = start  # how a script line's script runs, likewise
         self.imap_connect: Callable[[str], Any] | None = None  # how a mail login opens its connection, likewise
@@ -563,15 +564,21 @@ class Cerebro:
         way it masks what it keeps, as `_store_masks` says."""
         store = handed
         if store is None:
-            if upgrading(self.root):  # it would open what the upgrade swaps
-                raise WorkspaceError("cerebro upgrade is running on this workspace: try again once it ends")
-            self.notices += tighten(self._private_paths(), self.root)
-            store = open_store(self.root, self.settings)
-            from . import __version__
+            try:  # held while it is open: an upgrade would swap what it opens
+                self._upgrade_held = held_from_upgrade(self.root)
+            except BlockingIOError as error:
+                raise WorkspaceError(str(error)) from None
+            try:
+                self.notices += tighten(self._private_paths(), self.root)
+                store = open_store(self.root, self.settings)
+                from . import __version__
 
-            if line := behind_line(store, __version__):
-                store.close()
-                raise SchemaError(line)
+                if line := behind_line(store, __version__):
+                    store.close()
+                    raise SchemaError(line)
+            except BaseException:
+                self._let_upgrade_go()
+                raise
         store.scrub, store.masks = self.mask, self._store_masks
         return store
 
@@ -603,6 +610,13 @@ class Cerebro:
                 connector.close()
         if self._http is not None and self._own_http:
             self._http.close()
+        self._let_upgrade_go()
+
+    def _let_upgrade_go(self) -> None:
+        """Let go of the hold against cerebro upgrade, once nothing of the workspace is open."""
+        if (held := getattr(self, "_upgrade_held", None)) is not None:
+            os.close(held)
+            self._upgrade_held = None
 
     def __enter__(self) -> Self:
         return self

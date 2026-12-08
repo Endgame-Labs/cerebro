@@ -963,9 +963,12 @@ class _Masking(MCPServer):
     value, as `Cerebro.mask_every` does."""
 
     every: Callable[[], Callable[[str], str]] | None = None
+    workspace: Any = None
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
         try:
+            if (reader := getattr(self.workspace, "reader", None)) is not None:
+                reader.ready()  # no call is answered while an upgrade could change what it reads
             arguments = self.checked(name, arguments)
         except CerebroError as error:  # the store cannot be read to mask a refusal: its own line, as `answer` says it
             raise Refusal(hide_tokens(_line(str(error)))) from None
@@ -1113,7 +1116,7 @@ def server(workspace: Cerebro, *, budget: int = BUDGET, log: bool | None = None,
     # request a pass makes beside the server. Warnings and errors still show.
     made = _Masking(server_name(workspace.root), version=__version__, tools=tools, log_level="WARNING",
                     instructions=DATA)
-    made.every = getattr(workspace, "mask_every", None)
+    made.every, made.workspace = getattr(workspace, "mask_every", None), workspace
     _instructed(made, workspace)
     return made
 

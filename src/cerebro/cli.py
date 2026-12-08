@@ -3938,7 +3938,9 @@ def serve(root: Path | None, once: bool, port: int | None, host: str | None, all
     early = _settings_first(root)
     taken = [_port_first(early, host, port, allowed, origins)] if early is not None else []
     try:
-        with open_workspace(root) as workspace, _masked_errors(workspace):
+        from .runner import held_open
+
+        with open_workspace(root) as workspace, _masked_errors(workspace), held_open(workspace):
             _echo(f"workspace {workspace.root}", cap=None)
             _serving(workspace, taken, host, port, allowed, origins)
     finally:

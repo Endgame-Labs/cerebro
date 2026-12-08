@@ -389,40 +389,63 @@ def run_forever(workspace: Cerebro, *, interval: float, stop: Callable[[], bool]
 READERS = "lease:#readers"  # each process that holds the workspace open to answer from it, such as cerebro mcp
 
 
-@contextlib.contextmanager
-def held_open(workspace: Cerebro) -> Iterator[None]:
-    """Hold this process among `READERS` while the block runs, renewed every `RENEW` seconds, so cerebro upgrade and
-    its undo refuse meanwhile: they would change what this process has open. The block never waits for it: a store
-    another process is writing gets it at the next renewal, and one this user cannot write never, as no upgrade runs
-    on it either. One that ends without letting go lapses after `LEASE`
-    seconds, or at once once its holder file is free, as a lease does."""
-    token, done = uuid.uuid4().hex, threading.Event()
+class Reader:
+    """This process among `READERS`, holding the workspace open to answer from it, as cerebro mcp and serve do, so
+    cerebro upgrade and its undo, on this machine or another that shares the store, refuse meanwhile: they would change
+    what it has open. `ready` is asked before each call it answers."""
 
-    def hold(keep: bool, wait: float = OPEN_WAIT) -> None:
-        now = workspace.clock()
+    def __init__(self, workspace: Cerebro):
+        self.workspace, self.token, self.until = workspace, uuid.uuid4().hex, ""
+
+    def hold(self, keep: bool = True, wait: float = OPEN_WAIT) -> None:
+        """Take or renew the lease for `LEASE` seconds, or with `keep` false let it go, waiting at most `wait` seconds
+        for another process's write. A store this user cannot write holds it for good: no upgrade runs on it."""
+        now, token = self.workspace.clock(), self.token
+        until = stamp(now + timedelta(seconds=LEASE))
         try:
-            with brief_wait(workspace.store, wait):
-                update_state(workspace.store, READERS, lambda held: {
+            with brief_wait(self.workspace.store, wait):
+                update_state(self.workspace.store, READERS, lambda held: {
                     key: value for key, value in (held or {}).items() if key != token and value["until"] > stamp(now)}
-                    | ({token: _held_by(workspace, token, now + timedelta(seconds=LEASE))} if keep else {}))
-        except (StoreBusy, StoreUnwritable):
-            pass  # tried again at the next renewal
-        except Exception:
-            logging.getLogger(__name__).error("holding a reader's lease failed", exc_info=workspace.safe_error())
+                    | ({token: _held_by(self.workspace, token, now + timedelta(seconds=LEASE))} if keep else {}))
+            self.until = until if keep else ""
+        except StoreUnwritable:
+            self.until = "9999" if keep else ""
+
+    def ready(self) -> None:
+        """Make sure the lease holds before a call is answered: taken now, with a short wait, where it did not. Raises
+        `StoreBusy` while another process's write keeps it from being taken, so the call is refused, never answered
+        unheld."""
+        if self.until <= stamp(self.workspace.clock()):
+            self.hold()
+
+
+@contextlib.contextmanager
+def held_open(workspace: Cerebro) -> Iterator[Reader]:
+    """Hold this process among `READERS` while the block runs, as `Reader` says: taken at once with a short wait, then
+    renewed every `RENEW` seconds. One that ends without letting go lapses after `LEASE` seconds, or at once once its
+    holder file is free, as a lease does."""
+    reader, done = Reader(workspace), threading.Event()
 
     def keep() -> None:
         while not done.wait(RENEW):
-            hold(True)
+            try:
+                reader.hold()
+            except Exception:
+                logging.getLogger(__name__).error("renewing a reader's lease failed", exc_info=workspace.safe_error())
 
-    hold(True, 0)
+    with contextlib.suppress(StoreBusy):  # the first call takes it, or is refused
+        reader.hold()
     keeper = threading.Thread(target=keep, name="cerebro-held-open", daemon=True)
     keeper.start()
+    workspace.reader = reader
     try:
-        yield
+        yield reader
     finally:
+        workspace.reader = None
         done.set()
         keeper.join()
-        hold(False)
+        with contextlib.suppress(StoreBusy):
+            reader.hold(keep=False)
 
 
 # -- what is due, and what waits ---------------------------------------------------------------------------------------------------

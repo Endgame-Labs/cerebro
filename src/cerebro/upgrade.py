@@ -32,7 +32,7 @@ from typing import Any
 from .clock import system_clock
 from .errors import CerebroError
 from .facts import STATE as FACTOID
-from .private import UPGRADE_LOCK, make_file, make_folder, owner_only, write_file
+from .private import UPGRADE_LOCK, held_from_upgrade, make_file, make_folder, owner_only, write_file
 from .project import load, read_settings
 from .runner import LEASE, READERS, SERVING, _gone, _held_by, _Reader
 from .scaffold import TEMPLATES, _bundled_files, _rewrite, templates
@@ -373,8 +373,14 @@ def _upgraded(root: Path, dry_run: bool, now: Callable[[], datetime]) -> list[st
         return folder, plan, _backup(root, folder, store, plan, manifest)
 
     try:
-        if not dry_run:  # a dry run changes nothing, so it runs on a folder Cerebro may not write too
+        if not dry_run:
             alone.enter_context(_alone(root))
+        else:  # it changes nothing, so it runs on a folder Cerebro may not write, but not beside an upgrade
+            try:
+                if (held := held_from_upgrade(root)) is not None:
+                    os.close(held)
+            except BlockingIOError as error:
+                raise UpgradeError(str(error)) from None
         _refuse_held(root, store)
         resumed = (last := _latest(root)) is not None and not _manifest(last).get("done", True)
         if (held := backed_up()) is None:
