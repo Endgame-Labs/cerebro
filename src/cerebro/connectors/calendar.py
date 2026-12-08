@@ -153,11 +153,10 @@ class CalendarConnector(Connector):
     @classmethod
     def login_secrets(cls, login: str) -> list[str]:
         """The secret address as it is kept, and its host and path behind each scheme a calendar address takes, and
-        each part of its path long enough to be its token, 16 characters or more."""
+        each part of its path or query long enough to be its token, 16 characters or more."""
         rest = re.sub(r"^(webcal|https?)://", "", login.strip(), flags=re.IGNORECASE)
-        path = rest.partition("/")[2].partition("?")[0]
         return [login, *(f"{scheme}://{rest}" for scheme in ("webcal", "http", "https")),
-                *(part for part in path.split("/") if len(part) >= 16)]
+                *(part for part in re.split(r"[/?&=]", rest)[1:] if len(part) >= 16)]
 
     @classmethod
     def needs(cls, source: SourceFile, item: str) -> Need | None:

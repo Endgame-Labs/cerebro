@@ -4605,13 +4605,16 @@ def mcp(root: Path | None) -> None:
                     target = (root or Path.cwd()).resolve()
                     if (target / ".cerebro").is_dir() and (held := held_from_upgrade(target)) is not None:
                         os.close(held)
-                    again = opened.enter_context(open_workspace(root))
+                    with contextlib.ExitStack() as attempt:
+                        again = attempt.enter_context(open_workspace(root))
+                        attempt.enter_context(held_open(again))
+                        made = server(again)
+                        opened.push(attempt.pop_all())
+                    return made
                 except BlockingIOError as error:
                     raise Refusal(str(error)) from None
                 except Exception as error:  # noqa: BLE001 - one that fails in a store's or a source's own code too
                     raise Refusal(_refusal(error, root).format_message()) from None
-                opened.enter_context(held_open(again))
-                return server(again)
 
             if not serve_refused((root or Path.cwd()).resolve(), refused.format_message(), reopen):
                 raise SystemExit(refused.exit_code) from None

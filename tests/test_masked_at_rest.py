@@ -143,7 +143,7 @@ OAUTH = {"server": "https://wiki.example/mcp", "token_endpoint": "https://wiki.e
 LOGINS = [
     pytest.param("kind: database\nurl: postgres\nauth: { keychain: warehouse-dsn }\n", "warehouse-dsn",
                  f"postgresql://reader:{KEY}@db.example:5432/team", [KEY], id="url"),
-    pytest.param("kind: gmail\n", "notes", f"you@example.com:{SPACED}", [KEY, SPACED], id="gmail"),
+    pytest.param("kind: gmail\n", "notes", f"you@example.com:{KEY}", [KEY, SPACED], id="gmail"),
     pytest.param("kind: gong\n", "gong", f"AK0123456789:{KEY}", [KEY], id="gong"),
     pytest.param("kind: mcp\nurl: https://wiki.example/mcp\nauth: oauth\nbinding: contract\n"
                  "capabilities: [fetch_by_id]\n", "notes-login", json.dumps({**OAUTH, "access_token": KEY}), [KEY],
@@ -151,8 +151,8 @@ LOGINS = [
     pytest.param("kind: calendar\n", "calendar_notes", f"webcal://calendar.example/ical/private-{KEY}/basic.ics",
                  [f"{scheme}://calendar.example/ical/private-{KEY}/basic.ics" for scheme in ("https", "http")] +
                  [f"private-{KEY}"], id="calendar"),
-    pytest.param("kind: calendar\n", "calendar_notes", f"https://calendar.example/ical/private-{KEY}/basic.ics",
-                 [f"webcal://calendar.example/ical/private-{KEY}/basic.ics"], id="calendar-https")]
+    pytest.param("kind: calendar\n", "calendar_notes", f"https://calendar.example/feed.ics?key={KEY}",
+                 [f"webcal://calendar.example/feed.ics?key={KEY}", KEY], id="calendar-https")]
 
 
 @pytest.mark.parametrize(("file", "name", "login", "secret"), LOGINS)
