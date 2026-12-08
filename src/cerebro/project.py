@@ -33,7 +33,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
-from .agent import Agent, _Strict, is_floor, load_agents, read_yaml
+from .agent import Agent, _Strict, is_floor, key_lines, load_agents, read_yaml
 from .apps import App, AppError, apps_in, marked_in
 from .budget import FIRST_RUN_USD, HIGHEST, LOWEST, Caps, read_caps
 from .connector import Ours
@@ -1121,6 +1121,17 @@ def read_settings(root: Path, *, trusted: bool | None = None) -> dict[str, Any]:
     settings = _parsed(text) if first else {}
     check_trust(found, trusted)  # before anything in settings.yaml is acted on
     return settings if first else _parsed(text)
+
+
+def retired_settings_dropped(text: str) -> str:
+    """settings.yaml's text with `collections:` and the lines under it deleted, every other line as written."""
+    lines = text.splitlines(keepends=True)
+    try:
+        node = yaml.compose(text, Loader=_Strict)
+    except yaml.YAMLError:
+        return text  # for loading to refuse
+    gone = key_lines(node, "collections", lines)
+    return "".join(line for n, line in enumerate(lines) if n not in gone)
 
 
 def load(root: Path | None = None, *, trusted: bool | None = None) -> Project:

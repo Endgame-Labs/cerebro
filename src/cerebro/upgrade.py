@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import sqlite3
 from collections.abc import Callable
@@ -18,10 +19,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from .agent import retired_dropped
 from .errors import CerebroError
 from .facts import STATE as FACTOID
 from .private import make_folder
-from .project import read_settings
+from .project import read_settings, retired_settings_dropped
 from .runner import _free
 from .scaffold import _rewrite
 from .store import Store, behind_line, open_store, release
@@ -29,6 +31,7 @@ from .store import Store, behind_line, open_store, release
 __all__ = ["UpgradeError", "undo", "upgrade"]
 
 BACKUPS = Path(".cerebro") / "backups"
+RETIRED = ("rendered", "latest", "collections")  # the keys of workspace files this Cerebro no longer reads
 FACTOID_FILES = ("store.db", "index.db")  # Factoid's own data: its calls.db is a cache, and goes as it is
 
 # Cerebro's data steps, each with the release that made it, the line an upgrade says of it, and the step, written
@@ -83,7 +86,25 @@ def _planned(root: Path, store: Store) -> Plan:
     plan = Plan(since=held or "older", layout=store.layout_steps())
     plan.data = [step for step in DATA_STEPS if held is None or (release(step[0]) or ()) > (release(held) or ())]
     plan.record = held != _ours()
+    plan.files += _retired(root, {change.path for change in plan.files})
     return plan
+
+
+def _retired(root: Path, taken: set[str]) -> list[Change]:
+    """A change for each file, but those in `taken`, that still says a key this Cerebro no longer reads."""
+    files = [("settings.yaml", retired_settings_dropped)]
+    files += [(path.relative_to(root).as_posix(), retired_dropped) for path in sorted((root / "agents").rglob("*.md"))]
+    out = []
+    for rel, drop in files:
+        if rel in taken or not (root / rel).is_file():
+            continue
+        before = (root / rel).read_text(encoding="utf-8", newline="")
+        if (after := drop(before)) != before:
+            keys = [f"{key}:" for key in RETIRED if re.search(rf"\b{key}\s*:", before)
+                    and not re.search(rf"\b{key}\s*:", after)]
+            out.append(Change(rel, after, f"keys      {rel}: deleted {', '.join(keys)}, which this Cerebro no longer "
+                                          "reads"))
+    return out
 
 
 def _said(plan: Plan, folder: Path) -> list[str]:

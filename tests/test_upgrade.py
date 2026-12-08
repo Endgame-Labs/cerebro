@@ -15,6 +15,7 @@ from cerebro import scaffold, upgrade
 from cerebro.app import Cerebro
 from cerebro.cli import main
 from cerebro.fakes import FakeExtraction, FakeSecrets
+from cerebro.project import load
 from cerebro.runner import _holder
 from cerebro.store import DEFAULT_PATH, SCHEMA_VERSION, SchemaError, SQLiteStore
 from cerebro.upgrade import UpgradeError
@@ -94,3 +95,56 @@ def test_the_upgrade_command_upgrades_and_refuses_dry_run_with_undo(tmp_path: Pa
     refused = CliRunner().invoke(main, ["upgrade", "--dry-run", "--undo", "--workspace", str(root)],
                                  prog_name="cerebro")
     assert refused.exit_code == 1 and "--dry-run and --undo do not go together" in refused.output
+
+
+AGENT = """---
+# how this one reads
+rendered:   # code wrote these
+  contents: { show: [count] }
+evidence:
+  - facts: { about: this, latest: false }   # the article's own
+  - facts: { latest: false, about: this }
+  - facts:
+      source: [local]
+      latest: true
+heartbeat: [change]
+---
+
+# Instructions
+
+Write it.
+"""
+RETIRED = """---
+# how this one reads
+evidence:
+  - facts: { about: this }   # the article's own
+  - facts:
+      source: [local]
+heartbeat: [change]
+---
+
+# Instructions
+
+Write it.
+"""
+
+
+def test_an_upgrade_deletes_the_keys_this_cerebro_no_longer_reads_and_keeps_every_other_line(tmp_path: Path) -> None:
+    root = scaffold.init(tmp_path / "ws", environ={}).root
+    (root / "agents" / "things").mkdir()
+    (root / "agents" / "things" / "writer.md").write_text(AGENT)
+    settings = (root / "settings.yaml").read_text()
+    (root / "settings.yaml").write_text(settings + "# the old index\ncollections:\n  things: { description: x }\n# kept\n")
+    assert len(load(root).notices) == 5
+    lines = upgrade.upgrade(root)
+    assert "keys      settings.yaml: deleted collections:, which this Cerebro no longer reads" in lines
+    assert "keys      agents/things/writer.md: deleted rendered:, latest:, which this Cerebro no longer reads" in lines
+    assert (root / "agents" / "things" / "writer.md").read_text() == RETIRED
+    assert (root / "settings.yaml").read_text() == settings + "# the old index\n# kept\n"
+    assert load(root).notices == []  # and the workspace is still trusted: trust's providers: is never touched
+    (root / "agents" / "things" / "writer.md").write_text(RETIRED + "Mine.\n")
+    with pytest.raises(UpgradeError, match="agents/things/writer.md changed since the upgrade, so nothing was undone"):
+        upgrade.undo(root)
+    (root / "agents" / "things" / "writer.md").write_text(RETIRED)
+    upgrade.undo(root)
+    assert (root / "agents" / "things" / "writer.md").read_text() == AGENT and len(load(root).notices) == 5

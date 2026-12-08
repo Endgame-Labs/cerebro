@@ -154,6 +154,48 @@ def _parse(text: str, first: int = 1, written: bool = False) -> tuple[Any, yaml.
         loader.dispose()
 
 
+# -- keys this Cerebro no longer reads, deleted in place by `cerebro upgrade`
+def key_lines(node: yaml.Node | None, key: str, lines: list[str]) -> range:
+    """The lines of `lines`, the text `node` was composed from, that `key:` and its value take in the map `node`, a
+    comment or a blank line after the value left to what follows. Empty when the map has no such key."""
+    for name, value in node.value if isinstance(node, yaml.MappingNode) else []:
+        if isinstance(name, yaml.ScalarNode) and name.value == key:
+            first = name.start_mark.line
+            last = max(value.end_mark.line - (1 if value.end_mark.column == 0 else 0), first)
+            while last > first and (not lines[last].strip() or lines[last].lstrip().startswith("#")):
+                last -= 1
+            return range(first, last + 1)
+    return range(0)
+
+
+def retired_dropped(text: str) -> str:
+    """An agent file's text with `rendered:` and its block deleted, and `latest:` taken off each facts line, every
+    other line as written. A facts line that then says what one above it says goes too. A file whose frontmatter
+    does not read is given back as it is, for loading to refuse."""
+    match = FRONT.match(text)
+    _, node, problem = _parse(match.group(1)) if match else (None, None, "")
+    if problem is not None or not isinstance(node, yaml.MappingNode):
+        return text
+    lines = match.group(1).splitlines(keepends=True)
+    gone = set(key_lines(node, "rendered", lines))
+    evidence = next((v for k, v in node.value if k.value == "evidence"), None)
+    edited: set[int] = set()
+    for item in evidence.value if isinstance(evidence, yaml.SequenceNode) else []:
+        facts = next((v for k, v in item.value if k.value == "facts"), None) if isinstance(item, yaml.MappingNode) \
+            else None
+        latest = key_lines(facts, "latest", lines)
+        if facts is not None and facts.flow_style and latest:
+            n = latest[0]
+            lines[n] = re.sub(r",\s*latest\s*:\s*[^,}\s]+|latest\s*:\s*[^,}\s]+\s*,?\s*", "", lines[n], count=1)
+            edited.add(n)
+        else:
+            gone |= set(latest)
+    said = [re.sub(r"\s+#.*", "", line).strip() for line in lines]
+    gone |= {n for n in edited if said[n] in said[:n]}
+    front = "".join(line for n, line in enumerate(lines) if n not in gone)
+    return text[:match.start(1)] + front + text[match.end(1):]
+
+
 @dataclass
 class Budget:
     """What one run may spend."""
