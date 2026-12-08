@@ -1134,8 +1134,10 @@ def upgrade_command(root: Path | None, dry_run: bool, undo: bool) -> None:
     if dry_run and undo:
         raise click.ClickException("--dry-run and --undo do not go together: give one")
     target = (root or Path.cwd()).resolve()
-    for line in upgrade.undo(target) if undo else upgrade.upgrade(target, dry_run=dry_run):
-        _echo(line, cap=None)
+    said = upgrade.undo(target) if undo else upgrade.upgrade(target, dry_run=dry_run)
+    mask = _every_value(target)  # a notice, a path or a diff can quote a workspace's own files
+    for line in said:
+        _echo(mask(line), cap=None)
 
 
 @main.command()
@@ -4570,7 +4572,8 @@ def distill(source: str | None, root: Path | None) -> None:
 @_refusing
 def mcp(root: Path | None) -> None:
     """Serve the wiki over MCP on standard input and output, for a client that starts it on demand."""
-    from .mcp import serve_refused, serve_stdio
+    from .mcp import Refusal, serve_refused, serve_stdio, server
+    from .private import held_from_upgrade
     from .runner import held_open
 
     try:
@@ -4578,8 +4581,27 @@ def mcp(root: Path | None) -> None:
     except REFUSALS as error:  # the client is answered all the same, so the person reads in it what to run
         refused = _refusal(error, root)
         refused.show()
-        serve_refused((root or Path.cwd()).resolve(), refused.format_message())
-        raise SystemExit(refused.exit_code) from None
+        with contextlib.ExitStack() as opened:
+
+            def reopen() -> Any:
+                """The workspace opened again, read first for a refusal that runs none of its code: its trust, then
+                an upgrade under way, by its lock alone."""
+                try:
+                    _checked_workspace(root)
+                    target = (root or Path.cwd()).resolve()
+                    if (target / ".cerebro").is_dir() and (held := held_from_upgrade(target)) is not None:
+                        os.close(held)
+                    again = opened.enter_context(open_workspace(root))
+                except BlockingIOError as error:
+                    raise Refusal(str(error)) from None
+                except REFUSALS as error:
+                    raise Refusal(_refusal(error, root).format_message()) from None
+                opened.enter_context(held_open(again))
+                return server(again)
+
+            if not serve_refused((root or Path.cwd()).resolve(), refused.format_message(), reopen):
+                raise SystemExit(refused.exit_code) from None
+        return
     with workspace, held_open(workspace):
         _echo(f"workspace {workspace.root}", err=True, cap=None)  # standard output carries the protocol
         serve_stdio(workspace)
