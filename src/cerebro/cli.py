@@ -4376,6 +4376,7 @@ def _serving(workspace: Cerebro, holder: list[Any], host: str | None, port: int 
         ending(0)  # a thread the stop could not end is in the store, as a request waiting on another command's lock
     elif lock is not None:
         lock.release()
+    let_go(workspace)  # serve's own lease too, so a store another machine shares is free to upgrade at once
     for line in cut() or ["stopped   no request is open and no pass is under way"]:
         say(line)
 
@@ -4559,8 +4560,9 @@ def distill(source: str | None, root: Path | None) -> None:
 def mcp(root: Path | None) -> None:
     """Serve the wiki over MCP on standard input and output, for a client that starts it on demand."""
     from .mcp import serve_stdio
+    from .runner import held_open
 
-    with open_workspace(root) as workspace:
+    with open_workspace(root) as workspace, held_open(workspace):
         _echo(f"workspace {workspace.root}", err=True, cap=None)  # standard output carries the protocol
         serve_stdio(workspace)
 

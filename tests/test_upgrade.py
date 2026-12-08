@@ -21,7 +21,7 @@ from cerebro.cli import main
 from cerebro.connector import Record
 from cerebro.fakes import FakeExtraction, FakeSecrets
 from cerebro.private import tighten
-from cerebro.runner import run_forever
+from cerebro.runner import held_open, let_go, run_forever
 from cerebro.store import DEFAULT_PATH, RELEASE, SchemaError, SQLiteStore, release
 from cerebro.trust import trust
 from cerebro.upgrade import UpgradeError
@@ -31,13 +31,28 @@ def _opens(root: Path) -> Cerebro:
     return Cerebro(root, extraction=FakeExtraction(), secrets=FakeSecrets())
 
 
-def test_an_upgrade_refuses_while_serve_holds_the_workspace_or_a_later_cerebro_upgraded_it(tmp_path: Path) -> None:
+def test_an_upgrade_refuses_while_serve_or_an_mcp_session_holds_the_workspace_or_a_later_cerebro_upgraded_it(
+        tmp_path: Path) -> None:
     root = scaffold.init(tmp_path / "ws", environ={}).root
-    stops = iter([False, True])
-    with _opens(root) as workspace:  # one turn of serve's loop, which holds its lease from its first pass
-        run_forever(workspace, interval=0, stop=lambda: next(stops), sleep=lambda _: None)
-    with pytest.raises(UpgradeError, match="a cerebro process, such as serve, is running on this workspace"):
+    with SQLiteStore(root / DEFAULT_PATH) as store:
+        store.set_state(RELEASE, None)  # as a workspace an older Cerebro made
+    stops, refused = iter([False, False, True]), []
+
+    def waiting(_: float) -> None:  # while serve waits between passes
+        with pytest.raises(UpgradeError, match=RUNNING):
+            upgrade.upgrade(root)
+        refused.append(True)
+
+    with _opens(root) as workspace:
+        run_forever(workspace, interval=0, stop=lambda: next(stops), sleep=waiting)
+        assert refused
+        let_go(workspace)  # as serve's clean stop does
         upgrade.upgrade(root)
+        with held_open(workspace):  # as cerebro mcp holds it while a client is connected
+            for run in (upgrade.upgrade, upgrade.undo):
+                with pytest.raises(UpgradeError, match=RUNNING):
+                    run(root)
+    upgrade.undo(root)
     other = scaffold.init(tmp_path / "other", environ={}).root
     with SQLiteStore(other / DEFAULT_PATH) as store:
         store.set_state(RELEASE, "99.0.0")
@@ -82,6 +97,7 @@ FIXTURES = Path(__file__).parent / "data" / "upgrade"  # made by checks/make_upg
 DUMPS = {"cerebro.sql": DEFAULT_PATH, "factoid-store.sql": ".cerebro/factoid/store.db",
          "factoid-index.sql": ".cerebro/factoid/index.db"}
 EDITED = "agents/calls/curator.md"
+RUNNING = "a cerebro process, such as serve, is running on this workspace"
 UPGRADE_DUE = "this workspace is from an older Cerebro: cerebro upgrade brings its agent files forward, and backs it up first"
 
 
@@ -333,6 +349,21 @@ def test_a_layout_step_runs_only_in_the_upgrade_and_undo_gives_the_old_build_its
     _opens(root).close()
 
 
+def test_an_upgrade_a_full_disk_stops_says_what_to_do_in_one_line(tmp_path: Path,
+                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "ws"
+    _made_by(min(os.listdir(FIXTURES), key=release), root)
+
+    def full(self: SQLiteStore, label: str) -> str:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(SQLiteStore, "backup", full)
+    said = CliRunner().invoke(main, ["upgrade", "--workspace", str(root)], prog_name="cerebro")
+    assert said.exit_code == 1 and said.output == ("Error: the upgrade stopped part way (No space left on device): free "
+                                                   "some disk or fix the folder's permissions, then run cerebro upgrade "
+                                                   "again\n")
+
+
 def test_undo_whose_copy_fails_partway_leaves_no_torn_file_and_says_to_run_it_again(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "ws"
@@ -425,7 +456,7 @@ def test_an_untouched_file_saved_with_other_line_endings_is_replaced_and_each_ed
         for path, sha in files.items():
             (root / path).write_text(history["texts"][sha])
     guide = root / "AGENTS.md"
-    guide.write_bytes(guide.read_bytes().replace(b"\n", b"\r\n") + b"\r\n\r\n")
+    guide.write_bytes(b"\xef\xbb\xbf" + guide.read_bytes().replace(b"\n", b"\r\n") + b"\r\n\r\n")
     changed = ("agents/calls/curator.md", "agents/digests/index.md", "agents/knowledge/article.md")  # by 0.1.10
     for path in changed:
         (root / path).write_text((root / path).read_text() + "Mine.\n")

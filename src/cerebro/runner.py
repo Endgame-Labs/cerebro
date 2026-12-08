@@ -386,6 +386,40 @@ def run_forever(workspace: Cerebro, *, interval: float, stop: Callable[[], bool]
     return passes
 
 
+READERS = "lease:#readers"  # each process that holds the workspace open to answer from it, such as cerebro mcp
+
+
+@contextlib.contextmanager
+def held_open(workspace: Cerebro) -> Iterator[None]:
+    """Hold this process among `READERS` while the block runs, renewed every `RENEW` seconds, so cerebro upgrade and
+    its undo refuse meanwhile: they would change what this process has open. One that ends without letting go
+    lapses after `LEASE` seconds, or at once once its holder file is free, as a lease does."""
+    token, done = uuid.uuid4().hex, threading.Event()
+
+    def hold(keep: bool) -> None:
+        now = workspace.clock()
+        update_state(workspace.store, READERS, lambda held: {
+            key: value for key, value in (held or {}).items() if key != token and value["until"] > stamp(now)} | (
+            {token: _held_by(workspace, token, now + timedelta(seconds=LEASE))} if keep else {}))
+
+    def renew() -> None:
+        while not done.wait(RENEW):
+            try:
+                hold(True)
+            except Exception:
+                logging.getLogger(__name__).error("renewing a reader's lease failed", exc_info=workspace.safe_error())
+
+    hold(True)
+    keeper = threading.Thread(target=renew, name="cerebro-held-open", daemon=True)
+    keeper.start()
+    try:
+        yield
+    finally:
+        done.set()
+        keeper.join()
+        hold(False)
+
+
 # -- what is due, and what waits ---------------------------------------------------------------------------------------------------
 
 

@@ -342,6 +342,8 @@ def test_a_tell_that_answers_within_the_stops_wait_gets_its_answer_and_serve_end
     teller.join(5)
     assert (code, lines[-1]) == (0, CLOSING), "\n".join(lines)
     assert len(read) == 1 and isinstance(read[0], dict) and not read[0].get("isError"), read
+    with Cerebro(root) as after:  # a clean stop leaves no lease of serve's for an upgrade to wait on
+        assert not after.store.state("lease:#serve")
 
 
 def test_serve_ends_when_its_output_is_gone_and_a_pass_is_under_way(
