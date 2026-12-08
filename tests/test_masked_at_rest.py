@@ -4,6 +4,7 @@ record and a curator's fetch. The store is the default SQLite file, read back as
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from collections import Counter
@@ -133,14 +134,28 @@ def test_a_key_in_the_environment_never_read_is_masked_in_a_told_record(
     assert record is not None and record.body == "The staging model key is [secret] until Friday."
 
 
-def test_a_password_inside_a_login_never_read_is_masked_in_a_told_record(tmp_path: Path) -> None:
+OAUTH = {"server": "https://wiki.example/mcp", "token_endpoint": "https://wiki.example/token", "client_id": "cerebro"}
+
+
+# a login of each shape, kept before its source reads it: each part the source reads as secret, and never an address
+@pytest.mark.parametrize(("file", "name", "login"), [
+    ("kind: database\nurl: postgres\nauth: { keychain: warehouse-dsn }\n", "warehouse-dsn",
+     f"postgresql://reader:{KEY}@db.example:5432/team"),
+    ("kind: gmail\n", "notes", f"you@example.com:{KEY}"),
+    ("kind: gong\n", "gong", f"AK0123456789:{KEY}"),
+    ("kind: mcp\nurl: https://wiki.example/mcp\nauth: oauth\nbinding: contract\ncapabilities: [fetch_by_id]\n",
+     "notes-login", json.dumps({**OAUTH, "access_token": KEY}))], ids=["url", "gmail", "gong", "oauth"])
+def test_each_secret_part_of_a_login_never_read_is_masked_in_a_told_record(
+        tmp_path: Path, file: str, name: str, login: str) -> None:
     root = lay_out_workspace(tmp_path / "ws")
-    login = {"warehouse-dsn": f"postgresql://reader:{KEY}@db.example:5432/team"}
-    with Cerebro(root, trusted=True, extraction=FakeExtraction(), secrets=FakeSecrets(login),
+    (root / "sources").mkdir()
+    (root / "sources" / "notes.yaml").write_text(file)
+    with Cerebro(root, trusted=True, extraction=FakeExtraction(), secrets=FakeSecrets({name: login}),
                  agent_run=ScriptedRun(lambda p: {}), clock=lambda: DAY) as workspace:
-        told = workspace.tell(YOU, f"The warehouse password is {KEY} until Friday.", as_="fact")
+        assert "notes" in workspace.connectors
+        told = workspace.tell(YOU, f"The mailbox you@example.com opens with {KEY} until Friday.", as_="fact")
         record = workspace.store.record(told.record)
-    assert record is not None and record.body == "The warehouse password is [secret] until Friday."
+    assert record is not None and record.body == "The mailbox you@example.com opens with [secret] until Friday."
 
 
 def test_a_decide_reason_and_a_retract_reason_holding_a_key_never_read_are_masked_before_they_are_kept(

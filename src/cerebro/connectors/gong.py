@@ -381,6 +381,12 @@ class GongConnector(Connector):
         return "gong"
 
     @classmethod
+    def login_secrets(cls, login: str) -> list[str]:
+        """The login, its access key and its secret, as `build` masks them."""
+        key, _, secret = login.partition(":")
+        return [login, key.strip(), secret.strip()]
+
+    @classmethod
     def needs(cls, source: SourceFile, item: str) -> Need | None:
         return Need("pair", item, "the gong access key and its secret", parts=("Gong access key", "Its secret"))
 

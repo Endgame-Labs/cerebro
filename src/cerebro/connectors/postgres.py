@@ -216,7 +216,7 @@ def _secrets_in(dsn: str) -> list[str]:
 
 def _passwords_in(dsn: str) -> list[str]:
     """The connection string and each password written in it, as a URL's or as a `password=` keyword: what every line
-    of the workspace masks of each value the secrets store holds."""
+    of the workspace masks of a database source's login."""
     found = [dsn]
     if "://" in dsn:
         with contextlib.suppress(ValueError):

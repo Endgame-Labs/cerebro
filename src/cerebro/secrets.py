@@ -1196,12 +1196,10 @@ class Mask:
         return f"<Mask of {len(self._values)} values>"
 
 
-def scrubber(store: Secrets) -> Scrubber:
-    """A scrubber for every value the store holds, and each password a connection string among them names, read once.
-    Build a new one after a secret changes."""
-    from .connectors.postgres import _passwords_in  # here: the connectors read this module
-
-    return Scrubber.of(form for name in store.names() for form in _passwords_in(store.get(name)))
+def scrubber(store: Secrets, parts: Callable[[str, str], Iterable[str]] = lambda name, value: [value]) -> Scrubber:
+    """A scrubber for every value the store holds, as `parts` gives each by its name and value, read once. Build a new
+    one after a secret changes."""
+    return Scrubber.of(part for name in store.names() for part in parts(name, store.get(name)))
 
 
 UNMASKED = "the secrets store could not be read, so no secret can be masked, and nothing is sent to a model until it can"
@@ -1218,8 +1216,8 @@ class EveryValue:
     was built and is gone: an unset leaves an empty file, so a file that is gone may have been lost, and the values
     this process could still meet would go out unmasked."""
 
-    def __init__(self, store: Secrets):
-        self.store = store
+    def __init__(self, store: Secrets, parts: Callable[[str, str], Iterable[str]] = lambda name, value: [value]):
+        self.store, self.parts = store, parts
         self._built: tuple[int, tuple[int, int, int] | None] | None = None
         self._scrubber = Scrubber.of(())
         self._held = False  # the file it was last built from held a value
@@ -1246,7 +1244,7 @@ class EveryValue:
                 raise SecretsError(f"{UNMASKED}: {self.store.where()} held secrets when this process read it and is "
                                    f"gone: put it back, or start {APP} again to go on without them")
             try:
-                self._scrubber = scrubber(self.store)
+                self._scrubber = scrubber(self.store, self.parts)
             except SecretsError as error:
                 raise SecretsError(f"{UNMASKED}: {error}") from None
             self._built = now
