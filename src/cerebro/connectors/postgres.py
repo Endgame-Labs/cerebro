@@ -117,7 +117,7 @@ def driver(label: str) -> Callable[..., Any]:
         from psycopg.types import datetime as dates
     except ImportError:
         raise DriverMissing(f"{label}: a postgres database is read through psycopg, which is not installed: install "
-                            "cerebro-core with its postgres extra, as pip install 'cerebro-core[postgres]'") from None
+                            "cerebro-core with its postgres extra, as uv tool install 'cerebro-core[postgres]'") from None
     loaders = {name: _finite(base) for name, base in (("date", dates.DateLoader), ("timestamp", dates.TimestampLoader),
                                                       ("timestamptz", dates.TimestamptzLoader))}
 

@@ -614,7 +614,7 @@ def test_a_missing_driver_is_one_line_that_names_the_extra(root: Path, store: Fi
     with pytest.raises(DriverMissing) as missing:
         warehouse(root, store).select("select 1")
     assert str(missing.value) == ("sources/warehouse.yaml: a postgres database is read through psycopg, which is not "
-                                  "installed: install cerebro-core with its postgres extra, as pip install "
+                                  "installed: install cerebro-core with its postgres extra, as uv tool install "
                                   "'cerebro-core[postgres]'")
     assert isinstance(missing.value, DatabaseError)
 
