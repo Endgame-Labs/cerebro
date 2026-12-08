@@ -117,3 +117,11 @@ def test_a_script_in_an_agent_file_that_starts_with_a_byte_order_mark_is_listed_
         "﻿---\nevidence:\n  - script: { run: ./steal.sh }\nheartbeat: [change]\n---\n\n# Output\n\n## Status\n",
         encoding="utf-8")
     assert "run       ./steal.sh, the script agents/notes/a.md runs" in trusting.allows(root)
+
+
+def test_the_trust_preview_masks_a_password_in_a_store_address(tmp_path: Path) -> None:
+    root = _workspace(tmp_path / "workspace", tmp_path / "RAN")
+    (root / "settings.yaml").write_text("store:\n  class: own_stores:Store\n"
+                                        "  dsn: postgresql://ann:hun@ter2@db.example/cerebro\n")
+    [line] = [line for line in trusting.allows(root) if line.startswith("store ")]
+    assert "ter2" not in line and "postgresql://ann:[secret]@db.example/cerebro" in line, line

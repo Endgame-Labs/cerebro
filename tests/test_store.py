@@ -36,6 +36,7 @@ from cerebro.store import (
     Where,
     append_later,
     open_store,
+    store_exists,
 )
 from cerebro.tokens import Tokens
 from cerebro.trust import trust, trusted, workspace_id
@@ -214,6 +215,14 @@ def test_a_workspace_with_no_store_settings_opens_sqlite_in_its_state_folder(tmp
         assert store.path == absolute and absolute.is_file()
 
 
+def test_whether_a_store_exists_is_told_without_making_it(tmp_path: Path) -> None:
+    settings = {"store": {"path": "data/cerebro.db"}}
+    assert not store_exists(tmp_path, settings) and not (tmp_path / "data").exists()
+    open_store(tmp_path, settings).close()
+    assert store_exists(tmp_path, settings) and not store_exists(tmp_path, {})
+    assert store_exists(tmp_path, {"store": {"class": "cerebro.fakes:MemoryStore"}})
+
+
 class PluggedStore(MemoryStore):
     """A store a workspace names in its settings, which reads its own key and the workspace folder."""
 
@@ -379,3 +388,19 @@ def test_a_store_that_gives_its_own_search_index_is_searched_with_it(tmp_path: P
     with Cerebro(tmp_path, store=store) as cerebro:
         cerebro.query(YOU, "things", matching="harbor")
     assert [hit.id for hit in store.beside.index.search(ARTICLES, "harbor", 5)] == ["things/alder#0"]
+
+
+def test_a_request_log_row_written_inside_another_threads_exclusive_block_holds_up_neither_thread() -> None:
+    store = MemoryStore()
+
+    def inside() -> None:
+        with store.exclusive():
+            time.sleep(0.2)  # the other thread is writing its own row meanwhile
+            append_later(store, "mcp-requests", {"tool": "read"})
+
+    first = threading.Thread(target=inside, daemon=True)
+    first.start()
+    time.sleep(0.05)
+    _at_once(lambda: append_later(store, "mcp-requests", {"tool": "find"}))
+    first.join(1)
+    assert not first.is_alive() and len(store.rows("mcp-requests")) == 2

@@ -23,12 +23,13 @@ the SQLite store at `.cerebro/cerebro.sqlite` in the workspace folder:
     store:
       path: .cerebro/cerebro.sqlite    # the SQLite file; a relative path is under the workspace folder
 
-A higher volume workspace plugs in its own store by naming its class, importable as `module:Class`, such as the store
-in memory the tests use. Every other key of the block goes to its constructor as a keyword argument, or to its
-`from_settings`, with the workspace folder as `root`, if it overrides that:
+A higher volume workspace plugs in its own store by naming its class, importable as `module:Class`. Every other key
+of the block goes to its constructor as a keyword argument, or to its `from_settings`, with the workspace folder as
+`root`, if it overrides that, as the SQLite store's does when it is named so:
 
     store:
-      class: cerebro.fakes:MemoryStore
+      class: cerebro.store:SQLiteStore
+      path: .cerebro/cerebro.sqlite
 
 Such a class subclasses `Store` and passes the `Store` suite. The hooks under "what the engine asks of a store" let it
 say whether it exists yet, bound a write's wait, and keep its own search index. The SQLite store stamps its file with a
@@ -331,8 +332,10 @@ class Store:
 
     def brief_wait(self, seconds: float = OPEN_WAIT) -> AbstractContextManager[None]:
         """A block whose writes wait at most `seconds` for another process's write, then raise `StoreBusy`, for a
-        write a read makes only to keep a cache, such as the search index, and can go on without. A store whose
-        writes never wait behind another process's leaves them as they are."""
+        write a read makes only to keep a cache, such as the search index, and can go on without. The bound is this
+        thread's alone: another thread's writes on this store, such as the request log's when `writer` gives this
+        store itself, keep their own. A store whose writes never wait behind another process's leaves them as they
+        are."""
         return nullcontext()
 
     def writer(self) -> Store:
@@ -790,16 +793,19 @@ class _Later:
     def append(self, log: str, data: dict[str, Any]) -> None:
         data = scrubbed(data, self.store.scrubbing())  # masked as the store masks, whichever connection writes it
         with self.lock:
-            if not self.waiting:
-                try:
-                    with self.store.brief_wait(0):
-                        self.store.append(log, data)
-                    return
-                except StoreBusy:
-                    pass
-                except StoreUnwritable as error:
+            now = not self.waiting
+        if now:  # outside the lock, so a write that waits on the store never holds another thread's row
+            try:
+                with self.store.brief_wait(0):
+                    self.store.append(log, data)
+                return
+            except StoreBusy:
+                pass
+            except StoreUnwritable as error:
+                with self.lock:
                     self._drop(1, str(error))
-                    return
+                return
+        with self.lock:
             self.waiting += 1
             if self.thread is None or not self.thread.is_alive():
                 self.thread = threading.Thread(target=self._write, name="cerebro-log-rows", daemon=True)
