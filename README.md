@@ -48,12 +48,11 @@ Cerebro is open source software that you customize and deploy yourself, on your 
 **Install and set up**
 
 ```sh
-git clone https://github.com/Endgame-Labs/cerebro && cd cerebro
-uv tool install .
+uv tool install cerebro-wiki
 cerebro init ~/wikis/team-wiki
 ```
 
-Install from this repository. Cerebro is not on PyPI or any other package index at this time. Before 1.0, a newer version may refuse a workspace an older one made, so read the Upgrading notes in the [changelog](CHANGELOG.md) before you update.
+Update with `uv tool upgrade cerebro-wiki`. Before 1.0, a newer version may refuse a workspace an older one made, so read the Upgrading notes in the [changelog](CHANGELOG.md) before you update.
 
 **Or let your coding agent set it up**
 
@@ -278,6 +277,13 @@ Spend follows how much Cerebro reads and compiles, so it depends on your data. Y
 
 - [AGENTS.md](AGENTS.md) says how to plan and build a change. It applies to people and to coding agents.
 - [docs/philosophy.md](docs/philosophy.md) gives the reasons behind those rules.
+
+**Run from a clone**
+
+```sh
+git clone https://github.com/Endgame-Labs/cerebro && cd cerebro
+uv tool install .
+```
 
 **Run the tests**
 

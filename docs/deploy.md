@@ -4,10 +4,10 @@ Run a workspace on a server, so your agents can reach it from anywhere with a to
 
 ## On a server
 
-**1. Install** from a checkout of this repository:
+**1. Install:**
 
 ```sh
-uv tool install .
+uv tool install cerebro-wiki
 ```
 
 **2. Make the workspace,** or copy yours across and trust it once:

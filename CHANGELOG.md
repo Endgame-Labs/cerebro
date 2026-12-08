@@ -2,6 +2,14 @@
 
 What changed in each release, newest first.
 
+## 0.1.10.post1
+
+- **Cerebro is on PyPI as `cerebro-wiki`.** Install it with `uv tool install cerebro-wiki` and update it with `uv tool upgrade cerebro-wiki`, with no clone. The command is still `cerebro`, and the code is 0.1.10's.
+
+### Upgrading
+
+- If you installed from a clone, run `uv tool uninstall cerebro`, then `uv tool install cerebro-wiki`. Your workspaces, keys and trusted folders stay as they are.
+
 ## 0.1.10
 
 - **No agent can read a fact a later one superseded, ended or corrected, though `docs/agents.md` says `window: all` reads every fact.** Every facts line now reads them, beside what each record's earlier saves gave, and so does `query` with `latest: false`. Each is marked with what retired it, as `[superseded by [^fact_...] ...]` in a writer's evidence and `[superseded by fact_...]` in a reply, with `retired_by` in JSON. In a writer's evidence this history loads after every fact that stands, newest change first, in at most a quarter of the evidence, so it never pushes one out. What does not fit is named at the top of the evidence, and the writer can query it with `latest: false`. A facts line no longer takes `latest:`. A writer is told to give history only where its file asks what changed, and a curator never to admit or keep an article on history alone.

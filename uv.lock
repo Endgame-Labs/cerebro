@@ -58,8 +58,8 @@ wheels = [
 ]
 
 [[package]]
-name = "cerebro"
-version = "0.1.10"
+name = "cerebro-wiki"
+version = "0.1.10.post1"
 source = { editable = "." }
 dependencies = [
     { name = "click" },
