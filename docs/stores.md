@@ -38,14 +38,14 @@ Then trust the workspace again, since its store changed:
 ```text
 $ cerebro trust ~/wikis/team-wiki
 read      sources/local.yaml: kind files, files local/**/*.md
-store     class shared_store:SharedStore, {"file": "~/wikis/data/team-wiki.sqlite"}
+store     class shared_store:SharedStore, file (not shown)
 agents    0 agent files, each instructions to a model
 trusted   .../team-wiki
 ```
 
 - `from_settings(root, **keys)` opens the store. `root` is the workspace folder. If you don't override it, the keys go to the constructor.
 - A key the class doesn't take is refused with `settings.yaml store does not suit the ... store`.
-- A password in an address, such as `postgresql://ann:pw@db/wiki`, shows as `[secret]` in what `cerebro trust` and `cerebro status` print.
+- `cerebro trust` and `cerebro status` name each key under `store:` but never print its value, since a value can hold a password.
 
 ## What a store must do
 
