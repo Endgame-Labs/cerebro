@@ -90,7 +90,7 @@ Tests guard these in what a person sees (`tests/test_workspace_words.py`, `tests
 
 ## How we work
 
-- **Related changes may share a pull request.** It says what each change does and which files it changes.
+- **A contributor's pull request fills in the template GitHub opens with it** (`.github/pull_request_template.md`): what changed and why, its proof, upgrading notes, and what you did not verify. No file lists. Related changes may share one. Releases are cut by the maintainer.
 - **A bug's proof is a test that fails before the fix.** Write a script only where a test cannot reach, such as real models, timing or a real workspace. Keep it in `checks/` if it is worth keeping.
 - **A change to what a model is asked, or to what lands, is proven on real models before it lands.** The suite alone is not proof.
 - **A large change gets an adversarial review** by someone who did not build it.
