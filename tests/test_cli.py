@@ -118,18 +118,22 @@ def test_mcp_serves_over_standard_input_and_output(tmp_path: Path) -> None:
     assert outside.exit_code == 1 and "not a workspace" in outside.output
 
 
-def test_mcp_on_a_settings_file_that_does_not_check_serves_its_refusal_with_an_environment_key_masked(
+def test_mcp_on_a_settings_file_that_does_not_check_serves_its_refusal_with_an_environment_key_masked_before_the_cut(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from test_mcp_unreadable import call, over_stdio
 
+    from cerebro.shown import LINE_CAP
+
     key = "sk-ant-made-up-QZ7xV2pL9wK4"
     monkeypatch.setenv("ANTHROPIC_API_KEY", key)
-    (tmp_path / "settings.yaml").write_text(f"timezone: {key}\n")
+    before = "x" * (LINE_CAP - len("settings.yaml: line 1: timezone is '") - 10)  # the cut falls inside the key
+    (tmp_path / "settings.yaml").write_text(f"timezone: {before}{key}\n")
     done: list[Result] = []
     replies = over_stdio(monkeypatch, lambda: done.append(CliRunner().invoke(main, ["mcp", "--workspace", str(tmp_path)])),
                          [call(2, "find", '{"name":"x"}')], {"hello", 2})
     line = done[0].stderr.strip().removeprefix("Error: ")
-    assert line.startswith("settings.yaml: line 1: timezone is ") and key[6:] not in line and done[0].exit_code == 1
+    assert line.startswith("settings.yaml: line 1: timezone is ") and done[0].exit_code == 1
+    assert not any(key[n:n + 6] in line for n in range(len(key) - 5)), line[-80:]
     assert replies[2]["result"] == {"content": [{"type": "text", "text": line}], "isError": True}
 
 

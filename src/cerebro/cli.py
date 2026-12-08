@@ -169,15 +169,18 @@ def _refusing(fn: Callable[..., Any]) -> Callable[..., Any]:
 
 
 def _refusal(error: Exception, root: Path | None) -> click.ClickException:
-    """One of `REFUSALS` as the one line a command prints for it."""
+    """One of `REFUSALS` as the one line a command prints for it, masked before any cut, so no part of a value is
+    left where the cut fell."""
+    every, keys = _every_value(root), environment_mask()
+    mask = lambda text: keys(every(text))
     if isinstance(error, trusting.UntrustedWorkspace):
-        return click.ClickException(shown_path(error))
+        return click.ClickException(mask(shown_path(error)))
     if isinstance(error, reviewing.NotATerminal):  # masked before its whitespace folds, so a value's own runs match
-        return _Waits(shown(" ".join(_every_value(root)(str(error)).split())))
+        return _Waits(shown(" ".join(mask(str(error)).split())))
     if isinstance(error, click.ClickException):
-        error.message = shown(_every_value(root)(error.message), None if isinstance(error, _Whole) else LINE_CAP)
+        error.message = shown(mask(error.message), None if isinstance(error, _Whole) else LINE_CAP)
         return error
-    said = " ".join(_every_value(root)(str(error)).split())
+    said = " ".join(mask(str(error)).split())
     return click.ClickException(shown(_or_init(said, root)) or "refused, with no reason given")
 
 
@@ -4548,7 +4551,6 @@ def mcp(root: Path | None) -> None:
         workspace = open_workspace(root)
     except REFUSALS as error:  # the client is answered all the same, so the person reads in it what to run
         refused = _refusal(error, root)
-        refused.message = environment_mask()(refused.message)  # as every reply to a client is masked
         refused.show()
         serve_refused((root or Path.cwd()).resolve(), refused.format_message())
         raise SystemExit(refused.exit_code) from None
