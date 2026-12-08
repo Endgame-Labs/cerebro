@@ -105,3 +105,13 @@ def test_the_variable_turns_the_check_and_the_notice_off(
     checks_done()
     assert "is out" not in shown and checking == []
     assert "latest" not in CliRunner().invoke(main, ["version"]).output
+
+
+def test_a_release_tag_that_is_no_version_is_never_kept_or_printed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(latest.OFF)  # the real fetch, on a stand-in for GitHub's reply
+    for tag in ("v0.2.0 see https://example.com/x", "v0.2.0\x1b]8;;https://example.com\x07here\x1b]8;;\x07"):
+        monkeypatch.setattr(httpx, "get", lambda *a, tag=tag, **k: httpx.Response(
+            200, json={"tag_name": tag}, request=httpx.Request("GET", latest.URL)))
+        latest.check()
+        shown = CliRunner().invoke(main, ["version"]).output
+        assert "example.com" not in json.dumps(latest.known()) and "example.com" not in shown, tag

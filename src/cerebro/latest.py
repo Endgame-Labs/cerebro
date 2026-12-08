@@ -29,6 +29,7 @@ URL = "https://api.github.com/repos/Endgame-Labs/cerebro/releases/latest"
 PAGE = "https://github.com/Endgame-Labs/cerebro/releases/latest"
 DAY = 24 * 60 * 60
 TIMEOUT = 2.0
+VERSION = re.compile(r"\d+(\.\d+)*")  # a release's version: dotted numbers alone
 
 
 def off() -> bool:
@@ -41,10 +42,14 @@ def cache() -> Path:
 
 
 def fetch() -> str:
-    """The latest release's version, its tag with no leading v."""
+    """The latest release's version, its tag with no leading v. A tag that is not a version is no answer, so nothing
+    else of the reply, such as a link, is ever kept or printed."""
     reply = httpx.get(URL, headers={"User-Agent": f"cerebro/{__version__}"}, timeout=TIMEOUT)
     reply.raise_for_status()
-    return str(reply.json()["tag_name"]).removeprefix("v")
+    version = str(reply.json()["tag_name"]).removeprefix("v")
+    if not VERSION.fullmatch(version):
+        raise ValueError("the latest release's tag is no version")
+    return version
 
 
 def known() -> dict[str, Any]:
@@ -99,7 +104,7 @@ def notice() -> str:
 
 def _newer(found: Any, have: str) -> bool:
     """Whether release `found` comes after `have`, each dotted numbers. A `dev` tree is never behind."""
-    if not all(isinstance(v, str) and re.fullmatch(r"\d+(\.\d+)*", v) for v in (found, have)):
+    if not all(isinstance(v, str) and VERSION.fullmatch(v) for v in (found, have)):
         return False
     return tuple(map(int, found.split("."))) > tuple(map(int, have.split(".")))
 
