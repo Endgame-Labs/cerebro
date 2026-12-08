@@ -32,7 +32,7 @@ from typing import Any
 from .clock import system_clock
 from .errors import CerebroError
 from .facts import STATE as FACTOID
-from .private import make_file, make_folder, owner_only, write_file
+from .private import UPGRADE_LOCK, make_file, make_folder, owner_only, write_file
 from .project import load, read_settings
 from .runner import LEASE, READERS, SERVING, _gone, _held_by, _Reader
 from .scaffold import TEMPLATES, _bundled_files, _rewrite, templates
@@ -112,7 +112,7 @@ def _alone(root: Path) -> Iterator[None]:
     covers yet, to its end. Refused while another holds it. Where the system has no such lock, the leases alone hold
     the workspace."""
     make_folder(root / ".cerebro")
-    fd = os.open(root / ".cerebro" / "upgrade.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fd = os.open(root / UPGRADE_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         try:
             import fcntl

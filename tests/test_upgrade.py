@@ -311,6 +311,26 @@ def test_a_tell_that_lands_while_undo_takes_its_leases_makes_undo_refuse_and_cha
         assert store.record("told-in-the-undo") is not None
 
 
+def test_nothing_opens_the_workspace_while_undo_runs_and_undo_still_ends_exact(tmp_path: Path,
+                                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "ws"
+    _made_by(min(os.listdir(FIXTURES), key=release), root)
+    before = _held(root)
+    upgrade.upgrade(root)
+    real, said = upgrade._factoid_back, []
+
+    def opened_meanwhile(*args: object) -> None:  # a command, and an MCP client's session, as Factoid's files go back
+        for command in (["status"], ["mcp"]):
+            said.append(CliRunner().invoke(main, [*command, "--workspace", str(root)], prog_name="cerebro"))
+        real(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(upgrade, "_factoid_back", opened_meanwhile)
+    upgrade.undo(root)
+    assert [(r.exit_code, r.output) for r in said] == [
+        (1, "Error: cerebro upgrade is running on this workspace: try again once it ends\n")] * 2
+    assert _held(root) == before
+
+
 def test_undo_puts_factoid_back_while_it_still_holds_every_lease(tmp_path: Path,
                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "ws"

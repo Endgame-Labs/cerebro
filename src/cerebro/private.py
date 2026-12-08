@@ -34,8 +34,11 @@ __all__ = [
     "open_to_others",
     "owner_only",
     "tighten",
+    "upgrading",
     "write_file",
 ]
+
+UPGRADE_LOCK = Path(".cerebro") / "upgrade.lock"  # what cerebro upgrade and its undo hold, from their start to their end
 
 
 def make_folder(path: Path) -> None:
@@ -145,3 +148,21 @@ def _named(path: Path, root: Path) -> str:
         return shown_path(path.relative_to(root))
     except ValueError:
         return shown_path(path)
+
+
+def upgrading(root: Path) -> bool:
+    """Whether cerebro upgrade or its undo holds the workspace at `root` now, asked without waiting. A system with no
+    such lock says no."""
+    try:
+        import fcntl
+
+        fd = os.open(Path(root) / UPGRADE_LOCK, os.O_RDONLY)
+    except (ImportError, OSError):
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except OSError:
+        return True
+    finally:
+        os.close(fd)
+    return False

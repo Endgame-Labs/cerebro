@@ -1542,6 +1542,7 @@ def test_what_an_upgrade_says_says_no_section_brain_page_pin_or_bind(tmp_path: P
             lines.append(str(error))
     store.close()
     lines += [upgrade.UpgradeError.__doc__ or "", "--dry-run and --undo do not go together: give one",
-              str(upgrade._stopped("upgrade", "cerebro upgrade", OSError(28, "No space left on device")))]
+              str(upgrade._stopped("upgrade", "cerebro upgrade", OSError(28, "No space left on device"))),
+              "cerebro upgrade is running on this workspace: try again once it ends"]
     assert len(lines) > 16, lines
     assert not [line for line in lines if words.search(line) or WORDS.search(line)], lines

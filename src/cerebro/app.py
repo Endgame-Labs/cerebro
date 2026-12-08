@@ -79,7 +79,7 @@ from .lookup import (
 )
 from .models import PROVIDERS, Decider, HttpDecider, ModelSpec, Question, TokenCount, YesNo, read_model
 from .models import Decision as Decided
-from .private import SIDE_FILES, tighten
+from .private import SIDE_FILES, tighten, upgrading
 from .project import Project, WorkspaceError, agent_notices, fiscal_now, load, min_grounding, read_fiscal, read_ours
 from .reach import depth_of, reach_of, reads_of, unread_first
 from .records import SLUG_MOST, TOLD, Proposal, Review, proposals, review, told_waiting
@@ -563,6 +563,8 @@ class Cerebro:
         way it masks what it keeps, as `_store_masks` says."""
         store = handed
         if store is None:
+            if upgrading(self.root):  # it would open what the upgrade swaps
+                raise WorkspaceError("cerebro upgrade is running on this workspace: try again once it ends")
             self.notices += tighten(self._private_paths(), self.root)
             store = open_store(self.root, self.settings)
             from . import __version__
